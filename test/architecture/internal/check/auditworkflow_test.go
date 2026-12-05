@@ -5335,7 +5335,7 @@ const (
           fi
 `
 	auditModelRootPlaceBranch = `          if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]; then
-            echo "::error title=Audit model::the runner root check found the step's Runner.Worker at ${worker//[[:cntrl:]]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached: see runbook step 10"
+            echo "::error title=Audit model::the runner root check found the step's Runner.Worker at ${worker//[[:cntrl:]%]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached: see runbook step 10"
             exit 1
           fi
 `
@@ -5343,7 +5343,7 @@ const (
 	auditModelRootLinkLoop   = `          part="${runner}"
           while :; do
             if [ -L "${part}" ]; then
-              echo "::error title=Audit model::the runner root check found a link at ${part//[[:cntrl:]]/?}, on the path of the step's Runner.Worker: see runbook step 10"
+              echo "::error title=Audit model::the runner root check found a link at ${part//[[:cntrl:]%]/?}, on the path of the step's Runner.Worker: see runbook step 10"
               exit 1
             fi
             case "${part}" in
@@ -5386,7 +5386,7 @@ const (
 // the release's own bin/npm, bin/npx and bin/corepack links are never examined.
 const (
 	auditModelNode24Branch = "          if [ ! -f \"${externals}/node24/bin/node\" ]; then\n" +
-		"            echo \"::error title=Audit model::the runner node check found no regular file at ${externals//[[:cntrl:]]/?}/node24/bin/node, the node the upload action runs on: see runbook step 10\"\n" +
+		"            echo \"::error title=Audit model::the runner node check found no regular file at ${externals//[[:cntrl:]%]/?}/node24/bin/node, the node the upload action runs on: see runbook step 10\"\n" +
 		"            exit 1\n" +
 		"          fi\n"
 	// auditModelExternalsRuleCond is the rule every externals link but the runner's own breaks: R/externals
@@ -5461,7 +5461,7 @@ const (
 		"                aowner=\"${ainfo% *}\"\n" +
 		"                amode=\"${ainfo#* }\"\n" +
 		"                if [ -L \"${ancestor}\" ] || [ \"${aowner}\" != 0 ] || [ -z \"${amode}\" ] || [ \"${amode}\" != \"${amode//[^0-7]/}\" ] || (( 8#${amode} & 8#022 )); then\n" +
-		"                  echo \"::error title=Audit model::the cache directory check found ${ancestor//[[:cntrl:]%]/?} with owner ${aowner} and mode ${amode}, on the way from /opt/runner-cache/ to the externals target ${target//[[:cntrl:]%]/?}, want no link, root's ownership and no group or world write in each: see runbook step 10\"\n" +
+		"                  echo \"::error title=Audit model::the cache directory check found ${ancestor//[[:cntrl:]%]/?} with owner ${aowner} and mode ${amode}, on the way from /opt down to the externals target ${target//[[:cntrl:]%]/?}, want no link, root's ownership and no group or world write in each: see runbook step 10\"\n" +
 		"                  exit 1\n" +
 		"                fi\n" +
 		"                case \"${ancestor}\" in\n" +
@@ -5477,7 +5477,7 @@ const (
 		"                aowner=\"${ainfo% *}\"\n" +
 		"                amode=\"${ainfo#* }\"\n" +
 		"                if [ -L \"${ancestor}\" ] || [ \"${aowner}\" != 0 ] || [ -z \"${amode}\" ] || [ \"${amode}\" != \"${amode//[^0-7]/}\" ] || (( 8#${amode} & 8#022 )); then\n" +
-		"                  echo \"::error title=Audit model::the cache directory check found a directory between /opt/runner-cache/ and the externals directory under the root ${recorded%%\"${nl}\"*}, want no link, root's ownership and no group or world write in each: see runbook step 10\"\n" +
+		"                  echo \"::error title=Audit model::the cache directory check found a directory between /opt and the externals directory below /opt/runner-cache/ under the root ${recorded%%\"${nl}\"*}, want no link, root's ownership and no group or world write in each: see runbook step 10\"\n" +
 		"                  exit 1\n" +
 		"                fi\n" +
 		"                case \"${ancestor}\" in\n" +
@@ -5502,7 +5502,7 @@ const (
 		"            echo \"::error title=Audit model::the link check found an externals directory other than the one /srv/audit/node.paths records under the root ${recorded%%\"${nl}\"*}: see runbook step 10\"\n" +
 		"            exit 1\n" +
 		"          fi\n"
-	auditModelNodeShownLine  = "            shown=\"${node//[[:cntrl:]]/?}\"\n"
+	auditModelNodeShownLine  = "            shown=\"${node//[[:cntrl:]%]/?}\"\n"
 	auditModelNodeLinkBranch = "              if [ -L \"${part}\" ]; then\n" +
 		"                echo \"::error title=Audit model::the link check found a link at ${part//[[:cntrl:]%]/?}, on the path of the runner node ${shown}: see runbook step 10\"\n" +
 		"                exit 1\n" +
@@ -5562,7 +5562,7 @@ const (
 		auditModelNodeShownLine +
 		auditModelNodeBody +
 		"            info=\"$(stat -c 'owner %u (%U), mode %a (%A)' -- \"${node}\")\" || info=\"owner and mode unreadable\"\n" +
-		"            echo \"the runner node ${shown}: ${info//[[:cntrl:]]/?}\"\n" +
+		"            echo \"the runner node ${shown}: ${info//[[:cntrl:]%]/?}\"\n" +
 		"            nodes+=(\"${node}\")\n" +
 		"          done\n"
 
@@ -5620,7 +5620,7 @@ const (
 // its control characters as ?, and the verify step's %y refuses a link the session adds afterwards (issue
 // #847, round 4).
 const auditModelTreeLinkBranch = "          if [ -n \"${links}\" ]; then\n" +
-	"            echo \"::error title=Audit model::the upload action's tree check found a link at ${links//[[:cntrl:]]/?}: see runbook step 10\"\n" +
+	"            echo \"::error title=Audit model::the upload action's tree check found a link at ${links//[[:cntrl:]%]/?}: see runbook step 10\"\n" +
 	"            exit 1\n" +
 	"          fi\n"
 
@@ -5675,7 +5675,7 @@ const auditModelNoModulesBranch = "          if [ -e /home/runner/work/_actions/
 // node of the set, taken by its own path: a manifest that names neither is the check that silently covers
 // less (issue #847).
 const auditModelCoveredBranch = "          if ! awk -v want=\"/home/runner/work/_actions/actions/upload-artifact/\" 'index($0, want) == 67 { found = 1 } END { exit !found }' /srv/audit/actions.sha256; then\n" +
-	"            echo \"::error title=Audit model::the manifest check found no digest of the upload action's code under /home/runner/work/_actions/actions/upload-artifact, whose entries are: $(find \"/home/runner/work/_actions/actions/upload-artifact\" -mindepth 1 -printf '%p ' | tr '[:cntrl:]' '?')see runbook step 10\"\n" +
+	"            echo \"::error title=Audit model::the manifest check found no digest of the upload action's code under /home/runner/work/_actions/actions/upload-artifact, whose entries are: $(find \"/home/runner/work/_actions/actions/upload-artifact\" -mindepth 1 -printf '%p ' | tr '[:cntrl:]%' '?')see runbook step 10\"\n" +
 	"            exit 1\n" +
 	"          fi\n"
 
@@ -5684,7 +5684,7 @@ const auditModelCoveredBranch = "          if ! awk -v want=\"/home/runner/work/
 // a digest line is a node the manifest does not cover, and the loop says which one (issue #847).
 const (
 	auditModelNodeCoveredBranch = "            if ! awk -v want=\"${node}\" 'substr($0, 67) == want { found = 1 } END { exit !found }' /srv/audit/actions.sha256; then\n" +
-		"              echo \"::error title=Audit model::the manifest check found no digest of the runner node ${node//[[:cntrl:]]/?}: see runbook step 10\"\n" +
+		"              echo \"::error title=Audit model::the manifest check found no digest of the runner node ${node//[[:cntrl:]%]/?}: see runbook step 10\"\n" +
 		"              exit 1\n" +
 		"            fi\n"
 	auditModelNodeCoveredLoop = "          for node in \"${nodes[@]}\"; do\n" +
@@ -7969,7 +7969,7 @@ const auditModelNodeShownWanted = `shown="${node//[[:cntrl:]%]/?}"`
 // TestAuditWorkflowRefusesARunnerNodeShownThatKeepsThePercent pins issue #863's review round 2 finding 1 on the
 // static check: the node link walk's four refusals render the path they found with the control characters and
 // %, but the node they name beside it comes from shown, which rendered the control characters alone
-// (shown="${node//[[:cntrl:]]/?}"), so a node path holding a literal %0A still broke the annotation's text
+// (shown="${node//[[:cntrl:]%]/?}"), so a node path holding a literal %0A still broke the annotation's text
 // over lines - the very leak issue #882 is about, on the two lines issue #882 names. Both steps render the
 // node's path whole, as every other refusal of the two steps renders its path (§ "${x//[[:cntrl:]%]/?}").
 func TestAuditWorkflowRefusesARunnerNodeShownThatKeepsThePercent(t *testing.T) {

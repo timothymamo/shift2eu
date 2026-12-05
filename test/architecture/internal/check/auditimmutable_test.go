@@ -64,7 +64,7 @@ const (
               echo "::error title=Audit model::the immutability check could not make ${tree//[[:cntrl:]%]/?} root-owned: see runbook step 10"
               exit 1
             fi`
-	auditModelImmutableChmod = `            if ! sudo /usr/bin/chmod -R a-w -- "${tree}"; then
+	auditModelImmutableChmod = `            if ! sudo /usr/bin/chmod -R a-w,go+rX -- "${tree}"; then
               echo "::error title=Audit model::the immutability check could not make ${tree//[[:cntrl:]%]/?} read-only: see runbook step 10"
               exit 1
             fi`
@@ -72,7 +72,7 @@ const (
               echo "::error title=Audit model::the immutability check could not set the i flag on ${parent//[[:cntrl:]%]/?}: see runbook step 10"
               exit 1
             fi`
-	auditModelImmutableChownCache = `            if ! sudo /usr/bin/chown root:root -- "${dir}"; then
+	auditModelImmutableChownCache = `            if ! sudo /usr/bin/chown -h root:root -- "${dir}"; then
               echo "::error title=Audit model::the immutability check could not make ${dir//[[:cntrl:]%]/?} root-owned: see runbook step 10"
               exit 1
             fi`
@@ -95,11 +95,29 @@ const (
 	auditModelImmutablePlace      = `            echo "::error title=Audit model::the immutability check found the step's Runner.Worker at ${worker//[[:cntrl:]%]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached: see runbook step 10"`
 	auditModelImmutableWorkerLink = `              echo "::error title=Audit model::the immutability check found a link at ${part//[[:cntrl:]%]/?}, on the path of the step's Runner.Worker: see runbook step 10"`
 	auditModelImmutableLink       = `              echo "::error title=Audit model::the immutability check found a link at ${dir//[[:cntrl:]%]/?}, on the way from the externals target ${externals//[[:cntrl:]%]/?} up to /opt/runner-cache: see runbook step 10"`
-	auditModelImmutableExternals  = `              echo "::error title=Audit model::the immutability check found the externals link ${runner//[[:cntrl:]%]/?}/externals resolving to ${target//[[:cntrl:]%]/?}, want a directory, itself no link, ${runner//[[:cntrl:]%]/?}/externals.<version> or below /opt/runner-cache/: see runbook step 10"`
-	// auditModelImmutableExternalsCond is the rule the externals link is refused by: its target must be a
-	// directory and no link, and either R/externals.<version>, one component of [0-9A-Za-z._-] that is not all
-	// dots, or a directory below /opt/runner-cache/ (issues #867 and #869).
-	auditModelImmutableExternalsCond = `            if [ -L "${target}" ] || [ ! -d "${target}" ] || { { [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ]; } && [ "${cached}" = "${target}" ]; }; then`
+	auditModelImmutableExternals  = `              echo "::error title=Audit model::the immutability check found the externals link ${runner//[[:cntrl:]%]/?}/externals with the text ${text//[[:cntrl:]%]/?}, resolving to ${target//[[:cntrl:]%]/?}, want a directory, itself no link, that the link's text names directly, ${runner//[[:cntrl:]%]/?}/externals.<version> or below /opt/runner-cache/: see runbook step 10"`
+	// auditModelImmutableExternalsCond is the rule the externals link is refused by: the link's text, one
+	// trailing / stripped, must name its target directly, the target is a directory and no link, and either
+	// R/externals.<version>, one component of [0-9A-Za-z._-] that is not all dots, or a directory below
+	// /opt/runner-cache/ (issues #867, #869 and #882).
+	auditModelImmutableExternalsCond = `            if [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ] || { { [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ]; } && [ "${cached}" = "${target}" ]; }; then`
+	// auditModelImmutableNode, auditModelImmutableTreeLink and auditModelImmutableChainSwap are the step's
+	// refusals that validate every tree before it changes anything (issue #863's review round 2, finding B):
+	// a node*/bin/node that is no regular file, a tree the step locks that is itself a link, and a directory
+	// of the cache chain that is a link or no directory after the step made it root's (issue #863's review
+	// findings 4 and 7).
+	auditModelImmutableNode = `            if [ ! -f "${node}" ]; then
+              echo "::error title=Audit model::the immutability check found ${node//[[:cntrl:]%]/?}, which is no regular file, want each runner node a regular file: see runbook step 10"
+              exit 1
+            fi`
+	auditModelImmutableTreeLink = `            if [ -L "${tree}" ]; then
+              echo "::error title=Audit model::the immutability check found a link at ${tree//[[:cntrl:]%]/?}, want the tree it locks a directory, itself no link: see runbook step 10"
+              exit 1
+            fi`
+	auditModelImmutableChainSwap = `            if [ -L "${dir}" ] || [ ! -d "${dir}" ]; then
+              echo "::error title=Audit model::the immutability check found ${dir//[[:cntrl:]%]/?} a link or no directory after it made it root-owned, want the directory it locked: see runbook step 10"
+              exit 1
+            fi`
 )
 
 // auditModelImmutableScript is the new step's script, line by line (issue #863's follow-up): the runner root,
@@ -152,7 +170,12 @@ const auditModelImmutableScript = "          set -euo pipefail\n" +
 	"          externals=\"${runner}/externals\"\n" +
 	"          cache=()\n" +
 	"          if [ -L \"${externals}\" ]; then\n" +
+	"            text=\"$(readlink \"${externals}\")\" || text=\"\"\n" +
 	"            target=\"$(readlink -f \"${externals}\")\" || target=\"\"\n" +
+	"            case \"${text}\" in\n" +
+	"              /*) direct=\"${text%/}\" ;;\n" +
+	"              *) direct=\"${runner}/${text%/}\" ;;\n" +
+	"            esac\n" +
 	"            release=\"${target#\"${runner}\"/externals.}\"\n" +
 	"            cached=\"${target#/opt/runner-cache/}\"\n" +
 	auditModelImmutableExternalsCond + "\n" +
@@ -171,6 +194,16 @@ const auditModelImmutableScript = "          set -euo pipefail\n" +
 	"            fi\n" +
 	"            externals=\"${target}\"\n" +
 	"          fi\n" +
+	"          trees=(\"/home/runner/work/_actions/actions/upload-artifact\")\n" +
+	"          for node in \"${externals}\"/node*/bin/node; do\n" +
+	auditModelImmutableNode + "\n" +
+	"            trees+=(\"${node%/bin/node}\")\n" +
+	"          done\n" +
+	"          for tree in \"${trees[@]}\"; do\n" +
+	auditModelImmutableTreeLink + "\n" +
+	"          done\n" +
+	"          parents=(\"/home/runner/work\" \"/home/runner/work/_actions\" \"/home/runner/work/_actions/actions\" \"/home/runner/work/_actions/actions/upload-artifact\")\n" +
+	"          parents+=(\"${externals}\" \"${runner}\" \"${runner%/*}\" \"/home/runner/actions-runner\")\n" +
 	"          for dir in \"${cache[@]}\"; do\n" +
 	"            if [ -L \"${dir}\" ]; then\n" +
 	auditModelImmutableLink + "\n" +
@@ -178,15 +211,10 @@ const auditModelImmutableScript = "          set -euo pipefail\n" +
 	"            fi\n" +
 	auditModelImmutableChownCache + "\n" +
 	auditModelImmutableChmodCache + "\n" +
+	auditModelImmutableChainSwap + "\n" +
 	"            info=\"$(stat -c 'owner %u (%U), mode %a (%A)' -- \"${dir}\")\" || info=\"owner and mode unreadable\"\n" +
 	"            echo \"the root-owned directory ${dir//[[:cntrl:]%]/?}: ${info}\"\n" +
 	"          done\n" +
-	"          trees=(\"/home/runner/work/_actions/actions/upload-artifact\")\n" +
-	"          for node in \"${externals}\"/node*/bin/node; do\n" +
-	"            trees+=(\"${node%/bin/node}\")\n" +
-	"          done\n" +
-	"          parents=(\"/home/runner/work\" \"/home/runner/work/_actions\" \"/home/runner/work/_actions/actions\" \"/home/runner/work/_actions/actions/upload-artifact\")\n" +
-	"          parents+=(\"${externals}\" \"${runner}\" \"${runner%/*}\" \"/home/runner/actions-runner\")\n" +
 	"          for tree in \"${trees[@]}\"; do\n" +
 	auditModelImmutableChown + "\n" +
 	auditModelImmutableChmod + "\n" +
@@ -431,7 +459,7 @@ func TestAuditWorkflowPinsTheImmutableUploadTreeStep(t *testing.T) {
 		{
 			name: "an immutable step that makes no cache chain directory root's",
 			doc:  withoutTheLines(t, auditModelImmutableChownCache, ""),
-			want: []string{auditModelImmutableStep, "sudo /usr/bin/chown root:root --", "${dir}"},
+			want: []string{auditModelImmutableStep, "sudo /usr/bin/chown -h root:root --", "${dir}"},
 			what: "the immutable step that leaves the externals target and the directories above it up to /opt/runner-cache the runner's user's, which the hosted image leaves them: the record step refuses that target and mode 777, so nothing may be recorded before the lock made the chain root's (issue #863's follow-up, amendment of 2026-12-05)",
 		},
 		{
@@ -454,15 +482,40 @@ func TestAuditWorkflowPinsTheImmutableUploadTreeStep(t *testing.T) {
 		},
 		{
 			name: "an immutable step that removes no write bit",
-			doc:  withoutTheLines(t, auditModelImmutableChmod, strings.Replace(auditModelImmutableChmod, "chmod -R a-w", "chmod -R a+rX", 1)),
+			doc:  withoutTheLines(t, auditModelImmutableChmod, strings.Replace(auditModelImmutableChmod, "a-w,go+rX", "a+rX", 1)),
 			want: []string{auditModelImmutableStep, "chmod -R a-w"},
 			what: "the immutable step that leaves the trees writable by the user the session runs as (issue #863)",
 		},
 		{
 			name: "an immutable step whose chmod keeps the user's write bit",
-			doc:  withoutTheLines(t, auditModelImmutableChmod, strings.Replace(auditModelImmutableChmod, "chmod -R a-w", "chmod -R a-w,u+w", 1)),
+			doc:  withoutTheLines(t, auditModelImmutableChmod, strings.Replace(auditModelImmutableChmod, "a-w,go+rX", "a-w,u+w", 1)),
 			want: []string{auditModelImmutableStep, "chmod -R a-w"},
 			what: "the immutable step that gives the user's write bit straight back, so a file of the tree stays the session's to replace (issue #863)",
+		},
+		{
+			name: "an immutable step that accepts a chained externals link",
+			doc: withoutTheLines(t, auditModelImmutableExternalsCond,
+				strings.Replace(auditModelImmutableExternalsCond, `            if [ "${direct}" != "${target}" ] || `, `            if `, 1)),
+			want: []string{auditModelImmutableStep, "${direct}"},
+			what: "the immutable step whose externals rule drops the clause requiring the link's own text to name its target directly, so a chained link - R/externals naming ./x, and R/x the image's cache directory - passes readlink -f's resolution and the step locks a target the record step refuses afterwards, after the run changed the layout of a run that records nothing (issue #863's review round 2, finding B)",
+		},
+		{
+			name: "an immutable step that locks a node*/bin/node that is no regular file",
+			doc:  withoutTheLines(t, auditModelImmutableNode, ""),
+			want: []string{auditModelImmutableStep, "${node}"},
+			what: "the immutable step that takes every path an externals directory's node*/bin/node glob names for a tree it locks, so a glob that names no regular file - an externals directory with no node, or a node that is a directory or a FIFO - is chowned before the record step refuses it: the step validates every tree first, so a run that fails changes nothing (issue #863's review round 2, finding B)",
+		},
+		{
+			name: "an immutable step that locks a tree that is a link",
+			doc:  withoutTheLines(t, auditModelImmutableTreeLink, ""),
+			want: []string{auditModelImmutableStep, "${tree}"},
+			what: "the immutable step that chowns and chmods a tree that is itself a link - the upload action's tree or a node's directory - without refusing it, so chmod -R walks the link's target while the step's own line names the link: the step validates every tree first, so a run that fails changes nothing (issue #863's review round 2, finding B)",
+		},
+		{
+			name: "an immutable step that reads no cache chain directory after it made it root's",
+			doc:  withoutTheLines(t, auditModelImmutableChainSwap, ""),
+			want: []string{auditModelImmutableStep, "! -d"},
+			what: "the immutable step that chowns and chmods a cache chain directory and never reads it again: chown and chmod dereference their argument, so a directory swapped for a link between the step's no-link guard and the call makes the tool act on the link's target while the step's line names the directory, and the run would attest to something that did not happen (issue #863's review findings 4 and 7)",
 		},
 		{
 			name: "an immutable step that chowns through no sudo",
@@ -490,7 +543,7 @@ func TestAuditWorkflowPinsTheImmutableUploadTreeStep(t *testing.T) {
 		},
 		{
 			name: "an immutable step that chmods with no ::error line",
-			doc:  withoutTheLines(t, auditModelImmutableChmod, `            sudo /usr/bin/chmod -R a-w -- "${tree}"`),
+			doc:  withoutTheLines(t, auditModelImmutableChmod, `            sudo /usr/bin/chmod -R a-w,go+rX -- "${tree}"`),
 			want: []string{auditModelImmutableStep, "sudo /usr/bin/chmod -R a-w", "if !"},
 			what: "the immutable step's chmod without the guard that names the check, so a chmod that fails ends the step on the tool's own stderr (issue #863)",
 		},
@@ -1107,9 +1160,11 @@ func TestTheImmutableStepLocksTheUploadActionTreeAndEachNodesDirectory(t *testin
 // TestTheImmutableStepRefusesAnExternalsDirectoryThatHoldsNoNode pins the immutable step's refusal of a tree
 // whose nodes it cannot find (issue #863's follow-up, amendment of 2026-12-05): the nodes are every
 // node*/bin/node under the externals directory the step resolved itself, and an externals directory that
-// holds none leaves the glob the trees are read with naming a path no directory has, whose chown the guard
-// refuses with its ::error line and runbook step 10. The step stops rather than locking the upload action's
-// tree alone and letting the upload action run on a node the session could still write.
+// holds none leaves the glob the trees are read with naming a path no file has, which the step validates
+// before it changes anything. The step refuses it before any sudo call - a run that fails leaves the trees
+// as it found them - with one ::error line naming the immutability check, the path that is no regular file
+// and runbook step 10, rather than locking the upload action's tree alone and letting the upload action run
+// on a node the session could still write (issue #863's review round 2, finding B).
 func TestTheImmutableStepRefusesAnExternalsDirectoryThatHoldsNoNode(t *testing.T) {
 	t.Parallel()
 
@@ -1121,35 +1176,27 @@ func TestTheImmutableStepRefusesAnExternalsDirectoryThatHoldsNoNode(t *testing.T
 
 	calls, out, err := auditImmutableRunStubbed(t, tree)
 	if err == nil {
-		t.Fatalf("the immutable step over an externals directory that holds no node passed, want its refusal: the path its trees are read with names no node, so no node's directory is locked and the step must stop rather than leave the upload action's node the session's to write (issue #863's follow-up, amendment of 2026-12-05)")
+		t.Fatalf("the immutable step over an externals directory that holds no node passed, want its refusal: the glob its trees are read with names no regular file, so the step must stop rather than leave the upload action's node the session's to write (issue #863's follow-up, amendment of 2026-12-05)")
 	}
 
 	lines := auditStepCommandLines(out)
 
 	if len(lines) != 1 {
-		t.Fatalf("the immutable step's refusal holds the :: lines %q, want exactly one: one ::error title=Audit model:: line that names the tree it could not make root's and runbook step 10 (issue #863)", lines)
+		t.Fatalf("the immutable step's refusal holds the :: lines %q, want exactly one: one ::error title=Audit model:: line that names the immutability check and runbook step 10 (issue #863)", lines)
 	}
 
-	missing := filepath.Join(tree.runner, "externals", "node*")
-
-	for _, want := range []string{"::error title=Audit model::", "could not make " + missing + " root-owned", "see runbook step 10"} {
+	for _, want := range []string{"::error title=Audit model::", "the immutability check", "no regular file"} {
 		if !strings.Contains(lines[0], want) {
-			t.Errorf("the immutable step's refusal line %q holds no %q, want it: the guard names the check, the path it could not make root's and the runbook step the maintainer recovers from (issue #863)", lines[0], want)
+			t.Errorf("the immutable step's refusal line %q holds no %q, want it: the node loop validates every tree before the step changes anything, so the path the glob names that is no regular file is the line the maintainer reads (issue #863's review round 2, finding B)", lines[0], want)
 		}
 	}
 
-	action := filepath.Join(tree.root, "work", "_actions", "actions", "upload-artifact")
-
-	// The calls up to and including the one the guard refused: the upload action's tree is locked, and the
-	// node tree the glob names is the chown the step stops on, so neither its chmod nor any chattr follows.
-	want := []string{
-		"/usr/bin/chown -R root:root -- " + action,
-		"/usr/bin/chmod -R a-w -- " + action,
-		"/usr/bin/chown -R root:root -- " + missing,
+	if !strings.HasSuffix(lines[0], "see runbook step 10") {
+		t.Errorf("the immutable step's refusal line %q ends no %q, want it: the runbook step the maintainer recovers from ends every refusal the step prints (issue #863)", lines[0], "see runbook step 10")
 	}
 
-	if diff := cmp.Diff(want, calls); diff != "" {
-		t.Errorf("the calls the immutable step made over an externals directory that holds no node differ from the ones it makes up to its refusal (-want +got):\n%s\nthe step locks the upload action's tree first and then each node's directory, so it stops on the guard of the node tree it cannot find, with that tree the only one left unlocked (issue #863)", diff)
+	if len(calls) != 0 {
+		t.Errorf("the immutable step made the calls %q over an externals directory that holds no node, want none: it validates every tree first and refuses before it locks anything, so a run that fails leaves the trees as it found them (issue #863's review round 2, finding B)", calls)
 	}
 }
 

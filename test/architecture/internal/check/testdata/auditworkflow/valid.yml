@@ -1436,11 +1436,16 @@ jobs:
           externals="${runner}/externals"
           cache=()
           if [ -L "${externals}" ]; then
+            text="$(readlink "${externals}")" || text=""
             target="$(readlink -f "${externals}")" || target=""
+            case "${text}" in
+              /*) direct="${text%/}" ;;
+              *) direct="${runner}/${text%/}" ;;
+            esac
             release="${target#"${runner}"/externals.}"
             cached="${target#/opt/runner-cache/}"
-            if [ -L "${target}" ] || [ ! -d "${target}" ] || { { [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ]; } && [ "${cached}" = "${target}" ]; }; then
-              echo "::error title=Audit model::the immutability check found the externals link ${runner//[[:cntrl:]%]/?}/externals resolving to ${target//[[:cntrl:]%]/?}, want a directory, itself no link, ${runner//[[:cntrl:]%]/?}/externals.<version> or below /opt/runner-cache/: see runbook step 10"
+            if [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ] || { { [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ]; } && [ "${cached}" = "${target}" ]; }; then
+              echo "::error title=Audit model::the immutability check found the externals link ${runner//[[:cntrl:]%]/?}/externals with the text ${text//[[:cntrl:]%]/?}, resolving to ${target//[[:cntrl:]%]/?}, want a directory, itself no link, that the link's text names directly, ${runner//[[:cntrl:]%]/?}/externals.<version> or below /opt/runner-cache/: see runbook step 10"
               exit 1
             fi
             if [ "${cached}" != "${target}" ]; then
@@ -1455,12 +1460,28 @@ jobs:
             fi
             externals="${target}"
           fi
+          trees=("/home/runner/work/_actions/actions/upload-artifact")
+          for node in "${externals}"/node*/bin/node; do
+            if [ ! -f "${node}" ]; then
+              echo "::error title=Audit model::the immutability check found ${node//[[:cntrl:]%]/?}, which is no regular file, want each runner node a regular file: see runbook step 10"
+              exit 1
+            fi
+            trees+=("${node%/bin/node}")
+          done
+          for tree in "${trees[@]}"; do
+            if [ -L "${tree}" ]; then
+              echo "::error title=Audit model::the immutability check found a link at ${tree//[[:cntrl:]%]/?}, want the tree it locks a directory, itself no link: see runbook step 10"
+              exit 1
+            fi
+          done
+          parents=("/home/runner/work" "/home/runner/work/_actions" "/home/runner/work/_actions/actions" "/home/runner/work/_actions/actions/upload-artifact")
+          parents+=("${externals}" "${runner}" "${runner%/*}" "/home/runner/actions-runner")
           for dir in "${cache[@]}"; do
             if [ -L "${dir}" ]; then
               echo "::error title=Audit model::the immutability check found a link at ${dir//[[:cntrl:]%]/?}, on the way from the externals target ${externals//[[:cntrl:]%]/?} up to /opt/runner-cache: see runbook step 10"
               exit 1
             fi
-            if ! sudo /usr/bin/chown root:root -- "${dir}"; then
+            if ! sudo /usr/bin/chown -h root:root -- "${dir}"; then
               echo "::error title=Audit model::the immutability check could not make ${dir//[[:cntrl:]%]/?} root-owned: see runbook step 10"
               exit 1
             fi
@@ -1468,21 +1489,19 @@ jobs:
               echo "::error title=Audit model::the immutability check could not take the group and world write bits off ${dir//[[:cntrl:]%]/?}: see runbook step 10"
               exit 1
             fi
+            if [ -L "${dir}" ] || [ ! -d "${dir}" ]; then
+              echo "::error title=Audit model::the immutability check found ${dir//[[:cntrl:]%]/?} a link or no directory after it made it root-owned, want the directory it locked: see runbook step 10"
+              exit 1
+            fi
             info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${dir}")" || info="owner and mode unreadable"
             echo "the root-owned directory ${dir//[[:cntrl:]%]/?}: ${info}"
           done
-          trees=("/home/runner/work/_actions/actions/upload-artifact")
-          for node in "${externals}"/node*/bin/node; do
-            trees+=("${node%/bin/node}")
-          done
-          parents=("/home/runner/work" "/home/runner/work/_actions" "/home/runner/work/_actions/actions" "/home/runner/work/_actions/actions/upload-artifact")
-          parents+=("${externals}" "${runner}" "${runner%/*}" "/home/runner/actions-runner")
           for tree in "${trees[@]}"; do
             if ! sudo /usr/bin/chown -R root:root -- "${tree}"; then
               echo "::error title=Audit model::the immutability check could not make ${tree//[[:cntrl:]%]/?} root-owned: see runbook step 10"
               exit 1
             fi
-            if ! sudo /usr/bin/chmod -R a-w -- "${tree}"; then
+            if ! sudo /usr/bin/chmod -R a-w,go+rX -- "${tree}"; then
               echo "::error title=Audit model::the immutability check could not make ${tree//[[:cntrl:]%]/?} read-only: see runbook step 10"
               exit 1
             fi
@@ -1555,14 +1574,14 @@ jobs:
             *) version="" ;;
           esac
           if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]; then
-            echo "::error title=Audit model::the runner root check found the step's Runner.Worker at ${worker//[[:cntrl:]]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached: see runbook step 10"
+            echo "::error title=Audit model::the runner root check found the step's Runner.Worker at ${worker//[[:cntrl:]%]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached: see runbook step 10"
             exit 1
           fi
           runner="${worker%/bin/Runner.Worker}"
           part="${runner}"
           while :; do
             if [ -L "${part}" ]; then
-              echo "::error title=Audit model::the runner root check found a link at ${part//[[:cntrl:]]/?}, on the path of the step's Runner.Worker: see runbook step 10"
+              echo "::error title=Audit model::the runner root check found a link at ${part//[[:cntrl:]%]/?}, on the path of the step's Runner.Worker: see runbook step 10"
               exit 1
             fi
             case "${part}" in
@@ -1599,7 +1618,7 @@ jobs:
                 aowner="${ainfo% *}"
                 amode="${ainfo#* }"
                 if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ] || (( 8#${amode} & 8#022 )); then
-                  echo "::error title=Audit model::the cache directory check found ${ancestor//[[:cntrl:]%]/?} with owner ${aowner} and mode ${amode}, on the way from /opt/runner-cache/ to the externals target ${target//[[:cntrl:]%]/?}, want no link, root's ownership and no group or world write in each: see runbook step 10"
+                  echo "::error title=Audit model::the cache directory check found ${ancestor//[[:cntrl:]%]/?} with owner ${aowner} and mode ${amode}, on the way from /opt down to the externals target ${target//[[:cntrl:]%]/?}, want no link, root's ownership and no group or world write in each: see runbook step 10"
                   exit 1
                 fi
                 case "${ancestor}" in
@@ -1611,12 +1630,12 @@ jobs:
             externals="${target}"
           fi
           if [ ! -f "${externals}/node24/bin/node" ]; then
-            echo "::error title=Audit model::the runner node check found no regular file at ${externals//[[:cntrl:]]/?}/node24/bin/node, the node the upload action runs on: see runbook step 10"
+            echo "::error title=Audit model::the runner node check found no regular file at ${externals//[[:cntrl:]%]/?}/node24/bin/node, the node the upload action runs on: see runbook step 10"
             exit 1
           fi
           nodes=()
           for node in "${externals}"/node*/bin/node; do
-            shown="${node//[[:cntrl:]]/?}"
+            shown="${node//[[:cntrl:]%]/?}"
             part="${node}"
             while :; do
               if [ -L "${part}" ]; then
@@ -1648,7 +1667,7 @@ jobs:
               exit 1
             fi
             info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${node}")" || info="owner and mode unreadable"
-            echo "the runner node ${shown}: ${info//[[:cntrl:]]/?}"
+            echo "the runner node ${shown}: ${info//[[:cntrl:]%]/?}"
             nodes+=("${node}")
           done
           trap unreadable ERR
@@ -1667,7 +1686,7 @@ jobs:
           find "/home/runner/work/_actions/actions/upload-artifact" -printf '%y %p %l\0' | LC_ALL=C sort -z > "${RUNNER_TEMP}/actions.list"
           trap - ERR
           if [ -n "${links}" ]; then
-            echo "::error title=Audit model::the upload action's tree check found a link at ${links//[[:cntrl:]]/?}: see runbook step 10"
+            echo "::error title=Audit model::the upload action's tree check found a link at ${links//[[:cntrl:]%]/?}: see runbook step 10"
             exit 1
           fi
           sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list
@@ -1677,12 +1696,12 @@ jobs:
             exit 1
           fi
           if ! awk -v want="/home/runner/work/_actions/actions/upload-artifact/" 'index($0, want) == 67 { found = 1 } END { exit !found }' /srv/audit/actions.sha256; then
-            echo "::error title=Audit model::the manifest check found no digest of the upload action's code under /home/runner/work/_actions/actions/upload-artifact, whose entries are: $(find "/home/runner/work/_actions/actions/upload-artifact" -mindepth 1 -printf '%p ' | tr '[:cntrl:]' '?')see runbook step 10"
+            echo "::error title=Audit model::the manifest check found no digest of the upload action's code under /home/runner/work/_actions/actions/upload-artifact, whose entries are: $(find "/home/runner/work/_actions/actions/upload-artifact" -mindepth 1 -printf '%p ' | tr '[:cntrl:]%' '?')see runbook step 10"
             exit 1
           fi
           for node in "${nodes[@]}"; do
             if ! awk -v want="${node}" 'substr($0, 67) == want { found = 1 } END { exit !found }' /srv/audit/actions.sha256; then
-              echo "::error title=Audit model::the manifest check found no digest of the runner node ${node//[[:cntrl:]]/?}: see runbook step 10"
+              echo "::error title=Audit model::the manifest check found no digest of the runner node ${node//[[:cntrl:]%]/?}: see runbook step 10"
               exit 1
             fi
           done
@@ -1828,7 +1847,7 @@ jobs:
                 aowner="${ainfo% *}"
                 amode="${ainfo#* }"
                 if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ] || (( 8#${amode} & 8#022 )); then
-                  echo "::error title=Audit model::the cache directory check found a directory between /opt/runner-cache/ and the externals directory under the root ${recorded%%"${nl}"*}, want no link, root's ownership and no group or world write in each: see runbook step 10"
+                  echo "::error title=Audit model::the cache directory check found a directory between /opt and the externals directory below /opt/runner-cache/ under the root ${recorded%%"${nl}"*}, want no link, root's ownership and no group or world write in each: see runbook step 10"
                   exit 1
                 fi
                 case "${ancestor}" in
@@ -1844,7 +1863,7 @@ jobs:
             exit 1
           fi
           if [ ! -f "${externals}/node24/bin/node" ]; then
-            echo "::error title=Audit model::the runner node check found no regular file at ${externals//[[:cntrl:]]/?}/node24/bin/node, the node the upload action runs on: see runbook step 10"
+            echo "::error title=Audit model::the runner node check found no regular file at ${externals//[[:cntrl:]%]/?}/node24/bin/node, the node the upload action runs on: see runbook step 10"
             exit 1
           fi
           nodes=("${externals}"/node*/bin/node)
@@ -1854,7 +1873,7 @@ jobs:
             exit 1
           fi
           for node in "${nodes[@]}"; do
-            shown="${node//[[:cntrl:]]/?}"
+            shown="${node//[[:cntrl:]%]/?}"
             part="${node}"
             while :; do
               if [ -L "${part}" ]; then
