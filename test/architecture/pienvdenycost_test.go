@@ -599,15 +599,25 @@ const (
 	piPatternCostReference = `(?:'){400}x`
 
 	// piPatternCostReferenceGrowthLow and piPatternCostReferenceGrowthHigh hold the reference's own growth from
-	// piPatternCostShortLength to piPatternCostReferenceLength, best of piPatternCostRounds at each: a linear match
-	// grows about fourfold (4.1 on the VM), and a node outside these bounds runs the reference otherwise, which would
-	// move every bound in its units, so the check refuses to read them (the audit's N1). The upper bound was 6 until
-	// issue #893: under the load of three units' make check runs the VM measured 6.21 twice for the same linear
-	// match, with no pattern or engine changed, so the bound measured the machine. It is 8 now, the geometric middle
-	// of a linear match's 4 and a quadratic one's 16, as piPatternCostRatio is: load has to inflate a linear growth
-	// twofold to fail the check, and a quadratic growth has to be deflated twofold to pass it. The lower bound, 2, sits
-	// the same factor below 4: a match that barely grows with its subject is no linear one either
-	// (piReferenceGrowthIsLinear, TestPiReferenceGrowthIsLinear).
+	// piPatternCostShortLength to piPatternCostReferenceLength: a linear match grows about fourfold (4.1 on the VM),
+	// and a node outside these bounds runs the reference otherwise, which would move every bound in its units, so the
+	// check refuses to read them (the audit's N1).
+	//
+	// The estimator is the median of piPatternCostRounds per-round ratios, each round timing the cut and the whole
+	// back to back so that both share the round's load. Until issue #893 it was the best whole time over the best cut
+	// time, each the minimum over the rounds on its own: one burst across the whole runs inflated the numerator while
+	// one clean short cut run held the denominator down, the likely shape of the 6.21 the VM measured twice under the
+	// load of three units' make check runs. Not the minimum of the per-round ratios either: a round whose cut alone was
+	// loaded deflates its ratio, so the minimum would drift a linear 4 toward the lower bound and a quadratic 16 toward
+	// 8 under load, failing open; the median of five resists one or two disturbed rounds in either direction.
+	//
+	// The upper bound was 6 until issue #893 and is 8 now, the geometric middle of a linear match's 4 and a quadratic
+	// one's 16, as piPatternCostRatio is. On the failing side, load has to inflate a linear growth twofold to fail the
+	// check. On the passing side, a reference that is only partly non-linear, growing up to halfway toward quadratic on
+	// the log scale (below 8), passes it, on a calm machine as on a loaded one: the check catches a quadratic engine,
+	// not every non-linear one. The lower bound, 2, sits the same factor below 4: a match that barely grows with its
+	// subject is no linear one either (piReferenceGrowthIsLinear, TestPiReferenceGrowthIsLinear). If the log line shows
+	// the growth above 6 again, look at the estimator before widening the bound again.
 	piPatternCostReferenceGrowthLow  = 2.0
 	piPatternCostReferenceGrowthHigh = 8.0
 
@@ -864,8 +874,9 @@ func piQuadraticPatterns(t *testing.T, nodePath string, patterns []string, excep
 		Judged   int `json:"judged"`
 		// Unit is the best time node measured for the reference, in ms: what one reference unit is on this machine.
 		Unit float64 `json:"unit"`
-		// ReferenceGrowth is the reference's own best time over its whole subject against its best over the subject cut
-		// at piPatternCostShortLength: about 4 for the linear match it is.
+		// ReferenceGrowth is the median over the rounds of the reference's time over its whole subject against its time
+		// over the subject cut at piPatternCostShortLength in the same round: about 4 for the linear match it is. A NaN
+		// or infinite growth arrives as JSON null, so 0, which the verdict refuses.
 		ReferenceGrowth float64 `json:"referenceGrowth"`
 		Violations      []struct {
 			Kind      string  `json:"kind"`
@@ -889,7 +900,7 @@ func piQuadraticPatterns(t *testing.T, nodePath string, patterns []string, excep
 	// The reference is the yardstick of every bound, so it has to stay the linear match it was chosen as: a node whose
 	// engine runs it otherwise would move the floor, the total and every ceiling with it, silently (the audit's N1).
 	if !piReferenceGrowthIsLinear(answer.ReferenceGrowth) {
-		t.Fatalf("node's reference %q grew %.2f times from %d characters to %d, best of %d runs each, and a linear match grows about 4 times, a quadratic one about 16 (held between %.0f and %.0f): node runs the reference otherwise than the match it was chosen as, and every bound of the check is in its units, so choose a reference that is linear on this node and re-measure the bounds' VM equivalents (issues #866 and #893)",
+		t.Fatalf("node's reference %q grew %.2f times from %d characters to %d, the median of %d rounds' ratios, and a linear match grows about 4 times, a quadratic one about 16 (held between %.0f and %.0f: load has to inflate a linear growth twofold to land here, and a partly non-linear reference below the upper bound would have passed, so this is an engine near quadratic or one that barely grows): node runs the reference otherwise than the match it was chosen as, and every bound of the check is in its units, so choose a reference that is linear on this node and re-measure the bounds' VM equivalents (issues #866 and #893)",
 			piPatternCostReference, answer.ReferenceGrowth, piPatternCostShortLength, piPatternCostReferenceLength, piPatternCostRounds,
 			piPatternCostReferenceGrowthLow, piPatternCostReferenceGrowthHigh)
 	}
@@ -924,8 +935,11 @@ func piQuadraticPatterns(t *testing.T, nodePath string, patterns []string, excep
 
 // piReferenceGrowthIsLinear is the verdict the cost check reads the reference's own growth with, from
 // piPatternCostShortLength to piPatternCostReferenceLength: true when it lies between piPatternCostReferenceGrowthLow
-// and piPatternCostReferenceGrowthHigh, the growth a linear match answers on a calm or a loaded machine, and false for
-// one only a quadratic match or no match over the subject reaches (issue #893, the audit's N1).
+// and piPatternCostReferenceGrowthHigh, and false for a growth a linear match cannot produce: one that barely grows
+// with its subject, or one that grows more than halfway toward a quadratic match's sixteenfold on the log scale, or
+// none at all (NaN). Load has to inflate a linear growth twofold to be refused, and a reference that is only partly
+// non-linear, below 8, is accepted, calm or loaded: the verdict catches a quadratic engine, not every non-linear one
+// (issue #893, the audit's N1).
 func piReferenceGrowthIsLinear(growth float64) bool {
 	return growth >= piPatternCostReferenceGrowthLow && growth <= piPatternCostReferenceGrowthHigh
 }
@@ -1013,17 +1027,28 @@ const referenceTime = () => {
 	return used;
 };
 
-// The reference's own growth from the cut to the whole subject, best of rounds at both lengths: a linear match grows
-// about fourfold, and an engine that changed how it runs the reference answers something else here, which the
-// caller refuses instead of reading every bound in a yardstick that moved.
+// The median of an array of numbers, for any count: the middle one of an odd count, the mean of the two middle ones
+// of an even count, NaN for none.
+const median = (values) => {
+	const sorted = [...values].sort((a, b) => a - b);
+	const middle = Math.floor(sorted.length / 2);
+	if (sorted.length === 0) {
+		return NaN;
+	}
+	return sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+};
+
+// The reference's own growth from the cut to the whole subject, the median of the rounds' ratios: each round times the
+// cut and the whole back to back, so both share the round's load, and the median resists one or two disturbed rounds
+// in either direction. A linear match grows about fourfold, and an engine that changed how it runs the reference
+// answers something else here, which the caller refuses instead of reading every bound in a yardstick that moved.
 const referenceCut = referenceSubject.slice(0, doc.short);
-let bestReferenceCut = Infinity;
-let bestReferenceWhole = Infinity;
+const referenceRatios = [];
 for (let round = 0; round < doc.rounds; round++) {
-	bestReferenceCut = Math.min(bestReferenceCut, time(reference, referenceCut));
-	bestReferenceWhole = Math.min(bestReferenceWhole, referenceTime());
+	const cut = time(reference, referenceCut);
+	referenceRatios.push(referenceTime() / cut);
 }
-const referenceGrowth = bestReferenceWhole / bestReferenceCut;
+const referenceGrowth = median(referenceRatios);
 
 // Times every pair of a run once, in milliseconds, with the reference measured before the run, again whenever the
 // pairs since add up to doc.segment of its last time, and after the last pair. It answers the times, how many pairs
