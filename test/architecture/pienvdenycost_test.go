@@ -608,12 +608,15 @@ const (
 	// time, each the minimum over the rounds on its own: one burst across the whole runs inflated the numerator while
 	// one clean short cut run held the denominator down, the likely shape of the 6.21 the VM measured twice under the
 	// load of three units' make check runs. Not the minimum of the per-round ratios either: a round whose cut alone was
-	// loaded deflates its ratio, so the minimum would drift a linear 4 toward the lower bound and a quadratic 16 toward
-	// 8 under load, failing open; the median of five resists one or two disturbed rounds in either direction.
+	// loaded deflates its ratio, so the minimum would drift a quadratic 16 toward 8 under load, which fails open, and a
+	// linear 4 toward the lower bound, which fails the check on a linear match; the median of five resists one or two
+	// disturbed rounds in either direction.
 	//
 	// The upper bound was 6 until issue #893 and is 8 now, the geometric middle of a linear match's 4 and a quadratic
-	// one's 16, as piPatternCostRatio is. On the failing side, load has to inflate a linear growth twofold to fail the
-	// check. On the passing side, a reference that is only partly non-linear, growing up to halfway toward quadratic on
+	// one's 16, as piPatternCostRatio is. On the failing side, load has to double a calm linear growth of 4 to fail the
+	// check. Ten runs on the VM with the median estimator measured 3.37 to 5.85 (the 5.85 beside the rest of the cost
+	// tests in parallel), so the estimator alone brought the loaded reading under the old bound of 6, and 8 leaves it a
+	// further 1.4 times, not the 2 times the arithmetic against a calm 4 suggests. On the passing side, a reference that is only partly non-linear, growing up to halfway toward quadratic on
 	// the log scale (below 8), passes it, on a calm machine as on a loaded one: the check catches a quadratic engine,
 	// not every non-linear one. The lower bound, 2, sits the same factor below 4: a match that barely grows with its
 	// subject is no linear one either (piReferenceGrowthIsLinear, TestPiReferenceGrowthIsLinear). If the log line shows
@@ -687,7 +690,8 @@ const (
 	// runs is close to the pattern's own cost whichever run the load hit, and the extra runs stay with the few pairs
 	// above the floor (about two seconds for a quadratic pattern). Today's list rarely has any: the git prefix pattern
 	// at about 80 ms over "git repeated" can cross the floor under load, and is then measured again and judged linear,
-	// which costs a second and fails nothing.
+	// which costs a second and fails nothing. It must stay odd: the reference's growth is the median of this many
+	// per-round ratios, and the script's median takes the middle one of an odd count (issue #893).
 	piPatternCostRounds = 5
 
 	// piPatternCostTotalRounds is how many whole-list runs, at most, a case's total is read on, the first pass
@@ -899,8 +903,15 @@ func piQuadraticPatterns(t *testing.T, nodePath string, patterns []string, excep
 
 	// The reference is the yardstick of every bound, so it has to stay the linear match it was chosen as: a node whose
 	// engine runs it otherwise would move the floor, the total and every ceiling with it, silently (the audit's N1).
+	// A NaN or infinite growth arrives as JSON null, so 0: no yardstick at all, which is no engine that barely grows,
+	// and the check stops on it with its own message, still failing closed (the audit's L1).
+	if answer.ReferenceGrowth == 0 {
+		t.Fatalf("node answered no finite growth of the reference %q from %d characters to %d (JSON null: a NaN or infinite median of %d rounds' ratios, for instance a cut timed at zero), so the check has no yardstick: every bound of the check is in the reference's units, and a growth it cannot read is no evidence the reference is the linear match it was chosen as (issue #893): %q",
+			piPatternCostReference, piPatternCostShortLength, piPatternCostReferenceLength, piPatternCostRounds, out)
+	}
+
 	if !piReferenceGrowthIsLinear(answer.ReferenceGrowth) {
-		t.Fatalf("node's reference %q grew %.2f times from %d characters to %d, the median of %d rounds' ratios, and a linear match grows about 4 times, a quadratic one about 16 (held between %.0f and %.0f: load has to inflate a linear growth twofold to land here, and a partly non-linear reference below the upper bound would have passed, so this is an engine near quadratic or one that barely grows): node runs the reference otherwise than the match it was chosen as, and every bound of the check is in its units, so choose a reference that is linear on this node and re-measure the bounds' VM equivalents (issues #866 and #893)",
+		t.Fatalf("node's reference %q grew %.2f times from %d characters to %d, the median of %d rounds' ratios, and a linear match grows about 4 times, a quadratic one about 16 (held between %.0f and %.0f: load has to double a linear growth to reach the upper bound, and a partly non-linear reference stays below it, so a growth this far out is most likely an engine near quadratic or one that barely grows, though a machine loaded past that margin reads the same): node runs the reference otherwise than the match it was chosen as, and every bound of the check is in its units, so choose a reference that is linear on this node and re-measure the bounds' VM equivalents (issues #866 and #893)",
 			piPatternCostReference, answer.ReferenceGrowth, piPatternCostShortLength, piPatternCostReferenceLength, piPatternCostRounds,
 			piPatternCostReferenceGrowthLow, piPatternCostReferenceGrowthHigh)
 	}
@@ -937,7 +948,7 @@ func piQuadraticPatterns(t *testing.T, nodePath string, patterns []string, excep
 // piPatternCostShortLength to piPatternCostReferenceLength: true when it lies between piPatternCostReferenceGrowthLow
 // and piPatternCostReferenceGrowthHigh, and false for a growth a linear match cannot produce: one that barely grows
 // with its subject, or one that grows more than halfway toward a quadratic match's sixteenfold on the log scale, or
-// none at all (NaN). Load has to inflate a linear growth twofold to be refused, and a reference that is only partly
+// none at all (NaN). Load has to double a calm linear growth of 4 to be refused, and a reference that is only partly
 // non-linear, below 8, is accepted, calm or loaded: the verdict catches a quadratic engine, not every non-linear one
 // (issue #893, the audit's N1).
 func piReferenceGrowthIsLinear(growth float64) bool {
@@ -1027,15 +1038,14 @@ const referenceTime = () => {
 	return used;
 };
 
-// The median of an array of numbers, for any count: the middle one of an odd count, the mean of the two middle ones
-// of an even count, NaN for none.
+// The median of an odd count of numbers, the middle one, and NaN for none: doc.rounds is piPatternCostRounds, odd by
+// design, which this median relies on.
 const median = (values) => {
-	const sorted = [...values].sort((a, b) => a - b);
-	const middle = Math.floor(sorted.length / 2);
-	if (sorted.length === 0) {
+	if (values.length === 0) {
 		return NaN;
 	}
-	return sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+	const sorted = [...values].sort((a, b) => a - b);
+	return sorted[Math.floor(sorted.length / 2)];
 };
 
 // The reference's own growth from the cut to the whole subject, the median of the rounds' ratios: each round times the
