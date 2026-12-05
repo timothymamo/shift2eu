@@ -1702,6 +1702,8 @@ below: the status token pattern is linear now, and its 512-character bound is th
       and 201 ms at 8, 16, 32 and 64 KB, the same before and after the round; `gh" auth status -h h ` repeated now
       reaches the same curve (37 ms at 32 KB). maxCommandLength (32 KB) caps it far below the 1000 ms bound. A
       later fix could bound the run to `{0,512}` as reviewerPatterns 24 does; recorded, not fixed.
+      *Superseded by the 2026-12-05 amendment (issue #880) below: the run is bounded to `{0,512}`, a longer
+      segment is refused whole, and the pattern is linear.*
 - **Measured at the limit, issue #815's fifth round.** The inputs of `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes`
   pass, and twenty-five shapes measured by hand, both lists, Node 26.13.1, the most of three runs at load
   average 4.5 on 8 CPUs: `git {` 150 ms, `git ` 117 ms, `git ${` 113 ms, `gh pr {` 105 ms, `gh api ` 100 ms
@@ -1846,9 +1848,15 @@ segment past the bound is refused whole, the convention the reviewer list's git 
   allowed.
 - **No exception.** `piPatternCostExceptions` is empty, and `TestPiPatternCostExceptionsAreInTheList` pins its length
   at 0: a new entry is a decision to record here. The new `TestPiGhAuthStatusTokenPatternIsLinear` measures the
-  pattern over the cost test's "gh auth status" case at a quarter of the floor, where the unbounded pattern was judged
-  and grew about nineteenfold; the bounded one costs microseconds, stays below that floor, and is not judged.
+  pattern at a quarter of the floor over two cases. The first is the cost test's "gh auth status" case,
+  `gh auth status ` repeated, which matches at once through `{513}`; there the unbounded pattern was judged and grew
+  about fifteenfold (15.3 recorded, 15.6 re-measured). The second matches nothing: `gh auth status`, 160 ` -a` and a
+  `;`, repeated, a segment of 481 characters, so it covers the path that backtracks without a match. The bounded
+  pattern costs microseconds in both, stays below that floor, and is not judged.
 - **Rows.** `TestPiEnvDenyListRefusesPrintingTheEnvironment` holds the bound's edges: the flag after a run of 512 (`-t`,
-  `--show-token`, `-ht`) and of 513 (`-t`), and the bare segment of 513 and 600 characters.
+  `--show-token`, `-ht`) and of 513 (`-t`), and the bare segment of 513 and 600 characters. Three refused rows pin the
+  first branch's own cap: `-t` after a run of 509 characters, `--show-token` after 499 and `-ht` after 508, each a
+  whole segment of 512, which the second branch does not reach, so only the `{0,512}` branch refuses them and a cap
+  narrowed below the row's run leaves them refused by nothing. An allowed row holds a bare run of 512 characters.
 
 After the merge the maintainer runs `make vm-pi-tester`, since the installed copy of the list changes.
