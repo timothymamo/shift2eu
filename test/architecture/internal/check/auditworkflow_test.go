@@ -5356,19 +5356,19 @@ const (
 	// or a component of its path, which the session can rename after the record step ran (issue #847's
 	// audit finding M1, issue #853).
 	auditModelVerifyRootNoneBranch = `          if [ -z "${worker}" ]; then
-            echo "::error title=Audit model::the runner root check found no Runner.Worker among the step's ancestor processes, want the root /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10"
+            echo "::error title=Audit model::the runner root check found no Runner.Worker among the step's ancestor processes, want the root /srv/audit/node.paths records: ${rootshown}: see runbook step 10"
             exit 1
           fi
 `
 	auditModelVerifyRootPlaceBranch = `          if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]; then
-            echo "::error title=Audit model::the runner root check found no executing Runner.Worker at /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, want the root /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10"
+            echo "::error title=Audit model::the runner root check found no executing Runner.Worker at /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, want the root /srv/audit/node.paths records: ${rootshown}: see runbook step 10"
             exit 1
           fi
 `
 	auditModelVerifyRootLinkLoop = `          part="${runner}"
           while :; do
             if [ -L "${part}" ]; then
-              echo "::error title=Audit model::the runner root check found a link on the path of the step's Runner.Worker, want none, and the root /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10"
+              echo "::error title=Audit model::the runner root check found a link on the path of the step's Runner.Worker, want none, and the root /srv/audit/node.paths records: ${rootshown}: see runbook step 10"
               exit 1
             fi
             case "${part}" in
@@ -5407,7 +5407,7 @@ const (
 	// that may own every path under /home/runner, so it names its check and the root node.paths records,
 	// never the link's text or its target (issue #847's audit finding M1, issue #867's review).
 	auditModelVerifyExternalsRuleBranch = auditModelExternalsRuleCond +
-		"              echo \"::error title=Audit model::the link check found the externals link ${recorded%%\"${nl}\"*}/externals, want a link, named directly, to the directory ${recorded%%\"${nl}\"*}/externals.<version> under the root /srv/audit/node.paths records or to a root-owned directory below /opt/runner-cache/ that neither group nor world can write: see runbook step 10\"\n" +
+		"              echo \"::error title=Audit model::the link check found the externals link ${rootshown}/externals, want a link, named directly, to the directory ${rootshown}/externals.<version> under the root /srv/audit/node.paths records or to a root-owned directory below /opt/runner-cache/ that neither group nor world can write: see runbook step 10\"\n" +
 		"              exit 1\n" +
 		"            fi\n"
 	// auditModelExternalsHead and auditModelExternalsTail resolve the runner's externals directory around
@@ -5477,7 +5477,7 @@ const (
 		"                aowner=\"${ainfo% *}\"\n" +
 		"                amode=\"${ainfo#* }\"\n" +
 		"                if [ -L \"${ancestor}\" ] || [ \"${aowner}\" != 0 ] || [ -z \"${amode}\" ] || [ \"${amode}\" != \"${amode//[^0-7]/}\" ] || (( 8#${amode} & 8#022 )); then\n" +
-		"                  echo \"::error title=Audit model::the cache directory check found a directory between /opt and the externals directory below /opt/runner-cache/ under the root ${recorded%%\"${nl}\"*}, want no link, root's ownership and no group or world write in each: see runbook step 10\"\n" +
+		"                  echo \"::error title=Audit model::the cache directory check found a directory between /opt and the externals directory below /opt/runner-cache/ under the root ${rootshown}, want no link, root's ownership and no group or world write in each: see runbook step 10\"\n" +
 		"                  exit 1\n" +
 		"                fi\n" +
 		"                case \"${ancestor}\" in\n" +
@@ -5499,7 +5499,7 @@ const (
 	// directory be the one node.paths records, by the node24 line the record step always records, naming
 	// the recorded root alone (issue #867).
 	auditModelExternalsRecordedBranch = "          if [[ \"${nl}${recorded}${nl}\" != *\"${nl}${externals}/node24/bin/node${nl}\"* ]]; then\n" +
-		"            echo \"::error title=Audit model::the link check found an externals directory other than the one /srv/audit/node.paths records under the root ${recorded%%\"${nl}\"*}: see runbook step 10\"\n" +
+		"            echo \"::error title=Audit model::the link check found an externals directory other than the one /srv/audit/node.paths records under the root ${rootshown}: see runbook step 10\"\n" +
 		"            exit 1\n" +
 		"          fi\n"
 	auditModelNodeShownLine  = "            shown=\"${node//[[:cntrl:]%]/?}\"\n"
@@ -5580,9 +5580,15 @@ const (
 // re-locates must be the recorded one, and the node set it finds must be the recorded list, before any
 // node is checked or any digest is read; the node set's refusal names counts alone, never a path it found.
 const (
-	auditModelRecordedRead       = "          recorded=\"$(cat /srv/audit/node.paths)\" || { echo \"::error title=Audit model::the node set check could not read /srv/audit/node.paths: see runbook step 10\"; exit 1; }\n"
-	auditModelRootRecordedBranch = "          if [ \"${runner}\" != \"${recorded%%\"${nl}\"*}\" ]; then\n" +
-		"            echo \"::error title=Audit model::the runner root check found a root other than the one /srv/audit/node.paths records, ${recorded%%\"${nl}\"*}: see runbook step 10\"\n" +
+	auditModelRecordedRead = "          recorded=\"$(cat /srv/audit/node.paths)\" || { echo \"::error title=Audit model::the node set check could not read /srv/audit/node.paths: see runbook step 10\"; exit 1; }\n"
+	// auditModelRootRecordedLines take the recorded root, the recorded file's first line, into root, and its
+	// printable form into rootshown, once, before any refusal names it: the refusals print rootshown, whose
+	// control characters and % are ?, so no line of the recorded file starts a second workflow command and no
+	// %0A breaks an annotation's text (issue #882).
+	auditModelRootRecordedLines = "          root=\"${recorded%%\"${nl}\"*}\"\n" +
+		"          rootshown=\"${root//[[:cntrl:]%]/?}\"\n"
+	auditModelRootRecordedBranch = "          if [ \"${runner}\" != \"${root}\" ]; then\n" +
+		"            echo \"::error title=Audit model::the runner root check found a root other than the one /srv/audit/node.paths records, ${rootshown}: see runbook step 10\"\n" +
 		"            exit 1\n" +
 		"          fi\n"
 	auditModelNodesFound    = "          nodes=(\"${externals}\"/node*/bin/node)\n"
@@ -5773,6 +5779,7 @@ const auditModelVerifyBlock = "      - name: Verify the upload action's digests\
 	"          set -euo pipefail\n" +
 	"          nl=$'\\n'\n" +
 	auditModelRecordedRead +
+	auditModelRootRecordedLines +
 	auditModelWorkerWalk +
 	auditModelVerifyRootNoneBranch +
 	auditModelWorkerVersion +
@@ -6323,7 +6330,7 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 		{
 			name: "a verify step whose recorded-directory refusal prints the directory the session left",
 			doc: verifyStep(t, mutate(t, auditModelVerifyBlock, auditModelExternalsRecordedBranch,
-				strings.Replace(auditModelExternalsRecordedBranch, "under the root ${recorded%%\"${nl}\"*}",
+				strings.Replace(auditModelExternalsRecordedBranch, "under the root ${rootshown}",
 					"at ${externals//[[:cntrl:]]/?}", 1))),
 			want: []string{wants["externals recorded"]},
 			what: "the verify step that names the externals directory it resolved after the session, a path the " +
