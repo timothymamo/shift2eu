@@ -3308,8 +3308,9 @@ The model job's errors that point here are titled `Audit model`. What each means
     directory `<A>` between it and the target is a link, not root's, group- or world-writable, or
     unreadable, so whoever can write it could swap the target (the check walks up to and including
     `/opt` since issue #882; the immutable step, which runs before it, makes the target and every
-    directory up to `/opt/runner-cache` root's and go-w, but never touches `/opt`, so `<A>` = `/opt`
-    means the image changed `/opt` itself); each directory is read once, by one
+    directory up to `/opt/runner-cache` root's and go-w, and takes the group and world write bits off
+    `/opt` too (issue #901), so `<A>` = `/opt` means something changed `/opt` after that step); each
+    directory is read once, by one
     `stat -c '%u %a'`, and an empty owner and mode mean `stat` could not read it, which the check
     refuses (fail closed); report it as the line above. `the cache directory check found a directory between
     /opt and the externals directory below /opt/runner-cache/ under the root <R0>, want ...` (verify step): one of
@@ -3401,7 +3402,9 @@ The model job's errors that point here are titled `Audit model`. What each means
   47506680929). It binds the runner root and resolves the externals directory itself, as the record
   step does (node.paths does not exist yet), and in the cache layout gives the externals target and
   every directory above it up to and including `/opt/runner-cache` to `root:root` without group or
-  world write (each directory alone, never `-R`, `chown -h`, each read again after its `chmod`); it
+  world write (each directory alone, never `-R`, `chown -h`, each read again after its `chmod`), after
+  taking the group and world write bits off `/opt` itself (`chmod go-w`, no `chown`; the hosted image
+  ships `/opt` root's with mode 777, run 47559443539, issue #901) and reading it again; it
   gives the upload action's tree and each node's directory to `root:root` with no write bit, still
   readable and searchable by group and world (`chmod -R a-w,go+rX`), and sets the immutable flag (`chattr
   +i`) on `/home/runner/work`, `_actions`, `_actions/actions`, `upload-artifact`, the externals
@@ -3412,7 +3415,8 @@ The model job's errors that point here are titled `Audit model`. What each means
   those directories during or after the job; read its log for:
   - in the immutable step, on the hosted image's cache layout, one line per cache directory, `the
     root-owned directory <D>: owner 0 (root), mode <octal> (<symbolic>)` with no `w` for group or
-    world, for `/opt/runner-cache/externals` and `/opt/runner-cache`; then, in the record step, `the
+    world, for `/opt` (first, `mode 755` where the image shipped 777), `/opt/runner-cache/externals`
+    and `/opt/runner-cache`; then, in the record step, `the
     externals target /opt/runner-cache/externals: owner 0, mode 755` (or another mode without `022`);
   - in the immutable step, one line per tree, `the immutable tree <T>: owner 0 (root), mode <octal>
     (<symbolic>)` with no `w` in the symbolic mode, for `/home/runner/work/_actions/actions/upload-artifact`
@@ -3430,13 +3434,18 @@ The model job's errors that point here are titled `Audit model`. What each means
     `lsattr` failed before the session, nothing ran yet, so nothing to rotate. The filesystem may not
     carry the flag (`Operation not supported`), or `/usr/bin/chattr` or `/usr/bin/lsattr` is missing from
     the image (e2fsprogs). `the immutability check could not take the group and world write bits off
-    <D>` is the same for a cache directory's `chmod go-w`. `the immutability check found no
+    <D>` is the same for a cache directory's `chmod go-w`, and `... could not take the group and world
+    write bits off /opt` for `/opt`'s; `... found /opt with owner <uid> and mode <octal>, the directory
+    the cache chain it locks hangs from, still a link, not root's or writable by group or world after
+    the step took the write bits off, ...` means its `chmod go-w` left `/opt` as it was or it was
+    swapped while the step ran: keep the log and report it. `the immutability check found no
     Runner.Worker ...`, `... found the step's Runner.Worker at <W>, want ...`, `... found a link at <P>,
     on the path of the step's Runner.Worker`, `... found the externals link <R>/externals with the text
     <X>, resolving to <D>, want ...` (also a chain of links, whose text names another path than
     `<D>`), `... found /opt with owner <uid> and mode <octal>, the directory the cache chain it locks
-    hangs from, want no link, root's ownership and no group or world write` (cache layout only: `/opt`
-    is a link, not root's or writable by group or world; the step reads it and never changes it), `...
+    hangs from, want no link, root's ownership and a mode it reads as octal, before it takes the group
+    and world write bits off` (cache layout only: `/opt` is a link, not root's or of a mode `stat`
+    could not read; its write bits alone are no refusal here, the step takes them off later), `...
     found no regular file at <E>/node24/bin/node, the node the upload action runs on`, `... found <N>,
     which is no regular file, want each runner node a regular file` (a `<N>` ending in
     `node*/bin/node` means the externals directory holds no node) or `... found <T> a link or no
