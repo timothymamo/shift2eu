@@ -3612,6 +3612,11 @@ func (tree *auditRunnerTree) requireWorkerAncestry(t *testing.T, worker string) 
 func (tree *auditRunnerTree) rewrite(t *testing.T, script string) string {
 	t.Helper()
 
+	// The verify step's immutability checks go first, while the block still reads as the pinned one: the
+	// replacements below turn its first line's /home/runner into the tree's root, so the helper could no
+	// longer find the block and the step would run the checks over a tree it can never pass (issue #863).
+	script = auditStepWithoutTheImmutabilityChecks(t, script)
+
 	for _, replacement := range []struct{ old, val string }{
 		{old: "/home/runner", val: tree.root},
 		{old: "/srv/audit", val: tree.audit},
@@ -3637,16 +3642,18 @@ func (tree *auditRunnerTree) rewrite(t *testing.T, script string) string {
 		t.Fatalf("the step's script %q runs sudo, which this test cannot: the record and verify steps install their manifests with sudo install and nothing else, so the rewrite above covers every sudo of the two steps; a new sudo command is one this test has to read (issue #847)", script)
 	}
 
-	return auditStepWithoutTheImmutabilityChecks(t, script)
+	return script
 }
 
-// auditStepWithoutTheImmutabilityChecks returns the verify step's script without the immutability checks issue
-// #863 adds to it: the owner they check is root's and the tree's is the test's own uid's, chattr needs root to
+// auditStepWithoutTheImmutabilityChecks returns the script without the immutability checks issue #863 adds to
+// the verify step: the owner they check is root's and the tree's is the test's own uid's, chattr needs root to
 // set the immutable flag, the flag needs a filesystem that carries it, and a tree the test may write is
 // writable by nobody but root, so no default test can satisfy the checks or tell a refusal of them from a
-// refusal of the tree. The block is pinned line by line by check.AuditWorkflow, in both steps (issue #863), and
-// this file runs everything else the step does over a real tree. A script that holds part of the block alone
-// fails the case: the block is dropped whole or not at all.
+// refusal of the tree. The block is pinned line by line by check.AuditWorkflow, in the step that sets it and in
+// the verify step (issue #863), and this file runs everything else the verify step does over a real tree. A
+// script that holds part of the block alone fails the case: the block is dropped whole or not at all. Every
+// other step this file runs, the record step included, holds no block, so a script without it comes back
+// unchanged: the checks are the verify step's, and the static check refuses their absence from the workflow.
 func auditStepWithoutTheImmutabilityChecks(t *testing.T, script string) string {
 	t.Helper()
 
@@ -3659,8 +3666,8 @@ func auditStepWithoutTheImmutabilityChecks(t *testing.T, script string) string {
 
 	start := slices.Index(lines, block[0])
 	if start < 0 {
-		// The workflow does not hold the checks yet: the step runs as it ships, and the static check is where
-		// their absence is refused (issue #863).
+		// Another step's script, which runs as it ships, or a workflow that does not hold the checks yet: the
+		// static check is where their absence is refused (issue #863).
 		return script
 	}
 
