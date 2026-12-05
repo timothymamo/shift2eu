@@ -64,6 +64,19 @@ const (
 	gcpProjectNumber = "123456789012"
 )
 
+// gcpBuildControlCharacterAnswer is the answer the fake gives `gcloud redis
+// clusters list` in the row whose build fails (issue #887): the replica count of
+// the cluster the shared asset listing holds is a string holding U+009B, the C1
+// CSI, where gcp.jq adds the count to a number, which quotes the value in the
+// type error the build writes to stderr. The JSON escape is the answer's own, the
+// way the CLI writes it, and the value is short on purpose: jq shortens a value
+// an error text quotes, and the byte has to survive that.
+const gcpBuildControlCharacterAnswer = `[{"name":"projects/example-project/locations/europe-west1/clusters/sessions","shardCount":3,"replicaCount":"a\u009bb","nodeType":"REDIS_HIGHMEM_MEDIUM"}]`
+
+// gcpBuildErrorText is the part of that type error that survives the filter: a
+// build's text is filtered, never dropped (issue #887).
+const gcpBuildErrorText = "cannot be added"
+
 // gcpScriptTools are the programs the script and the fake run: the script's own
 // utilities, jq, and the fake's cat, ln and sleep. Each run gets a PATH
 // directory of symlinks to exactly these, minus the ones its row leaves out, so
@@ -1512,6 +1525,27 @@ func TestInventoryScriptGCP(t *testing.T) {
 		wantNoCollectCall(t, run)
 	})
 
+	t.Run("a failed sign-in shows its stderr with the control characters stripped", func(t *testing.T) {
+		// gcloud projects describe runs outside a step, so its stderr reaches the
+		// terminal as the CLI wrote it: an error text can carry a terminal escape, an
+		// OSC title sequence, a carriage return or a C1 byte, and the run shows it
+		// through show_err instead (issue #887). The outcome is the failed sign-in's,
+		// as the row above pins it; what this row adds is what reaches stderr.
+		run := runGCPScript(t, scriptRunOptions{env: withEnv(
+			map[string]string{"SHIFT2EU_FAKE_GCLOUD_FAIL": "projects describe"},
+			"SHIFT2EU_FAKE_GCLOUD_FAIL_STDERR_FILE", controlCharacterStderrFile(t))})
+
+		wantExit(t, run, 4)
+
+		if !strings.Contains(run.stderr, "projects describe") {
+			t.Errorf("stderr = %q, want the sign-in check's own failure still named (PRD #828, Sign-in)", run.stderr)
+		}
+
+		wantControlCharactersStripped(t, run)
+
+		wantNoCollectCall(t, run)
+	})
+
 	t.Run("the sign-in answer is discarded and never printed", func(t *testing.T) {
 		run := runGCPScript(t, scriptRunOptions{
 			overrideKey:    "projects describe",
@@ -1742,6 +1776,34 @@ func TestInventoryScriptGCP(t *testing.T) {
 				wantNoStagedInventory(t, run.outDir(), "gcp")
 			})
 		}
+	})
+
+	t.Run("a failed build's jq error text is shown with its control characters stripped", func(t *testing.T) {
+		// The redis cluster the shared asset listing holds answers a replica count
+		// that is a string holding U+009B, the C1 CSI: gcp.jq adds the count to a
+		// number and quotes the value in the type error the build writes to stderr,
+		// and jq prints a C1 byte raw (a C0 one it escapes), so a build that fails on
+		// it writes the byte to the terminal unfiltered (issue #887). The run keeps
+		// the failed build's outcome, as the row above pins it; what this row adds is
+		// what reaches stderr: the build's own text, its control characters filtered
+		// out rather than the text dropped.
+		run := runGCPScript(t, scriptRunOptions{
+			overrideKey:    "redis clusters list",
+			overrideStdout: gcpBuildControlCharacterAnswer,
+		})
+
+		wantExit(t, run, 5)
+
+		if !strings.Contains(run.stderr, "the build failed") {
+			t.Errorf("stderr = %q, want it naming the failed build (PRD #828, exit 5)", run.stderr)
+		}
+
+		if !strings.Contains(run.stderr, gcpBuildErrorText) {
+			t.Errorf("stderr = %q, want the build's own jq error text %q: a build that fails is still shown, and its text filtered rather than dropped (issue #887)",
+				run.stderr, gcpBuildErrorText)
+		}
+
+		wantNoControlRunes(t, run.stderr)
 	})
 
 	t.Run("a mktemp that fails exits 5, says where the raw output is and keeps it", func(t *testing.T) {
