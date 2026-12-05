@@ -448,6 +448,95 @@ func checkJSONDocument(t *testing.T, run result, tc jsonCase, wantVersion int) {
 	}
 }
 
+// TestAssessJSONPlanMinimumStorage pins issue #870 end to end: a database
+// resource smaller than the fewest GiB UpCloud sells its plan with carries that
+// minimum in the JSON report's plan object, beside the storage the plan includes
+// and the plan's price, so a reader of the estimated price sees why the storage
+// was rounded up (ADR 0055). The estimate's billedStorageGiB names the size it
+// was billed at, and the document is schemaVersion 3, what a run without
+// --schema-version writes. A resource at or above the minimum has the same plan
+// and the same minimum in its plan object, but its estimate writes no
+// billedStorageGiB: the key names a size the estimate raised, not the plan's.
+func TestAssessJSONPlanMinimumStorage(t *testing.T) {
+	t.Parallel()
+
+	got := assess(t, upcloudKey, filepath.Join("testdata", "inventory-database-minimum.json"),
+		"--format", jsonFormat)
+	checkJSONDocument(t, got, jsonCase{
+		kind:          "assessment",
+		inventoryName: "inventory-database-minimum.json",
+	}, schemaVersionCurrent)
+
+	var document struct {
+		Resources []struct {
+			ID   string `json:"id"`
+			Plan *struct {
+				MinimumStorageGiB *int64 `json:"minimumStorageGiB"`
+			} `json:"plan"`
+			Estimate *struct {
+				BilledStorageGiB *int64 `json:"billedStorageGiB"`
+			} `json:"estimate"`
+		} `json:"resources"`
+	}
+
+	if err := json.Unmarshal([]byte(got.stdout), &document); err != nil {
+		t.Fatalf("decoding the document: %v", err)
+	}
+
+	if len(document.Resources) != 2 {
+		t.Fatalf("the document holds %d resources, want 2:\n%s", len(document.Resources), got.stdout)
+	}
+
+	// Both resources are the same shape, so UpCloud covers them with the same
+	// plan and its minimum. Only the 5 GiB one is below that minimum, so only its
+	// estimate names the size it was billed at.
+	billed := int64(10)
+	want := []struct {
+		id               string
+		billedStorageGiB *int64
+	}{
+		{id: "db-orders", billedStorageGiB: &billed},
+		{id: "db-reports"},
+	}
+
+	byID := make(map[string]int, len(document.Resources))
+	for i, resource := range document.Resources {
+		byID[resource.ID] = i
+	}
+
+	for _, tc := range want {
+		index, ok := byID[tc.id]
+		if !ok {
+			t.Fatalf("the document holds no resource %q:\n%s", tc.id, got.stdout)
+		}
+
+		resource := document.Resources[index]
+
+		if resource.Plan == nil {
+			t.Fatalf("%q writes no plan object, want the estimated plan:\n%s", tc.id, got.stdout)
+		}
+
+		if resource.Plan.MinimumStorageGiB == nil {
+			t.Fatalf("%q plan object writes no minimumStorageGiB, want the 10 GiB UpCloud sells the plan with:\n%s",
+				tc.id, got.stdout)
+		}
+
+		if *resource.Plan.MinimumStorageGiB != 10 {
+			t.Errorf("%q plan.minimumStorageGiB = %d, want 10", tc.id, *resource.Plan.MinimumStorageGiB)
+		}
+
+		if resource.Estimate == nil {
+			t.Fatalf("%q writes no estimate object:\n%s", tc.id, got.stdout)
+		}
+
+		if diff := cmp.Diff(tc.billedStorageGiB, resource.Estimate.BilledStorageGiB); diff != "" {
+			t.Errorf("%q estimate.billedStorageGiB mismatch (-want +got):\n%s", tc.id, diff)
+		}
+	}
+
+	testutil.Golden(t, goldenPath("assess-plan-minimum-json-v3.golden"), []byte(got.stdout))
+}
+
 // TestAssessMarkdownFormatIsDefault pins that --format markdown is what a run
 // without --format writes, byte for byte, and that the output is that target's
 // golden report: the flag changes the output only when it names json.

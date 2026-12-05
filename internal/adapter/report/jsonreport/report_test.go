@@ -2998,3 +2998,165 @@ func TestReportBilledCount(t *testing.T) {
 		}
 	})
 }
+
+// planMinimumAssessment is an assessment with three resources: one whose
+// chosen plan the target sells with no fewer than 80 GiB of storage, one whose
+// plan states no minimum, and one no plan is large enough for, whose largest
+// plan the target sells with no fewer than 250 GiB (issue #870, ADR 0055).
+func planMinimumAssessment() assessment.Assessment {
+	database := &estimate.Estimate{
+		Region:    testutil.PricedDefaultRegion,
+		Estimated: true,
+		Plan: &estimate.Plan{
+			Name:              "DB-M",
+			VCPUs:             2,
+			MemoryMilliGiB:    4000,
+			MinimumStorageGiB: 80,
+			Priced:            true,
+			Price:             estimate.FromAmount(200000),
+		},
+		Monthly:          estimate.FromAmount(260000),
+		Breakdown:        estimate.Breakdown{Plan: estimate.FromAmount(200000), Storage: estimate.FromAmount(60000)},
+		CountAssumed:     true,
+		HoursAssumed:     true,
+		BilledStorageGiB: 80,
+	}
+
+	plain := &estimate.Estimate{
+		Region:    testutil.PricedDefaultRegion,
+		Estimated: true,
+		Plan: &estimate.Plan{
+			Name: "DB-S", VCPUs: 2, MemoryMilliGiB: 4000, Priced: true, Price: estimate.FromAmount(200000),
+		},
+		Monthly:      estimate.FromAmount(200000),
+		Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(200000)},
+		CountAssumed: true,
+		HoursAssumed: true,
+	}
+
+	// No plan is large enough: the estimate names no chosen plan but the largest
+	// one, which is the plan the document writes and takes the minimum from.
+	largest := &estimate.Estimate{
+		Region: testutil.PricedDefaultRegion,
+		Reason: estimate.NoPlanLargeEnough,
+		Largest: &estimate.Plan{
+			Name:              "DB-XL",
+			VCPUs:             8,
+			MemoryMilliGiB:    32000,
+			MinimumStorageGiB: 250,
+			Priced:            true,
+			Price:             estimate.FromAmount(800000),
+		},
+	}
+
+	return assessment.Assessment{
+		Target:         reportTarget,
+		Snapshot:       testutil.PricedSnapshot(),
+		Source:         sourceName,
+		EstimateRegion: testutil.PricedDefaultRegion,
+		Summary:        assessment.Summary{Direct: 3, Total: 3},
+		Verdicts: []assessment.Verdict{
+			{
+				Resource: inventory.Resource{
+					ID: "db-minimum", RawType: "AWS::RDS::DBInstance",
+					Category: taxonomy.DatabasePostgreSQL, Region: "eu-west-1",
+					Size: &inventory.Size{VCPUs: sized(2), MemoryGiB: sized(4), StorageGiB: sized(5)},
+				},
+				Fit:          mapping.Direct,
+				BestOffering: "Example PostgreSQL",
+				Estimate:     database,
+			},
+			{
+				Resource: inventory.Resource{
+					ID: "db-plain", RawType: "AWS::RDS::DBInstance",
+					Category: taxonomy.DatabasePostgreSQL, Region: "eu-west-1",
+					Size: &inventory.Size{VCPUs: sized(2), MemoryGiB: sized(4)},
+				},
+				Fit:          mapping.Direct,
+				BestOffering: "Example PostgreSQL",
+				Estimate:     plain,
+			},
+			{
+				Resource: inventory.Resource{
+					ID: "db-largest", RawType: "AWS::RDS::DBInstance",
+					Category: taxonomy.DatabasePostgreSQL, Region: "eu-west-1",
+					Size: &inventory.Size{VCPUs: sized(8), MemoryGiB: sized(32), StorageGiB: sized(400)},
+				},
+				Fit:          mapping.Direct,
+				BestOffering: "Example PostgreSQL",
+				Estimate:     largest,
+			},
+		},
+		Total: &estimate.Total{Monthly: estimate.FromAmount(460000), Estimated: 2, Resources: 3},
+	}
+}
+
+// TestReportPlanMinimumStorageGiB pins the minimum the target sells a plan with
+// in the report's plan object (issue #870, ADR 0055): schemaVersion 3 writes
+// minimumStorageGiB, an integer, when the plan states one and no key at all when
+// it does not, and version 2, which predates the key, never writes it. The
+// version 3 schema allows no other key in the plan object, so its acceptance of
+// the document pins that the key is declared there.
+func TestReportPlanMinimumStorageGiB(t *testing.T) {
+	t.Parallel()
+
+	t.Run("version 3 writes the plan's minimum", func(t *testing.T) {
+		t.Parallel()
+
+		got := renderVersion(t, planMinimumAssessment(), analysis.ReportMeta{InventoryName: inventoryFileName},
+			jsonreport.Version3)
+		checkDocument(t, got)
+		checkDocumentAgainstSchema(t, got, "assessment-v3.schema.json")
+
+		document := decodeJSON(t, got)
+
+		wantKeys := []string{
+			"includedStorageGiB", "memoryGiB", "minimumStorageGiB", "name", "price", "vcpus",
+		}
+		if diff := cmp.Diff(wantKeys, objectKeysAt(t, document, extend(resourceIndex(t, document, "db-minimum"),
+			"plan")...)); diff != "" {
+			t.Errorf("the plan object's keys mismatch (-want +got):\n%s", diff)
+		}
+
+		if diff := cmp.Diff(float64(80), valueAt(t, document,
+			extend(resourceIndex(t, document, "db-minimum"), "plan", "minimumStorageGiB")...)); diff != "" {
+			t.Errorf("plan.minimumStorageGiB mismatch (-want +got):\n%s", diff)
+		}
+
+		// The document names the largest plan when no plan is large enough: the
+		// minimum is that plan's, so reading the chosen plan here would write
+		// nothing at all.
+		if diff := cmp.Diff(float64(250), valueAt(t, document,
+			extend(resourceIndex(t, document, "db-largest"), "plan", "minimumStorageGiB")...)); diff != "" {
+			t.Errorf("the largest plan's minimumStorageGiB mismatch (-want +got):\n%s", diff)
+		}
+
+		t.Run("a plan without a minimum writes no key", func(t *testing.T) {
+			t.Parallel()
+
+			keys := objectKeysAt(t, document, extend(resourceIndex(t, document, "db-plain"), "plan")...)
+			if slices.Contains(keys, "minimumStorageGiB") {
+				t.Errorf("the plain plan's keys = %q, want no minimumStorageGiB: the plan states no minimum", keys)
+			}
+		})
+
+		testutil.Golden(t, "testdata/report-plan-minimum-v3.golden", got)
+	})
+
+	t.Run("version 2 writes no minimum", func(t *testing.T) {
+		t.Parallel()
+
+		got := render(t, planMinimumAssessment(), analysis.ReportMeta{InventoryName: inventoryFileName})
+		checkDocument(t, got)
+		checkDocumentAgainstSchema(t, got, "assessment-v2.schema.json")
+
+		document := decodeJSON(t, got)
+
+		for _, id := range []string{"db-minimum", "db-plain", "db-largest"} {
+			keys := objectKeysAt(t, document, extend(resourceIndex(t, document, id), "plan")...)
+			if slices.Contains(keys, "minimumStorageGiB") {
+				t.Errorf("%q plan keys = %q, want no minimumStorageGiB: version 2 predates the key", id, keys)
+			}
+		}
+	})
+}

@@ -76,12 +76,15 @@ type relation struct {
 
 // plan is the plan an estimate chose, or the largest plan when none is large
 // enough. Price is written only when the plan has a price in the estimate
-// region.
+// region. MinimumStorageGiB is the fewest GiB the target sells the plan's
+// storage at, written only when the plan states one and only in Version3
+// (ADR 0055, issue #870).
 type plan struct {
 	Name               string `json:"name"`
 	VCPUs              int64  `json:"vcpus"`
 	MemoryGiB          string `json:"memoryGiB"`
 	IncludedStorageGiB int64  `json:"includedStorageGiB"`
+	MinimumStorageGiB  int64  `json:"minimumStorageGiB,omitempty"`
 	Price              string `json:"price,omitempty"`
 }
 
@@ -227,15 +230,7 @@ func orEmpty(s []string) []string {
 // newPlan returns the plan e names: its chosen plan, or the largest plan when no
 // plan is large enough. It is nil when e is nil or names no plan.
 func newPlan(e *estimate.Estimate) *plan {
-	if e == nil {
-		return nil
-	}
-
-	p := e.Plan
-	if p == nil && e.Reason == estimate.NoPlanLargeEnough {
-		p = e.Largest
-	}
-
+	p := namedPlan(e)
 	if p == nil {
 		return nil
 	}
@@ -252,6 +247,30 @@ func newPlan(e *estimate.Estimate) *plan {
 	}
 
 	return out
+}
+
+// namedPlan returns the plan e names: its chosen plan, or the largest plan when
+// no plan is large enough. It is nil when e is nil or names no plan.
+func namedPlan(e *estimate.Estimate) *estimate.Plan {
+	if e == nil {
+		return nil
+	}
+
+	if e.Plan == nil && e.Reason == estimate.NoPlanLargeEnough {
+		return e.Largest
+	}
+
+	return e.Plan
+}
+
+// planMinimumStorageGiB returns the minimum storage of the plan e names, 0 when
+// it names none or the plan states no minimum (ADR 0055, issue #870).
+func planMinimumStorageGiB(e *estimate.Estimate) int64 {
+	if p := namedPlan(e); p != nil {
+		return p.MinimumStorageGiB
+	}
+
+	return 0
 }
 
 // estimateOffering returns the offering v's estimate is on when it is not v's

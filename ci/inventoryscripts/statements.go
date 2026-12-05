@@ -88,6 +88,11 @@ type splitter struct {
 	// function is the name of a function whose name() was just read: the {
 	// that follows opens its body.
 	function string
+	// cli, when set, is the source's CLI, whose words scanStatementCalls notes;
+	// pos is the index of the character being read and wordStart that of the
+	// word being read's first character.
+	cli            string
+	pos, wordStart int
 }
 
 // frame is one open nesting: the word or character that opened it and, for a
@@ -116,13 +121,29 @@ type scan struct {
 	// first word nor a pipeline element, nor inside a subshell, stands, or is
 	// empty.
 	nestedLoop string
+	// calls holds, per line index, the byte offsets of each word that is the
+	// source's CLI in command position (a statement's first word, after then,
+	// do, else, ;, |, && or a line break inside a compound command, or a
+	// substitution's first): the calls a wrapper goes in front of. Only
+	// scanStatementCalls fills it.
+	calls map[int][]int
+	// cliArgument is whether the CLI's word stands outside command position,
+	// as the program xargs runs: a call no wrapper in front of it could cover.
+	cliArgument bool
 }
 
 // scanStatement reads a statement's lines, which splitStatements took as one
 // statement, for what the generator writes and refuses (the scan's fields).
 func scanStatement(lines []string) (scan, error) {
-	found := scan{marks: map[int][]int{}}
-	s := splitter{commandPosition: true, atStart: true, scan: &found}
+	return scanStatementCalls(lines, "")
+}
+
+// scanStatementCalls reads a statement's lines as scanStatement does, and when
+// cli is set also notes where the source's CLI stands: its calls in command
+// position and whether it stands anywhere else.
+func scanStatementCalls(lines []string, cli string) (scan, error) {
+	found := scan{marks: map[int][]int{}, calls: map[int][]int{}}
+	s := splitter{commandPosition: true, atStart: true, scan: &found, cli: cli}
 
 	for i, line := range lines {
 		s.line = i
@@ -297,6 +318,7 @@ func continues(line string) bool {
 func (s *splitter) readLine(line string) (comment bool, err error) {
 	for i := 0; i < len(line) && !comment; i++ {
 		c := line[i]
+		s.pos = i
 
 		switch {
 		case s.inSingle:
@@ -520,6 +542,7 @@ func (s *splitter) dollar(line string, i int) (int, error) {
 func (s *splitter) addWord(c byte) {
 	if s.word.Len() == 0 {
 		s.wordAtCommand = s.commandPosition
+		s.wordStart = s.pos
 	}
 
 	s.word.WriteByte(c)
@@ -545,6 +568,14 @@ func (s *splitter) endWord() {
 
 	if s.scan != nil && s.wordAtCommand && slices.Contains(loopWords, word) && s.scan.nestedLoop == "" {
 		s.scan.nestedLoop = s.loopContext()
+	}
+
+	if s.scan != nil && s.cli != "" && word == s.cli {
+		if s.wordAtCommand {
+			s.scan.calls[s.line] = append(s.scan.calls[s.line], s.wordStart)
+		} else {
+			s.scan.cliArgument = true
+		}
 	}
 
 	function := s.function

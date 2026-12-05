@@ -3286,18 +3286,38 @@ The model job's errors that point here are titled `Audit model`. What each means
     other than the one /srv/audit/node.paths records, <R0>` (verify step): the worker that runs the
     verify step is not the one that ran the record step, or its directory moved.
   - `the link check found the externals link <R>/externals with the text <T>, resolving to <D>, want a
-    link to the directory <R>/externals.<version>, itself no link` (record step): `<R>/externals` is
-    the one link the steps allow, and only to `<R>/externals.<version>` (`<version>` letters, digits,
-    `.`, `_` and `-`, not dots alone), a directory named directly by its text `<T>` (absolute, or
-    relative to R, one trailing `/` allowed; a `./` prefix or a second `/` is refused), so a chain of links or a target that is itself a link is refused (issue #867, ADR
-    0040). `<T>` is what `readlink` printed and `<D>` what `readlink -f` resolved, control characters
-    and `%` as `?`. On a hosted runner it means the image lays its externals out differently from the
-    runner's self-update: do not widen the rule by hand; report the line in issue #867 (or a new issue
-    citing it), since the target it prints is what a follow-up decides on. `the link check found the
-    externals link <R0>/externals, want a link to the directory <R0>/externals.<version>, named
-    directly, under the root /srv/audit/node.paths records` (verify step): the session changed the link
-    or its target after the record step; the line names no path the session chose, so the link's text
-    and target are not in the log. `the link check found an externals directory other than the one
+    link to the directory <R>/externals.<version> or to a root-owned directory below /opt/runner-cache/
+    that neither group nor world can write, itself no link` (record step): `<R>/externals` is the one
+    link the steps allow, in two layouts. The first is `<R>/externals.<version>` (`<version>` letters,
+    digits, `.`, `_` and `-`, not dots alone), the runner's self-update (issue #867). The second is a
+    directory below `/opt/runner-cache/`, the hosted image's own cache (issue #869), owned by root
+    (uid 0) and writable by neither group nor world; `/opt/runner-cache` itself and a lookalike such as
+    `/opt/runner-cache-evil` are refused. In both the target is a directory named directly by its text
+    `<T>` (absolute, or relative to R, one trailing `/` allowed; a `./` prefix or a second `/` is
+    refused), so a chain of links or a target that is itself a link is refused (ADR 0040). `<T>` is what
+    `readlink` printed and `<D>` what `readlink -f` resolved, control characters and `%` as `?`. On a
+    hosted runner it means the image lays its externals out differently again, or its cache directory
+    lost its root owner or gained a group or world write bit: do not widen the rule by hand; report the
+    line in issue #869 (or a new issue citing it), since the target it prints is what a follow-up
+    decides on. Before the rule the record step prints `the externals target <D>: owner <uid>, mode
+    <octal>` for a target that is a directory, so the line above shows with the owner and the mode it
+    refused; an empty owner and mode mean `stat` could not read the target, which the rule refuses
+    (fail closed). `the cache directory check found <A> with owner <uid> and mode <octal>, on the way
+    from /opt/runner-cache/ to the externals target <D>, want no link, root's ownership and no group or
+    world write in each` (record step): the target passed the rule, but `/opt/runner-cache` or a
+    directory `<A>` between it and the target is a link, not root's, group- or world-writable, or
+    unreadable, so whoever can write it could swap the target; each directory is read once, by one
+    `stat -c '%u %a'`, and an empty owner and mode mean `stat` could not read it, which the check
+    refuses (fail closed); report it as the line above. `the cache directory check found a directory between
+    /opt/runner-cache/ and the externals directory under the root <R0>, want ...` (verify step): one of
+    those directories changed after the record step; it names no path the session chose; treat it as the
+    digest line below. Each node the record step accepts is printed on a plain line, `the runner node <N>:
+    owner <uid> (<user>), mode <octal> (<symbolic>)`, which shows the layout the run saw. `the link
+    check found the externals link <R0>/externals, want a link, named directly, to the directory
+    <R0>/externals.<version> under the root /srv/audit/node.paths records or to a root-owned directory
+    below /opt/runner-cache/ that neither group nor world can write` (verify step): the session changed
+    the link or its target after the record step; the line names no path the session chose, so the
+    link's text and target are not in the log. `the link check found an externals directory other than the one
     /srv/audit/node.paths records under the root <R0>` (verify step): the link now resolves to another
     directory than the record step digested, even one the rule allows, or a real directory stands in
     the link's place; treat either as the session tampering with the tree.

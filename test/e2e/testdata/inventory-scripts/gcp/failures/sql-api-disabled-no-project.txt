@@ -1,0 +1,7 @@
+ERROR: (gcloud.sql.instances.list) HTTPError 403: the request failed.
+- '@type': type.googleapis.com/google.rpc.ErrorInfo
+  domain: googleapis.com
+  metadata:
+    service: sqladmin.googleapis.com
+    serviceTitle: Cloud SQL Admin API
+  reason: SERVICE_DISABLED

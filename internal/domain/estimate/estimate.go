@@ -129,6 +129,10 @@ type Plan struct {
 	MemoryMilliGiB int64
 	// IncludedStorageGiB is the storage the plan includes, in GiB.
 	IncludedStorageGiB int64
+	// MinimumStorageGiB is the fewest GiB the target sells the plan's storage
+	// at (catalog.Plan.MinimumStorageGiB), 0 when it states none (ADR 0055,
+	// amended by issue #817).
+	MinimumStorageGiB int64
 	// Priced is true when the plan has a price in the estimate region. It is
 	// false for the plan of Reason NoPrice, and may be false for Largest.
 	Priced bool
@@ -945,6 +949,7 @@ func planOf(op offeredPlan, region string) *Plan {
 		VCPUs:              op.plan.VCPUs,
 		MemoryMilliGiB:     op.plan.MemoryMilliGiB,
 		IncludedStorageGiB: op.plan.IncludedStorageGiB,
+		MinimumStorageGiB:  op.plan.MinimumStorageGiB,
 	}
 
 	if a, ok := op.offering.PlanPrice(op.plan.Name, region); ok {

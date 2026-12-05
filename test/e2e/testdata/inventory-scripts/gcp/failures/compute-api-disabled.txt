@@ -1,0 +1,10 @@
+ERROR: (gcloud.compute.disks.list) HTTPError 403: Compute Engine API has not been used in project 123456789012 before or it is disabled. Enable it by visiting https://console.example.com/apis/api/compute.googleapis.com/overview?project=123456789012 then retry. If you enabled this API recently, wait a few minutes for the action to propagate to our systems and retry.
+- '@type': type.googleapis.com/google.rpc.ErrorInfo
+  domain: googleapis.com
+  metadata:
+    activationUrl: https://console.example.com/apis/api/compute.googleapis.com/overview?project=123456789012
+    consumer: projects/123456789012
+    containerInfo: '123456789012'
+    service: compute.googleapis.com
+    serviceTitle: Compute Engine API
+  reason: SERVICE_DISABLED

@@ -98,14 +98,15 @@ order. `retrieved` is the snapshot's UTC calendar date, `YYYY-MM-DD`, as the Mar
 *Amended (2026-11-18, [issue #247](https://github.com/timothymamo/shift2eu/issues/247)):* the
 **quantity rule**, which records the shape `schemaVersion` 2 already has and changes no field's type,
 name or value. A whole-number quantity is a JSON number, typed `integer` in the schema: counts, a plan's
-`vcpus` and `includedStorageGiB`, `billingCapHours` and `hoursBasis`. An exact decimal value is a JSON
+`vcpus` and `includedStorageGiB` (and, in version 3 since issue #870, `minimumStorageGiB`),
+`billingCapHours` and `hoursBasis`. An exact decimal value is a JSON
 string, typed `string` with a `pattern`: every amount of money (a plan's `price`, an estimate's
 `amount`, the `breakdown` parts, a `total`'s `amount`, a source `currencyCost`'s `amount`, each rounded
 to the cent, `"587.58"`) and every quantity that can be fractional (a plan's `memoryGiB`, `"0.5"`,
 `"1.875"`). No field is a fractional JSON number (`number`), so a consumer never reads a float that
 `encoding/json` or its own parser has rounded; it parses the strings as decimals. The current schemas
 state the rule in the description of every amount of money and every measured quantity, a plan's
-`vcpus`, `memoryGiB` and `includedStorageGiB`, `billingCapHours` and `hoursBasis` ("whole number" or
+`vcpus`, `memoryGiB`, `includedStorageGiB` and `minimumStorageGiB`, `billingCapHours` and `hoursBasis` ("whole number" or
 "exact decimal"); a count of resources (the `summary` counts, a `total`'s `estimated`, `resources`
 and `storageNotIncluded`, a `sourceCost`'s `covered`, every other `resources`) is whole by nature and
 says only what it counts. `schemaVersion` is left out of the rule too, but not as a count: it

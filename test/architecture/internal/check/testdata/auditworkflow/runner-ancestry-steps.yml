@@ -77,9 +77,34 @@
               *) direct="${runner}/${text%/}" ;;
             esac
             release="${target#"${runner}"/externals.}"
-            if [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ] || [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ]; then
-              echo "::error title=Audit model::the link check found the externals link ${runner//[[:cntrl:]%]/?}/externals with the text ${text//[[:cntrl:]%]/?}, resolving to ${target//[[:cntrl:]%]/?}, want a link to the directory ${runner//[[:cntrl:]%]/?}/externals.<version>, itself no link: see runbook step 10"
+            cached="${target#/opt/runner-cache/}"
+            owner=""
+            mode=""
+            if [ -d "${target}" ]; then
+              info="$(stat -c '%u %a' -- "${target}")" || info=""
+              owner="${info% *}"
+              mode="${info#* }"
+              echo "the externals target ${target//[[:cntrl:]%]/?}: owner ${owner}, mode ${mode}"
+            fi
+            if [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ] || { { [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ]; } && { [ "${cached}" = "${target}" ] || [ "${owner}" != 0 ] || [ -z "${mode}" ] || [ "${mode}" != "${mode//[^0-7]/}" ] || (( 8#${mode} & 8#022 )); }; }; then
+              echo "::error title=Audit model::the link check found the externals link ${runner//[[:cntrl:]%]/?}/externals with the text ${text//[[:cntrl:]%]/?}, resolving to ${target//[[:cntrl:]%]/?}, want a link to the directory ${runner//[[:cntrl:]%]/?}/externals.<version> or to a root-owned directory below /opt/runner-cache/ that neither group nor world can write, itself no link: see runbook step 10"
               exit 1
+            fi
+            if [ "${cached}" != "${target}" ]; then
+              ancestor="${target%/*}"
+              while :; do
+                ainfo="$(stat -c '%u %a' -- "${ancestor}")" || ainfo=""
+                aowner="${ainfo% *}"
+                amode="${ainfo#* }"
+                if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ] || (( 8#${amode} & 8#022 )); then
+                  echo "::error title=Audit model::the cache directory check found ${ancestor//[[:cntrl:]%]/?} with owner ${aowner} and mode ${amode}, on the way from /opt/runner-cache/ to the externals target ${target//[[:cntrl:]%]/?}, want no link, root's ownership and no group or world write in each: see runbook step 10"
+                  exit 1
+                fi
+                case "${ancestor}" in
+                  "/opt/runner-cache"/*) ancestor="${ancestor%/*}" ;;
+                  *) break ;;
+                esac
+              done
             fi
             externals="${target}"
           fi
@@ -98,6 +123,7 @@
               fi
               case "${part}" in
                 "/home/runner"/*) part="${part%/*}" ;;
+                "${externals}"/*) part="${part%/*}" ;;
                 *) break ;;
               esac
             done
@@ -119,6 +145,8 @@
               echo "::error title=Audit model::the node global folder check found ${shown%/bin/node}/lib/node, the third global folder of the runner node ${shown}: see runbook step 10"
               exit 1
             fi
+            info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${node}")" || info="owner and mode unreadable"
+            echo "the runner node ${shown}: ${info//[[:cntrl:]]/?}"
             nodes+=("${node}")
           done
           trap unreadable ERR
@@ -211,9 +239,33 @@
               *) direct="${runner}/${text%/}" ;;
             esac
             release="${target#"${runner}"/externals.}"
-            if [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ] || [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ]; then
-              echo "::error title=Audit model::the link check found the externals link ${recorded%%"${nl}"*}/externals, want a link to the directory ${recorded%%"${nl}"*}/externals.<version>, named directly, under the root /srv/audit/node.paths records: see runbook step 10"
+            cached="${target#/opt/runner-cache/}"
+            owner=""
+            mode=""
+            if [ -d "${target}" ]; then
+              info="$(stat -c '%u %a' -- "${target}" 2>/dev/null)" || info=""
+              owner="${info% *}"
+              mode="${info#* }"
+            fi
+            if [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ] || { { [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ]; } && { [ "${cached}" = "${target}" ] || [ "${owner}" != 0 ] || [ -z "${mode}" ] || [ "${mode}" != "${mode//[^0-7]/}" ] || (( 8#${mode} & 8#022 )); }; }; then
+              echo "::error title=Audit model::the link check found the externals link ${recorded%%"${nl}"*}/externals, want a link, named directly, to the directory ${recorded%%"${nl}"*}/externals.<version> under the root /srv/audit/node.paths records or to a root-owned directory below /opt/runner-cache/ that neither group nor world can write: see runbook step 10"
               exit 1
+            fi
+            if [ "${cached}" != "${target}" ]; then
+              ancestor="${target%/*}"
+              while :; do
+                ainfo="$(stat -c '%u %a' -- "${ancestor}" 2>/dev/null)" || ainfo=""
+                aowner="${ainfo% *}"
+                amode="${ainfo#* }"
+                if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ] || (( 8#${amode} & 8#022 )); then
+                  echo "::error title=Audit model::the cache directory check found a directory between /opt/runner-cache/ and the externals directory under the root ${recorded%%"${nl}"*}, want no link, root's ownership and no group or world write in each: see runbook step 10"
+                  exit 1
+                fi
+                case "${ancestor}" in
+                  "/opt/runner-cache"/*) ancestor="${ancestor%/*}" ;;
+                  *) break ;;
+                esac
+              done
             fi
             externals="${target}"
           fi
@@ -241,6 +293,7 @@
               fi
               case "${part}" in
                 "/home/runner"/*) part="${part%/*}" ;;
+                "${externals}"/*) part="${part%/*}" ;;
                 *) break ;;
               esac
             done
