@@ -3357,13 +3357,17 @@ func wantUnreadableRefusal(t *testing.T, run scriptRunBase, what, tool, path str
 // after a line feed. A cloud's error text — a resource's name, an API's answer —
 // can carry every one of those bytes, and the scripts echo it to the terminal.
 //
-// Its second line holds what has to survive the filter beside them: a tab, text
-// whose UTF-8 has a continuation byte in 0x80-0x9F ("ā" is c4 81, the em dash of
-// "—" e2 80 94), DEL, the two-byte C1 CSI c2 9b, and the bidi override U+202E
-// with the isolate U+2067, which a terminal reads as a display reordering and
-// not as text (issue #884, round 2).
+// Its second line holds, beside them, what has to survive the filter — a tab and
+// text whose UTF-8 has a continuation byte in 0x80-0x9F ("ā" is c4 81, the em
+// dash of "—" e2 80 94) — and what must not: DEL, the two-byte C1 CSI c2 9b, and
+// the bidi characters a terminal reads as a display reordering rather than as
+// text, one code point of each range the filter covers so a filter narrowed to
+// fewer of them fails a row: the marks U+200E and U+061C (the ARABIC LETTER
+// MARK), the line separator U+2028, the override U+202E and the embedding
+// U+202A, and the isolates U+2067 and U+2069 (issue #884, rounds 2 and 3).
 const controlCharacterStderrMessage = "denied: \x1b[31mred\x1b[0m \x1b]0;pwned\x07\r\x9bcode\n" +
-	"non-ASCII: ā café —\tafter the tab\x7fDEL \xc2\x9bC1 \xe2\x80\xae\xe2\x81\xa7bidi\n" +
+	"non-ASCII: ā café —\tafter the tab\x7fDEL \xc2\x9bC1 \xe2\x80\xae\xe2\x81\xa7bidi" +
+	"\xe2\x80\x8e\xe2\x80\xa8\xe2\x80\xaa\xe2\x81\xa9\xd8\x9c\n" +
 	"second line: still its own\n"
 
 // controlCharacterStderrSecondLine is that message's second line: the line feed
@@ -3379,9 +3383,10 @@ const controlCharacterStderrSecondLine = "second line: still its own"
 // ones are named byte for byte: a filter that works on bytes rather than on
 // code points cuts the continuation byte of "ā" and of the em dash and garbles
 // them, which is exactly what a message's own words must not suffer (issue
-// #884, round 2). The tab between them is named by neither (it is neither kept
-// nor dropped), so no word straddles it.
-var controlCharacterStderrVisible = []string{"denied:", "red", "non-ASCII: ā café —", "bidi"}
+// #884, round 2). The tab between them is named too, with the word after it: a
+// filter keeps a tab, the message's own column separator, so no word straddles a
+// gap the filter made (issue #884, round 3).
+var controlCharacterStderrVisible = []string{"denied:", "red", "non-ASCII: ā café —", "—\tafter the tab", "bidi"}
 
 // controlCharacterStderrText are the message's own phrases that no stderr may
 // hold when the run replaces the whole text with a fixed line: distinctive
@@ -3411,10 +3416,12 @@ func controlCharacterStderrFile(t *testing.T) string {
 // controlFormatRunes are the code points a message may not leave beside the C0,
 // DEL and C1 controls: the bidi and line-formatting characters that reorder what
 // a terminal shows without showing themselves, so a value can place text of its
-// own over the script's line (a Trojan-Source style display reordering): U+200E
-// and U+200F, U+2028 and U+2029, the embeddings and overrides U+202A to U+202E,
-// and the isolates U+2066 to U+2069 (issue #884, round 2).
+// own over the script's line (a Trojan-Source style display reordering): the
+// marks U+200E and U+200F, U+2028 and U+2029, the embeddings and overrides U+202A
+// to U+202E, the isolates U+2066 to U+2069, and U+061C, the ARABIC LETTER MARK, a
+// Bidi_Control of the same kind (issue #884, rounds 2 and 3).
 var controlFormatRunes = map[rune]bool{
+	'\u061c': true,
 	'\u200e': true, '\u200f': true,
 	'\u2028': true, '\u2029': true,
 	'\u202a': true, '\u202b': true, '\u202c': true, '\u202d': true, '\u202e': true,
