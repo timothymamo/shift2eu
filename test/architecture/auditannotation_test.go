@@ -870,12 +870,14 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 		},
 		// Bash starts a comment on an unquoted # that begins a word, and a # after the ) that closes a
 		// subshell, or after a redirection operator, < or >, begins one as a # after a blank does: that ) is an
-		// operator and ends the word before it, so the ) a reader takes for the substitution's end sits inside
-		// the comment, bash never runs the tr after it, and what the annotation prints is the command's own
-		// output, raw. The rule reads a # as a comment start only at the body's start and after a blank, |, (,
-		// ; or &, so each refused row below is accepted today and wants the line, as the rows above do (issue
-		// #894's review round 4, audit finding L1 and reviewer finding F1). A # that starts no word is no
-		// comment, so the last row, a ${x#pat} strip, stays accepted.
+		// operator and ends the word before it. After a ), the ) a reader takes for the substitution's end
+		// falls into the comment, bash never runs the tr after it, and the annotation prints the command's own
+		// output, raw; after a < or >, the redirection loses its target and bash rejects the line. Either way
+		// it is a line the rule cannot read, so it refuses it. The rule read a # as a comment start only at
+		// the body's start and after a blank, |, (, ; or &, so each refused row below wanted the line, as the
+		// rows above do (the bytes now sit in auditAnnotationCommentAfter; issue #894's review round 4, audit
+		// finding L1 and reviewer finding F1). A # that starts no word is no comment, so the last row, a
+		// ${x#pat} strip, stays accepted.
 		{
 			name: "a # comment after the ) of a subshell in a $(...), refused as the line",
 			code: []string{
@@ -1162,8 +1164,8 @@ const auditAnnotationNameExpanders = "$`\"'"
 // A known limit: the rule takes the mark, :: or ##[, as written literally, its bytes split by quotes at most. A
 // mark an expansion splits, as #${e}#[error] or ##${b}error], or one spelled with bash escapes, as :\:error,
 // $'\x3a\x3aerror' or printf '\072\072error', holds no mark the rule sees, so it passes although bash prints a
-// workflow command. Such a spelling is deliberate, no honest mistake; a follow-up issue tracks it (issue #894's
-// review round 4, reviewer finding F2 and audit finding L2).
+// workflow command. Such a spelling is deliberate, no honest mistake; a follow-up issue is to be filed for it
+// (issue #894's review round 4, reviewer finding F2 and audit finding L2).
 func auditAnnotationHoldsUnreadName(text string) bool {
 	for _, mark := range auditAnnotationCommandMarks {
 		for i := range len(text) {
