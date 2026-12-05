@@ -1178,10 +1178,12 @@ pass, most often with the grep tool or by writing the word out):
 | A name word of `printf -v` holding a quote, a backslash, a brace, a backtick or a `$` (`printf -v "$name" x`), any later word of `read` holding one (`read x "$y"`, `echo read 'x'`), and a gh api line with a quoted string followed by more than 120 unquoted characters and a write flag within 512 | reviewer | The name is spliced the same way; the bound keeps gh api's scanner linear | #815 5 |
 | Any `alias` word followed by an `=` on its line, any `hash` with an option holding `p` on its line (text included), and a bare mention of `BASH_ALIASES` or `BASH_CMDS` (`declare -p BASH_ALIASES`, `grep BASH_CMDS f`) | reviewer | They read the definitions bash runs, through quotes | #815 6 |
 | A line that names `BASH_CMDS[` or `BASH_ALIASES[` with an `=` up to 512 characters later (`echo "${BASH_CMDS[@]}"; x=1`) | reviewer | The lazy subscript reads up to 512 characters | #815 7 |
+| A `gh auth status` line with more than 512 characters after `status` and no newline, `;`, `&` or `\|` | shared | The bound that made the status token pattern linear | #880 |
 
 The one form this table leaves out on purpose is not a form: the shared gh-token pattern's cost, quadratic in
 `gh auth status ` repeated and capped far below the bound at 32 KB (#815 9). Issue #830 also pinned the tab
-forms of G3 below; see the amendment after this one.
+forms of G3 below; see the amendment after this one. *Superseded by the 2026-12-05 amendment (issue #880)
+below: the status token pattern is linear now, and its 512-character bound is the last row of the table above.*
 
 - **The documented false refusals are rows now** (G1). `git tag -l`, `git send-pack --dry-run`,
   `git replay --ref-action=print`, `git branch -a 'fix/*'`, `git branch -l 'fix/*'` and
@@ -1700,6 +1702,8 @@ forms of G3 below; see the amendment after this one.
       and 201 ms at 8, 16, 32 and 64 KB, the same before and after the round; `gh" auth status -h h ` repeated now
       reaches the same curve (37 ms at 32 KB). maxCommandLength (32 KB) caps it far below the 1000 ms bound. A
       later fix could bound the run to `{0,512}` as reviewerPatterns 24 does; recorded, not fixed.
+      *Superseded by the 2026-12-05 amendment (issue #880) below: the run is bounded to `{0,512}`, a longer
+      segment is refused whole, and the pattern is linear.*
 - **Measured at the limit, issue #815's fifth round.** The inputs of `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes`
   pass, and twenty-five shapes measured by hand, both lists, Node 26.13.1, the most of three runs at load
   average 4.5 on 8 CPUs: `git {` 150 ms, `git ` 117 ms, `git ${` 113 ms, `gh pr {` 105 ms, `gh api ` 100 ms
@@ -1821,4 +1825,38 @@ now measures node's CPU time relative to a reference match, best of several runs
 - **One named exception**: the `gh auth status` token pattern, recorded as quadratic in round 9 of issue #815 (about 40 to
   54 ms at 32 KB today, under 2 units), is exempt from the growth check alone, still counts in its case's total, and
   is held to its own ceiling of 10 units (about 250 ms) until a follow-up makes it linear. A second exception is a
-  decision to record here.
+  decision to record here. *Superseded by the 2026-12-05 amendment (issue #880) below: the pattern is linear and the
+  exception list is empty.*
+
+## Amendment (2026-12-05, issue #880): the `gh auth status` token pattern is linear, and has no exception
+
+The shared list's `gh auth status` token pattern read an unbounded `[^\n;&|]*` after `status`, so each `gh auth status`
+of a line scanned the rest of it and its cost grew with the square of the line's length. Its run is now bounded, and a
+segment past the bound is refused whole, the convention the reviewer list's git and gh segments already follow:
+
+```text
+\bgh['"\\]*[ \t]+auth[ \t]+(token|status([^\n;&|]{0,512}[ \t](-[A-Za-z]*t[A-Za-z]*|--show-token)|[^\n;&|]{513}))
+```
+
+- **At the bound.** A token flag (`-t`, `--show-token`, or a single-dash cluster holding a `t`, such as `-ht` or `-tah`)
+  whose blank before it ends a segment of at most 513 characters after `status` (a run of up to 512, then the blank) is
+  refused by the first branch, as before.
+- **Past the bound.** A `gh auth status` followed by 513 or more characters with no `\n`, `;`, `&` or `|` is refused by
+  the second branch whatever they hold, token flag or not. A flag further out than the first branch reads is always
+  behind 513 such characters, so no refused spelling is let through; a long status read that prints no token is the
+  accepted false refusal, and the shared `reason` says so. A run of exactly 512 characters with no flag is still
+  allowed.
+- **No exception.** `piPatternCostExceptions` is empty, and `TestPiPatternCostExceptionsAreInTheList` pins its length
+  at 0: a new entry is a decision to record here. The new `TestPiGhAuthStatusTokenPatternIsLinear` measures the
+  pattern at a quarter of the floor over two cases. The first is the cost test's "gh auth status" case,
+  `gh auth status ` repeated, which matches at once through `{513}`; there the unbounded pattern was judged and grew
+  about fifteenfold (15.3 recorded, 15.6 re-measured). The second matches nothing: `gh auth status`, 160 ` -a` and a
+  `;`, repeated, a segment of 481 characters, so it covers the path that backtracks without a match. The bounded
+  pattern costs microseconds in both, stays below that floor, and is not judged.
+- **Rows.** `TestPiEnvDenyListRefusesPrintingTheEnvironment` holds the bound's edges: the flag after a run of 512 (`-t`,
+  `--show-token`, `-ht`) and of 513 (`-t`), and the bare segment of 513 and 600 characters. Three refused rows pin the
+  first branch's own cap: `-t` after a run of 509 characters, `--show-token` after 499 and `-ht` after 508, each a
+  whole segment of 512, which the second branch does not reach, so only the `{0,512}` branch refuses them and a cap
+  narrowed below the row's run leaves them refused by nothing. An allowed row holds a bare run of 512 characters.
+
+After the merge the maintainer runs `make vm-pi-tester`, since the installed copy of the list changes.
