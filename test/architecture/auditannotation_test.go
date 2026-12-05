@@ -42,8 +42,12 @@ const auditAnnotationCommandMark = "::"
 // auditAnnotationLegacyCommandMark is how the legacy form of a workflow command starts: ##[ and then a letter,
 // as in ##[error], ##[warning] or ##[group]. The runner reads it, case-insensitively, at the start of a printed
 // line and un-escapes % in its data as it does in a ::<name> command's, so the rule judges it as it judges the
-// :: form (issue #894's review round, audit finding L5). A bash expansion that strips a prefix, ${x##* } or
-// ${x##[[:space:]]}, is no command: no letter follows its ##, or no [ does.
+// :: form (issue #894's review round, audit finding L5). The rule reads the source, not what bash prints, so
+// it refuses, deliberately, every shape that spells ##[ and a letter, or :: and a letter, outside an annotation
+// it reads, even where bash prints no command: a prefix strip whose pattern opens with a letter class, as
+// ${x##[a-z]*}, or an IPv6 literal such as fe80::a. That fails closed, and no current line holds one; write
+// the class as ${x##[[:lower:]]*}, where no letter follows the ##[, or keep the address out of the three steps.
+// A strip such as ${x##* } or ${x##[[:space:]]} is left alone: no [ follows its ##, or no letter does.
 const auditAnnotationLegacyCommandMark = "##["
 
 // auditAnnotationCommandMarks are the two ways a workflow command starts, each followed by a letter.
@@ -1078,8 +1082,10 @@ func auditAnnotationEchoes(line string) []auditAnnotationEcho {
 // text starts outside double quotes print one, on a line that is no comment (issue #863's audit, finding N1,
 // issue #894, items 1 and 2, and its review round, audit findings L3 and L5), and a command whose name bash
 // writes - an expansion, a substitution or a quote after the mark, or quotes between its bytes - wherever it
-// sits (issue #894's review round 3, audit finding N2). A bash prefix strip such as
-// ${built##* } holds no ##[ and a letter, so it is no command.
+// sits (issue #894's review round 3, audit finding N2). A bash prefix strip such as ${built##* } holds no ##[
+// and a letter, so the rule leaves it alone; one that does, as ${x##[a-z]*}, and an IPv6 literal such as
+// fe80::a are refused, deliberately, although bash prints no command for them: the check fails closed, and the
+// way around it is ${x##[[:lower:]]*} (issue #894's review round 3, audit finding N3 and reviewer finding N1).
 func auditAnnotationUnread(line string, echoes []auditAnnotationEcho) bool {
 	if strings.HasPrefix(strings.TrimSpace(line), "#") {
 		return false
@@ -1686,6 +1692,12 @@ func auditAnnotationArithmetic(expansion string) bool {
 // outside quotes, escapes, nested substitutions and subshell parentheses, so a tr that another command's
 // argument spells, or a stage after a command that printed the name as it is, renders nothing the annotation
 // prints (issue #894's review round, reviewer finding 1 and audit finding L2).
+//
+// The rule judges what the substitution prints on stdout, which is what the annotation holds: a stage that
+// writes to stderr (tee /dev/stderr, >&2) or an arithmetic error bash reports there is outside it, as it is for
+// any other line of the step (issue #894's review round 3, reviewer finding N2). A one-stage
+// $(tr '[:cntrl:]%' '?' < file) is refused on purpose: the rule wants the tr as the last stage of a pipeline,
+// which keeps its surface small, and no line needs the one-stage form (reviewer finding N3).
 func auditAnnotationTrPipeline(expansion string) bool {
 	if !strings.HasPrefix(expansion, "$(") || !strings.HasSuffix(expansion, ")") {
 		return false
