@@ -176,6 +176,10 @@ type auditJob struct {
 // auditFetchStep is the model job's one git step, whose script is pinned.
 const auditFetchStep = "Fetch the audited commit"
 
+// auditImmutableStep is the model job's step that makes the upload action's
+// tree and the runner's node immutable before the model session (issue #863).
+const auditImmutableStep = "Make the upload action's tree and the runner's node immutable"
+
 // secretValue is the expression that reads the secret name.
 func secretValue(name string) string { return "${{ secrets." + name + " }}" }
 
@@ -1353,10 +1357,126 @@ var (
 		bindingLines(verifyWorkerNoneMsg, verifyWorkerPlaceMsg, verifyWorkerLinkMsg),
 		scriptBranch("", rootRecordedCond, rootRecordedMsg),
 		verifyNodeLines(),
+		verifyImmutableLines,
 		scriptBranch("", verifyTreeCond, verifyTreeMsg),
 		scriptBranch("", verifyDigestsCond, verifyDigestsMsg),
 		scriptBranch("", noModulesCond, noModulesMsg),
 	)
+)
+
+// The immutable step and the verify step's immutability checks (issue #863,
+// ADR 0040, issue #853 item 11). While sudo still works and before the model
+// session, the immutable step reads the runner root and the nodes the record
+// step resolved from /srv/audit/node.paths (no second resolution), gives the
+// upload action's tree and each node's directory to root:root with no write
+// bit, and sets the immutable flag on the directories whose entries name them,
+// so no process the session leaves behind can replace, rename or unlink what
+// the verify step lets through. Each sudo call is a guard that names the
+// check, and every tree and directory is printed with its owner, mode and
+// flags, for the maintainer's first hosted run. The verify step then refuses
+// any entry of those trees that is not root:root, any entry but a link with a
+// write bit (a link's own mode is always 0777, and the node directories ship
+// bin/npm, bin/npx and bin/corepack as links), and any of the directories
+// without the i flag. Every path a message prints has its control characters
+// and % replaced, so no name starts a second workflow command.
+var (
+	immutableTreesLines = []string{
+		`trees=("/home/runner/work/_actions/actions/upload-artifact")`,
+	}
+	immutableParentsLines = []string{
+		`parents=("/home/runner/work/_actions" "/home/runner/work/_actions/actions" "/home/runner/work/_actions/actions/upload-artifact")`,
+	}
+	immutableInfo     = `info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${tree}")" || info="owner and mode unreadable"`
+	immutableTreeLine = `echo "the immutable tree ${tree//[[:cntrl:]%]/?}: ${info}"`
+	immutableParents  = `parents+=("${externals}" "${runner}" "${runner%/*}")`
+
+	immutableScript = slices.Concat(
+		[]string{
+			"set -euo pipefail",
+			`nl=$'\n'`,
+			`recorded="$(cat /srv/audit/node.paths)" || { echo "::error title=Audit model::the immutability check could not read /srv/audit/node.paths, the paths the record step resolved: see runbook step 10"; exit 1; }`,
+			`runner="${recorded%%"${nl}"*}"`,
+		},
+		scriptBranch("", `if [ -z "${runner}" ] || [ "${runner}" = "${recorded}" ]`,
+			"::error title=Audit model::the immutability check found no node on the lines /srv/audit/node.paths records, want the runner root on its first line and each node after it: see runbook step 10"),
+		immutableTreesLines,
+		[]string{
+			"while read -r node; do",
+			`  trees+=("${node%/bin/node}")`,
+			`done <<< "${recorded#*"${nl}"}"`,
+		},
+		immutableParentsLines,
+		[]string{
+			`externals="${trees[1]%/*}"`,
+			immutableParents,
+			`for tree in "${trees[@]}"; do`,
+		},
+		scriptBranch("  ", `if ! sudo /usr/bin/chown -R root:root -- "${tree}"`,
+			"::error title=Audit model::the immutability check could not make ${tree//[[:cntrl:]%]/?} root-owned: see runbook step 10"),
+		scriptBranch("  ", `if ! sudo /usr/bin/chmod -R a-w -- "${tree}"`,
+			"::error title=Audit model::the immutability check could not make ${tree//[[:cntrl:]%]/?} read-only: see runbook step 10"),
+		[]string{
+			"  " + immutableInfo,
+			"  " + immutableTreeLine,
+			"done",
+			`for parent in "${parents[@]}"; do`,
+		},
+		scriptBranch("  ", `if ! sudo /usr/bin/chattr +i -- "${parent}"`,
+			"::error title=Audit model::the immutability check could not set the i flag on ${parent//[[:cntrl:]%]/?}: see runbook step 10"),
+		scriptBranch("  ", `if ! flags="$(/usr/bin/lsattr -d -- "${parent}")"`,
+			"::error title=Audit model::the immutability check could not read the flags of ${parent//[[:cntrl:]%]/?}: see runbook step 10"),
+		[]string{
+			`  flags="${flags%%[[:space:]]*}"`,
+			`  info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${parent}")" || info="owner and mode unreadable"`,
+			`  echo "the immutable directory ${parent//[[:cntrl:]%]/?}: ${info}, flags ${flags}"`,
+			"done",
+		},
+	)
+
+	verifyImmutableLines = slices.Concat(
+		immutableTreesLines,
+		[]string{
+			`for node in "${nodes[@]}"; do`,
+			`  trees+=("${node%/bin/node}")`,
+			"done",
+			`for tree in "${trees[@]}"; do`,
+		},
+		scriptBranch("  ", `if ! offenders="$(find "${tree}" \( -not -user root -o -not -group root -o \( -not -type l -perm /222 \) \) -printf '%u:%g %m %p\n' 2>/dev/null)"`,
+			"::error title=Audit model::the immutability check could not read the tree ${tree//[[:cntrl:]%]/?}: see runbook step 10"),
+		[]string{`  offenders="${offenders//"${nl}"/ }"`},
+		scriptBranch("  ", `if [ -n "${offenders}" ]`,
+			"::error title=Audit model::the immutability check found ${offenders//[[:cntrl:]%]/?} in the tree ${tree//[[:cntrl:]%]/?}, want root:root with no write bit on every entry: see runbook step 10"),
+		[]string{
+			"  " + immutableInfo,
+			"  " + immutableTreeLine,
+			"done",
+		},
+		immutableParentsLines,
+		[]string{
+			immutableParents,
+			`for parent in "${parents[@]}"; do`,
+			`  flags="$(/usr/bin/lsattr -d -- "${parent}" 2>/dev/null)" || flags=""`,
+			`  flags="${flags%%[[:space:]]*}"`,
+			`  info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${parent}" 2>/dev/null)" || info="owner and mode unreadable"`,
+			`  echo "the immutable directory ${parent//[[:cntrl:]%]/?}: ${info}, flags ${flags}"`,
+		},
+		scriptBranch("  ", `if [ -z "${flags}" ] || [ "${flags}" = "${flags//i/}" ]`,
+			"::error title=Audit model::the immutability check found the flags ${flags} on ${parent//[[:cntrl:]%]/?}, want the i flag the step before the model session set: see runbook step 10"),
+		[]string{"done"},
+	)
+
+	// immutableUndone are the lines no step of the model job after the
+	// immutable step may hold: any chattr, which can take the i flag off
+	// (-i, or = with no i), and any chmod that gives a write bit back, by a
+	// symbolic +w or =...w or by an octal mode (issue #863). The session runs
+	// as the runner's user, so a tree it may write again is one it can swap
+	// before the upload action runs.
+	immutableUndone = []auditCommand{
+		command(`(?m)(?:^|[\s;&|(/`+"`"+`])chattr\s`,
+			"chattr, which can take off the immutable flag the step before the model session set (chattr -i, chattr =): want no chattr after that step (issue #863, ADR 0040)"),
+		command(`(?m)(?:^|[\s;&|(/`+"`"+`])chmod\s[^\n;&|]*(?:\+[rwxXst]*w|=[rwxXst]*w|\s[0-7]{3,4}(?:\s|$))`,
+			"chmod giving a write bit back (chmod +w, =w or an octal mode) on what the step before the model session made read-only: want no write bit given back after that step (issue #863, ADR 0040)"),
+	}
 )
 
 // notPrefix returns a pattern that matches, at its position, any text that
@@ -1683,8 +1803,20 @@ var auditJobs = []auditJob{
 					recordTreeTrapped, recordTreeInstall, recordNoModules, recordCovered, recordNodeCovered,
 				},
 			},
+			// Model-free, while sudo still works and before the session: the
+			// upload action's tree and the runner's node directories become
+			// root's and read-only, and the directories whose entries name
+			// them immutable (issue #863, ADR 0040). Its script is pinned line
+			// by line, as the record and the verify step's are.
 			{
-				name: "Stop Docker and remove the runner user's sudo rule",
+				name:    auditImmutableStep,
+				minutes: 5,
+				refuses: recordStepRefuses,
+				script:  immutableScript,
+			},
+			{
+				name:    "Stop Docker and remove the runner user's sudo rule",
+				refuses: immutableUndone,
 				runs: append([]auditCommand{
 					command(`systemctl stop docker`, "systemctl stop docker"),
 					command(`rm -f /etc/sudoers\.d/runner`, "rm -f /etc/sudoers.d/runner"),
@@ -1709,6 +1841,7 @@ var auditJobs = []auditJob{
 					command(`auditrun"? .* -result-out "\$\{RUNNER_TEMP\}/result\.json"`, `auditrun ... -result-out "${RUNNER_TEMP}/result.json", the checked result's bytes`),
 					runError,
 				},
+				refuses: immutableUndone,
 			},
 			{
 				name: "Encrypt the audit's result to the publish key",
@@ -1717,8 +1850,9 @@ var auditJobs = []auditJob{
 					command(`(?m)^[ \t]*/srv/audit/tools/age --encrypt --recipient "\$\{AUDIT_PUBLISH_PUBLIC_KEY\}" --output "\$\{RUNNER_TEMP\}/model-result\.age" "\$\{RUNNER_TEMP\}/result\.json"`,
 						`/srv/audit/tools/age --encrypt --recipient "${AUDIT_PUBLISH_PUBLIC_KEY}" --output "${RUNNER_TEMP}/model-result.age" "${RUNNER_TEMP}/result.json", the root-owned age and the launcher's checked bytes`),
 				},
-				refuses: []auditCommand{command(`/srv/audit/work/result\.json`,
+				refuses: append([]auditCommand{command(`/srv/audit/work/result\.json`,
 					"/srv/audit/work/result.json, the work area's result read again by its path, want ${RUNNER_TEMP}/result.json, the bytes the launcher checked (-result-out)")},
+					immutableUndone...),
 			},
 			// Directly before the upload, the job's last step (issue #813, item
 			// 10): no guardsChecksums, which wants the download steps' form.

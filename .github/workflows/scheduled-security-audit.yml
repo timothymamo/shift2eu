@@ -1331,11 +1331,11 @@ jobs:
     name: Model
     needs: checks
     runs-on: ubuntu-24.04
-    # The job's own timeout is the ceiling its steps stay under: their timeout-minutes add up to 195,
-    # and with the job's 5 minutes of set-up and post steps and 5 minutes of slack they stay within its
-    # 205 (test/architecture holds the sum), so a step's own timeout always fires before the job's
-    # (issues #836 and #847). Raising a step's timeout by more than the slack needs this limit raised in
-    # the same change.
+    # The job's own timeout is the ceiling its steps stay under: their timeout-minutes add up to 200
+    # (the immutable step's 5 included, issue #863), and with the job's 5 minutes of set-up and post steps
+    # they stay within its 205 (test/architecture holds the sum), so a step's own timeout always fires
+    # before the job's (issues #836 and #847). No slack is left: raising a step's timeout or adding a step
+    # needs this limit raised in the same change.
     timeout-minutes: 205
     if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == 1 && (github.event_name == 'schedule' || github.triggering_actor == github.repository_owner) }}
     environment: security-audit
@@ -1770,6 +1770,61 @@ jobs:
               exit 1
             fi
           done
+      # Model-free, while sudo still works and before the session (issue #863, ADR 0040, issue #853 item 11):
+      # the upload action's tree and the runner's node directories, the code the upload runs, become root's
+      # and read-only (chown -R root:root, chmod -R a-w), and the directories whose entries name them
+      # immutable (chattr +i): /home/runner/work/_actions, its actions/ and upload-artifact/, the externals
+      # directory, the runner root and the directory above it. No process the session leaves behind can then
+      # replace, rename or unlink a file the verify step lets through before the upload action runs it. The
+      # paths are the ones the record step resolved, read back from /srv/audit/node.paths (the runner root on
+      # its first line, each node after it), never resolved a second time. chown, chmod, chattr and lsattr
+      # run by their absolute paths, each sudo call under the guard that names the immutability check when it
+      # fails, so a failure of the first hosted run is that check's ::error line and not a tool's stderr; each
+      # tree and each directory prints the owner, the mode and the flags it was given (runbook step 10). No
+      # later step of this job takes the flag off or gives a write bit back (test/architecture holds both).
+      - name: Make the upload action's tree and the runner's node immutable
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          nl=$'\n'
+          recorded="$(cat /srv/audit/node.paths)" || { echo "::error title=Audit model::the immutability check could not read /srv/audit/node.paths, the paths the record step resolved: see runbook step 10"; exit 1; }
+          runner="${recorded%%"${nl}"*}"
+          if [ -z "${runner}" ] || [ "${runner}" = "${recorded}" ]; then
+            echo "::error title=Audit model::the immutability check found no node on the lines /srv/audit/node.paths records, want the runner root on its first line and each node after it: see runbook step 10"
+            exit 1
+          fi
+          trees=("/home/runner/work/_actions/actions/upload-artifact")
+          while read -r node; do
+            trees+=("${node%/bin/node}")
+          done <<< "${recorded#*"${nl}"}"
+          parents=("/home/runner/work/_actions" "/home/runner/work/_actions/actions" "/home/runner/work/_actions/actions/upload-artifact")
+          externals="${trees[1]%/*}"
+          parents+=("${externals}" "${runner}" "${runner%/*}")
+          for tree in "${trees[@]}"; do
+            if ! sudo /usr/bin/chown -R root:root -- "${tree}"; then
+              echo "::error title=Audit model::the immutability check could not make ${tree//[[:cntrl:]%]/?} root-owned: see runbook step 10"
+              exit 1
+            fi
+            if ! sudo /usr/bin/chmod -R a-w -- "${tree}"; then
+              echo "::error title=Audit model::the immutability check could not make ${tree//[[:cntrl:]%]/?} read-only: see runbook step 10"
+              exit 1
+            fi
+            info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${tree}")" || info="owner and mode unreadable"
+            echo "the immutable tree ${tree//[[:cntrl:]%]/?}: ${info}"
+          done
+          for parent in "${parents[@]}"; do
+            if ! sudo /usr/bin/chattr +i -- "${parent}"; then
+              echo "::error title=Audit model::the immutability check could not set the i flag on ${parent//[[:cntrl:]%]/?}: see runbook step 10"
+              exit 1
+            fi
+            if ! flags="$(/usr/bin/lsattr -d -- "${parent}")"; then
+              echo "::error title=Audit model::the immutability check could not read the flags of ${parent//[[:cntrl:]%]/?}: see runbook step 10"
+              exit 1
+            fi
+            flags="${flags%%[[:space:]]*}"
+            info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${parent}")" || info="owner and mode unreadable"
+            echo "the immutable directory ${parent//[[:cntrl:]%]/?}: ${info}, flags ${flags}"
+          done
       # Model-free, while sudo still works and before the sandbox preflight: no Docker daemon, no stale
       # socket file (stopping docker.socket leaves it on the runner image, issue #574), no sudo rule for the
       # runner's user, and the owners and modes the launcher cannot check itself, /srv, /srv/audit, bin/,
@@ -2008,6 +2063,35 @@ jobs:
             done
             if [ -e "${node%/bin/node}/lib/node" ]; then
               echo "::error title=Audit model::the node global folder check found ${shown%/bin/node}/lib/node, the third global folder of the runner node ${shown}: see runbook step 10"
+              exit 1
+            fi
+          done
+          trees=("/home/runner/work/_actions/actions/upload-artifact")
+          for node in "${nodes[@]}"; do
+            trees+=("${node%/bin/node}")
+          done
+          for tree in "${trees[@]}"; do
+            if ! offenders="$(find "${tree}" \( -not -user root -o -not -group root -o \( -not -type l -perm /222 \) \) -printf '%u:%g %m %p\n' 2>/dev/null)"; then
+              echo "::error title=Audit model::the immutability check could not read the tree ${tree//[[:cntrl:]%]/?}: see runbook step 10"
+              exit 1
+            fi
+            offenders="${offenders//"${nl}"/ }"
+            if [ -n "${offenders}" ]; then
+              echo "::error title=Audit model::the immutability check found ${offenders//[[:cntrl:]%]/?} in the tree ${tree//[[:cntrl:]%]/?}, want root:root with no write bit on every entry: see runbook step 10"
+              exit 1
+            fi
+            info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${tree}")" || info="owner and mode unreadable"
+            echo "the immutable tree ${tree//[[:cntrl:]%]/?}: ${info}"
+          done
+          parents=("/home/runner/work/_actions" "/home/runner/work/_actions/actions" "/home/runner/work/_actions/actions/upload-artifact")
+          parents+=("${externals}" "${runner}" "${runner%/*}")
+          for parent in "${parents[@]}"; do
+            flags="$(/usr/bin/lsattr -d -- "${parent}" 2>/dev/null)" || flags=""
+            flags="${flags%%[[:space:]]*}"
+            info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${parent}" 2>/dev/null)" || info="owner and mode unreadable"
+            echo "the immutable directory ${parent//[[:cntrl:]%]/?}: ${info}, flags ${flags}"
+            if [ -z "${flags}" ] || [ "${flags}" = "${flags//i/}" ]; then
+              echo "::error title=Audit model::the immutability check found the flags ${flags} on ${parent//[[:cntrl:]%]/?}, want the i flag the step before the model session set: see runbook step 10"
               exit 1
             fi
           done
