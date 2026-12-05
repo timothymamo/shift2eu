@@ -595,7 +595,7 @@ lint: ## Lint natively and for every release target, incl. the architecture (dep
 	done; \
 	dev/shellcheck.sh || failed="$$failed shellcheck"; \
 	( unset GOOS GOARCH CGO_ENABLED; dev/actionlint.sh ) || failed="$$failed actionlint"; \
-	( unset GOOS GOARCH CGO_ENABLED; SHIFT2EU_LINT_PROBES=require go test -count=1 ./test/lint/ ) || failed="$$failed test/lint"; \
+	( unset GOOS GOARCH CGO_ENABLED; SHIFT2EU_LINT_PROBES=require go test -count=1 -timeout 20m ./test/lint/ ) || failed="$$failed test/lint"; \
 	if [ -n "$$failed" ]; then echo "lint: failed for:$$failed" >&2; exit 1; fi
 
 .PHONY: tidy
@@ -606,8 +606,9 @@ tidy: ## Tidy go.mod and go.sum, and the lint tools' tools/go.mod and tools/go.s
 ##@ Testing
 
 .PHONY: test
-# The unit run's one go command, echoed and run by make test, so the echo cannot drift from what runs.
-GO_TEST_UNIT := go test -race -count=1 ./...
+# The unit run's one go command, echoed and run by make test, so the echo cannot drift from what runs. -timeout
+# 20m: CI's Test job hit go's default 10m test-binary timeout (test/architecture/internal/check, issue #881).
+GO_TEST_UNIT := go test -race -count=1 -timeout 20m ./...
 # go's output streams whole; when go fails, its failing packages' and tests' lines (subtests too) are repeated
 # under a header at the end, since in a long run they scroll away (issue #253). A test that times out prints no
 # --- FAIL: line, so the summary also repeats go's timeout panic line and the tests it names as running (the lines
@@ -828,7 +829,7 @@ test-sitefront: ## Run the site front's behaviour test in the pinned Caddy image
 
 .PHONY: cover
 cover: ## Unit tests with a coverage report in coverage.out
-	go test -race -count=1 -covermode=atomic -coverprofile=coverage.out ./...
+	go test -race -count=1 -timeout 20m -covermode=atomic -coverprofile=coverage.out ./...
 	go tool cover -func=coverage.out | tail -n 1
 
 .PHONY: vuln
