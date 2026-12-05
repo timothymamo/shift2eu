@@ -1460,7 +1460,7 @@ func TestVMTargetsStillRunInTheWorkspace(t *testing.T) {
 		{
 			name: "make -n test",
 			args: []string{"-n", "test"},
-			want: []string{"go test -race -count=1 ./..."},
+			want: []string{"go test -race -count=1 -timeout 20m ./..."},
 		},
 		{
 			name: "make -n worktree",

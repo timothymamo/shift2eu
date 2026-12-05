@@ -66,8 +66,9 @@ exec %s "$@"
 `
 
 // wantLintTestArgs is the whole argument list of the go call make lint ends
-// with: the test/lint tests, uncached.
-const wantLintTestArgs = "test -count=1 ./test/lint/"
+// with: the test/lint tests, uncached, with a test-binary timeout above go's
+// default (issue #881).
+const wantLintTestArgs = "test -count=1 -timeout 20m ./test/lint/"
 
 // fakeShellcheck is the shellcheck make lint finds on PATH. It records each
 // call as a line "#shellcheck", a tab and SHELLCHECK_OPTS (unsetShellcheckOpts
