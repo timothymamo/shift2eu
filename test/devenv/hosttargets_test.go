@@ -1460,7 +1460,14 @@ func TestVMTargetsStillRunInTheWorkspace(t *testing.T) {
 		{
 			name: "make -n test",
 			args: []string{"-n", "test"},
-			want: []string{"go test -race -count=1 ./..."},
+			want: []string{"go test -race -count=1 -timeout 20m ./..."},
+		},
+		{
+			// make cover is CI's unit test run (ci.yml's Test job), so it runs in the workspace too, and its
+			// go test line hit go's default 10m test-binary timeout like make test's (issue #881).
+			name: "make -n cover",
+			args: []string{"-n", "cover"},
+			want: []string{"go test -race -count=1 -timeout 20m -covermode=atomic -coverprofile=coverage.out ./..."},
 		},
 		{
 			name: "make -n worktree",
