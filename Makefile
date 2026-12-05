@@ -607,7 +607,7 @@ tidy: ## Tidy go.mod and go.sum, and the lint tools' tools/go.mod and tools/go.s
 
 .PHONY: test
 # The unit run's one go command, echoed and run by make test, so the echo cannot drift from what runs. -timeout
-# 20m: CI's Test job hit go's default 10m test-binary timeout (test/architecture/internal/check, issue #881).
+# 20m, as make cover's line (issue #881).
 GO_TEST_UNIT := go test -race -count=1 -timeout 20m ./...
 # go's output streams whole; when go fails, its failing packages' and tests' lines (subtests too) are repeated
 # under a header at the end, since in a long run they scroll away (issue #253). A test that times out prints no
@@ -828,6 +828,8 @@ test-sitefront: ## Run the site front's behaviour test in the pinned Caddy image
 		go test -count=1 -timeout 20m -tags sitefront ./test/sitefront/
 
 .PHONY: cover
+# CI's Test job runs make cover. -timeout 20m: that job hit go's default 10m test-binary timeout in
+# test/architecture/internal/check (CI run 47516121302, issue #881).
 cover: ## Unit tests with a coverage report in coverage.out
 	go test -race -count=1 -timeout 20m -covermode=atomic -coverprofile=coverage.out ./...
 	go tool cover -func=coverage.out | tail -n 1
