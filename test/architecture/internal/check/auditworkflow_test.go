@@ -8069,7 +8069,9 @@ func TestAuditWorkflowRefusesACacheRefusalThatNamesOnlyTheRunnerCache(t *testing
 
 // auditNamesTheOptItself reports whether line names /opt as a path of its own, and not only a path below it
 // such as /opt/runner-cache: the directory the cache directory check climbs to last, and the one a refusal of
-// a directory on the walk names in the range it prints (issue #863's audit finding L2).
+// a directory on the walk names in the range it prints (issue #863's audit finding L2). A directory whose name
+// only starts with opt, such as /optional, /opt-foo or /opt.d, is another directory and names no /opt (issue
+// #894, item 4).
 func auditNamesTheOptItself(line string) bool {
 	for i := 0; ; {
 		j := strings.Index(line[i:], "/opt")
@@ -8080,7 +8082,7 @@ func auditNamesTheOptItself(line string) bool {
 		j += i
 		end := j + len("/opt")
 
-		if end == len(line) || line[end] != '/' {
+		if auditOptEndsAt(line, end) {
 			return true
 		}
 
@@ -8088,9 +8090,24 @@ func auditNamesTheOptItself(line string) bool {
 	}
 }
 
+// auditOptEndsAt reports whether the /opt that ends at end in line is the directory /opt itself: the line
+// ends there, or the next character neither continues the name (a letter, a digit, _, - or ., as in /optional,
+// /opt-foo or /opt.d) nor starts a path below it (/) (issue #894, item 4).
+func auditOptEndsAt(line string, end int) bool {
+	if end == len(line) {
+		return true
+	}
+
+	c := line[end]
+
+	return c != '/' && c != '_' && c != '-' && c != '.' &&
+		(c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9')
+}
+
 // auditWithoutTheBareOpt returns line with every /opt that names the directory itself rendered as
-// /opt/runner-cache, and every path below it left as the line had it: the shape of a cache directory check's
-// refusal that names the cache directory's range alone (issue #863's audit finding L2).
+// /opt/runner-cache, and every path below it, and every directory whose name only starts with opt, left as the
+// line had it: the shape of a cache directory check's refusal that names the cache directory's range alone
+// (issue #863's audit finding L2, issue #894's item 4).
 func auditWithoutTheBareOpt(line string) string {
 	var out strings.Builder
 
@@ -8106,10 +8123,10 @@ func auditWithoutTheBareOpt(line string) string {
 		out.WriteString(line[i:j])
 
 		end := j + len("/opt")
-		if end < len(line) && line[end] == '/' {
-			out.WriteString("/opt")
-		} else {
+		if auditOptEndsAt(line, end) {
 			out.WriteString("/opt/runner-cache")
+		} else {
+			out.WriteString("/opt")
 		}
 
 		i = end

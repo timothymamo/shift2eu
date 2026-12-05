@@ -1,6 +1,7 @@
 package architecture_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,8 +19,9 @@ var auditAnnotationSteps = []string{
 }
 
 // auditAnnotationEchoMark is how a line of the three steps may start the annotation it prints: the runner
-// reads the words after echo as the ::error command's text, so only those words are the annotation, and a line
-// that prints one in any other form - printf, echo -e, an echo whose text starts outside double quotes - is
+// reads the words after echo as the ::error (or ::warning, ::notice) command's text, so only those words are the
+// annotation, and every echo on a line is read, not only the first (issue #894, items 1 and 2); a line that
+// prints one in any other form - printf, echo -e, an echo whose text starts outside double quotes - is
 // refused (issue #863's audit, finding N1). The rule judges an annotation only when the whole of it sits
 // inside one pair of double quotes: an opening quote, inner quotes only escaped or inside a ${...}, $(...) or
 // `...` substitution, and one closing quote that nothing but whitespace and then a command of its own -
@@ -29,9 +31,23 @@ var auditAnnotationSteps = []string{
 // word-splits on the value's whitespace (issue #863's audit, findings L1 and L1b).
 const auditAnnotationEchoMark = "echo "
 
-// auditAnnotationErrorWord is the first word of an annotation's text: a line that says echo and then another
-// word prints no ::error command, whatever the rest of it holds (issue #863's review round 3, finding 2).
-const auditAnnotationErrorWord = "::error"
+// auditAnnotationCommandWords are the workflow commands an annotation's text may start with: a line that says
+// echo and then another word prints no annotation, whatever the rest of it holds (issue #863's review round 3,
+// finding 2). ::warning and ::notice reach the maintainer's log through the same un-escaping of % as ::error,
+// so the rule judges the three alike (issue #894, item 2).
+var auditAnnotationCommandWords = []string{"::error", "::warning", "::notice"}
+
+// auditAnnotationCommandWord reports whether word, the first word of the text after echo, starts an
+// annotation.
+func auditAnnotationCommandWord(word string) bool {
+	for _, command := range auditAnnotationCommandWords {
+		if strings.HasPrefix(word, command) {
+			return true
+		}
+	}
+
+	return false
+}
 
 // auditAnnotationValueExpansions are the expansions an ::error line may print as the step holds them,
 // because the value is no path and a name cannot reach it, each with why in the comment above it:
@@ -536,7 +552,8 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 }
 
 // auditAnnotationRefusals judges one step's lines against the rule, the control characters alone and the raw
-// printings of the ::error lines it prints (issue #882, issue #863's review rounds 2 and 3).
+// printings of the annotations it prints: every ::error, ::warning and ::notice on a line, not only the first
+// (issue #882, issue #863's review rounds 2 and 3, issue #894, items 1 and 2).
 func auditAnnotationRefusals(code []string) []auditAnnotationRefusal {
 	var refusals []auditAnnotationRefusal
 
@@ -559,96 +576,154 @@ func auditAnnotationRefusals(code []string) []auditAnnotationRefusal {
 			})
 		}
 
-		text, quoted, ok := auditAnnotationEchoText(line)
-		if !ok {
-			if strings.Contains(line, auditAnnotationErrorWord) && !strings.HasPrefix(strings.TrimSpace(line), "#") {
-				refusals = append(refusals, auditAnnotationRefusal{
-					line:    i + 1,
-					text:    strings.TrimSpace(line),
-					problem: "prints an ::error annotation other than as echo \"::error ...\": want every annotation printed as echo \"::error ...\", the one form this rule reads, because printf, echo -e and an echo whose text starts outside its double quotes each print an annotation the rule cannot judge (issue #863's audit, finding N1)",
-				})
-			}
+		echoes := auditAnnotationEchoes(line)
 
-			continue
-		}
-
-		if !quoted {
+		if auditAnnotationUnread(line, echoes) {
 			refusals = append(refusals, auditAnnotationRefusal{
 				line:    i + 1,
 				text:    strings.TrimSpace(line),
-				problem: "prints its ::error annotation outside double quotes: want the annotation's whole text inside one pair of double quotes, because bash pathname-expands an unquoted word after substituting it and the rendering keeps *, ? and [, so a rendering of a name holding one of them becomes a pattern and the directory entry it matches is printed as it is, newline and all, and a bare $name word-splits on the value's whitespace (issue #863's audit, finding L1)",
+				problem: "prints an ::error, ::warning or ::notice annotation other than as echo \"::error ...\": want every annotation printed as echo \"::error ...\" (or ::warning, ::notice), the one form this rule reads, because printf, echo -e and an echo whose text starts outside its double quotes each print an annotation the rule cannot judge (issue #863's audit, finding N1, issue #894, items 1 and 2)",
 			})
 		}
 
-		for _, printing := range auditAnnotationPrintings(text) {
-			if strings.HasPrefix(printing, "`") {
-				refusals = append(refusals, auditAnnotationRefusal{
-					line:    i + 1,
-					text:    printing,
-					problem: "prints the backtick substitution " + printing + " in its ::error line: want the annotation's text to hold no backtick, because this rule cannot see what a backtick runs and a path it prints with its control characters and % as they are breaks the annotation's text: write the substitution as $(...), which the rule judges (issue #882, issue #863's review round 3, finding 2)",
-				})
-
-				continue
-			}
-
-			if auditAnnotationExpansionSafe(printing, rendered, i) {
-				continue
-			}
-
-			if auditAnnotationBare(printing) {
-				refusals = append(refusals, auditAnnotationRefusal{
-					line:    i + 1,
-					text:    printing,
-					problem: "prints the bare expansion " + printing + " in its ::error line: want a bare $name only for the step's own rendered variable, after the line that renders it (then $shown may stand for ${shown}), and never a positional parameter or another special name: an unquoted $name word-splits on the value's whitespace and shows this rule nothing of what the line prints, and a raw name prints a path with its control characters and % as they are (issue #882, issue #863's review round 3, finding 2)",
-				})
-
-				continue
-			}
-
+		if slices.ContainsFunc(echoes, func(echo auditAnnotationEcho) bool { return !echo.quoted }) {
 			refusals = append(refusals, auditAnnotationRefusal{
 				line:    i + 1,
-				text:    printing,
-				problem: "prints the expansion " + printing + " in its ::error line: want every ${...} and $(...) an ::error line prints to be a rendering (${x//[[:cntrl:]%]/?}, or a pipeline holding tr '[:cntrl:]%' '?'), a variable the step rendered first, or a value that is no path (" + auditAnnotationValueExpansionList() + "): a raw expansion prints a path the runner image or a session chose with its control characters and % as they are, so GitHub un-escapes a %0A in it into a line break, or a newline in it starts a second workflow command (issue #882, issue #863's review round 3, audit finding A1)",
+				text:    strings.TrimSpace(line),
+				problem: "prints an annotation outside double quotes: want the annotation's whole text inside one pair of double quotes, because bash pathname-expands an unquoted word after substituting it and the rendering keeps *, ? and [, so a rendering of a name holding one of them becomes a pattern and the directory entry it matches is printed as it is, newline and all, and a bare $name word-splits on the value's whitespace (issue #863's audit, finding L1, issue #894, item 1)",
 			})
+		}
+
+		for _, echo := range echoes {
+			refusals = append(refusals, auditAnnotationPrintingRefusals(echo.text, rendered, i)...)
 		}
 	}
 
 	return refusals
 }
 
-// auditAnnotationEchoText returns the text the line prints as its ::error annotation, whether the whole of
-// that text sits inside one pair of double quotes, and whether the line prints an annotation at all: the words
-// after echo whose first word is ::error. The runner reads the unquoted form as the same command, so a line
-// that holds echo ::error ... prints an annotation too - one the rule refuses for being unquoted - and a line
-// that says echo and then another word prints none, whatever else it holds (issue #863's review round 3,
-// finding 2, and its audit finding L1).
-func auditAnnotationEchoText(line string) (text string, quoted, ok bool) {
-	for rest := line; ; {
-		at := strings.Index(rest, auditAnnotationEchoMark)
-		if at < 0 {
-			return "", false, false
+// auditAnnotationPrintingRefusals judges what one annotation's text prints, on the step's line index i: every
+// ${...} and $(...) a rendering, a value that is no path or a variable the step rendered first, no backtick
+// substitution and no bare expansion other than such a variable (issue #882, issue #863's review round 3).
+func auditAnnotationPrintingRefusals(text string, rendered map[string]int, i int) []auditAnnotationRefusal {
+	var refusals []auditAnnotationRefusal
+
+	for _, printing := range auditAnnotationPrintings(text) {
+		if strings.HasPrefix(printing, "`") {
+			refusals = append(refusals, auditAnnotationRefusal{
+				line:    i + 1,
+				text:    printing,
+				problem: "prints the backtick substitution " + printing + " in its annotation: want the annotation's text to hold no backtick, because this rule cannot see what a backtick runs and a path it prints with its control characters and % as they are breaks the annotation's text: write the substitution as $(...), which the rule judges (issue #882, issue #863's review round 3, finding 2)",
+			})
+
+			continue
 		}
 
-		after := rest[at+len(auditAnnotationEchoMark):]
-		quoted = auditAnnotationQuoted(after)
-		text = strings.TrimPrefix(after, `"`)
-		rest = text
+		if auditAnnotationExpansionSafe(printing, rendered, i) {
+			continue
+		}
+
+		if auditAnnotationBare(printing) {
+			refusals = append(refusals, auditAnnotationRefusal{
+				line:    i + 1,
+				text:    printing,
+				problem: "prints the bare expansion " + printing + " in its annotation: want a bare $name only for the step's own rendered variable, after the line that renders it (then $shown may stand for ${shown}), and never a positional parameter or another special name: an unquoted $name word-splits on the value's whitespace and shows this rule nothing of what the line prints, and a raw name prints a path with its control characters and % as they are (issue #882, issue #863's review round 3, finding 2)",
+			})
+
+			continue
+		}
+
+		refusals = append(refusals, auditAnnotationRefusal{
+			line:    i + 1,
+			text:    printing,
+			problem: "prints the expansion " + printing + " in its annotation: want every ${...} and $(...) an annotation prints to be a rendering (${x//[[:cntrl:]%]/?}, or a pipeline holding tr '[:cntrl:]%' '?'), a variable the step rendered first, or a value that is no path (" + auditAnnotationValueExpansionList() + "): a raw expansion prints a path the runner image or a session chose with its control characters and % as they are, so GitHub un-escapes a %0A in it into a line break, or a newline in it starts a second workflow command (issue #882, issue #863's review round 3, audit finding A1)",
+		})
+	}
+
+	return refusals
+}
+
+// auditAnnotationEcho is one annotation a line prints through echo: its text (inside the quotes when quoted,
+// otherwise the rest of the line after echo, an opening quote dropped), whether the whole of that text sits
+// inside one pair of double quotes, and the bytes [start, end) of the line the annotation covers.
+type auditAnnotationEcho struct {
+	text       string
+	quoted     bool
+	start, end int
+}
+
+// auditAnnotationEchoes returns every annotation the line prints through echo, in order: the words after an
+// echo whose first word is ::error, ::warning or ::notice. The runner reads the unquoted form as the same
+// command, so a line that holds echo ::error ... prints an annotation too - one the rule refuses for being
+// unquoted - and an echo followed by another word prints none, whatever else it holds (issue #863's review
+// round 3, finding 2, and its audit finding L1). A quoted annotation ends at its closing quote, and the line's
+// further commands are read on from there, so a second annotation after a first one is judged as the one it is
+// (issue #894, item 1); an unquoted one runs to the line's end, which the rule refuses whole.
+func auditAnnotationEchoes(line string) []auditAnnotationEcho {
+	var echoes []auditAnnotationEcho
+
+	for from := 0; ; {
+		at := strings.Index(line[from:], auditAnnotationEchoMark)
+		if at < 0 {
+			return echoes
+		}
+
+		start := from + at + len(auditAnnotationEchoMark)
+		after := line[start:]
+		text := strings.TrimPrefix(after, `"`)
 
 		word, _, _ := strings.Cut(text, " ")
-		if strings.HasPrefix(word, auditAnnotationErrorWord) {
-			return text, quoted, true
+		if !auditAnnotationCommandWord(word) {
+			from = start
+
+			continue
 		}
+
+		closing := auditAnnotationClosingQuote(after)
+		if closing < 0 || !auditAnnotationQuoteEndsTheText(after[closing+1:]) {
+			return append(echoes, auditAnnotationEcho{text: text, start: start, end: len(line)})
+		}
+
+		echoes = append(echoes, auditAnnotationEcho{text: after[1:closing], quoted: true, start: start, end: start + closing + 1})
+		from = start + closing + 1
 	}
 }
 
-// auditAnnotationQuoted reports whether the words after echo hold the whole annotation inside one pair of
-// double quotes: the opening quote, then text whose quotes are escaped (\") or sit inside a ${...}, $(...) or
-// `...` substitution, and one closing quote that nothing but whitespace, a redirection, ;, && or || follows - a
-// command that quotes its own words. A quote that closes before the text's end opens a word bash expands
-// unquoted, so the annotation is not quoted and the line is refused (issue #863's audit, finding L1b).
-func auditAnnotationQuoted(after string) bool {
-	if !strings.HasPrefix(after, `"`) {
+// auditAnnotationUnread reports whether the line prints an annotation the rule cannot read: an ::error,
+// ::warning or ::notice outside every annotation auditAnnotationEchoes read from it, as printf, echo -e or an
+// echo whose text starts outside double quotes print one, on a line that is no comment (issue #863's audit,
+// finding N1, issue #894, items 1 and 2).
+func auditAnnotationUnread(line string, echoes []auditAnnotationEcho) bool {
+	if strings.HasPrefix(strings.TrimSpace(line), "#") {
 		return false
+	}
+
+	var outside strings.Builder
+
+	from := 0
+	for _, echo := range echoes {
+		outside.WriteString(line[from:echo.start])
+		outside.WriteString(" ")
+
+		from = echo.end
+	}
+
+	outside.WriteString(line[from:])
+
+	return slices.ContainsFunc(auditAnnotationCommandWords, func(command string) bool {
+		return strings.Contains(outside.String(), command)
+	})
+}
+
+// auditAnnotationClosingQuote returns the byte of after, the words after echo, that closes the double quote
+// after opens: the first quote that is neither escaped (\") nor inside a ${...}, $(...) or `...` substitution,
+// or -1 when after opens no double quote or never closes it. The annotation is quoted only when nothing but
+// whitespace, a redirection, ;, && or || follows that quote - a command that quotes its own words; a quote that
+// closes before the text's end opens a word bash expands unquoted, so the line is refused (issue #863's audit,
+// finding L1b).
+func auditAnnotationClosingQuote(after string) int {
+	if !strings.HasPrefix(after, `"`) {
+		return -1
 	}
 
 	for i := 1; i < len(after); {
@@ -660,7 +735,7 @@ func auditAnnotationQuoted(after string) bool {
 			// A backtick substitution quotes its own words: its output is what the annotation holds.
 			end := strings.IndexByte(after[i+1:], '`')
 			if end < 0 {
-				return false
+				return -1
 			}
 
 			i += end + 2
@@ -684,19 +759,19 @@ func auditAnnotationQuoted(after string) bool {
 
 			end := auditAnnotationExpansionClose(after, i+1, open, close)
 			if end < 0 {
-				return false
+				return -1
 			}
 
 			i = end + 1
 		case '"':
-			return auditAnnotationQuoteEndsTheText(after[i+1:])
+			return i
 		default:
 			i++
 		}
 	}
 
 	// The text never closes the quote it opens.
-	return false
+	return -1
 }
 
 // auditAnnotationQuoteEndsTheText reports whether rest, what follows the annotation's closing quote, lets that
@@ -787,25 +862,38 @@ func auditAnnotationPrintings(text string) []string {
 
 // auditAnnotationExpansionClose returns the byte that closes the ${...} or $(...) the text opens at at, or -1
 // when the text never closes it: the expansion's own nested braces or parentheses count, and the quotes inside
-// it are its own, so a quote there ends nothing of the text around it (issue #863's audit, finding L1b).
+// it are its own, so a quote there ends nothing of the text around it (issue #863's audit, finding L1b). A
+// brace or parenthesis inside those quotes, or escaped by a backslash, is the quoted text's own character and
+// neither opens nor closes the expansion, so a $(printf '%s' "a)b") is read whole (issue #894, item 3).
 func auditAnnotationExpansionClose(text string, at int, open, close byte) int {
 	depth := 0
 
 	for i := at; i < len(text); i++ {
-		if text[i] == open {
+		switch text[i] {
+		case '\\':
+			i++
+		case '\'':
+			end := strings.IndexByte(text[i+1:], '\'')
+			if end < 0 {
+				return -1
+			}
+
+			i += end + 1
+		case '"':
+			end := auditAnnotationClosingQuote(text[i:])
+			if end < 0 {
+				return -1
+			}
+
+			i += end
+		case open:
 			depth++
+		case close:
+			depth--
 
-			continue
-		}
-
-		if text[i] != close {
-			continue
-		}
-
-		depth--
-
-		if depth == 0 {
-			return i
+			if depth == 0 {
+				return i
+			}
 		}
 	}
 
