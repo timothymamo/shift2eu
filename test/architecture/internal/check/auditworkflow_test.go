@@ -5752,7 +5752,10 @@ const auditModelRecordTrapLines = "          exec 3>&1\n" +
 // auditModelVerifyBlock is the verify step, whole: it reads the root and the node set the record step
 // installed, re-locates the runner root R, requires the root it found to be the recorded one, runs the node
 // checks again over every R/externals/node*/bin/node, and requires the node set it found to be the recorded
-// list before it names any node, then lists the tree and compares the list with the one the record step
+// list before it names any node, then checks the immutability the step before the model session set - every
+// entry of the action's tree and of each node's directory root:root with no write bit, and the immutable flag
+// on each directory whose entry names them, each printed with what it found (issue #863) - and lists the tree
+// and compares the list with the one the record step
 // installed through the root-only PATH's /usr/bin/cmp -s in one pipe that leaves no file of the step's own
 // under $RUNNER_TEMP, runs the root-only PATH's /usr/bin/sha256sum --check --strict against the manifest
 // under /usr/bin/timeout --kill-after=5 60, and re-checks the node_modules refusal, each branch naming
@@ -5761,7 +5764,7 @@ const auditModelRecordTrapLines = "          exec 3>&1\n" +
 // both the list it compares and the list the record step installed hold NUL-terminated entries sorted with
 // sort -z. No refusal it draws after the model session names a path the session could have chosen: each
 // names a literal, a count, or a path the step has already required to be the one the
-// root-owned /srv/audit/node.paths records (issues #836, #847).
+// root-owned /srv/audit/node.paths records (issues #836, #847, #863).
 const auditModelVerifyBlock = "      - name: Verify the upload action's digests\n" +
 	"        timeout-minutes: 5\n" +
 	"        env:\n" +
@@ -5784,6 +5787,7 @@ const auditModelVerifyBlock = "      - name: Verify the upload action's digests\
 	auditModelFoundLine +
 	auditModelNodeSetBranch +
 	auditModelVerifyNodeChecks +
+	auditModelVerifyImmutableChecks +
 	auditModelListCompareBranch +
 	auditModelVerifyDigestsBranch +
 	auditModelNoModulesBranch

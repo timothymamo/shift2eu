@@ -316,6 +316,34 @@
               exit 1
             fi
           done
+          trees=("/home/runner/work/_actions/actions/upload-artifact")
+          for node in "${nodes[@]}"; do
+            trees+=("${node%/bin/node}")
+          done
+          for tree in "${trees[@]}"; do
+            if ! offenders="$(find "${tree}" \( -not -user root -o -not -group root -o -perm /222 \) -printf '%u:%g %m %p\n' 2>/dev/null)"; then
+              echo "::error title=Audit model::the immutability check could not read the tree ${tree//[[:cntrl:]%]/?}: see runbook step 10"
+              exit 1
+            fi
+            if [ -n "${offenders}" ]; then
+              echo "::error title=Audit model::the immutability check found ${offenders//"${nl}"/ } in the tree ${tree//[[:cntrl:]%]/?}, want root:root with no write bit on every entry: see runbook step 10"
+              exit 1
+            fi
+            info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${tree}")" || info="owner and mode unreadable"
+            echo "the immutable tree ${tree//[[:cntrl:]%]/?}: ${info}"
+          done
+          parents=("/home/runner/work/_actions" "/home/runner/work/_actions/actions" "/home/runner/work/_actions/actions/upload-artifact")
+          parents+=("${externals}" "${runner}" "${runner%/*}")
+          for parent in "${parents[@]}"; do
+            flags="$(/usr/bin/lsattr -d -- "${parent}" 2>/dev/null)" || flags=""
+            flags="${flags%%[[:space:]]*}"
+            info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${parent}" 2>/dev/null)" || info="owner and mode unreadable"
+            echo "the immutable directory ${parent//[[:cntrl:]%]/?}: ${info}, flags ${flags}"
+            if [ -z "${flags}" ] || [ "${flags}" = "${flags//i/}" ]; then
+              echo "::error title=Audit model::the immutability check found the flags ${flags} on ${parent//[[:cntrl:]%]/?}, want the i flag the step before the model session set: see runbook step 10"
+              exit 1
+            fi
+          done
           if ! find "/home/runner/work/_actions/actions/upload-artifact" -printf '%y %p %l\0' 2>/dev/null | LC_ALL=C sort -z | /usr/bin/cmp -s - /srv/audit/actions.list; then
             echo "::error title=Audit model::the upload action's tree is not the tree the job recorded before the model session: see runbook step 10"
             exit 1

@@ -10,12 +10,14 @@ import (
 // that pin the model job's two model-free steps hold the shape this file carries.
 const auditWorkflowFixture = "test/architecture/internal/check/testdata/auditworkflow/valid.yml"
 
-// auditModelFreeStepHeads are the model job's two model-free steps that issue #836's checks pin line by
-// line: the record step, which digests the upload action's tree before the model session, and the verify
-// step, which compares the tree with what the record step installed and runs directly before the upload.
-// Their heads are the step's own "      - name:" line in both documents.
+// auditModelFreeStepHeads are the model job's model-free steps that issue #836's checks pin line by line: the
+// record step, which digests the upload action's tree before the model session, the immutable step, which
+// gives that tree and each node's directory to root with no write bit and locks the directories whose entries
+// name them (issue #863), and the verify step, which compares the tree with what the record step installed and
+// runs directly before the upload. Their heads are the step's own "      - name:" line in both documents.
 var auditModelFreeStepHeads = []string{
 	"      - name: Record the upload action's digests",
+	"      - name: Make the upload action's tree and the runner's node immutable",
 	"      - name: Verify the upload action's digests",
 }
 

@@ -3604,10 +3604,11 @@ func (tree *auditRunnerTree) requireWorkerAncestry(t *testing.T, worker string) 
 // target, puts the shipped read of the target's owner and mode (or a case's own) in the steps' own words,
 // puts the shipped read of an ancestor's owner and mode (or a case's own) in their place too, and drops the
 // root ownership the steps install their manifests with, which a test that runs as the runner's user cannot
-// set. A step that runs sudo for anything else fails the test: it would wait on a prompt no one answers. The
-// steps hard-code all of those literals (issue #869): auditStepCacheDir, auditStepOwnerSeam,
-// auditStepTargetStatSeam, auditStepAncestorStatSeam, auditStepCacheOwnerSeam and the sudo install pair are
-// the only spellings this rewrite reads.
+// set, and the verify step's immutability checks, which need root and a filesystem that carries the
+// immutable flag (issue #863). A step that runs sudo for anything else fails the test: it would wait on a
+// prompt no one answers. The steps hard-code all of those literals (issue #869): auditStepCacheDir,
+// auditStepOwnerSeam, auditStepTargetStatSeam, auditStepAncestorStatSeam, auditStepCacheOwnerSeam and the
+// sudo install pair are the only spellings this rewrite reads.
 func (tree *auditRunnerTree) rewrite(t *testing.T, script string) string {
 	t.Helper()
 
@@ -3636,7 +3637,44 @@ func (tree *auditRunnerTree) rewrite(t *testing.T, script string) string {
 		t.Fatalf("the step's script %q runs sudo, which this test cannot: the record and verify steps install their manifests with sudo install and nothing else, so the rewrite above covers every sudo of the two steps; a new sudo command is one this test has to read (issue #847)", script)
 	}
 
-	return script
+	return auditStepWithoutTheImmutabilityChecks(t, script)
+}
+
+// auditStepWithoutTheImmutabilityChecks returns the verify step's script without the immutability checks issue
+// #863 adds to it: the owner they check is root's and the tree's is the test's own uid's, chattr needs root to
+// set the immutable flag, the flag needs a filesystem that carries it, and a tree the test may write is
+// writable by nobody but root, so no default test can satisfy the checks or tell a refusal of them from a
+// refusal of the tree. The block is pinned line by line by check.AuditWorkflow, in both steps (issue #863), and
+// this file runs everything else the step does over a real tree. A script that holds part of the block alone
+// fails the case: the block is dropped whole or not at all.
+func auditStepWithoutTheImmutabilityChecks(t *testing.T, script string) string {
+	t.Helper()
+
+	lines := strings.Split(script, "\n")
+
+	block := strings.Split(strings.TrimSuffix(auditModelVerifyImmutableChecks, "\n"), "\n")
+	for i, line := range block {
+		block[i] = strings.TrimPrefix(line, "          ")
+	}
+
+	start := slices.Index(lines, block[0])
+	if start < 0 {
+		// The workflow does not hold the checks yet: the step runs as it ships, and the static check is where
+		// their absence is refused (issue #863).
+		return script
+	}
+
+	if start+len(block) > len(lines) {
+		t.Fatalf("the verify step's script holds its immutability checks from the line %q only, want the block's %d lines whole: this test drops the block it cannot satisfy, and a block half there is one it cannot read (issue #863)", block[0], len(block))
+	}
+
+	for i, line := range block {
+		if lines[start+i] != line {
+			t.Fatalf("the verify step's immutability checks differ from the pinned block at line %d: the step has %q, the block %q (issue #863)", i+1, lines[start+i], line)
+		}
+	}
+
+	return strings.Join(slices.Concat(lines[:start], lines[start+len(block):]), "\n")
 }
 
 // auditWorkflowStepCode returns the shell lines of the step name in document, the YAML's indentation
