@@ -190,6 +190,64 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 			},
 		},
 		{
+			name: "an annotation whose quotes close again around a rendering",
+			code: []string{
+				`echo "::error title=Audit model::found "${node//[[:cntrl:]%]/?}" end"`,
+			},
+			want: []string{
+				`echo "::error title=Audit model::found "${node//[[:cntrl:]%]/?}" end"`,
+			},
+		},
+		{
+			name: "an annotation whose quotes close again around the step's own rendered variable",
+			code: []string{
+				`shown="${node//[[:cntrl:]%]/?}"`,
+				`echo "::error title=Audit model::found "$shown" end"`,
+			},
+			want: []string{
+				`echo "::error title=Audit model::found "$shown" end"`,
+			},
+		},
+		{
+			name: "an annotation whose quotes close before an unquoted rendering",
+			code: []string{
+				`echo "::error title=Audit model::found" ${node//[[:cntrl:]%]/?}`,
+			},
+			want: []string{
+				`echo "::error title=Audit model::found" ${node//[[:cntrl:]%]/?}`,
+			},
+		},
+		{
+			name: "a quoted annotation redirected to the step's own output",
+			code: []string{
+				`echo "::error title=Audit model::the upload action's tree could not be read: see runbook step 10" >&3`,
+			},
+		},
+		{
+			name: "a quoted annotation whose inner quotes sit inside a $(...) substitution",
+			code: []string{
+				`echo "::error title=Audit model::the manifest check found no digest of the upload action's code under /home/runner/work/_actions/actions/upload-artifact, whose entries are: $(find "/home/runner/work/_actions/actions/upload-artifact" -mindepth 1 -printf '%p ' | tr '[:cntrl:]%' '?')see runbook step 10"`,
+			},
+		},
+		{
+			name: "a quoted annotation whose nested substitutions hold inner quotes",
+			code: []string{
+				`echo "::error title=Audit model::the node set check found ${#nodes[@]} runner nodes where /srv/audit/node.paths records $(($(printf '%s\n' "${recorded}" | wc -l) - 1)): see runbook step 10"`,
+			},
+		},
+		{
+			name: "a quoted annotation that ends a command list",
+			code: []string{
+				`recorded="$(cat /srv/audit/node.paths)" || { echo "::error title=Audit model::the node set check could not read /srv/audit/node.paths: see runbook step 10"; exit 1; }`,
+			},
+		},
+		{
+			name: "a quoted annotation holding an escaped quote",
+			code: []string{
+				`echo "::error title=Audit model::found \"${node//[[:cntrl:]%]/?}\" here: see runbook step 10"`,
+			},
+		},
+		{
 			name: "a backtick substitution",
 			code: []string{
 				"echo \"::error title=Audit model::the node set check found `cat /srv/audit/node.paths`: see runbook step 10\"",
@@ -288,6 +346,14 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 			want: []string{"${shown}"},
 		},
 		{
+			name: "a nameref declaration that assigns a rendering",
+			code: []string{
+				`local -n shown="${node//[[:cntrl:]%]/?}"`,
+				`echo "::error title=Audit model::the runner node check found ${shown}, which is no regular file: see runbook step 10"`,
+			},
+			want: []string{"${shown}"},
+		},
+		{
 			name: "a print before the assignment that renders the name",
 			code: []string{
 				`echo "::error title=Audit model::the runner node check found ${shown}, which is no regular file: see runbook step 10"`,
@@ -319,6 +385,45 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 			want: []string{
 				`echo "::error title=Audit model::the entries are: $(find /home/runner/work -mindepth 1 -printf '%p ' | tr '[:cntrl:]' '?')see runbook step 10"`,
 				"$(find /home/runner/work -mindepth 1 -printf '%p ' | tr '[:cntrl:]' '?')",
+			},
+		},
+		{
+			name: "a printf that prints an annotation",
+			code: []string{
+				`printf '::error title=Audit model::found %s\n' "${node}"`,
+			},
+			want: []string{
+				`printf '::error title=Audit model::found %s\n' "${node}"`,
+			},
+		},
+		{
+			name: "an echo -e that prints an annotation",
+			code: []string{
+				`echo -e "::error title=Audit model::found ${node}"`,
+			},
+			want: []string{
+				`echo -e "::error title=Audit model::found ${node}"`,
+			},
+		},
+		{
+			name: "an echo whose annotation starts inside single quotes",
+			code: []string{
+				`echo '::error title=Audit model::found'"${node}"`,
+			},
+			want: []string{
+				`echo '::error title=Audit model::found'"${node}"`,
+			},
+		},
+		{
+			name: "a comment that names an ::error line",
+			code: []string{
+				`# the check's ::error line names the path`,
+			},
+		},
+		{
+			name: "an annotation whose text names the ::error command",
+			code: []string{
+				`echo "::error title=Audit model::the ::error line the check prints names the path: see runbook step 10"`,
 			},
 		},
 	}
