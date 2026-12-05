@@ -18,11 +18,15 @@ var auditAnnotationSteps = []string{
 }
 
 // auditAnnotationEchoMark is how a line of the three steps may start the annotation it prints: the runner
-// reads the words after echo as the ::error command's text, so only those words are the annotation. The rule
-// judges an annotation only when the whole of it sits inside one pair of double quotes, and refuses a line
-// that prints one unquoted: bash pathname-expands an unquoted word after substituting it, and a rendering
-// keeps *, ? and [, so a rendering of a name holding one of them is a pattern whose matching directory entry
-// is printed raw, and a bare $name word-splits on the value's whitespace (issue #863's audit, finding L1).
+// reads the words after echo as the ::error command's text, so only those words are the annotation, and a line
+// that prints one in any other form - printf, echo -e, an echo whose text starts outside double quotes - is
+// refused (issue #863's audit, finding N1). The rule judges an annotation only when the whole of it sits
+// inside one pair of double quotes: an opening quote, inner quotes only escaped or inside a ${...}, $(...) or
+// `...` substitution, and one closing quote that nothing but whitespace and then a command of its own -
+// nothing, a redirection, ;, && or || - follows. A line that prints one unquoted is refused, because bash
+// pathname-expands an unquoted word after substituting it, and a rendering keeps *, ? and [, so a rendering of
+// a name holding one of them is a pattern whose matching directory entry is printed raw, and a bare $name
+// word-splits on the value's whitespace (issue #863's audit, findings L1 and L1b).
 const auditAnnotationEchoMark = "echo "
 
 // auditAnnotationErrorWord is the first word of an annotation's text: a line that says echo and then another
@@ -105,15 +109,17 @@ type auditAnnotationRefusal struct {
 
 // TestAuditAnnotationRefusalsJudgesAStep pins the rule on small synthetic steps, one shape each, so a shape
 // the workflow does not hold today cannot slip through it later (issue #863's review round 3, findings 2 and
-// 3, and audit findings B2, L1 and L2): each row is a step's own lines, and the annotation's text is the words
-// after echo, which the rule judges only when the whole of them sits inside one pair of double quotes - an
-// unquoted annotation is refused on its own, since bash pathname-expands an unquoted word after substituting
-// it, so a rendering of a name holding a glob character prints the entry it matches raw. A bare $name may
-// print only a variable every assignment of which renders the path and which the step words nowhere else,
-// and only after that rendering; a positional parameter, a backtick substitution, an assignment that renders
-// a path and appends a raw value beside the rendering, and a second, raw assignment of a rendered name - by
-// =, +=, an array element, read, for, printf -v, mapfile, readarray or a nameref declaration - are all
-// refused.
+// 3, and audit findings B2, L1, L1b, L2 and N1): each row is a step's own lines, and the annotation's text is
+// the words after echo, which the rule judges only when the whole of them sits inside one pair of double
+// quotes - a quote that closes again before the text's end leaves the rest unquoted, and the line is refused
+// on its own, since bash pathname-expands an unquoted word after substituting it, so a rendering of a name
+// holding a glob character prints the entry it matches raw. A line that holds ::error in another form than
+// echo "::error ..." is refused too, so no printf or echo -e carries an annotation past the rule unseen. A bare
+// $name may print only a variable every assignment of which renders the path and which the step words nowhere
+// else, and only after that rendering; a positional parameter, a backtick substitution, an assignment that
+// renders a path and appends a raw value beside the rendering, and a second, raw assignment of a rendered name
+// - by =, +=, an array element, read, for, printf -v, mapfile, readarray or a nameref declaration - are all
+// refused, and so is a rendering assigned where no command starts, as in a nameref declaration's argument.
 func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 	t.Parallel()
 
@@ -470,6 +476,14 @@ func auditAnnotationRefusals(code []string) []auditAnnotationRefusal {
 
 		text, quoted, ok := auditAnnotationEchoText(line)
 		if !ok {
+			if strings.Contains(line, auditAnnotationErrorWord) && !strings.HasPrefix(strings.TrimSpace(line), "#") {
+				refusals = append(refusals, auditAnnotationRefusal{
+					line:    i + 1,
+					text:    strings.TrimSpace(line),
+					problem: "prints an ::error annotation other than as echo \"::error ...\": want every annotation printed as echo \"::error ...\", the one form this rule reads, because printf, echo -e and an echo whose text starts outside its double quotes each print an annotation the rule cannot judge (issue #863's audit, finding N1)",
+				})
+			}
+
 			continue
 		}
 
@@ -531,7 +545,7 @@ func auditAnnotationEchoText(line string) (text string, quoted, ok bool) {
 		}
 
 		after := rest[at+len(auditAnnotationEchoMark):]
-		quoted = strings.HasPrefix(after, `"`)
+		quoted = auditAnnotationQuoted(after)
 		text = strings.TrimPrefix(after, `"`)
 		rest = text
 
@@ -540,6 +554,77 @@ func auditAnnotationEchoText(line string) (text string, quoted, ok bool) {
 			return text, quoted, true
 		}
 	}
+}
+
+// auditAnnotationQuoted reports whether the words after echo hold the whole annotation inside one pair of
+// double quotes: the opening quote, then text whose quotes are escaped (\") or sit inside a ${...}, $(...) or
+// `...` substitution, and one closing quote that nothing but whitespace, a redirection, ;, && or || follows - a
+// command that quotes its own words. A quote that closes before the text's end opens a word bash expands
+// unquoted, so the annotation is not quoted and the line is refused (issue #863's audit, finding L1b).
+func auditAnnotationQuoted(after string) bool {
+	if !strings.HasPrefix(after, `"`) {
+		return false
+	}
+
+	for i := 1; i < len(after); {
+		switch after[i] {
+		case '\\':
+			// \" and \\ are the text's own characters, not the quote that ends it.
+			i += 2
+		case '`':
+			// A backtick substitution quotes its own words: its output is what the annotation holds.
+			end := strings.IndexByte(after[i+1:], '`')
+			if end < 0 {
+				return false
+			}
+
+			i += end + 2
+		case '$':
+			var open, close byte
+
+			switch {
+			case i+1 >= len(after):
+				i++
+
+				continue
+			case after[i+1] == '{':
+				open, close = '{', '}'
+			case after[i+1] == '(':
+				open, close = '(', ')'
+			default:
+				i++
+
+				continue
+			}
+
+			end := auditAnnotationExpansionClose(after, i+1, open, close)
+			if end < 0 {
+				return false
+			}
+
+			i = end + 1
+		case '"':
+			return auditAnnotationQuoteEndsTheText(after[i+1:])
+		default:
+			i++
+		}
+	}
+
+	// The text never closes the quote it opens.
+	return false
+}
+
+// auditAnnotationQuoteEndsTheText reports whether rest, what follows the annotation's closing quote, lets that
+// quote close the annotation: whitespace and then nothing, a redirection, or ;, && and ||, which end the echo
+// command and start their own words under their own quoting (issue #863's audit, finding L1b).
+func auditAnnotationQuoteEndsTheText(rest string) bool {
+	rest = strings.TrimLeft(rest, " \t")
+
+	if rest == "" {
+		return true
+	}
+
+	return rest[0] == '>' || strings.HasPrefix(rest, ";") || strings.HasPrefix(rest, "&&") || strings.HasPrefix(rest, "||")
 }
 
 // auditAnnotationBare reports whether the item an ::error line prints is a bare expansion, $name or $1, which
@@ -600,38 +685,46 @@ func auditAnnotationPrintings(text string) []string {
 				continue
 			}
 
-			depth, j := 0, i+1
-
-			for ; j < len(text); j++ {
-				if text[j] == open {
-					depth++
-
-					continue
-				}
-
-				if text[j] != close {
-					continue
-				}
-
-				depth--
-
-				if depth == 0 {
-					break
-				}
-			}
-
-			if j >= len(text) {
+			end := auditAnnotationExpansionClose(text, i+1, open, close)
+			if end < 0 {
 				// An expansion the line never closes: the whole rest of the text is what it prints.
 				return append(out, text[i:])
 			}
 
-			out = append(out, text[i:j+1])
+			out = append(out, text[i:end+1])
 
-			i = j
+			i = end
 		}
 	}
 
 	return out
+}
+
+// auditAnnotationExpansionClose returns the byte that closes the ${...} or $(...) the text opens at at, or -1
+// when the text never closes it: the expansion's own nested braces or parentheses count, and the quotes inside
+// it are its own, so a quote there ends nothing of the text around it (issue #863's audit, finding L1b).
+func auditAnnotationExpansionClose(text string, at int, open, close byte) int {
+	depth := 0
+
+	for i := at; i < len(text); i++ {
+		if text[i] == open {
+			depth++
+
+			continue
+		}
+
+		if text[i] != close {
+			continue
+		}
+
+		depth--
+
+		if depth == 0 {
+			return i
+		}
+	}
+
+	return -1
 }
 
 // auditAnnotationNameByte reports whether c may sit in a shell variable's name.
@@ -658,10 +751,10 @@ type auditAnnotationAssignment struct {
 // assigns exactly "${<name>//[[:cntrl:]%]/?}" - the rendering closes the value, so no raw value rides beside
 // it - and the step words it nowhere else, neither in an assignment the helper's name= scan does not see
 // (+=, an array element, read, for, printf -v, mapfile, readarray, a nameref declaration or another bare
-// word) nor before the rendering. An ::error line may print such a variable only after that line. Printing it
-// as ${x}, or with a literal prefix or suffix stripped (${x%/bin/node}), is then safe: stripping cannot put a
-// control character or a % back (issue #863's review round 3, findings 2 and 3, and its audit findings B2 and
-// L2.1).
+// word) nor in one that starts no command of its own, such as a builtin's argument, nor before the rendering.
+// An ::error line may print such a variable only after that line. Printing it as ${x}, or with a literal prefix
+// or suffix stripped (${x%/bin/node}), is then safe: stripping cannot put a control character or a % back
+// (issue #863's review round 3, findings 2 and 3, and its audit findings B2, L2.1 and the follow-up to it).
 func auditAnnotationRenderedVariables(code []string) map[string]int {
 	assigned := make(map[string][]auditAnnotationAssignment)
 
@@ -763,8 +856,10 @@ func auditAnnotationExpansionHolds(line string, at int) bool {
 // auditAnnotationAssignments returns the assignments the line makes, each name with the byte it starts at and
 // the rest of the line as its value: a name the step assigns more than once is judged by every assignment, and
 // a value that holds anything beside the rendering is no rendering (issue #863's review round 3, audit finding
-// B2). It sees only the name= form; auditAnnotationNameOnlyRendered refuses every other way the step can put a
-// value in the name (issue #863's audit, finding L2.1).
+// B2). It sees only the name= form of an assignment that starts a command; auditAnnotationNameOnlyRendered
+// refuses every other way the step can put a value in the name, and an assignment that is no command of its
+// own, such as a builtin's argument, is no rendering either (issue #863's audit, finding L2.1 and its
+// follow-up).
 func auditAnnotationAssignments(line string, index int) []auditAnnotationAssignment {
 	var out []auditAnnotationAssignment
 
@@ -792,7 +887,7 @@ func auditAnnotationAssignments(line string, index int) []auditAnnotationAssignm
 			continue
 		}
 
-		if start > 0 && !strings.ContainsRune(" \t;({&|", rune(line[start-1])) {
+		if !auditAnnotationAssignmentStartsACommand(line, start) {
 			continue
 		}
 
@@ -800,6 +895,28 @@ func auditAnnotationAssignments(line string, index int) []auditAnnotationAssignm
 	}
 
 	return out
+}
+
+// auditAnnotationAssignmentStartsACommand reports whether the name at at opens a command: the line's own
+// start, or a position after ;, && or || alone. An assignment that starts no command of its own - a builtin's
+// argument such as local -n shown="${node//[[:cntrl:]%]/?}", or a word after { or ( - assigns no rendering the
+// rule counts, which errs on the side of refusing the line (issue #863's audit, finding L2.1's follow-up).
+func auditAnnotationAssignmentStartsACommand(line string, at int) bool {
+	start := at
+
+	for start > 0 && (line[start-1] == ' ' || line[start-1] == '\t') {
+		start--
+	}
+
+	if start == 0 {
+		return true
+	}
+
+	if line[start-1] == ';' {
+		return true
+	}
+
+	return start >= 2 && (line[start-2] == '&' && line[start-1] == '&' || line[start-2] == '|' && line[start-1] == '|')
 }
 
 // auditAnnotationRendering reports whether value is exactly "${<name>//[[:cntrl:]%]/?}": one $, the rendering
