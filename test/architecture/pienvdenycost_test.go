@@ -613,14 +613,18 @@ const (
 	// disturbed rounds in either direction.
 	//
 	// The upper bound was 6 until issue #893 and is 8 now, the geometric middle of a linear match's 4 and a quadratic
-	// one's 16, as piPatternCostRatio is. On the failing side, load has to double a calm linear growth of 4 to fail the
-	// check. Ten runs on the VM with the median estimator measured 3.37 to 5.85 (the 5.85 beside the rest of the cost
-	// tests in parallel), so the estimator alone brought the loaded reading under the old bound of 6, and 8 leaves it a
-	// further 1.4 times, not the 2 times the arithmetic against a calm 4 suggests. On the passing side, a reference that is only partly non-linear, growing up to halfway toward quadratic on
-	// the log scale (below 8), passes it, on a calm machine as on a loaded one: the check catches a quadratic engine,
-	// not every non-linear one. The lower bound, 2, sits the same factor below 4: a match that barely grows with its
-	// subject is no linear one either (piReferenceGrowthIsLinear, TestPiReferenceGrowthIsLinear). If the log line shows
-	// the growth above 6 again, look at the estimator before widening the bound again.
+	// one's 16, as piPatternCostRatio is. On the failing side, twenty runs on the VM with the median estimator measured
+	// 2.80 to 5.85 (the 5.85 beside the rest of the cost tests in parallel, the 2.80 over the 82-pattern list), and a
+	// calm VM reads about 3.6 to 4.4: the estimator alone brought the loaded reading under the old bound of 6, the bound
+	// of 8 leaves the worst high reading about 1.4 times, and the bound of 2 leaves the worst low reading the same 1.4
+	// times, not the twofold the arithmetic against a calm 4 suggests on either side. On the passing side, a reference
+	// that is only partly non-linear, growing up to halfway toward quadratic on the log scale (below 8), passes it, on a
+	// calm machine as on a loaded one: the check catches a quadratic engine, not every non-linear one. The lower bound,
+	// 2, sits the same factor below 4 on the log scale, a symmetry of the bounds and no twofold room for load: a match
+	// that barely grows with its subject is no linear one either (piReferenceGrowthIsLinear,
+	// TestPiReferenceGrowthIsLinear). It stays at 2: lowering it would weaken the refusal of a reference that barely
+	// grows, and a low reading can only fail the check, never pass a quadratic engine. If the log line shows the growth
+	// above 6 or below 3 again, look at the estimator before moving a bound.
 	piPatternCostReferenceGrowthLow  = 2.0
 	piPatternCostReferenceGrowthHigh = 8.0
 
@@ -903,10 +907,11 @@ func piQuadraticPatterns(t *testing.T, nodePath string, patterns []string, excep
 
 	// The reference is the yardstick of every bound, so it has to stay the linear match it was chosen as: a node whose
 	// engine runs it otherwise would move the floor, the total and every ceiling with it, silently (the audit's N1).
-	// A NaN or infinite growth arrives as JSON null, so 0: no yardstick at all, which is no engine that barely grows,
-	// and the check stops on it with its own message, still failing closed (the audit's L1).
+	// A NaN or infinite growth arrives as JSON null, so 0, as does a missing key or a median of zero: no yardstick at
+	// all, which is no engine that barely grows, and the check stops on it with its own message, still failing closed
+	// (the audit's L1).
 	if answer.ReferenceGrowth == 0 {
-		t.Fatalf("node answered no finite growth of the reference %q from %d characters to %d (JSON null: a NaN or infinite median of %d rounds' ratios, for instance a cut timed at zero), so the check has no yardstick: every bound of the check is in the reference's units, and a growth it cannot read is no evidence the reference is the linear match it was chosen as (issue #893): %q",
+		t.Fatalf("node answered no finite growth of the reference %q from %d characters to %d (JSON null for a NaN or infinite median of %d rounds' ratios, for instance a cut timed at zero, a missing referenceGrowth key, or zero), so the check has no yardstick: every bound of the check is in the reference's units, and a growth it cannot read is no evidence the reference is the linear match it was chosen as (issue #893): %q",
 			piPatternCostReference, piPatternCostShortLength, piPatternCostReferenceLength, piPatternCostRounds, out)
 	}
 
