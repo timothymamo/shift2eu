@@ -2,6 +2,10 @@
 
 - Status: Accepted
 - Date: 2026-12-02
+- Amended: 2026-12-05, issue #884: `run_step` shows a step's captured stderr through the shared
+  `show_err`, which replaces its control characters with `?` (Decision, Values the clouds and the
+  visitor hand the script); issue #887: `show_call` does the same for the calls outside a step and
+  the build's `jq`.
 
 ## Context
 
@@ -221,7 +225,42 @@ The generator refuses a program holding the delimiter line.
   reachable only through the first: `has_control` runs before every echo, so an echoed value can carry
   no control character but a lone C1 byte. This matters only
   on an 8-bit terminal, where `0x9B` is CSI, and the values are the visitor's own options, environment
-  or CLI configuration.
+  or CLI configuration. Amended 2026-12-05 (issue #884): a CLI's error text, which can carry what an API
+  answered, is not refused but shown, so `run_step` writes a step's captured stderr (GCP's `api_read`
+  included, which runs inside the step) through the shared `show_err`: `jq -R` reads it as UTF-8 line
+  by line and replaces every C0 control but the tab, DEL and every C1 control (U+0080-U+009F) with
+  `?`, keeping the line breaks and other non-ASCII text; a byte that is no part of a UTF-8 sequence, a
+  lone `0x9B` too, becomes U+FFFD. The bidi and line format characters are replaced too, as a terminal
+  that applies them reorders or breaks what it shows (Trojan Source): the marks U+061C, U+200E and
+  U+200F, U+2028 and U+2029, U+202A-U+202E and U+2066-U+2069. The invisible format characters
+  (U+200B-U+200D, U+2060-U+2064, U+FEFF and U+206A-U+206F) are kept on purpose: they reorder nothing,
+  and a message's words may need some of them. A byte filter (`LC_ALL=C tr`) was not taken: it would also
+  cut every character with a continuation byte in `0x80`-`0x9F`. Should `jq` fail, a fixed line
+  stands in for the text; a `jq` that errors on invalid UTF-8 rather than replacing it lands there
+  too, trading the message for safety. The mark and the status are still read from the text as
+  captured, and so is `api_read`'s not-enabled match. Amended 2026-12-05 (issue #887): the calls
+  made outside a step are filtered too. They run through the shared `show_call`, which passes their
+  stdout on, captures their stderr and shows it through `show_err` when it holds text other than white
+  space, keeping each call's status, exit code and message: `aws sts get-caller-identity`, `aws ec2
+  describe-regions` (`--region all`) and the two `jq` reads of its answer, whose type errors quote
+  it, `az account show` (both branches), `gcloud projects describe`, and the build's `jq -n -f
+  "$program"`, in whose error messages jq prints U+0080-U+009F raw (exit 5 as before). The other
+  calls before the collect, `aws configure get region`, `az extension show`, `gcloud config get-value
+  project` and the `jq` that reads the project's number, discard their stderr; the summary's two `jq`
+  counts read the inventory the build has just written, and are left as they are. A call's stderr is
+  captured and shown only when the call ends, so a prompt a CLI wrote to stderr would stay hidden until
+  then, the trade-off `run_step` already makes; none of these calls prompts on stderr (botocore's MFA
+  prompt and gcloud's reauth use the terminal through `getpass`, gcloud runs with `--quiet`, and `az
+  account show` does not prompt). `show_call` and `show_err` clear the captured text before they
+  return, so an API's error text does not outlive the call in a script-wide variable; the GCP script
+  clears `project_answer` too, for its own reason: of the sign-in's answer the run keeps the project's
+  number alone. The fixed line that stands in when `jq` fails reads
+  `shift2eu-inventory: a command wrote to stderr, but its text could not be filtered for control
+  characters, so it is not shown`, for a step and a call alike. The refusals that echo the
+  value they refuse (above) still go through `say`, not `show_err`, on purpose: `has_control` has
+  already refused every control but a lone C1 byte in that value, which `show_err` would turn into
+  U+FFFD, and the value is the visitor's own option, environment or CLI configuration, not an answer
+  from an API.
 - **What the script writes.** It runs under `umask 077`: the raw output's directories are `0700` and its
   files and the inventory `0600`, readable by the visitor alone, as they name the account's resources.
   The temporary directory for the embedded program is made only after the collect, so a `mktemp -d`

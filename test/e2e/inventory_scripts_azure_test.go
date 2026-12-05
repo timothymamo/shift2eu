@@ -67,6 +67,18 @@ const (
 	azureForgedSubscriptionLine = "say: the subscription is fine"
 )
 
+// azureBuildControlCharacterAnswer is the answer the fake gives `az graph query`
+// in the row whose build fails (issue #887): an AKS cluster whose pool counts are
+// a number and a string holding U+009B, the C1 CSI. azure.jq adds the counts and
+// quotes the value in the type error it writes to stderr. The JSON escape is the
+// answer's own, the way the CLI writes it, and the value is short on purpose: jq
+// shortens a value an error text quotes, and the byte has to survive that.
+const azureBuildControlCharacterAnswer = `{"data":[{"id":"/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shop/providers/Microsoft.ContainerService/managedClusters/aks-example","name":"aks-example","type":"Microsoft.ContainerService/managedClusters","location":"westeurope","properties":{"agentPoolProfiles":[{"count":"a\u009bb","enableAutoScaling":false},{"count":2,"enableAutoScaling":false}]}}]}`
+
+// azureBuildErrorText is the part of that type error that survives the filter: a
+// build's text is filtered, never dropped (issue #887).
+const azureBuildErrorText = "cannot be added"
+
 // azureScriptTools are the programs the script and the fake run: the script's
 // own utilities, jq, and the fake's cat, ln and sleep. Each run gets a PATH
 // directory of symlinks to exactly these, minus the ones its row leaves out, so
@@ -100,7 +112,10 @@ var azureFirstCollectCalls = []string{"graph query", "servicebus namespace list"
 // logs each call's argv, keys it, answers from the response table, and exits
 // non-zero on a call the table holds no response for; the environment's hooks
 // let a row fail, hold, warn, override or plant a symlink at one call, or take
-// the resource-graph extension away, without a second fake. A response that
+// the resource-graph extension away, without a second fake, and a failing call
+// answers with the exact bytes of the file SHIFT2EU_FAKE_AZ_FAIL_STDERR_FILE
+// names when the row needs a message of its own (the one that pins issue #884).
+// A response that
 // starts with `!` is the CLI's own failure: the fake prints that fixture on
 // stderr and exits 1, which is how the table answers a zone Azure has no DNSSEC
 // configuration for.
@@ -205,6 +220,10 @@ if [ "${SHIFT2EU_FAKE_AZ_NO_EXTENSION-}" = 1 ] && [ "$key" = "extension show" ];
 fi
 
 if [ -n "${SHIFT2EU_FAKE_AZ_FAIL-}" ] && [ "${key#"$SHIFT2EU_FAKE_AZ_FAIL"}" != "$key" ]; then
+  if [ -n "${SHIFT2EU_FAKE_AZ_FAIL_STDERR_FILE-}" ]; then
+    cat "$SHIFT2EU_FAKE_AZ_FAIL_STDERR_FILE" >&2
+    exit 254
+  fi
   printf 'ERROR: (az) the fake call %s failed\n' "$key" >&2
   exit 254
 fi
@@ -474,6 +493,34 @@ func TestInventoryScriptAzure(t *testing.T) {
 		}
 	})
 
+	t.Run("a failing CLI call's stderr is echoed with its control characters stripped", func(t *testing.T) {
+		// The fake answers the failed call with a message that carries a terminal
+		// escape, an OSC title sequence, a carriage return, a lone C1 byte and a
+		// second line: an error text the cloud returns can hold any of them, and the
+		// script echoes it to the terminal (issue #884). The run's outcome is the
+		// failed step's, as the row above pins it; what this row adds is what reaches
+		// stderr.
+		run := runAzureScript(t, scriptRunOptions{env: withEnv(
+			map[string]string{"SHIFT2EU_FAKE_AZ_FAIL": "servicebus namespace list"},
+			"SHIFT2EU_FAKE_AZ_FAIL_STDERR_FILE", controlCharacterStderrFile(t))})
+
+		wantExit(t, run, 1)
+
+		if !strings.Contains(run.stderr, "servicebus.json") {
+			t.Errorf("stderr does not name the failed step servicebus.json, want it named as the row above names it (PRD #828 decision 9)\nstderr = %q", run.stderr)
+		}
+
+		if !hasCall(run.azCalls, "vm list-sizes") {
+			t.Errorf("a later collect step did not run after the failed one, want the run to go on\ncalls = %v", callStrings(run.azCalls))
+		}
+
+		if _, err := os.Stat(filepath.Join(run.outDir(), "azure.inventory.json")); err != nil {
+			t.Errorf("the run built no inventory after a failed collect step (%v), want it built and the exit status to say a step failed", err)
+		}
+
+		wantControlCharactersStripped(t, run)
+	})
+
 	t.Run("a failing call at the head of a pipeline is reported and the step fails", func(t *testing.T) {
 		tests := []struct {
 			name string
@@ -614,6 +661,50 @@ func TestInventoryScriptAzure(t *testing.T) {
 		if !strings.Contains(run.stderr, "account show") {
 			t.Errorf("stderr = %q, want the sign-in check's own failure named (PRD #828, Sign-in)", run.stderr)
 		}
+
+		wantNoAzureCollectCall(t, run)
+	})
+
+	t.Run("a failed sign-in without --subscription shows its stderr with the control characters stripped", func(t *testing.T) {
+		// Without --subscription the sign-in check runs az account show for the
+		// subscription your CLI is set to, outside a step, so its stderr reaches the
+		// terminal as the CLI wrote it: an error text can carry a terminal escape, an
+		// OSC title sequence, a carriage return or a C1 byte, and the run shows it
+		// through show_err instead (issue #887). The outcome is the failed sign-in's,
+		// as the row above pins it; what this row adds is what reaches stderr.
+		run := runAzureScript(t, scriptRunOptions{env: withEnv(
+			map[string]string{"SHIFT2EU_FAKE_AZ_FAIL": "account show"},
+			"SHIFT2EU_FAKE_AZ_FAIL_STDERR_FILE", controlCharacterStderrFile(t))})
+
+		wantExit(t, run, 4)
+
+		if !strings.Contains(run.stderr, "account show") {
+			t.Errorf("stderr = %q, want the sign-in check's own failure still named (PRD #828, Sign-in)", run.stderr)
+		}
+
+		wantControlCharactersStripped(t, run)
+
+		wantNoAzureCollectCall(t, run)
+	})
+
+	t.Run("a failed sign-in with --subscription shows its stderr with the control characters stripped", func(t *testing.T) {
+		// With --subscription the sign-in check runs az account show with its answer
+		// discarded, the other branch of the same call: it runs outside a step too,
+		// so its stderr is shown through show_err (issue #887).
+		run := runAzureScript(t, scriptRunOptions{
+			args: []string{"--subscription", azureOtherSubscription},
+			env: withEnv(
+				map[string]string{"SHIFT2EU_FAKE_AZ_FAIL": "account show"},
+				"SHIFT2EU_FAKE_AZ_FAIL_STDERR_FILE", controlCharacterStderrFile(t)),
+		})
+
+		wantExit(t, run, 4)
+
+		if !strings.Contains(run.stderr, "account show") {
+			t.Errorf("stderr = %q, want the sign-in check's own failure still named (PRD #828, Sign-in)", run.stderr)
+		}
+
+		wantControlCharactersStripped(t, run)
 
 		wantNoAzureCollectCall(t, run)
 	})
@@ -840,6 +931,34 @@ func TestInventoryScriptAzure(t *testing.T) {
 				wantNoStagedInventory(t, run.outDir(), "azure")
 			})
 		}
+	})
+
+	t.Run("a failed build's jq error text is shown with its control characters stripped", func(t *testing.T) {
+		// The Resource Graph page names an AKS cluster whose pool counts are a number
+		// and a string holding U+009B, the C1 CSI: azure.jq adds the two and quotes
+		// the value in the type error the build writes to stderr, and jq prints a C1
+		// byte raw (a C0 one it escapes), so a build that fails on it writes the byte
+		// to the terminal unfiltered (issue #887). The run keeps the failed build's
+		// outcome, as the row above pins it; what this row adds is what reaches
+		// stderr: the build's own text, its control characters filtered out rather
+		// than the text dropped.
+		run := runAzureScript(t, scriptRunOptions{
+			overrideKey:    "graph query",
+			overrideStdout: azureBuildControlCharacterAnswer,
+		})
+
+		wantExit(t, run, 5)
+
+		if !strings.Contains(run.stderr, "the build failed") {
+			t.Errorf("stderr = %q, want it naming the failed build (PRD #828, exit 5)", run.stderr)
+		}
+
+		if !strings.Contains(run.stderr, azureBuildErrorText) {
+			t.Errorf("stderr = %q, want the build's own jq error text %q: a build that fails is still shown, and its text filtered rather than dropped (issue #887)",
+				run.stderr, azureBuildErrorText)
+		}
+
+		wantNoControlRunes(t, run.stderr)
 	})
 
 	t.Run("a mktemp that fails exits 5, says where the raw output is and keeps it", func(t *testing.T) {
@@ -1073,10 +1192,7 @@ func TestInventoryScriptAzure(t *testing.T) {
 					t.Errorf("stderr = %q, want no %q: the skip line names no value, so a control character or a query in it forges no line and changes no reader's view of it (L2)", run.stderr, tc.bad)
 				}
 
-				if at := strings.IndexFunc(run.stderr, isControlByte); at >= 0 {
-					t.Errorf("stderr holds the control byte %q at offset %d, want none: a terminal escape or a line break from a cloud value must never reach the script's own output (L2)\nstderr = %q",
-						run.stderr[at], at, run.stderr)
-				}
+				wantNoControlRunes(t, run.stderr)
 
 				summary := summaryAfterBuilding(t, run.stderr)
 

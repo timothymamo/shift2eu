@@ -378,7 +378,7 @@ say "the project: $project"
 # this project (issue #871). A sign-in answer without one fails nothing, but no
 # not enabled answer is then proven, so each fails its step.
 say "checking the sign-in with gcloud projects describe $project, its answer discarded but for the project's number"
-if ! project_answer=$(gcloud projects describe "$project" --quiet --format=json); then
+if ! project_answer=$(show_call gcloud projects describe "$project" --quiet --format=json); then
   say "gcloud projects describe $project failed: the CLI is not signed in, or may not read the project; sign in as you normally do; the permissions are at $guide#gcp-permissions"
   exit 4
 fi

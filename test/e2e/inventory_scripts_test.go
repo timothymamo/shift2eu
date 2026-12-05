@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/timothymamo/shift2eu/internal/testutil"
 )
@@ -51,7 +52,9 @@ import (
 //     per-zone answer, a per-bucket answer).
 //
 // The fake fails a call whose key it cannot answer (exit 252), a call the
-// test's environment tells it to fail (SHIFT2EU_FAKE_AWS_FAIL), a call it must
+// test's environment tells it to fail (SHIFT2EU_FAKE_AWS_FAIL), answering with
+// the exact bytes of the file SHIFT2EU_FAKE_AWS_FAIL_STDERR_FILE names when the
+// row needs a message of its own (the one that pins issue #884), a call it must
 // hold (SHIFT2EU_FAKE_AWS_HOLD_KEY until SHIFT2EU_FAKE_AWS_HOLD_RELEASE
 // exists), a call whose answer the test overrides (SHIFT2EU_FAKE_AWS_OVERRIDE_*)
 // and a call before which it plants a symlink (SHIFT2EU_FAKE_AWS_SYMLINK_*). No
@@ -231,6 +234,10 @@ if [ -n "$group" ]; then
 fi
 
 if [ -n "${SHIFT2EU_FAKE_AWS_FAIL-}" ] && [ "${key#"$SHIFT2EU_FAKE_AWS_FAIL"}" != "$key" ]; then
+  if [ -n "${SHIFT2EU_FAKE_AWS_FAIL_STDERR_FILE-}" ]; then
+    cat "$SHIFT2EU_FAKE_AWS_FAIL_STDERR_FILE" >&2
+    exit 254
+  fi
   printf 'An error occurred (AccessDenied) when calling the fake operation %s\n' "$key" >&2
   exit 254
 fi
@@ -577,6 +584,68 @@ func TestInventoryScriptAWS(t *testing.T) {
 		}
 	})
 
+	t.Run("a failing CLI call's stderr is echoed with its control characters stripped", func(t *testing.T) {
+		// The fake answers the failed call with a message that carries a terminal
+		// escape, an OSC title sequence, a carriage return, a lone C1 byte and a
+		// second line: an error text the cloud returns can hold any of them, and the
+		// script echoes it to the terminal (issue #884). The run's outcome is the
+		// failed step's, as the row above pins it; what this row adds is what reaches
+		// stderr.
+		run := runAWSScript(t, scriptRunOptions{env: withEnv(
+			awsRegionEnvWith(awsRegion, "SHIFT2EU_FAKE_AWS_FAIL", "ec2 describe-volumes"),
+			"SHIFT2EU_FAKE_AWS_FAIL_STDERR_FILE", controlCharacterStderrFile(t))})
+
+		wantExit(t, run, 1)
+
+		if !strings.Contains(run.stderr, "ec2-volumes.json") {
+			t.Errorf("stderr does not name the failed step ec2-volumes.json, want it named as the row above names it (PRD #828 decision 9)\nstderr = %q", run.stderr)
+		}
+
+		if !hasCall(run.calls, "autoscaling describe-auto-scaling-groups") {
+			t.Errorf("a later collect step did not run after the failed one, want the run to go on\ncalls = %v", callStrings(run.calls))
+		}
+
+		if _, err := os.Stat(filepath.Join(run.outDir(), "aws.inventory.json")); err != nil {
+			t.Errorf("the run built no inventory after a failed collect step (%v), want it built and the exit status to say a step failed", err)
+		}
+
+		wantControlCharactersStripped(t, run)
+	})
+
+	t.Run("a jq that cannot filter a failing call's stderr shows a fixed line instead", func(t *testing.T) {
+		// show_err hands the captured stderr to jq and prints what jq returns, and
+		// an error text is never shown unfiltered: when the filter fails, a fixed
+		// line stands in for the whole text, so the run loses the text and not the
+		// guard (issue #884). The fake jq fails only the call show_err makes (-Rr
+		// with a filter that explodes the text into its code points) and is the
+		// machine's jq for every other call, so the run reaches the step and its
+		// outcome is the failed step's, as the row above pins it.
+		run := runAWSScript(t, scriptRunOptions{
+			env: withEnv(
+				awsRegionEnvWith(awsRegion, "SHIFT2EU_FAKE_AWS_FAIL", "ec2 describe-volumes"),
+				"SHIFT2EU_FAKE_AWS_FAIL_STDERR_FILE", controlCharacterStderrFile(t)),
+			toolWrappers: map[string]string{
+				"jq": fakeJQFailingTheFilter("fake jq: the filter of the echoed stderr failed"),
+			},
+		})
+
+		wantExit(t, run, 1)
+
+		if !strings.Contains(run.stderr, controlCharacterStderrFallback) {
+			t.Errorf("stderr = %q, want the fixed line %q in place of the CLI's text: a text jq could not filter is never shown unfiltered (issue #884)",
+				run.stderr, controlCharacterStderrFallback)
+		}
+
+		for _, text := range controlCharacterStderrText {
+			if strings.Contains(run.stderr, text) {
+				t.Errorf("stderr = %q, want no %q: a text jq could not filter is not shown at all, so not even a visible word of it reaches the terminal (issue #884)",
+					run.stderr, text)
+			}
+		}
+
+		wantNoControlRunes(t, run.stderr)
+	})
+
 	t.Run("the first command of a multi-command step failing skips the step's later commands", func(t *testing.T) {
 		run := runAWSScript(t, scriptRunOptions{env: awsRegionEnvWith(awsRegion, "SHIFT2EU_FAKE_AWS_FAIL", "s3api list-buckets")})
 
@@ -631,6 +700,81 @@ func TestInventoryScriptAWS(t *testing.T) {
 		if hasCall(run.calls, "ec2 describe-instances") {
 			t.Errorf("a run whose sign-in failed collected, want it stopped before any collect call\ncalls = %v", callStrings(run.calls))
 		}
+	})
+
+	t.Run("a failed sign-in's stderr is shown with its control characters stripped", func(t *testing.T) {
+		// aws sts get-caller-identity runs outside a step, so its stderr reaches the
+		// terminal as the CLI wrote it: an error text can carry a terminal escape, an
+		// OSC title sequence, a carriage return or a C1 byte, and the run shows it
+		// through show_err instead (issue #887). The outcome is the failed sign-in's,
+		// as the row above pins it; what this row adds is what reaches stderr.
+		run := runAWSScript(t, scriptRunOptions{env: withEnv(
+			awsRegionEnvWith(awsRegion, "SHIFT2EU_FAKE_AWS_FAIL", "sts get-caller-identity"),
+			"SHIFT2EU_FAKE_AWS_FAIL_STDERR_FILE", controlCharacterStderrFile(t))})
+
+		wantExit(t, run, 4)
+
+		if !strings.Contains(run.stderr, "get-caller-identity") {
+			t.Errorf("stderr = %q, want the sign-in check's own failure still named (PRD #828, Sign-in)", run.stderr)
+		}
+
+		wantControlCharactersStripped(t, run)
+	})
+
+	t.Run("a failed --region all describe-regions' stderr is shown with its control characters stripped", func(t *testing.T) {
+		// aws ec2 describe-regions runs outside a step in the --region all branch,
+		// so its stderr reaches the terminal as the CLI wrote it: it is shown through
+		// show_err instead (issue #887). The outcome is the failed read's, as the
+		// sign-in row above pins it; what this row adds is what reaches stderr.
+		run := runAWSScript(t, scriptRunOptions{
+			args: []string{"--region", "all"},
+			env: withEnv(
+				awsRegionEnvWith(awsRegion, "SHIFT2EU_FAKE_AWS_FAIL", "ec2 describe-regions"),
+				"SHIFT2EU_FAKE_AWS_FAIL_STDERR_FILE", controlCharacterStderrFile(t)),
+		})
+
+		wantExit(t, run, 4)
+
+		if !strings.Contains(run.stderr, "describe-regions") {
+			t.Errorf("stderr = %q, want the failed regions read still named: the guide's policy grants ec2:DescribeRegions", run.stderr)
+		}
+
+		wantControlCharactersStripped(t, run)
+	})
+
+	t.Run("a failed jq read of the describe-regions answer is shown with its control characters stripped", func(t *testing.T) {
+		// The two jq reads of the --region all describe-regions answer run outside
+		// a step too, and a type error of theirs quotes the answer: an answer whose
+		// Regions is a string where the program iterates over an array makes the
+		// first read fail, and jq prints the U+009B, the C1 CSI, that string holds
+		// raw (a C0 one it escapes), so the read wrote the byte to the terminal
+		// unfiltered (issue #887). The run keeps the failed read's outcome, as the
+		// describe-regions row above pins it; what this row adds is what reaches
+		// stderr: the read's own error text, its control characters filtered out
+		// rather than the text dropped.
+		run := runAWSScript(t, scriptRunOptions{
+			args:           []string{"--region", "all"},
+			env:            awsRegionEnv(awsRegion),
+			overrideKey:    "ec2 describe-regions",
+			overrideStdout: awsRegionsControlCharacterAnswer,
+		})
+
+		wantExit(t, run, 4)
+
+		if !hasCall(run.calls, "ec2 describe-regions") {
+			t.Errorf("the run made no `aws ec2 describe-regions`, the call whose answer the failing jq read reads, want it made and its answer refused\ncalls = %v", callStrings(run.calls))
+		}
+
+		if !strings.Contains(run.stderr, "its answer is no list of regions") {
+			t.Errorf("stderr = %q, want the failed read's own message still shown: the guide's policy grants ec2:DescribeRegions, and an answer that is no list of regions is refused (PRD #828, --region all)", run.stderr)
+		}
+
+		if !strings.Contains(run.stderr, awsRegionsErrorText) {
+			t.Errorf("stderr = %q, want the jq type error %q: a read that fails is still shown, and its text filtered rather than dropped (issue #887)",
+				run.stderr, awsRegionsErrorText)
+		}
+
+		wantNoControlRunes(t, run.stderr)
 	})
 
 	t.Run("usage errors exit 2 before any CLI call", func(t *testing.T) {
@@ -1114,6 +1258,34 @@ func TestInventoryScriptAWS(t *testing.T) {
 				wantNoStagedInventory(t, run.outDir(), "aws")
 			})
 		}
+	})
+
+	t.Run("a failed build's jq error text is shown with its control characters stripped", func(t *testing.T) {
+		// The fake answers the volumes call with a value that is no array and holds
+		// U+009B, the C1 CSI: the build's program quotes the value in the type error
+		// it writes to stderr, and jq prints a C1 byte raw (a C0 one it escapes), so
+		// a build that fails on it writes the byte to the terminal unfiltered (issue
+		// #887). The run keeps the failed build's outcome, as the row above pins it;
+		// what this row adds is what reaches stderr: the build's own text, its
+		// control characters filtered out rather than the text dropped.
+		run := runAWSScript(t, scriptRunOptions{
+			env:            awsRegionEnv(awsRegion),
+			overrideKey:    "ec2 describe-volumes",
+			overrideStdout: awsBuildControlCharacterAnswer,
+		})
+
+		wantExit(t, run, 5)
+
+		if !strings.Contains(run.stderr, "the build failed") {
+			t.Errorf("stderr = %q, want it naming the failed build (PRD #828, exit 5)", run.stderr)
+		}
+
+		if !strings.Contains(run.stderr, awsBuildErrorText) {
+			t.Errorf("stderr = %q, want the build's own jq error text %q: a build that fails is still shown, and its text filtered rather than dropped (issue #887)",
+				run.stderr, awsBuildErrorText)
+		}
+
+		wantNoControlRunes(t, run.stderr)
 	})
 
 	t.Run("a failing pipeline head is reported and the step fails", func(t *testing.T) {
@@ -2933,6 +3105,28 @@ exec @REAL@ "$@"
 `, len(wanted), strings.Join(checks, "\n"), note)
 }
 
+// fakeJQFailingTheFilter is the fake jq of the fallback row: the one call
+// show_err makes, jq -Rr with a filter that explodes the text into its code
+// points, fails, and every other call is the machine's jq. The filter is matched
+// by the word explode beside -Rr rather than by its whole text, so a filter that
+// grows another code point class still fails here (issue #884).
+func fakeJQFailingTheFilter(note string) string {
+	return fmt.Sprintf(`raw=0
+explode=0
+for arg in "$@"; do
+  case $arg in
+    -Rr) raw=1 ;;
+    *explode*) explode=1 ;;
+  esac
+done
+if [ "$raw" = 1 ] && [ "$explode" = 1 ]; then
+  printf '%%s\n' '%s' >&2
+  exit 2
+fi
+exec @REAL@ "$@"
+`, note)
+}
+
 // stagedAtTheRename waits for the fake mv's arguments and holds the staged file
 // to being there, so a row's clean-up check has a file it would see if the
 // script left it behind: the run rewrites --out/<source>.inventory.json from it
@@ -3260,13 +3454,204 @@ func wantUnreadableRefusal(t *testing.T, run scriptRunBase, what, tool, path str
 	}
 }
 
-// isControlByte reports whether r is a control character a message may not hold:
-// every byte below 0x20 except the tab that separates a message's own columns and
-// the line feed that ends its lines, and 0x7f. A cloud value's terminal escape or
-// carriage return reaching stderr moves the reader's cursor over the script's own
-// line, or forges another (L2, round 2).
-func isControlByte(r rune) bool {
-	return r < 0x20 && r != '\t' && r != '\n' || r == 0x7f
+// controlCharacterStderrMessage is the stderr a row's cloud CLI answers a
+// failing call with (issue #884): a CSI colour sequence, an OSC title sequence,
+// a carriage return, a lone C1 byte (0x9b, the 8-bit CSI) and a second line
+// after a line feed. A cloud's error text — a resource's name, an API's answer —
+// can carry every one of those bytes, and the scripts echo it to the terminal.
+//
+// Its second line holds, beside them, what has to survive the filter — a tab and
+// text whose UTF-8 has a continuation byte in 0x80-0x9F ("ā" is c4 81, the em
+// dash of "—" e2 80 94) — and what must not: DEL, the two-byte C1 CSI c2 9b, and
+// the bidi characters a terminal reads as a display reordering rather than as
+// text, one code point of each range the filter covers so a filter narrowed to
+// fewer of them fails a row: the marks U+200E and U+061C (the ARABIC LETTER
+// MARK), the line separator U+2028, the override U+202E and the embedding
+// U+202A, and the isolates U+2067 and U+2069 (issue #884, rounds 2 and 3).
+const controlCharacterStderrMessage = "denied: \x1b[31mred\x1b[0m \x1b]0;pwned\x07\r\x9bcode\n" +
+	"non-ASCII: ā café —\tafter the tab\x7fDEL \xc2\x9bC1 \xe2\x80\xae\xe2\x81\xa7bidi" +
+	"\xe2\x80\x8e\xe2\x80\xa8\xe2\x80\xaa\xe2\x81\xa9\xd8\x9c\n" +
+	"second line: still its own\n"
+
+// controlCharacterStderrSecondLine is that message's second line: the line feed
+// before it is kept, so it stays a line of its own.
+const controlCharacterStderrSecondLine = "second line: still its own"
+
+// controlCharacterStderrVisible are the words of that message that still have to
+// reach stderr once its control characters are gone: filtering them leaves the
+// CLI's visible text, which the reader still needs. The words inside an escape
+// sequence ("pwned" between the ESC that opens the OSC title and its BEL) are
+// not named: a script that strips a whole escape sequence rather than its bytes
+// loses them too, and losing them leaks no control character. The non-ASCII
+// ones are named byte for byte: a filter that works on bytes rather than on
+// code points cuts the continuation byte of "ā" and of the em dash and garbles
+// them, which is exactly what a message's own words must not suffer (issue
+// #884, round 2). The tab between them is named too, with the word after it: a
+// filter keeps a tab, the message's own column separator, so no word straddles a
+// gap the filter made (issue #884, round 3).
+var controlCharacterStderrVisible = []string{"denied:", "red", "non-ASCII: ā café —", "—\tafter the tab", "bidi"}
+
+// controlCharacterStderrText are the message's own phrases that no stderr may
+// hold when the run replaces the whole text with a fixed line: distinctive
+// enough that no line of the scripts' own output holds one of them (issue #884).
+var controlCharacterStderrText = []string{"denied:", "pwned", "non-ASCII", "café —", controlCharacterStderrSecondLine}
+
+// controlCharacterStderrFallback is the line show_err shows in place of a text
+// jq could not filter (ci/inventoryscripts/template.go): an error text is never
+// shown unfiltered, so a filter that fails loses the text and not the guard.
+const controlCharacterStderrFallback = "shift2eu-inventory: a command wrote to stderr, but its text could not be filtered for control characters, so it is not shown"
+
+// controlCharacterStderrFile writes controlCharacterStderrMessage to a file of
+// its own and returns its absolute path: each fake prints a call's stderr from a
+// file when its row names one, so the row's message holds the bytes themselves
+// rather than an escape the fake would have to undo (issue #884).
+func controlCharacterStderrFile(t *testing.T) string {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "control-character-stderr")
+	if err := os.WriteFile(path, []byte(controlCharacterStderrMessage), 0o600); err != nil {
+		t.Fatalf("write the failing call's stderr: %v", err)
+	}
+
+	return path
+}
+
+// awsBuildControlCharacterAnswer is the answer the fake gives `ec2 describe-volumes`
+// in the row whose build fails (issue #887): Volumes is a string where aws.jq
+// iterates over an array, and the string holds U+009B, the C1 CSI, which jq
+// prints raw in the type error that quotes it. The JSON escape is the answer's
+// own, the way a CLI writes it, and the value is short on purpose: jq shortens a
+// value an error text quotes, and the byte has to survive that.
+const awsBuildControlCharacterAnswer = `{"Volumes":"a\u009bb"}`
+
+// awsBuildErrorText is the part of that type error that survives the filter: a
+// build's text is filtered, never dropped (issue #887).
+const awsBuildErrorText = "Cannot iterate over string"
+
+// awsRegionsControlCharacterAnswer is the answer the fake gives `ec2
+// describe-regions` in the row whose jq read of it fails (issue #887): Regions is
+// a string where the program iterates over an array, and the string holds
+// U+009B, the C1 CSI, which jq prints raw in the type error that quotes it. The
+// JSON escape is the answer's own, the way a CLI writes it, and the value is
+// short on purpose: jq shortens a value an error text quotes, and the byte has
+// to survive that.
+const awsRegionsControlCharacterAnswer = `{"Regions":"a\u009bb"}`
+
+// awsRegionsErrorText is the part of that read's type error that survives the
+// filter: its text is filtered, never dropped (issue #887).
+const awsRegionsErrorText = "Cannot iterate over string"
+
+// controlFormatRunes are the code points a message may not leave beside the C0,
+// DEL and C1 controls: the bidi and line-formatting characters that reorder what
+// a terminal shows without showing themselves, so a value can place text of its
+// own over the script's line (a Trojan-Source style display reordering): the
+// marks U+200E and U+200F, U+2028 and U+2029, the embeddings and overrides U+202A
+// to U+202E, the isolates U+2066 to U+2069, and U+061C, the ARABIC LETTER MARK, a
+// Bidi_Control of the same kind (issue #884, rounds 2 and 3).
+var controlFormatRunes = map[rune]bool{
+	'\u061c': true,
+	'\u200e': true, '\u200f': true,
+	'\u2028': true, '\u2029': true,
+	'\u202a': true, '\u202b': true, '\u202c': true, '\u202d': true, '\u202e': true,
+	'\u2066': true, '\u2067': true, '\u2068': true, '\u2069': true,
+}
+
+// controlRuneAllowed reports whether r may stand in a run's stderr once the
+// CLI's echoed message is filtered: a tab and a line feed are the message's own
+// column separator and line breaks, and every other C0 control, DEL, a C1
+// control (U+0080 to U+009F, of which U+009B is the 8-bit CSI a terminal reads
+// as a terminal escape) and a bidi or line-formatting character is not.
+//
+// The rule is per code point, never per byte: a UTF-8 character whose
+// continuation byte lies in 0x80-0x9F ("ā" is c4 81, the em dash of "—" e2 80
+// 94) is ordinary text and has to stay, which a byte filter such as
+// LC_ALL=C tr -d '\000-\010\013-\037\177-\237' would cut, garbling every such
+// word of a message (issue #884, round 2).
+func controlRuneAllowed(r rune) bool {
+	if r == '\t' || r == '\n' {
+		return true
+	}
+
+	if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+		return false
+	}
+
+	return !controlFormatRunes[r]
+}
+
+// controlCharacterOccurrences lists the code points of stderr that no message
+// may leave there, each named once with the offset it first stands at: an
+// invalid byte (utf8.RuneError of size 1, such as a lone 0x9b no filter
+// replaced) is named as the byte it is, any other offender as its code point.
+// It is empty for stderr a filter left clean.
+func controlCharacterOccurrences(stderr string) []string {
+	var found []string
+
+	reported := map[string]bool{}
+
+	for offset := 0; offset < len(stderr); {
+		r, size := utf8.DecodeRuneInString(stderr[offset:])
+
+		key := fmt.Sprintf("%U", r)
+		name := fmt.Sprintf("%U at offset %d", r, offset)
+		allowed := controlRuneAllowed(r)
+
+		if r == utf8.RuneError && size == 1 {
+			key = fmt.Sprintf("%#02x", stderr[offset])
+			name = fmt.Sprintf("the invalid byte %#02x at offset %d", stderr[offset], offset)
+			allowed = false
+		}
+
+		offset += size
+
+		if allowed || reported[key] {
+			continue
+		}
+
+		reported[key] = true
+		found = append(found, name)
+	}
+
+	return found
+}
+
+// wantNoControlRunes holds stderr to no code point a message may leave there:
+// an ESC, a BEL, a carriage return, a C1 control, a bidi or line-formatting
+// character or a byte that is no part of a UTF-8 sequence moves the reader's
+// cursor over the script's own line, forges another or reorders what they read,
+// so none may reach stderr (issue #884).
+func wantNoControlRunes(t *testing.T, stderr string) {
+	t.Helper()
+
+	if found := controlCharacterOccurrences(stderr); len(found) > 0 {
+		t.Errorf("stderr holds %s, want every C0 control but a tab or a line feed, DEL, a C1 control (U+0080 to U+009F), a bidi or line-formatting character and an invalid byte filtered or replaced: a CLI's echoed error text can carry a terminal escape, a carriage return or a display reordering that moves the reader's cursor over the script's own line or forges another (issue #884)\nstderr = %q",
+			strings.Join(found, ", "), stderr)
+	}
+}
+
+// wantControlCharactersStripped holds a run's stderr to the message its cloud
+// CLI answered a call with, its control characters gone (issue #884): an ESC, a
+// BEL, a carriage return, a C1 control or a bidi character moves the reader's
+// cursor over the script's own line or forges another, so none may reach
+// stderr, while the message's visible text, its non-ASCII words byte for byte
+// and its line breaks still do.
+func wantControlCharactersStripped(t *testing.T, run scriptRunBase) {
+	t.Helper()
+
+	out := run.base()
+
+	wantNoControlRunes(t, out.stderr)
+
+	for _, want := range controlCharacterStderrVisible {
+		if !strings.Contains(out.stderr, want) {
+			t.Errorf("stderr = %q, want it holding %q: stripping the control characters leaves the CLI's visible message, which still has to reach the reader (issue #884)", out.stderr, want)
+		}
+	}
+
+	if !strings.Contains(out.stderr, "\n"+controlCharacterStderrSecondLine) {
+		t.Errorf("stderr = %q, want %q on a line of its own: the message's second line stays a line of its own, so the line feed before it is kept (issue #884)",
+			out.stderr, controlCharacterStderrSecondLine)
+	}
 }
 
 // wantACLRefusal holds a refused run's stderr to the refusal of a path whose mode

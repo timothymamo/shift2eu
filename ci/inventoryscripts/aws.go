@@ -234,22 +234,23 @@ export AWS_REGION="$home_region"
 
 # Sign-in.
 say "checking the sign-in with aws sts get-caller-identity, its answer discarded"
-if ! aws sts get-caller-identity --output json > /dev/null; then
+if ! show_call aws sts get-caller-identity --output json > /dev/null; then
   say "the aws CLI is not signed in, or may not call sts get-caller-identity: sign in as you normally do; the permissions are at $guide#aws-permissions"
   exit 4
 fi
 
 if [ "$all_regions" = 1 ]; then
   say "reading the regions enabled in the account with aws ec2 describe-regions"
-  if ! regions_json=$(aws ec2 describe-regions --output json --query '{Regions: Regions[].{RegionName: RegionName}}'); then
+  if ! regions_json=$(show_call aws ec2 describe-regions --output json --query '{Regions: Regions[].{RegionName: RegionName}}'); then
     say "aws ec2 describe-regions failed: the guide's policy grants ec2:DescribeRegions, see $guide#aws-permissions"
     exit 4
   fi
   # A name holding a control character (C0, DEL or C1, U+0080-U+009F) is
   # refused while it is still JSON: once jq -r prints it, a line break in it
-  # reads as two names.
+  # reads as two names. Both jq reads of the answer run through show_call too:
+  # a type error of theirs quotes the answer, a C1 control in it raw.
   if ! regions_control=$(printf '%s\n' "$regions_json" |
-    jq '[.Regions[].RegionName | strings | explode | any(. < 32 or . == 127 or (. > 127 and . < 160))] | any'); then
+    show_call jq '[.Regions[].RegionName | strings | explode | any(. < 32 or . == 127 or (. > 127 and . < 160))] | any'); then
     say "aws ec2 describe-regions failed: its answer is no list of regions"
     exit 4
   fi
@@ -257,7 +258,7 @@ if [ "$all_regions" = 1 ]; then
     say "aws ec2 describe-regions named a region holding a control character"
     exit 4
   fi
-  if ! regions=$(printf '%s\n' "$regions_json" | jq -r '.Regions[].RegionName'); then
+  if ! regions=$(printf '%s\n' "$regions_json" | show_call jq -r '.Regions[].RegionName'); then
     say "aws ec2 describe-regions failed: its answer is no list of regions"
     exit 4
   fi
