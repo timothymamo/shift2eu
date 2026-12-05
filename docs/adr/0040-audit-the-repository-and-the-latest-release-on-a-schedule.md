@@ -3415,9 +3415,8 @@ two model-free steps check the code it runs:
   link, and either `R/externals.<version>` (`<version>` of `[0-9A-Za-z._-]`, not all dots) or below
   `/opt/runner-cache/`. The amendment above rejected a second resolution as "a second rule to hold";
   the order leaves no other source, and the lock step holds only what it needs to aim its `sudo` calls
-  at the right paths. **It refuses before it changes anything.** Every layout the record step would
-  refuse and the lock would otherwise change is refused first, before any `sudo` call (issue #863's
-  review rounds 2 and 3): a chained externals link (`direct != target`); in the cache layout, a `/opt`
+  at the right paths. **It refuses before it changes anything.** Every layout the lock validates is
+  refused first, before its first `sudo` call (issue #863's review rounds 2 and 3): a chained externals link (`direct != target`); in the cache layout, a `/opt`
   that is a link, not root's or writable by group or world, read with the record step's own `stat -c
   '%u %a'` and rule and never changed, since the chain the step locks hangs from it; no regular file at
   `<externals>/node24/bin/node`, the node the upload action runs on, as the record step refuses it; a
@@ -3425,8 +3424,12 @@ two model-free steps check the code it runs:
   it locks, the upload action's or a `node*` directory, that is a link or no directory (`chown -R` and
   `chmod -R` follow a link given as their argument, and a missing tree is one the record step cannot
   read). It validates every tree first and only then changes the cache chain and the trees, so a run
-  that fails leaves the runner as it found it, apart from a tool that fails during the changes and the
-  race-only guards below. Each refusal is its own `the immutability check ...` line
+  it refuses leaves the runner as it found it, apart from a tool that fails during the changes and the
+  race-only guards below. The record step's checks of the trees' contents (a node that is not its own
+  `readlink -f` path, `lib` or `lib/node` a link or a `lib/node` global folder, a link inside the upload
+  action's tree or a node tree, a `node_modules` on the action's path) follow the lock, which has by
+  then only tightened the trees it would lock anyway (root-owned, read-only, `i` on the parents), so a
+  run that fails on those leaves the trees locked, nothing else changed. Each refusal is its own `the immutability check ...` line
   naming runbook step 10. It still does not judge the tree: **the record step keeps its own,
   independent resolution and every check**
   (ancestor binding, link walks, the externals rule, owner, mode, the cache directory check, the node

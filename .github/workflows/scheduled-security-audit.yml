@@ -1577,13 +1577,17 @@ jobs:
       # directory below cached, no link from /home/runner down to R), and the externals directory: R/externals,
       # or, when that is a link, its readlink -f target, which the link's text, one trailing / stripped, must
       # name directly (no second link on the way, the record step's rule) and which must be a directory and
-      # no link, either R/externals.<version> or below /opt/runner-cache/. It refuses, before any sudo call,
-      # every layout the record step would refuse that it would otherwise change: that externals link, in the
-      # cache layout a /opt that is a link, not root's or writable by group or world (read with stat, never
-      # changed), no regular file at <externals>/node24/bin/node, a node*/bin/node that is no regular file,
-      # and a tree it locks - the upload action's or a node* directory - that is a link or no directory; it
-      # validates every tree first and only then changes anything, so a run that fails leaves the runner as
-      # it found it, a failing tool and the race-only guards below apart. Three guards are for a race alone, and no test can
+      # no link, either R/externals.<version> or below /opt/runner-cache/. It refuses, before its first sudo
+      # call, every layout it validates: that externals link, in the cache layout a /opt that is a link, not
+      # root's or writable by group or world (read with stat, never changed), no regular file at
+      # <externals>/node24/bin/node, a node*/bin/node that is no regular file, and a tree it locks - the
+      # upload action's or a node* directory - that is a link or no directory; it validates every tree first
+      # and only then changes anything, so a run it refuses leaves the runner as it found it, a failing tool
+      # and the race-only guards below apart. The record step's checks of the trees' contents (a node that is
+      # not its own readlink -f path, lib or lib/node a link or a lib/node global folder, a link inside the
+      # upload action's tree or a node tree, a node_modules on the action's path) follow the lock, which has
+      # by then only tightened the trees it would lock anyway (root-owned, read-only, i on the parents), so
+      # a run that fails on those leaves the trees locked, nothing else changed. Three guards are for a race alone, and no test can
       # time one: the -L clause on the externals target (a target swapped for a link between the two
       # readlink reads; a chain, or a target that is a link, is refused by the text naming another path),
       # the -L guard on each cache chain directory before its chown (every entry comes out of readlink -f,
