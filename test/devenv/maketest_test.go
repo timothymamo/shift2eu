@@ -22,8 +22,8 @@ import (
 const testSummaryHeader = "make test: failing packages and tests:"
 
 // goTestArgs are the arguments make test must keep handing go: the whole module, with the race detector, in a run
-// that caches nothing (Makefile, make test).
-var goTestArgs = []string{"test", "-race", "-count=1", "./..."}
+// that caches nothing and may take longer than go's default test-binary timeout (Makefile, make test; issue #881).
+var goTestArgs = []string{"test", "-race", "-count=1", "-timeout", "20m", "./..."}
 
 // failingGoTestOutput is what go test prints when one test in one package fails and the other packages pass: the
 // failing test's line and its detail, the bare FAIL go prints before the per-package lines, the failing package's
@@ -242,7 +242,7 @@ func TestMakeTestReportsTheFailingPackageAndTest(t *testing.T) {
 
 			gotArgs := splitLines(readFileString(t, argvFile))
 			if diff := cmp.Diff(goTestArgs, gotArgs); diff != "" {
-				t.Errorf("make test does not hand go exactly go test -race -count=1 ./... (-want +got):\n%s\nstdout:\n%s\nstderr:\n%s",
+				t.Errorf("make test does not hand go exactly go test -race -count=1 -timeout 20m ./... (-want +got):\n%s\nstdout:\n%s\nstderr:\n%s",
 					diff, stdout, stderr)
 			}
 
