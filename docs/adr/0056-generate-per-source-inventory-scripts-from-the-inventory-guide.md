@@ -249,11 +249,12 @@ The generator refuses a program holding the delimiter line.
   project` and the `jq` that reads the project's number, discard their stderr; the summary's two `jq`
   counts read the inventory the build has just written, and are left as they are. A call's stderr is
   captured and shown only when the call ends, so a prompt a CLI wrote to stderr would stay hidden until
-  then, the trade-off `run_step` already makes; the audit found none on these calls (botocore's MFA
+  then, the trade-off `run_step` already makes; none of these calls prompts on stderr (botocore's MFA
   prompt and gcloud's reauth use the terminal through `getpass`, gcloud runs with `--quiet`, and `az
-  account show` does not prompt). `show_call` clears the captured text before it returns, as a failed
-  `sts get-caller-identity` or `projects describe` can name the caller's ARN or project, as
-  `project_answer` is cleared for the same reason. The fixed line that stands in when `jq` fails reads
+  account show` does not prompt). `show_call` and `show_err` clear the captured text before they
+  return, so an API's error text does not outlive the call in a script-wide variable; the GCP script
+  clears `project_answer` too, for its own reason: of the sign-in's answer the run keeps the project's
+  number alone. The fixed line that stands in when `jq` fails reads
   `shift2eu-inventory: a command wrote to stderr, but its text could not be filtered for control
   characters, so it is not shown`, for a step and a call alike. The refusals that echo the
   value they refuse (above) still go through `say`, not `show_err`, on purpose: `has_control` has

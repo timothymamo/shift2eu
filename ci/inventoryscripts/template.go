@@ -306,6 +306,7 @@ show_err() {
     show_err_text='shift2eu-inventory: a command wrote to stderr, but its text could not be filtered for control characters, so it is not shown'
   fi
   printf '%s\n' "$show_err_text" >&2
+  show_err_text=
 }
 
 # show_call runs one command outside a step, "$@", a CLI's sign-in check, the
@@ -318,12 +319,13 @@ show_err() {
 # a substitution, it shows that text on the script's stderr, which the
 # substitution leaves as it is. As the stderr is shown only when the call
 # ends, a prompt a CLI wrote there would stay hidden until then, the trade-off
-# run_step makes too; none of these calls prompts there (botocore's MFA prompt
-# and the Google Cloud CLI's reauth use the terminal through getpass, that CLI
-# runs with --quiet, and the Azure CLI's account show does not prompt). The
-# captured text is cleared before it returns: a failed sts get-caller-identity
-# or projects describe can name the caller's ARN or project, which is why
-# project_answer is cleared too.
+# run_step makes too; none of these calls prompts on stderr (botocore's MFA
+# prompt and the Google Cloud CLI's reauth use the terminal through getpass,
+# that CLI runs with --quiet, and the Azure CLI's account show does not
+# prompt). The captured text is cleared before it returns, here and in
+# show_err, so an API's error text does not outlive the call in a script-wide
+# variable; the GCP script clears project_answer too, for its own reason: of
+# the sign-in's answer the run keeps the project's number alone.
 show_call() {
   show_call_status=0
   {
