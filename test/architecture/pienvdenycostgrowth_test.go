@@ -70,6 +70,14 @@ func TestPiReferenceGrowthIsLinear(t *testing.T) {
 			why:    "a match the engine does not run over the subject takes as long over the whole subject as over a quarter of it, and no reference unit stands for the machine's speed then",
 		},
 		{
+			name: "the lower bound itself",
+			// The literal duplicates piPatternCostReferenceGrowthLow on purpose: narrowing the bound has to touch this
+			// table, so the verdict cannot move without a case saying so.
+			growth: 2,
+			want:   true,
+			why:    "the lower bound is a linear fourfold growth halved, the same factor the upper bound sits above it, and a growth on the bound is one the check accepts",
+		},
+		{
 			name:   "just below the lower bound",
 			growth: 1.9,
 			want:   false,
