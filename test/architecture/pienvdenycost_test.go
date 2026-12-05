@@ -911,12 +911,12 @@ func piQuadraticPatterns(t *testing.T, nodePath string, patterns []string, excep
 	// all, which is no engine that barely grows, and the check stops on it with its own message, still failing closed
 	// (the audit's L1).
 	if answer.ReferenceGrowth == 0 {
-		t.Fatalf("node answered no finite growth of the reference %q from %d characters to %d (JSON null for a NaN or infinite median of %d rounds' ratios, for instance a cut timed at zero, a missing referenceGrowth key, or zero), so the check has no yardstick: every bound of the check is in the reference's units, and a growth it cannot read is no evidence the reference is the linear match it was chosen as (issue #893): %q",
+		t.Fatalf("node answered no finite growth of the reference %q from %d characters to %d (a JSON null for a NaN or infinite median of %d rounds' ratios, such as most rounds' cuts timed at zero, or a growth of 0 through a missing referenceGrowth key or a zero median), so the check has no yardstick: every bound of the check is in the reference's units, and a growth it cannot read is no evidence the reference is the linear match it was chosen as (issue #893): %q",
 			piPatternCostReference, piPatternCostShortLength, piPatternCostReferenceLength, piPatternCostRounds, out)
 	}
 
 	if !piReferenceGrowthIsLinear(answer.ReferenceGrowth) {
-		t.Fatalf("node's reference %q grew %.2f times from %d characters to %d, the median of %d rounds' ratios, and a linear match grows about 4 times, a quadratic one about 16 (held between %.0f and %.0f: load has to double a linear growth to reach the upper bound, and a partly non-linear reference stays below it, so a growth this far out is most likely an engine near quadratic or one that barely grows, though a machine loaded past that margin reads the same): node runs the reference otherwise than the match it was chosen as, and every bound of the check is in its units, so choose a reference that is linear on this node and re-measure the bounds' VM equivalents (issues #866 and #893)",
+		t.Fatalf("node's reference %q grew %.2f times from %d characters to %d, the median of %d rounds' ratios, and a linear match grows about 4 times, a quadratic one about 16 (held between %.0f and %.0f: the bound of 8 leaves the worst loaded reading measured about 1.4 times, and a partly non-linear reference stays below it, so a growth this far out is most likely an engine near quadratic or one that barely grows, though a machine loaded past that margin reads the same): node runs the reference otherwise than the match it was chosen as, and every bound of the check is in its units, so choose a reference that is linear on this node and re-measure the bounds' VM equivalents (issues #866 and #893)",
 			piPatternCostReference, answer.ReferenceGrowth, piPatternCostShortLength, piPatternCostReferenceLength, piPatternCostRounds,
 			piPatternCostReferenceGrowthLow, piPatternCostReferenceGrowthHigh)
 	}
@@ -953,9 +953,9 @@ func piQuadraticPatterns(t *testing.T, nodePath string, patterns []string, excep
 // piPatternCostShortLength to piPatternCostReferenceLength: true when it lies between piPatternCostReferenceGrowthLow
 // and piPatternCostReferenceGrowthHigh, and false for a growth a linear match cannot produce: one that barely grows
 // with its subject, or one that grows more than halfway toward a quadratic match's sixteenfold on the log scale, or
-// none at all (NaN). Load has to double a calm linear growth of 4 to be refused, and a reference that is only partly
-// non-linear, below 8, is accepted, calm or loaded: the verdict catches a quadratic engine, not every non-linear one
-// (issue #893, the audit's N1).
+// none at all (NaN). The bound of 8 is twice a calm linear growth of 4, but leaves the worst loaded reading measured
+// only about 1.4 times, and a reference that is only partly non-linear, below 8, is accepted, calm or loaded: the
+// verdict catches a quadratic engine, not every non-linear one (issue #893, the audit's N1).
 func piReferenceGrowthIsLinear(growth float64) bool {
 	return growth >= piPatternCostReferenceGrowthLow && growth <= piPatternCostReferenceGrowthHigh
 }
