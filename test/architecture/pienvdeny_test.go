@@ -1492,7 +1492,7 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		"gh auth status",
 		// The top of the run the status token pattern's first branch reads, with no token flag after it (issue #880):
 		// a bare run of exactly 512 characters after `status` is allowed, since the whole-segment branch needs 513 of
-		// them and the first branch needs a flag. This is the row that says so: a whole-segment branch widened to
+		// them and the first branch needs a flag. This is the row that says so: a whole-segment branch loosened to
 		// `{512}` refuses it, and no other row of this table does.
 		piGhAuthStatusAt(512, ""),
 		// The bound on the status token pattern's run counts per segment (issue #880): a `;` or a `|` ends the

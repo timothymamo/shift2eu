@@ -446,10 +446,10 @@ func TestPiPatternCostExceptionsAreInTheList(t *testing.T) {
 // (issue #880's review, finding 1). It measures that path, not the verdict, and no ratio is read from it either: with
 // every segment of it under 513 characters the unbounded pattern is a no-match over it too and stops at the same `;`, so
 // its cost is linear there as well, but a pair of tens to hundreds of microseconds scatters - on 2026-12-05, CPU time,
-// best of 200 runs: 0.03 ms at 8 KiB against 0.08 ms at 32 KiB (2.9) for the unbounded pattern and 0.05 against 0.17 ms
-// (3.7) for the bounded one, where the review's run of the same measurement read 0.044 against 0.180 ms (4.1). The first
-// case is the one that answers whether the run is unbounded, and the second is the one that watches the path a long
-// command with no match takes.
+// best of 200 runs: 0.026 ms at 8 KiB against 0.090 ms at 32 KiB (3.5) for the unbounded pattern and 0.048 against
+// 0.175 ms (3.6) for the bounded one, where the review's run of the same measurement read 0.044 against 0.180 ms (4.1).
+// The first case is the one that answers whether the run is unbounded, and the second is the one that watches the path a
+// long command with no match takes.
 func TestPiGhAuthStatusTokenPatternIsLinear(t *testing.T) {
 	t.Parallel()
 

@@ -1783,8 +1783,9 @@ func TestPiEnvDenyExtensionFailsClosedWithoutTheReviewersList(t *testing.T) {
 // reference alike, leave both verdicts alone. The one pattern of the list at issue #866 that was quadratic, the gh auth
 // status token pattern, was a named exception to the growth check, counted in the sum and held under its own ceiling;
 // issue #880 bounded the run it reads at 512 characters, so the pattern is linear, the exception is gone
-// (piPatternCostExceptions) and its growth, were it quadratic again, is reported as a growth violation here. Node is
-// started as the extension's cases start it, so a machine without the node the extension needs skips
+// (piPatternCostExceptions) and no case of this test judges it at the floor: a regression is caught by the ratio
+// TestPiGhAuthStatusTokenPatternIsLinear reads at a quarter of the floor (pienvdenycost_test.go). Node is started as
+// the extension's cases start it, so a machine without the node the extension needs skips
 // here for the same reason.
 func TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 	t.Parallel()
