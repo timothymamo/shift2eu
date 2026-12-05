@@ -1384,11 +1384,11 @@ var (
 		`trees=("/home/runner/work/_actions/actions/upload-artifact")`,
 	}
 	immutableParentsLines = []string{
-		`parents=("/home/runner/work/_actions" "/home/runner/work/_actions/actions" "/home/runner/work/_actions/actions/upload-artifact")`,
+		`parents=("/home/runner/work" "/home/runner/work/_actions" "/home/runner/work/_actions/actions" "/home/runner/work/_actions/actions/upload-artifact")`,
 	}
 	immutableInfo     = `info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${tree}")" || info="owner and mode unreadable"`
 	immutableTreeLine = `echo "the immutable tree ${tree//[[:cntrl:]%]/?}: ${info}"`
-	immutableParents  = `parents+=("${externals}" "${runner}" "${runner%/*}")`
+	immutableParents  = `parents+=("${externals}" "${runner}" "${runner%/*}" "/home/runner/actions-runner")`
 
 	immutableScript = slices.Concat(
 		[]string{
@@ -1811,7 +1811,6 @@ var auditJobs = []auditJob{
 			{
 				name:    auditImmutableStep,
 				minutes: 5,
-				refuses: recordStepRefuses,
 				script:  immutableScript,
 			},
 			{

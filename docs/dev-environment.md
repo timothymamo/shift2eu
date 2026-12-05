@@ -3394,15 +3394,17 @@ The model job's errors that point here are titled `Audit model`. What each means
 - The immutability check (issue #863, ADR 0040). The step `Make the upload action's tree and the
   runner's node immutable`, after the record step and before the sudo removal, gives the upload action's
   tree and each node's directory to `root:root` with no write bit and sets the immutable flag (`chattr
-  +i`) on `/home/runner/work/_actions`, `_actions/actions`, `upload-artifact`, the externals directory,
-  the runner root and the directory above it (`cached`). **The first run after the merge is the
+  +i`) on `/home/runner/work`, `_actions`, `_actions/actions`, `upload-artifact`, the externals
+  directory, the runner root, the directory above it (`cached`) and `/home/runner/actions-runner`.
+  On every bump of `actions/upload-artifact`, re-check that it still runs no `post:` step: a post step
+  would run from the immutable tree after the session (ADR 0040). **The first run after the merge is the
   confirmation** issue #863 asks for, since only the hosted image shows whether the runner writes under
   those directories during or after the job; read its log for:
   - in the immutable step, one line per tree, `the immutable tree <T>: owner 0 (root), mode <octal>
     (<symbolic>)` with no `w` in the symbolic mode, for `/home/runner/work/_actions/actions/upload-artifact`
     and each `.../externals/node*` directory, and one line per directory, `the immutable directory <D>:
     owner ..., mode ..., flags <flags>` with an `i` in `<flags>` (`----i---------e-------` or the like),
-    for the six directories above;
+    for the eight directories above;
   - in the verify step, the same `the immutable tree ...` and `the immutable directory ..., flags ...i...`
     lines, and no `::error` line;
   - the upload step uploading the model's ciphertext, the post-job and `Complete job` steps finishing,
@@ -3418,7 +3420,9 @@ The model job's errors that point here are titled `Audit model`. What each means
     Report it with the log; do not drop the step.
   - `Operation not permitted` (or `Read-only file system`, `Permission denied`) from a later step, from
     the upload, or from the job's post steps or `Complete job` cleanup, naming a path under one of the
-    six directories: the runner itself writes there during or after the job, which the flag now
+    eight directories, such as a new entry directly in `/home/runner/work` or
+    `/home/runner/actions-runner` (the existing `_temp`, workspace and `_diag` directories below them
+    stay writable): the runner itself writes there during or after the job, which the flag now
     forbids. This is the risk issue #863's "First" item names; nothing in the session caused it, so
     nothing to rotate. Report it with the path and the step: the fix is a reviewed change to the step,
     `check.AuditWorkflow` and ADR 0040 (a narrower set of directories), never a `chattr -i` added to a
@@ -3429,7 +3433,10 @@ The model job's errors that point here are titled `Audit model`. What each means
     and `%` as `?`). `the immutability check found the flags <flags> on <D>, want the i flag the step
     before the model session set` (verify step): a directory lost its flag, or `lsattr` could not read
     it (empty flags). `the immutability check could not read the tree <T>` (verify step): its `find`
-    failed. Since sudo was gone by then, each means something with root's rights changed the tree, or
+    failed. First rule out the benign cause of the owner refusal: if every offender is a link the
+    image ships beside `nodeN/bin/node` (`npm`, `npx`, `corepack`) with another owner, the immutable
+    step's `chown` did not reach it, which is a reviewed change to that step, nothing to rotate; report
+    it with the log. Otherwise, since sudo was gone by then, each means something with root's rights changed the tree, or
     the flag, during the session: as the code line above, a possible escape from the sandbox; keep the
     log, do not re-run before the cause is known, and rotate per this step if the session could have
     reached a secret.
