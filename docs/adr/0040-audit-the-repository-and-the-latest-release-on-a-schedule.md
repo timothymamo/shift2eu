@@ -3405,7 +3405,7 @@ two model-free steps check the code it runs:
   pins it there (the step list's order), and `test/architecture` holds the shipped workflow to the lock
   before the record step. This supersedes the amendment above's "runs after the record step", "its
   place between the record step and the sudo removal", "It resolves nothing itself" and "a second
-  resolution is a second rule to hold". **Its own resolution.** `/srv/audit/node.paths`
+  resolution would be a second rule to hold". **Its own resolution.** `/srv/audit/node.paths`
   is the record step's output, so the lock step can no longer read it, and it resolves what it locks
   itself, with the record step's binding: the `/proc/<pid>/exe` walk up to ten ancestors to the
   `Runner.Worker` that executes the step, `<version>` one directory below `cached` (empty, a `/`, `.`,
@@ -3417,11 +3417,16 @@ two model-free steps check the code it runs:
   the order leaves no other source, and the lock step holds only what it needs to aim its `sudo` calls
   at the right paths. **It refuses before it changes anything.** Every layout the record step would
   refuse and the lock would otherwise change is refused first, before any `sudo` call (issue #863's
-  review round 2): a chained externals link (`direct != target`), a `node*/bin/node` that is no regular
-  file (which includes a pattern that matches nothing), and a tree it locks, the upload action's or a
-  `node*` directory, that is a link (`chown -R` and `chmod -R` follow a link given as their argument).
-  It validates every tree first and only then changes the cache chain and the trees, so a run that
-  fails leaves the runner as it found it. Each refusal is its own `the immutability check ...` line
+  review rounds 2 and 3): a chained externals link (`direct != target`); in the cache layout, a `/opt`
+  that is a link, not root's or writable by group or world, read with the record step's own `stat -c
+  '%u %a'` and rule and never changed, since the chain the step locks hangs from it; no regular file at
+  `<externals>/node24/bin/node`, the node the upload action runs on, as the record step refuses it; a
+  `node*/bin/node` that is no regular file (which includes a pattern that matches nothing); and a tree
+  it locks, the upload action's or a `node*` directory, that is a link or no directory (`chown -R` and
+  `chmod -R` follow a link given as their argument, and a missing tree is one the record step cannot
+  read). It validates every tree first and only then changes the cache chain and the trees, so a run
+  that fails leaves the runner as it found it, apart from a tool that fails during the changes and the
+  race-only guards below. Each refusal is its own `the immutability check ...` line
   naming runbook step 10. It still does not judge the tree: **the record step keeps its own,
   independent resolution and every check**
   (ancestor binding, link walks, the externals rule, owner, mode, the cache directory check, the node
@@ -3447,7 +3452,9 @@ two model-free steps check the code it runs:
   two refusals, `... found a link at <P>, on the path of the runner node <N>` and `..., beside the
   runner node <N>`, in the record and the verify step, now render `<P>` with `${part//[[:cntrl:]%]/?}`
   and `<N>` with `shown="${node//[[:cntrl:]%]/?}"`, and so does every other path the lock, record and
-  verify steps print: the runner root refusals' worker and link, the `node24` line, the node's plain
+  verify steps print: the runner root refusals' worker and link, the root `/srv/audit/node.paths`
+  records, which the verify step's seven refusals that name it print only as `rootshown`, rendered once
+  from `root="${recorded%%"${nl}"*}"` (issue #863's review round 3), the `node24` line, the node's plain
   owner and mode line, the action tree's links, the manifest check's node, and its list of the
   action's entries (`tr '[:cntrl:]%' '?'`). A `%0A` in a path is then no line break in the
   annotation's text, and `test/architecture` refuses any rendering of the control characters alone in

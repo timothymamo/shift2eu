@@ -3434,12 +3434,16 @@ The model job's errors that point here are titled `Audit model`. What each means
     Runner.Worker ...`, `... found the step's Runner.Worker at <W>, want ...`, `... found a link at <P>,
     on the path of the step's Runner.Worker`, `... found the externals link <R>/externals with the text
     <X>, resolving to <D>, want ...` (also a chain of links, whose text names another path than
-    `<D>`), `... found <N>, which is no regular file, want each runner node a regular file` (a
-    `<N>` ending in `node*/bin/node` means the externals directory holds no node) or `... found a link
-    at <T>, want the tree it locks a directory, itself no link` (the upload action's tree or a `node*`
-    directory is a link): the step's own checks refused the runner's layout before any `sudo` call,
-    so nothing changed, as the record step's runner root, link and node lines would; read them as those
-    lines above. `... found a link at <D>, on the way from the externals target ...` (before the
+    `<D>`), `... found /opt with owner <uid> and mode <octal>, the directory the cache chain it locks
+    hangs from, want no link, root's ownership and no group or world write` (cache layout only: `/opt`
+    is a link, not root's or writable by group or world; the step reads it and never changes it), `...
+    found no regular file at <E>/node24/bin/node, the node the upload action runs on`, `... found <N>,
+    which is no regular file, want each runner node a regular file` (a `<N>` ending in
+    `node*/bin/node` means the externals directory holds no node) or `... found <T> a link or no
+    directory, want the tree it locks a directory, itself no link` (the upload action's tree or a
+    `node*` directory is a link or missing): the step's own checks refused the runner's layout before
+    any `sudo` call, so nothing changed, as the record step's runner root, link, cache directory and
+    node lines would; read them as those lines above. `... found a link at <D>, on the way from the externals target ...` (before the
     directory's `chown`) and `... found <D> a link or no directory after it made it root-owned, want the
     directory it locked` (after its `chmod`): a cache directory was swapped for a link while the step
     ran, which only a race can do, since every one comes out of `readlink -f`; nothing ran yet, so
