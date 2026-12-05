@@ -585,8 +585,9 @@ api_read compute.googleapis.com gcloud compute target-http-proxies list --projec
   --format='json(kind,selfLink,urlMap)' > "$out/compute-target-http-proxies.json"
 }
 
-# Cloud DNS managed zones: each zone's number, name, visibility and whether it is
-# signed. The list writes no project, so jq adds it, for the join with the asset
+# Cloud DNS managed zones.
+# The list gives each zone's number, name, visibility and whether it is signed.
+# It writes no project, so jq adds it, for the join with the asset
 # listing, which names a zone by its number.
 step_16() {
 api_read dns.googleapis.com gcloud dns managed-zones list --project="$project" --quiet \
@@ -909,7 +910,7 @@ collect_steps() {
   run_step step_13 'compute-target-pools.json'
   run_step step_14 'compute-target-https-proxies.json'
   run_step step_15 'compute-target-http-proxies.json'
-  run_step step_16 'Cloud DNS managed zones: each zone'\''s number, name, visibility and whether it is'
+  run_step step_16 'Cloud DNS managed zones.'
   if [ "$with_optional" = 1 ]; then
     run_step step_17 'Optional, for dns-routing only (needs dns.resourceRecordSets.list, see "GCP permissions"):'
   fi

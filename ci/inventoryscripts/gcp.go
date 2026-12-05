@@ -55,6 +55,14 @@ func gcpWrapper() *callWrapper {
 // service name of the API its calls need (issue #871). The generator refuses a
 // wrapped call of a group not here, so a step that adds a group adds its API
 // here too.
+//
+// Each entry serves two roles, so it must be both: the service: value of the
+// not-enabled answer that api_read compares, and the Cloud Asset asset-type
+// prefix api_unlisted checks the listing by (file.googleapis.com,
+// sqladmin.googleapis.com, never the group's own name). Only
+// sqladmin.googleapis.com and container.googleapis.com are backed by a captured
+// answer (issue #871); the rest follow the API's name. A wrong entry fails
+// safe, writing no note, as long as it names the call's own API.
 func gcpGroupServices() map[string]string {
 	return map[string]string{
 		"artifacts":     "artifactregistry.googleapis.com",

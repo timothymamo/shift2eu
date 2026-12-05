@@ -35,10 +35,11 @@
 // refusal reads the CLI's plain word: it does not see a spelling that names
 // the CLI in other bytes, such as 'gcloud' quoted, a variable holding the name
 // ("$VAR"), or a call inside sh -c '...', some of which test/site's read-only
-// scan also names for itself (its "Residuals" list). The setup command is held by its exact text and the
-// Build command by its shape, and the generator fails, naming the heading, when
-// either changes, when a command holds shell it cannot split or no statement, or, naming the
-// program, when a jq program holds the heredoc's delimiter line. It writes
+// scan also names for itself (its "Residuals" list). The setup command is held
+// by its exact text and the Build command by its shape, and the generator
+// fails, naming the heading, when either changes, when a command holds shell
+// it cannot split or no statement, or, naming the program, when a jq program
+// holds the heredoc's delimiter line. It writes
 // nothing unless every script generates. It writes the AWS, GCP and Azure
 // scripts (milestones 1 and 2) from one template (template.go), each source's
 // file holding only what its source does differently: its help, the option
