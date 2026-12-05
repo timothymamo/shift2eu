@@ -428,10 +428,10 @@ func TestPiPatternCostExceptionsAreInTheList(t *testing.T) {
 // removes. The pattern is the shared list's status token pattern, the one that refuses `gh auth status -t` and leaves the
 // bare `gh auth status` a review reads alone, measured over the cost test's own "gh auth status " case.
 //
-// The floor is a quarter of piPatternCostFloor rather than the floor itself: this test knows the pattern's cost, about 2.5
-// reference units over the case's whole command while the run after `status` is unbounded and a few microseconds, under a
-// ten-thousandth of a unit, once issue #880 bounds that run at 512 characters. At the cost test's own floor the pair is
-// never judged - its 32 KiB time is under 2 units, which is why issue #866 exempted it instead of failing on it, and why
+// The floor is a quarter of piPatternCostFloor rather than the floor itself: this test knows the pattern's cost, about 2 to
+// 3 units over the case's whole command while the run after `status` is unbounded and a few microseconds, well under a
+// thousandth of a unit, once issue #880 bounds that run at 512 characters. At the cost test's own floor the pair is
+// never judged - its 32 KiB time is about 2 to 3 units, which is why issue #866 exempted it instead of failing on it, and why
 // the cost test cannot fail on it either way - while a quarter of the floor judges the unbounded pattern and leaves the
 // bounded one alone, so no ratio of two three-microsecond matches is ever read. What a judged pair answers is the verdict
 // the exemption left out: a linear pattern grows about fourfold from 8 KiB to 32 KiB and an unbounded run after `status`
@@ -609,7 +609,7 @@ const (
 	// little. The quadratic patterns issue #777 found took hundreds of milliseconds to seconds each at the bound, and
 	// the check's own quadratic row about 370 to 470 ms (about 15 to 16 units), all above it. The one quadratic
 	// pattern issue #866 found in the list, the gh auth status token pattern over "gh auth status repeated", stayed at
-	// about 40 to 54 ms over the bound (under 2 units), under half the floor, and was a named exception to the growth
+	// about 40 to 54 ms over the bound (about 2 to 3 units), under half the floor, and was a named exception to the growth
 	// check so that a change of engine lifting it over the floor failed nothing; issue #880 bounded the run the pattern
 	// reads and the pattern is linear now, so the exception is gone and the cost test judges no pair of that pattern at
 	// its own floor (TestPiGhAuthStatusTokenPatternIsLinear reads its ratio below it). A pair is judged, its ratio read,

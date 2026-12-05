@@ -1063,11 +1063,21 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		// flag is capped at 512 characters, so a token flag just inside the cap stays refused in each of its
 		// spellings - `-t`, the long form and a cluster - and one just past it is refused by the pattern's
 		// whole-segment branch instead. The padding is built at its exact length (piGhAuthStatusAt), so each row
-		// says how far the flag sits after `status`.
+		// says how far the flag sits after `status`. These rows hold the whole-segment branch, not the cap: the
+		// flag's own segment already runs past 513 characters, so the branch refuses each of them with or without
+		// the first branch in front of the flag (the review's finding 1, issue #880).
 		piGhAuthStatusAt(512, "-t"),
 		piGhAuthStatusAt(512, "--show-token"),
 		piGhAuthStatusAt(512, "-ht"),
 		piGhAuthStatusAt(513, "-t"),
+		// The first branch's own cap, which those rows leave unpinned (the review's finding 1, issue #880): a row
+		// whose whole segment after `status`, flag included, ends at or under 512 characters stays out of the
+		// whole-segment branch's reach - that one needs 513 - so only the first branch's `{0,512}` can refuse it,
+		// and a cap narrowed below 512 leaves it refused by nothing. Each flag sits as far after `status` as the
+		// segment's 512 characters leave room for, the longest run after `status` the first branch reads.
+		piGhAuthStatusAt(509, "-t"),
+		piGhAuthStatusAt(499, "--show-token"),
+		piGhAuthStatusAt(508, "-ht"),
 		// The accepted false refusal the whole-segment branch costs (issue #880): a `gh auth status` line whose
 		// segment after `status` runs past 512 characters with no `\n`, `;`, `&` or `|` in it prints no token, and
 		// is refused whole all the same - the convention the reviewer list's git and gh segments already follow past
