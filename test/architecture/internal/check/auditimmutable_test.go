@@ -45,12 +45,20 @@ const auditModelImmutableBlock = "      - name: " + auditModelImmutableStep + "\
 	auditModelImmutableScript
 
 // auditModelImmutableChown, auditModelImmutableChmod and auditModelImmutableChattr are the new step's three
-// sudo calls, each under the guard that names the check when it fails (issue #863): under set -e alone a bare
-// call ends the step on the tool's own line and with the tool's stderr, so nothing tells the maintainer that
-// the runbook's step 10 is what the run failed on, and the runbook's "immutability check" title is where the
-// next hosted run looks first. The chown and the chmod name the tree, and the chattr the directory, whose
-// control characters and % are replaced by ?, so a name holding a newline cannot start a second workflow
-// command.
+// sudo calls over the trees and the directories whose entries name them, each under the guard that names the
+// check when it fails (issue #863): under set -e alone a bare call ends the step on the tool's own line and
+// with the tool's stderr, so nothing tells the maintainer that the runbook's step 10 is what the run failed
+// on, and the runbook's "immutability check" title is where the next hosted run looks first. The chown and
+// the chmod name the tree, and the chattr the directory, whose control characters and % are replaced by ?, so
+// a name holding a newline cannot start a second workflow command.
+//
+// auditModelImmutableChownCache and auditModelImmutableChmodCache are the two guards the step runs over each
+// directory of the externals target's cache chain, the target and every directory above it up to and
+// including /opt/runner-cache: the hosted image leaves them the runner's user's and writable by everyone
+// ("the externals target /opt/runner-cache/externals: owner 1001, mode 777"), which the record step refuses,
+// so the lock runs before anything is recorded (issue #863's follow-up, amendment of 2026-12-05). One
+// directory at a time, never with -R, so nothing else in the image's cache changes, and /opt itself is never
+// changed.
 const (
 	auditModelImmutableChown = `            if ! sudo /usr/bin/chown -R root:root -- "${tree}"; then
               echo "::error title=Audit model::the immutability check could not make ${tree//[[:cntrl:]%]/?} root-owned: see runbook step 10"
@@ -64,30 +72,120 @@ const (
               echo "::error title=Audit model::the immutability check could not set the i flag on ${parent//[[:cntrl:]%]/?}: see runbook step 10"
               exit 1
             fi`
+	auditModelImmutableChownCache = `            if ! sudo /usr/bin/chown root:root -- "${dir}"; then
+              echo "::error title=Audit model::the immutability check could not make ${dir//[[:cntrl:]%]/?} root-owned: see runbook step 10"
+              exit 1
+            fi`
+	auditModelImmutableChmodCache = `            if ! sudo /usr/bin/chmod go-w -- "${dir}"; then
+              echo "::error title=Audit model::the immutability check could not take the group and world write bits off ${dir//[[:cntrl:]%]/?}: see runbook step 10"
+              exit 1
+            fi`
 )
 
-// auditModelImmutableScript is the new step's script, line by line (issue #863): the runner root and every
-// node path the record step installed, read back from /srv/audit/node.paths, never re-resolved; the upload
-// action's tree the record step digests and each node's directory, chowned to root:root and made read-only;
-// the directories whose entries name those trees, made immutable; and, for each tree and each directory, one
-// plain line with the owner, the mode and the flags it was given, so a failure of the first hosted run is
-// read from one log. chown, chmod, chattr and lsattr are run by their absolute paths, as the job's other
-// tools are, and each of the three sudo calls is a guard of its own, so its failure ends the step on the
+// auditModelImmutableNone, auditModelImmutablePlace, auditModelImmutableWorkerLink, auditModelImmutableLink
+// and auditModelImmutableExternals are the new step's own refusals, as the accepted shape writes them: it runs
+// before the record step, whose /srv/audit/node.paths is that step's own output, so it binds the runner root
+// to the Runner.Worker that executes it and resolves R/externals itself, and refuses a step no Runner.Worker
+// runs, a worker at a path other than R/bin/Runner.Worker, a link on the worker's path, a link on the cache
+// chain and an externals link that resolves to neither R/externals.<version> nor a directory below
+// /opt/runner-cache/ (issue #863's follow-up, amendment of 2026-12-05). Each names the immutability check,
+// prints every path with its control characters and % replaced by ?, and ends with runbook step 10.
+const (
+	auditModelImmutableNone       = `            echo "::error title=Audit model::the immutability check found no Runner.Worker among the step's ancestor processes, want the one that runs this step: see runbook step 10"`
+	auditModelImmutablePlace      = `            echo "::error title=Audit model::the immutability check found the step's Runner.Worker at ${worker//[[:cntrl:]%]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached: see runbook step 10"`
+	auditModelImmutableWorkerLink = `              echo "::error title=Audit model::the immutability check found a link at ${part//[[:cntrl:]%]/?}, on the path of the step's Runner.Worker: see runbook step 10"`
+	auditModelImmutableLink       = `              echo "::error title=Audit model::the immutability check found a link at ${dir//[[:cntrl:]%]/?}, on the way from the externals target ${externals//[[:cntrl:]%]/?} up to /opt/runner-cache: see runbook step 10"`
+	auditModelImmutableExternals  = `              echo "::error title=Audit model::the immutability check found the externals link ${runner//[[:cntrl:]%]/?}/externals resolving to ${target//[[:cntrl:]%]/?}, want a directory, itself no link, ${runner//[[:cntrl:]%]/?}/externals.<version> or below /opt/runner-cache/: see runbook step 10"`
+	// auditModelImmutableExternalsCond is the rule the externals link is refused by: its target must be a
+	// directory and no link, and either R/externals.<version>, one component of [0-9A-Za-z._-] that is not all
+	// dots, or a directory below /opt/runner-cache/ (issues #867 and #869).
+	auditModelImmutableExternalsCond = `            if [ -L "${target}" ] || [ ! -d "${target}" ] || { { [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ]; } && [ "${cached}" = "${target}" ]; }; then`
+)
+
+// auditModelImmutableScript is the new step's script, line by line (issue #863's follow-up): the runner root,
+// bound to the Runner.Worker that executes the step and resolved here, since it runs before the record step
+// whose /srv/audit/node.paths holds the root; R/externals resolved to the directory the nodes are really in,
+// with the link's own refusals; in the cache layout, every directory from that target up to and including
+// /opt/runner-cache given to root:root without group or world write, one at a time and before the trees, so
+// the record step's owner and mode checks find what the hosted image leaves runner-owned and 777 already
+// locked; the upload action's tree and each node's directory, chowned to root:root and made read-only; the
+// directories whose entries name those trees, made immutable; and, for each directory, each tree and each
+// parent, one plain line with the owner, the mode and the flags it was given, so a failure of the first
+// hosted run is read from one log. chown, chmod, chattr and lsattr are run by their absolute paths, as the
+// job's other tools are, and each sudo call is a guard of its own, so its failure ends the step on the
 // immutability check's line and never on the tool's.
 const auditModelImmutableScript = "          set -euo pipefail\n" +
-	"          nl=$'\\n'\n" +
-	"          recorded=\"$(cat /srv/audit/node.paths)\" || { echo \"::error title=Audit model::the immutability check could not read /srv/audit/node.paths, the paths the record step resolved: see runbook step 10\"; exit 1; }\n" +
-	"          runner=\"${recorded%%\"${nl}\"*}\"\n" +
-	"          if [ -z \"${runner}\" ] || [ \"${runner}\" = \"${recorded}\" ]; then\n" +
-	"            echo \"::error title=Audit model::the immutability check found no node on the lines /srv/audit/node.paths records, want the runner root on its first line and each node after it: see runbook step 10\"\n" +
+	"          worker=\"\"\n" +
+	"          pid=\"${PPID}\"\n" +
+	"          for _ in 1 2 3 4 5 6 7 8 9 10; do\n" +
+	"            exe=\"$(readlink \"/proc/${pid}/exe\" 2>/dev/null)\" || exe=\"\"\n" +
+	"            case \"${exe}\" in\n" +
+	"              */bin/Runner.Worker) worker=\"${exe}\"; break ;;\n" +
+	"            esac\n" +
+	"            stat=\"$(cat \"/proc/${pid}/stat\" 2>/dev/null)\" || break\n" +
+	"            read -r _ pid _ <<< \"${stat##*) }\" || break\n" +
+	"          done\n" +
+	"          if [ -z \"${worker}\" ]; then\n" +
+	auditModelImmutableNone + "\n" +
 	"            exit 1\n" +
 	"          fi\n" +
+	"          case \"${worker}\" in\n" +
+	"            /home/runner/actions-runner/cached/*/bin/Runner.Worker) version=\"${worker#/home/runner/actions-runner/cached/}\" && version=\"${version%/bin/Runner.Worker}\" ;;\n" +
+	"            *) version=\"\" ;;\n" +
+	"          esac\n" +
+	"          if [ -z \"${version}\" ] || [ \"${version}\" != \"${version%%/*}\" ] || [ \"${version}\" = \".\" ] || [ \"${version}\" = \"..\" ] || [ \"${version}\" != \"${version//[[:cntrl:]]/}\" ] || [ ! -f \"${worker}\" ]; then\n" +
+	auditModelImmutablePlace + "\n" +
+	"            exit 1\n" +
+	"          fi\n" +
+	"          runner=\"${worker%/bin/Runner.Worker}\"\n" +
+	"          part=\"${runner}\"\n" +
+	"          while :; do\n" +
+	"            if [ -L \"${part}\" ]; then\n" +
+	auditModelImmutableWorkerLink + "\n" +
+	"              exit 1\n" +
+	"            fi\n" +
+	"            case \"${part}\" in\n" +
+	"              \"/home/runner\"/*) part=\"${part%/*}\" ;;\n" +
+	"              *) break ;;\n" +
+	"            esac\n" +
+	"          done\n" +
+	"          externals=\"${runner}/externals\"\n" +
+	"          cache=()\n" +
+	"          if [ -L \"${externals}\" ]; then\n" +
+	"            target=\"$(readlink -f \"${externals}\")\" || target=\"\"\n" +
+	"            release=\"${target#\"${runner}\"/externals.}\"\n" +
+	"            cached=\"${target#/opt/runner-cache/}\"\n" +
+	auditModelImmutableExternalsCond + "\n" +
+	auditModelImmutableExternals + "\n" +
+	"              exit 1\n" +
+	"            fi\n" +
+	"            if [ \"${cached}\" != \"${target}\" ]; then\n" +
+	"              ancestor=\"${target}\"\n" +
+	"              while :; do\n" +
+	"                cache+=(\"${ancestor}\")\n" +
+	"                case \"${ancestor}\" in\n" +
+	"                  \"/opt/runner-cache\"/*) ancestor=\"${ancestor%/*}\" ;;\n" +
+	"                  *) break ;;\n" +
+	"                esac\n" +
+	"              done\n" +
+	"            fi\n" +
+	"            externals=\"${target}\"\n" +
+	"          fi\n" +
+	"          for dir in \"${cache[@]}\"; do\n" +
+	"            if [ -L \"${dir}\" ]; then\n" +
+	auditModelImmutableLink + "\n" +
+	"              exit 1\n" +
+	"            fi\n" +
+	auditModelImmutableChownCache + "\n" +
+	auditModelImmutableChmodCache + "\n" +
+	"            info=\"$(stat -c 'owner %u (%U), mode %a (%A)' -- \"${dir}\")\" || info=\"owner and mode unreadable\"\n" +
+	"            echo \"the root-owned directory ${dir//[[:cntrl:]%]/?}: ${info}\"\n" +
+	"          done\n" +
 	"          trees=(\"/home/runner/work/_actions/actions/upload-artifact\")\n" +
-	"          while read -r node; do\n" +
+	"          for node in \"${externals}\"/node*/bin/node; do\n" +
 	"            trees+=(\"${node%/bin/node}\")\n" +
-	"          done <<< \"${recorded#*\"${nl}\"}\"\n" +
+	"          done\n" +
 	"          parents=(\"/home/runner/work\" \"/home/runner/work/_actions\" \"/home/runner/work/_actions/actions\" \"/home/runner/work/_actions/actions/upload-artifact\")\n" +
-	"          externals=\"${trees[1]%/*}\"\n" +
 	"          parents+=(\"${externals}\" \"${runner}\" \"${runner%/*}\" \"/home/runner/actions-runner\")\n" +
 	"          for tree in \"${trees[@]}\"; do\n" +
 	auditModelImmutableChown + "\n" +
@@ -319,10 +417,34 @@ func TestAuditWorkflowPinsTheImmutableUploadTreeStep(t *testing.T) {
 			what: "the immutable step after the record step, which the hosted image's externals target fails: the record step refuses a target its runner user owns and everyone can write (\"the externals target /opt/runner-cache/externals: owner 1001, mode 777\"), so nothing may be recorded before the lock made that tree root's and read-only (issue #863)",
 		},
 		{
-			name: "an immutable step that reads no recorded path",
-			doc:  withoutTheLines(t, `recorded="$(cat /srv/audit/node.paths)" || {`, `          recorded="" || { echo "::error title=Audit model::the immutability check could not read /srv/audit/node.paths: see runbook step 10"; exit 1; }`),
+			name: "an immutable step that reads the record step's node.paths",
+			doc:  withoutTheLines(t, `          worker=""`, `          recorded="$(cat /srv/audit/node.paths)"`),
 			want: []string{auditModelImmutableStep, "/srv/audit/node.paths"},
-			what: "the immutable step that reads no runner root and no node from /srv/audit/node.paths, so it resolves the paths itself: a second resolution is a second rule to hold (issue #863)",
+			what: "the immutable step that reads /srv/audit/node.paths, the record step's own output: the lock runs before that step, so the file is the previous run's or none at all, and the root and the nodes it names are the ones a session may already have moved (issue #863's follow-up, amendment of 2026-12-05)",
+		},
+		{
+			name: "an immutable step whose no-worker refusal names no worker to want",
+			doc:  withoutTheLines(t, auditModelImmutableNone, `            echo "::error title=Audit model::the immutability check found no Runner.Worker among the step's ancestor processes: see runbook step 10"`),
+			want: []string{auditModelImmutableStep, "want the one that runs this step"},
+			what: "the immutable step's refusal of a step no Runner.Worker runs without the sentence saying which worker it wanted, so the maintainer's first hosted run names the check but not the process whose place the run needed (issue #863's follow-up, amendment of 2026-12-05)",
+		},
+		{
+			name: "an immutable step that makes no cache chain directory root's",
+			doc:  withoutTheLines(t, auditModelImmutableChownCache, ""),
+			want: []string{auditModelImmutableStep, "sudo /usr/bin/chown root:root --", "${dir}"},
+			what: "the immutable step that leaves the externals target and the directories above it up to /opt/runner-cache the runner's user's, which the hosted image leaves them: the record step refuses that target and mode 777, so nothing may be recorded before the lock made the chain root's (issue #863's follow-up, amendment of 2026-12-05)",
+		},
+		{
+			name: "an immutable step that leaves the cache chain's write bits on",
+			doc:  withoutTheLines(t, auditModelImmutableChmodCache, ""),
+			want: []string{auditModelImmutableStep, "chmod go-w", "${dir}"},
+			what: "the immutable step that makes the cache chain root's but leaves the group and world write bits on it, so a process the session leaves behind can still rename the externals target inside the directory whose entry names it (issue #863's follow-up, amendment of 2026-12-05)",
+		},
+		{
+			name: "an immutable step whose cache chain stops at the externals target",
+			doc:  withoutTheLines(t, `cache+=("${ancestor}")`, `                cache=("${target}")`),
+			want: []string{auditModelImmutableStep, "cache+=(", "${ancestor}"},
+			what: "the immutable step that locks the externals target alone and none of the directories above it up to /opt/runner-cache, so the session's leftovers can rename a directory on the way to the target, or /opt/runner-cache itself, and put a target of their own where the record step then reads one (issue #863's follow-up, amendment of 2026-12-05)",
 		},
 		{
 			name: "an immutable step that gives nothing to root",
@@ -563,13 +685,15 @@ func TestAuditWorkflowPinsTheImmutableUploadTreeStep(t *testing.T) {
 }
 
 // TestAuditWorkflowShipsTheImmutableUploadTreeStep holds the workflow the schedule runs to issue #863's step:
-// it is in the model job, between the record step and the step that removes the runner user's sudo rule; it
-// reads the runner root and the nodes the record step resolved rather than resolving them a second time; it
-// runs chown, chmod, chattr and lsattr by their absolute paths, gives both trees to root:root, takes every
-// write bit and sets the immutable flag on the directories whose entries name the trees; and it prints, for
-// each tree and each directory, the owner, the mode and the flags it set. After it, no step of the model job
-// turns the flag off or gives a write bit back. The check's pins hold the step line by line; this test names
-// the tokens the pins are about, so the shape is read from one run even while the pin is being rewritten.
+// it is in the model job, before "Record the upload action's digests" and before the step that removes the
+// runner user's sudo rule; it binds the runner root to the Runner.Worker that executes it, since it runs
+// before the record step whose /srv/audit/node.paths holds the root, and resolves the externals directory
+// itself; it runs chown, chmod, chattr and lsattr by their absolute paths, gives the cache chain and both
+// trees root:root with no group or world write, takes every write bit and sets the immutable flag on the
+// directories whose entries name the trees; and it prints, for each directory, each tree and each parent,
+// the owner, the mode and the flags it set. After it, no step of the model job turns the flag off or gives a
+// write bit back. The check's pins hold the step line by line; this test names the tokens the pins are about,
+// so the shape is read from one run even while the pin is being rewritten.
 func TestAuditWorkflowShipsTheImmutableUploadTreeStep(t *testing.T) {
 	t.Parallel()
 
@@ -591,34 +715,58 @@ func TestAuditWorkflowShipsTheImmutableUploadTreeStep(t *testing.T) {
 	record := slices.Index(lines, "      - name: "+auditModelRecordStep)
 	sudo := slices.Index(lines, "      - name: "+auditModelSudoStep)
 
-	if record < 0 || record >= at || at >= sudo {
-		t.Errorf("the shipped workflow runs the immutable step at line %d, the record step at line %d and the sudo removal at line %d, want the record step first, then the immutable step, then the sudo removal: the immutable step reads the paths the record step resolved and needs sudo (issue #863)", at+1, record+1, sudo+1)
+	if record < 0 || at < 0 || at >= record || record >= sudo {
+		t.Errorf("the shipped workflow runs the immutable step at line %d, the record step at line %d and the sudo removal at line %d, want the immutable step first, then the record step, then the sudo removal: the hosted image leaves the runner's externals target below /opt/runner-cache owned by the runner's user and writable by everyone, which the record step's owner and mode checks refuse (\"the externals target /opt/runner-cache/externals: owner 1001, mode 777\"), so nothing may be recorded before the lock has made that target and the directories above it root's, and the lock needs sudo (issue #863's follow-up, amendment of 2026-12-05)", at+1, record+1, sudo+1)
 	}
 
 	code := auditWorkflowStepCode(t, document, auditModelImmutableStep)
 
 	for _, want := range []string{
-		`recorded="$(cat /srv/audit/node.paths)"`,
+		`worker=""`,
+		`pid="${PPID}"`,
+		`/home/runner/actions-runner/cached/*/bin/Runner.Worker`,
+		`runner="${worker%/bin/Runner.Worker}"`,
+		`found no Runner.Worker among the step's ancestor processes`,
+		`if ! sudo /usr/bin/chown root:root -- "${dir}"`,
+		`if ! sudo /usr/bin/chmod go-w -- "${dir}"`,
 		`if ! sudo /usr/bin/chown -R root:root -- "${tree}"`,
 		`if ! sudo /usr/bin/chmod -R a-w -- "${tree}"`,
 		`if ! sudo /usr/bin/chattr +i -- "${parent}"`,
 		`could not make`,
+		`could not take the group and world write bits off`,
 		`could not set the i flag on`,
 		`/usr/bin/lsattr -d -- "${parent}"`,
 		`parents=("/home/runner/work" "/home/runner/work/_actions" "/home/runner/work/_actions/actions" "/home/runner/work/_actions/actions/upload-artifact")`,
 		`parents+=("${externals}" "${runner}" "${runner%/*}" "/home/runner/actions-runner")`,
+		`the root-owned directory`,
 		`echo "the immutable tree`,
 		`echo "the immutable directory`,
 	} {
 		if auditLineHolding(code, want) == "" {
-			t.Errorf("the immutable step's script holds no line with %q, want: the step reads the runner root and the nodes the record step resolved, gives the upload action's tree and each node's directory to root:root with no write bit, sets the immutable flag on the directories whose entries name them, and prints each tree's and each directory's owner, mode and flags, each of the three sudo calls under the guard that names the immutability check when it fails (issue #863)", want)
+			t.Errorf("the immutable step's script holds no line with %q, want: the step binds the runner root to the Runner.Worker that executes it, since it runs before the record step whose node.paths holds the root, resolves the externals directory itself, gives the cache chain root:root without group or world write and then the upload action's tree and each node's directory to root:root with no write bit, sets the immutable flag on the directories whose entries name them, and prints each directory's, each tree's and each parent's owner, mode and flags, each sudo call under the guard that names the immutability check when it fails (issue #863's follow-up, amendment of 2026-12-05)", want)
 		}
 	}
 
 	for i, line := range code {
-		if strings.Contains(line, "Runner.Worker") || strings.Contains(line, "/proc/") {
-			t.Errorf("the immutable step's line %d is %q, a second resolution of the runner root: the record step already binds the root to the Runner.Worker that executes it and resolves the externals link, so this step reads the paths /srv/audit/node.paths records, and a second resolution is a second rule to hold (issue #863)", i+1, line)
+		if strings.Contains(line, "/srv/audit/node.paths") {
+			t.Errorf("the immutable step's line %d is %q, a read of the record step's own output: the lock runs before that step, so the file it would read is the previous run's or none at all, and the step binds the runner root to the Runner.Worker that executes it instead (issue #863's follow-up, amendment of 2026-12-05)", i+1, line)
 		}
+	}
+
+	// The cache chain is locked before the trees: the record step's owner and mode checks refuse the hosted
+	// image's runner-owned, world-writable target, so the step it runs after finds the chain root's and go-w
+	// already (issue #863's follow-up, amendment of 2026-12-05).
+	lineAt := func(text string) int {
+		return slices.IndexFunc(code, func(line string) bool { return strings.Contains(line, text) })
+	}
+
+	chainChown := lineAt(`sudo /usr/bin/chown root:root -- "${dir}"`)
+	chainChmod := lineAt(`sudo /usr/bin/chmod go-w -- "${dir}"`)
+	treeChown := lineAt(`sudo /usr/bin/chown -R root:root -- "${tree}"`)
+	treeChmod := lineAt(`sudo /usr/bin/chmod -R a-w -- "${tree}"`)
+
+	if chainChown < 0 || chainChmod < 0 || treeChown < 0 || treeChmod < 0 || chainChown > treeChown || chainChmod > treeChmod {
+		t.Errorf("the immutable step runs its cache chain chown at line %d and chmod at line %d and the trees' chown at line %d and chmod at line %d, want the chain first: the target and the directories above it up to /opt/runner-cache are the runner's user's and writable by everyone on the hosted image, and the step that records the digests refuses them, so the chain is root's and go-w before any tree is read (issue #863's follow-up, amendment of 2026-12-05)", chainChown+1, chainChmod+1, treeChown+1, treeChmod+1)
 	}
 
 	for _, line := range linesAfterTheModelJob(t, document, auditModelImmutableStep) {
@@ -857,10 +1005,12 @@ func auditOffendersExpression(t *testing.T, line string) []string {
 // check.AuditWorkflow and again by the consts of this file, so a wrong derivation of one of its paths - a
 // directory locked and verified that is not the one the upload action's tree or a node's directory hangs
 // from - would pass both. The case reads back the exact argv of every chown, chmod, chattr and lsattr the
-// step made: the trees it gave to root:root with no write bit, in order, and the directories whose entries
-// name them, for one node and for two, behind R/externals a real directory, behind the runner's own
-// self-update link R/externals -> R/externals.<version> (issue #867) and behind the image's cache directory
-// (issue #869).
+// step made: in the cache layout, the externals target and every directory above it up to and including
+// /opt/runner-cache, given to root:root without group or world write before the trees (issue #863's
+// follow-up, amendment of 2026-12-05); the trees it gave to root:root with no write bit, in order; and the
+// directories whose entries name them, for one node and for two, behind R/externals a real directory, behind
+// the runner's own self-update link R/externals -> R/externals.<version> (issue #867) and behind the image's
+// cache directory (issue #869).
 func TestTheImmutableStepLocksTheUploadActionTreeAndEachNodesDirectory(t *testing.T) {
 	t.Parallel()
 
@@ -886,9 +1036,13 @@ func TestTheImmutableStepLocksTheUploadActionTreeAndEachNodesDirectory(t *testin
 	for _, tc := range []struct {
 		name   string
 		layout func(t *testing.T, tree *auditRunnerTree) string
-		// kept are the nodes the case leaves under that directory: the trees the step locks follow the lines
-		// node.paths records, so one node and two are two shapes.
+		// kept are the nodes the case leaves under that directory: the trees the step locks follow the
+		// directories the externals directory holds, so one node and two are two shapes.
 		kept []string
+		// chain is whether the layout puts the externals directory below the runner image's own cache
+		// directory, whose chain the step gives to root:root without group or world write before the trees
+		// (issue #863's follow-up, amendment of 2026-12-05).
+		chain bool
 	}{
 		{
 			name:   "one node behind R/externals",
@@ -909,6 +1063,7 @@ func TestTheImmutableStepLocksTheUploadActionTreeAndEachNodesDirectory(t *testin
 			name:   "two nodes behind the image's cache link",
 			layout: cacheLink,
 			kept:   []string{"node20", "node24"},
+			chain:  true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -940,57 +1095,172 @@ func TestTheImmutableStepLocksTheUploadActionTreeAndEachNodesDirectory(t *testin
 				t.Fatalf("the immutable step over %s failed: %v, output %q: it gives the upload action's tree and each node's directory to root:root with no write bit and sets the immutable flag on the directories whose entries name them (issue #863)", tc.name, err, out)
 			}
 
-			want := auditImmutableCalls(t, tree, auditImmutableNodePaths(t, tree))
+			want := auditImmutableCalls(t, tree, auditImmutableNodePaths(t, tree), tc.chain)
 
 			if diff := cmp.Diff(want, calls); diff != "" {
-				t.Errorf("the calls the immutable step made over %s differ from the ones issue #863 asks for (-want +got):\n%s\nthe step gives the upload action's tree and each node's directory, in the order node.paths records them, to root:root with no write bit, and then sets the immutable flag on the directories whose entries name them and reads the flags back after each: /home/runner/work, its _actions, actions and upload-artifact, the externals directory the nodes are recorded under, the runner root, its cached directory and /home/runner/actions-runner (issue #863's review round 2, findings A and B)", tc.name, diff)
+				t.Errorf("the calls the immutable step made over %s differ from the ones issue #863 asks for (-want +got):\n%s\nthe step locks the externals target and the directories above it up to /opt/runner-cache in the cache layout, then gives the upload action's tree and each node's directory to root:root with no write bit, and then sets the immutable flag on the directories whose entries name them and reads the flags back after each: /home/runner/work, its _actions, actions and upload-artifact, the externals directory the nodes are recorded under, the runner root, its cached directory and /home/runner/actions-runner (issue #863's review round 2, findings A and B, and its follow-up, amendment of 2026-12-05)", tc.name, diff)
 			}
 		})
 	}
 }
 
-// TestTheImmutableStepRefusesANodePathsThatHoldsNoNode pins the immutable step's first refusal (issue #863):
-// node.paths that holds the runner root alone names no node, so the step locks nothing at all and names the
-// file and runbook step 10, rather than locking the upload action's tree alone and leaving every node's
-// directory the session's to write before the upload action runs on one of them.
-func TestTheImmutableStepRefusesANodePathsThatHoldsNoNode(t *testing.T) {
+// TestTheImmutableStepRefusesAnExternalsDirectoryThatHoldsNoNode pins the immutable step's refusal of a tree
+// whose nodes it cannot find (issue #863's follow-up, amendment of 2026-12-05): the nodes are every
+// node*/bin/node under the externals directory the step resolved itself, and an externals directory that
+// holds none leaves the glob the trees are read with naming a path no directory has, whose chown the guard
+// refuses with its ::error line and runbook step 10. The step stops rather than locking the upload action's
+// tree alone and letting the upload action run on a node the session could still write.
+func TestTheImmutableStepRefusesAnExternalsDirectoryThatHoldsNoNode(t *testing.T) {
 	t.Parallel()
 
 	tree := newAuditRunnerTree(t)
 
-	auditStepFile(t, filepath.Join(tree.audit, "node.paths"), tree.runner+"\n")
+	for _, node := range []string{"node20", "node20_alpine", "node24", "node24_alpine"} {
+		auditStepRemove(t, filepath.Join(tree.runner, "externals", node))
+	}
 
 	calls, out, err := auditImmutableRunStubbed(t, tree)
 	if err == nil {
-		t.Fatalf("the immutable step over node.paths holding the runner root %q alone passed, want its refusal: the file names no node, so the step has no node's directory to lock and must refuse rather than lock the upload action's tree alone (issue #863)", tree.runner)
+		t.Fatalf("the immutable step over an externals directory that holds no node passed, want its refusal: the path its trees are read with names no node, so no node's directory is locked and the step must stop rather than leave the upload action's node the session's to write (issue #863's follow-up, amendment of 2026-12-05)")
 	}
 
 	lines := auditStepCommandLines(out)
 
 	if len(lines) != 1 {
-		t.Fatalf("the immutable step's refusal holds the :: lines %q, want exactly one: one ::error title=Audit model:: line that names the check, the file it found no node on and runbook step 10 (issue #863)", lines)
+		t.Fatalf("the immutable step's refusal holds the :: lines %q, want exactly one: one ::error title=Audit model:: line that names the tree it could not make root's and runbook step 10 (issue #863)", lines)
 	}
 
-	for _, want := range []string{"::error title=Audit model::", "found no node on the lines " + filepath.Join(tree.audit, "node.paths") + " records", "see runbook step 10"} {
+	missing := filepath.Join(tree.runner, "externals", "node*")
+
+	for _, want := range []string{"::error title=Audit model::", "could not make " + missing + " root-owned", "see runbook step 10"} {
 		if !strings.Contains(lines[0], want) {
-			t.Errorf("the immutable step's refusal line %q holds no %q, want it: the step names the check, the file it read no node from and the runbook step the maintainer recovers from (issue #863)", lines[0], want)
+			t.Errorf("the immutable step's refusal line %q holds no %q, want it: the guard names the check, the path it could not make root's and the runbook step the maintainer recovers from (issue #863)", lines[0], want)
 		}
 	}
 
-	if len(calls) != 0 {
-		t.Errorf("the immutable step made the calls %q over a node.paths that holds no node, want none: it refuses before it locks anything, so a run that fails locks no directory of the tree (issue #863)", calls)
+	action := filepath.Join(tree.root, "work", "_actions", "actions", "upload-artifact")
+
+	// The calls up to and including the one the guard refused: the upload action's tree is locked, and the
+	// node tree the glob names is the chown the step stops on, so neither its chmod nor any chattr follows.
+	want := []string{
+		"/usr/bin/chown -R root:root -- " + action,
+		"/usr/bin/chmod -R a-w -- " + action,
+		"/usr/bin/chown -R root:root -- " + missing,
+	}
+
+	if diff := cmp.Diff(want, calls); diff != "" {
+		t.Errorf("the calls the immutable step made over an externals directory that holds no node differ from the ones it makes up to its refusal (-want +got):\n%s\nthe step locks the upload action's tree first and then each node's directory, so it stops on the guard of the node tree it cannot find, with that tree the only one left unlocked (issue #863)", diff)
+	}
+}
+
+// TestTheImmutableStepRefusesAPathItCannotLock pins the immutable step's own binding and resolution (issue
+// #863's follow-up, amendment of 2026-12-05): since it runs before the record step, whose /srv/audit/
+// node.paths is that step's own output, it binds the runner root to the Runner.Worker that executes it and
+// resolves R/externals itself, and it refuses - one ::error line naming the immutability check and runbook
+// step 10, before any chown - a step no Runner.Worker runs, a worker whose path a link moved, and an
+// externals link that resolves to neither R/externals.<version> nor a directory below /opt/runner-cache/. Each
+// case asserts that no call follows the refusal: a run that fails leaves the trees as it found them.
+func TestTheImmutableStepRefusesAPathItCannotLock(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		// build puts the case's layout in place before the step runs.
+		build func(t *testing.T, tree *auditRunnerTree)
+		// framed runs the step below more live frames of the shell than the tree's walk climbs, as a step
+		// no Runner.Worker runs under, like the record and the verify step's case (issue #853).
+		framed bool
+		want   []string
+	}{
+		{
+			name:   "a step no Runner.Worker runs",
+			framed: true,
+			want:   []string{"found no Runner.Worker among the step's ancestor processes"},
+		},
+		{
+			name: "the Runner.Worker behind a link on its path",
+			build: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				// /proc/<pid>/exe is already the worker's real path, so the link shows as a worker elsewhere,
+				// the branch a link at actions-runner, cached or the version directory draws.
+				drift := auditTreeDrift{kind: auditDriftLink, at: "{cached}"}
+
+				drift.apply(t, tree)
+			},
+			want: []string{"found the step's Runner.Worker at", "one directory below cached"},
+		},
+		{
+			name: "an externals link to a directory outside the runner and its cache",
+			build: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				outside := filepath.Join(filepath.Dir(tree.root), "outside")
+
+				auditStepExternalsLink(t, tree, outside, outside)
+			},
+			want: []string{"found the externals link", "want a directory, itself no link"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			tree := newAuditRunnerTree(t)
+
+			if tc.build != nil {
+				tc.build(t, tree)
+			}
+
+			code, log := auditImmutableStub(t, tree)
+
+			var (
+				out string
+				err error
+			)
+
+			if tc.framed {
+				tree.requireFramedAncestry(t)
+
+				out, err = tree.runFramed(t, code)
+			} else {
+				out, err = tree.run(t, code)
+			}
+
+			calls := auditImmutableCallsMade(t, log)
+
+			requireOneRefusalLine(t, "the immutable step", out, err, tc.want)
+
+			if len(calls) != 0 {
+				t.Errorf("the immutable step made the calls %q over %s, want none: it refuses before it locks anything, so a run that fails leaves the trees as it found them (issue #863)", calls, tc.name)
+			}
+		})
 	}
 }
 
 // auditImmutableRunStubbed runs the shipped immutable step over the tree and returns the argv of every sudo
 // call and every lsattr read it made, in the order it made them, with its output (issue #863's review round
-// 2, finding B). The step runs as the workflow ships it but for the two seams the test puts in place of its
-// own words: the bare sudo its three calls start with, and the absolute /usr/bin/lsattr its flags read names,
-// both pointed at one stub that appends its argv to a log and prints the flags line lsattr prints. The case
-// therefore needs no root and no filesystem that carries the immutable flag, and the workflow keeps sudo and
-// the tools' absolute paths as they ship. The tree's own rewrite then puts its directories in place of
-// /home/runner, /srv/audit and /opt/runner-cache.
+// 2, finding B). The step runs as the workflow ships it but for the seams the test puts in place of its own
+// words: the bare sudo its calls start with, and the absolute /usr/bin/lsattr its flags read names, both
+// pointed at one stub (auditImmutableStub). The case therefore needs no root and no filesystem that carries
+// the immutable flag, and the workflow keeps sudo and the tools' absolute paths as they ship. The tree's own
+// rewrite then puts its directories in place of /home/runner, /srv/audit and /opt/runner-cache.
 func auditImmutableRunStubbed(t *testing.T, tree *auditRunnerTree) ([]string, string, error) {
+	t.Helper()
+
+	code, log := auditImmutableStub(t, tree)
+
+	out, err := tree.run(t, code)
+
+	return auditImmutableCallsMade(t, log), out, err
+}
+
+// auditImmutableStub writes the stub the immutable step's sudo calls and its lsattr read run and the log it
+// appends the argv of every call to, and returns the step's script with those calls pointed at the stub,
+// with the log's path (issue #863's follow-up). The stub is a fake of the tools, not a call counter: it
+// prints the flags line lsattr prints and it fails a chown or a chmod of a path that does not exist, as the
+// tools do, so a case whose tree answers the glob the step locks the nodes with with no path at all draws
+// the step's own guard rather than a call the real tool would have refused.
+func auditImmutableStub(t *testing.T, tree *auditRunnerTree) ([]string, string) {
 	t.Helper()
 
 	log := filepath.Join(tree.scripts, "immutable-calls.log")
@@ -1000,7 +1270,13 @@ func auditImmutableRunStubbed(t *testing.T, tree *auditRunnerTree) ([]string, st
 
 	auditStepFile(t, stub, "#!/usr/bin/bash\n"+
 		"printf '%s\\n' \"$*\" >> '"+log+"'\n"+
-		"if [ \"${1:-}\" = \"/usr/bin/lsattr\" ]; then printf -- '----i---------e-------\\n'; fi\n")
+		"tool=\"${1:-}\"\n"+
+		"if [ \"${tool}\" = \"/usr/bin/lsattr\" ]; then printf -- '----i---------e-------\\n'; exit 0; fi\n"+
+		"if [ \"${tool}\" = \"/usr/bin/chown\" ] || [ \"${tool}\" = \"/usr/bin/chmod\" ]; then\n"+
+		"  last=\"${@: -1}\"\n"+
+		"  [ -e \"${last}\" ] || exit 1\n"+
+		"fi\n"+
+		"exit 0\n")
 
 	//nolint:gosec // G302: the stub stands in for sudo and for the lsattr read, which the step's own script execs
 	if err := os.Chmod(stub, 0o700); err != nil {
@@ -1015,11 +1291,16 @@ func auditImmutableRunStubbed(t *testing.T, tree *auditRunnerTree) ([]string, st
 		code[i] = strings.ReplaceAll(line, "/usr/bin/lsattr", stub+" /usr/bin/lsattr")
 	}
 
-	out, err := tree.run(t, code)
+	return code, log
+}
 
-	data, readErr := os.ReadFile(log)
-	if readErr != nil {
-		t.Fatalf("read the stub's log %q: %v, want the argv of every call the immutable step made (issue #863)", log, readErr)
+// auditImmutableCallsMade returns the argv the stub logged, in the order the step made the calls.
+func auditImmutableCallsMade(t *testing.T, log string) []string {
+	t.Helper()
+
+	data, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatalf("read the stub's log %q: %v, want the argv of every call the immutable step made (issue #863)", log, err)
 	}
 
 	var calls []string
@@ -1030,7 +1311,7 @@ func auditImmutableRunStubbed(t *testing.T, tree *auditRunnerTree) ([]string, st
 		}
 	}
 
-	return calls, out, err
+	return calls
 }
 
 // auditImmutableNodePaths returns the lines /srv/audit/node.paths records: the runner root on the first line,
@@ -1047,11 +1328,14 @@ func auditImmutableNodePaths(t *testing.T, tree *auditRunnerTree) []string {
 }
 
 // auditImmutableCalls returns the argv of every call the immutable step makes over recorded, the lines
-// /srv/audit/node.paths holds (issue #863): one chown and one chmod per tree - the upload action's, then each
-// node's directory in the recorded order - and then one chattr and one lsattr per directory whose entry names
-// a tree: /home/runner/work and the action's own three directories below it, the externals directory the
-// nodes are recorded under, the runner root, its cached directory and /home/runner/actions-runner.
-func auditImmutableCalls(t *testing.T, tree *auditRunnerTree, recorded []string) []string {
+// /srv/audit/node.paths holds (issue #863): in the cache layout, one chown and one chmod per directory of the
+// externals target's cache chain, the target and every directory above it up to and including
+// /opt/runner-cache; then one chown and one chmod per tree - the upload action's, then each node's directory
+// in the recorded order - and then one chattr and one lsattr per directory whose entry names a tree:
+// /home/runner/work and the action's own three directories below it, the externals directory the nodes are
+// recorded under, the runner root, its cached directory and /home/runner/actions-runner (issue #863's
+// follow-up, amendment of 2026-12-05).
+func auditImmutableCalls(t *testing.T, tree *auditRunnerTree, recorded []string, chain bool) []string {
 	t.Helper()
 
 	if len(recorded) < 2 {
@@ -1060,6 +1344,7 @@ func auditImmutableCalls(t *testing.T, tree *auditRunnerTree, recorded []string)
 
 	work := filepath.Join(tree.root, "work")
 	action := filepath.Join(work, "_actions", "actions", "upload-artifact")
+	externals := filepath.Dir(strings.TrimSuffix(recorded[1], "/bin/node"))
 
 	trees := []string{action}
 
@@ -1068,6 +1353,14 @@ func auditImmutableCalls(t *testing.T, tree *auditRunnerTree, recorded []string)
 	}
 
 	var calls []string
+
+	if chain {
+		for _, dir := range []string{externals, tree.cache} {
+			calls = append(calls,
+				"/usr/bin/chown root:root -- "+dir,
+				"/usr/bin/chmod go-w -- "+dir)
+		}
+	}
 
 	for _, locked := range trees {
 		calls = append(calls,
@@ -1080,7 +1373,7 @@ func auditImmutableCalls(t *testing.T, tree *auditRunnerTree, recorded []string)
 		filepath.Join(work, "_actions"),
 		filepath.Join(work, "_actions", "actions"),
 		action,
-		filepath.Dir(strings.TrimSuffix(recorded[1], "/bin/node")),
+		externals,
 		tree.runner,
 		filepath.Dir(tree.runner),
 		filepath.Join(tree.root, "actions-runner"),

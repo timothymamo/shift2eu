@@ -3178,7 +3178,7 @@ func (tree *auditRunnerTree) walkBound(t *testing.T) int {
 
 	bound := 0
 
-	for _, name := range []string{auditModelRecordStep, auditModelVerifyStep} {
+	for _, name := range []string{auditModelRecordStep, auditModelVerifyStep, auditModelImmutableStep} {
 		bound = max(bound, tree.stepWalkBound(t, name))
 	}
 
@@ -3686,8 +3686,9 @@ func auditStepWithoutTheImmutabilityChecks(t *testing.T, script string) string {
 	}
 
 	// The block is found by its first two lines, never by its first alone: the immutable step's script opens
-	// its trees array with the same first line and follows it with a while read of node.paths, so a block found
-	// by that line would be dropped from a step that never held it (issue #863's review round 2, finding C).
+	// its trees array with the same first line and reads the nodes below the externals directory it resolved
+	// next, so a block found by that line would be dropped from a step that never held it (issue #863's review
+	// round 2, finding C, and its follow-up, amendment of 2026-12-05).
 	start := auditLineSequence(lines, block[:2])
 	if start < 0 {
 		if strings.Contains(script, auditStepVerifyImmutabilityDrift) {
