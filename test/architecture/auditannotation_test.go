@@ -39,12 +39,26 @@ const auditAnnotationEchoMark = "echo "
 // (issue #894, item 2, and its review round, audit finding L3).
 const auditAnnotationCommandMark = "::"
 
-// auditAnnotationCommandWord reports whether word, the first word of the text after echo, starts a workflow
-// command: :: and then a letter, in either case.
-func auditAnnotationCommandWord(word string) bool {
-	rest, ok := strings.CutPrefix(word, auditAnnotationCommandMark)
+// auditAnnotationLegacyCommandMark is how the legacy form of a workflow command starts: ##[ and then a letter,
+// as in ##[error], ##[warning] or ##[group]. The runner reads it, case-insensitively, at the start of a printed
+// line and un-escapes % in its data as it does in a ::<name> command's, so the rule judges it as it judges the
+// :: form (issue #894's review round, audit finding L5). A bash expansion that strips a prefix, ${x##* } or
+// ${x##[[:space:]]}, is no command: no letter follows its ##, or no [ does.
+const auditAnnotationLegacyCommandMark = "##["
 
-	return ok && rest != "" && auditAnnotationLetter(rest[0])
+// auditAnnotationCommandMarks are the two ways a workflow command starts, each followed by a letter.
+var auditAnnotationCommandMarks = []string{auditAnnotationCommandMark, auditAnnotationLegacyCommandMark}
+
+// auditAnnotationCommandWord reports whether word, the first word of the text after echo, starts a workflow
+// command: :: or ##[, and then a letter, in either case.
+func auditAnnotationCommandWord(word string) bool {
+	for _, mark := range auditAnnotationCommandMarks {
+		if rest, ok := strings.CutPrefix(word, mark); ok && rest != "" && auditAnnotationLetter(rest[0]) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // auditAnnotationLetter reports whether c is an ASCII letter, of either case.
@@ -52,15 +66,23 @@ func auditAnnotationLetter(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
-// auditAnnotationHoldsACommand reports whether text holds a workflow command anywhere: :: and then a letter.
+// auditAnnotationHoldsACommand reports whether text holds a workflow command anywhere: :: or ##[, and then a
+// letter.
 func auditAnnotationHoldsACommand(text string) bool {
+	return slices.ContainsFunc(auditAnnotationCommandMarks, func(mark string) bool {
+		return auditAnnotationHoldsMark(text, mark)
+	})
+}
+
+// auditAnnotationHoldsMark reports whether text holds mark followed by a letter anywhere.
+func auditAnnotationHoldsMark(text, mark string) bool {
 	for from := 0; ; {
-		at := strings.Index(text[from:], auditAnnotationCommandMark)
+		at := strings.Index(text[from:], mark)
 		if at < 0 {
 			return false
 		}
 
-		from += at + len(auditAnnotationCommandMark)
+		from += at + len(mark)
 		if from < len(text) && auditAnnotationLetter(text[from]) {
 			return true
 		}
@@ -162,7 +184,8 @@ type auditAnnotationRefusal struct {
 // whose tr still renders the control characters alone is refused for that tr, naming the whole substitution.
 // Its review round tightens the renderings and the command word: a ${...} rendering is exactly ${, a plain
 // identifier and the tail; a $(...) rendering is one pipeline whose last stage is exactly the tr; a $(( is
-// arithmetic only when it closes in )); and every ::<name> workflow command, its name in either case, is judged.
+// arithmetic only when it closes in )); and every ::<name> workflow command, and every one of the legacy
+// ##[<name>] form, its name in either case, is judged.
 func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 	t.Parallel()
 
@@ -788,8 +811,9 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 
 // auditAnnotationRefusals judges one step's lines against the rule, the control characters alone and the raw
 // printings of the workflow commands it prints: every ::error, ::warning, ::notice and other ::<name> command on
-// a line, its name in either case, not only the first (issue #882, issue #863's review rounds 2 and 3, issue
-// #894, items 1 and 2, and its review round, audit finding L3).
+// a line, and every command of the legacy ##[<name>] form, its name in either case, not only the first (issue
+// #882, issue #863's review rounds 2 and 3, issue #894, items 1 and 2, and its review round, audit findings L3
+// and L5).
 func auditAnnotationRefusals(code []string) []auditAnnotationRefusal {
 	var refusals []auditAnnotationRefusal
 
@@ -818,7 +842,7 @@ func auditAnnotationRefusals(code []string) []auditAnnotationRefusal {
 			refusals = append(refusals, auditAnnotationRefusal{
 				line:    i + 1,
 				text:    strings.TrimSpace(line),
-				problem: "prints a workflow command (::error, ::warning, ::notice or any other ::<name>, in either case) other than as echo \"::error ...\": want every workflow command printed as echo \"::<name> ...\", the one form this rule reads, because printf, echo -e and an echo whose text starts outside its double quotes each print a command the rule cannot judge (issue #863's audit, finding N1, issue #894, items 1 and 2, and its review round, audit finding L3)",
+				problem: "prints a workflow command (::error, ::warning, ::notice or any other ::<name>, or the legacy ##[<name>], in either case) other than as echo \"::error ...\": want every workflow command printed as echo \"::<name> ...\" (or echo \"##[<name>]...\"), the one form this rule reads, because printf, echo -e and an echo whose text starts outside its double quotes each print a command the rule cannot judge (issue #863's audit, finding N1, issue #894, items 1 and 2, and its review round, audit findings L3 and L5)",
 			})
 		}
 
@@ -889,8 +913,8 @@ type auditAnnotationEcho struct {
 }
 
 // auditAnnotationEchoes returns every annotation the line prints through echo, in order: the words after an
-// echo whose first word is a workflow command, :: and a letter (::error, ::warning, ::notice, ::group::, in
-// either case). The runner reads the unquoted form as the same
+// echo whose first word is a workflow command, :: or ##[ and a letter (::error, ::warning, ::notice, ::group::,
+// ##[error], ##[group], in either case). The runner reads the unquoted form as the same
 // command, so a line that holds echo ::error ... prints an annotation too - one the rule refuses for being
 // unquoted - and an echo followed by another word prints none, whatever else it holds (issue #863's review
 // round 3, finding 2, and its audit finding L1). A quoted annotation ends at its closing quote, and the line's
@@ -926,10 +950,11 @@ func auditAnnotationEchoes(line string) []auditAnnotationEcho {
 	}
 }
 
-// auditAnnotationUnread reports whether the line prints a workflow command the rule cannot read: a :: and a
-// letter outside every annotation auditAnnotationEchoes read from it, as printf, echo -e or an echo whose text
-// starts outside double quotes print one, on a line that is no comment (issue #863's audit, finding N1, issue
-// #894, items 1 and 2, and its review round, audit finding L3).
+// auditAnnotationUnread reports whether the line prints a workflow command the rule cannot read: a :: or a ##[,
+// and a letter, outside every annotation auditAnnotationEchoes read from it, as printf, echo -e or an echo whose
+// text starts outside double quotes print one, on a line that is no comment (issue #863's audit, finding N1,
+// issue #894, items 1 and 2, and its review round, audit findings L3 and L5). A bash prefix strip such as
+// ${built##* } holds no ##[ and a letter, so it is no command.
 func auditAnnotationUnread(line string, echoes []auditAnnotationEcho) bool {
 	if strings.HasPrefix(strings.TrimSpace(line), "#") {
 		return false
