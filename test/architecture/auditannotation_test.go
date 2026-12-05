@@ -868,6 +868,48 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 				`echo "::error title=Audit model::the entries are: $(printf '%s' 'a#b' | tr '[:cntrl:]%' '?')see runbook step 10"`,
 			},
 		},
+		// Bash starts a comment on an unquoted # that begins a word, and a # after the ) that closes a
+		// subshell, or after a redirection operator, < or >, begins one as a # after a blank does: that ) is an
+		// operator and ends the word before it, so the ) a reader takes for the substitution's end sits inside
+		// the comment, bash never runs the tr after it, and what the annotation prints is the command's own
+		// output, raw. The rule reads a # as a comment start only at the body's start and after a blank, |, (,
+		// ; or &, so each refused row below is accepted today and wants the line, as the rows above do (issue
+		// #894's review round 4, audit finding L1 and reviewer finding F1). A # that starts no word is no
+		// comment, so the last row, a ${x#pat} strip, stays accepted.
+		{
+			name: "a # comment after the ) of a subshell in a $(...), refused as the line",
+			code: []string{
+				`echo "::error title=Audit model::$( (cat "${node}")#| tr '[:cntrl:]%' '?')"`,
+				`)"`,
+			},
+			want: []string{
+				`echo "::error title=Audit model::$( (cat "${node}")#| tr '[:cntrl:]%' '?')"`,
+			},
+		},
+		{
+			name: "a # comment after a > redirection in a $(...), refused as the line",
+			code: []string{
+				`echo "::error title=Audit model::$(cat "${node}" >#y | tr '[:cntrl:]%' '?')see runbook step 10"`,
+			},
+			want: []string{
+				`echo "::error title=Audit model::$(cat "${node}" >#y | tr '[:cntrl:]%' '?')see runbook step 10"`,
+			},
+		},
+		{
+			name: "a # comment after a < redirection in a $(...), refused as the line",
+			code: []string{
+				`echo "::error title=Audit model::$(tr '[:cntrl:]%' '?' <#y | tr '[:cntrl:]%' '?')see runbook step 10"`,
+			},
+			want: []string{
+				`echo "::error title=Audit model::$(tr '[:cntrl:]%' '?' <#y | tr '[:cntrl:]%' '?')see runbook step 10"`,
+			},
+		},
+		{
+			name: "a # that starts no word in a $(...), a ${x#pat} strip",
+			code: []string{
+				`echo "::error title=Audit model::$(printf '%s' "${node#/}" | tr '[:cntrl:]%' '?')see runbook step 10"`,
+			},
+		},
 		// The runner reads the words between :: and the first space - or between ##[ and ] - as the workflow
 		// command's name, and bash substitutes an expansion, a backtick substitution or a word the quotes around
 		// the name leave open before the runner reads it: echo "::${level} ..." with level=error prints an
