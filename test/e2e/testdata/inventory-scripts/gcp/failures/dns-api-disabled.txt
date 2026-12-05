@@ -1,0 +1,10 @@
+ERROR: (gcloud.dns.record-sets.list) HTTPError 403: Cloud DNS API has not been used in project 123456789012 before or it is disabled. Enable it by visiting https://console.example.com/apis/api/dns.googleapis.com/overview?project=123456789012 then retry. If you enabled this API recently, wait a few minutes for the action to propagate to our systems and retry.
+- '@type': type.googleapis.com/google.rpc.ErrorInfo
+  domain: googleapis.com
+  metadata:
+    activationUrl: https://console.example.com/apis/api/dns.googleapis.com/overview?project=123456789012
+    consumer: projects/123456789012
+    containerInfo: '123456789012'
+    service: dns.googleapis.com
+    serviceTitle: Cloud DNS API
+  reason: SERVICE_DISABLED

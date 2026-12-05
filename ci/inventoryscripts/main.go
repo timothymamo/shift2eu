@@ -29,6 +29,9 @@ type generator struct {
 	setup      string
 	buildInput string
 	template   string
+	// wrapper, when set, goes in front of each CLI call of a collect step
+	// (GCP's api_read, issue #871).
+	wrapper *callWrapper
 }
 
 // generators are the sources the generator writes a script for: AWS (PRD #828
@@ -36,7 +39,7 @@ type generator struct {
 func generators() []generator {
 	return []generator{
 		{key: "aws", cli: "aws", setup: awsSetup, buildInput: awsBuildInput, template: awsTemplate()},
-		{key: "gcp", cli: "gcloud", setup: gcpSetup, buildInput: gcpBuildInput, template: gcpTemplate()},
+		{key: "gcp", cli: "gcloud", setup: gcpSetup, buildInput: gcpBuildInput, template: gcpTemplate(), wrapper: gcpWrapper()},
 		{key: "azure", cli: "az", setup: azureSetup, buildInput: azureBuildInput, template: azureTemplate()},
 	}
 }
@@ -180,6 +183,12 @@ func generate(g generator, source inventoryguide.Source, guide []string, program
 
 	if len(steps) == 0 {
 		return nil, fmt.Errorf("the inventory guide %s holds no collect command under %q after its setup command", inventoryguide.File, source.Collect)
+	}
+
+	if g.wrapper != nil {
+		if err := wrapCalls(source.Collect, g.wrapper, steps, definitions); err != nil {
+			return nil, err
+		}
 	}
 
 	build, err := buildCommand(g, source, guide)

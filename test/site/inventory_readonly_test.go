@@ -991,6 +991,13 @@ func TestReadOnlyCheckFlagsPlantedWrites(t *testing.T) {
 		mutated: fence("```bash", "```", "gcloud compute instances delete shop-web --zone=europe-west1-b --quiet"),
 		want:    []string{at(plantedLine+1, "gcloud compute instances delete")},
 	}, {
+		// The GCP script's api_read names the API a call needs before the CLI and
+		// runs the call it is given, so a write behind the wrapper is still the
+		// write the scan reads (issue #871): the wrapper must not hide one.
+		name:    "a planted gcloud write behind the script's api_read wrapper",
+		mutated: fence("```bash", "```", "api_read compute.googleapis.com gcloud compute instances delete i-0123456789abcdef0"),
+		want:    []string{at(plantedLine+1, "gcloud compute instances delete")},
+	}, {
 		name:    "a planted az rest that is no GET",
 		mutated: fence("```bash", "```", "az rest --method post --url https://management.azure.com/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/shop-web"),
 		want:    []string{at(plantedLine+1, "az rest --method")},
@@ -1909,6 +1916,17 @@ func TestReadOnlyCheckSeparatesConsecutiveCommands(t *testing.T) {
 			"gcloud compute instances list",
 		},
 		want: map[string]int{"az": 1, "gcloud": 1},
+	}, {
+		// The GCP script wraps a step's call in the script's own api_read, which
+		// names the API the call needs and runs it, reporting a disabled API as none
+		// collected instead of failing the step (issue #871): neither the wrapper's
+		// name nor the service is a CLI, so the scan still reads the gcloud call
+		// after them, as the same read.
+		name: "a gcloud read behind the script's api_read wrapper",
+		lines: []string{
+			`api_read compute.googleapis.com gcloud compute instances list --project="$project" --quiet`,
+		},
+		want: map[string]int{"gcloud": 1},
 	}}
 
 	for _, tc := range tests {

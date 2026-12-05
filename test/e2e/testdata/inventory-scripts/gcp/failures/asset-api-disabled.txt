@@ -1,0 +1,10 @@
+ERROR: (gcloud.asset.search-all-resources) HTTPError 403: Cloud Asset API has not been used in project 123456789012 before or it is disabled. Enable it by visiting https://console.example.com/apis/api/cloudasset.googleapis.com/overview?project=123456789012 then retry. If you enabled this API recently, wait a few minutes for the action to propagate to our systems and retry.
+- '@type': type.googleapis.com/google.rpc.ErrorInfo
+  domain: googleapis.com
+  metadata:
+    activationUrl: https://console.example.com/apis/api/cloudasset.googleapis.com/overview?project=123456789012
+    consumer: projects/123456789012
+    containerInfo: '123456789012'
+    service: cloudasset.googleapis.com
+    serviceTitle: Cloud Asset API
+  reason: SERVICE_DISABLED

@@ -1048,8 +1048,9 @@ gcloud compute target-https-proxies list --project="$project" --quiet \
 gcloud compute target-http-proxies list --project="$project" --quiet \
   --format='json(kind,selfLink,urlMap)' > "$out/compute-target-http-proxies.json"
 
-# Cloud DNS managed zones: each zone's number, name, visibility and whether it is
-# signed. The list writes no project, so jq adds it, for the join with the asset
+# Cloud DNS managed zones.
+# The list gives each zone's number, name, visibility and whether it is signed.
+# It writes no project, so jq adds it, for the join with the asset
 # listing, which names a zone by its number.
 gcloud dns managed-zones list --project="$project" --quiet \
   --format='json(kind,id,name,visibility,dnssecConfig.state)' |
@@ -1116,6 +1117,25 @@ when the asset listing holds a resource of theirs, so a project that does not us
 calls its API, which may not be enabled. Every `gcloud` call above carries `--quiet`, which makes
 it take the default answer, No, when it offers to enable an API, as it does on a project with that
 API disabled; if any call still asks to enable one, answer N: enabling an API writes to the project.
+
+A call whose API is not enabled in the project fails with the reason `SERVICE_DISABLED` ("... API
+has not been used in project ... before or it is disabled"). That answer alone proves nothing
+missing: it also comes back for an API disabled after use, whose resources remain. Run by hand, check
+the asset listing (`assets.json`): if it holds none of that service's resources (asset types that
+start with the service name, such as `sqladmin.googleapis.com/`), the call leaves its file empty,
+which the program reads as none, so carry on; if it does hold some, enable the API (or ask your
+administrator to) and run the call again. The inventory script reports a call as not enabled, in one
+line, `<step>: the <service> API is not enabled in <project>: none collected`, without counting its
+step as failed, only when the call asks for JSON, the answer names the API the call itself needs
+(the script writes that service before each call, from its command group: `sqladmin.googleapis.com`
+for the Cloud SQL list, say) and this project, and its asset listing holds none of that service's
+resources; otherwise, and for an answer that names no service or another API than the call's, and
+for any other error (a permission denied, for one), the step fails. The Cloud Asset listing can lag
+recent changes: a resource created just before the run may not be listed yet, so after changes to the
+project, run the script again a little later. The
+Cloud Asset API is the exception: without the asset listing there is no inventory, so a disabled
+`cloudasset.googleapis.com` still fails its step; ask your administrator to enable it (see
+[GCP permissions](#gcp-permissions)).
 
 Check that a list is not empty when the asset listing holds its resources: a failed list (a
 missing role or an interrupted run) stops nothing, and its error on stderr is the only sign. With
