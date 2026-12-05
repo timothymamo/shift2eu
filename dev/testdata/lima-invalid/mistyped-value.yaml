@@ -86,7 +86,7 @@ param:
   cosignSha256Arm64: "bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334"
   # nerdctl-full: nerdctl, containerd, BuildKit, RootlessKit, runc and CNI plugins, run rootless.
   # renovate: datasource=github-releases depName=containerd/nerdctl
-  nerdctlVersion: "v2.4.2"
+  nerdctlVersion: "v2.4.3"
   # shellcheck, which make lint runs on the tracked shell scripts and actionlint on the workflows' run:
   # scripts (ADR 0022). The same pin as CI's lint-shell job in .github/workflows/ci.yml.
   # renovate: datasource=github-releases depName=koalaman/shellcheck
