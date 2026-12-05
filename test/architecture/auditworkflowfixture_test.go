@@ -61,8 +61,8 @@ func TestScheduledSecurityAuditWorkflowFixtureHoldsThePinnedSteps(t *testing.T) 
 // ceiling its steps stay under, and a step the workflow adds or a timeout it raises is refused by the check's
 // rule only when the sum of the steps' own timeouts, with the job's minutes of set-up and post steps, is past
 // it. The fixture stands in for the workflow, so the ceiling is the one the workflow declares: the immutable
-// step the audit gained took the model job's steps to 200 minutes, and with the 5 minutes of set-up and post
-// steps that is 205, which the job's 205 leaves no slack at all, so the job declares 210 and keeps 5.
+// step the audit gained took the model job's steps to 200 minutes; with the job's 5 minutes of set-up and post
+// steps that is 205, where a job timeout of 205 would leave no slack, so the job declares 210.
 func TestScheduledSecurityAuditWorkflowFixtureHoldsTheModelJobsTimeout(t *testing.T) {
 	t.Parallel()
 

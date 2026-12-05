@@ -8069,7 +8069,9 @@ func TestAuditWorkflowRefusesACacheRefusalThatNamesOnlyTheRunnerCache(t *testing
 
 // auditNamesTheOptItself reports whether line names /opt as a path of its own, and not only a path below it
 // such as /opt/runner-cache: the directory the cache directory check climbs to last, and the one a refusal of
-// a directory on the walk names in the range it prints (issue #863's audit finding L2).
+// a directory on the walk names in the range it prints (issue #863's audit finding L2). A directory whose name
+// only starts with opt, such as /optional, /opt-foo or /opt.d, is another directory and names no /opt (issue
+// #894, item 4), and so is a last segment opt of another path, such as /srv/opt, ./opt or ~/opt.
 func auditNamesTheOptItself(line string) bool {
 	for i := 0; ; {
 		j := strings.Index(line[i:], "/opt")
@@ -8080,7 +8082,7 @@ func auditNamesTheOptItself(line string) bool {
 		j += i
 		end := j + len("/opt")
 
-		if end == len(line) || line[end] != '/' {
+		if auditOptStartsAt(line, j) && auditOptEndsAt(line, end) {
 			return true
 		}
 
@@ -8088,9 +8090,39 @@ func auditNamesTheOptItself(line string) bool {
 	}
 }
 
+// auditOptStartsAt reports whether the /opt that starts at start in line starts a path of its own, so names the
+// root directory /opt: the line starts there, or the character before its / neither ends a name nor a path
+// (a letter, a digit, _, -, ., /, ~, $ or }, as in /srv/opt, ./opt, ~/opt or ${HOME}/opt) (issue #894, item 4).
+func auditOptStartsAt(line string, start int) bool {
+	if start == 0 {
+		return true
+	}
+
+	c := line[start-1]
+
+	return !strings.ContainsRune("_-./~$}", rune(c)) &&
+		(c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9')
+}
+
+// auditOptEndsAt reports whether the /opt that ends at end in line is the directory /opt itself: the line
+// ends there, or the next character neither continues the name (a letter, a digit, _, - or ., as in /optional,
+// /opt-foo or /opt.d) nor starts a path below it (/) (issue #894, item 4).
+func auditOptEndsAt(line string, end int) bool {
+	if end == len(line) {
+		return true
+	}
+
+	c := line[end]
+
+	return c != '/' && c != '_' && c != '-' && c != '.' &&
+		(c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9')
+}
+
 // auditWithoutTheBareOpt returns line with every /opt that names the directory itself rendered as
-// /opt/runner-cache, and every path below it left as the line had it: the shape of a cache directory check's
-// refusal that names the cache directory's range alone (issue #863's audit finding L2).
+// /opt/runner-cache, and every path below it, and every directory whose name only starts with opt, left as the
+// line had it, as is a last segment opt of another path such as /srv/opt: the shape of a cache directory
+// check's refusal that names the cache directory's range alone (issue #863's audit finding L2, issue #894's
+// item 4).
 func auditWithoutTheBareOpt(line string) string {
 	var out strings.Builder
 
@@ -8106,14 +8138,75 @@ func auditWithoutTheBareOpt(line string) string {
 		out.WriteString(line[i:j])
 
 		end := j + len("/opt")
-		if end < len(line) && line[end] == '/' {
-			out.WriteString("/opt")
-		} else {
+		if auditOptStartsAt(line, j) && auditOptEndsAt(line, end) {
 			out.WriteString("/opt/runner-cache")
+		} else {
+			out.WriteString("/opt")
 		}
 
 		i = end
 	}
 
 	return out.String()
+}
+
+// TestAuditNamesTheOptItself pins issue #894's fourth item: auditNamesTheOptItself reports whether a line names
+// /opt as a path of its own, so the /opt the cache directory check climbs to is named even when the same line
+// holds a path below it such as /opt/runner-cache. A directory whose name only starts with opt - /optional,
+// /opt-foo, /opt_x, /opt.d - is another directory, not /opt, so the check that the next character is not a
+// path separator alone counts every one of them as naming /opt, and the case pins that they name it nowhere.
+// The same holds on the other side of the name: /opt names the root /opt only when the / before opt is not
+// preceded by a path or name character (a letter, a digit, _, -, ., /, ~, $ or }), so a last segment opt of
+// /srv/opt, ./opt, ~/opt, ${HOME}/opt or /optional/x/opt names a directory opt and no /opt, while a /opt after
+// a space, a quote, a =, a (, a : or the start of a line names the root itself.
+func TestAuditNamesTheOptItself(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		line string
+		want bool
+	}{
+		{name: "/opt alone", line: "/opt", want: true},
+		{name: "/opt at the end of a line", line: "on the way from /opt/runner-cache down to /opt", want: true},
+		{name: "/opt followed by a space", line: "on the way from /opt down to the externals target /opt/runner-cache/x", want: true},
+		{name: "/opt followed by a double quote", line: `a directory between "/opt" and the target`, want: true},
+		{name: "/opt followed by a single quote", line: `a directory between '/opt' and the target`, want: true},
+		{name: "/opt followed by a semicolon", line: "at /opt; want none", want: true},
+		{name: "/opt followed by a closing parenthesis", line: "(at /opt)", want: true},
+		{name: "/opt followed by a comma", line: "at /opt, want none", want: true},
+		{name: "/opt followed by a colon", line: "at /opt: see runbook step 10", want: true},
+		{name: "/opt after a path below it", line: "the walk climbs from /opt/runner-cache/x to /opt", want: true},
+		{name: "no /opt at all", line: "the walk climbs to /srv/audit", want: false},
+		{name: "only a path below /opt", line: "the walk climbs to /opt/runner-cache", want: false},
+		{name: "/optional", line: "a directory between /optional and the target", want: false},
+		{name: "/optional at the end of a line", line: "the walk climbs to /optional", want: false},
+		{name: "/optional with a path below it", line: "the walk climbs to /optional/x", want: false},
+		{name: "/opt-foo", line: "the walk climbs to /opt-foo", want: false},
+		{name: "/opt_x", line: "the walk climbs to /opt_x", want: false},
+		{name: "/opt.d", line: "the walk climbs to /opt.d", want: false},
+		{name: "/opt0", line: "the walk climbs to /opt0", want: false},
+		{name: "/opt after a space", line: "test -d /opt", want: true},
+		{name: "/opt in double quotes at the start of a line", line: `"/opt"`, want: true},
+		{name: "/opt in single quotes at the start of a line", line: "'/opt'", want: true},
+		{name: "/opt after an assignment", line: "dir=/opt", want: true},
+		{name: "/opt after an opening parenthesis", line: "(/opt)", want: true},
+		{name: "/opt after a colon", line: "the range /opt/runner-cache:/opt", want: true},
+		{name: "/opt at the start of a line", line: "/opt is root's", want: true},
+		{name: "a path below /optional that ends in opt", line: "the walk climbs to /optional/x/opt", want: false},
+		{name: "a path below /srv that ends in opt", line: "the walk climbs to /srv/opt", want: false},
+		{name: "a path below /x that ends in opt", line: "the walk climbs to /x/opt", want: false},
+		{name: "a name after a rendered variable", line: "${HOME}/opt", want: false},
+		{name: "a relative path ending in opt", line: "./opt", want: false},
+		{name: "a home directory path ending in opt", line: "~/opt", want: false},
+		{name: "a path below /optional and a real /opt later", line: "the walk climbs to /optional/x/opt and on to /opt", want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := auditNamesTheOptItself(tc.line); got != tc.want {
+				t.Errorf("auditNamesTheOptItself(%q) = %t, want %t: the walk's refusal names /opt itself only where the line holds the directory /opt as a path of its own, never /opt/runner-cache and never a directory whose name only starts with opt such as /optional (issue #894, item 4)", tc.line, got, tc.want)
+			}
+		})
+	}
 }
