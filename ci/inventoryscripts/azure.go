@@ -162,7 +162,7 @@ fi
 # as it is.
 if [ -z "$subscription" ]; then
   say "checking the sign-in and reading the subscription your CLI is set to with az account show"
-  if ! subscription=$(az account show --query id --output tsv); then
+  if ! subscription=$(show_call az account show --query id --output tsv); then
     say "az account show failed: the CLI is not signed in; sign in as you normally do; the permissions are at $guide#azure-permissions"
     exit 4
   fi
@@ -176,7 +176,7 @@ if [ -z "$subscription" ]; then
   fi
 else
   say "checking the sign-in with az account show, its answer discarded"
-  if ! az account show > /dev/null; then
+  if ! show_call az account show > /dev/null; then
     say "az account show failed: the CLI is not signed in; sign in as you normally do; the permissions are at $guide#azure-permissions"
     exit 4
   fi

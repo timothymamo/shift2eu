@@ -20,7 +20,10 @@
 // its bidi controls (U+061C, U+200E-U+200F, U+202A-U+202E, U+2066-U+2069) and
 // line format characters (U+2028-U+2029) with ? (issue #884), so a CLI's error
 // text forges no line and reorders none; the invisible format characters,
-// which reorder nothing, are kept. A statement that starts
+// which reorder nothing, are kept. The calls outside a step, the sign-in
+// checks, AWS's --region all regions read and its jq, and the build's jq, run
+// through show_call, which captures their stderr and shows it through show_err
+// the same way (issue #887). A statement that starts
 // with the source's CLI, after a command's first, starts a step of its own. A command that only assigns a variable, or that
 // reads one an earlier command assigned, runs in that earlier command's step,
 // chained after it, since a step's subshell keeps no variable for the next; a

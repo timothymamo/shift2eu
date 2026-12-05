@@ -4,7 +4,8 @@
 - Date: 2026-12-02
 - Amended: 2026-12-05, issue #884: `run_step` shows a step's captured stderr through the shared
   `show_err`, which replaces its control characters with `?` (Decision, Values the clouds and the
-  visitor hand the script).
+  visitor hand the script); issue #887: `show_call` does the same for the calls outside a step and
+  the build's `jq`.
 
 ## Context
 
@@ -237,14 +238,16 @@ The generator refuses a program holding the delimiter line.
   cut every character with a continuation byte in `0x80`-`0x9F`. Should `jq` fail, a fixed line
   stands in for the text; a `jq` that errors on invalid UTF-8 rather than replacing it lands there
   too, trading the message for safety. The mark and the status are still read from the text as
-  captured, and so is `api_read`'s not-enabled match. Two paths stay unfiltered. The CLI calls made
-  outside a step write their stderr to the terminal themselves: `aws sts get-caller-identity`, `aws
-  ec2 describe-regions` (`--region all`), `az account show` and `gcloud projects describe` (the
-  other calls before the collect, `aws configure get region`, `az extension show` and `gcloud config
-  get-value project`, discard their stderr); that is the CLI's own error text, which can name what
-  the API answered, left unfiltered as when the CLI is run by hand. And the build's `jq -n -f
-  "$program"` writes its own stderr, in whose error messages jq prints U+0080-U+009F raw. Issue #887
-  covers capturing both, the calls outside a step and the build's jq. The refusals that echo the
+  captured, and so is `api_read`'s not-enabled match. Amended 2026-12-05 (issue #887): the calls
+  made outside a step are filtered too. They run through the shared `show_call`, which passes their
+  stdout on, captures their stderr and shows it through `show_err` when it holds text other than white
+  space, keeping each call's status, exit code and message: `aws sts get-caller-identity`, `aws ec2
+  describe-regions` (`--region all`) and the two `jq` reads of its answer, whose type errors quote
+  it, `az account show` (both branches), `gcloud projects describe`, and the build's `jq -n -f
+  "$program"`, in whose error messages jq prints U+0080-U+009F raw (exit 5 as before). The other
+  calls before the collect, `aws configure get region`, `az extension show`, `gcloud config get-value
+  project` and the `jq` that reads the project's number, discard their stderr; the summary's two `jq`
+  counts read the inventory the build has just written, and are left as they are. The refusals that echo the
   value they refuse (above) still go through `say`, not `show_err`, on purpose: `has_control` has
   already refused every control but a lone C1 byte in that value, which `show_err` would turn into
   U+FFFD, and the value is the visitor's own option, environment or CLI configuration, not an answer

@@ -255,7 +255,8 @@ step_note() {
 # control characters replaced by ? (issue #884): a CLI's error text can carry
 # what an API answered, and an ESC, a BEL, a carriage return or a C1 control
 # there would move the reader's cursor over the script's own lines or forge
-# one. A line break and a tab are kept. jq, which every script needs anyway,
+# one. A line break and a tab are kept. It shows show_call's captured stderr
+# too. jq, which every script needs anyway,
 # reads the text as UTF-8 line by line (-R): a C0 control but the tab, DEL and a
 # C1 control, U+0080-U+009F, become ?, other non-ASCII text stays as it is, and
 # a byte that is no part of a UTF-8 sequence, such as a lone 0x9B (CSI on an
@@ -271,9 +272,10 @@ step_note() {
 # byte 0x80-0x9F, garbling a message's non-ASCII words. Should jq fail, a jq
 # that refuses invalid UTF-8 too, a fixed line stands in for the text: an error
 # text is never shown unfiltered, at the cost of its message. It is the one
-# place a CLI's captured stderr reaches the terminal: what a source's call
-# helper shows runs inside a step, so run_step captures it and shows it through
-# here.
+# place a CLI's or jq's captured stderr reaches the terminal: what a source's
+# call helper shows runs inside a step, so run_step captures it and shows it
+# through here, and every call outside a step runs through show_call, which
+# does the same (issue #887).
 show_err() {
   if ! show_err_text=$(printf '%s\n' "$1" | jq -Rr 'explode | map(
       if (. < 32 and . != 9) or (. >= 127 and . < 160)
@@ -283,6 +285,26 @@ show_err() {
     show_err_text='shift2eu-inventory: this step wrote to stderr, but its text could not be filtered for control characters, so it is not shown'
   fi
   printf '%s\n' "$show_err_text" >&2
+}
+
+# show_call runs one command outside a step, "$@", a CLI's sign-in check, the
+# --region all regions read and its jq, or the build's jq, and returns its
+# status. Its stdout is passed straight on, through fd 3, opened outside the
+# substitution, so a caller can redirect it or capture it (x=$(show_call ...)).
+# Its stderr is captured and shown once it ends through show_err, as run_step
+# shows a step's, and only when it holds text other than white space: a CLI's
+# or jq's error text can carry what an API answered (issue #887). Called inside
+# a substitution, it shows that text on the script's stderr, which the
+# substitution leaves as it is.
+show_call() {
+  show_call_status=0
+  {
+    show_call_err=$("$@" 2>&1 1>&3 3>&-) || show_call_status=$?
+  } 3>&1
+  case $show_call_err in
+    *[![:space:]]*) show_err "$show_call_err" ;;
+  esac
+  return "$show_call_status"
 }
 
 # run_step runs one collect step, $1, named $2, and reports it. The step runs in
@@ -915,7 +937,7 @@ say "the project: $project"
 # this project (issue #871). A sign-in answer without one fails nothing, but no
 # not enabled answer is then proven, so each fails its step.
 say "checking the sign-in with gcloud projects describe $project, its answer discarded but for the project's number"
-if ! project_answer=$(gcloud projects describe "$project" --quiet --format=json); then
+if ! project_answer=$(show_call gcloud projects describe "$project" --quiet --format=json); then
   say "gcloud projects describe $project failed: the CLI is not signed in, or may not read the project; sign in as you normally do; the permissions are at $guide#gcp-permissions"
   exit 4
 fi
@@ -1500,7 +1522,7 @@ fi
 # planted in between: the staged file the rename moved into it is removed. The
 # EXIT trap removes a staged file left behind.
 say "building $inventory with the embedded gcp.jq"
-if ! jq -n -f "$program" "$raw"/*.json > "$built"; then
+if ! show_call jq -n -f "$program" "$raw"/*.json > "$built"; then
   build_failed "the build failed"
 fi
 if [ -L "$inventory" ] || { [ -e "$inventory" ] && [ ! -f "$inventory" ]; }; then
