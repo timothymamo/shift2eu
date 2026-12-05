@@ -23,11 +23,11 @@ var auditModelFreeStepHeads = []string{
 }
 
 // TestScheduledSecurityAuditWorkflowFixtureHoldsThePinnedSteps holds the check package's accepted shape to
-// the workflow it stands in for (issue #836): the checks that pin the record and the verify step read that
-// fixture, so a step the fixture keeps as the workflow drops it - or the reverse - pins a shape the shipped
-// workflow no longer has, and the check passes a workflow it should refuse. The two steps are compared line
-// by line, comments aside, since a comment names no command; the first line they differ at is named with the
-// step it is in.
+// the workflow it stands in for (issue #836): the checks that pin the model-free steps - the record step, the
+// lock, and the verify step - read that fixture, so a step the fixture keeps as the workflow drops it - or the
+// reverse - pins a shape the shipped workflow no longer has, and the check passes a workflow it should refuse.
+// The steps are compared line by line, comments aside, since a comment names no command; the first line they
+// differ at is named with the step it is in.
 func TestScheduledSecurityAuditWorkflowFixtureHoldsThePinnedSteps(t *testing.T) {
 	t.Parallel()
 

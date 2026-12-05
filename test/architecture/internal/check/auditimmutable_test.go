@@ -16,26 +16,25 @@ import (
 
 // This file holds issue #863: the window between the verify step and the upload, in which a process the model
 // session left behind could still replace a file of the upload action's tree or of the runner's
-// externals/node*, is closed by a new model-free step. It runs after "Record the upload action's digests" and
-// before "Stop Docker and remove the runner user's sudo rule", while sudo still works: it reads the runner
-// root and the nodes the record step resolved into /srv/audit/node.paths, makes the upload action's tree and
-// each node's directory root's (chown -R root:root) and read-only (chmod -R a-w), and makes the directories
-// whose entries name them immutable (chattr +i), so nothing can be renamed, unlinked or given a new entry
-// under them either. Each of those three calls is a guard that names the check, never a bare sudo the step's
-// set -e would end on the tool's stderr. The verify step then also checks the owner, the mode and the
-// immutable flag, and refuses any difference before the upload action's code runs (issue #853, item 11; ADR
-// 0040). Its mode test reads no link's own mode: a link's is always 0777 and chmod -R a-w cannot change it,
-// and the runner's node directory ships bin/npm, bin/npx and bin/corepack as links (issue #869), so the
-// owner test keeps them and the mode test leaves them out.
+// externals/node*, is closed by a new model-free step. It runs before "Record the upload action's digests"
+// and before "Stop Docker and remove the runner user's sudo rule", while sudo still works: it makes the
+// upload action's tree and each node's directory root's (chown -R root:root) and read-only (chmod -R a-w),
+// and makes the directories whose entries name them immutable (chattr +i), so nothing can be renamed,
+// unlinked or given a new entry under them either. Each of those three calls is a guard that names the
+// check, never a bare sudo the step's set -e would end on the tool's stderr. The verify step then also
+// checks the owner, the mode and the immutable flag, and refuses any difference before the upload action's
+// code runs (issue #853, item 11; ADR 0040). Its mode test reads no link's own mode: a link's is always
+// 0777 and chmod -R a-w cannot change it, and the runner's node directory ships bin/npm, bin/npx and
+// bin/corepack as links (issue #869), so the owner test keeps them and the mode test leaves them out.
 //
 // The step's lines are pinned, as the record and the verify step's are: every line of its script must be the
-// pinned line at its place, and a line changed, dropped or added is refused. The step re-resolves nothing:
-// the record step already bound the runner root to the Runner.Worker that executes it and resolved the
-// externals link, so this step reads the paths it recorded rather than walking /proc or reading links of its
-// own (a second resolution is a second rule to hold).
+// pinned line at its place, and a line changed, dropped or added is refused. It runs before the record step,
+// which the hosted image's runner-owned, world-writable externals target fails: nothing may be recorded
+// before the trees are locked, so the step cannot read what the record step records - /srv/audit/node.paths
+// is that step's own output - and resolves the runner root and the externals directory itself.
 
-// auditModelImmutableStep is the model job's new step, between the record step and the step that removes the
-// runner user's sudo rule (issue #863).
+// auditModelImmutableStep is the model job's new step, before the record step and before the step that
+// removes the runner user's sudo rule (issue #863).
 const auditModelImmutableStep = "Make the upload action's tree and the runner's node immutable"
 
 // auditModelImmutableBlock is the new step, whole, as the accepted shape writes it: its head, its
@@ -175,17 +174,23 @@ const (
 )
 
 // TestAuditWorkflowAcceptsTheImmutableUploadTreeStep holds the accepted shape to issue #863: the immutable
-// step exists, after the record step and before the step that removes the runner user's sudo rule, and the
+// step exists, before the record step and before the step that removes the runner user's sudo rule, and the
 // verify step carries the immutability checks. The step's script and the verify step's checks are pinned line
 // by line by check.AuditWorkflow, so the shape below is the one the audit's workflow takes, and every case of
 // TestAuditWorkflowPinsTheImmutableUploadTreeStep mutates it.
+//
+// The step runs before the record step since issue #863's follow-up: the hosted image leaves its externals
+// target below /opt/runner-cache owned by the runner's user and writable by everyone ("the externals target
+// /opt/runner-cache/externals: owner 1001, mode 777"), which the record step's owner and mode checks refuse,
+// so a job that records the digests first fails every run on the hosted runner. Nothing may be recorded
+// before the trees are locked.
 func TestAuditWorkflowAcceptsTheImmutableUploadTreeStep(t *testing.T) {
 	t.Parallel()
 
 	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
 
 	if got := check.AuditWorkflow([]byte(acceptedWorkflow)); len(got) != 0 {
-		t.Errorf("AuditWorkflow(%s) = %q, want no message: the fixture holds the immutable step between the record step and the sudo removal, and the verify step's immutability checks, the shape issue #863 asks for (ADR 0040, issue #853 item 11)", auditWorkflowFixture, got)
+		t.Errorf("AuditWorkflow(%s) = %q, want no message: the fixture holds the immutable step before the record step and before the sudo removal, and the verify step's immutability checks, the shape issue #863 asks for (ADR 0040, issue #853 item 11)", auditWorkflowFixture, got)
 	}
 
 	lines := strings.Split(acceptedWorkflow, "\n")
@@ -195,11 +200,11 @@ func TestAuditWorkflowAcceptsTheImmutableUploadTreeStep(t *testing.T) {
 	sudo := slices.Index(lines, "      - name: "+auditModelSudoStep)
 
 	if record < 0 || immutable < 0 || sudo < 0 {
-		t.Fatalf("the accepted shape %s holds the record step at line %d, the immutable step at line %d and the sudo removal at line %d, want all three, in that order: the immutable step reads what the record step resolved, and it runs while sudo still works (issue #863)", auditWorkflowFixture, record+1, immutable+1, sudo+1)
+		t.Fatalf("the accepted shape %s holds the immutable step at line %d, the record step at line %d and the sudo removal at line %d, want all three, in that order: the lock runs before anything is recorded, since the record step refuses the hosted image's runner-owned, world-writable externals target, and it runs while sudo still works (issue #863)", auditWorkflowFixture, immutable+1, record+1, sudo+1)
 	}
 
-	if record >= immutable || immutable >= sudo {
-		t.Errorf("the accepted shape %s runs the immutable step at line %d, after the record step at line %d and before the sudo removal at line %d: it must run between them, since it reads the paths the record step resolved and needs sudo (issue #863)", auditWorkflowFixture, immutable+1, record+1, sudo+1)
+	if immutable >= record || record >= sudo {
+		t.Errorf("the accepted shape %s runs the immutable step at line %d, the record step at line %d and the sudo removal at line %d, want the lock first: the hosted image leaves its externals target below /opt/runner-cache owned by the runner's user and writable by everyone, which the record step refuses, so the record step runs only after the step that made it root's and read-only, and the lock needs sudo (issue #863)", auditWorkflowFixture, immutable+1, record+1, sudo+1)
 	}
 }
 
@@ -307,11 +312,11 @@ func TestAuditWorkflowPinsTheImmutableUploadTreeStep(t *testing.T) {
 			what: "the immutable step after the step that removes the runner user's sudo rule, where chown, chmod and chattr cannot run at all (issue #863)",
 		},
 		{
-			name: "the immutable step before the record step",
+			name: "the immutable step after the record step",
 			doc: mutate(t, mutate(t, acceptedWorkflow, auditModelImmutableBlock, ""),
-				"      - name: "+auditModelRecordStep+"\n", auditModelImmutableBlock+"      - name: "+auditModelRecordStep+"\n"),
-			want: []string{auditModelRecordStep, "want it before"},
-			what: "the immutable step before the record step, where /srv/audit/node.paths holds no runner root and no node yet, so the step reads the paths the session must not write from a file the record step never wrote (issue #863)",
+				auditModelRecordBlock, auditModelRecordBlock+auditModelImmutableBlock),
+			want: []string{auditModelImmutableStep, "want it before"},
+			what: "the immutable step after the record step, which the hosted image's externals target fails: the record step refuses a target its runner user owns and everyone can write (\"the externals target /opt/runner-cache/externals: owner 1001, mode 777\"), so nothing may be recorded before the lock made that tree root's and read-only (issue #863)",
 		},
 		{
 			name: "an immutable step that reads no recorded path",
@@ -1107,4 +1112,39 @@ func auditImmutableKeepNodes(t *testing.T, dir string, kept []string) {
 
 		auditStepRemove(t, filepath.Join(dir, entry.Name()))
 	}
+}
+
+// TestAuditWorkflowRefusesTheRecordStepBeforeTheLock pins the order issue #863's follow-up asks of the model
+// job: the step that makes the upload action's tree and the runner's node root's, read-only and immutable runs
+// before "Record the upload action's digests". The hosted image keeps the runner's externals directory in its
+// own cache, /opt/runner-cache/externals, owned by the runner's user and writable by everyone, which the
+// record step's owner and mode checks refuse ("the externals target /opt/runner-cache/externals: owner 1001,
+// mode 777"), so a job that records the digests first fails every hosted run and nothing tells the maintainer
+// what the lock would have made pass. The accepted shape holds the lock first; the case puts it back after
+// the record step, the order the workflow shipped in PR #885, and the check must name the step that runs out
+// of order.
+func TestAuditWorkflowRefusesTheRecordStepBeforeTheLock(t *testing.T) {
+	t.Parallel()
+
+	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+	lock := auditStepBlock(t, acceptedWorkflow, "      - name: "+auditModelImmutableStep)
+	record := auditStepBlock(t, acceptedWorkflow, "      - name: "+auditModelRecordStep)
+
+	if strings.Index(acceptedWorkflow, lock) > strings.Index(acceptedWorkflow, record) {
+		t.Fatalf("the accepted shape %s runs the lock step %q after the record step %q, want it before: the record step refuses the hosted image's runner-owned, world-writable externals target, so nothing may be recorded before the lock has run (issue #863)",
+			auditWorkflowFixture, auditModelImmutableStep, auditModelRecordStep)
+	}
+
+	accepted := check.AuditWorkflow([]byte(acceptedWorkflow))
+
+	if len(accepted) != 0 {
+		t.Fatalf("the accepted shape %s draws %d messages, want none (%q is the first): a case about the order of the lock and the record step rests on the checker's pin of the wanted shape, so it cannot decide the order while the check refuses that shape for another reason (issue #863)",
+			auditWorkflowFixture, len(accepted), accepted[0])
+	}
+
+	doc := mutate(t, mutate(t, acceptedWorkflow, lock, ""), record, record+lock)
+
+	auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)),
+		[]string{auditModelImmutableStep, "want it before"},
+		"the model job that records the upload action's digests before it makes the trees root's, read-only and immutable: the hosted image leaves the externals target the record step checks owned by the runner's user and writable by everyone, so the record step fails every hosted run until the lock has run (issue #863)")
 }

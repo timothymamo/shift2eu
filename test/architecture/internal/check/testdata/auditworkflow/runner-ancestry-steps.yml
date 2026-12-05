@@ -101,7 +101,7 @@
                   exit 1
                 fi
                 case "${ancestor}" in
-                  "/opt/runner-cache"/*) ancestor="${ancestor%/*}" ;;
+                  "/opt/runner-cache"|"/opt/runner-cache"/*) ancestor="${ancestor%/*}" ;;
                   *) break ;;
                 esac
               done
@@ -118,7 +118,7 @@
             part="${node}"
             while :; do
               if [ -L "${part}" ]; then
-                echo "::error title=Audit model::the link check found a link at ${part//[[:cntrl:]]/?}, on the path of the runner node ${shown}: see runbook step 10"
+                echo "::error title=Audit model::the link check found a link at ${part//[[:cntrl:]%]/?}, on the path of the runner node ${shown}: see runbook step 10"
                 exit 1
               fi
               case "${part}" in
@@ -137,7 +137,7 @@
             fi
             for part in "${node%/bin/node}/lib" "${node%/bin/node}/lib/node"; do
               if [ -L "${part}" ]; then
-                echo "::error title=Audit model::the link check found a link at ${part//[[:cntrl:]]/?}, beside the runner node ${shown}: see runbook step 10"
+                echo "::error title=Audit model::the link check found a link at ${part//[[:cntrl:]%]/?}, beside the runner node ${shown}: see runbook step 10"
                 exit 1
               fi
             done
@@ -262,7 +262,7 @@
                   exit 1
                 fi
                 case "${ancestor}" in
-                  "/opt/runner-cache"/*) ancestor="${ancestor%/*}" ;;
+                  "/opt/runner-cache"|"/opt/runner-cache"/*) ancestor="${ancestor%/*}" ;;
                   *) break ;;
                 esac
               done
@@ -288,7 +288,7 @@
             part="${node}"
             while :; do
               if [ -L "${part}" ]; then
-                echo "::error title=Audit model::the link check found a link at ${part//[[:cntrl:]]/?}, on the path of the runner node ${shown}: see runbook step 10"
+                echo "::error title=Audit model::the link check found a link at ${part//[[:cntrl:]%]/?}, on the path of the runner node ${shown}: see runbook step 10"
                 exit 1
               fi
               case "${part}" in
@@ -307,7 +307,7 @@
             fi
             for part in "${node%/bin/node}/lib" "${node%/bin/node}/lib/node"; do
               if [ -L "${part}" ]; then
-                echo "::error title=Audit model::the link check found a link at ${part//[[:cntrl:]]/?}, beside the runner node ${shown}: see runbook step 10"
+                echo "::error title=Audit model::the link check found a link at ${part//[[:cntrl:]%]/?}, beside the runner node ${shown}: see runbook step 10"
                 exit 1
               fi
             done

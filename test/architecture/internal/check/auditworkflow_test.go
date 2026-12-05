@@ -5465,7 +5465,7 @@ const (
 		"                  exit 1\n" +
 		"                fi\n" +
 		"                case \"${ancestor}\" in\n" +
-		"                  \"/opt/runner-cache\"/*) ancestor=\"${ancestor%/*}\" ;;\n" +
+		"                  \"/opt/runner-cache\"|\"/opt/runner-cache\"/*) ancestor=\"${ancestor%/*}\" ;;\n" +
 		"                  *) break ;;\n" +
 		"                esac\n" +
 		"              done\n" +
@@ -5481,7 +5481,7 @@ const (
 		"                  exit 1\n" +
 		"                fi\n" +
 		"                case \"${ancestor}\" in\n" +
-		"                  \"/opt/runner-cache\"/*) ancestor=\"${ancestor%/*}\" ;;\n" +
+		"                  \"/opt/runner-cache\"|\"/opt/runner-cache\"/*) ancestor=\"${ancestor%/*}\" ;;\n" +
 		"                  *) break ;;\n" +
 		"                esac\n" +
 		"              done\n" +
@@ -5504,7 +5504,7 @@ const (
 		"          fi\n"
 	auditModelNodeShownLine  = "            shown=\"${node//[[:cntrl:]]/?}\"\n"
 	auditModelNodeLinkBranch = "              if [ -L \"${part}\" ]; then\n" +
-		"                echo \"::error title=Audit model::the link check found a link at ${part//[[:cntrl:]]/?}, on the path of the runner node ${shown}: see runbook step 10\"\n" +
+		"                echo \"::error title=Audit model::the link check found a link at ${part//[[:cntrl:]%]/?}, on the path of the runner node ${shown}: see runbook step 10\"\n" +
 		"                exit 1\n" +
 		"              fi\n"
 	// auditModelNodeAloneLinkBranch is the link refusal as a step that reads a node and no component above
@@ -5512,7 +5512,7 @@ const (
 	// global folder, out of the path the step read, so the accepted shape walks every component up to
 	// /home/runner (issue #847).
 	auditModelNodeAloneLinkBranch = "              if [ -L \"${node}\" ]; then\n" +
-		"                echo \"::error title=Audit model::the link check found a link at ${part//[[:cntrl:]]/?}, on the path of the runner node ${shown}: see runbook step 10\"\n" +
+		"                echo \"::error title=Audit model::the link check found a link at ${part//[[:cntrl:]%]/?}, on the path of the runner node ${shown}: see runbook step 10\"\n" +
 		"                exit 1\n" +
 		"              fi\n"
 	auditModelNodeRegularBranch = "            if [ ! -f \"${node}\" ]; then\n" +
@@ -5524,7 +5524,7 @@ const (
 		"              exit 1\n" +
 		"            fi\n"
 	auditModelLibLinkBranch = "              if [ -L \"${part}\" ]; then\n" +
-		"                echo \"::error title=Audit model::the link check found a link at ${part//[[:cntrl:]]/?}, beside the runner node ${shown}: see runbook step 10\"\n" +
+		"                echo \"::error title=Audit model::the link check found a link at ${part//[[:cntrl:]%]/?}, beside the runner node ${shown}: see runbook step 10\"\n" +
 		"                exit 1\n" +
 		"              fi\n"
 	auditModelLibNodeBranch = "            if [ -e \"${node%/bin/node}/lib/node\" ]; then\n" +
@@ -7850,4 +7850,112 @@ func auditLineHoldsAnyPattern(line string, patterns []*regexp.Regexp) bool {
 	}
 
 	return false
+}
+
+// TestAuditWorkflowRefusesARunnerNodeRefusalThatKeepsThePercent pins issue #882's first item on the static
+// check: the two ::error lines of the node link walk - the link on the way to a runner node, and the link at
+// its lib or lib/node - render a path's control characters as ?, so no name starts a second workflow command,
+// but leave %, which the runner's command parser un-escapes in an annotation's text: a %0A in a path the
+// session chose breaks that text over lines. Both steps carry both lines, and both render % as ? as every
+// other refusal of the two steps does ("${x//[[:cntrl:]%]/?}").
+func TestAuditWorkflowRefusesARunnerNodeRefusalThatKeepsThePercent(t *testing.T) {
+	t.Parallel()
+
+	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+	accepted := check.AuditWorkflow([]byte(acceptedWorkflow))
+
+	if len(accepted) != 0 {
+		t.Fatalf("the accepted shape %s draws %d messages, want none (%q is the first): the case rewrites the node link walk's two refusals, so the checker's pin of the shape that renders their paths must hold before it can decide what a refusal that leaves %% in place draws (issue #882)",
+			auditWorkflowFixture, len(accepted), accepted[0])
+	}
+
+	for _, tc := range []struct {
+		name     string
+		step     string
+		fragment string
+	}{
+		{
+			name:     "the record step's refusal of a link on the runner node's path",
+			step:     auditModelRecordStep,
+			fragment: ", on the path of the runner node ${shown}: see runbook step 10",
+		},
+		{
+			name:     "the record step's refusal of a link beside the runner node",
+			step:     auditModelRecordStep,
+			fragment: ", beside the runner node ${shown}: see runbook step 10",
+		},
+		{
+			name:     "the verify step's refusal of a link on the runner node's path",
+			step:     auditModelVerifyStep,
+			fragment: ", on the path of the runner node ${shown}: see runbook step 10",
+		},
+		{
+			name:     "the verify step's refusal of a link beside the runner node",
+			step:     auditModelVerifyStep,
+			fragment: ", beside the runner node ${shown}: see runbook step 10",
+		},
+	} {
+		t.Run(tc.name+" that leaves the percent alone is refused", func(t *testing.T) {
+			t.Parallel()
+
+			block := auditStepBlock(t, acceptedWorkflow, "      - name: "+tc.step)
+
+			// The line the accepted shape writes renders the control characters and % as ?; the case puts the
+			// shape back that renders the control characters alone.
+			old := auditLineRewritten(t, block, tc.fragment, func(line string) string {
+				return strings.Replace(line, "${part//[[:cntrl:]%]/?}", "${part//[[:cntrl:]]/?}", 1)
+			})
+
+			doc := mutate(t, acceptedWorkflow, block, old)
+
+			auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)),
+				[]string{"[[:cntrl:]%]", tc.fragment},
+				"the "+tc.step+" whose node link walk renders a path's control characters as ? and leaves %, so a %0A in a path the session chose is un-escaped by the runner's command parser and breaks the annotation's text over lines (issue #882)")
+		})
+	}
+}
+
+// TestAuditWorkflowRefusesAnAncestorCheckThatStopsAtTheRunnerCache pins issue #882's second item on the static
+// check: the cache directory check walks from the externals target up to and including /opt/runner-cache, so a
+// directory the image's cache hangs below a runner-writable /opt would pass for trusted. The walk climbs to
+// /opt as well, which the same rule checks - no link, root's ownership and no group or world write, refused
+// with the check's own ::error line - and stops there. Both steps walk it.
+func TestAuditWorkflowRefusesAnAncestorCheckThatStopsAtTheRunnerCache(t *testing.T) {
+	t.Parallel()
+
+	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+	accepted := check.AuditWorkflow([]byte(acceptedWorkflow))
+
+	if len(accepted) != 0 {
+		t.Fatalf("the accepted shape %s draws %d messages, want none (%q is the first): the case rewrites the cache directory check's walk, so the checker's pin of the shape that checks /opt must hold before it can decide what a walk that stops at /opt/runner-cache draws (issue #882)",
+			auditWorkflowFixture, len(accepted), accepted[0])
+	}
+
+	// The walk's case arm that carries it one level above /opt/runner-cache, and the arm that stops at it. The
+	// pin quotes a wanted line with %q, so the quotes the arm holds are escaped in the message: the want text
+	// below is what a message about this line holds.
+	const climbing = `"/opt/runner-cache"|"/opt/runner-cache"/*`
+
+	stopping := `"/opt/runner-cache"/*`
+
+	for _, tc := range []struct{ name, step string }{
+		{name: "record", step: auditModelRecordStep},
+		{name: "verify", step: auditModelVerifyStep},
+	} {
+		t.Run("the "+tc.name+" step's ancestor check that stops at the runner cache is refused", func(t *testing.T) {
+			t.Parallel()
+
+			block := auditStepBlock(t, acceptedWorkflow, "      - name: "+tc.step)
+
+			old := auditLineRewritten(t, block, climbing, func(line string) string {
+				return strings.Replace(line, climbing, stopping, 1)
+			})
+
+			doc := mutate(t, acceptedWorkflow, block, old)
+
+			auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)),
+				[]string{`|\"/opt/runner-cache\"/*) ancestor=`},
+				"the "+tc.name+" step's cache directory check that walks from the externals target up to /opt/runner-cache and stops there, so a /opt its group or world can write passes for trusted, and the tree the image's cache hangs from is one a process of the runner's user can swap (issue #882)")
+		})
+	}
 }
