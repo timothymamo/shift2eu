@@ -1,12 +1,27 @@
 // Pins the growth verdict of the cost check's reference on its own, without node and without timing (issue #893, the
 // audit's N1): it reads piReferenceGrowthIsLinear alone, where pienvdenycost_test.go's cost test measures the growth on
-// the machine it runs on and fails or passes on that measurement.
+// the machine it runs on and fails or passes on that measurement, and holds piPatternCostRounds at the odd count that
+// verdict's estimator needs.
 package architecture_test
 
 import (
 	"math"
 	"testing"
 )
+
+// TestPiPatternCostRoundsIsOdd pins that the rounds the reference's growth is measured over stay an odd count. The
+// reference's growth is the median of piPatternCostRounds per-round ratios, each round timing the cut and the whole
+// subject back to back, and the node script's median keeps only the middle of an odd count: with an even count it would
+// silently take the upper middle of the sorted ratios, the larger of the two middle ones, and every bound of the check
+// is read in that growth's units (issue #893).
+func TestPiPatternCostRoundsIsOdd(t *testing.T) {
+	t.Parallel()
+
+	if piPatternCostRounds%2 == 0 {
+		t.Fatalf("piPatternCostRounds = %d, want an odd count: the reference's growth is the median of that many per-round ratios, and the cost check's median keeps only the middle of an odd count, so an even count would silently take the upper middle of the sorted ratios and move the growth, and every bound read in its units, without a word (issue #893)",
+			piPatternCostRounds)
+	}
+}
 
 // TestPiReferenceGrowthIsLinear pins the verdict the cost check reads the reference's own growth with: a linear match
 // makes 400 steps a start position and grows about fourfold from piPatternCostShortLength to
