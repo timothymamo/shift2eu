@@ -230,8 +230,10 @@ The generator refuses a program holding the delimiter line.
   by line and replaces every C0 control but the tab, DEL and every C1 control (U+0080-U+009F) with
   `?`, keeping the line breaks and other non-ASCII text; a byte that is no part of a UTF-8 sequence, a
   lone `0x9B` too, becomes U+FFFD. The bidi and line format characters are replaced too, as a terminal
-  that applies them reorders or breaks what it shows (Trojan Source): U+200E and U+200F, U+2028 and
-  U+2029, U+202A-U+202E and U+2066-U+2069. A byte filter (`LC_ALL=C tr`) was not taken: it would also
+  that applies them reorders or breaks what it shows (Trojan Source): the marks U+061C, U+200E and
+  U+200F, U+2028 and U+2029, U+202A-U+202E and U+2066-U+2069. The invisible format characters
+  (U+200B-U+200D, U+2060-U+2064, U+FEFF and U+206A-U+206F) are kept on purpose: they reorder nothing,
+  and a message's words may need some of them. A byte filter (`LC_ALL=C tr`) was not taken: it would also
   cut every character with a continuation byte in `0x80`-`0x9F`. Should `jq` fail, a fixed line
   stands in for the text; a `jq` that errors on invalid UTF-8 rather than replacing it lands there
   too, trading the message for safety. The mark and the status are still read from the text as
@@ -239,9 +241,10 @@ The generator refuses a program holding the delimiter line.
   outside a step write their stderr to the terminal themselves: `aws sts get-caller-identity`, `aws
   ec2 describe-regions` (`--region all`), `az account show` and `gcloud projects describe` (the
   other calls before the collect, `aws configure get region`, `az extension show` and `gcloud config
-  get-value project`, discard their stderr); that is the CLI's own output, as when run by hand. And
-  the build's `jq -n -f "$program"` writes its own stderr, in whose error messages jq prints
-  U+0080-U+009F raw: left to issue #887. The refusals that echo the value they refuse (above) still
+  get-value project`, discard their stderr); that is the CLI's own error text, which can name what
+  the API answered, left unfiltered as when the CLI is run by hand. And the build's `jq -n -f
+  "$program"` writes its own stderr, in whose error messages jq prints U+0080-U+009F raw. Issue #887
+  covers capturing both, the calls outside a step and the build's jq. The refusals that echo the value they refuse (above) still
   go through `say`, not `show_err`, on purpose: `has_control` has already refused every control but a
   lone C1 byte in that value, which `show_err` would turn into U+FFFD, and the value is the visitor's
   own option, environment or CLI configuration, not an answer from an API.

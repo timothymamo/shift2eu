@@ -282,10 +282,12 @@ step_note() {
 # a byte that is no part of a UTF-8 sequence, such as a lone 0x9B (CSI on an
 # 8-bit terminal), becomes U+FFFD, none of whose bytes is a control. The bidi
 # and line format characters become ? as well, since a terminal that applies
-# them reorders or breaks what it shows (Trojan Source): U+200E and U+200F (the
-# marks), U+2028 and U+2029 (the line and paragraph separators), U+202A-U+202E
-# (the embeddings and overrides) and U+2066-U+2069 (the isolates). The filter's
-# code points, in decimal: 8206-8207, 8232-8233, 8234-8238 and 8294-8297. A byte
+# them reorders or breaks what it shows (Trojan Source): U+061C, U+200E and
+# U+200F (the marks), U+2028 and U+2029 (the line and paragraph separators),
+# U+202A-U+202E (the embeddings and overrides) and U+2066-U+2069 (the isolates).
+# The filter's code points, in decimal: 1564, 8206-8207, 8232-8233, 8234-8238
+# and 8294-8297. The invisible format characters, such as U+200B-U+200D,
+# U+2060-U+2064, U+206A-U+206F and U+FEFF, are kept: they reorder nothing. A byte
 # filter (LC_ALL=C tr) would also cut every UTF-8 character with a continuation
 # byte 0x80-0x9F, garbling a message's non-ASCII words. Should jq fail, a jq
 # that refuses invalid UTF-8 too, a fixed line stands in for the text: an error
@@ -296,7 +298,7 @@ step_note() {
 show_err() {
   if ! show_err_text=$(printf '%s\n' "$1" | jq -Rr 'explode | map(
       if (. < 32 and . != 9) or (. >= 127 and . < 160)
-        or (. >= 8206 and . <= 8207) or (. >= 8232 and . <= 8238)
+        or . == 1564 or (. >= 8206 and . <= 8207) or (. >= 8232 and . <= 8238)
         or (. >= 8294 and . <= 8297)
       then 63 else . end) | implode' 2> /dev/null); then
     show_err_text='shift2eu-inventory: this step wrote to stderr, but its text could not be filtered for control characters, so it is not shown'
