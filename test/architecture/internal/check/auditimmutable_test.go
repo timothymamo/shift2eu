@@ -959,8 +959,11 @@ func TestAuditWorkflowShipsTheImmutableUploadTreeStep(t *testing.T) {
 	optChmod := lineAt(`sudo /usr/bin/chmod go-w -- /opt`)
 	optRecheck := lineAt(`(( 8#${amode} & 8#022 ))`)
 
-	if optChmod < 0 || optRecheck < 0 || optChmod > optRecheck || optChmod > chainChown || optChmod > chainChmod {
-		t.Errorf("the immutable step chmods /opt at line %d and reads it back at line %d, and runs its cache chain chown at line %d and chmod at line %d, want the chmod of /opt first, then the read of /opt, then the chain: the hosted image leaves /opt root's with mode 777, which the step takes the group and world write bits off before it locks the chain below, and a chmod that left them on is refused by the read that follows it (issue #901)", optChmod+1, optRecheck+1, chainChown+1, chainChmod+1)
+	// The read of /opt comes before the chain too, not only after the chmod: a re-read that ran after the
+	// chain's chown or chmod would attest a /opt the step had already locked the directories below, so a
+	// chmod that failed is read after the run has changed the image (issue #901).
+	if optChmod < 0 || optRecheck < 0 || optChmod > optRecheck || optChmod > chainChown || optChmod > chainChmod || optRecheck > chainChown || optRecheck > chainChmod {
+		t.Errorf("the immutable step chmods /opt at line %d and reads it back at line %d, and runs its cache chain chown at line %d and chmod at line %d, want the chmod of /opt first, then the read of /opt, then the chain: the hosted image leaves /opt root's with mode 777, which the step takes the group and world write bits off before it locks the chain below, and a chmod that left them on is refused by the read that follows it, before the chain it hangs from is locked (issue #901)", optChmod+1, optRecheck+1, chainChown+1, chainChmod+1)
 	}
 
 	if n := strings.Count(strings.Join(code, "\n"), `(( 8#${amode} & 8#022 ))`); n != 1 {
@@ -1245,6 +1248,10 @@ func TestTheImmutableStepLocksTheUploadActionTreeAndEachNodesDirectory(t *testin
 		// directory, whose chain the step gives to root:root without group or world write before the trees
 		// (issue #863's follow-up, amendment of 2026-12-05).
 		chain bool
+		// writableOpt is whether the case's /opt starts 0777, the mode the hosted image leaves it, and the stub
+		// applies the step's chmod go-w as a real chmod does: /opt is then 755 when the step reads it back, and
+		// the mode it attests is the one the step made, not the one the case planted (issue #901).
+		writableOpt bool
 	}{
 		{
 			name:   "one node behind R/externals",
@@ -1266,6 +1273,16 @@ func TestTheImmutableStepLocksTheUploadActionTreeAndEachNodesDirectory(t *testin
 			layout: cacheLink,
 			kept:   []string{"node20", "node24"},
 			chain:  true,
+		},
+		{
+			// The layout of the hosted image, whose /opt the runner's user may write: the step takes the group
+			// and world write bits off it and then reads it back, so the run that refused 47559443539 passes and
+			// attests the mode it made (issue #901).
+			name:        "two nodes behind the image's cache link and a /opt its group and the world may write",
+			layout:      cacheLink,
+			kept:        []string{"node20", "node24"},
+			chain:       true,
+			writableOpt: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1292,6 +1309,13 @@ func TestTheImmutableStepLocksTheUploadActionTreeAndEachNodesDirectory(t *testin
 
 			tree.requireNodePaths(t, nodes)
 
+			// /opt is loosened after the record step, which refuses the cached image's group- and world-writable
+			// directories on the way down to the target, and before the immutable step, which takes the bits off
+			// it and attests it: that is the 777 -> 755 transition the hosted image's own /opt draws (issue #901).
+			if tc.writableOpt {
+				auditImmutableWritableOpt(t, tree)
+			}
+
 			calls, out, err := auditImmutableRunStubbed(t, tree)
 			if err != nil {
 				t.Fatalf("the immutable step over %s failed: %v, output %q: it gives the upload action's tree and each node's directory to root:root with no write bit and sets the immutable flag on the directories whose entries name them (issue #863)", tc.name, err, out)
@@ -1301,6 +1325,19 @@ func TestTheImmutableStepLocksTheUploadActionTreeAndEachNodesDirectory(t *testin
 
 			if diff := cmp.Diff(want, calls); diff != "" {
 				t.Errorf("the calls the immutable step made over %s differ from the ones issue #863 asks for (-want +got):\n%s\nthe step locks the externals target and the directories above it up to /opt/runner-cache in the cache layout, then gives the upload action's tree and each node's directory to root:root with no write bit, and then sets the immutable flag on the directories whose entries name them and reads the flags back after each: /home/runner/work, its _actions, actions and upload-artifact, the externals directory the nodes are recorded under, the runner root, its cached directory and /home/runner/actions-runner (issue #863's review round 2, findings A and B, and its follow-up, amendment of 2026-12-05)", tc.name, diff)
+			}
+
+			// The step attests the directory it locked with the mode it found: a /opt the hosted image leaves 777
+			// is 755 after the step's chmod, and the run's log is what the next hosted run reads (issue #901).
+			if tc.writableOpt {
+				opt := filepath.Dir(tree.cache)
+				attested := auditLineHolding(strings.Split(out, "\n"), "the root-owned directory "+opt+": ")
+
+				if attested == "" {
+					t.Errorf("the immutable step over %s printed no %q line, output %q: the step attests the directory it took the group and world write bits off, so a run's log holds the owner and the mode /opt was left with (issue #901)", tc.name, "the root-owned directory "+opt+": ", out)
+				} else if !strings.Contains(attested, "mode 755") {
+					t.Errorf("the immutable step over %s attests %q, want the /opt its chmod left with mode 755: the hosted image leaves /opt root's and 777, the step takes the group and world write bits off it, reads it back and prints what it found, so a run that took them off and one that did not are two logs (issue #901)", tc.name, attested)
+				}
 			}
 		})
 	}
@@ -1378,9 +1415,10 @@ func TestTheImmutableStepRefusesAPathItCannotLock(t *testing.T) {
 		// (issue #863's review round 3, audit finding A2).
 		opt bool
 		// chmodsOpt is whether the case's /opt carries the group and world write bits when the step reaches its
-		// locking part: the step chmods /opt there, and the stub changes no mode, so the /opt the case loosened is
-		// still 777 when the step reads it back, which is the one call a case may make before its refusal
-		// (issue #901).
+		// locking part: the step chmods /opt there, and this is the one case the stub keeps from applying the
+		// mode, so the /opt the case loosened is still 777 when the step reads it back, which is the one call a
+		// case may make before its refusal - every other case has the stub take the bits off, as a real chmod
+		// does (issue #901).
 		chmodsOpt bool
 		want      []string
 	}{
@@ -1507,8 +1545,8 @@ func TestTheImmutableStepRefusesAPathItCannotLock(t *testing.T) {
 			// The image's cache directory hangs from /opt, and a /opt its group or the world may write is one a
 			// process of the runner's user can swap under the chain the step locks: the step takes the bits off
 			// itself - the hosted image's own /opt is 777 - and then reads /opt back and refuses the bits still
-			// there, before it locks the chain that hangs from it, since the stub's chmod changes no mode
-			// (issue #863's review round 3, audit finding A2, issue #901).
+			// there, before it locks the chain that hangs from it, since this case's stub, unlike every other,
+			// leaves the mode the chmod names unapplied (issue #863's review round 3, audit finding A2, issue #901).
 			name: "a /opt its group and the world may write, which the step's chmod leaves writable",
 			build: func(t *testing.T, tree *auditRunnerTree) {
 				t.Helper()
@@ -1546,7 +1584,7 @@ func TestTheImmutableStepRefusesAPathItCannotLock(t *testing.T) {
 				tc.build(t, tree)
 			}
 
-			code, log := auditImmutableStub(t, tree)
+			code, log := auditImmutableStubWith(t, tree, "", !tc.chmodsOpt)
 
 			var (
 				out string
@@ -1619,6 +1657,30 @@ func auditStepWritableDir(t *testing.T, path string) {
 	})
 }
 
+// auditImmutableWritableOpt starts the tree's stand-in for /opt at 0777, the mode the hosted image leaves the
+// directory the cache chain hangs from, and puts the owner's write bit back when the case ends: the immutable
+// step's chmod go-w takes the group and world write bits off it, which the stub applies as a real chmod does
+// (auditImmutableStubWith), so the step reads 755 back and attests it, the 777 -> 755 transition issue #901
+// is about. A directory a failed run left 0555 is one no later run of the suite can clean up, so the cleanup
+// gives the owner u+rwx rather than the mode the case found (issue #901).
+func auditImmutableWritableOpt(t *testing.T, tree *auditRunnerTree) {
+	t.Helper()
+
+	opt := filepath.Dir(tree.cache)
+
+	//nolint:gosec // G302: the directory stands in for the hosted image's /opt that its group and the world may write, the layout the case locks, and its own mode is put back when the case ends
+	if err := os.Chmod(opt, 0o777); err != nil {
+		t.Fatalf("os.Chmod(%q, 0777) = %v, want the directory the group and the world may write, as the hosted image leaves /opt (issue #901)", opt, err)
+	}
+
+	t.Cleanup(func() {
+		//nolint:gosec // G302: the owner needs u+rwx on the directory it stands the hosted image's /opt in, or the test's own temp directory cannot be removed
+		if err := os.Chmod(opt, 0o700); err != nil {
+			t.Errorf("os.Chmod(%q, 0700) = %v, want the owner's write bit back on the directory the step's chmod may have left without one, so the test's temp directory can be removed (issue #901)", opt, err)
+		}
+	})
+}
+
 // TestTheImmutableStepRefusesACacheDirectorySwappedForALink pins the re-read issue #863's review finding 4
 // asks for: after the chown and the chmod of each directory of the cache chain, the step reads the directory
 // again and refuses one that is no longer a directory or has become a link. chown and chmod dereference
@@ -1642,7 +1704,7 @@ func TestTheImmutableStepRefusesACacheDirectorySwappedForALink(t *testing.T) {
 		"  /bin/ln -s -- '" + swapped + "' '" + dir + "'\n" +
 		"fi\n"
 
-	code, log := auditImmutableStubWith(t, tree, after)
+	code, log := auditImmutableStubWith(t, tree, after, true)
 
 	out, err := tree.run(t, code)
 
@@ -1681,32 +1743,48 @@ func auditImmutableRunStubbed(t *testing.T, tree *auditRunnerTree) ([]string, st
 // auditImmutableStub writes the stub the immutable step's sudo calls and its lsattr read run and the log it
 // appends the argv of every call to, and returns the step's script with those calls pointed at the stub,
 // with the log's path (issue #863's follow-up). The stub is a fake of the tools, not a call counter: it
-// prints the flags line lsattr prints and it fails a chown or a chmod of a path that does not exist, as the
-// tools do, so a case whose tree answers the glob the step locks the nodes with with no path at all draws
-// the step's own guard rather than a call the real tool would have refused.
+// prints the flags line lsattr prints, it applies the step's chmod go-w to the tree's own /opt as a real
+// chmod does, so the 777 the hosted image leaves there is 755 after the step's call, and it fails a chown or
+// a chmod of a path that does not exist, as the tools do, so a case whose tree answers the glob the step
+// locks the nodes with with no path at all draws the step's own guard rather than a call the real tool would
+// have refused.
 func auditImmutableStub(t *testing.T, tree *auditRunnerTree) ([]string, string) {
 	t.Helper()
 
-	return auditImmutableStubWith(t, tree, "")
+	return auditImmutableStubWith(t, tree, "", true)
 }
 
 // auditImmutableStubWith is auditImmutableStub with after run by the stub after it has logged a call, with
 // tool, the tool the step ran by its absolute path, and last, the call's last argument, in its shell: a case
 // that changes the tree between two of the step's calls, which no run of the step's own lines can be timed to
-// (issue #863's review finding 4).
-func auditImmutableStubWith(t *testing.T, tree *auditRunnerTree, after string) ([]string, string) {
+// (issue #863's review finding 4). applyOpt is whether the stub applies the step's chmod go-w to the tree's
+// own /opt, as a real chmod does: every case takes the mode, but the one about a chmod that left the group and
+// world write bits on /opt - a real chmod takes them off, so a stub that applied them would leave the step no
+// /opt to refuse (issue #901).
+func auditImmutableStubWith(t *testing.T, tree *auditRunnerTree, after string, applyOpt bool) ([]string, string) {
 	t.Helper()
 
 	log := filepath.Join(tree.scripts, "immutable-calls.log")
 	stub := filepath.Join(tree.scripts, "immutable-exec")
+	opt := filepath.Dir(tree.cache)
 
 	auditStepFile(t, log, "")
 
-	auditStepFile(t, stub, "#!/usr/bin/bash\n"+
-		"printf '%s\\n' \"$*\" >> '"+log+"'\n"+
-		"tool=\"${1:-}\"\n"+
-		"last=\"${@: -1}\"\n"+
-		after+
+	script := "#!/usr/bin/bash\n" +
+		"printf '%s\\n' \"$*\" >> '" + log + "'\n" +
+		"tool=\"${1:-}\"\n" +
+		"last=\"${@: -1}\"\n" +
+		after
+
+	if applyOpt {
+		auditStepRequireTool(t, "/usr/bin/chmod")
+
+		script += "if [ \"${tool}\" = \"/usr/bin/chmod\" ] && [ \"${2:-}\" = \"go-w\" ] && [ \"${last}\" = '" + opt + "' ]; then\n" +
+			"  /usr/bin/chmod go-w -- '" + opt + "' || exit 1\n" +
+			"fi\n"
+	}
+
+	auditStepFile(t, stub, script+
 		"if [ \"${tool}\" = \"/usr/bin/lsattr\" ]; then printf -- '----i---------e-------\\n'; exit 0; fi\n"+
 		"if [ \"${tool}\" = \"/usr/bin/chown\" ] || [ \"${tool}\" = \"/usr/bin/chmod\" ]; then\n"+
 		"  [ -e \"${last}\" ] || exit 1\n"+
