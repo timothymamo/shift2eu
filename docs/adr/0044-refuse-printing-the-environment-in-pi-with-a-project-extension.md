@@ -1872,12 +1872,14 @@ under three units' runs, with no pattern or engine changed: it measured the mach
   own, so one burst across the whole runs inflated the numerator while one clean short cut run held the denominator
   down. It is now the median of the five per-round ratios, each round timing the cut and the whole back to back so
   that both share the round's load. Not the minimum of those ratios: a round whose cut alone was loaded deflates its
-  ratio, so the minimum would drift a linear 4 toward the lower bound and a quadratic 16 toward 8 under load, which
-  fails open. The median resists one or two disturbed rounds in either direction. The unit stays the best whole
+  ratio, so the minimum would drift a quadratic 16 toward 8 under load, which fails open, and a linear 4 toward the
+  lower bound, which fails the check on a linear match. The median resists one or two disturbed rounds in either direction. The unit stays the best whole
   reference time, as before.
 - **Bounds.** The growth is held between 2 and 8: 8 is the geometric middle of a linear 4 and a quadratic 16, the
-  same split as the per-pattern ratio of 8, and 2 sits the same factor below 4. Load has to inflate a linear growth
-  twofold to fail the check.
+  same split as the per-pattern ratio of 8, and 2 sits the same factor below 4. Load has to double a calm linear
+  growth of 4 to fail the check. Ten runs on the VM with the median estimator measured 3.37 to 5.85 (the 5.85 beside
+  the rest of the cost tests in parallel), so the estimator alone brought the loaded reading under the old bound of 6,
+  and 8 leaves it a further 1.4 times, not the 2 times the arithmetic against a calm 4 suggests.
 - **What it no longer catches.** A reference that is only partly non-linear, growing up to halfway toward quadratic
   on the log scale (below 8, an exponent of about 1.5), passes, on a calm machine as on a loaded one. The check
   catches a quadratic engine, not every non-linear one. A NaN or infinite growth is refused (fail closed), and
