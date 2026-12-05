@@ -382,10 +382,10 @@ func TestCILintMatrixCoversEveryReleaseTarget(t *testing.T) {
 	probes := slices.IndexFunc(items, func(item ciItem) bool {
 		_, run, ok := ciScalar(item.lines, "run")
 
-		return ok && run == "go test -count=1 ./test/lint/"
+		return ok && run == "go test -count=1 -timeout 20m ./test/lint/"
 	})
 	if probes < 0 {
-		t.Fatalf("no step of the lint-target job runs go test -count=1 ./test/lint/, so CI never runs the lint probes")
+		t.Fatalf("no step of the lint-target job runs go test -count=1 -timeout 20m ./test/lint/, so CI never runs the lint probes")
 	}
 
 	if probesEnv, ok := ciBlock(items[probes].lines, "env"); !ok {
