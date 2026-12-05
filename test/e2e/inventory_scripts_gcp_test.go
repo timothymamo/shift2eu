@@ -131,7 +131,10 @@ var gcpFirstCollectCalls = []string{"asset search-all-resources", "compute insta
 // stderr and the status SHIFT2EU_FAKE_GCLOUD_FAIL_STATUS names (1 by default,
 // gcloud's own on these errors): the rows that pin how the script reads gcloud's
 // answer need the whole error block gcloud prints, not a line the fake invented
-// (issue #871).
+// (issue #871). A call that succeeds with a note (SHIFT2EU_FAKE_GCLOUD_WARN_KEY)
+// writes the bytes of SHIFT2EU_FAKE_GCLOUD_WARN_STDERR_FILE instead of the
+// fake's own line when the row names one, which is how the row that pins issue
+// #884 gives a call a stderr of its own under the API-call wrapper.
 const fakeGCloudScript = `#!/usr/bin/env bash
 set -u
 
@@ -211,7 +214,11 @@ if [ -n "${SHIFT2EU_FAKE_GCLOUD_HOLD_KEY-}" ] && [ "${key#"$SHIFT2EU_FAKE_GCLOUD
 fi
 
 if [ -n "${SHIFT2EU_FAKE_GCLOUD_WARN_KEY-}" ] && [ "${key#"$SHIFT2EU_FAKE_GCLOUD_WARN_KEY"}" != "$key" ]; then
-  printf 'fake gcloud: the answer for %s comes with a note\n' "$key" >&2
+  if [ -n "${SHIFT2EU_FAKE_GCLOUD_WARN_STDERR_FILE-}" ]; then
+    cat "$SHIFT2EU_FAKE_GCLOUD_WARN_STDERR_FILE" >&2
+  else
+    printf 'fake gcloud: the answer for %s comes with a note\n' "$key" >&2
+  fi
 fi
 
 # The answer a row gives one call itself: the bytes of
@@ -556,6 +563,63 @@ func TestInventoryScriptGCP(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(run.outDir(), "gcp.inventory.json")); err != nil {
 			t.Errorf("the run built no inventory after a failed collect step (%v), want it built and the exit status to say a step failed", err)
 		}
+	})
+
+	t.Run("a failed API call's stderr is echoed with its control characters stripped", func(t *testing.T) {
+		// The gcloud call runs behind the script's api_read wrapper (issue #871),
+		// whose failure branch shows the call's stderr before it returns the call's
+		// status. The fake answers it with a message that carries a terminal escape,
+		// an OSC title sequence, a carriage return, a lone C1 byte and a second line:
+		// an error text the API returns can hold any of them (issue #884). The run's
+		// outcome is the failed step's, as the row above pins it; what this row adds
+		// is what reaches stderr.
+		run := runGCPScript(t, scriptRunOptions{env: withEnv(
+			map[string]string{
+				"SHIFT2EU_FAKE_GCLOUD_FAIL":        "compute disks list",
+				"SHIFT2EU_FAKE_GCLOUD_FAIL_STATUS": "1",
+			},
+			"SHIFT2EU_FAKE_GCLOUD_FAIL_STDERR_FILE", controlCharacterStderrFile(t))})
+
+		wantExit(t, run, 1)
+
+		if !strings.Contains(run.stderr, "compute-disks.json") {
+			t.Errorf("stderr does not name the failed step compute-disks.json, want it named as the row above names it (PRD #828 decision 9)\nstderr = %q", run.stderr)
+		}
+
+		if !hasCall(run.gcloudCalls, "sql instances list") {
+			t.Errorf("a later collect step did not run after the failed one, want the run to go on\ncalls = %v", callStrings(run.gcloudCalls))
+		}
+
+		if _, err := os.Stat(filepath.Join(run.outDir(), "gcp.inventory.json")); err != nil {
+			t.Errorf("the run built no inventory after a failed collect step (%v), want it built and the exit status to say a step failed", err)
+		}
+
+		wantControlCharactersStripped(t, run)
+	})
+
+	t.Run("a wrapped API call that warns writes its stderr with the control characters stripped", func(t *testing.T) {
+		// A wrapped call that succeeds but writes to stderr has that stderr shown as
+		// a warning, the other branch of api_read's own echo: the step succeeds, the
+		// run exits 0 and the step is named as warned. What this row adds is what
+		// reaches stderr: the message's control characters gone, its visible text and
+		// its second line kept (issue #884).
+		run := runGCPScript(t, scriptRunOptions{env: withEnv(
+			map[string]string{"SHIFT2EU_FAKE_GCLOUD_WARN_KEY": "compute disks list"},
+			"SHIFT2EU_FAKE_GCLOUD_WARN_STDERR_FILE", controlCharacterStderrFile(t))})
+
+		wantExit(t, run, 0)
+
+		at := strings.LastIndex(strings.ToLower(run.stderr), "warn")
+
+		if at < 0 || !strings.Contains(run.stderr[at:], "compute-disks.json") {
+			t.Errorf("stderr names no warned step compute-disks.json after a warning, want the step reported as warned with exit 0 (PRD #828, Behaviour 3)\nstderr = %q", run.stderr)
+		}
+
+		if _, err := os.Stat(filepath.Join(run.outDir(), "gcp.inventory.json")); err != nil {
+			t.Errorf("the run built no inventory after a call that warned (%v), want it built and the exit status to say nothing failed", err)
+		}
+
+		wantControlCharactersStripped(t, run)
 	})
 
 	t.Run("the first command of a multi-command step failing skips the step's later commands", func(t *testing.T) {

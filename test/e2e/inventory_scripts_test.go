@@ -51,7 +51,9 @@ import (
 //     per-zone answer, a per-bucket answer).
 //
 // The fake fails a call whose key it cannot answer (exit 252), a call the
-// test's environment tells it to fail (SHIFT2EU_FAKE_AWS_FAIL), a call it must
+// test's environment tells it to fail (SHIFT2EU_FAKE_AWS_FAIL), answering with
+// the exact bytes of the file SHIFT2EU_FAKE_AWS_FAIL_STDERR_FILE names when the
+// row needs a message of its own (the one that pins issue #884), a call it must
 // hold (SHIFT2EU_FAKE_AWS_HOLD_KEY until SHIFT2EU_FAKE_AWS_HOLD_RELEASE
 // exists), a call whose answer the test overrides (SHIFT2EU_FAKE_AWS_OVERRIDE_*)
 // and a call before which it plants a symlink (SHIFT2EU_FAKE_AWS_SYMLINK_*). No
@@ -231,6 +233,10 @@ if [ -n "$group" ]; then
 fi
 
 if [ -n "${SHIFT2EU_FAKE_AWS_FAIL-}" ] && [ "${key#"$SHIFT2EU_FAKE_AWS_FAIL"}" != "$key" ]; then
+  if [ -n "${SHIFT2EU_FAKE_AWS_FAIL_STDERR_FILE-}" ]; then
+    cat "$SHIFT2EU_FAKE_AWS_FAIL_STDERR_FILE" >&2
+    exit 254
+  fi
   printf 'An error occurred (AccessDenied) when calling the fake operation %s\n' "$key" >&2
   exit 254
 fi
@@ -575,6 +581,34 @@ func TestInventoryScriptAWS(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(run.outDir(), "aws.inventory.json")); err != nil {
 			t.Errorf("the run built no inventory after a failed collect step (%v), want it built and the exit status to say a step failed", err)
 		}
+	})
+
+	t.Run("a failing CLI call's stderr is echoed with its control characters stripped", func(t *testing.T) {
+		// The fake answers the failed call with a message that carries a terminal
+		// escape, an OSC title sequence, a carriage return, a lone C1 byte and a
+		// second line: an error text the cloud returns can hold any of them, and the
+		// script echoes it to the terminal (issue #884). The run's outcome is the
+		// failed step's, as the row above pins it; what this row adds is what reaches
+		// stderr.
+		run := runAWSScript(t, scriptRunOptions{env: withEnv(
+			awsRegionEnvWith(awsRegion, "SHIFT2EU_FAKE_AWS_FAIL", "ec2 describe-volumes"),
+			"SHIFT2EU_FAKE_AWS_FAIL_STDERR_FILE", controlCharacterStderrFile(t))})
+
+		wantExit(t, run, 1)
+
+		if !strings.Contains(run.stderr, "ec2-volumes.json") {
+			t.Errorf("stderr does not name the failed step ec2-volumes.json, want it named as the row above names it (PRD #828 decision 9)\nstderr = %q", run.stderr)
+		}
+
+		if !hasCall(run.calls, "autoscaling describe-auto-scaling-groups") {
+			t.Errorf("a later collect step did not run after the failed one, want the run to go on\ncalls = %v", callStrings(run.calls))
+		}
+
+		if _, err := os.Stat(filepath.Join(run.outDir(), "aws.inventory.json")); err != nil {
+			t.Errorf("the run built no inventory after a failed collect step (%v), want it built and the exit status to say a step failed", err)
+		}
+
+		wantControlCharactersStripped(t, run)
 	})
 
 	t.Run("the first command of a multi-command step failing skips the step's later commands", func(t *testing.T) {
@@ -3267,6 +3301,95 @@ func wantUnreadableRefusal(t *testing.T, run scriptRunBase, what, tool, path str
 // line, or forges another (L2, round 2).
 func isControlByte(r rune) bool {
 	return r < 0x20 && r != '\t' && r != '\n' || r == 0x7f
+}
+
+// controlCharacterStderrMessage is the stderr a row's cloud CLI answers a
+// failing call with (issue #884): a CSI colour sequence, an OSC title sequence,
+// a carriage return, a lone C1 byte (0x9b, the 8-bit CSI) and a second line
+// after a line feed. A cloud's error text — a resource's name, an API's answer —
+// can carry every one of those bytes, and the scripts echo it to the terminal.
+const controlCharacterStderrMessage = "denied: \x1b[31mred\x1b[0m \x1b]0;pwned\x07\r\x9bcode\nsecond line: still its own\n"
+
+// controlCharacterStderrSecondLine is that message's second line: the line feed
+// before it is kept, so it stays a line of its own.
+const controlCharacterStderrSecondLine = "second line: still its own"
+
+// controlCharacterStderrVisible are the words of that message that still have to
+// reach stderr once its control characters are gone: stripping them leaves the
+// CLI's visible text, which the reader still needs. The words inside an escape
+// sequence ("pwned" between the ESC that opens the OSC title and its BEL) are
+// not named: a script that strips a whole escape sequence rather than its bytes
+// loses them too, and losing them leaks no control character.
+var controlCharacterStderrVisible = []string{"denied:", "red"}
+
+// controlCharacterStderrFile writes controlCharacterStderrMessage to a file of
+// its own and returns its absolute path: each fake prints a call's stderr from a
+// file when its row names one, so the row's message holds the bytes themselves
+// rather than an escape the fake would have to undo (issue #884).
+func controlCharacterStderrFile(t *testing.T) string {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "control-character-stderr")
+	if err := os.WriteFile(path, []byte(controlCharacterStderrMessage), 0o600); err != nil {
+		t.Fatalf("write the failing call's stderr: %v", err)
+	}
+
+	return path
+}
+
+// controlByteAllowed reports whether a byte of a run's stderr may stand there
+// once the CLI's echoed message is stripped: a control character a message may
+// not hold is every C0 byte but the tab and the line feed that keeps its lines,
+// DEL (0x7f) and a raw C1 byte, 0x80 to 0x9f, of which 0x9b is the 8-bit CSI a
+// terminal reads as a terminal escape (issue #884).
+func controlByteAllowed(b byte) bool {
+	if b == '\t' || b == '\n' {
+		return true
+	}
+
+	return b >= 0x20 && b != 0x7f && (b < 0x80 || b > 0x9f)
+}
+
+// wantControlCharactersStripped holds a run's stderr to the message its cloud
+// CLI answered a call with, its control characters gone (issue #884): an ESC, a
+// BEL, a carriage return or a raw C1 byte moves the reader's cursor over the
+// script's own line or forges another, so none may reach stderr, while the
+// message's visible text and its line breaks still do.
+func wantControlCharactersStripped(t *testing.T, run scriptRunBase) {
+	t.Helper()
+
+	out := run.base()
+
+	var found []string
+
+	reported := map[byte]bool{}
+
+	for i := 0; i < len(out.stderr); i++ {
+		b := out.stderr[i]
+
+		if controlByteAllowed(b) || reported[b] {
+			continue
+		}
+
+		reported[b] = true
+		found = append(found, fmt.Sprintf("%#02x at offset %d", b, i))
+	}
+
+	if len(found) > 0 {
+		t.Errorf("stderr holds the control bytes %s, want every C0 byte but a tab or a line feed, DEL and a raw C1 byte (0x80 to 0x9f) stripped or replaced: a CLI's echoed error text can carry a terminal escape or a carriage return that moves the reader's cursor over the script's own line or forges another (issue #884)\nstderr = %q",
+			strings.Join(found, ", "), out.stderr)
+	}
+
+	for _, want := range controlCharacterStderrVisible {
+		if !strings.Contains(out.stderr, want) {
+			t.Errorf("stderr = %q, want it holding %q: stripping the control characters leaves the CLI's visible message, which still has to reach the reader (issue #884)", out.stderr, want)
+		}
+	}
+
+	if !strings.Contains(out.stderr, "\n"+controlCharacterStderrSecondLine) {
+		t.Errorf("stderr = %q, want %q on a line of its own: the message's second line stays a line of its own, so the line feed before it is kept (issue #884)",
+			out.stderr, controlCharacterStderrSecondLine)
+	}
 }
 
 // wantACLRefusal holds a refused run's stderr to the refusal of a path whose mode

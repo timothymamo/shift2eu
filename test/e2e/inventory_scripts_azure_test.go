@@ -100,7 +100,10 @@ var azureFirstCollectCalls = []string{"graph query", "servicebus namespace list"
 // logs each call's argv, keys it, answers from the response table, and exits
 // non-zero on a call the table holds no response for; the environment's hooks
 // let a row fail, hold, warn, override or plant a symlink at one call, or take
-// the resource-graph extension away, without a second fake. A response that
+// the resource-graph extension away, without a second fake, and a failing call
+// answers with the exact bytes of the file SHIFT2EU_FAKE_AZ_FAIL_STDERR_FILE
+// names when the row needs a message of its own (the one that pins issue #884).
+// A response that
 // starts with `!` is the CLI's own failure: the fake prints that fixture on
 // stderr and exits 1, which is how the table answers a zone Azure has no DNSSEC
 // configuration for.
@@ -205,6 +208,10 @@ if [ "${SHIFT2EU_FAKE_AZ_NO_EXTENSION-}" = 1 ] && [ "$key" = "extension show" ];
 fi
 
 if [ -n "${SHIFT2EU_FAKE_AZ_FAIL-}" ] && [ "${key#"$SHIFT2EU_FAKE_AZ_FAIL"}" != "$key" ]; then
+  if [ -n "${SHIFT2EU_FAKE_AZ_FAIL_STDERR_FILE-}" ]; then
+    cat "$SHIFT2EU_FAKE_AZ_FAIL_STDERR_FILE" >&2
+    exit 254
+  fi
   printf 'ERROR: (az) the fake call %s failed\n' "$key" >&2
   exit 254
 fi
@@ -472,6 +479,34 @@ func TestInventoryScriptAzure(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(run.outDir(), "azure.inventory.json")); err != nil {
 			t.Errorf("the run built no inventory after a failed collect step (%v), want it built and the exit status to say a step failed", err)
 		}
+	})
+
+	t.Run("a failing CLI call's stderr is echoed with its control characters stripped", func(t *testing.T) {
+		// The fake answers the failed call with a message that carries a terminal
+		// escape, an OSC title sequence, a carriage return, a lone C1 byte and a
+		// second line: an error text the cloud returns can hold any of them, and the
+		// script echoes it to the terminal (issue #884). The run's outcome is the
+		// failed step's, as the row above pins it; what this row adds is what reaches
+		// stderr.
+		run := runAzureScript(t, scriptRunOptions{env: withEnv(
+			map[string]string{"SHIFT2EU_FAKE_AZ_FAIL": "servicebus namespace list"},
+			"SHIFT2EU_FAKE_AZ_FAIL_STDERR_FILE", controlCharacterStderrFile(t))})
+
+		wantExit(t, run, 1)
+
+		if !strings.Contains(run.stderr, "servicebus.json") {
+			t.Errorf("stderr does not name the failed step servicebus.json, want it named as the row above names it (PRD #828 decision 9)\nstderr = %q", run.stderr)
+		}
+
+		if !hasCall(run.azCalls, "vm list-sizes") {
+			t.Errorf("a later collect step did not run after the failed one, want the run to go on\ncalls = %v", callStrings(run.azCalls))
+		}
+
+		if _, err := os.Stat(filepath.Join(run.outDir(), "azure.inventory.json")); err != nil {
+			t.Errorf("the run built no inventory after a failed collect step (%v), want it built and the exit status to say a step failed", err)
+		}
+
+		wantControlCharactersStripped(t, run)
 	})
 
 	t.Run("a failing call at the head of a pipeline is reported and the step fails", func(t *testing.T) {
