@@ -2,6 +2,7 @@ package architecture_test
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -391,6 +392,90 @@ func TestScheduledSecurityAuditWorkflowModelJobRunsOnlyTheUploadLast(t *testing.
 	if want := "      - name: " + auditModelVerifyStep; strings.TrimRight(lines[steps[at-1]], " \t") != want {
 		t.Errorf("%s's model job's step directly before the upload is %q, want %q: the upload re-reads nothing itself, so the digests the manifest step recorded are checked in the one step before it runs, and a mismatch fails the run before the action's code runs at all (ADR 0040, issue #813, item 10)",
 			auditWorkflow, strings.TrimSpace(lines[steps[at-1]]), auditModelVerifyStep)
+	}
+}
+
+// auditModelRecordStep and auditModelLockStep are two of the model job's model-free steps: the one that
+// records the digests of the code the upload action runs, and the one that makes that code root's, read-only
+// and immutable before anything records it (issues #813 and #863).
+const (
+	auditModelRecordStep = "Record the upload action's digests"
+	auditModelLockStep   = "Make the upload action's tree and the runner's node immutable"
+)
+
+// TestScheduledSecurityAuditWorkflowLocksTheUploadTreeBeforeRecordingIt pins issue #863's follow-up, the
+// order the workflow shipped in PR #885 got wrong: the model job's step that makes the upload action's tree
+// and the runner's node root's, read-only and immutable runs before "Record the upload action's digests".
+// The hosted image keeps the runner's externals directory in its own cache, /opt/runner-cache/externals,
+// owned by the runner's user and writable by everyone, and the record step's owner and mode checks refuse a
+// target like that ("the externals target /opt/runner-cache/externals: owner 1001, mode 777"), so a job that
+// records the digests first fails every hosted run: nothing may be recorded before the lock has run.
+func TestScheduledSecurityAuditWorkflowLocksTheUploadTreeBeforeRecordingIt(t *testing.T) {
+	t.Parallel()
+
+	lines := auditCodeLines(auditJobLines(t, "model"))
+
+	// steps are the lines the job's steps open on, so that each step's own lines - its head to the line before
+	// the next step - are read on their own.
+	var steps []int
+
+	for i, line := range lines {
+		if strings.HasPrefix(line, "      - ") {
+			steps = append(steps, i)
+		}
+	}
+
+	record, lock := -1, -1
+
+	var lockLines []string
+
+	for n, at := range steps {
+		end := len(lines)
+
+		if n+1 < len(steps) {
+			end = steps[n+1]
+		}
+
+		body := lines[at:end]
+
+		if strings.TrimRight(lines[at], " \t") == "      - name: "+auditModelRecordStep {
+			record = n
+		}
+
+		// The lock step is the first step that sets the immutable flag: chattr +i is what no other step of
+		// the job runs, and it is the call that keeps a locked entry from being renamed or given a new name.
+		if lock < 0 && slices.ContainsFunc(body, func(line string) bool { return strings.Contains(line, "chattr +i") }) {
+			lock, lockLines = n, body
+		}
+	}
+
+	if record < 0 {
+		t.Fatalf("%s's model job holds no step %q, want the step that records the digests of the code the upload action runs (issue #813, item 10)", auditWorkflow, auditModelRecordStep)
+	}
+
+	if lock < 0 {
+		t.Fatalf("%s's model job holds no step that sets the immutable flag (chattr +i), want the step %q, which makes the upload action's tree and the runner's node root's, read-only and immutable before the model session runs (issue #863)", auditWorkflow, auditModelLockStep)
+	}
+
+	// The lock is the step that gives the trees to root and takes their write bits away, not a step that sets
+	// the flag alone: a tree its owner or its group can still write is one the session can swap, whatever its
+	// flag says (issue #863).
+	if !slices.ContainsFunc(lockLines, func(line string) bool { return strings.Contains(line, "chown -R root:root") }) {
+		t.Errorf("%s's model job's step %q gives nothing to root, want chown -R root:root over the upload action's tree and each node's directory: a tree the runner's user owns is one the session can replace (issue #863)",
+			auditWorkflow, auditModelLockStep)
+	}
+
+	if !slices.ContainsFunc(lockLines, func(line string) bool {
+		return strings.Contains(line, "chmod -R ") &&
+			(strings.Contains(line, "a-w") || strings.Contains(line, "go-w") || strings.Contains(line, "o-w"))
+	}) {
+		t.Errorf("%s's model job's step %q takes no write bit away, want chmod -R a-w or chmod -R go-w over the upload action's tree and each node's directory: a tree its group or the world can write is one the session can replace between the verify step and the upload (issue #863)",
+			auditWorkflow, auditModelLockStep)
+	}
+
+	if lock > record {
+		t.Errorf("%s's model job runs the step %q at step %d of %d, after the step %q at step %d, want the lock first: the hosted image keeps the runner's externals directory at /opt/runner-cache/externals, owned by the runner's user and writable by everyone, and the record step refuses it (\"the externals target /opt/runner-cache/externals: owner 1001, mode 777\"), so nothing may be recorded before the lock has run (issue #863)",
+			auditWorkflow, auditModelLockStep, lock+1, len(steps), auditModelRecordStep, record+1)
 	}
 }
 
