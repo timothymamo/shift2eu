@@ -1,10 +1,10 @@
 # PRD #828: Inventory scripts per hyperscaler
 
-**Status:** In progress: milestone 1 done (generator, AWS script, its tests, ADR 0056), pending the two
-manual Mac checks (BSD `xargs -r`, macOS `/bin/bash` 3.2 run); milestone 2 (GCP and Azure scripts, the
-guide's `--subscription` on every `az` call) done, pending its manual macOS `/bin/bash` 3.2 run;
-milestone 3 (site, manifest, deploy and release) done, pending its manual macOS `/bin/bash` 3.2 run, the
-site PR review runbook and the Cloud Shell runs before the release
+**Status:** In progress: milestones 1 (generator, AWS script, its tests, ADR 0056) and 2 (GCP and Azure
+scripts, the guide's `--subscription` on every `az` call) done, their manual Mac checks passed on
+2026-12-04; milestone 3 (site, manifest, deploy and release) done and shipped in v0.19.0, its macOS run
+and site review passed, the Google Cloud Shell run passed; the AWS CloudShell and Azure Cloud Shell runs
+stay open, to run before the next release that changes the scripts (*Manual checks (2026-12-04)*)
 **Issue:** #828
 
 ## Problem
@@ -331,10 +331,10 @@ Site and release:
 
 Each milestone ships as one PR, in this order.
 
-1. [x] **Generator, AWS script, its tests and the ADR.** Done, pending the two manual Mac checks
-   below, which stay open:
-   - [ ] the BSD `xargs -r` check on the maintainer's Mac (decision 13);
-   - [ ] the manual macOS `/bin/bash` 3.2 run (decision 14).
+1. [x] **Generator, AWS script, its tests and the ADR.** Done; the two manual Mac checks below passed
+   on 2026-12-04 (*Manual checks (2026-12-04)*):
+   - [x] the BSD `xargs -r` check on the maintainer's Mac (decision 13);
+   - [x] the manual macOS `/bin/bash` 3.2 run (decision 14).
 
     Move the guide reading out of `ci/sitebuild`'s
    `guide.go` into a library both use (decision 3); the generator `ci/inventoryscripts` and its `make`
@@ -348,19 +348,23 @@ Each milestone ships as one PR, in this order.
    package exactly. The BSD `xargs -r` check on the maintainer's Mac (decision 13) and the manual
    macOS `/bin/bash` run (decision 14), both recorded in the PR. Accepted when every AWS-related
    criterion above passes and `make check` and `make test-e2e` pass.
-2. [x] **GCP and Azure scripts.** Done, pending the manual Mac check below, which stays open:
-   - [ ] the manual macOS `/bin/bash` 3.2 run (decision 14).
+2. [x] **GCP and Azure scripts.** Done; the manual Mac check below passed on 2026-12-04:
+   - [x] the manual macOS `/bin/bash` 3.2 run (decision 14).
 
    The two scripts and their fake-CLI tests; the guide's `--subscription "$subscription"` on every `az`
    call that takes one (decision 10); `make test-bash32` in CI and the fix of issue #848 it found
    (decision 14); the checks of issue #845; the manual macOS `/bin/bash` run (decision 14). Accepted
    when every criterion above passes for GCP and Azure and `make check`, `make test-e2e` and `make
    test-bash32` pass.
-3. [ ] **Site, manifest, deploy and release.** Done, pending the checks below, which stay open:
-   - [ ] the manual macOS `/bin/bash` 3.2 run (decision 14);
-   - [ ] the site PR review runbook;
+3. [ ] **Site, manifest, deploy and release.** Done and shipped in v0.19.0; the Cloud Shell check below
+   stays open:
+   - [x] the manual macOS `/bin/bash` 3.2 run (decision 14);
+   - [x] the site PR review runbook;
    - [ ] each script run once in its provider's Cloud Shell, before the release that ships it
-     (decision 16).
+     (decision 16). Google Cloud Shell passed on 2026-12-04: the inventory built (144 resources, 1
+     classified), exit 1 only from two APIs never enabled in the project (issue #871). AWS CloudShell
+     and Azure Cloud Shell were not run before v0.19.0, by the maintainer's decision; they run before
+     the next release that changes the scripts.
 
    The links on `site/inventory.html`, the scripts in the
    bundle and `manifest.json`, `ci/sitedeploy`'s headers, the browser smoke test, the privacy and verify
@@ -369,6 +373,30 @@ Each milestone ships as one PR, in this order.
    manual macOS `/bin/bash` run (decision 14). Accepted when the site and release criteria pass, `make
    test-browser` passes, and the site PR review runbook is done; before the release that ships it, the
    maintainer runs each script once in its provider's Cloud Shell (decision 16).
+
+### Manual checks (2026-12-04)
+
+The maintainer's, before release v0.19.0 (PR #825), on the admin Mac (macOS 27.2.1), with `main` at
+`342ef42a`:
+
+- **Decision 13, BSD `xargs -r`:** `printf '' | /usr/bin/xargs -r echo ran` printed nothing and exited
+  0; `printf 'a\n' | /usr/bin/xargs -r echo ran` printed `ran a` and exited 0. BSD `xargs` accepts
+  `-r`, so the guide needs no fallback.
+- **Decision 14, macOS `/bin/bash`:** `GNU bash, version 3.2.57(1)-release (arm64-apple-darwin26)`.
+  The AWS, GCP and Azure scripts' `--help` under `/bin/bash` printed their usage; with `/bin` first on
+  `PATH` (`bash` is then `/bin/bash`), `go test -count=1 -tags e2e ./test/e2e -run
+  'TestInventoryScript(AWS|GCP|Azure)'` passed (`ok`, 40.8 s). This is the macOS run of milestones 1, 2
+  and 3.
+- **Site PR review runbook (milestone 3):** the maintainer's site review of PR #857, round 2, passed.
+- **Decision 16, Cloud Shells (the scripts at `342ef42a`):**
+  - Google Cloud Shell, on a playground project: the inventory built (schema version 2, 144 resources,
+    1 classified; the 143 unclassified are all types with no taxonomy category: the default VPC's
+    routes, subnetworks, network and firewall rules, enabled services, IAM, logging, project and billing
+    settings). Exit 1 only because two steps hit APIs never enabled in the project (Cloud SQL Admin,
+    Kubernetes Engine: `SERVICE_DISABLED`); issue #871 follows that up. Counted as passed.
+  - AWS CloudShell and Azure Cloud Shell: not run before v0.19.0 (no access at the time); the maintainer
+    decided to release with GCP only. Both stay open, to run before the next release that changes the
+    scripts.
 
 ## Decisions and open questions
 
