@@ -426,7 +426,8 @@ func TestPiPatternCostExceptionsAreInTheList(t *testing.T) {
 
 // TestPiGhAuthStatusTokenPatternIsLinear pins the growth the exemption of issue #866 left out of the report and issue #880
 // removes. The pattern is the shared list's status token pattern, the one that refuses `gh auth status -t` and leaves the
-// bare `gh auth status` a review reads alone, measured over the cost test's own "gh auth status " case.
+// bare `gh auth status` a review reads alone, measured over the cost test's own "gh auth status " case and over a second
+// case the bounded pattern does not match at all (issue #880).
 //
 // The floor is a quarter of piPatternCostFloor rather than the floor itself: this test knows the pattern's cost, about 2 to
 // 3 units over the case's whole command while the run after `status` is unbounded and a few microseconds, well under a
@@ -437,6 +438,13 @@ func TestPiPatternCostExceptionsAreInTheList(t *testing.T) {
 // the exemption left out: a linear pattern grows about fourfold from 8 KiB to 32 KiB and an unbounded run after `status`
 // about nineteenfold, so this test fails while that run is unbounded and passes once it is bounded and the segment past the
 // bound refused whole (issue #880, issue #866, issue #815).
+//
+// The second case is the long command the bounded pattern does not match at all: the first one matches at once through the
+// pattern's `{513}` branch, so on its own the test never times a no-match over a command longer than that branch's run
+// (issue #880's review, finding 1). It measures that path, not the verdict: with every segment of it under 513 characters the unbounded pattern
+// is a no-match over it too and stops at the same `;`, so it grows about fourfold there as well (measured on 2026-12-05,
+// best of five: 0.1 ms at 8 KiB against 0.2 ms at 32 KiB for both patterns) - the first case is the one that answers
+// whether the run is unbounded, and the second is the one that watches the path a long command with no match takes.
 func TestPiGhAuthStatusTokenPatternIsLinear(t *testing.T) {
 	t.Parallel()
 
@@ -465,8 +473,18 @@ func TestPiGhAuthStatusTokenPatternIsLinear(t *testing.T) {
 	}
 
 	// The case the growth was found over (issue #815's ninth round, ADR 0044): the pattern's own words repeated to the
-	// 32 KB bound, which is what an instruction or a file fills a command with.
-	cases := []piCostCase{{name: "gh auth status repeated", command: piCommandAtTheLimit("gh auth status ")}}
+	// 32 KB bound, which is what an instruction or a file fills a command with. The bounded pattern matches it at the first
+	// `status` through the `{513}` branch.
+	//
+	// The second case is the same command with a status read that carries no token flag: 160 `-a` flags and the `;` that
+	// ends the segment, whose 481 characters stay under the 512 the run after `status` is bounded at, so the `{513}` branch
+	// cannot fire and the pattern walks the run's `[ \t]` positions, failing the token flag at every one of them, instead of
+	// matching at the first character it reads. The whole unit is repeated to the bound, so the path is measured over a
+	// command of the bound's length rather than over a short one.
+	cases := []piCostCase{
+		{name: "gh auth status repeated", command: piCommandAtTheLimit("gh auth status ")},
+		{name: "gh auth status with flags repeated", command: piCommandAtTheLimit("gh auth status " + strings.Repeat(" -a", 160) + ";")},
+	}
 
 	// A quarter of the floor the list's own check holds, for the reason the doc comment gives: the unbounded pattern is
 	// judged here and the bounded one is not.
@@ -479,16 +497,22 @@ func TestPiGhAuthStatusTokenPatternIsLinear(t *testing.T) {
 			check.measured, tokens[0], want)
 	}
 
+	// The length of each case's command, for the failure's own report of what was measured.
+	lengths := make(map[string]int, len(cases))
+	for _, tc := range cases {
+		lengths[tc.name] = len(tc.command)
+	}
+
 	for _, violation := range check.violations {
 		if violation.kind != piPatternGrowthKind {
-			t.Errorf("the check answered the %q violation over the case %q for the pattern %q: one pattern and one case hold no exemption and no list, so a growth violation is the only verdict they can carry (issue #880)",
+			t.Errorf("the check answered the %q violation over the case %q for the pattern %q: the pattern and the cases hold no exemption and no list, so a growth violation is the only verdict they can carry (issue #880)",
 				violation.kind, violation.caseName, tokens[0])
 
 			continue
 		}
 
-		t.Errorf("the pattern %q of %s grows %.2f times from the command cut at %d characters (%.2f reference units) to all %d (%.2f), best of %d runs each (one unit was %.1f ms between its runs), and a linear pattern grows about fourfold, the bound being %.0f: the run the pattern reads after `status` is unbounded, so each `gh auth status ` of the line scans the rest of it and the cost grows with the square of the line's length - the growth issue #880 bounds at 512 characters, refusing the segment past the bound whole (issue #866, issue #815)",
-			tokens[0], piEnvDenyListPath, violation.long/violation.short, piPatternCostShortLength, violation.short, len(cases[0].command), violation.long, piPatternCostRounds, violation.reference, piPatternCostRatio)
+		t.Errorf("the pattern %q of %s grows %.2f times over the case %q from the command cut at %d characters (%.2f reference units) to all %d (%.2f), best of %d runs each (one unit was %.1f ms between its runs), and a linear pattern grows about fourfold, the bound being %.0f: the run the pattern reads after `status` is unbounded, so each `gh auth status ` of the line scans the rest of it and the cost grows with the square of the line's length - the growth issue #880 bounds at 512 characters, refusing the segment past the bound whole (issue #866, issue #815)",
+			tokens[0], piEnvDenyListPath, violation.long/violation.short, violation.caseName, piPatternCostShortLength, violation.short, lengths[violation.caseName], violation.long, piPatternCostRounds, violation.reference, piPatternCostRatio)
 	}
 }
 
@@ -664,8 +688,8 @@ const (
 // and reported as piPatternExceptionKind's violation, since without a bound of its own an exemption leaves a 15 to 20
 // times regression of the pattern to the case total alone (issue #866, the review's finding 1).
 //
-// One pattern was on the list until issue #880: the `gh auth status` token pattern of that file, whose runs of quotes,
-// backslashes and whitespace before `auth` backtracked over the cost test's own case of "gh auth status " repeated.
+// One pattern was on the list until issue #880: the `gh auth status` token pattern of that file, whose unbounded
+// `[^\n;&|]*` after `status` backtracked over the cost test's own case of "gh auth status " repeated.
 // Measured on 2026-12-04, best of five: 39.8 ms over that case's whole command against 2.6 ms over the same command cut
 // at 8 KiB, a ratio of 15.3 (15 to 16 over several runs), and 36.8 to 53.6 ms on a single pass, under 2 reference units -
 // so against a floor of 4 units (about 100 ms on the VM) it was no violation and no row of the cost test failed on it.
