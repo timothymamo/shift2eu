@@ -791,6 +791,127 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 				`echo "the count is ## ${n}"`,
 			},
 		},
+		// A variable the step renders is rendered only when every assignment of it assigns exactly
+		// ${<name>//[[:cntrl:]%]/?}, ${ and a plain identifier and the tail, as the ${...} an annotation prints
+		// must be: a name that merely starts and ends the item as a loose prefix and suffix test of the
+		// assignment reads it is no rendering, and bash prints what the substitution around that name holds
+		// instead. In the three rows below the name holds the - default, the + alternate value or the ? error
+		// operator, so a set a makes the substitution print a's raw value, control characters and % as they
+		// are, and the assignment renders nothing: the rule names the variable the annotation prints, as it
+		// names every variable the step never rendered (issue #894's review round 3, reviewer finding S1). The
+		// accepted direction - an assignment that renders a plain name, printed as ${shown} - is this table's
+		// first row, "a rendering printed through the step's own variable", so no KEEP row repeats it here.
+		{
+			name: "an assignment whose rendering is a ${a-b...} of a plain name, which prints a's raw value",
+			code: []string{
+				`shown="${a-b//[[:cntrl:]%]/?}"`,
+				`echo "::error title=Audit model::found ${shown}: see runbook step 10"`,
+			},
+			want: []string{"${shown}"},
+		},
+		{
+			name: "an assignment whose rendering is a ${a+b...} of a plain name, which prints a's raw value",
+			code: []string{
+				`shown="${a+b//[[:cntrl:]%]/?}"`,
+				`echo "::error title=Audit model::found ${shown}: see runbook step 10"`,
+			},
+			want: []string{"${shown}"},
+		},
+		{
+			name: "an assignment whose rendering is a ${a?b...} of a plain name, which prints a's raw value",
+			code: []string{
+				`shown="${a?b//[[:cntrl:]%]/?}"`,
+				`echo "::error title=Audit model::found ${shown}: see runbook step 10"`,
+			},
+			want: []string{"${shown}"},
+		},
+		// A # that starts a word inside a $(...) starts a comment, and the comment runs to the end of the
+		// line, so the substitution the line ends in is not the substitution bash runs: the comment swallows the
+		// tr the rule read as the pipeline's last stage, the command substitution goes on to the next line, and
+		// what the annotation prints is the command's own output with its control characters and % as they are.
+		// The rule cannot read the line it is given, so each refused row below wants the line, as every row that
+		// pins a form the rule cannot read does - the substitution the rule would have judged is not the one bash
+		// runs - and never just the substitution (issue #894's review round 3, audit finding N1). A # inside
+		// quotes is the quoted text's own character, so the two KEEP rows below stay accepted.
+		{
+			name: "a # comment inside a $(...) that ends the line's command, the substitution closing on the next line, refused as the line",
+			code: []string{
+				`echo "::error title=Audit model::$(cat x # | tr '[:cntrl:]%' '?')"`,
+				`)"`,
+			},
+			want: []string{
+				`echo "::error title=Audit model::$(cat x # | tr '[:cntrl:]%' '?')"`,
+			},
+		},
+		{
+			name: "a # comment inside a $(...) whose tr the comment swallows, refused as the line",
+			code: []string{
+				`echo "::error title=Audit model::$(cat "${node}" #| tr '[:cntrl:]%' '?')see runbook step 10"`,
+			},
+			want: []string{
+				`echo "::error title=Audit model::$(cat "${node}" #| tr '[:cntrl:]%' '?')see runbook step 10"`,
+			},
+		},
+		{
+			name: "a # inside a double-quoted word of a $(...)",
+			code: []string{
+				`echo "::error title=Audit model::the entries are: $(printf '%s' "a#b" | tr '[:cntrl:]%' '?')see runbook step 10"`,
+			},
+		},
+		{
+			name: "a # inside a single-quoted word of a $(...)",
+			code: []string{
+				`echo "::error title=Audit model::the entries are: $(printf '%s' 'a#b' | tr '[:cntrl:]%' '?')see runbook step 10"`,
+			},
+		},
+		// The runner reads the words between :: and the first space - or between ##[ and ] - as the workflow
+		// command's name, and bash substitutes an expansion, a backtick substitution or a word the quotes around
+		// the name leave open before the runner reads it: echo "::${level} ..." with level=error prints an
+		// ::error as any other, and one whose text holds a raw path breaks the annotation then. The rule reads a
+		// command only when a letter follows :: or ##[, so each row below prints a command it cannot name and
+		// therefore cannot judge, and each wants the line, the form it cannot read, as the printf and echo -e
+		// rows above do (issue #894's review round 3, audit finding N2). The last two rows are the same name
+		// written with a backtick and with the quotes of the text around it: the source of echo ":"":error ..."
+		// holds no :: at all - two quotes sit between its colons, and bash drops them - so the rule finds no
+		// command in it to refuse, and the runner still reads an ::error whose text it prints as it is.
+		{
+			name: "a workflow command whose name is a ${...} expansion, refused as the line",
+			code: []string{
+				`level=error`,
+				`echo "::${level} title=t::$(cat x)"`,
+			},
+			want: []string{`echo "::${level} title=t::$(cat x)"`},
+		},
+		{
+			name: "a legacy workflow command whose name is a ${...} expansion, refused as the line",
+			code: []string{
+				`level=error`,
+				`echo "##[${level}]found ${node}"`,
+			},
+			want: []string{`echo "##[${level}]found ${node}"`},
+		},
+		{
+			name: "a workflow command whose name is a backtick substitution, refused as the line",
+			code: []string{
+				`level=error`,
+				"echo \"::`level` title=t::${node}\"",
+			},
+			want: []string{"echo \"::`level` title=t::${node}\""},
+		},
+		{
+			name: "a workflow command whose name starts in another quote, refused as the line",
+			code: []string{
+				`echo "::"error" title=t::${node}"`,
+			},
+			want: []string{`echo "::"error" title=t::${node}"`},
+		},
+		{
+			name: "a workflow command whose name sits in the quotes of the text before it, refused as the line",
+			code: []string{
+				`echo ":"":error title=t::${node}"`,
+			},
+			want: []string{`echo ":"":error title=t::${node}"`},
+		},
 	}
 
 	for _, tc := range tests {
