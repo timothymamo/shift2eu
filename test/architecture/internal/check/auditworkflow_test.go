@@ -7959,3 +7959,154 @@ func TestAuditWorkflowRefusesAnAncestorCheckThatStopsAtTheRunnerCache(t *testing
 		})
 	}
 }
+
+// auditModelNodeShownWanted is the line both steps' node loops read the node's path with, as issue #882's two
+// items leave it: the path's control characters and its % are rendered as ?, so neither a name holding a
+// newline nor one holding a literal %0A, which GitHub un-escapes in an annotation's text, reaches the line the
+// maintainer reads as anything but the step's one-line refusal (issue #863's review round 2, finding 1).
+const auditModelNodeShownWanted = `shown="${node//[[:cntrl:]%]/?}"`
+
+// TestAuditWorkflowRefusesARunnerNodeShownThatKeepsThePercent pins issue #863's review round 2 finding 1 on the
+// static check: the node link walk's four refusals render the path they found with the control characters and
+// %, but the node they name beside it comes from shown, which rendered the control characters alone
+// (shown="${node//[[:cntrl:]]/?}"), so a node path holding a literal %0A still broke the annotation's text
+// over lines - the very leak issue #882 is about, on the two lines issue #882 names. Both steps render the
+// node's path whole, as every other refusal of the two steps renders its path (§ "${x//[[:cntrl:]%]/?}").
+func TestAuditWorkflowRefusesARunnerNodeShownThatKeepsThePercent(t *testing.T) {
+	t.Parallel()
+
+	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+	accepted := check.AuditWorkflow([]byte(acceptedWorkflow))
+
+	if len(accepted) != 0 {
+		t.Fatalf("the accepted shape %s draws %d messages, want none (%q is the first): the case rewrites the line both steps' node refusals name a node by, so the checker's pin of the shape that renders a node's path whole must hold before it can decide what a line that leaves %% in place draws (issue #863's review round 2, finding 1)",
+			auditWorkflowFixture, len(accepted), accepted[0])
+	}
+
+	for _, tc := range []struct{ name, step string }{
+		{name: "record", step: auditModelRecordStep},
+		{name: "verify", step: auditModelVerifyStep},
+	} {
+		t.Run("the "+tc.name+" step's node the refusals name renders the percent", func(t *testing.T) {
+			t.Parallel()
+
+			block := auditStepBlock(t, acceptedWorkflow, "      - name: "+tc.step)
+
+			if !strings.Contains(block, auditModelNodeShownWanted) {
+				t.Fatalf("%s's step %q holds no line %q, want the node path both its node link refusals name rendered whole: the walk renders the path it found with the control characters and %%, and the node beside it with the control characters alone, so a node path holding %%0A is un-escaped by the runner's command parser and breaks the annotation's text over lines (issue #882, issue #863's review round 2, finding 1)",
+					auditWorkflowFixture, tc.step, auditModelNodeShownWanted)
+			}
+
+			old := auditLineRewritten(t, block, auditModelNodeShownWanted, func(line string) string {
+				return strings.Replace(line, `${node//[[:cntrl:]%]/?}`, `${node//[[:cntrl:]]/?}`, 1)
+			})
+
+			doc := mutate(t, acceptedWorkflow, block, old)
+
+			auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)),
+				[]string{"[[:cntrl:]%]", "${node//[[:cntrl:]%]/?}"},
+				"the "+tc.name+" step's node loop that renders the node's path with its control characters alone in the line both the link on the node's path and the link beside it name it by, so the one path those refusals print beside the link they found still keeps its %, and a %0A in it breaks the annotation's text over lines (issue #882, issue #863's review round 2, finding 1)")
+		})
+	}
+}
+
+// TestAuditWorkflowRefusesACacheRefusalThatNamesOnlyTheRunnerCache pins issue #882's second item's wording on
+// the static check (issue #863's audit finding L2): since the cache directory check climbs past
+// /opt/runner-cache to /opt itself, a refusal naming the range "from /opt/runner-cache/ to the externals
+// target" names a range the failing directory is not part of when /opt is the one that fails. Both steps name
+// /opt itself as the last directory the walk checks, the record step with the directory, its owner and its
+// mode, the verify step with the recorded root alone.
+func TestAuditWorkflowRefusesACacheRefusalThatNamesOnlyTheRunnerCache(t *testing.T) {
+	t.Parallel()
+
+	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+	accepted := check.AuditWorkflow([]byte(acceptedWorkflow))
+
+	if len(accepted) != 0 {
+		t.Fatalf("the accepted shape %s draws %d messages, want none (%q is the first): the case rewrites the cache directory check's own refusal, so the checker's pin of the shape that names /opt must hold before it can decide what a refusal that names the cache directory's range alone draws (issue #863's audit finding L2)",
+			auditWorkflowFixture, len(accepted), accepted[0])
+	}
+
+	for _, tc := range []struct{ name, step string }{
+		{name: "record", step: auditModelRecordStep},
+		{name: "verify", step: auditModelVerifyStep},
+	} {
+		t.Run("the "+tc.name+" step's cache refusal names /opt", func(t *testing.T) {
+			t.Parallel()
+
+			block := auditStepBlock(t, acceptedWorkflow, "      - name: "+tc.step)
+
+			lines := strings.Split(block, "\n")
+			at := slices.IndexFunc(lines, func(l string) bool {
+				return strings.Contains(l, "::error") && strings.Contains(l, "the cache directory check")
+			})
+			if at < 0 {
+				t.Fatalf("%s's step %q holds no ::error line naming the cache directory check: the step refuses a directory between the externals target and /opt that is a link, another user's or writable by group or world, and names it (issue #869's review finding 3, issue #882)", auditWorkflowFixture, tc.step)
+			}
+
+			if !auditNamesTheOptItself(lines[at]) {
+				t.Fatalf("%s's step %q refuses a cache directory on the line %q, which names /opt/runner-cache's range alone: the walk climbs to /opt itself, so the refusal must name /opt as a directory it checks too, as the last one before the externals target (for example, from /opt down to the externals target), or a run that fails on /opt reads a range /opt is not in (issue #863's audit finding L2)",
+					auditWorkflowFixture, tc.step, strings.TrimSpace(lines[at]))
+			}
+
+			rewritten := auditLineRewritten(t, block, "the cache directory check", auditWithoutTheBareOpt)
+
+			doc := mutate(t, acceptedWorkflow, block, rewritten)
+
+			auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)),
+				[]string{"the cache directory check"},
+				"the "+tc.name+" step's cache directory check that names /opt/runner-cache's range alone, so a run whose failing directory is /opt itself reads a range /opt is not part of, and the maintainer looks below the directory the step refused (issue #882, issue #863's audit finding L2)")
+		})
+	}
+}
+
+// auditNamesTheOptItself reports whether line names /opt as a path of its own, and not only a path below it
+// such as /opt/runner-cache: the directory the cache directory check climbs to last, and the one a refusal of
+// a directory on the walk names in the range it prints (issue #863's audit finding L2).
+func auditNamesTheOptItself(line string) bool {
+	for i := 0; ; {
+		j := strings.Index(line[i:], "/opt")
+		if j < 0 {
+			return false
+		}
+
+		j += i
+		end := j + len("/opt")
+
+		if end == len(line) || line[end] != '/' {
+			return true
+		}
+
+		i = end
+	}
+}
+
+// auditWithoutTheBareOpt returns line with every /opt that names the directory itself rendered as
+// /opt/runner-cache, and every path below it left as the line had it: the shape of a cache directory check's
+// refusal that names the cache directory's range alone (issue #863's audit finding L2).
+func auditWithoutTheBareOpt(line string) string {
+	var out strings.Builder
+
+	for i := 0; i < len(line); {
+		j := strings.Index(line[i:], "/opt")
+		if j < 0 {
+			out.WriteString(line[i:])
+
+			break
+		}
+
+		j += i
+		out.WriteString(line[i:j])
+
+		end := j + len("/opt")
+		if end < len(line) && line[end] == '/' {
+			out.WriteString("/opt")
+		} else {
+			out.WriteString("/opt/runner-cache")
+		}
+
+		i = end
+	}
+
+	return out.String()
+}
