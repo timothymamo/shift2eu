@@ -710,6 +710,64 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 				`echo "::error title=Audit model::the first here: see runbook step 10"; echo "::notice title=Audit model::the second here: see runbook step 10"`,
 			},
 		},
+		// The GitHub runner also reads the legacy workflow-command form, ##[error], ##[warning], ##[group] and
+		// so on, case-insensitively, at the start of a printed line, and un-escapes % in its data as it does in
+		// a ::<name> command's. The rule judges no ##[...] at all today: a line that prints one is accepted
+		// whatever path its text holds raw, so the legacy form carries a %0A past every refusal the ::form gets
+		// (issue #894's review round, audit finding L5). Each refused row below is its ::twin, which the rule
+		// already refuses, and each wants the raw expansion the rule names there.
+		{
+			name: "a legacy ##[error] command printing a raw expansion",
+			code: []string{
+				`echo "##[error]found ${node}: see runbook step 10"`,
+			},
+			want: []string{"${node}"},
+		},
+		{
+			name: "a legacy ##[warning] command printing a raw expansion",
+			code: []string{
+				`echo "##[warning]found ${node}"`,
+			},
+			want: []string{"${node}"},
+		},
+		{
+			name: "a legacy ##[group] command printing a raw expansion",
+			code: []string{
+				`echo "##[group]found ${node}"`,
+			},
+			want: []string{"${node}"},
+		},
+		{
+			name: "a legacy ##[ERROR] command printing a raw expansion",
+			code: []string{
+				`echo "##[ERROR]found ${node}: see runbook step 10"`,
+			},
+			want: []string{"${node}"},
+		},
+		// The legacy form follows the same "outside double quotes" convention as the ::form: an unquoted
+		// legacy command is refused as the line it is, before the rule judges what it prints.
+		{
+			name: "a legacy ##[error] command outside double quotes, printing a rendering",
+			code: []string{
+				`echo ##[error]found ${node//[[:cntrl:]%]/?}`,
+			},
+			want: []string{`echo ##[error]found ${node//[[:cntrl:]%]/?}`},
+		},
+		// The legacy form is judged as the ::form is: one whose whole text sits inside one pair of double
+		// quotes and renders its path is accepted, and a line that holds ## but starts no command anywhere is
+		// no annotation at all, so the rule leaves it alone.
+		{
+			name: "a legacy ##[error] command whose quoted text renders the path",
+			code: []string{
+				`echo "##[error]found ${node//[[:cntrl:]%]/?}: see runbook step 10"`,
+			},
+		},
+		{
+			name: "a line that holds ## but starts no workflow command",
+			code: []string{
+				`echo "the count is ## ${n}"`,
+			},
+		},
 	}
 
 	for _, tc := range tests {
