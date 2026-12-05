@@ -297,7 +297,7 @@ const (
 	auditNoCredentials    = "          persist-credentials: false\n"
 	auditArtifactUpload   = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2"
 	auditChecksIf         = "    timeout-minutes: 355\n    if: ${{ " + auditGuard + " }}\n"
-	auditModelIf          = "    timeout-minutes: 205\n    if: ${{ " + auditGuard + " }}\n"
+	auditModelIf          = "    timeout-minutes: 210\n    if: ${{ " + auditGuard + " }}\n"
 	auditPublishIf        = "    timeout-minutes: 90\n    if: ${{ " + auditGuard + " }}\n"
 	// auditChecksPermissions is the checks job's permissions block, whose comment
 	// no other job shares: the five read scopes rows 6 to 15 read GitHub with
@@ -1894,7 +1894,7 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "another guard in the model job",
-			workflow: mutate(t, acceptedWorkflow, auditModelIf, "    timeout-minutes: 205\n    if: ${{ github.ref == 'refs/heads/main' }}\n"),
+			workflow: mutate(t, acceptedWorkflow, auditModelIf, "    timeout-minutes: 210\n    if: ${{ github.ref == 'refs/heads/main' }}\n"),
 			wantIn:   "guard",
 		},
 		{

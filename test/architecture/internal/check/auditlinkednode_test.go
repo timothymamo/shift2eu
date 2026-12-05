@@ -3645,6 +3645,25 @@ func (tree *auditRunnerTree) rewrite(t *testing.T, script string) string {
 	return script
 }
 
+// auditStepVerifyImmutabilityDrift is a line the verify step's script holds and no other step of the model
+// job does: its comparison of the upload action's tree with the list the record step installed. It tells the
+// verify step's script from the record step's and from the immutable step's, which open their own listings
+// with the same first line the immutability checks' block opens with (issue #863's review round 2, finding
+// C).
+const auditStepVerifyImmutabilityDrift = "the upload action's tree is not the tree the job recorded before the model session"
+
+// auditLineSequence returns the index of the first line of the first occurrence of want in lines, or -1 when
+// lines holds no such run (issue #863's review round 2, finding C).
+func auditLineSequence(lines, want []string) int {
+	for i := 0; i+len(want) <= len(lines); i++ {
+		if slices.Equal(lines[i:i+len(want)], want) {
+			return i
+		}
+	}
+
+	return -1
+}
+
 // auditStepWithoutTheImmutabilityChecks returns the script without the immutability checks issue #863 adds to
 // the verify step: the owner they check is root's and the tree's is the test's own uid's, chattr needs root to
 // set the immutable flag, the flag needs a filesystem that carries it, and a tree the test may write is
@@ -3652,8 +3671,10 @@ func (tree *auditRunnerTree) rewrite(t *testing.T, script string) string {
 // refusal of the tree. The block is pinned line by line by check.AuditWorkflow, in the step that sets it and in
 // the verify step (issue #863), and this file runs everything else the verify step does over a real tree. A
 // script that holds part of the block alone fails the case: the block is dropped whole or not at all. Every
-// other step this file runs, the record step included, holds no block, so a script without it comes back
-// unchanged: the checks are the verify step's, and the static check refuses their absence from the workflow.
+// other step this file runs, the record step's and the immutable step's, holds no block, so a script without it
+// comes back unchanged: the checks are the verify step's, and the static check refuses their absence from the
+// workflow. A verify step's script without them is the drift this helper must name, never a script it runs with
+// its checks on (issue #863's review round 2, finding C).
 func auditStepWithoutTheImmutabilityChecks(t *testing.T, script string) string {
 	t.Helper()
 
@@ -3664,8 +3685,15 @@ func auditStepWithoutTheImmutabilityChecks(t *testing.T, script string) string {
 		block[i] = strings.TrimPrefix(line, "          ")
 	}
 
-	start := slices.Index(lines, block[0])
+	// The block is found by its first two lines, never by its first alone: the immutable step's script opens
+	// its trees array with the same first line and follows it with a while read of node.paths, so a block found
+	// by that line would be dropped from a step that never held it (issue #863's review round 2, finding C).
+	start := auditLineSequence(lines, block[:2])
 	if start < 0 {
+		if strings.Contains(script, auditStepVerifyImmutabilityDrift) {
+			t.Fatalf("the verify step's script holds no immutability checks: it holds %q and its checks' block not at all, want the block the pin gives it (issue #863): this test drops the block it cannot satisfy, so a verify step that ships no checks, or a block the pin no longer writes as this file holds it, is named here rather than run over a tree no default test can make root's, read-only and immutable (issue #863's review round 2, finding C)", auditStepVerifyImmutabilityDrift)
+		}
+
 		// Another step's script, which runs as it ships, or a workflow that does not hold the checks yet: the
 		// static check is where their absence is refused (issue #863).
 		return script

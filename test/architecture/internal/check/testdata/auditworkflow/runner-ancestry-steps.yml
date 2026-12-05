@@ -333,8 +333,8 @@
             info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${tree}")" || info="owner and mode unreadable"
             echo "the immutable tree ${tree//[[:cntrl:]%]/?}: ${info}"
           done
-          parents=("/home/runner/work/_actions" "/home/runner/work/_actions/actions" "/home/runner/work/_actions/actions/upload-artifact")
-          parents+=("${externals}" "${runner}" "${runner%/*}")
+          parents=("/home/runner/work" "/home/runner/work/_actions" "/home/runner/work/_actions/actions" "/home/runner/work/_actions/actions/upload-artifact")
+          parents+=("${externals}" "${runner}" "${runner%/*}" "/home/runner/actions-runner")
           for parent in "${parents[@]}"; do
             flags="$(/usr/bin/lsattr -d -- "${parent}" 2>/dev/null)" || flags=""
             flags="${flags%%[[:space:]]*}"
