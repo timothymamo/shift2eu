@@ -111,9 +111,10 @@ var gcpOptionalRawFiles = []string{"dns-routed-record-sets.json"}
 const gcpAssetListingStep = "Keep only the one label gcp.jq reads, not the values of any other label."
 
 // gcpManagedZonesStep is the Cloud DNS managed-zones step's name as run_step
-// prints it: the step pipes its call's answer through jq, so the guide's comment
-// for it names the step rather than a file its line writes.
-const gcpManagedZonesStep = "Cloud DNS managed zones: each zone's number, name, visibility and whether it is"
+// prints it: the guide's first comment line for the step, which is self-contained
+// so the step's name reads whole, and the rest of the description on the lines
+// below it.
+const gcpManagedZonesStep = "Cloud DNS managed zones."
 
 // gcpFirstCollectCalls are the guide's first collect calls: a run that stops on
 // a usage error, a missing tool or an empty project reaches none of them.

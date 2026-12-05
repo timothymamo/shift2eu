@@ -991,6 +991,13 @@ func TestReadOnlyCheckFlagsPlantedWrites(t *testing.T) {
 		mutated: fence("```bash", "```", "gcloud compute instances delete shop-web --zone=europe-west1-b --quiet"),
 		want:    []string{at(plantedLine+1, "gcloud compute instances delete")},
 	}, {
+		// The GCP script's api_read names the API a call needs before the CLI and
+		// runs the call it is given, so a write behind the wrapper is still the
+		// write the scan reads (issue #871): the wrapper must not hide one.
+		name:    "a planted gcloud write behind the script's api_read wrapper",
+		mutated: fence("```bash", "```", "api_read compute.googleapis.com gcloud compute instances delete i-0123456789abcdef0"),
+		want:    []string{at(plantedLine+1, "gcloud compute instances delete")},
+	}, {
 		name:    "a planted az rest that is no GET",
 		mutated: fence("```bash", "```", "az rest --method post --url https://management.azure.com/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/shop-web"),
 		want:    []string{at(plantedLine+1, "az rest --method")},

@@ -344,7 +344,10 @@ func exemptAzCall(exempt []azExemption, path string) (azExemption, bool) {
 // shape, so a new variable cannot slip through unset and a Build command that
 // writes elsewhere cannot ship, it refuses a jq program that holds the delimiter
 // its heredoc needs, and it refuses a GCP step's gcloud call that stands outside
-// command position, which the api_read wrapper could not cover (issue #871). Each
+// command position, which the api_read wrapper could not cover, and a GCP step's
+// call whose command group the wrapper's table names no API for, which would leave
+// the wrapper unable to say which API a not enabled answer is about (issue #871).
+// Each
 // case changes one thing in a copy, and the generator has to fail, name the
 // heading or the program on stderr, and write no script.
 func TestInventoryScriptGeneratorRefusesGuideChanges(t *testing.T) {
@@ -443,6 +446,21 @@ func TestInventoryScriptGeneratorRefusesGuideChanges(t *testing.T) {
 			replaceInGuide(t, root,
 				"# Load balancers: global and every region's, each list by default.\ngcloud compute url-maps list ",
 				"# Load balancers: global and every region's, each list by default.\nprintf '%s\\n' url-maps | xargs gcloud compute url-maps list ")
+		},
+		names: []string{"Load balancers: global and every region's, each list by default."},
+	}, {
+		// A group the wrapper's table names no API for: api_read names the API a
+		// call needs before the CLI, so a step that calls a group the table does not
+		// know would leave the wrapper unable to say which API a not enabled answer
+		// is about. The generator refuses it rather than ship a call it cannot wrap
+		// (issue #871).
+		name: "a Collect from GCP step calls a group the wrapper names no API for",
+		change: func(t *testing.T, root string) {
+			t.Helper()
+
+			replaceInGuide(t, root,
+				"# Load balancers: global and every region's, each list by default.\ngcloud compute url-maps list ",
+				"# Load balancers: global and every region's, each list by default.\ngcloud spanner instances list ")
 		},
 		names: []string{"Load balancers: global and every region's, each list by default."},
 	}, {
