@@ -1813,7 +1813,10 @@ now measures node's CPU time relative to a reference match, best of several runs
   32 KB of single quotes, which node measures in the same process between the patterns it scales (about 25 ms on
   the VM). The milliseconds below are the VM equivalents. Times are divided by the best reference beside them, so a
   burst on the reference alone over-estimates a pattern rather than letting it under a bound, and the check refuses
-  a node on which the reference itself stops growing about fourfold from 8 KB to 32 KB.
+  a node on which the reference itself stops growing about fourfold from 8 KB to 32 KB. Since issue #893 (2026-12-05)
+  that growth is held between 2 and 8 times, twofold either side of a linear 4 and halfway to a quadratic 16 in ratio:
+  the earlier upper bound of 6 failed `make check` on the VM at 6.21, twice, under three units' runs, with no pattern
+  or engine changed.
 - **Per case, the whole list** stays bounded at 40 units (about 1000 ms), on the best of up to three runs, the first
   pass included. That bound on an agent's wait is now relative to the machine: about 1 s on the VM, the one place
   the refusal runs. The test log prints each run's unit (`one reference unit X ms`), and a VM unit well above 30 ms

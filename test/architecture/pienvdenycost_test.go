@@ -601,9 +601,15 @@ const (
 	// piPatternCostReferenceGrowthLow and piPatternCostReferenceGrowthHigh hold the reference's own growth from
 	// piPatternCostShortLength to piPatternCostReferenceLength, best of piPatternCostRounds at each: a linear match
 	// grows about fourfold (4.1 on the VM), and a node outside these bounds runs the reference otherwise, which would
-	// move every bound in its units, so the check refuses to read them (the audit's N1).
+	// move every bound in its units, so the check refuses to read them (the audit's N1). The upper bound was 6 until
+	// issue #893: under the load of three units' make check runs the VM measured 6.21 twice for the same linear
+	// match, with no pattern or engine changed, so the bound measured the machine. It is 8 now, the geometric middle
+	// of a linear match's 4 and a quadratic one's 16, as piPatternCostRatio is: load has to inflate a linear growth
+	// twofold to fail the check, and a quadratic growth has to be deflated twofold to pass it. The lower bound, 2, sits
+	// the same factor below 4: a match that barely grows with its subject is no linear one either
+	// (piReferenceGrowthIsLinear, TestPiReferenceGrowthIsLinear).
 	piPatternCostReferenceGrowthLow  = 2.0
-	piPatternCostReferenceGrowthHigh = 6.0
+	piPatternCostReferenceGrowthHigh = 8.0
 
 	// piPatternCostNodeTimeout is the longest one node process of the check may run, and piPatternCostNodeHeadroom
 	// what it leaves before the test's deadline when that comes sooner: a stall then ends in piNodeWasAt's message,
@@ -882,14 +888,14 @@ func piQuadraticPatterns(t *testing.T, nodePath string, patterns []string, excep
 
 	// The reference is the yardstick of every bound, so it has to stay the linear match it was chosen as: a node whose
 	// engine runs it otherwise would move the floor, the total and every ceiling with it, silently (the audit's N1).
-	if !(answer.ReferenceGrowth >= piPatternCostReferenceGrowthLow && answer.ReferenceGrowth <= piPatternCostReferenceGrowthHigh) {
-		t.Fatalf("node's reference %q grew %.2f times from %d characters to %d, best of %d runs each, and a linear match grows about 4 times (held between %.0f and %.0f): node runs the reference otherwise than the match it was chosen as, and every bound of the check is in its units, so choose a reference that is linear on this node and re-measure the bounds' VM equivalents (issue #866)",
+	if !piReferenceGrowthIsLinear(answer.ReferenceGrowth) {
+		t.Fatalf("node's reference %q grew %.2f times from %d characters to %d, best of %d runs each, and a linear match grows about 4 times, a quadratic one about 16 (held between %.0f and %.0f): node runs the reference otherwise than the match it was chosen as, and every bound of the check is in its units, so choose a reference that is linear on this node and re-measure the bounds' VM equivalents (issues #866 and #893)",
 			piPatternCostReference, answer.ReferenceGrowth, piPatternCostShortLength, piPatternCostReferenceLength, piPatternCostRounds,
 			piPatternCostReferenceGrowthLow, piPatternCostReferenceGrowthHigh)
 	}
 
-	t.Logf("node measured %d patterns over %d commands in %s, one reference unit %.1f ms",
-		len(patterns), len(cases), time.Since(started).Round(time.Millisecond), answer.Unit)
+	t.Logf("node measured %d patterns over %d commands in %s, one reference unit %.1f ms, the reference grew %.2f times",
+		len(patterns), len(cases), time.Since(started).Round(time.Millisecond), answer.Unit, answer.ReferenceGrowth)
 
 	violations := make([]piPatternViolation, 0, len(answer.Violations))
 
@@ -914,6 +920,14 @@ func piQuadraticPatterns(t *testing.T, nodePath string, patterns []string, excep
 	}
 
 	return piPatternCheck{violations: violations, measured: answer.Measured, judged: answer.Judged, unit: answer.Unit}
+}
+
+// piReferenceGrowthIsLinear is the verdict the cost check reads the reference's own growth with, from
+// piPatternCostShortLength to piPatternCostReferenceLength: true when it lies between piPatternCostReferenceGrowthLow
+// and piPatternCostReferenceGrowthHigh, the growth a linear match answers on a calm or a loaded machine, and false for
+// one only a quadratic match or no match over the subject reaches (issue #893, the audit's N1).
+func piReferenceGrowthIsLinear(growth float64) bool {
+	return growth >= piPatternCostReferenceGrowthLow && growth <= piPatternCostReferenceGrowthHigh
 }
 
 // piNodeWasAt reads node's stderr after a failed run of piQuadraticPatternsScript: its last progress line names the
