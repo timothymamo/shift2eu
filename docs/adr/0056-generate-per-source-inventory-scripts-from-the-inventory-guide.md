@@ -2,6 +2,9 @@
 
 - Status: Accepted
 - Date: 2026-12-02
+- Amended: 2026-12-05, issue #884: `run_step` shows a step's captured stderr through the shared
+  `show_err`, which replaces its control characters with `?` (Decision, Values the clouds and the
+  visitor hand the script).
 
 ## Context
 
@@ -221,7 +224,16 @@ The generator refuses a program holding the delimiter line.
   reachable only through the first: `has_control` runs before every echo, so an echoed value can carry
   no control character but a lone C1 byte. This matters only
   on an 8-bit terminal, where `0x9B` is CSI, and the values are the visitor's own options, environment
-  or CLI configuration.
+  or CLI configuration. Amended 2026-12-05 (issue #884): a CLI's error text, which can carry what an API
+  answered, is not refused but shown, so `run_step` writes a step's captured stderr (GCP's `api_read`
+  included, which runs inside the step) through the shared `show_err`: `jq -R` reads it as UTF-8 line
+  by line and replaces every C0 control but the tab, DEL and every C1 control (U+0080-U+009F) with
+  `?`, keeping the line breaks and other non-ASCII text; a byte that is no part of a UTF-8 sequence, a
+  lone `0x9B` too, becomes U+FFFD. A byte filter (`LC_ALL=C tr`) was not taken: it would also cut
+  every character with a continuation byte in `0x80`-`0x9F`. Should `jq` fail, a fixed line stands
+  in for the text. The mark and the status are still read from the text as captured, and so is
+  `api_read`'s not-enabled match. What a CLI writes to the terminal itself, uncaptured (the sign-in
+  checks, a call `api_read` passes through), is the CLI's own output, as when run by hand.
 - **What the script writes.** It runs under `umask 077`: the raw output's directories are `0700` and its
   files and the inventory `0600`, readable by the visitor alone, as they name the account's resources.
   The temporary directory for the embedded program is made only after the collect, so a `mktemp -d`

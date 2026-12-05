@@ -15,7 +15,9 @@
 // a loop that stands as a statement runs in a subshell of its own, so it goes on
 // after a failed call, and a command substitution assigned to a variable opens
 // with in_assignment, so the trap sees its failure only through the
-// assignment's status, under bash 3.2 as under bash 5. A statement that starts
+// assignment's status, under bash 3.2 as under bash 5. run_step shows a step's
+// captured stderr through show_err, which replaces its control characters
+// with ? (issue #884), so a CLI's error text forges no line. A statement that starts
 // with the source's CLI, after a command's first, starts a step of its own. A command that only assigns a variable, or that
 // reads one an earlier command assigned, runs in that earlier command's step,
 // chained after it, since a step's subshell keeps no variable for the next; a
