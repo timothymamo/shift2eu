@@ -1223,7 +1223,12 @@ func TestTheImmutableStepRefusesAPathItCannotLock(t *testing.T) {
 		// framed runs the step below more live frames of the shell than the tree's walk climbs, as a step
 		// no Runner.Worker runs under, like the record and the verify step's case (issue #853).
 		framed bool
-		want   []string
+		// opt is whether the case rests on the step's rule for the directory the image's cache hangs from,
+		// /opt: the tree's rewrite puts the test's own uid in place of the uid 0 that rule compares the owner
+		// with, so the case requires the rule's own comparison (auditStepCacheOwnerSeam) in the step's script
+		// (issue #863's review round 3, audit finding A2).
+		opt  bool
+		want []string
 	}{
 		{
 			name:   "a step no Runner.Worker runs",
@@ -1320,6 +1325,61 @@ func TestTheImmutableStepRefusesAPathItCannotLock(t *testing.T) {
 			},
 			want: []string{"the immutability check"},
 		},
+		{
+			// The record step refuses a tree it cannot read, so a lock that chowned and chmodded the trees
+			// around a missing upload action would change a layout the run then fails on: the tree loop's own
+			// directory test refuses it before any sudo call (issue #863's review round 3, audit finding A2).
+			name: "the upload action's tree missing",
+			build: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepRemove(t, filepath.Join(tree.root, "work", "_actions", "actions", "upload-artifact"))
+			},
+			want: []string{"the immutability check"},
+		},
+		{
+			// The record step refuses a node set that misses node24, the node the upload action runs on: the
+			// lock must refuse it too, rather than give the chain and the trees to root and let the record step
+			// refuse the layout afterwards (issue #863's review round 3, audit finding A2).
+			name: "an externals directory whose nodes miss node24",
+			build: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditImmutableKeepNodes(t, filepath.Join(tree.runner, "externals"), []string{"node20"})
+			},
+			want: []string{"the immutability check"},
+		},
+		{
+			// The image's cache directory hangs from /opt, and a /opt its group or the world may write is one a
+			// process of the runner's user can swap under the chain the step locks: the record and verify steps
+			// refuse it read-only, and the lock refuses it the same way, before its first sudo call, since the
+			// chain it is about to lock hangs from it (issue #863's review round 3, audit finding A2).
+			name: "a /opt its group and the world may write",
+			build: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepRunnerCacheLink(t, tree, filepath.Join(tree.cache, "externals"))
+				auditStepWritableDir(t, filepath.Dir(tree.cache))
+			},
+			opt:  true,
+			want: []string{"the immutability check"},
+		},
+		{
+			// /opt must be root's, as the record and verify steps require: the case makes the directory's owner
+			// read as another user's by pointing the rule's own comparison at the next uid (tree.cacheOwner), the
+			// way the record step's rows about a cache directory another user owns do, since no directory of the
+			// tree is root's (issue #869's review finding 3, issue #863's review round 3, audit finding A2).
+			name: "a /opt another user owns",
+			build: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepRunnerCacheLink(t, tree, filepath.Join(tree.cache, "externals"))
+
+				tree.cacheOwner = strconv.Itoa(os.Getuid() + 1)
+			},
+			opt:  true,
+			want: []string{"the immutability check"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1352,8 +1412,50 @@ func TestTheImmutableStepRefusesAPathItCannotLock(t *testing.T) {
 			if len(calls) != 0 {
 				t.Errorf("the immutable step made the calls %q over %s, want none: it refuses before it locks anything, so a run that fails leaves the trees as it found them (issue #863)", calls, tc.name)
 			}
+
+			if tc.opt {
+				auditImmutableRequireTheOptOwnerSeam(t, code)
+			}
 		})
 	}
+}
+
+// auditImmutableRequireTheOptOwnerSeam fails unless the lock step's /opt rule compares the owner it read with
+// the rule's own `"${aowner}" != 0` (auditStepCacheOwnerSeam), the literal the tree's rewrite puts the test's
+// own uid in place of, since no directory the tree holds is root's, and that a case about a /opt another user
+// owns points at the next uid: a rule that spells a comparison of its own, or reads its values into variables
+// of its own, compares the test's uid with the uid 0 the workflow hard-codes and refuses every case of the
+// step, including the ones its layout passes (issue #863's review round 3, audit finding A2).
+func auditImmutableRequireTheOptOwnerSeam(t *testing.T, code []string) {
+	t.Helper()
+
+	if !strings.Contains(strings.Join(code, "\n"), auditStepCacheOwnerSeam) {
+		t.Fatalf("the immutable step's script holds no line with %q, the comparison its /opt rule must read the directory with: the tree's rewrite puts its own uid in place of the 0 (auditStepCacheOwnerSeam, as the record and verify steps' ancestor walk has it), and a case about a /opt another user owns points that comparison at the next uid, which no other spelling lets it do (issue #863's review round 3, audit finding A2)", auditStepCacheOwnerSeam)
+	}
+}
+
+// auditStepWritableDir makes path a directory the group and the world may write, as a hosted image that leaves
+// /opt 0777 leaves it, and puts its mode back when the case ends: the case is a read-only one, so the
+// directory's mode is the only thing it changes, and nothing of the tree outlives it with a loosened mode
+// (issue #863's review round 3, audit finding A2).
+func auditStepWritableDir(t *testing.T, path string) {
+	t.Helper()
+
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("os.Stat(%q) = %v, want the directory the case loosens (issue #863's review round 3)", path, err)
+	}
+
+	//nolint:gosec // G302: the directory stands in for the hosted image's /opt that its group and the world may write, the layout the case refuses, and its own mode is put back when the case ends
+	if err := os.Chmod(path, 0o777); err != nil {
+		t.Fatalf("os.Chmod(%q, 0777) = %v, want the directory the group and the world may write (issue #863's review round 3)", path, err)
+	}
+
+	t.Cleanup(func() {
+		if err := os.Chmod(path, info.Mode().Perm()); err != nil {
+			t.Errorf("os.Chmod(%q, %04o) = %v, want the directory's mode back, so no loosened directory outlives the case (issue #863's review round 3)", path, info.Mode().Perm(), err)
+		}
+	})
 }
 
 // TestTheImmutableStepRefusesACacheDirectorySwappedForALink pins the re-read issue #863's review finding 4

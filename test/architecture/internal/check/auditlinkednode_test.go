@@ -3598,10 +3598,10 @@ func (tree *auditRunnerTree) requireWorkerAncestry(t *testing.T, worker string) 
 	}
 }
 
-// rewrite puts the tree's directories in place of /home/runner, /srv/audit and the runner image's own cache
-// directory /opt/runner-cache, puts the tree's own uid in place of the uid 0 the steps' owner checks expect,
-// for the externals target and for the image's cache directory and the directories between it and the
-// target, puts the shipped read of the target's owner and mode (or a case's own) in the steps' own words,
+// rewrite puts the tree's directories in place of /home/runner, /srv/audit, the /opt the runner image's own
+// cache directory hangs from (and so /opt/runner-cache with it), puts the tree's own uid in place of the uid 0
+// the steps' owner checks expect, for the externals target and for the image's cache directory and the
+// directories between it and the target, puts the shipped read of the target's owner and mode (or a case's own) in the steps' own words,
 // puts the shipped read of an ancestor's owner and mode (or a case's own) in their place too, and drops the
 // root ownership the steps install their manifests with, which a test that runs as the runner's user cannot
 // set, and the verify step's immutability checks, which need root and a filesystem that carries the
@@ -3620,10 +3620,13 @@ func (tree *auditRunnerTree) rewrite(t *testing.T, script string) string {
 	for _, replacement := range []struct{ old, val string }{
 		{old: "/home/runner", val: tree.root},
 		{old: "/srv/audit", val: tree.audit},
-		// The runner image's own cache directory, which the hosted runner links R/externals into, and the
-		// uid 0 the owner checks expect: a test can write neither /opt/runner-cache nor a root-owned file,
-		// so the tree's own directory and its own uid stand in for both (issue #869).
-		{old: auditStepCacheDir, val: tree.cache},
+		// The directory the runner image's cache hangs from, /opt, and with it the image's own cache directory
+		// auditStepCacheDir below it, which the hosted runner links R/externals into: the tree's own stand-in
+		// for /opt, its cache directory's parent, takes its place with everything the steps name below it, so
+		// /opt/runner-cache becomes the tree's own cache directory and a case that loosens /opt itself (its
+		// group and the world may write it, another user owns it) is read by the step's own stat (issue #869,
+		// issue #863's review round 3, audit finding A2).
+		{old: "/opt", val: filepath.Dir(tree.cache)},
 		{old: auditStepOwnerSeam, val: auditStepOwnerComparison(tree.owner)},
 		// The one read of the externals target's owner and its mode, which a case may replace with a read
 		// that fails or prints no mode, and the uid 0 the ancestor check expects of the image's cache
