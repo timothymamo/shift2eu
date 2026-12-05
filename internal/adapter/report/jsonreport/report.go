@@ -278,6 +278,10 @@ func (r *Reporter) newResources(verdicts []assessment.Verdict) []resource {
 			res.Estimate.BilledStorageGiB = v.Estimate.BilledStorageGiB
 		}
 
+		if r.writesBilled() && res.Plan != nil {
+			res.Plan.MinimumStorageGiB = planMinimumStorageGiB(v.Estimate)
+		}
+
 		if r.writesBilled() && res.Estimate != nil {
 			res.Estimate.Offering = estimateOffering(v)
 		}

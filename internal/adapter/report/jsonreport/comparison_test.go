@@ -1559,3 +1559,53 @@ func billedComparisonAssessment(target string) assessment.Assessment {
 		Total: &estimate.Total{Monthly: estimate.FromAmount(450000), Estimated: 2, Resources: 2},
 	}
 }
+
+// TestReportComparisonPlanMinimumStorage pins that a comparison writes the plan's
+// minimum in each target's plan object too (issue #870): it builds every target's
+// resources through the same newResources and newPlan the single-target document
+// uses, and the comparison version 3 schema declares the key there. The frozen
+// version 2 comparison schema predates it and its documents never carry it.
+func TestReportComparisonPlanMinimumStorage(t *testing.T) {
+	t.Parallel()
+
+	c := assessment.Compare([]assessment.TargetAssessment{
+		{Key: reportKey, Assessment: planMinimumAssessment()},
+	})
+
+	t.Run("version 3 writes the plan's minimum", func(t *testing.T) {
+		t.Parallel()
+
+		got := renderComparisonVersion(t, c, analysis.ReportMeta{InventoryName: inventoryFileName}, jsonreport.Version3)
+		checkDocument(t, got)
+		checkDocumentAgainstSchema(t, got, "comparison-v3.schema.json")
+
+		document := decodeJSON(t, got)
+		at := extend(resourceIndexAt(t, document, []any{"targets", 0}, "db-minimum"), "plan")
+
+		if diff := cmp.Diff(float64(80), valueAt(t, document, extend(at, "minimumStorageGiB")...)); diff != "" {
+			t.Errorf("the comparison's plan.minimumStorageGiB mismatch (-want +got):\n%s", diff)
+		}
+
+		plain := extend(resourceIndexAt(t, document, []any{"targets", 0}, "db-plain"), "plan")
+		if keys := objectKeysAt(t, document, plain...); slices.Contains(keys, "minimumStorageGiB") {
+			t.Errorf("the plain plan's keys = %q, want no minimumStorageGiB: the plan states no minimum", keys)
+		}
+	})
+
+	t.Run("version 2 writes no minimum", func(t *testing.T) {
+		t.Parallel()
+
+		got := renderComparisonVersion(t, c, analysis.ReportMeta{InventoryName: inventoryFileName}, jsonreport.Version2)
+		checkDocument(t, got)
+		checkDocumentAgainstSchema(t, got, "comparison-v2.schema.json")
+
+		document := decodeJSON(t, got)
+
+		for _, id := range []string{"db-minimum", "db-plain"} {
+			at := extend(resourceIndexAt(t, document, []any{"targets", 0}, id), "plan")
+			if keys := objectKeysAt(t, document, at...); slices.Contains(keys, "minimumStorageGiB") {
+				t.Errorf("%q plan keys = %q, want no minimumStorageGiB: version 2 predates the key", id, keys)
+			}
+		}
+	})
+}

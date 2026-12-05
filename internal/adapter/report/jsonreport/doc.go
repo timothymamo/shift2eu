@@ -65,6 +65,10 @@
 //   - offering, the offering the estimate is on, whenever the plan the estimate
 //     names is written and that offering is not the bestOffering.
 //
+// In version 3 too, the plan the estimate names carries minimumStorageGiB, the
+// fewest GiB the target sells its storage at; a plan that states no minimum
+// writes no key (issue #870).
+//
 // A total carries storageNotIncluded, the count of such estimates, only when it
 // is above 0.
 //
