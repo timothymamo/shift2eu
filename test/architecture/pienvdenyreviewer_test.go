@@ -1780,11 +1780,11 @@ func TestPiEnvDenyExtensionFailsClosedWithoutTheReviewersList(t *testing.T) {
 // test held before; today's slowest is about 140 ms. That bound on an agent's wait is relative to the machine: about 1 s
 // on the VM, where the refusal runs, and the test log prints each run's unit, so a VM unit well above 30 ms shows the
 // absolute bound moved with it. Load and a slower runner, which stretch the pattern and the
-// reference alike, leave both verdicts alone. The one
-// pattern of today's list that is quadratic, the gh auth status token pattern, is a named exception to the growth
-// check, still counted in the sum and held under its own ceiling of 10 units, so a regression of it is reported as an
-// exception violation here and not left to the case total (piPatternCostExceptions, issue #866, the review's findings 1
-// and 4). Node is started as the extension's cases start it, so a machine without the node the extension needs skips
+// reference alike, leave both verdicts alone. The one pattern of the list at issue #866 that was quadratic, the gh auth
+// status token pattern, was a named exception to the growth check, counted in the sum and held under its own ceiling;
+// issue #880 bounded the run it reads at 512 characters, so the pattern is linear, the exception is gone
+// (piPatternCostExceptions) and its growth, were it quadratic again, is reported as a growth violation here. Node is
+// started as the extension's cases start it, so a machine without the node the extension needs skips
 // here for the same reason.
 func TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 	t.Parallel()
@@ -1941,7 +1941,7 @@ func TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 	}
 
 	patterns := slices.Concat(list.Patterns, list.ReviewerPatterns)
-	check := piQuadraticPatterns(t, nodePath, patterns, piPatternCostExceptions, cases)
+	check := piQuadraticPatterns(t, nodePath, patterns, piPatternCostExceptions, cases, piPatternCostFloor)
 
 	// node answers a time for every pair the check measures, so a run that timed nothing cannot pass for a list with
 	// nothing to report (issue #866, the review's finding 3).

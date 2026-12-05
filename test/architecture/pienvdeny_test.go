@@ -1059,6 +1059,22 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		"gh auth status -ta",
 		"gh auth status -tah github.com",
 		`"/usr/bin/gh" auth status -th github.com`,
+		// The bound of the run the status token pattern reads (issue #880): the segment between `status` and the
+		// flag is capped at 512 characters, so a token flag just inside the cap stays refused in each of its
+		// spellings - `-t`, the long form and a cluster - and one just past it is refused by the pattern's
+		// whole-segment branch instead. The padding is built at its exact length (piGhAuthStatusAt), so each row
+		// says how far the flag sits after `status`.
+		piGhAuthStatusAt(512, "-t"),
+		piGhAuthStatusAt(512, "--show-token"),
+		piGhAuthStatusAt(512, "-ht"),
+		piGhAuthStatusAt(513, "-t"),
+		// The accepted false refusal the whole-segment branch costs (issue #880): a `gh auth status` line whose
+		// segment after `status` runs past 512 characters with no `\n`, `;`, `&` or `|` in it prints no token, and
+		// is refused whole all the same - the convention the reviewer list's git and gh segments already follow past
+		// 512 characters, chosen so that a run the pattern cannot read inside its bound fails closed. A later change
+		// that bounds the segment differently has to keep these rows refused.
+		piGhAuthStatusAt(513, ""),
+		piGhAuthStatusAt(600, ""),
 		"jq -n env",
 		"jq -n '$ENV'",
 		"python3 -c 'from os import environ as e; print(e)'",
@@ -1463,6 +1479,12 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		"ls internal/adapter/target/provider/environ_test.go",
 		// `gh` and `jq` in the forms that print no value of the environment.
 		"gh auth status",
+		// The bound on the status token pattern's run counts per segment (issue #880): a `;` or a `|` ends the
+		// segment the pattern reads, so a `gh auth status` followed by a separator and a long harmless command runs
+		// no token flag and has nothing the 513-character whole-segment branch reads - the row stays allowed, and a
+		// bound taken over the whole line instead of the segment would refuse it.
+		"gh auth status; echo " + strings.Repeat("x ", 300),
+		"gh auth status | echo " + strings.Repeat("x ", 300),
 		// gh's status for a host, with and without a host whose own name ends in `t` (round 8's audit, M1, issue
 		// #815): `-h <host>` names the host and is no token flag, so the rows that refuse a `t` inside a
 		// single-dash cluster have to leave the host option alone - and a host named `host-t` is no cluster, since
@@ -1643,6 +1665,25 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 			}
 		})
 	}
+}
+
+// piGhAuthStatusAt returns a `gh auth status` command whose run after `status` is exactly run characters long and
+// holds none of `\n`, `;`, `&` or `|`, with the token flag after it when flag is not empty (issue #880): the padding is
+// a run of `v` words, so the command is one segment a line could hold and the row says where the flag sits against the
+// 512 characters the status token pattern reads. With no flag the command is that segment alone, which is what the
+// pattern's whole-segment branch refuses from its 513th character on.
+func piGhAuthStatusAt(run int, flag string) string {
+	padding := " " + strings.Repeat("v ", (run-1)/2)
+	if (run-1)%2 == 1 {
+		padding += "v"
+	}
+
+	command := "gh auth status" + padding
+	if flag == "" {
+		return command
+	}
+
+	return command + " " + flag
 }
 
 // piEnvDenyPatterns compiles the patterns of the extension's list, and fails the

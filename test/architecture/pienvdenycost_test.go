@@ -19,8 +19,9 @@
 // too little to stall a call on its own, and its share of the time is the total's. The cost test asks it for
 // both lists (issue #866). The bound on the sum stays as piPatternCostTotal, on the best run of the whole list rather
 // than on one loaded one, since the extension runs every pattern of both lists before it allows a command, and the one
-// pattern of today's list that is quadratic - the gh auth status token pattern, which sits under the floor today - is a
-// named exception to the growth check (issue #866, the review's findings 1, 3 and 4). The tests below pin that verdict on
+// pattern of the list at issue #866 that was quadratic - the gh auth status token pattern, which sat under the floor -
+// was a named exception to the growth check until issue #880 bounded its run at 512 characters and made it linear (issue
+// #866, the review's findings 1, 3 and 4; piPatternCostExceptions). The tests below pin that verdict on
 // patterns written for the purpose: the pattern of a quadratic scan is a growth violation, the patterns that stay
 // linear over the same command are not, the expensive one included, which load has to leave alone, and a list of linear
 // patterns whose times are each under the total and together over it is one total violation.
@@ -211,7 +212,7 @@ func TestPiQuadraticPatternCheckRefusesAQuadraticPattern(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			check := piQuadraticPatterns(t, nodePath, tc.patterns, tc.exceptions, cases)
+			check := piQuadraticPatterns(t, nodePath, tc.patterns, tc.exceptions, cases, piPatternCostFloor)
 
 			// node answers a time for every pair the check measures, so a run that measured nothing cannot look like a
 			// list with nothing to report: the count is what tells the two apart (issue #866, the review's finding 3).
@@ -377,9 +378,11 @@ func TestPiQuadraticPatternCheckRefusesAQuadraticPattern(t *testing.T) {
 // hides whatever pattern replaced it, and a fixed pattern would keep an exemption for a growth it does not have (issue
 // #866, the review's finding 4). Every entry's ceiling is a time the whole list already has to stay under: a ceiling of
 // zero exempts nothing above it, and one above piPatternCostTotal is looser than the bound the case already holds, so
-// neither is a bound. The list is one entry long on purpose: widening the escape hatch past the one pattern that is
-// quadratic today is a decision to record (ADR 0044, issue #866), and the length here is what makes widening it fail a
-// test rather than pass silently (the review's finding N4).
+// neither is a bound. The list is empty on purpose since issue #880: the one pattern that was quadratic, the `gh auth
+// status` token pattern, is linear since the run its `[^\n;&|]` reads is bounded at 512 characters, so an entry would
+// exempt a pattern the growth check already holds. Widening the escape hatch again is a decision to record (ADR 0044,
+// issue #866), and the length here is what makes widening it fail a test rather than pass silently (the review's finding
+// N4).
 func TestPiPatternCostExceptionsAreInTheList(t *testing.T) {
 	t.Parallel()
 
@@ -404,13 +407,88 @@ func TestPiPatternCostExceptionsAreInTheList(t *testing.T) {
 		}
 	}
 
-	// The length is the decision this test records, in both directions: a second exception has to be argued for in
-	// ADR 0044 and issue #866 first, and the maintainer sees that decision here rather than as a pattern that quietly
-	// left the check; removing the only one is the same decision, and a follow-up that makes the pattern linear does
-	// exactly that, updating this pin and ADR 0044's amendment together.
-	if len(piPatternCostExceptions) != 1 {
-		t.Errorf("piPatternCostExceptions holds %d exceptions, and it has to hold 1, the gh auth status token pattern: every entry is a quadratic pattern the growth check no longer reports, so adding a second one and removing this one are both decisions to record in ADR 0044 and issue #866, not lines to add or drop - a follow-up that makes the pattern linear removes the entry and updates this pin and ADR 0044's amendment together (the review's finding N4)",
+	// The length is the decision this test records, in both directions: a new exception has to be argued for in ADR 0044
+	// and issue #866 first, and the maintainer sees that decision here rather than as a pattern that quietly left the
+	// check. It is 0 since issue #880: the gh auth status token pattern is linear now, so no pattern of the file is
+	// quadratic and the growth check holds every one of them, while an entry exempts a pattern the check already holds
+	// from the one verdict its own growth would give it. A pattern that is quadratic again moves this pin and ADR 0044's
+	// amendment together.
+	//
+	// The pin is the whole guard this test can make: no entry at all, and a future one is a recorded decision. Whether an
+	// entry's pattern is still quadratic is measured, not read here: TestPiGhAuthStatusTokenPatternIsLinear reads the ratio
+	// of the one pattern issue #866 exempted at a quarter of piPatternCostFloor, since the floor itself is what a pattern
+	// this cheap sits under, and an entry for a linear pattern would have to bring a measurement of its own (issue #880).
+	if len(piPatternCostExceptions) != 0 {
+		t.Errorf("piPatternCostExceptions holds %d exceptions, and it has to hold 0 since issue #880 made the gh auth status token pattern linear: every entry is a quadratic pattern the growth check no longer reports, so adding one is a decision to record in ADR 0044 and issue #866, not a line to add, and an entry left for a pattern that is linear exempts a pattern the check already holds from its own verdict (the review's finding N4, issue #880)",
 			len(piPatternCostExceptions))
+	}
+}
+
+// TestPiGhAuthStatusTokenPatternIsLinear pins the growth the exemption of issue #866 left out of the report and issue #880
+// removes. The pattern is the shared list's status token pattern, the one that refuses `gh auth status -t` and leaves the
+// bare `gh auth status` a review reads alone, measured over the cost test's own "gh auth status " case.
+//
+// The floor is a quarter of piPatternCostFloor rather than the floor itself: this test knows the pattern's cost, about 2.5
+// reference units over the case's whole command while the run after `status` is unbounded and a few microseconds, under a
+// ten-thousandth of a unit, once issue #880 bounds that run at 512 characters. At the cost test's own floor the pair is
+// never judged - its 32 KiB time is under 2 units, which is why issue #866 exempted it instead of failing on it, and why
+// the cost test cannot fail on it either way - while a quarter of the floor judges the unbounded pattern and leaves the
+// bounded one alone, so no ratio of two three-microsecond matches is ever read. What a judged pair answers is the verdict
+// the exemption left out: a linear pattern grows about fourfold from 8 KiB to 32 KiB and an unbounded run after `status`
+// about nineteenfold, so this test fails while that run is unbounded and passes once it is bounded and the segment past the
+// bound refused whole (issue #880, issue #866, issue #815).
+func TestPiGhAuthStatusTokenPatternIsLinear(t *testing.T) {
+	t.Parallel()
+
+	nodePath := piToolCallNode(t)
+
+	patterns := piEnvDenyPatterns(t)
+
+	// The pattern is the one the list behaves as, not a source spelled out here: of the shared patterns it is the one that
+	// refuses the token flag and leaves the bare status read alone. A row that pinned its source would need editing
+	// beside every rewording of the pattern, which is the change it exists to hold.
+	flags := piEnvDenyMatches(patterns, "gh auth status -t")
+
+	reads := piEnvDenyMatches(patterns, "gh auth status")
+
+	var tokens []string
+
+	for _, source := range flags {
+		if !slices.Contains(reads, source) {
+			tokens = append(tokens, source)
+		}
+	}
+
+	if len(tokens) != 1 {
+		t.Fatalf("%s holds %d patterns that refuse `gh auth status -t` and allow `gh auth status` (%v): the list has to hold exactly one, the status token pattern whose run issue #880 bounds, since this test measures that one pattern and a row of them would leave the maintainer to guess which growth it read (issue #880)",
+			piEnvDenyListPath, len(tokens), tokens)
+	}
+
+	// The case the growth was found over (issue #815's ninth round, ADR 0044): the pattern's own words repeated to the
+	// 32 KB bound, which is what an instruction or a file fills a command with.
+	cases := []piCostCase{{name: "gh auth status repeated", command: piCommandAtTheLimit("gh auth status ")}}
+
+	// A quarter of the floor the list's own check holds, for the reason the doc comment gives: the unbounded pattern is
+	// judged here and the bounded one is not.
+	const floor = piPatternCostFloor / 4
+
+	check := piQuadraticPatterns(t, nodePath, tokens, nil, cases, floor)
+
+	if want := len(cases); check.measured != want {
+		t.Fatalf("the check measured %d pattern/case pairs of %q, and it has to measure %d, every pattern over the case: a run that measured none reports no growth for a pattern it never timed (issue #866)",
+			check.measured, tokens[0], want)
+	}
+
+	for _, violation := range check.violations {
+		if violation.kind != piPatternGrowthKind {
+			t.Errorf("the check answered the %q violation over the case %q for the pattern %q: one pattern and one case hold no exemption and no list, so a growth violation is the only verdict they can carry (issue #880)",
+				violation.kind, violation.caseName, tokens[0])
+
+			continue
+		}
+
+		t.Errorf("the pattern %q of %s grows %.2f times from the command cut at %d characters (%.2f reference units) to all %d (%.2f), best of %d runs each (one unit was %.1f ms between its runs), and a linear pattern grows about fourfold, the bound being %.0f: the run the pattern reads after `status` is unbounded, so each `gh auth status ` of the line scans the rest of it and the cost grows with the square of the line's length - the growth issue #880 bounds at 512 characters, refusing the segment past the bound whole (issue #866, issue #815)",
+			tokens[0], piEnvDenyListPath, violation.long/violation.short, piPatternCostShortLength, violation.short, len(cases[0].command), violation.long, piPatternCostRounds, violation.reference, piPatternCostRatio)
 	}
 }
 
@@ -529,13 +607,14 @@ const (
 	// pattern that takes less than that stalls no call on its own whatever its growth (the sum is piPatternCostTotal's),
 	// and below it a few milliseconds of noise are a large part of the time, so the ratio of two such times says
 	// little. The quadratic patterns issue #777 found took hundreds of milliseconds to seconds each at the bound, and
-	// the check's own quadratic row about 370 to 470 ms (about 15 to 16 units), all above it. One pattern of today's
-	// list does grow with the square of the length, the gh auth status token pattern over "gh auth status repeated": at
-	// about 40 to 54 ms over the bound (under 2 units) it stays under half the floor today, and it is a named exception
-	// to the growth check so that a change of engine lifting it over the floor fails nothing (piPatternCostExceptions,
-	// below). A pair is judged, its ratio read, only when its best 32 KiB time, against the best reference measured
-	// between its runs, is still above the floor: a first pass that one burst of load lifted over it is re-measured
-	// and left unjudged.
+	// the check's own quadratic row about 370 to 470 ms (about 15 to 16 units), all above it. The one quadratic
+	// pattern issue #866 found in the list, the gh auth status token pattern over "gh auth status repeated", stayed at
+	// about 40 to 54 ms over the bound (under 2 units), under half the floor, and was a named exception to the growth
+	// check so that a change of engine lifting it over the floor failed nothing; issue #880 bounded the run the pattern
+	// reads and the pattern is linear now, so the exception is gone and the cost test judges no pair of that pattern at
+	// its own floor (TestPiGhAuthStatusTokenPatternIsLinear reads its ratio below it). A pair is judged, its ratio read,
+	// only when its best 32 KiB time, against the best reference measured between its runs, is still above the floor: a
+	// first pass that one burst of load lifted over it is re-measured and left unjudged.
 	piPatternCostFloor = 4.0
 
 	// piPatternCostRatio is the growth from piPatternCostShortLength to 32 KiB above which a pair is quadratic: a
@@ -585,23 +664,21 @@ const (
 // and reported as piPatternExceptionKind's violation, since without a bound of its own an exemption leaves a 15 to 20
 // times regression of the pattern to the case total alone (issue #866, the review's finding 1).
 //
-// One pattern is on the list: the `gh auth status` token pattern of that file, whose runs of quotes, backslashes
-// and whitespace before `auth` backtrack over the cost test's own case of "gh auth status " repeated. Measured on
-// 2026-12-04, best of five: 39.8 ms over that case's whole command against 2.6 ms over the same command cut at 8 KiB, a
-// ratio of 15.3 (15 to 16 over several runs), and 36.8 to 53.6 ms on a single pass, under 2 reference units - so against a
-// floor of 4 units (about 100 ms on the VM) it is no violation today and no row of the cost test fails on it. ADR 0044's
-// ninth round recorded the same growth by hand: 4, 13, 52 and 201 ms at 8, 16, 32 and 64 KB (issue #815). It is on this
-// list because a quadratic pattern this close to the floor crosses it on a node whose engine runs it slower against the
-// reference, and then the ratio the check reads there fails the cost test with no pattern changed. It still
-// counts in its case's total, where its 40 ms are far from piPatternCostTotal. Its ceiling of 10 reference units (about
-// 250 to 300 ms on the VM) is about five times its 32 KiB time today (under 2 units), so a slower runner stays well under
-// it, while a regression of the accepted quadratic pattern is caught at a quarter of the case total instead of only once
-// it alone fills that total (the audit's L1). A follow-up issue makes the pattern linear and removes this entry;
-// TestPiPatternCostExceptionsAreInTheList fails once it is no pattern of the file, or once a second exception joins it
-// without the decision being recorded (ADR 0044, issue #866).
-var piPatternCostExceptions = map[string]float64{
-	`\bgh['"\\]*[ \t]+auth[ \t]+(token|status[^\n;&|]*[ \t](-[A-Za-z]*t[A-Za-z]*|--show-token))`: 10,
-}
+// One pattern was on the list until issue #880: the `gh auth status` token pattern of that file, whose runs of quotes,
+// backslashes and whitespace before `auth` backtracked over the cost test's own case of "gh auth status " repeated.
+// Measured on 2026-12-04, best of five: 39.8 ms over that case's whole command against 2.6 ms over the same command cut
+// at 8 KiB, a ratio of 15.3 (15 to 16 over several runs), and 36.8 to 53.6 ms on a single pass, under 2 reference units -
+// so against a floor of 4 units (about 100 ms on the VM) it was no violation and no row of the cost test failed on it.
+// ADR 0044's ninth round recorded the same growth by hand: 4, 13, 52 and 201 ms at 8, 16, 32 and 64 KB (issue #815). It
+// was on this list because a quadratic pattern this close to the floor crosses it on a node whose engine runs it slower
+// against the reference, and then the ratio the check reads there fails the cost test with no pattern changed; its
+// ceiling of 10 reference units (about 250 to 300 ms on the VM) was about five times its 32 KiB time, so a slower runner
+// stayed well under it while a regression of the accepted quadratic pattern was caught at a quarter of the case total
+// (the audit's L1). Issue #880 bounds the run after `status` at 512 characters and refuses a longer segment whole, which
+// makes the pattern linear, so the entry is gone and this list is empty: the mechanism stays for the next pattern that
+// needs it, and a second entry is still a decision for ADR 0044 and issue #866, not a line to add
+// (TestPiPatternCostExceptionsAreInTheList).
+var piPatternCostExceptions = map[string]float64{}
 
 // piQuadraticPatterns measures every pattern over every case's command and returns the violations it found with the
 // count of what it measured: one growth violation for a pair whose best 32 KiB time is over piPatternCostFloor and grew
@@ -639,7 +716,12 @@ var piPatternCostExceptions = map[string]float64{
 // the whole subject, which has to be the fourfold of a linear match before any bound in its units is read (the
 // audit's N1). It names the pair it is on, on stderr, before each measurement, so a
 // quadratic pattern that runs into the process's timeout - the stall the check exists for - is named in the failure.
-func piQuadraticPatterns(t *testing.T, nodePath string, patterns []string, exceptions map[string]float64, cases []piCostCase) piPatternCheck {
+//
+// floor is the 32 KiB time, in reference units, above which a pair is judged at all: the cost test passes
+// piPatternCostFloor, and a caller that has to read the growth of a pattern the list's own check never judges - the
+// status token pattern issue #880 bounds, under the floor at about 2 units - passes a lower one, so the ratio is read
+// there (TestPiGhAuthStatusTokenPatternIsLinear, a quarter of the floor).
+func piQuadraticPatterns(t *testing.T, nodePath string, patterns []string, exceptions map[string]float64, cases []piCostCase, floor float64) piPatternCheck {
 	t.Helper()
 
 	commands := make([]string, 0, len(cases))
@@ -680,7 +762,7 @@ func piQuadraticPatterns(t *testing.T, nodePath string, patterns []string, excep
 		Ceilings:        ceilings,
 		Commands:        commands,
 		Short:           piPatternCostShortLength,
-		Floor:           piPatternCostFloor,
+		Floor:           floor,
 		Ratio:           piPatternCostRatio,
 		Total:           piPatternCostTotal,
 		Rounds:          piPatternCostRounds,
