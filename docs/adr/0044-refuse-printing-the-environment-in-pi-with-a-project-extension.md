@@ -1813,7 +1813,8 @@ now measures node's CPU time relative to a reference match, best of several runs
   32 KB of single quotes, which node measures in the same process between the patterns it scales (about 25 ms on
   the VM). The milliseconds below are the VM equivalents. Times are divided by the best reference beside them, so a
   burst on the reference alone over-estimates a pattern rather than letting it under a bound, and the check refuses
-  a node on which the reference itself stops growing about fourfold from 8 KB to 32 KB.
+  a node on which the reference itself stops growing about fourfold from 8 KB to 32 KB. *Superseded for the
+  reference's growth bound by the 2026-12-05 amendment (issue #893) below.*
 - **Per case, the whole list** stays bounded at 40 units (about 1000 ms), on the best of up to three runs, the first
   pass included. That bound on an agent's wait is now relative to the machine: about 1 s on the VM, the one place
   the refusal runs. The test log prints each run's unit (`one reference unit X ms`), and a VM unit well above 30 ms
@@ -1860,3 +1861,32 @@ segment past the bound is refused whole, the convention the reviewer list's git 
   narrowed below the row's run leaves them refused by nothing. An allowed row holds a bare run of 512 characters.
 
 After the merge the maintainer runs `make vm-pi-tester`, since the installed copy of the list changes.
+
+## Amendment (2026-12-05, issue #893): the reference's own growth is a median held between 2 and 8
+
+The check of the 2026-12-04 amendment (issue #866) refuses a node on which the reference `(?:'){400}x` does not grow
+about fourfold from 8 KB to 32 KB, with an upper bound of 6. That bound failed `make check` on the VM at 6.21, twice,
+under three units' runs, with no pattern or engine changed: it measured the machine, not the engine.
+
+- **Estimator.** The growth was the best whole time over the best cut time, each the minimum over five rounds on its
+  own, so one burst across the whole runs inflated the numerator while one clean short cut run held the denominator
+  down. It is now the median of the five per-round ratios, each round timing the cut and the whole back to back so
+  that both share the round's load. Not the minimum of those ratios: a round whose cut alone was loaded deflates its
+  ratio, so the minimum would drift a quadratic 16 toward 8 under load, which fails open, and a linear 4 toward the
+  lower bound, which fails the check on a linear match. The median resists one or two disturbed rounds in either
+  direction. The unit stays the best whole reference time, as before.
+- **Bounds.** The growth is held between 2 and 8: 8 is the geometric middle of a linear 4 and a quadratic 16, the
+  same split as the per-pattern ratio of 8, and 2 sits the same factor below 4 on the log scale, a symmetry of the
+  bounds and no twofold room for load. Twenty runs on the VM with the median estimator measured 2.80 to 5.85 (the
+  5.85 beside the rest of the cost tests in parallel, the 2.80 over the 82-pattern list), and a calm VM reads about
+  3.6 to 4.4. The estimator alone brought the loaded reading under the old bound of 6; the bound of 8 leaves the worst
+  high reading about 1.4 times, and the bound of 2 leaves the worst low reading the same 1.4 times. The lower bound
+  stays at 2: lowering it would weaken the refusal of a reference that barely grows, and a low reading can only fail
+  the check, never pass a quadratic engine.
+- **What it no longer catches.** A reference that is only partly non-linear, growing up to halfway toward quadratic
+  on the log scale (below 8, an exponent of about 1.5), passes, on a calm machine as on a loaded one. The check
+  catches a quadratic engine, not every non-linear one. A NaN or infinite growth is refused (fail closed), and
+  `TestPiReferenceGrowthIsLinear` pins the verdict on both sides of each bound.
+- **Next time.** The test log prints the measured growth (`the reference grew X times`). If it shows the growth above
+  6 or below 3 again, look at the estimator before moving a bound. A cheap fix for low readings, a lower bound of 1.5,
+  is an option to weigh then, not now.
