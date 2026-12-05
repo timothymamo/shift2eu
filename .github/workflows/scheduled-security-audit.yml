@@ -1601,7 +1601,11 @@ jobs:
       # check's ::error line and not a tool's stderr; every refusal is one ::error line with each path's
       # control characters and % replaced by ?; each directory and tree prints the owner, the mode and the
       # flags it was given (runbook step 10). No later step of this job takes the flag off or gives a write
-      # bit back (test/architecture holds both).
+      # bit back (test/architecture holds both). The cache chain this step locks stops at /opt/runner-cache,
+      # while the record and verify steps' cache directory checks walk on up to /opt itself, on purpose
+      # (issue #894, item 6): the hosted image leaves /opt root's and writable by neither group nor world,
+      # so this step only reads /opt (the stat check above the chain, never a change) and locks only the
+      # directories the image leaves runner-owned and 777; the two later steps check the whole walk.
       - name: Make the upload action's tree and the runner's node immutable
         timeout-minutes: 5
         run: |
