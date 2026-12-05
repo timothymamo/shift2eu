@@ -1,6 +1,7 @@
 package architecture_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -10,21 +11,23 @@ import (
 // that pin the model job's two model-free steps hold the shape this file carries.
 const auditWorkflowFixture = "test/architecture/internal/check/testdata/auditworkflow/valid.yml"
 
-// auditModelFreeStepHeads are the model job's two model-free steps that issue #836's checks pin line by
-// line: the record step, which digests the upload action's tree before the model session, and the verify
-// step, which compares the tree with what the record step installed and runs directly before the upload.
-// Their heads are the step's own "      - name:" line in both documents.
+// auditModelFreeStepHeads are the model job's model-free steps that issue #836's checks pin line by line: the
+// record step, which digests the upload action's tree before the model session, the immutable step, which
+// gives that tree and each node's directory to root with no write bit and locks the directories whose entries
+// name them (issue #863), and the verify step, which compares the tree with what the record step installed and
+// runs directly before the upload. Their heads are the step's own "      - name:" line in both documents.
 var auditModelFreeStepHeads = []string{
 	"      - name: Record the upload action's digests",
+	"      - name: Make the upload action's tree and the runner's node immutable",
 	"      - name: Verify the upload action's digests",
 }
 
 // TestScheduledSecurityAuditWorkflowFixtureHoldsThePinnedSteps holds the check package's accepted shape to
-// the workflow it stands in for (issue #836): the checks that pin the record and the verify step read that
-// fixture, so a step the fixture keeps as the workflow drops it - or the reverse - pins a shape the shipped
-// workflow no longer has, and the check passes a workflow it should refuse. The two steps are compared line
-// by line, comments aside, since a comment names no command; the first line they differ at is named with the
-// step it is in.
+// the workflow it stands in for (issue #836): the checks that pin the model-free steps - the record step, the
+// lock, and the verify step - read that fixture, so a step the fixture keeps as the workflow drops it - or the
+// reverse - pins a shape the shipped workflow no longer has, and the check passes a workflow it should refuse.
+// The steps are compared line by line, comments aside, since a comment names no command; the first line they
+// differ at is named with the step it is in.
 func TestScheduledSecurityAuditWorkflowFixtureHoldsThePinnedSteps(t *testing.T) {
 	t.Parallel()
 
@@ -51,6 +54,60 @@ func TestScheduledSecurityAuditWorkflowFixtureHoldsThePinnedSteps(t *testing.T) 
 				auditWorkflow, name, auditWorkflowFixture, line+1, wantLine, gotLine)
 		})
 	}
+}
+
+// TestScheduledSecurityAuditWorkflowFixtureHoldsTheModelJobsTimeout holds the fixture's model job to the
+// shipped workflow's (issue #863's review round 2, findings D and F5): the job's timeout-minutes is the
+// ceiling its steps stay under, and a step the workflow adds or a timeout it raises is refused by the check's
+// rule only when the sum of the steps' own timeouts, with the job's minutes of set-up and post steps, is past
+// it. The fixture stands in for the workflow, so the ceiling is the one the workflow declares: the immutable
+// step the audit gained took the model job's steps to 200 minutes, and with the 5 minutes of set-up and post
+// steps that is 205, which the job's 205 leaves no slack at all, so the job declares 210 and keeps 5.
+func TestScheduledSecurityAuditWorkflowFixtureHoldsTheModelJobsTimeout(t *testing.T) {
+	t.Parallel()
+
+	shipped := string(readRepositoryFile(t, auditWorkflow))
+	fixture := string(readRepositoryFile(t, auditWorkflowFixture))
+
+	want := auditJobTimeout(t, shipped, auditWorkflow, "model")
+	got := auditJobTimeout(t, fixture, auditWorkflowFixture, "model")
+
+	if want != got {
+		t.Fatalf("%s's model job declares %q, %s's %q: the fixture is the accepted shape every case of the check "+
+			"package's TestAuditWorkflow mutates, so the job's ceiling is the one the workflow declares; the model "+
+			"job's steps add up to 200 minutes and the job's 5 minutes of set-up and post steps leave 5 to spare at "+
+			"210, where 205 leaves none (issue #863's review round 2, findings D and F5)",
+			auditWorkflow, want, auditWorkflowFixture, got)
+	}
+}
+
+// auditJobTimeout returns the timeout-minutes line of the job key in document, as it stands: the job's own
+// ceiling, which its steps stay under.
+func auditJobTimeout(t *testing.T, document, name, job string) string {
+	t.Helper()
+
+	lines := strings.Split(document, "\n")
+
+	head := "  " + job + ":"
+
+	start := slices.Index(lines, head)
+	if start < 0 {
+		t.Fatalf("%s holds no line %q, want the job the case reads (issue #863)", name, head)
+	}
+
+	for _, line := range lines[start+1:] {
+		if line != "" && !strings.HasPrefix(line, "    ") {
+			break
+		}
+
+		if strings.HasPrefix(strings.TrimSpace(line), "timeout-minutes:") {
+			return strings.TrimSpace(line)
+		}
+	}
+
+	t.Fatalf("%s's job %q holds no timeout-minutes line, want the ceiling its steps stay under (issue #863)", name, job)
+
+	return ""
 }
 
 // auditStepCode returns the lines of the step whose head is head in document, comments aside: a comment
