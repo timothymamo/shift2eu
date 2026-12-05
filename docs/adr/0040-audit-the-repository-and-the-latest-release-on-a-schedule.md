@@ -3427,9 +3427,11 @@ two model-free steps check the code it runs:
   it refuses leaves the runner as it found it, apart from a tool that fails during the changes and the
   race-only guards below. The record step's checks of the trees' contents (a node that is not its own
   `readlink -f` path, `lib` or `lib/node` a link or a `lib/node` global folder, a link inside the upload
-  action's tree or a node tree, a `node_modules` on the action's path) follow the lock, which has by
-  then only tightened the trees it would lock anyway (root-owned, read-only, `i` on the parents), so a
-  run that fails on those leaves the trees locked, nothing else changed. Each refusal is its own `the immutability check ...` line
+  action's tree or on a runner node's path from `/home/runner` down to it, a `node_modules` on the
+  action's path) follow the lock, which has by then only tightened what it would lock anyway (the trees
+  root-owned and read-only, `i` on the parents, in the cache layout the cache chain root's without group
+  or world write), so a run that fails on those leaves the trees and, in the cache layout, the cache
+  chain locked, nothing else changed. Each refusal is its own `the immutability check ...` line
   naming runbook step 10. It still does not judge the tree: **the record step keeps its own,
   independent resolution and every check**
   (ancestor binding, link walks, the externals rule, owner, mode, the cache directory check, the node
