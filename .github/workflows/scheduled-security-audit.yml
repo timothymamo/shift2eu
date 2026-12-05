@@ -1604,8 +1604,9 @@ jobs:
       # bit back (test/architecture holds both). The cache chain this step locks stops at /opt/runner-cache,
       # while the record and verify steps' cache directory checks walk on up to /opt itself, on purpose
       # (issue #894, item 6): the hosted image leaves /opt root's and writable by neither group nor world,
-      # so this step only reads /opt (the stat check above the chain, never a change) and locks only the
-      # directories the image leaves runner-owned and 777; the two later steps check the whole walk.
+      # so this step only reads /opt (the stat check above the chain, never a change) and, of the cache chain,
+      # locks only the directories the image leaves runner-owned and 777, never /opt itself; the record and
+      # verify steps check that walk, /opt included.
       - name: Make the upload action's tree and the runner's node immutable
         timeout-minutes: 5
         run: |

@@ -19,7 +19,7 @@ var auditAnnotationSteps = []string{
 }
 
 // auditAnnotationEchoMark is how a line of the three steps may start the annotation it prints: the runner
-// reads the words after echo as the ::error (or ::warning, ::notice) command's text, so only those words are the
+// reads the words after echo as the ::error (or any other workflow command's) text, so only those words are the
 // annotation, and every echo on a line is read, not only the first (issue #894, items 1 and 2); a line that
 // prints one in any other form - printf, echo -e, an echo whose text starts outside double quotes - is
 // refused (issue #863's audit, finding N1). The rule judges an annotation only when the whole of it sits
@@ -31,22 +31,40 @@ var auditAnnotationSteps = []string{
 // word-splits on the value's whitespace (issue #863's audit, findings L1 and L1b).
 const auditAnnotationEchoMark = "echo "
 
-// auditAnnotationCommandWords are the workflow commands an annotation's text may start with: a line that says
-// echo and then another word prints no annotation, whatever the rest of it holds (issue #863's review round 3,
-// finding 2). ::warning and ::notice reach the maintainer's log through the same un-escaping of % as ::error,
-// so the rule judges the three alike (issue #894, item 2).
-var auditAnnotationCommandWords = []string{"::error", "::warning", "::notice"}
+// auditAnnotationCommandMark is how a workflow command starts: :: and then a letter, the first of the
+// command's name. A line that says echo and then another word prints no workflow command, whatever the rest of
+// it holds (issue #863's review round 3, finding 2). The runner reads the name case-insensitively and
+// un-escapes % in the data of every command it reads, so an ::ERROR, a ::Warning, a ::group:: or a ::debug::
+// prints a path as raw as an ::error does, and the rule judges every workflow command alike, whatever its name
+// (issue #894, item 2, and its review round, audit finding L3).
+const auditAnnotationCommandMark = "::"
 
-// auditAnnotationCommandWord reports whether word, the first word of the text after echo, starts an
-// annotation.
+// auditAnnotationCommandWord reports whether word, the first word of the text after echo, starts a workflow
+// command: :: and then a letter, in either case.
 func auditAnnotationCommandWord(word string) bool {
-	for _, command := range auditAnnotationCommandWords {
-		if strings.HasPrefix(word, command) {
+	rest, ok := strings.CutPrefix(word, auditAnnotationCommandMark)
+
+	return ok && rest != "" && auditAnnotationLetter(rest[0])
+}
+
+// auditAnnotationLetter reports whether c is an ASCII letter, of either case.
+func auditAnnotationLetter(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// auditAnnotationHoldsACommand reports whether text holds a workflow command anywhere: :: and then a letter.
+func auditAnnotationHoldsACommand(text string) bool {
+	for from := 0; ; {
+		at := strings.Index(text[from:], auditAnnotationCommandMark)
+		if at < 0 {
+			return false
+		}
+
+		from += at + len(auditAnnotationCommandMark)
+		if from < len(text) && auditAnnotationLetter(text[from]) {
 			return true
 		}
 	}
-
-	return false
 }
 
 // auditAnnotationValueExpansions are the expansions an ::error line may print as the step holds them,
@@ -142,6 +160,9 @@ type auditAnnotationRefusal struct {
 // un-escaping of % as ::error, so the rule judges their text too (item 2); and the parentheses inside a
 // $(...)'s own quotes belong to the substitution, so a correct annotation that holds one is accepted, and one
 // whose tr still renders the control characters alone is refused for that tr, naming the whole substitution.
+// Its review round tightens the renderings and the command word: a ${...} rendering is exactly ${, a plain
+// identifier and the tail; a $(...) rendering is one pipeline whose last stage is exactly the tr; a $(( is
+// arithmetic only when it closes in )); and every ::<name> workflow command, its name in either case, is judged.
 func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 	t.Parallel()
 
@@ -708,8 +729,9 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 }
 
 // auditAnnotationRefusals judges one step's lines against the rule, the control characters alone and the raw
-// printings of the annotations it prints: every ::error, ::warning and ::notice on a line, not only the first
-// (issue #882, issue #863's review rounds 2 and 3, issue #894, items 1 and 2).
+// printings of the workflow commands it prints: every ::error, ::warning, ::notice and other ::<name> command on
+// a line, its name in either case, not only the first (issue #882, issue #863's review rounds 2 and 3, issue
+// #894, items 1 and 2, and its review round, audit finding L3).
 func auditAnnotationRefusals(code []string) []auditAnnotationRefusal {
 	var refusals []auditAnnotationRefusal
 
@@ -738,7 +760,7 @@ func auditAnnotationRefusals(code []string) []auditAnnotationRefusal {
 			refusals = append(refusals, auditAnnotationRefusal{
 				line:    i + 1,
 				text:    strings.TrimSpace(line),
-				problem: "prints an ::error, ::warning or ::notice annotation other than as echo \"::error ...\": want every annotation printed as echo \"::error ...\" (or ::warning, ::notice), the one form this rule reads, because printf, echo -e and an echo whose text starts outside its double quotes each print an annotation the rule cannot judge (issue #863's audit, finding N1, issue #894, items 1 and 2)",
+				problem: "prints a workflow command (::error, ::warning, ::notice or any other ::<name>, in either case) other than as echo \"::error ...\": want every workflow command printed as echo \"::<name> ...\", the one form this rule reads, because printf, echo -e and an echo whose text starts outside its double quotes each print a command the rule cannot judge (issue #863's audit, finding N1, issue #894, items 1 and 2, and its review round, audit finding L3)",
 			})
 		}
 
@@ -792,7 +814,7 @@ func auditAnnotationPrintingRefusals(text string, rendered map[string]int, i int
 		refusals = append(refusals, auditAnnotationRefusal{
 			line:    i + 1,
 			text:    printing,
-			problem: "prints the expansion " + printing + " in its annotation: want every ${...} and $(...) an annotation prints to be a rendering (${x//[[:cntrl:]%]/?}, or a pipeline holding tr '[:cntrl:]%' '?'), a variable the step rendered first, or a value that is no path (" + auditAnnotationValueExpansionList() + "): a raw expansion prints a path the runner image or a session chose with its control characters and % as they are, so GitHub un-escapes a %0A in it into a line break, or a newline in it starts a second workflow command (issue #882, issue #863's review round 3, audit finding A1)",
+			problem: "prints the expansion " + printing + " in its annotation: want every ${...} and $(...) an annotation prints to be a rendering (exactly ${<name>//[[:cntrl:]%]/?}, or a $(...) that is one pipeline whose last stage is exactly tr '[:cntrl:]%' '?'), an arithmetic $((...)) that closes in )), a variable the step rendered first, or a value that is no path (" + auditAnnotationValueExpansionList() + "): a raw expansion prints a path the runner image or a session chose with its control characters and % as they are, so GitHub un-escapes a %0A in it into a line break, or a newline in it starts a second workflow command (issue #882, issue #863's review round 3, audit finding A1)",
 		})
 	}
 
@@ -809,7 +831,8 @@ type auditAnnotationEcho struct {
 }
 
 // auditAnnotationEchoes returns every annotation the line prints through echo, in order: the words after an
-// echo whose first word is ::error, ::warning or ::notice. The runner reads the unquoted form as the same
+// echo whose first word is a workflow command, :: and a letter (::error, ::warning, ::notice, ::group::, in
+// either case). The runner reads the unquoted form as the same
 // command, so a line that holds echo ::error ... prints an annotation too - one the rule refuses for being
 // unquoted - and an echo followed by another word prints none, whatever else it holds (issue #863's review
 // round 3, finding 2, and its audit finding L1). A quoted annotation ends at its closing quote, and the line's
@@ -845,10 +868,10 @@ func auditAnnotationEchoes(line string) []auditAnnotationEcho {
 	}
 }
 
-// auditAnnotationUnread reports whether the line prints an annotation the rule cannot read: an ::error,
-// ::warning or ::notice outside every annotation auditAnnotationEchoes read from it, as printf, echo -e or an
-// echo whose text starts outside double quotes print one, on a line that is no comment (issue #863's audit,
-// finding N1, issue #894, items 1 and 2).
+// auditAnnotationUnread reports whether the line prints a workflow command the rule cannot read: a :: and a
+// letter outside every annotation auditAnnotationEchoes read from it, as printf, echo -e or an echo whose text
+// starts outside double quotes print one, on a line that is no comment (issue #863's audit, finding N1, issue
+// #894, items 1 and 2, and its review round, audit finding L3).
 func auditAnnotationUnread(line string, echoes []auditAnnotationEcho) bool {
 	if strings.HasPrefix(strings.TrimSpace(line), "#") {
 		return false
@@ -866,9 +889,7 @@ func auditAnnotationUnread(line string, echoes []auditAnnotationEcho) bool {
 
 	outside.WriteString(line[from:])
 
-	return slices.ContainsFunc(auditAnnotationCommandWords, func(command string) bool {
-		return strings.Contains(outside.String(), command)
-	})
+	return auditAnnotationHoldsACommand(outside.String())
 }
 
 // auditAnnotationClosingQuote returns the byte of after, the words after echo, that closes the double quote
@@ -1251,7 +1272,7 @@ func auditAnnotationAssignmentStartsACommand(line string, at int) bool {
 // auditAnnotationRendering reports whether value is exactly "${<name>//[[:cntrl:]%]/?}": one $, the rendering
 // closing the value, and a name inside it.
 func auditAnnotationRendering(value string) bool {
-	const tail = "//[[:cntrl:]%]/?}"
+	const tail = auditAnnotationRenderingTail
 
 	if len(value) < 2 || !strings.HasPrefix(value, `"`) || !strings.HasSuffix(value, `"`) {
 		return false
@@ -1275,18 +1296,24 @@ func auditAnnotationRendering(value string) bool {
 // annotation: auditAnnotationRefusals refuses an unquoted annotation on its own, before it judges what the
 // line prints (issue #863's audit, finding L1).
 func auditAnnotationExpansionSafe(expansion string, rendered map[string]int, line int) bool {
-	// ${x//[[:cntrl:]%]/?} is the rendering of a path: the control characters and % become ?.
-	if strings.HasPrefix(expansion, "${") && strings.HasSuffix(expansion, "//[[:cntrl:]%]/?}") {
+	// ${x//[[:cntrl:]%]/?} is the rendering of a path: the control characters and % become ?. It is exactly
+	// ${, a plain identifier and the tail, so no default, alternate value or quote inside it prints a raw name
+	// beside the rendering (issue #894's review round, reviewer finding 2 and audit finding M1).
+	if auditAnnotationRenderingExpansion(expansion) {
 		return true
 	}
 
-	// $(... | tr '[:cntrl:]%' '?') is the same rendering, through tr, of a listing's entries.
-	if strings.HasPrefix(expansion, "$(") && strings.Contains(expansion, "tr '[:cntrl:]%' '?'") {
+	// $((...)) is a shell arithmetic value, a number such as the line count of /srv/audit/node.paths, only when
+	// bash reads it as arithmetic: the (( closes in )) at the item's end. A $(( whose inner parenthesis closes
+	// anywhere else is a command substitution running a subshell, judged as any other $(...) below (issue
+	// #894's review round, audit finding L1).
+	if auditAnnotationArithmetic(expansion) {
 		return true
 	}
 
-	// $((...)) is a shell arithmetic value: a number, the line count of /srv/audit/node.paths.
-	if strings.HasPrefix(expansion, "$((") {
+	// $(... | tr '[:cntrl:]%' '?') is the same rendering, through tr, of a listing's entries: one pipeline
+	// whose last stage is that tr (issue #894's review round, reviewer finding 1 and audit finding L2).
+	if auditAnnotationTrPipeline(expansion) {
 		return true
 	}
 
@@ -1322,6 +1349,126 @@ func auditAnnotationExpansionSafe(expansion string, rendered map[string]int, lin
 	}
 
 	return false
+}
+
+// auditAnnotationRenderingTail is what closes the ${...} rendering of a path.
+const auditAnnotationRenderingTail = "//[[:cntrl:]%]/?}"
+
+// auditAnnotationRenderingTr is the last stage of the $(...) rendering of a listing's entries.
+const auditAnnotationRenderingTr = "tr '[:cntrl:]%' '?'"
+
+// auditAnnotationRenderingExpansion reports whether expansion is exactly ${<name>//[[:cntrl:]%]/?}: ${, a
+// plain identifier and the tail, nothing else (issue #894's review round, reviewer finding 2 and audit finding
+// M1).
+func auditAnnotationRenderingExpansion(expansion string) bool {
+	name, ok := strings.CutPrefix(expansion, "${")
+	if !ok {
+		return false
+	}
+
+	name, ok = strings.CutSuffix(name, auditAnnotationRenderingTail)
+	if !ok || name == "" || !auditAnnotationNameStart(name[0]) {
+		return false
+	}
+
+	for i := range len(name) {
+		if !auditAnnotationNameByte(name[i]) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// auditAnnotationArithmetic reports whether expansion is a $((...)) bash reads as arithmetic: the parenthesis
+// after $( closes right before the item's last byte, a ), so the item closes in )). Bash reads a $(( whose
+// inner parenthesis closes anywhere else, as in $((cat /x) ), as a command substitution running a subshell
+// (issue #894's review round, audit finding L1).
+func auditAnnotationArithmetic(expansion string) bool {
+	if !strings.HasPrefix(expansion, "$((") || !strings.HasSuffix(expansion, "))") {
+		return false
+	}
+
+	return auditAnnotationExpansionClose(expansion, 2, '(', ')') == len(expansion)-2
+}
+
+// auditAnnotationTrPipeline reports whether expansion is a $(...) whose body is one pipeline - no ;, &, &&, ||
+// or newline at its top level - and whose last top-level stage is exactly tr '[:cntrl:]%' '?'. Top level is
+// outside quotes, escapes, nested substitutions and subshell parentheses, so a tr that another command's
+// argument spells, or a stage after a command that printed the name as it is, renders nothing the annotation
+// prints (issue #894's review round, reviewer finding 1 and audit finding L2).
+func auditAnnotationTrPipeline(expansion string) bool {
+	if !strings.HasPrefix(expansion, "$(") || !strings.HasSuffix(expansion, ")") {
+		return false
+	}
+
+	body := expansion[2 : len(expansion)-1]
+	last := 0
+	depth := 0
+
+	for i := 0; i < len(body); i++ {
+		switch body[i] {
+		case '\\':
+			i++
+		case '\'':
+			end := strings.IndexByte(body[i+1:], '\'')
+			if end < 0 {
+				return false
+			}
+
+			i += end + 1
+		case '"':
+			end := auditAnnotationClosingQuote(body[i:])
+			if end < 0 {
+				return false
+			}
+
+			i += end
+		case '`':
+			end := strings.IndexByte(body[i+1:], '`')
+			if end < 0 {
+				return false
+			}
+
+			i += end + 1
+		case '$':
+			if i+1 >= len(body) || body[i+1] != '(' && body[i+1] != '{' {
+				continue
+			}
+
+			open, close := byte('('), byte(')')
+			if body[i+1] == '{' {
+				open, close = '{', '}'
+			}
+
+			end := auditAnnotationExpansionClose(body, i+1, open, close)
+			if end < 0 {
+				return false
+			}
+
+			i = end
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case ';', '&', '\n':
+			if depth == 0 {
+				return false
+			}
+		case '|':
+			if depth != 0 {
+				continue
+			}
+
+			if i+1 < len(body) && body[i+1] == '|' {
+				return false
+			}
+
+			last = i + 1
+		}
+	}
+
+	return last > 0 && strings.TrimSpace(body[last:]) == auditAnnotationRenderingTr
 }
 
 // auditAnnotationValueExpansionList returns the value expansions the ::error lines may print, for a refusal's
