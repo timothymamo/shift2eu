@@ -244,10 +244,11 @@ The generator refuses a program holding the delimiter line.
   get-value project`, discard their stderr); that is the CLI's own error text, which can name what
   the API answered, left unfiltered as when the CLI is run by hand. And the build's `jq -n -f
   "$program"` writes its own stderr, in whose error messages jq prints U+0080-U+009F raw. Issue #887
-  covers capturing both, the calls outside a step and the build's jq. The refusals that echo the value they refuse (above) still
-  go through `say`, not `show_err`, on purpose: `has_control` has already refused every control but a
-  lone C1 byte in that value, which `show_err` would turn into U+FFFD, and the value is the visitor's
-  own option, environment or CLI configuration, not an answer from an API.
+  covers capturing both, the calls outside a step and the build's jq. The refusals that echo the
+  value they refuse (above) still go through `say`, not `show_err`, on purpose: `has_control` has
+  already refused every control but a lone C1 byte in that value, which `show_err` would turn into
+  U+FFFD, and the value is the visitor's own option, environment or CLI configuration, not an answer
+  from an API.
 - **What the script writes.** It runs under `umask 077`: the raw output's directories are `0700` and its
   files and the inventory `0600`, readable by the visitor alone, as they name the account's resources.
   The temporary directory for the embedded program is made only after the collect, so a `mktemp -d`
