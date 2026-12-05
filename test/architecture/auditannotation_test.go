@@ -533,6 +533,162 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 				`echo "::error title=Audit model::the ::error line the check prints names the path: see runbook step 10"`,
 			},
 		},
+		// The ${...} rendering is exactly ${, a plain identifier and //[[:cntrl:]%]/?}: a substitution that only
+		// starts and ends with those bytes is no rendering, whatever its own quotes and braces make a prefix and
+		// suffix test of the whole item read (issue #894's review round, reviewer finding 2 and audit finding M1).
+		// In each row below bash prints the substitution's value as it is - a quote the substitution opens closes
+		// inside it, so the rendering's tail follows a raw ${node} as literal text - and the rule names the whole
+		// item the line prints, as it names every other rendering and expansion it refuses.
+		{
+			name: "a rendering whose ${x:-...} opens a single quote the text closes before the rendering ends",
+			code: []string{
+				`echo "::error title=Audit model::found ${x:-'}${node}'//[[:cntrl:]%]/?}: see runbook step 10"`,
+			},
+			want: []string{"${x:-'}${node}'//[[:cntrl:]%]/?}"},
+		},
+		{
+			name: "a rendering whose ${x:-...} opens a double quote the text closes before the rendering ends",
+			code: []string{
+				`echo "::error title=Audit model::found ${x:-"}${node}"//[[:cntrl:]%]/?}: see runbook step 10"`,
+			},
+			want: []string{`${x:-"}${node}"//[[:cntrl:]%]/?}`},
+		},
+		{
+			name: "a rendering nested inside another name's default value",
+			code: []string{
+				`echo "::error title=Audit model::${x:-${node}//[[:cntrl:]%]/?}see runbook step 10"`,
+			},
+			want: []string{"${x:-${node}//[[:cntrl:]%]/?}"},
+		},
+		{
+			name: "a rendering nested inside another name's alternate value",
+			code: []string{
+				`echo "::error title=Audit model::${x:+"${node}"//[[:cntrl:]%]/?}see runbook step 10"`,
+			},
+			want: []string{`${x:+"${node}"//[[:cntrl:]%]/?}`},
+		},
+		// A $(...) is the same rendering only when its last top-level pipeline stage is exactly
+		// tr '[:cntrl:]%' '?' and no ;, && or || splits the substitution at top level: a tr that another word of
+		// the substitution spells, or one stage that runs after a command which printed the name as it is,
+		// renders nothing the annotation prints (issue #894's review round, reviewer finding 1 and audit finding
+		// L2). The rule names the whole substitution it refuses, never the tr alone, as it names a $(...) whose
+		// tr renders the control characters alone.
+		{
+			name: "a $(...) whose first command prints the name and whose last command's tr renders nothing of it",
+			code: []string{
+				`echo "::error title=Audit model::$(printf '%s' "a)"; echo "${node}"; print x | tr '[:cntrl:]%' '?')"`,
+			},
+			want: []string{`$(printf '%s' "a)"; echo "${node}"; print x | tr '[:cntrl:]%' '?')`},
+		},
+		{
+			name: "a $(...) whose echo prints the name and whose last stage renders true's output",
+			code: []string{
+				`echo "::error title=Audit model::$(echo "${node}"; true | tr '[:cntrl:]%' '?')see runbook step 10"`,
+			},
+			want: []string{`$(echo "${node}"; true | tr '[:cntrl:]%' '?')`},
+		},
+		{
+			name: "a $(...) whose tr is only a word of another command's argument",
+			code: []string{
+				`echo "::error title=Audit model::$(cat /x; : "tr '[:cntrl:]%' '?'")see runbook step 10"`,
+			},
+			want: []string{`$(cat /x; : "tr '[:cntrl:]%' '?'")`},
+		},
+		{
+			name: "a $(...) whose tr stands after a && stage",
+			code: []string{
+				`echo "::error title=Audit model::$(printf '%s' "${node}" && printf '%s' "x" | tr '[:cntrl:]%' '?')see runbook step 10"`,
+			},
+			want: []string{`$(printf '%s' "${node}" && printf '%s' "x" | tr '[:cntrl:]%' '?')`},
+		},
+		{
+			name: "a $(...) whose tr stands after a || stage",
+			code: []string{
+				`echo "::error title=Audit model::$(printf '%s' "${node}" || printf '%s' "x" | tr '[:cntrl:]%' '?')see runbook step 10"`,
+			},
+			want: []string{`$(printf '%s' "${node}" || printf '%s' "x" | tr '[:cntrl:]%' '?')`},
+		},
+		{
+			name: "a $(...) whose one pipeline renders the name through tr",
+			code: []string{
+				`echo "::error title=Audit model::found $(printf '%s' "${node}" | tr '[:cntrl:]%' '?') here: see runbook step 10"`,
+			},
+		},
+		// $((...)) is a shell arithmetic value only when what it holds is arithmetic: the rule reads the $(()
+		// prefix alone today, so a $(( that runs a command through a subshell is accepted as a number (issue
+		// #894's review round, audit finding L1). The workflow prints one arithmetic value - the node set
+		// check's count of the recorded nodes, which nests its $(...) inside the $((...) and the existing row "a
+		// quoted annotation whose nested substitutions hold inner quotes" already keeps - so the accepted
+		// direction is pinned here on the same kind of value, a number no raw expansion hides behind.
+		{
+			name: "an arithmetic value that runs a command through a subshell",
+			code: []string{
+				`echo "::error title=Audit model::found $((cat /srv/audit/node.paths) ): see runbook step 10"`,
+			},
+			want: []string{"$((cat /srv/audit/node.paths) )"},
+		},
+		{
+			name: "an arithmetic value the step counts",
+			code: []string{
+				`echo "::error title=Audit model::the upload action's tree check counted $((found + 1)) entries: see runbook step 10"`,
+			},
+		},
+		// The runner reads a workflow command's name case-insensitively, and it un-escapes % in the data of
+		// every command it reads, not only of ::error, ::warning and ::notice: an ::ERROR or a ::group:: prints
+		// the path it holds as raw as their ::error twin does (issue #894's review round, audit finding L3). The
+		// workflow prints no command of another name today - each of its 100 annotations is an echo "::error -
+		// so judging them creates no false refusal on it.
+		{
+			name: "an ::ERROR annotation printing a raw expansion",
+			code: []string{
+				`echo "::ERROR title=Audit model::found ${node}: see runbook step 10"`,
+			},
+			want: []string{"${node}"},
+		},
+		{
+			name: "a ::Warning annotation printing a raw expansion",
+			code: []string{
+				`echo "::Warning title=Audit model::found ${node}: see runbook step 10"`,
+			},
+			want: []string{"${node}"},
+		},
+		{
+			name: "a ::group:: command printing a raw expansion",
+			code: []string{
+				`echo "::group::found ${node}"`,
+			},
+			want: []string{"${node}"},
+		},
+		{
+			name: "a ::debug:: command printing a raw expansion",
+			code: []string{
+				`echo "::debug::found ${node}"`,
+			},
+			want: []string{"${node}"},
+		},
+		// An echo inside another echo's quoted text is that echo's text, not a command, so it prints no
+		// annotation and must not be judged as one (issue #894's review round, audit finding L4). The line below
+		// is the one real echo printing plain text: bash prints x echo ::error ::safe; <node> as one line, which
+		// starts no workflow command, so the line is accepted. No shape of it escapes the rule's refusals
+		// either: a false echo whose text is left unquoted, or whose quote does not end the echo, is refused as
+		// the line it is, and one that closes at the real quote hands the rest of the line back to the rule,
+		// which reads the real annotation a shell runs there.
+		{
+			name: "an echo inside another echo's quoted text, which prints no annotation",
+			code: []string{
+				`echo "x echo "::error ::safe"; ${node}"`,
+			},
+		},
+		// A line's second annotation is judged as the first, and the forms a first annotation may take are the
+		// forms a second may take too: a ::notice after an ::error, each a correct echo "::notice ..." whose
+		// text holds no expansion, prints no raw path, so the line is accepted (issue #894's review round,
+		// reviewer finding 4, the accept direction of the second-annotation gap item 1 closed).
+		{
+			name: "a ::notice annotation after an ::error annotation, neither printing an expansion",
+			code: []string{
+				`echo "::error title=Audit model::the first here: see runbook step 10"; echo "::notice title=Audit model::the second here: see runbook step 10"`,
+			},
+		},
 	}
 
 	for _, tc := range tests {
