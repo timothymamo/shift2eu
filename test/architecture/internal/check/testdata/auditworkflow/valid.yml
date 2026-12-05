@@ -1572,9 +1572,11 @@ jobs:
       # name them immutable, so no process of the session can replace a file the verify step let through
       # (issue #863, ADR 0040, issue #853 item 11). The paths are the ones the record step resolved: the runner
       # root and every node on the lines of /srv/audit/node.paths, and the action's tree by the path the
-      # record step digests. chown, chmod, chattr and lsattr run by their absolute paths, as the job's other
-      # tools do, and each tree and each directory prints the owner, the mode and the flags it was given, so
-      # the maintainer's first hosted run reads what the step set.
+      # record step digests. chown, chmod and chattr run by their absolute paths, as the job's other tools do,
+      # each under the guard that names the check when it fails, so a failure of the first hosted run is the
+      # immutability check's ::error line and not a tool's stderr; each tree and each directory prints the
+      # owner, the mode and the flags it was given, so the maintainer's first hosted run reads what the step
+      # set.
       - name: Make the upload action's tree and the runner's node immutable
         timeout-minutes: 5
         run: |
@@ -1594,13 +1596,22 @@ jobs:
           externals="${trees[1]%/*}"
           parents+=("${externals}" "${runner}" "${runner%/*}")
           for tree in "${trees[@]}"; do
-            sudo /usr/bin/chown -R root:root -- "${tree}"
-            sudo /usr/bin/chmod -R a-w -- "${tree}"
+            if ! sudo /usr/bin/chown -R root:root -- "${tree}"; then
+              echo "::error title=Audit model::the immutability check could not make ${tree//[[:cntrl:]%]/?} root-owned: see runbook step 10"
+              exit 1
+            fi
+            if ! sudo /usr/bin/chmod -R a-w -- "${tree}"; then
+              echo "::error title=Audit model::the immutability check could not make ${tree//[[:cntrl:]%]/?} read-only: see runbook step 10"
+              exit 1
+            fi
             info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${tree}")" || info="owner and mode unreadable"
             echo "the immutable tree ${tree//[[:cntrl:]%]/?}: ${info}"
           done
           for parent in "${parents[@]}"; do
-            sudo /usr/bin/chattr +i -- "${parent}"
+            if ! sudo /usr/bin/chattr +i -- "${parent}"; then
+              echo "::error title=Audit model::the immutability check could not set the i flag on ${parent//[[:cntrl:]%]/?}: see runbook step 10"
+              exit 1
+            fi
             if ! flags="$(/usr/bin/lsattr -d -- "${parent}")"; then
               echo "::error title=Audit model::the immutability check could not read the flags of ${parent//[[:cntrl:]%]/?}: see runbook step 10"
               exit 1
@@ -1814,12 +1825,13 @@ jobs:
             trees+=("${node%/bin/node}")
           done
           for tree in "${trees[@]}"; do
-            if ! offenders="$(find "${tree}" \( -not -user root -o -not -group root -o -perm /222 \) -printf '%u:%g %m %p\n' 2>/dev/null)"; then
+            if ! offenders="$(find "${tree}" \( -not -user root -o -not -group root -o \( -not -type l -perm /222 \) \) -printf '%u:%g %m %p\n' 2>/dev/null)"; then
               echo "::error title=Audit model::the immutability check could not read the tree ${tree//[[:cntrl:]%]/?}: see runbook step 10"
               exit 1
             fi
+            offenders="${offenders//"${nl}"/ }"
             if [ -n "${offenders}" ]; then
-              echo "::error title=Audit model::the immutability check found ${offenders//"${nl}"/ } in the tree ${tree//[[:cntrl:]%]/?}, want root:root with no write bit on every entry: see runbook step 10"
+              echo "::error title=Audit model::the immutability check found ${offenders//[[:cntrl:]%]/?} in the tree ${tree//[[:cntrl:]%]/?}, want root:root with no write bit on every entry: see runbook step 10"
               exit 1
             fi
             info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${tree}")" || info="owner and mode unreadable"

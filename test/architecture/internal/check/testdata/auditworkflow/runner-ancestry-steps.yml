@@ -321,12 +321,13 @@
             trees+=("${node%/bin/node}")
           done
           for tree in "${trees[@]}"; do
-            if ! offenders="$(find "${tree}" \( -not -user root -o -not -group root -o -perm /222 \) -printf '%u:%g %m %p\n' 2>/dev/null)"; then
+            if ! offenders="$(find "${tree}" \( -not -user root -o -not -group root -o \( -not -type l -perm /222 \) \) -printf '%u:%g %m %p\n' 2>/dev/null)"; then
               echo "::error title=Audit model::the immutability check could not read the tree ${tree//[[:cntrl:]%]/?}: see runbook step 10"
               exit 1
             fi
+            offenders="${offenders//"${nl}"/ }"
             if [ -n "${offenders}" ]; then
-              echo "::error title=Audit model::the immutability check found ${offenders//"${nl}"/ } in the tree ${tree//[[:cntrl:]%]/?}, want root:root with no write bit on every entry: see runbook step 10"
+              echo "::error title=Audit model::the immutability check found ${offenders//[[:cntrl:]%]/?} in the tree ${tree//[[:cntrl:]%]/?}, want root:root with no write bit on every entry: see runbook step 10"
               exit 1
             fi
             info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${tree}")" || info="owner and mode unreadable"

@@ -2,8 +2,10 @@ package check_test
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -17,8 +19,12 @@ import (
 // root and the nodes the record step resolved into /srv/audit/node.paths, makes the upload action's tree and
 // each node's directory root's (chown -R root:root) and read-only (chmod -R a-w), and makes the directories
 // whose entries name them immutable (chattr +i), so nothing can be renamed, unlinked or given a new entry
-// under them either. The verify step then also checks the owner, the mode and the immutable flag, and refuses
-// any difference before the upload action's code runs (issue #853, item 11; ADR 0040).
+// under them either. Each of those three calls is a guard that names the check, never a bare sudo the step's
+// set -e would end on the tool's stderr. The verify step then also checks the owner, the mode and the
+// immutable flag, and refuses any difference before the upload action's code runs (issue #853, item 11; ADR
+// 0040). Its mode test reads no link's own mode: a link's is always 0777 and chmod -R a-w cannot change it,
+// and the runner's node directory ships bin/npm, bin/npx and bin/corepack as links (issue #869), so the
+// owner test keeps them and the mode test leaves them out.
 //
 // The step's lines are pinned, as the record and the verify step's are: every line of its script must be the
 // pinned line at its place, and a line changed, dropped or added is refused. The step re-resolves nothing:
@@ -37,13 +43,36 @@ const auditModelImmutableBlock = "      - name: " + auditModelImmutableStep + "\
 	"        run: |\n" +
 	auditModelImmutableScript
 
+// auditModelImmutableChown, auditModelImmutableChmod and auditModelImmutableChattr are the new step's three
+// sudo calls, each under the guard that names the check when it fails (issue #863): under set -e alone a bare
+// call ends the step on the tool's own line and with the tool's stderr, so nothing tells the maintainer that
+// the runbook's step 10 is what the run failed on, and the runbook's "immutability check" title is where the
+// next hosted run looks first. The chown and the chmod name the tree, and the chattr the directory, whose
+// control characters and % are replaced by ?, so a name holding a newline cannot start a second workflow
+// command.
+const (
+	auditModelImmutableChown = `            if ! sudo /usr/bin/chown -R root:root -- "${tree}"; then
+              echo "::error title=Audit model::the immutability check could not make ${tree//[[:cntrl:]%]/?} root-owned: see runbook step 10"
+              exit 1
+            fi`
+	auditModelImmutableChmod = `            if ! sudo /usr/bin/chmod -R a-w -- "${tree}"; then
+              echo "::error title=Audit model::the immutability check could not make ${tree//[[:cntrl:]%]/?} read-only: see runbook step 10"
+              exit 1
+            fi`
+	auditModelImmutableChattr = `            if ! sudo /usr/bin/chattr +i -- "${parent}"; then
+              echo "::error title=Audit model::the immutability check could not set the i flag on ${parent//[[:cntrl:]%]/?}: see runbook step 10"
+              exit 1
+            fi`
+)
+
 // auditModelImmutableScript is the new step's script, line by line (issue #863): the runner root and every
 // node path the record step installed, read back from /srv/audit/node.paths, never re-resolved; the upload
 // action's tree the record step digests and each node's directory, chowned to root:root and made read-only;
 // the directories whose entries name those trees, made immutable; and, for each tree and each directory, one
 // plain line with the owner, the mode and the flags it was given, so a failure of the first hosted run is
 // read from one log. chown, chmod, chattr and lsattr are run by their absolute paths, as the job's other
-// tools are.
+// tools are, and each of the three sudo calls is a guard of its own, so its failure ends the step on the
+// immutability check's line and never on the tool's.
 const auditModelImmutableScript = "          set -euo pipefail\n" +
 	"          nl=$'\\n'\n" +
 	"          recorded=\"$(cat /srv/audit/node.paths)\" || { echo \"::error title=Audit model::the immutability check could not read /srv/audit/node.paths, the paths the record step resolved: see runbook step 10\"; exit 1; }\n" +
@@ -60,13 +89,13 @@ const auditModelImmutableScript = "          set -euo pipefail\n" +
 	"          externals=\"${trees[1]%/*}\"\n" +
 	"          parents+=(\"${externals}\" \"${runner}\" \"${runner%/*}\")\n" +
 	"          for tree in \"${trees[@]}\"; do\n" +
-	"            sudo /usr/bin/chown -R root:root -- \"${tree}\"\n" +
-	"            sudo /usr/bin/chmod -R a-w -- \"${tree}\"\n" +
+	auditModelImmutableChown + "\n" +
+	auditModelImmutableChmod + "\n" +
 	"            info=\"$(stat -c 'owner %u (%U), mode %a (%A)' -- \"${tree}\")\" || info=\"owner and mode unreadable\"\n" +
 	"            echo \"the immutable tree ${tree//[[:cntrl:]%]/?}: ${info}\"\n" +
 	"          done\n" +
 	"          for parent in \"${parents[@]}\"; do\n" +
-	"            sudo /usr/bin/chattr +i -- \"${parent}\"\n" +
+	auditModelImmutableChattr + "\n" +
 	"            if ! flags=\"$(/usr/bin/lsattr -d -- \"${parent}\")\"; then\n" +
 	"              echo \"::error title=Audit model::the immutability check could not read the flags of ${parent//[[:cntrl:]%]/?}: see runbook step 10\"\n" +
 	"              exit 1\n" +
@@ -76,22 +105,37 @@ const auditModelImmutableScript = "          set -euo pipefail\n" +
 	"            echo \"the immutable directory ${parent//[[:cntrl:]%]/?}: ${info}, flags ${flags}\"\n" +
 	"          done\n"
 
+// auditModelVerifyOffendersFind, auditModelVerifyOffendersSplit and auditModelVerifyOffendersEcho are the
+// verify step's reading of a tree's offenders, as the accepted shape writes them (issue #863): find names every
+// entry that is no link's mode test - a link's own mode is always 0777 and chmod -R a-w cannot change it, so
+// the mode test leaves links out and the owner test keeps them in (the runner's node directory ships
+// bin/npm, bin/npx and bin/corepack as links, ADR 0040, issue #869) - and the echo joins the entries' lines
+// into one, then replaces what a name holds beyond a plain one, control characters and % included, so a path
+// the session chose cannot break the annotation's text over lines nor start a second workflow command.
+const (
+	auditModelVerifyOffendersFind  = `            if ! offenders="$(find "${tree}" \( -not -user root -o -not -group root -o \( -not -type l -perm /222 \) \) -printf '%u:%g %m %p\n' 2>/dev/null)"; then`
+	auditModelVerifyOffendersSplit = `            offenders="${offenders//"${nl}"/ }"`
+	auditModelVerifyOffendersEcho  = `              echo "::error title=Audit model::the immutability check found ${offenders//[[:cntrl:]%]/?} in the tree ${tree//[[:cntrl:]%]/?}, want root:root with no write bit on every entry: see runbook step 10"`
+)
+
 // auditModelVerifyImmutableChecks is the verify step's immutability checks, whole, as the accepted shape
 // writes them (issue #863): every entry of the upload action's tree and of each node's directory is root:root
-// with no write bit, and each directory whose entry names those trees carries the immutable flag the step
-// before the session set. Each tree and each directory is printed with what the step found, and any
-// difference is one ::error line that names it and fails the step before the upload action's code runs.
+// with no write bit, a link's owner aside, and each directory whose entry names those trees carries the
+// immutable flag the step before the session set. Each tree and each directory is printed with what the step
+// found, and any difference is one ::error line that names it and fails the step before the upload action's
+// code runs.
 const auditModelVerifyImmutableChecks = "          trees=(\"/home/runner/work/_actions/actions/upload-artifact\")\n" +
 	"          for node in \"${nodes[@]}\"; do\n" +
 	"            trees+=(\"${node%/bin/node}\")\n" +
 	"          done\n" +
 	"          for tree in \"${trees[@]}\"; do\n" +
-	"            if ! offenders=\"$(find \"${tree}\" \\( -not -user root -o -not -group root -o -perm /222 \\) -printf '%u:%g %m %p\\n' 2>/dev/null)\"; then\n" +
+	auditModelVerifyOffendersFind + "\n" +
 	"              echo \"::error title=Audit model::the immutability check could not read the tree ${tree//[[:cntrl:]%]/?}: see runbook step 10\"\n" +
 	"              exit 1\n" +
 	"            fi\n" +
+	auditModelVerifyOffendersSplit + "\n" +
 	"            if [ -n \"${offenders}\" ]; then\n" +
-	"              echo \"::error title=Audit model::the immutability check found ${offenders//\"${nl}\"/ } in the tree ${tree//[[:cntrl:]%]/?}, want root:root with no write bit on every entry: see runbook step 10\"\n" +
+	auditModelVerifyOffendersEcho + "\n" +
 	"              exit 1\n" +
 	"            fi\n" +
 	"            info=\"$(stat -c 'owner %u (%U), mode %a (%A)' -- \"${tree}\")\" || info=\"owner and mode unreadable\"\n" +
@@ -169,15 +213,34 @@ func TestAuditWorkflowPinsTheImmutableUploadTreeStep(t *testing.T) {
 	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
 	accepted := check.AuditWorkflow([]byte(acceptedWorkflow))
 
-	// withoutTheLine returns the accepted workflow with the immutable step's pinned line pinned - found by its
-	// text, its indentation aside - replaced by line, or removed from the step's block when line is "": the
-	// step's block is the anchor, so the case cannot rewrite another step's line of the same words.
-	withoutTheLine := func(t *testing.T, pinned, line string) string {
+	// withoutTheLines returns the accepted workflow with the immutable step's pinned lines - one line, or a run
+	// of consecutive lines, found by the first line's text, indentation aside - replaced by line, or removed from
+	// the step's block when line is "": the step's block is the anchor, so the case cannot rewrite another
+	// step's lines of the same words.
+	withoutTheLines := func(t *testing.T, pinned, line string) string {
 		t.Helper()
 
 		block := strings.Split(strings.TrimSuffix(auditModelImmutableBlock, "\n"), "\n")
+		want := strings.Split(strings.TrimSuffix(pinned, "\n"), "\n")
 
-		at := slices.IndexFunc(block, func(l string) bool { return strings.HasPrefix(strings.TrimSpace(l), strings.TrimSpace(pinned)) })
+		at := -1
+
+		for i := 0; i+len(want) <= len(block) && at < 0; i++ {
+			if !strings.HasPrefix(strings.TrimSpace(block[i]), strings.TrimSpace(want[0])) {
+				continue
+			}
+
+			at = i
+
+			for j, w := range want[1:] {
+				if strings.TrimSpace(block[i+1+j]) != strings.TrimSpace(w) {
+					at = -1
+
+					break
+				}
+			}
+		}
+
 		if at < 0 {
 			t.Fatalf("the pinned immutable step holds no line %q, want the line the case rewrites (issue #863)", pinned)
 		}
@@ -187,9 +250,26 @@ func TestAuditWorkflowPinsTheImmutableUploadTreeStep(t *testing.T) {
 			replacement = []string{line}
 		}
 
-		mutated := strings.Join(slices.Concat(block[:at], replacement, block[at+1:]), "\n") + "\n"
+		mutated := strings.Join(slices.Concat(block[:at], replacement, block[at+len(want):]), "\n") + "\n"
 
 		return mutate(t, acceptedWorkflow, auditModelImmutableBlock, mutated)
+	}
+
+	// withoutTheCauseLine returns one of the step's sudo guards without its ::error line, the guard, its exit 1
+	// and its fi left: a case about a failure the run reads as the tool's stderr alone (issue #863).
+	withoutTheCauseLine := func(t *testing.T, guard string) string {
+		t.Helper()
+
+		lines := strings.Split(guard, "\n")
+
+		at := slices.IndexFunc(lines, func(l string) bool {
+			return strings.Contains(l, `echo "::error title=Audit model::the immutability check could not`)
+		})
+		if at < 0 {
+			t.Fatalf("the pinned guard %q holds no ::error line, want the line the case drops (issue #863)", guard)
+		}
+
+		return strings.Join(slices.Concat(lines[:at], lines[at+1:]), "\n")
 	}
 
 	// withoutTheVerifyLine returns the accepted workflow with the verify step's pinned check at its place
@@ -233,112 +313,160 @@ func TestAuditWorkflowPinsTheImmutableUploadTreeStep(t *testing.T) {
 		},
 		{
 			name: "an immutable step that reads no recorded path",
-			doc:  withoutTheLine(t, `recorded="$(cat /srv/audit/node.paths)" || {`, `          recorded="" || { echo "::error title=Audit model::the immutability check could not read /srv/audit/node.paths: see runbook step 10"; exit 1; }`),
+			doc:  withoutTheLines(t, `recorded="$(cat /srv/audit/node.paths)" || {`, `          recorded="" || { echo "::error title=Audit model::the immutability check could not read /srv/audit/node.paths: see runbook step 10"; exit 1; }`),
 			want: []string{auditModelImmutableStep, "/srv/audit/node.paths"},
 			what: "the immutable step that reads no runner root and no node from /srv/audit/node.paths, so it resolves the paths itself: a second resolution is a second rule to hold (issue #863)",
 		},
 		{
 			name: "an immutable step that gives nothing to root",
-			doc:  withoutTheLine(t, `sudo /usr/bin/chown -R root:root -- "${tree}"`, ""),
+			doc:  withoutTheLines(t, auditModelImmutableChown, ""),
 			want: []string{auditModelImmutableStep, "/usr/bin/chown -R root:root"},
 			what: "the immutable step that leaves the trees the runner user's, so the session can replace every file the digests cover (issue #863)",
 		},
 		{
 			name: "an immutable step that removes no write bit",
-			doc:  withoutTheLine(t, `sudo /usr/bin/chmod -R a-w -- "${tree}"`, `            sudo /usr/bin/chmod -R a+rX -- "${tree}"`),
+			doc:  withoutTheLines(t, auditModelImmutableChmod, strings.Replace(auditModelImmutableChmod, "chmod -R a-w", "chmod -R a+rX", 1)),
 			want: []string{auditModelImmutableStep, "chmod -R a-w"},
 			what: "the immutable step that leaves the trees writable by the user the session runs as (issue #863)",
 		},
 		{
 			name: "an immutable step whose chmod keeps the user's write bit",
-			doc:  withoutTheLine(t, `sudo /usr/bin/chmod -R a-w -- "${tree}"`, `            sudo /usr/bin/chmod -R a-w,u+w -- "${tree}"`),
+			doc:  withoutTheLines(t, auditModelImmutableChmod, strings.Replace(auditModelImmutableChmod, "chmod -R a-w", "chmod -R a-w,u+w", 1)),
 			want: []string{auditModelImmutableStep, "chmod -R a-w"},
 			what: "the immutable step that gives the user's write bit straight back, so a file of the tree stays the session's to replace (issue #863)",
 		},
 		{
 			name: "an immutable step that chowns through no sudo",
-			doc:  withoutTheLine(t, `sudo /usr/bin/chown -R root:root -- "${tree}"`, `            /usr/bin/chown -R root:root -- "${tree}"`),
+			doc:  withoutTheLines(t, auditModelImmutableChown, strings.Replace(auditModelImmutableChown, "sudo /usr/bin/chown", "/usr/bin/chown", 1)),
 			want: []string{auditModelImmutableStep, "sudo /usr/bin/chown -R root:root"},
 			what: "the immutable step's chown without sudo, which the runner's user cannot run: it fails the step on chown's own line rather than naming the check (issue #863)",
 		},
 		{
 			name: "an immutable step that chowns by no absolute path",
-			doc:  withoutTheLine(t, `sudo /usr/bin/chown -R root:root -- "${tree}"`, `            sudo chown -R root:root -- "${tree}"`),
+			doc:  withoutTheLines(t, auditModelImmutableChown, strings.Replace(auditModelImmutableChown, "/usr/bin/chown", "chown", 1)),
 			want: []string{auditModelImmutableStep, "/usr/bin/chown -R root:root"},
 			what: "the immutable step's chown resolved through PATH, a word the runner's user can put ahead of /usr/bin's (issue #863)",
 		},
 		{
+			name: "an immutable step that chowns with no ::error line",
+			doc:  withoutTheLines(t, auditModelImmutableChown, `            sudo /usr/bin/chown -R root:root -- "${tree}"`),
+			want: []string{auditModelImmutableStep, "sudo /usr/bin/chown -R root:root", "if !"},
+			what: "the immutable step's chown without the guard that names the check, so under set -e a chown that fails ends the step on the tool's own stderr and the runbook's immutability check title names nothing the maintainer can look for (issue #863)",
+		},
+		{
+			name: "an immutable step that names no cause for a failed chown",
+			doc:  withoutTheLines(t, auditModelImmutableChown, withoutTheCauseLine(t, auditModelImmutableChown)),
+			want: []string{auditModelImmutableStep, "could not make", "root-owned"},
+			what: "the immutable step's guard without its ::error line, so a chown that fails ends the step with no line naming the check nor runbook step 10 (issue #863)",
+		},
+		{
+			name: "an immutable step that chmods with no ::error line",
+			doc:  withoutTheLines(t, auditModelImmutableChmod, `            sudo /usr/bin/chmod -R a-w -- "${tree}"`),
+			want: []string{auditModelImmutableStep, "sudo /usr/bin/chmod -R a-w", "if !"},
+			what: "the immutable step's chmod without the guard that names the check, so a chmod that fails ends the step on the tool's own stderr (issue #863)",
+		},
+		{
 			name: "an immutable step that sets no immutable flag",
-			doc:  withoutTheLine(t, `sudo /usr/bin/chattr +i -- "${parent}"`, ""),
+			doc:  withoutTheLines(t, auditModelImmutableChattr, ""),
 			want: []string{auditModelImmutableStep, "/usr/bin/chattr +i"},
 			what: "the immutable step that makes the trees root's and read-only but leaves the directories whose entries name them writable, so the session can rename or unlink the trees themselves (issue #863)",
 		},
 		{
 			name: "an immutable step that turns the immutable flag off",
-			doc:  withoutTheLine(t, `sudo /usr/bin/chattr +i -- "${parent}"`, `            sudo /usr/bin/chattr -i -- "${parent}"`),
+			doc:  withoutTheLines(t, auditModelImmutableChattr, strings.Replace(auditModelImmutableChattr, "/usr/bin/chattr +i", "/usr/bin/chattr -i", 1)),
 			want: []string{auditModelImmutableStep, "/usr/bin/chattr +i"},
 			what: "the immutable step's chattr that takes the flag off in place of setting it (issue #863)",
 		},
 		{
 			name: "an immutable step that chatters by no absolute path",
-			doc:  withoutTheLine(t, `sudo /usr/bin/chattr +i -- "${parent}"`, `            sudo chattr +i -- "${parent}"`),
+			doc:  withoutTheLines(t, auditModelImmutableChattr, strings.Replace(auditModelImmutableChattr, "/usr/bin/chattr", "chattr", 1)),
 			want: []string{auditModelImmutableStep, "/usr/bin/chattr +i"},
 			what: "the immutable step's chattr resolved through PATH (issue #863)",
 		},
 		{
+			name: "an immutable step that chatters with no ::error line",
+			doc:  withoutTheLines(t, auditModelImmutableChattr, `            sudo /usr/bin/chattr +i -- "${parent}"`),
+			want: []string{auditModelImmutableStep, "sudo /usr/bin/chattr +i", "if !"},
+			what: "the immutable step's chattr without the guard that names the check, so a chattr that fails ends the step on the tool's own stderr and leaves the directories whose entries name the trees writable with no line saying so (issue #863)",
+		},
+		{
 			name: "an immutable step that reads no flags",
-			doc:  withoutTheLine(t, `if ! flags="$(/usr/bin/lsattr -d -- "${parent}")"; then`, `            if ! flags=""; then`),
+			doc:  withoutTheLines(t, `if ! flags="$(/usr/bin/lsattr -d -- "${parent}")"; then`, `            if ! flags=""; then`),
 			want: []string{auditModelImmutableStep, "/usr/bin/lsattr -d"},
 			what: "the immutable step that reads no lsattr flags, so the first hosted run cannot show whether the flag was set nor whether the filesystem carries it (issue #863)",
 		},
 		{
 			name: "an immutable step that prints no owner and mode",
-			doc:  withoutTheLine(t, `echo "the immutable tree ${tree//[[:cntrl:]%]/?}: ${info}"`, ""),
+			doc:  withoutTheLines(t, `echo "the immutable tree ${tree//[[:cntrl:]%]/?}: ${info}"`, ""),
 			want: []string{auditModelImmutableStep, "the immutable tree"},
 			what: "the immutable step that prints neither the owner nor the mode it set, which the maintainer's first hosted run reads (issue #863)",
 		},
 		{
 			name: "an immutable step that prints no flags",
-			doc:  withoutTheLine(t, `echo "the immutable directory ${parent//[[:cntrl:]%]/?}: ${info}, flags ${flags}"`, ""),
+			doc:  withoutTheLines(t, `echo "the immutable directory ${parent//[[:cntrl:]%]/?}: ${info}, flags ${flags}"`, ""),
 			want: []string{auditModelImmutableStep, "the immutable directory"},
 			what: "the immutable step that prints no flags for the directories it locked (issue #863)",
 		},
 		{
 			name: "an immutable step that locks no directory above the runner root",
-			doc:  withoutTheLine(t, `parents+=("${externals}" "${runner}" "${runner%/*}")`, `          parents+=("${externals}")`),
+			doc:  withoutTheLines(t, `parents+=("${externals}" "${runner}" "${runner%/*}")`, `          parents+=("${externals}")`),
 			want: []string{auditModelImmutableStep, `${runner%/*}`},
 			what: "the immutable step that locks the externals directory alone, leaving the runner root's cached directory writable, so the whole version directory can be renamed out from under R (issue #863)",
 		},
 		{
 			name: "an immutable step that locks no action directory",
-			doc:  withoutTheLine(t, `parents=("/home/runner/work/_actions" "/home/runner/work/_actions/actions" "/home/runner/work/_actions/actions/upload-artifact")`, "          parents=()"),
+			doc:  withoutTheLines(t, `parents=("/home/runner/work/_actions" "/home/runner/work/_actions/actions" "/home/runner/work/_actions/actions/upload-artifact")`, "          parents=()"),
 			want: []string{auditModelImmutableStep, "upload-artifact"},
 			what: "the immutable step that locks no directory whose entry names the upload action's tree, so the tree's own directory can be renamed or given a new entry by the session (issue #863)",
 		},
 		{
 			name: "an immutable step that locks no node directory",
-			doc:  withoutTheLine(t, `trees+=("${node%/bin/node}")`, ""),
+			doc:  withoutTheLines(t, `trees+=("${node%/bin/node}")`, ""),
 			want: []string{auditModelImmutableStep, `trees+=(`, `${node%/bin/node}`},
 			what: "the immutable step that takes the action's tree for the runner's nodes, whose directories the session can still write and swap a node in before the upload action runs (issue #863)",
 		},
 		{
 			name: "an immutable step with a line of its own",
-			doc: withoutTheLine(t, `sudo /usr/bin/chown -R root:root -- "${tree}"`,
-				"            sudo /usr/bin/chown -R root:root -- \"${tree}\"\n            sudo /usr/bin/chattr +i -- \"${tree}\""),
+			doc: withoutTheLines(t, auditModelImmutableChown,
+				auditModelImmutableChown+"\n            sudo /usr/bin/chattr +i -- \"${tree}\""),
 			want: []string{auditModelImmutableStep, `chattr +i --`, `${tree}`},
 			what: "the immutable step with an extra line the pin does not hold: an immutable tree's own entries can no longer be written, but its parent can, which is why the flag belongs on the parent and not on the tree (issue #863)",
 		},
 		{
 			name: "a verify step without the owner and group check",
-			doc:  withoutTheVerifyLine(t, `\( -not -user root -o -not -group root -o -perm /222 \)`, `\( -perm /222 \)`),
+			doc: withoutTheVerifyLine(t, auditModelVerifyOffendersFind,
+				`            if ! offenders="$(find "${tree}" \( -not -type l -perm /222 \) -printf '%u:%g %m %p\n' 2>/dev/null)"; then`),
 			want: []string{auditModelVerifyStep, "-not -user root"},
 			what: "the verify step that checks no owner, so a tree the session took for itself passes as the one the immutable step set (issue #863)",
 		},
 		{
 			name: "a verify step without the write-bit check",
-			doc:  withoutTheVerifyLine(t, `\( -not -user root -o -not -group root -o -perm /222 \)`, `\( -not -user root -o -not -group root \)`),
+			doc: withoutTheVerifyLine(t, auditModelVerifyOffendersFind,
+				`            if ! offenders="$(find "${tree}" \( -not -user root -o -not -group root \) -printf '%u:%g %m %p\n' 2>/dev/null)"; then`),
 			want: []string{auditModelVerifyStep, "-perm /222"},
 			what: "the verify step that checks no write bit, so a tree the session made writable again passes as read-only (issue #863)",
+		},
+		{
+			name: "a verify step whose write-bit test tests a link's own mode",
+			doc: withoutTheVerifyLine(t, auditModelVerifyOffendersFind,
+				`            if ! offenders="$(find "${tree}" \( -not -user root -o -not -group root -o -perm /222 \) -printf '%u:%g %m %p\n' 2>/dev/null)"; then`),
+			want: []string{auditModelVerifyStep, "-not -type l"},
+			what: "the verify step whose mode test reads every entry's own mode, links included: find without -L reads a link's own mode, always 0777, and chmod -R a-w cannot change it, so the runner's node directory ships bin/npm, bin/npx and bin/corepack as links and every hosted run would fail the check (ADR 0040, issue #869)",
+		},
+		{
+			name: "a verify step that echoes the offenders as find printed them",
+			doc: withoutTheVerifyLine(t, auditModelVerifyOffendersEcho,
+				`              echo "::error title=Audit model::the immutability check found ${offenders//"${nl}"/ } in the tree ${tree//[[:cntrl:]%]/?}, want root:root with no write bit on every entry: see runbook step 10"`),
+			want: []string{auditModelVerifyStep, "${offenders//[[:cntrl:]%]/?}"},
+			what: "the verify step that prints the offenders' paths with only their newlines replaced, so a path the session chose that holds a %0A GitHub un-escapes in an annotation's text breaks it over lines, and a control character starts a second workflow command (issue #863)",
+		},
+		{
+			name: "a verify step that joins no offender line",
+			doc:  withoutTheVerifyLine(t, auditModelVerifyOffendersSplit, ""),
+			// The pinned line's quotes reach the refusal's %q escaped, so the case names the join by the parts a
+			// quoted line still prints as they are (issue #863).
+			want: []string{auditModelVerifyStep, "${offenders//", "${nl}"},
+			what: "the verify step that reads no offenders' lines into one, so every offender after the first is cut from the ::error line the check prints (issue #863)",
 		},
 		{
 			name: "a verify step that checks no tree",
@@ -440,16 +568,18 @@ func TestAuditWorkflowShipsTheImmutableUploadTreeStep(t *testing.T) {
 
 	for _, want := range []string{
 		`recorded="$(cat /srv/audit/node.paths)"`,
-		`sudo /usr/bin/chown -R root:root -- "${tree}"`,
-		`sudo /usr/bin/chmod -R a-w -- "${tree}"`,
-		`sudo /usr/bin/chattr +i -- "${parent}"`,
+		`if ! sudo /usr/bin/chown -R root:root -- "${tree}"`,
+		`if ! sudo /usr/bin/chmod -R a-w -- "${tree}"`,
+		`if ! sudo /usr/bin/chattr +i -- "${parent}"`,
+		`could not make`,
+		`could not set the i flag on`,
 		`/usr/bin/lsattr -d -- "${parent}"`,
 		`parents+=("${externals}" "${runner}" "${runner%/*}")`,
 		`echo "the immutable tree`,
 		`echo "the immutable directory`,
 	} {
 		if auditLineHolding(code, want) == "" {
-			t.Errorf("the immutable step's script holds no line with %q, want: the step reads the runner root and the nodes the record step resolved, gives the upload action's tree and each node's directory to root:root with no write bit, sets the immutable flag on the directories whose entries name them, and prints each tree's and each directory's owner, mode and flags (issue #863)", want)
+			t.Errorf("the immutable step's script holds no line with %q, want: the step reads the runner root and the nodes the record step resolved, gives the upload action's tree and each node's directory to root:root with no write bit, sets the immutable flag on the directories whose entries name them, and prints each tree's and each directory's owner, mode and flags, each of the three sudo calls under the guard that names the immutability check when it fails (issue #863)", want)
 		}
 	}
 
@@ -534,4 +664,158 @@ func auditStepGainingALine(t *testing.T, doc, step, line string) string {
 	}
 
 	return strings.Join(slices.Concat(lines[:at], []string{line}, lines[at:]), "\n")
+}
+
+// TestTheVerifyStepFindsWritableEntriesAndNoLink pins the offenders search itself, over a real tree (issue
+// #863): find without -L reads a link's own mode, always 0777, and chmod -R a-w cannot change it, so the mode
+// clause of the pinned expression leaves links out while the owner clause keeps them in - a regular file the
+// step left read-only is no offender, a writable one is, and a link whose target is writable is none either.
+// The expression is read from the pinned line, its owner and group tests pointed at the user and the group
+// this case runs as (the step checks root's, which no case that writes its own tree can give it) and its \(
+// and \) read as find's grouping words. A machine whose find is no GNU find skips the case
+// (auditStepRequireGNUFind).
+func TestTheVerifyStepFindsWritableEntriesAndNoLink(t *testing.T) {
+	t.Parallel()
+
+	auditStepRequireGNUFind(t)
+
+	root := filepath.Join(t.TempDir(), "upload-artifact")
+	bin := filepath.Join(root, "bin")
+
+	if err := os.MkdirAll(bin, 0o750); err != nil {
+		t.Fatalf("os.MkdirAll(%q) = %v, want the upload action's tree the case checks (issue #863)", bin, err)
+	}
+
+	readOnly := filepath.Join(root, "index.js")
+	writable := filepath.Join(root, "kept-writable.js")
+	readOnlyLink := filepath.Join(bin, "npm")
+	writableLink := filepath.Join(bin, "npx")
+
+	if err := os.WriteFile(readOnly, []byte("module.exports = 1\n"), 0o600); err != nil {
+		t.Fatalf("os.WriteFile(%q) = %v, want a file the step made read-only (issue #863)", readOnly, err)
+	}
+
+	if err := os.WriteFile(writable, []byte("module.exports = 2\n"), 0o600); err != nil {
+		t.Fatalf("os.WriteFile(%q) = %v, want a file the step left writable (issue #863)", writable, err)
+	}
+
+	// The runner's node directory ships bin/npm and bin/npx as links (ADR 0040, issue #869): one target is
+	// read-only and one writable, so the link's own mode is what the mode clause would read.
+	if err := os.Symlink("../index.js", readOnlyLink); err != nil {
+		t.Fatalf("os.Symlink(%q) = %v, want the link a node's bin directory carries (issue #863)", readOnlyLink, err)
+	}
+
+	if err := os.Symlink("../kept-writable.js", writableLink); err != nil {
+		t.Fatalf("os.Symlink(%q) = %v, want the link beside it (issue #863)", writableLink, err)
+	}
+
+	// The step's chmod -R a-w over the case's own tree: the read-only file it left so, the writable one it did
+	// not, and the directories it made read-only (auditStepMode, which the runner tree's cases share).
+	auditStepMode(t, readOnly, 0o444)
+	auditStepMode(t, writable, 0o644)
+	auditStepMode(t, root, 0o555)
+	auditStepMode(t, bin, 0o555)
+
+	t.Cleanup(func() {
+		// The temp directory's own cleanup removes the tree, which needs the write bit back on its directories.
+		auditStepMode(t, root, 0o750)
+		auditStepMode(t, bin, 0o750)
+	})
+
+	for _, tc := range []struct {
+		name string
+		// exemption is the pinned clause read as it is pinned, links left out of the mode test; false is the
+		// clause without it, which is the defect the case exists to refuse.
+		exemption bool
+		offenders []string
+		clean     []string
+	}{
+		{
+			name:      "the pinned clause reports the writable file alone",
+			exemption: true,
+			offenders: []string{writable},
+			clean:     []string{readOnly, readOnlyLink, writableLink},
+		},
+		{
+			name:      "the clause without the link exemption reports both links",
+			offenders: []string{writable, readOnlyLink, writableLink},
+			clean:     []string{readOnly},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			expression := auditOffendersExpression(t, auditModelVerifyOffendersFind)
+
+			if !tc.exemption {
+				at := -1
+
+				for i := 0; i+2 < len(expression); i++ {
+					if expression[i] == "-not" && expression[i+1] == "-type" && expression[i+2] == "l" {
+						at = i
+
+						break
+					}
+				}
+
+				if at < 0 {
+					t.Fatalf("the pinned offenders expression %q holds no -not -type l, want the clause that leaves a link's own mode out (issue #863)", strings.Join(expression, " "))
+				}
+
+				expression = slices.Concat(expression[:at], expression[at+3:])
+			}
+
+			argv := append(append([]string{root}, expression...), "-printf", "%p\n")
+
+			out, err := exec.CommandContext(t.Context(), "/usr/bin/find", argv...).CombinedOutput()
+			if err != nil {
+				t.Fatalf("/usr/bin/find %q = %v, %q, want the offenders the pinned clause reports over the case's tree (issue #863)", argv, err, out)
+			}
+
+			got := strings.Fields(string(out))
+
+			for _, path := range tc.offenders {
+				if !slices.Contains(got, path) {
+					t.Errorf("find %q reports %q, want %q among them: the step left it a write bit the session could use (issue #863)", strings.Join(expression, " "), got, path)
+				}
+			}
+
+			for _, path := range tc.clean {
+				if slices.Contains(got, path) {
+					t.Errorf("find %q reports %q, want it left out: the step made it read-only, or it is a link, whose own mode is always 0777 and which chmod -R a-w cannot change (ADR 0040, issue #869)", strings.Join(expression, " "), path)
+				}
+			}
+		})
+	}
+}
+
+// auditOffendersExpression returns the words of the offenders search the pinned line runs over "${tree}", its
+// owner and group tests pointed at the user and the group this case runs as and its \( and \) read as find's
+// grouping words: the step checks root's ownership, which no case that writes its own tree can give it (issue
+// #863).
+func auditOffendersExpression(t *testing.T, line string) []string {
+	t.Helper()
+
+	const (
+		open   = `find "${tree}" `
+		leaves = ` -printf `
+	)
+
+	from := strings.Index(line, open)
+	if from < 0 {
+		t.Fatalf("the pinned offenders line %q holds no find of \"${tree}\", want the search the step runs over the tree (issue #863)", line)
+	}
+
+	to := strings.Index(line[from+len(open):], leaves)
+	if to < 0 {
+		t.Fatalf("the pinned offenders line %q holds no -printf after its find, want the search's end (issue #863)", line)
+	}
+
+	expr := line[from+len(open) : from+len(open)+to]
+	expr = strings.ReplaceAll(expr, `\(`, "(")
+	expr = strings.ReplaceAll(expr, `\)`, ")")
+	expr = strings.ReplaceAll(expr, " -user root", " -user "+strconv.Itoa(os.Getuid()))
+	expr = strings.ReplaceAll(expr, " -group root", " -group "+strconv.Itoa(os.Getgid()))
+
+	return strings.Fields(expr)
 }
