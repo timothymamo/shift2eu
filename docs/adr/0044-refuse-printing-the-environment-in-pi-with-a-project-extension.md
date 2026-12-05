@@ -1821,4 +1821,32 @@ now measures node's CPU time relative to a reference match, best of several runs
 - **One named exception**: the `gh auth status` token pattern, recorded as quadratic in round 9 of issue #815 (about 40 to
   54 ms at 32 KB today, under 2 units), is exempt from the growth check alone, still counts in its case's total, and
   is held to its own ceiling of 10 units (about 250 ms) until a follow-up makes it linear. A second exception is a
-  decision to record here.
+  decision to record here. *Superseded by the 2026-12-05 amendment (issue #880) below: the pattern is linear and the
+  exception list is empty.*
+
+## Amendment (2026-12-05, issue #880): the `gh auth status` token pattern is linear, and has no exception
+
+The shared list's `gh auth status` token pattern read an unbounded `[^\n;&|]*` after `status`, so each `gh auth status`
+of a line scanned the rest of it and its cost grew with the square of the line's length. Its run is now bounded, and a
+segment past the bound is refused whole, the convention the reviewer list's git and gh segments already follow:
+
+```text
+\bgh['"\\]*[ \t]+auth[ \t]+(token|status([^\n;&|]{0,512}[ \t](-[A-Za-z]*t[A-Za-z]*|--show-token)|[^\n;&|]{513}))
+```
+
+- **At the bound.** A token flag (`-t`, `--show-token`, or a single-dash cluster holding a `t`, such as `-ht` or `-tah`)
+  whose blank before it ends a segment of at most 513 characters after `status` (a run of up to 512, then the blank) is
+  refused by the first branch, as before.
+- **Past the bound.** A `gh auth status` followed by 513 or more characters with no `\n`, `;`, `&` or `|` is refused by
+  the second branch whatever they hold, token flag or not. A flag further out than the first branch reads is always
+  behind 513 such characters, so no refused spelling is let through; a long status read that prints no token is the
+  accepted false refusal, and the shared `reason` says so. A run of exactly 512 characters with no flag is still
+  allowed.
+- **No exception.** `piPatternCostExceptions` is empty, and `TestPiPatternCostExceptionsAreInTheList` pins its length
+  at 0: a new entry is a decision to record here. The new `TestPiGhAuthStatusTokenPatternIsLinear` measures the
+  pattern over the cost test's "gh auth status" case at a quarter of the floor, where the unbounded pattern was judged
+  and grew about nineteenfold; the bounded one costs microseconds, stays below that floor, and is not judged.
+- **Rows.** `TestPiEnvDenyListRefusesPrintingTheEnvironment` holds the bound's edges: the flag after a run of 512 (`-t`,
+  `--show-token`, `-ht`) and of 513 (`-t`), and the bare segment of 513 and 600 characters.
+
+After the merge the maintainer runs `make vm-pi-tester`, since the installed copy of the list changes.
