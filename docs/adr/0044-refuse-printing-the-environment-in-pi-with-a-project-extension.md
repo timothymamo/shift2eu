@@ -1873,16 +1873,20 @@ under three units' runs, with no pattern or engine changed: it measured the mach
   down. It is now the median of the five per-round ratios, each round timing the cut and the whole back to back so
   that both share the round's load. Not the minimum of those ratios: a round whose cut alone was loaded deflates its
   ratio, so the minimum would drift a quadratic 16 toward 8 under load, which fails open, and a linear 4 toward the
-  lower bound, which fails the check on a linear match. The median resists one or two disturbed rounds in either direction. The unit stays the best whole
-  reference time, as before.
+  lower bound, which fails the check on a linear match. The median resists one or two disturbed rounds in either
+  direction. The unit stays the best whole reference time, as before.
 - **Bounds.** The growth is held between 2 and 8: 8 is the geometric middle of a linear 4 and a quadratic 16, the
-  same split as the per-pattern ratio of 8, and 2 sits the same factor below 4. Load has to double a calm linear
-  growth of 4 to fail the check. Ten runs on the VM with the median estimator measured 3.37 to 5.85 (the 5.85 beside
-  the rest of the cost tests in parallel), so the estimator alone brought the loaded reading under the old bound of 6,
-  and 8 leaves it a further 1.4 times, not the 2 times the arithmetic against a calm 4 suggests.
+  same split as the per-pattern ratio of 8, and 2 sits the same factor below 4 on the log scale, a symmetry of the
+  bounds and no twofold room for load. Twenty runs on the VM with the median estimator measured 2.80 to 5.85 (the
+  5.85 beside the rest of the cost tests in parallel, the 2.80 over the 82-pattern list), and a calm VM reads about
+  3.6 to 4.4. The estimator alone brought the loaded reading under the old bound of 6; the bound of 8 leaves the worst
+  high reading about 1.4 times, and the bound of 2 leaves the worst low reading the same 1.4 times. The lower bound
+  stays at 2: lowering it would weaken the refusal of a reference that barely grows, and a low reading can only fail
+  the check, never pass a quadratic engine.
 - **What it no longer catches.** A reference that is only partly non-linear, growing up to halfway toward quadratic
   on the log scale (below 8, an exponent of about 1.5), passes, on a calm machine as on a loaded one. The check
   catches a quadratic engine, not every non-linear one. A NaN or infinite growth is refused (fail closed), and
   `TestPiReferenceGrowthIsLinear` pins the verdict on both sides of each bound.
 - **Next time.** The test log prints the measured growth (`the reference grew X times`). If it shows the growth above
-  6 again, look at the estimator before widening the bound again.
+  6 or below 3 again, look at the estimator before moving a bound. A cheap fix for low readings, a lower bound of 1.5,
+  is an option to weigh then, not now.
