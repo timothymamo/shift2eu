@@ -3304,9 +3304,12 @@ The model job's errors that point here are titled `Audit model`. What each means
     refused; an empty owner and mode mean `stat` could not read the target, which the rule refuses
     (fail closed). `the cache directory check found <A> with owner <uid> and mode <octal>, on the way
     from /opt/runner-cache/ to the externals target <D>, want no link, root's ownership and no group or
-    world write in each` (record step): the target passed the rule, but `/opt/runner-cache` or a
+    world write in each` (record step): the target passed the rule, but `/opt`, `/opt/runner-cache` or a
     directory `<A>` between it and the target is a link, not root's, group- or world-writable, or
-    unreadable, so whoever can write it could swap the target; each directory is read once, by one
+    unreadable, so whoever can write it could swap the target (the check walks up to and including
+    `/opt` since issue #882; the immutable step, which runs before it, makes the target and every
+    directory up to `/opt/runner-cache` root's and go-w, but never touches `/opt`, so `<A>` = `/opt`
+    means the image changed `/opt` itself); each directory is read once, by one
     `stat -c '%u %a'`, and an empty owner and mode mean `stat` could not read it, which the check
     refuses (fail closed); report it as the line above. `the cache directory check found a directory between
     /opt/runner-cache/ and the externals directory under the root <R0>, want ...` (verify step): one of
@@ -3392,7 +3395,13 @@ The model job's errors that point here are titled `Audit model`. What each means
   the sandbox; keep the log, do not re-run before the cause is known, and rotate per this step if the
   session could have reached a secret.
 - The immutability check (issue #863, ADR 0040). The step `Make the upload action's tree and the
-  runner's node immutable`, after the record step and before the sudo removal, gives the upload action's
+  runner's node immutable` runs after the checkout copy and **before the record step** (since the
+  second 2026-12-05 amendment of ADR 0040: the hosted image leaves `/opt/runner-cache` and its
+  externals target owned by the runner's user and mode 777, which the record step refuses, run
+  47506680929). It binds the runner root and resolves the externals directory itself, as the record
+  step does (node.paths does not exist yet), and in the cache layout gives the externals target and
+  every directory above it up to and including `/opt/runner-cache` to `root:root` without group or
+  world write (each directory alone, never `-R`); it gives the upload action's
   tree and each node's directory to `root:root` with no write bit and sets the immutable flag (`chattr
   +i`) on `/home/runner/work`, `_actions`, `_actions/actions`, `upload-artifact`, the externals
   directory, the runner root, the directory above it (`cached`) and `/home/runner/actions-runner`.
@@ -3400,6 +3409,10 @@ The model job's errors that point here are titled `Audit model`. What each means
   would run from the immutable tree after the session (ADR 0040). **The first run after the merge is the
   confirmation** issue #863 asks for, since only the hosted image shows whether the runner writes under
   those directories during or after the job; read its log for:
+  - in the immutable step, on the hosted image's cache layout, one line per cache directory, `the
+    root-owned directory <D>: owner 0 (root), mode <octal> (<symbolic>)` with no `w` for group or
+    world, for `/opt/runner-cache/externals` and `/opt/runner-cache`; then, in the record step, `the
+    externals target /opt/runner-cache/externals: owner 0, mode 755` (or another mode without `022`);
   - in the immutable step, one line per tree, `the immutable tree <T>: owner 0 (root), mode <octal>
     (<symbolic>)` with no `w` in the symbolic mode, for `/home/runner/work/_actions/actions/upload-artifact`
     and each `.../externals/node*` directory, and one line per directory, `the immutable directory <D>:
@@ -3415,9 +3428,15 @@ The model job's errors that point here are titled `Audit model`. What each means
     flag on <D>` or `... could not read the flags of <D>` (immutable step): `chown`, `chmod`, `chattr` or
     `lsattr` failed before the session, nothing ran yet, so nothing to rotate. The filesystem may not
     carry the flag (`Operation not supported`), or `/usr/bin/chattr` or `/usr/bin/lsattr` is missing from
-    the image (e2fsprogs). `the immutability check could not read /srv/audit/node.paths` or `... found no
-    node on the lines /srv/audit/node.paths records`: the record step's file is missing or holds no node.
-    Report it with the log; do not drop the step.
+    the image (e2fsprogs). `the immutability check could not take the group and world write bits off
+    <D>` is the same for a cache directory's `chmod go-w`. `the immutability check found no
+    Runner.Worker ...`, `... found the step's Runner.Worker at <W>, want ...`, `... found a link at <P>,
+    on the path of the step's Runner.Worker`, `... found the externals link <R>/externals resolving to
+    <D>, want ...` or `... found a link at <D>, on the way from the externals target ...`: the step's own
+    resolution refused the runner's layout before any `sudo` call, as the record step's runner root
+    and link lines would; read them as those lines above. A `<T>` ending in `node*` that cannot be made
+    root-owned means the externals directory holds no node. Report it with the log; do not drop the
+    step.
   - `Operation not permitted` (or `Read-only file system`, `Permission denied`) from a later step, from
     the upload, or from the job's post steps or `Complete job` cleanup, naming a path under one of the
     eight directories, such as a new entry directly in `/home/runner/work` or
