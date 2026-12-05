@@ -742,6 +742,41 @@ func TestInventoryScriptAWS(t *testing.T) {
 		wantControlCharactersStripped(t, run)
 	})
 
+	t.Run("a failed jq read of the describe-regions answer is shown with its control characters stripped", func(t *testing.T) {
+		// The two jq reads of the --region all describe-regions answer run outside
+		// a step too, and a type error of theirs quotes the answer: an answer whose
+		// Regions is a string where the program iterates over an array makes the
+		// first read fail, and jq prints the U+009B, the C1 CSI, that string holds
+		// raw (a C0 one it escapes), so the read wrote the byte to the terminal
+		// unfiltered (issue #887). The run keeps the failed read's outcome, as the
+		// describe-regions row above pins it; what this row adds is what reaches
+		// stderr: the read's own error text, its control characters filtered out
+		// rather than the text dropped.
+		run := runAWSScript(t, scriptRunOptions{
+			args:           []string{"--region", "all"},
+			env:            awsRegionEnv(awsRegion),
+			overrideKey:    "ec2 describe-regions",
+			overrideStdout: awsRegionsControlCharacterAnswer,
+		})
+
+		wantExit(t, run, 4)
+
+		if !hasCall(run.calls, "ec2 describe-regions") {
+			t.Errorf("the run made no `aws ec2 describe-regions`, the call whose answer the failing jq read reads, want it made and its answer refused\ncalls = %v", callStrings(run.calls))
+		}
+
+		if !strings.Contains(run.stderr, "its answer is no list of regions") {
+			t.Errorf("stderr = %q, want the failed read's own message still shown: the guide's policy grants ec2:DescribeRegions, and an answer that is no list of regions is refused (PRD #828, --region all)", run.stderr)
+		}
+
+		if !strings.Contains(run.stderr, awsRegionsErrorText) {
+			t.Errorf("stderr = %q, want the jq type error %q: a read that fails is still shown, and its text filtered rather than dropped (issue #887)",
+				run.stderr, awsRegionsErrorText)
+		}
+
+		wantNoControlRunes(t, run.stderr)
+	})
+
 	t.Run("usage errors exit 2 before any CLI call", func(t *testing.T) {
 		tests := []struct {
 			name string
@@ -3492,6 +3527,19 @@ const awsBuildControlCharacterAnswer = `{"Volumes":"a\u009bb"}`
 // awsBuildErrorText is the part of that type error that survives the filter: a
 // build's text is filtered, never dropped (issue #887).
 const awsBuildErrorText = "Cannot iterate over string"
+
+// awsRegionsControlCharacterAnswer is the answer the fake gives `ec2
+// describe-regions` in the row whose jq read of it fails (issue #887): Regions is
+// a string where the program iterates over an array, and the string holds
+// U+009B, the C1 CSI, which jq prints raw in the type error that quotes it. The
+// JSON escape is the answer's own, the way a CLI writes it, and the value is
+// short on purpose: jq shortens a value an error text quotes, and the byte has
+// to survive that.
+const awsRegionsControlCharacterAnswer = `{"Regions":"a\u009bb"}`
+
+// awsRegionsErrorText is the part of that read's type error that survives the
+// filter: its text is filtered, never dropped (issue #887).
+const awsRegionsErrorText = "Cannot iterate over string"
 
 // controlFormatRunes are the code points a message may not leave beside the C0,
 // DEL and C1 controls: the bidi and line-formatting characters that reorder what
