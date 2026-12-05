@@ -18,8 +18,11 @@ var auditAnnotationSteps = []string{
 }
 
 // auditAnnotationEchoMark is how a line of the three steps may start the annotation it prints: the runner
-// reads the words after echo, quoted or not, as the ::error command's text, so only those words are the
-// annotation.
+// reads the words after echo as the ::error command's text, so only those words are the annotation. The rule
+// judges an annotation only when the whole of it sits inside one pair of double quotes, and refuses a line
+// that prints one unquoted: bash pathname-expands an unquoted word after substituting it, and a rendering
+// keeps *, ? and [, so a rendering of a name holding one of them is a pattern whose matching directory entry
+// is printed raw, and a bare $name word-splits on the value's whitespace (issue #863's audit, finding L1).
 const auditAnnotationEchoMark = "echo "
 
 // auditAnnotationErrorWord is the first word of an annotation's text: a line that says echo and then another
@@ -72,7 +75,8 @@ var auditAnnotationValueExpansions = []string{
 //
 // The bare forms are refused unless they are the step's own rendered variable: an unquoted $name word-splits
 // on the value's whitespace, so ${name} is the shape that shows the rule what the line prints, and $shown may
-// stand for ${shown} alone, once every assignment of shown renders the path and that line comes first.
+// stand for ${shown} alone, inside a double-quoted annotation, once every assignment of shown renders the path,
+// the step words it nowhere else, and that line comes first.
 func TestScheduledSecurityAuditWorkflowRendersThePercentOfEveryAnnotationPath(t *testing.T) {
 	t.Parallel()
 
@@ -359,9 +363,17 @@ func auditAnnotationRefusals(code []string) []auditAnnotationRefusal {
 			})
 		}
 
-		text, ok := auditAnnotationEchoText(line)
+		text, quoted, ok := auditAnnotationEchoText(line)
 		if !ok {
 			continue
+		}
+
+		if !quoted {
+			refusals = append(refusals, auditAnnotationRefusal{
+				line:    i + 1,
+				text:    strings.TrimSpace(line),
+				problem: "prints its ::error annotation outside double quotes: want the annotation's whole text inside one pair of double quotes, because bash pathname-expands an unquoted word after substituting it and the rendering keeps *, ? and [, so a rendering of a name holding one of them becomes a pattern and the directory entry it matches is printed as it is, newline and all, and a bare $name word-splits on the value's whitespace (issue #863's audit, finding L1)",
+			})
 		}
 
 		for _, printing := range auditAnnotationPrintings(text) {
@@ -400,24 +412,27 @@ func auditAnnotationRefusals(code []string) []auditAnnotationRefusal {
 	return refusals
 }
 
-// auditAnnotationEchoText returns the text the line prints as its ::error annotation, and whether the line
-// prints one at all: the words after echo, quoted or not, whose first word is ::error. The runner reads the
-// unquoted form as the same command, so a line that holds echo ::error ... prints an annotation too, and a
-// line that says echo and then another word prints none, whatever else it holds (issue #863's review round
-// 3, finding 2).
-func auditAnnotationEchoText(line string) (text string, ok bool) {
+// auditAnnotationEchoText returns the text the line prints as its ::error annotation, whether the whole of
+// that text sits inside one pair of double quotes, and whether the line prints an annotation at all: the words
+// after echo whose first word is ::error. The runner reads the unquoted form as the same command, so a line
+// that holds echo ::error ... prints an annotation too - one the rule refuses for being unquoted - and a line
+// that says echo and then another word prints none, whatever else it holds (issue #863's review round 3,
+// finding 2, and its audit finding L1).
+func auditAnnotationEchoText(line string) (text string, quoted, ok bool) {
 	for rest := line; ; {
 		at := strings.Index(rest, auditAnnotationEchoMark)
 		if at < 0 {
-			return "", false
+			return "", false, false
 		}
 
-		text = strings.TrimPrefix(rest[at+len(auditAnnotationEchoMark):], `"`)
+		after := rest[at+len(auditAnnotationEchoMark):]
+		quoted = strings.HasPrefix(after, `"`)
+		text = strings.TrimPrefix(after, `"`)
 		rest = text
 
 		word, _, _ := strings.Cut(text, " ")
 		if strings.HasPrefix(word, auditAnnotationErrorWord) {
-			return text, true
+			return text, quoted, true
 		}
 	}
 }
@@ -524,21 +539,24 @@ func auditAnnotationNameStart(c byte) bool {
 	return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
-// auditAnnotationAssignment is one assignment a step's line makes: the name, the line's index and the rest of
-// the line as the name's value.
+// auditAnnotationAssignment is one assignment a step's line makes: the name, the line's index, the byte the
+// name starts at in that line, and the rest of the line as the name's value.
 type auditAnnotationAssignment struct {
 	name  string
 	line  int
+	col   int
 	value string
 }
 
 // auditAnnotationRenderedVariables returns the variables the step renders, by name and with the index of the
 // first line that renders each: a variable counts as rendered only when every assignment of it in the step
 // assigns exactly "${<name>//[[:cntrl:]%]/?}" - the rendering closes the value, so no raw value rides beside
-// it, and a second, raw assignment of the name leaves it unrendered - and an ::error line may print it only
-// after that line. Printing it as ${x}, or with a literal prefix or suffix stripped (${x%/bin/node}), is then
-// safe: stripping cannot put a control character or a % back (issue #863's review round 3, findings 2 and 3,
-// and audit finding B2).
+// it - and the step words it nowhere else, neither in an assignment the helper's name= scan does not see
+// (+=, an array element, read, for, printf -v, mapfile, readarray, a nameref declaration or another bare
+// word) nor before the rendering. An ::error line may print such a variable only after that line. Printing it
+// as ${x}, or with a literal prefix or suffix stripped (${x%/bin/node}), is then safe: stripping cannot put a
+// control character or a % back (issue #863's review round 3, findings 2 and 3, and its audit findings B2 and
+// L2.1).
 func auditAnnotationRenderedVariables(code []string) map[string]int {
 	assigned := make(map[string][]auditAnnotationAssignment)
 
@@ -565,7 +583,7 @@ func auditAnnotationRenderedVariables(code []string) map[string]int {
 			}
 		}
 
-		if rendering && first >= 0 {
+		if rendering && first >= 0 && auditAnnotationNameOnlyRendered(code, name) {
 			rendered[name] = first
 		}
 	}
@@ -573,9 +591,75 @@ func auditAnnotationRenderedVariables(code []string) map[string]int {
 	return rendered
 }
 
-// auditAnnotationAssignments returns the assignments the line makes, each name with the rest of the line as
-// its value: a name the step assigns more than once is judged by every assignment, and a value that holds
-// anything beside the rendering is no rendering (issue #863's review round 3, audit finding B2).
+// auditAnnotationNameOnlyRendered reports whether the step words name only as the name of a rendering
+// assignment and inside an expansion: read, for, printf -v, mapfile, readarray, a nameref declaration, += and
+// an array element each put a value in the name without an = this helper reads as an assignment, and a bare
+// word of it prints what it holds wherever it stands, so any such occurrence leaves the name unrendered
+// (issue #863's audit, finding L2.1).
+func auditAnnotationNameOnlyRendered(code []string, name string) bool {
+	for i, line := range code {
+		renderings := make(map[int]bool)
+
+		for _, assignment := range auditAnnotationAssignments(line, i) {
+			if assignment.name == name && auditAnnotationRendering(assignment.value) {
+				renderings[assignment.col] = true
+			}
+		}
+
+		if !auditAnnotationWordsOfName(line, name, renderings) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// auditAnnotationWordsOfName reports whether each occurrence of name in the line is the name of one of the
+// line's rendering assignments, at renderings, or sits inside an expansion that prints the value the step
+// rendered into it.
+func auditAnnotationWordsOfName(line, name string, renderings map[int]bool) bool {
+	for at := 0; at+len(name) <= len(line); at++ {
+		if line[at:at+len(name)] != name {
+			continue
+		}
+
+		if at > 0 && auditAnnotationNameByte(line[at-1]) {
+			continue
+		}
+
+		if end := at + len(name); end < len(line) && auditAnnotationNameByte(line[end]) {
+			continue
+		}
+
+		if renderings[at] || auditAnnotationExpansionHolds(line, at) {
+			continue
+		}
+
+		return false
+	}
+
+	return true
+}
+
+// auditAnnotationExpansionHolds reports whether the name starting at at sits inside an expansion of the line,
+// ${name...} or $name, which prints the value the step rendered into the name.
+func auditAnnotationExpansionHolds(line string, at int) bool {
+	if at == 0 {
+		return false
+	}
+
+	if line[at-1] == '$' {
+		return true
+	}
+
+	return line[at-1] == '{' && at >= 2 && line[at-2] == '$'
+}
+
+// auditAnnotationAssignments returns the assignments the line makes, each name with the byte it starts at and
+// the rest of the line as its value: a name the step assigns more than once is judged by every assignment, and
+// a value that holds anything beside the rendering is no rendering (issue #863's review round 3, audit finding
+// B2). It sees only the name= form; auditAnnotationNameOnlyRendered refuses every other way the step can put a
+// value in the name (issue #863's audit, finding L2.1).
 func auditAnnotationAssignments(line string, index int) []auditAnnotationAssignment {
 	var out []auditAnnotationAssignment
 
@@ -607,7 +691,7 @@ func auditAnnotationAssignments(line string, index int) []auditAnnotationAssignm
 			continue
 		}
 
-		out = append(out, auditAnnotationAssignment{name: line[start:i], line: index, value: strings.TrimSpace(line[i+1:])})
+		out = append(out, auditAnnotationAssignment{name: line[start:i], line: index, col: start, value: strings.TrimSpace(line[i+1:])})
 	}
 
 	return out
@@ -636,7 +720,9 @@ func auditAnnotationRendering(value string) bool {
 // auditAnnotationExpansionSafe reports whether an ::error line may print the item as the step holds it: one
 // of the two renderings, a value that is no path, a variable every assignment of which renders the path and
 // whose rendering comes before the line, or the same variable printed bare (issue #863's review round 3,
-// findings 2 and 3, and audit findings A1 and B2).
+// findings 2 and 3, and audit findings A1 and B2). A bare name passes here only inside a double-quoted
+// annotation: auditAnnotationRefusals refuses an unquoted annotation on its own, before it judges what the
+// line prints (issue #863's audit, finding L1).
 func auditAnnotationExpansionSafe(expansion string, rendered map[string]int, line int) bool {
 	// ${x//[[:cntrl:]%]/?} is the rendering of a path: the control characters and % become ?.
 	if strings.HasPrefix(expansion, "${") && strings.HasSuffix(expansion, "//[[:cntrl:]%]/?}") {
@@ -659,7 +745,8 @@ func auditAnnotationExpansionSafe(expansion string, rendered map[string]int, lin
 		}
 	}
 
-	// $shown: the same variable, printed bare, once the step rendered it before this line.
+	// $shown, in a double-quoted annotation: the same variable, printed bare, once the step rendered it before
+	// this line.
 	if name, ok := strings.CutPrefix(expansion, "$"); ok && name != "" && auditAnnotationNameStart(name[0]) {
 		first, rendered := rendered[name]
 
