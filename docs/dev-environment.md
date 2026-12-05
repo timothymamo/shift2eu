@@ -3303,13 +3303,16 @@ The model job's errors that point here are titled `Audit model`. What each means
     <octal>` for a target that is a directory, so the line above shows with the owner and the mode it
     refused; an empty owner and mode mean `stat` could not read the target, which the rule refuses
     (fail closed). `the cache directory check found <A> with owner <uid> and mode <octal>, on the way
-    from /opt/runner-cache/ to the externals target <D>, want no link, root's ownership and no group or
-    world write in each` (record step): the target passed the rule, but `/opt/runner-cache` or a
+    from /opt down to the externals target <D>, want no link, root's ownership and no group or
+    world write in each` (record step): the target passed the rule, but `/opt`, `/opt/runner-cache` or a
     directory `<A>` between it and the target is a link, not root's, group- or world-writable, or
-    unreadable, so whoever can write it could swap the target; each directory is read once, by one
+    unreadable, so whoever can write it could swap the target (the check walks up to and including
+    `/opt` since issue #882; the immutable step, which runs before it, makes the target and every
+    directory up to `/opt/runner-cache` root's and go-w, but never touches `/opt`, so `<A>` = `/opt`
+    means the image changed `/opt` itself); each directory is read once, by one
     `stat -c '%u %a'`, and an empty owner and mode mean `stat` could not read it, which the check
     refuses (fail closed); report it as the line above. `the cache directory check found a directory between
-    /opt/runner-cache/ and the externals directory under the root <R0>, want ...` (verify step): one of
+    /opt and the externals directory below /opt/runner-cache/ under the root <R0>, want ...` (verify step): one of
     those directories changed after the record step; it names no path the session chose; treat it as the
     digest line below. Each node the record step accepts is printed on a plain line, `the runner node <N>:
     owner <uid> (<user>), mode <octal> (<symbolic>)`, which shows the layout the run saw. `the link
@@ -3391,6 +3394,83 @@ The model job's errors that point here are titled `Audit model`. What each means
   a directory it could not read after the session ran: as the code line above, a possible escape from
   the sandbox; keep the log, do not re-run before the cause is known, and rotate per this step if the
   session could have reached a secret.
+- The immutability check (issue #863, ADR 0040). The step `Make the upload action's tree and the
+  runner's node immutable` runs after the checkout copy and **before the record step** (since the
+  second 2026-12-05 amendment of ADR 0040: the hosted image leaves `/opt/runner-cache` and its
+  externals target owned by the runner's user and mode 777, which the record step refuses, run
+  47506680929). It binds the runner root and resolves the externals directory itself, as the record
+  step does (node.paths does not exist yet), and in the cache layout gives the externals target and
+  every directory above it up to and including `/opt/runner-cache` to `root:root` without group or
+  world write (each directory alone, never `-R`, `chown -h`, each read again after its `chmod`); it
+  gives the upload action's tree and each node's directory to `root:root` with no write bit, still
+  readable and searchable by group and world (`chmod -R a-w,go+rX`), and sets the immutable flag (`chattr
+  +i`) on `/home/runner/work`, `_actions`, `_actions/actions`, `upload-artifact`, the externals
+  directory, the runner root, the directory above it (`cached`) and `/home/runner/actions-runner`.
+  On every bump of `actions/upload-artifact`, re-check that it still runs no `post:` step: a post step
+  would run from the immutable tree after the session (ADR 0040). **The first run after the merge is the
+  confirmation** issue #863 asks for, since only the hosted image shows whether the runner writes under
+  those directories during or after the job; read its log for:
+  - in the immutable step, on the hosted image's cache layout, one line per cache directory, `the
+    root-owned directory <D>: owner 0 (root), mode <octal> (<symbolic>)` with no `w` for group or
+    world, for `/opt/runner-cache/externals` and `/opt/runner-cache`; then, in the record step, `the
+    externals target /opt/runner-cache/externals: owner 0, mode 755` (or another mode without `022`);
+  - in the immutable step, one line per tree, `the immutable tree <T>: owner 0 (root), mode <octal>
+    (<symbolic>)` with no `w` in the symbolic mode, for `/home/runner/work/_actions/actions/upload-artifact`
+    and each `.../externals/node*` directory, and one line per directory, `the immutable directory <D>:
+    owner ..., mode ..., flags <flags>` with an `i` in `<flags>` (`----i---------e-------` or the like),
+    for the eight directories above;
+  - in the verify step, the same `the immutable tree ...` and `the immutable directory ..., flags ...i...`
+    lines, and no `::error` line;
+  - the upload step uploading the model's ciphertext, the post-job and `Complete job` steps finishing,
+    and the job and the run completing (step 8's checks then apply).
+
+  PASS: all of the above. FAIL, and what it means:
+  - `the immutability check could not make <T> root-owned`, `... read-only`, `... could not set the i
+    flag on <D>` or `... could not read the flags of <D>` (immutable step): `chown`, `chmod`, `chattr` or
+    `lsattr` failed before the session, nothing ran yet, so nothing to rotate. The filesystem may not
+    carry the flag (`Operation not supported`), or `/usr/bin/chattr` or `/usr/bin/lsattr` is missing from
+    the image (e2fsprogs). `the immutability check could not take the group and world write bits off
+    <D>` is the same for a cache directory's `chmod go-w`. `the immutability check found no
+    Runner.Worker ...`, `... found the step's Runner.Worker at <W>, want ...`, `... found a link at <P>,
+    on the path of the step's Runner.Worker`, `... found the externals link <R>/externals with the text
+    <X>, resolving to <D>, want ...` (also a chain of links, whose text names another path than
+    `<D>`), `... found /opt with owner <uid> and mode <octal>, the directory the cache chain it locks
+    hangs from, want no link, root's ownership and no group or world write` (cache layout only: `/opt`
+    is a link, not root's or writable by group or world; the step reads it and never changes it), `...
+    found no regular file at <E>/node24/bin/node, the node the upload action runs on`, `... found <N>,
+    which is no regular file, want each runner node a regular file` (a `<N>` ending in
+    `node*/bin/node` means the externals directory holds no node) or `... found <T> a link or no
+    directory, want the tree it locks a directory, itself no link` (the upload action's tree or a
+    `node*` directory is a link or missing): the step's own checks refused the runner's layout before
+    any `sudo` call, so nothing changed, as the record step's runner root, link, cache directory and
+    node lines would; read them as those lines above. `... found a link at <D>, on the way from the externals target ...` (before the
+    directory's `chown`) and `... found <D> a link or no directory after it made it root-owned, want the
+    directory it locked` (after its `chmod`): a cache directory was swapped for a link while the step
+    ran, which only a race can do, since every one comes out of `readlink -f`; nothing ran yet, so
+    nothing to rotate, but something on the runner is changing `/opt/runner-cache` before the session:
+    keep the log and report it. Report any of these with the log; do not drop the step.
+  - `Operation not permitted` (or `Read-only file system`, `Permission denied`) from a later step, from
+    the upload, or from the job's post steps or `Complete job` cleanup, naming a path under one of the
+    eight directories, such as a new entry directly in `/home/runner/work` or
+    `/home/runner/actions-runner` (the existing `_temp`, workspace and `_diag` directories below them
+    stay writable): the runner itself writes there during or after the job, which the flag now
+    forbids. This is the risk issue #863's "First" item names; nothing in the session caused it, so
+    nothing to rotate. Report it with the path and the step: the fix is a reviewed change to the step,
+    `check.AuditWorkflow` and ADR 0040 (a narrower set of directories), never a `chattr -i` added to a
+    later step, which `check.AuditWorkflow` refuses.
+  - `the immutability check found <entries> in the tree <T>, want root:root with no write bit on every
+    entry` (verify step): an entry of a tree is not `root:root`, or an entry other than a link has a
+    write bit, after the session ran (each entry as `<user>:<group> <mode> <path>`, control characters
+    and `%` as `?`). `the immutability check found the flags <flags> on <D>, want the i flag the step
+    before the model session set` (verify step): a directory lost its flag, or `lsattr` could not read
+    it (empty flags). `the immutability check could not read the tree <T>` (verify step): its `find`
+    failed. First rule out the benign cause of the owner refusal: if every offender is a link the
+    image ships beside `nodeN/bin/node` (`npm`, `npx`, `corepack`) with another owner, the immutable
+    step's `chown` did not reach it, which is a reviewed change to that step, nothing to rotate; report
+    it with the log. Otherwise, since sudo was gone by then, each means something with root's rights changed the tree, or
+    the flag, during the session: as the code line above, a possible escape from the sandbox; keep the
+    log, do not re-run before the cause is known, and rotate per this step if the session could have
+    reached a secret.
 - `the runner could not be hardened: see runbook step 10`: stopping or disabling Docker, removing the
   stale socket file `/var/run/docker.sock` or removing `/etc/sudoers.d/runner` failed; `sudo still
   works`, `the Docker socket is still there` and `the audit directory's owners or modes are not as laid

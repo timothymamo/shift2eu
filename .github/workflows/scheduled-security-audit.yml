@@ -1331,12 +1331,12 @@ jobs:
     name: Model
     needs: checks
     runs-on: ubuntu-24.04
-    # The job's own timeout is the ceiling its steps stay under: their timeout-minutes add up to 195,
-    # and with the job's 5 minutes of set-up and post steps and 5 minutes of slack they stay within its
-    # 205 (test/architecture holds the sum), so a step's own timeout always fires before the job's
-    # (issues #836 and #847). Raising a step's timeout by more than the slack needs this limit raised in
-    # the same change.
-    timeout-minutes: 205
+    # The job's own timeout is the ceiling its steps stay under: their timeout-minutes add up to 200
+    # (the immutable step's 5 included, issue #863), and the job's 5 minutes of set-up and post steps make
+    # 205 (test/architecture holds the sum); the job's 210 leaves 5 minutes over, so a step's own timeout
+    # always fires before the job's (issues #836, #847 and #863). Raising a step's timeout by more than
+    # those 5 minutes, or adding a step, needs this limit raised in the same change.
+    timeout-minutes: 210
     if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == 1 && (github.event_name == 'schedule' || github.triggering_actor == github.repository_owner) }}
     environment: security-audit
     # GITHUB_TOKEN reads only actions, for the artifact listing and the download.
@@ -1555,8 +1555,195 @@ jobs:
           sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0755 /srv/audit/checkout
           cp -a "${GITHUB_WORKSPACE}/." /srv/audit/checkout/
           chmod -R a-w /srv/audit/checkout
-      # While sudo still works, and before the model session runs: the digests of the code the upload will
-      # run - the runner's own unpacked copy of the action, under _actions/, and the runner's node binaries,
+      # Model-free, while sudo still works, before the record step and the session (issue #863, ADR 0040,
+      # issue #853 item 11, amendment of 2026-12-05): the upload action's tree and the runner's node
+      # directories, the code the upload runs, become root's and read-only, still readable and searchable
+      # by the steps that read them as the runner's user (chown -R root:root, chmod -R a-w,go+rX); in the
+      # hosted image's cache layout, the externals target and every directory above it up to and including
+      # /opt/runner-cache become root's and writable by neither group nor world (chown -h root:root, which
+      # never follows a link of the directory's name, chmod go-w, each directory alone, a link refused
+      # before its chown and the directory read again after its chmod), since the hosted image leaves them owned by the
+      # runner's user and mode 777, which the record step refuses (run 47506680929: "the externals target
+      # /opt/runner-cache/externals: owner 1001, mode 777"); and the directories whose entries name the trees
+      # become immutable (chattr +i): /home/runner/work, its _actions/, actions/ and upload-artifact/, the
+      # externals directory, the runner root, the directory above it and /home/runner/actions-runner. An
+      # immutable directory cannot be renamed, and /home is root's, so no path the upload resolves by string
+      # can be planted afresh. No process the session leaves behind can then replace, rename or unlink a file
+      # of those trees that the verify step lets through before the upload action runs it; what still bounds
+      # the upload step is the runner's file commands (_temp/_runner_file_commands, e.g. a NODE_OPTIONS line
+      # in GITHUB_ENV) and the PATH of a cancelled model step (ADR 0040). The step runs before the record
+      # step, so it cannot read /srv/audit/node.paths: it resolves the runner root itself, bound to the
+      # Runner.Worker that executes it as the record step binds it (the /proc/<pid>/exe walk, <version> one
+      # directory below cached, no link from /home/runner down to R), and the externals directory: R/externals,
+      # or, when that is a link, its readlink -f target, which the link's text, one trailing / stripped, must
+      # name directly (no second link on the way, the record step's rule) and which must be a directory and
+      # no link, either R/externals.<version> or below /opt/runner-cache/. It refuses, before its first sudo
+      # call, every layout it validates: that externals link, in the cache layout a /opt that is a link, not
+      # root's or writable by group or world (read with stat, never changed), no regular file at
+      # <externals>/node24/bin/node, a node*/bin/node that is no regular file, and a tree it locks - the
+      # upload action's or a node* directory - that is a link or no directory; it validates every tree first
+      # and only then changes anything, so a run it refuses leaves the runner as it found it, a failing tool
+      # and the race-only guards below apart. The record step's checks of the trees' contents (a node that is
+      # not its own readlink -f path, lib or lib/node a link or a lib/node global folder, a link inside the
+      # upload action's tree or on a runner node's path from /home/runner down to it, a node_modules on the
+      # action's path) follow the lock, which has by then only tightened what it would lock anyway (the trees
+      # root-owned and read-only, i on the parents, in the cache layout the cache chain root's without group
+      # or world write), so a run that fails on those leaves the trees and, in the cache layout, the cache
+      # chain locked, nothing else changed. Three guards are for a race alone, and no test can
+      # time one: the -L clause on the externals target (a target swapped for a link between the two
+      # readlink reads; a chain, or a target that is a link, is refused by the text naming another path),
+      # the -L guard on each cache chain directory before its chown (every entry comes out of readlink -f,
+      # so none is a link unless one is swapped in), and the read of the directory again after its chmod
+      # (chmod follows a link swapped in after the guard, so the step refuses rather than print a line for a
+      # directory it did not lock). It checks nothing else: the record step then resolves everything again,
+      # independently, with all its checks, and finds a locked tree. chown, chmod, chattr and lsattr run by their absolute paths,
+      # each sudo call under the guard that names the immutability check when it fails, so a failure is that
+      # check's ::error line and not a tool's stderr; every refusal is one ::error line with each path's
+      # control characters and % replaced by ?; each directory and tree prints the owner, the mode and the
+      # flags it was given (runbook step 10). No later step of this job takes the flag off or gives a write
+      # bit back (test/architecture holds both).
+      - name: Make the upload action's tree and the runner's node immutable
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          worker=""
+          pid="${PPID}"
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            exe="$(readlink "/proc/${pid}/exe" 2>/dev/null)" || exe=""
+            case "${exe}" in
+              */bin/Runner.Worker) worker="${exe}"; break ;;
+            esac
+            stat="$(cat "/proc/${pid}/stat" 2>/dev/null)" || break
+            read -r _ pid _ <<< "${stat##*) }" || break
+          done
+          if [ -z "${worker}" ]; then
+            echo "::error title=Audit model::the immutability check found no Runner.Worker among the step's ancestor processes, want the one that runs this step: see runbook step 10"
+            exit 1
+          fi
+          case "${worker}" in
+            /home/runner/actions-runner/cached/*/bin/Runner.Worker) version="${worker#/home/runner/actions-runner/cached/}" && version="${version%/bin/Runner.Worker}" ;;
+            *) version="" ;;
+          esac
+          if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]; then
+            echo "::error title=Audit model::the immutability check found the step's Runner.Worker at ${worker//[[:cntrl:]%]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached: see runbook step 10"
+            exit 1
+          fi
+          runner="${worker%/bin/Runner.Worker}"
+          part="${runner}"
+          while :; do
+            if [ -L "${part}" ]; then
+              echo "::error title=Audit model::the immutability check found a link at ${part//[[:cntrl:]%]/?}, on the path of the step's Runner.Worker: see runbook step 10"
+              exit 1
+            fi
+            case "${part}" in
+              "/home/runner"/*) part="${part%/*}" ;;
+              *) break ;;
+            esac
+          done
+          externals="${runner}/externals"
+          cache=()
+          if [ -L "${externals}" ]; then
+            text="$(readlink "${externals}")" || text=""
+            target="$(readlink -f "${externals}")" || target=""
+            case "${text}" in
+              /*) direct="${text%/}" ;;
+              *) direct="${runner}/${text%/}" ;;
+            esac
+            release="${target#"${runner}"/externals.}"
+            cached="${target#/opt/runner-cache/}"
+            if [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ] || { { [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ]; } && [ "${cached}" = "${target}" ]; }; then
+              echo "::error title=Audit model::the immutability check found the externals link ${runner//[[:cntrl:]%]/?}/externals with the text ${text//[[:cntrl:]%]/?}, resolving to ${target//[[:cntrl:]%]/?}, want a directory, itself no link, that the link's text names directly, ${runner//[[:cntrl:]%]/?}/externals.<version> or below /opt/runner-cache/: see runbook step 10"
+              exit 1
+            fi
+            if [ "${cached}" != "${target}" ]; then
+              ancestor="/opt"
+              ainfo="$(stat -c '%u %a' -- "${ancestor}")" || ainfo=""
+              aowner="${ainfo% *}"
+              amode="${ainfo#* }"
+              if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ] || (( 8#${amode} & 8#022 )); then
+                echo "::error title=Audit model::the immutability check found ${ancestor//[[:cntrl:]%]/?} with owner ${aowner} and mode ${amode}, the directory the cache chain it locks hangs from, want no link, root's ownership and no group or world write: see runbook step 10"
+                exit 1
+              fi
+              ancestor="${target}"
+              while :; do
+                cache+=("${ancestor}")
+                case "${ancestor}" in
+                  "/opt/runner-cache"/*) ancestor="${ancestor%/*}" ;;
+                  *) break ;;
+                esac
+              done
+            fi
+            externals="${target}"
+          fi
+          trees=("/home/runner/work/_actions/actions/upload-artifact")
+          if [ ! -f "${externals}/node24/bin/node" ]; then
+            echo "::error title=Audit model::the immutability check found no regular file at ${externals//[[:cntrl:]%]/?}/node24/bin/node, the node the upload action runs on: see runbook step 10"
+            exit 1
+          fi
+          for node in "${externals}"/node*/bin/node; do
+            if [ ! -f "${node}" ]; then
+              echo "::error title=Audit model::the immutability check found ${node//[[:cntrl:]%]/?}, which is no regular file, want each runner node a regular file: see runbook step 10"
+              exit 1
+            fi
+            trees+=("${node%/bin/node}")
+          done
+          for tree in "${trees[@]}"; do
+            if [ -L "${tree}" ] || [ ! -d "${tree}" ]; then
+              echo "::error title=Audit model::the immutability check found ${tree//[[:cntrl:]%]/?} a link or no directory, want the tree it locks a directory, itself no link: see runbook step 10"
+              exit 1
+            fi
+          done
+          parents=("/home/runner/work" "/home/runner/work/_actions" "/home/runner/work/_actions/actions" "/home/runner/work/_actions/actions/upload-artifact")
+          parents+=("${externals}" "${runner}" "${runner%/*}" "/home/runner/actions-runner")
+          for dir in "${cache[@]}"; do
+            if [ -L "${dir}" ]; then
+              echo "::error title=Audit model::the immutability check found a link at ${dir//[[:cntrl:]%]/?}, on the way from the externals target ${externals//[[:cntrl:]%]/?} up to /opt/runner-cache: see runbook step 10"
+              exit 1
+            fi
+            if ! sudo /usr/bin/chown -h root:root -- "${dir}"; then
+              echo "::error title=Audit model::the immutability check could not make ${dir//[[:cntrl:]%]/?} root-owned: see runbook step 10"
+              exit 1
+            fi
+            if ! sudo /usr/bin/chmod go-w -- "${dir}"; then
+              echo "::error title=Audit model::the immutability check could not take the group and world write bits off ${dir//[[:cntrl:]%]/?}: see runbook step 10"
+              exit 1
+            fi
+            if [ -L "${dir}" ] || [ ! -d "${dir}" ]; then
+              echo "::error title=Audit model::the immutability check found ${dir//[[:cntrl:]%]/?} a link or no directory after it made it root-owned, want the directory it locked: see runbook step 10"
+              exit 1
+            fi
+            info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${dir}")" || info="owner and mode unreadable"
+            echo "the root-owned directory ${dir//[[:cntrl:]%]/?}: ${info}"
+          done
+          for tree in "${trees[@]}"; do
+            if ! sudo /usr/bin/chown -R root:root -- "${tree}"; then
+              echo "::error title=Audit model::the immutability check could not make ${tree//[[:cntrl:]%]/?} root-owned: see runbook step 10"
+              exit 1
+            fi
+            if ! sudo /usr/bin/chmod -R a-w,go+rX -- "${tree}"; then
+              echo "::error title=Audit model::the immutability check could not make ${tree//[[:cntrl:]%]/?} read-only: see runbook step 10"
+              exit 1
+            fi
+            info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${tree}")" || info="owner and mode unreadable"
+            echo "the immutable tree ${tree//[[:cntrl:]%]/?}: ${info}"
+          done
+          for parent in "${parents[@]}"; do
+            if ! sudo /usr/bin/chattr +i -- "${parent}"; then
+              echo "::error title=Audit model::the immutability check could not set the i flag on ${parent//[[:cntrl:]%]/?}: see runbook step 10"
+              exit 1
+            fi
+            if ! flags="$(/usr/bin/lsattr -d -- "${parent}")"; then
+              echo "::error title=Audit model::the immutability check could not read the flags of ${parent//[[:cntrl:]%]/?}: see runbook step 10"
+              exit 1
+            fi
+            flags="${flags%%[[:space:]]*}"
+            info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${parent}")" || info="owner and mode unreadable"
+            echo "the immutable directory ${parent//[[:cntrl:]%]/?}: ${info}, flags ${flags}"
+          done
+      # While sudo still works, before the model session runs and after the step above has locked the
+      # trees (amendment of 2026-12-05: this step resolves and checks everything again, on its own, and
+      # relaxes none of its checks for the lock; it only finds the locked tree): the digests of the code the
+      # upload will run - the runner's own unpacked copy of the action, under _actions/, and the runner's node binaries,
       # one of which runs it - and the sorted list of the action's tree, every entry with its type and a
       # link's target, NUL-terminated (sort -z), so a name or target holding a newline cannot pass for two
       # entries (issue #847), in root-owned, read-only files the session cannot rewrite. A blank separates
@@ -1585,10 +1772,12 @@ jobs:
       # the hosted image's own layout) a directory below /opt/runner-cache/, the prefix with its slash,
       # owned by uid 0 and writable by neither group nor world, both read by one stat whose failure
       # leaves them empty, an empty mode refused (fail closed); the target's owner and mode are printed
-      # on a plain line before the rule, so a refusal for either shows both; the cache directory and
-      # every directory between it and the target must be no link, uid 0's and writable by neither group
-      # nor world too ("the cache directory check"), so a runner able to write /opt/runner-cache cannot
-      # rename the target in place; below such a target the node link walk
+      # on a plain line before the rule, so a refusal for either shows both; the cache directory, /opt
+      # above it (issue #882) and every directory between the cache directory and the target must be no
+      # link, uid 0's and writable by neither group nor world too ("the cache directory check"), so a
+      # runner able to write /opt or /opt/runner-cache cannot rename the target in place; the step above
+      # made the target and the cache chain root's and go-w, which the hosted image leaves runner-owned
+      # and 777 (run 47506680929); below such a target the node link walk
       # climbs up to the target itself. A chain, or a target that is itself a
       # link, is refused by the text naming another path than readlink -f; the -L clause only catches a
       # target swapped for a link between the two reads. Anything else is refused in one line that prints
@@ -1601,13 +1790,13 @@ jobs:
       # /home/runner down to it or at its lib or lib/node, since node derives $PREFIX from its real path;
       # a regular file that is its own readlink -f path, so a FIFO never reaches sha256sum; and no
       # lib/node, node's third global folder. Each node accepted is printed on a plain line with its
-      # owner and mode from stat, control characters as ?, so the next layout change is read from one
+      # owner and mode from stat, control characters and % as ?, so the next layout change is read from one
       # run (issue #869). The release's bin/npm, bin/npx and bin/corepack links are
       # never examined. R and the nodes go into the root-owned, read-only
       # /srv/audit/node.paths the verify step compares with; a manifest that misses the action's code or a
       # node is refused. Every refusal is one ::error line naming its check and the path or paths, each
-      # with its control characters replaced by ?, so a name holding a newline starts no second workflow
-      # command, never a file's bytes. A search that cannot read a directory ends the step with its own line (the ERR trap,
+      # with its control characters and its % replaced by ?, so a name holding a newline starts no second
+      # workflow command and one holding %0A breaks no annotation's text, never a file's bytes. A search that cannot read a directory ends the step with its own line (the ERR trap,
       # set only around the searches, writing to the step's own output on fd 3, since the digests' group
       # sends fd 1 to the manifest), never set -e's bare exit. The timeout of 5 minutes covers the searches
       # on a cold first run and keeps a stalled one from eating the session's budget.
@@ -1639,14 +1828,14 @@ jobs:
             *) version="" ;;
           esac
           if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]; then
-            echo "::error title=Audit model::the runner root check found the step's Runner.Worker at ${worker//[[:cntrl:]]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached: see runbook step 10"
+            echo "::error title=Audit model::the runner root check found the step's Runner.Worker at ${worker//[[:cntrl:]%]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached: see runbook step 10"
             exit 1
           fi
           runner="${worker%/bin/Runner.Worker}"
           part="${runner}"
           while :; do
             if [ -L "${part}" ]; then
-              echo "::error title=Audit model::the runner root check found a link at ${part//[[:cntrl:]]/?}, on the path of the step's Runner.Worker: see runbook step 10"
+              echo "::error title=Audit model::the runner root check found a link at ${part//[[:cntrl:]%]/?}, on the path of the step's Runner.Worker: see runbook step 10"
               exit 1
             fi
             case "${part}" in
@@ -1683,11 +1872,11 @@ jobs:
                 aowner="${ainfo% *}"
                 amode="${ainfo#* }"
                 if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ] || (( 8#${amode} & 8#022 )); then
-                  echo "::error title=Audit model::the cache directory check found ${ancestor//[[:cntrl:]%]/?} with owner ${aowner} and mode ${amode}, on the way from /opt/runner-cache/ to the externals target ${target//[[:cntrl:]%]/?}, want no link, root's ownership and no group or world write in each: see runbook step 10"
+                  echo "::error title=Audit model::the cache directory check found ${ancestor//[[:cntrl:]%]/?} with owner ${aowner} and mode ${amode}, on the way from /opt down to the externals target ${target//[[:cntrl:]%]/?}, want no link, root's ownership and no group or world write in each: see runbook step 10"
                   exit 1
                 fi
                 case "${ancestor}" in
-                  "/opt/runner-cache"/*) ancestor="${ancestor%/*}" ;;
+                  "/opt/runner-cache"|"/opt/runner-cache"/*) ancestor="${ancestor%/*}" ;;
                   *) break ;;
                 esac
               done
@@ -1695,16 +1884,16 @@ jobs:
             externals="${target}"
           fi
           if [ ! -f "${externals}/node24/bin/node" ]; then
-            echo "::error title=Audit model::the runner node check found no regular file at ${externals//[[:cntrl:]]/?}/node24/bin/node, the node the upload action runs on: see runbook step 10"
+            echo "::error title=Audit model::the runner node check found no regular file at ${externals//[[:cntrl:]%]/?}/node24/bin/node, the node the upload action runs on: see runbook step 10"
             exit 1
           fi
           nodes=()
           for node in "${externals}"/node*/bin/node; do
-            shown="${node//[[:cntrl:]]/?}"
+            shown="${node//[[:cntrl:]%]/?}"
             part="${node}"
             while :; do
               if [ -L "${part}" ]; then
-                echo "::error title=Audit model::the link check found a link at ${part//[[:cntrl:]]/?}, on the path of the runner node ${shown}: see runbook step 10"
+                echo "::error title=Audit model::the link check found a link at ${part//[[:cntrl:]%]/?}, on the path of the runner node ${shown}: see runbook step 10"
                 exit 1
               fi
               case "${part}" in
@@ -1723,7 +1912,7 @@ jobs:
             fi
             for part in "${node%/bin/node}/lib" "${node%/bin/node}/lib/node"; do
               if [ -L "${part}" ]; then
-                echo "::error title=Audit model::the link check found a link at ${part//[[:cntrl:]]/?}, beside the runner node ${shown}: see runbook step 10"
+                echo "::error title=Audit model::the link check found a link at ${part//[[:cntrl:]%]/?}, beside the runner node ${shown}: see runbook step 10"
                 exit 1
               fi
             done
@@ -1732,7 +1921,7 @@ jobs:
               exit 1
             fi
             info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${node}")" || info="owner and mode unreadable"
-            echo "the runner node ${shown}: ${info//[[:cntrl:]]/?}"
+            echo "the runner node ${shown}: ${info//[[:cntrl:]%]/?}"
             nodes+=("${node}")
           done
           trap unreadable ERR
@@ -1751,7 +1940,7 @@ jobs:
           find "/home/runner/work/_actions/actions/upload-artifact" -printf '%y %p %l\0' | LC_ALL=C sort -z > "${RUNNER_TEMP}/actions.list"
           trap - ERR
           if [ -n "${links}" ]; then
-            echo "::error title=Audit model::the upload action's tree check found a link at ${links//[[:cntrl:]]/?}: see runbook step 10"
+            echo "::error title=Audit model::the upload action's tree check found a link at ${links//[[:cntrl:]%]/?}: see runbook step 10"
             exit 1
           fi
           sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list
@@ -1761,12 +1950,12 @@ jobs:
             exit 1
           fi
           if ! awk -v want="/home/runner/work/_actions/actions/upload-artifact/" 'index($0, want) == 67 { found = 1 } END { exit !found }' /srv/audit/actions.sha256; then
-            echo "::error title=Audit model::the manifest check found no digest of the upload action's code under /home/runner/work/_actions/actions/upload-artifact, whose entries are: $(find "/home/runner/work/_actions/actions/upload-artifact" -mindepth 1 -printf '%p ' | tr '[:cntrl:]' '?')see runbook step 10"
+            echo "::error title=Audit model::the manifest check found no digest of the upload action's code under /home/runner/work/_actions/actions/upload-artifact, whose entries are: $(find "/home/runner/work/_actions/actions/upload-artifact" -mindepth 1 -printf '%p ' | tr '[:cntrl:]%' '?')see runbook step 10"
             exit 1
           fi
           for node in "${nodes[@]}"; do
             if ! awk -v want="${node}" 'substr($0, 67) == want { found = 1 } END { exit !found }' /srv/audit/actions.sha256; then
-              echo "::error title=Audit model::the manifest check found no digest of the runner node ${node//[[:cntrl:]]/?}: see runbook step 10"
+              echo "::error title=Audit model::the manifest check found no digest of the runner node ${node//[[:cntrl:]%]/?}: see runbook step 10"
               exit 1
             fi
           done
@@ -1865,8 +2054,8 @@ jobs:
       # link present when the walk runs shows as a worker elsewhere, since /proc/<pid>/exe is already its
       # real path, and the link walk is kept for a component swapped in after that read; other cached
       # versions are ignored (issue #853). It requires that root to be node.paths' first line, resolves
-      # R/externals by the record step's rule, both its layouts and its cache directory check (issues
-      # #867 and #869), without the record step's target line and with stat's errors, which could name the
+      # R/externals by the record step's rule, both its layouts and its cache directory check up to and
+      # including /opt (issues #867, #869 and #882), without the record step's target line and with stat's errors, which could name the
       # session's target, sent to /dev/null, and requires the directory it resolves to be the one
       # node.paths records, so a link the session retargeted, or a directory it left in the link's place,
       # is refused before any node is read, naming only paths built from the recorded root, never the
@@ -1887,6 +2076,8 @@ jobs:
           set -euo pipefail
           nl=$'\n'
           recorded="$(cat /srv/audit/node.paths)" || { echo "::error title=Audit model::the node set check could not read /srv/audit/node.paths: see runbook step 10"; exit 1; }
+          root="${recorded%%"${nl}"*}"
+          rootshown="${root//[[:cntrl:]%]/?}"
           worker=""
           pid="${PPID}"
           for _ in 1 2 3 4 5 6 7 8 9 10; do
@@ -1898,7 +2089,7 @@ jobs:
             read -r _ pid _ <<< "${stat##*) }" || break
           done
           if [ -z "${worker}" ]; then
-            echo "::error title=Audit model::the runner root check found no Runner.Worker among the step's ancestor processes, want the root /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10"
+            echo "::error title=Audit model::the runner root check found no Runner.Worker among the step's ancestor processes, want the root /srv/audit/node.paths records: ${rootshown}: see runbook step 10"
             exit 1
           fi
           case "${worker}" in
@@ -1906,14 +2097,14 @@ jobs:
             *) version="" ;;
           esac
           if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]; then
-            echo "::error title=Audit model::the runner root check found no executing Runner.Worker at /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, want the root /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10"
+            echo "::error title=Audit model::the runner root check found no executing Runner.Worker at /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, want the root /srv/audit/node.paths records: ${rootshown}: see runbook step 10"
             exit 1
           fi
           runner="${worker%/bin/Runner.Worker}"
           part="${runner}"
           while :; do
             if [ -L "${part}" ]; then
-              echo "::error title=Audit model::the runner root check found a link on the path of the step's Runner.Worker, want none, and the root /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10"
+              echo "::error title=Audit model::the runner root check found a link on the path of the step's Runner.Worker, want none, and the root /srv/audit/node.paths records: ${rootshown}: see runbook step 10"
               exit 1
             fi
             case "${part}" in
@@ -1921,8 +2112,8 @@ jobs:
               *) break ;;
             esac
           done
-          if [ "${runner}" != "${recorded%%"${nl}"*}" ]; then
-            echo "::error title=Audit model::the runner root check found a root other than the one /srv/audit/node.paths records, ${recorded%%"${nl}"*}: see runbook step 10"
+          if [ "${runner}" != "${root}" ]; then
+            echo "::error title=Audit model::the runner root check found a root other than the one /srv/audit/node.paths records, ${rootshown}: see runbook step 10"
             exit 1
           fi
           externals="${runner}/externals"
@@ -1943,7 +2134,7 @@ jobs:
               mode="${info#* }"
             fi
             if [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ] || { { [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ]; } && { [ "${cached}" = "${target}" ] || [ "${owner}" != 0 ] || [ -z "${mode}" ] || [ "${mode}" != "${mode//[^0-7]/}" ] || (( 8#${mode} & 8#022 )); }; }; then
-              echo "::error title=Audit model::the link check found the externals link ${recorded%%"${nl}"*}/externals, want a link, named directly, to the directory ${recorded%%"${nl}"*}/externals.<version> under the root /srv/audit/node.paths records or to a root-owned directory below /opt/runner-cache/ that neither group nor world can write: see runbook step 10"
+              echo "::error title=Audit model::the link check found the externals link ${rootshown}/externals, want a link, named directly, to the directory ${rootshown}/externals.<version> under the root /srv/audit/node.paths records or to a root-owned directory below /opt/runner-cache/ that neither group nor world can write: see runbook step 10"
               exit 1
             fi
             if [ "${cached}" != "${target}" ]; then
@@ -1953,11 +2144,11 @@ jobs:
                 aowner="${ainfo% *}"
                 amode="${ainfo#* }"
                 if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ] || (( 8#${amode} & 8#022 )); then
-                  echo "::error title=Audit model::the cache directory check found a directory between /opt/runner-cache/ and the externals directory under the root ${recorded%%"${nl}"*}, want no link, root's ownership and no group or world write in each: see runbook step 10"
+                  echo "::error title=Audit model::the cache directory check found a directory between /opt and the externals directory below /opt/runner-cache/ under the root ${rootshown}, want no link, root's ownership and no group or world write in each: see runbook step 10"
                   exit 1
                 fi
                 case "${ancestor}" in
-                  "/opt/runner-cache"/*) ancestor="${ancestor%/*}" ;;
+                  "/opt/runner-cache"|"/opt/runner-cache"/*) ancestor="${ancestor%/*}" ;;
                   *) break ;;
                 esac
               done
@@ -1965,11 +2156,11 @@ jobs:
             externals="${target}"
           fi
           if [[ "${nl}${recorded}${nl}" != *"${nl}${externals}/node24/bin/node${nl}"* ]]; then
-            echo "::error title=Audit model::the link check found an externals directory other than the one /srv/audit/node.paths records under the root ${recorded%%"${nl}"*}: see runbook step 10"
+            echo "::error title=Audit model::the link check found an externals directory other than the one /srv/audit/node.paths records under the root ${rootshown}: see runbook step 10"
             exit 1
           fi
           if [ ! -f "${externals}/node24/bin/node" ]; then
-            echo "::error title=Audit model::the runner node check found no regular file at ${externals//[[:cntrl:]]/?}/node24/bin/node, the node the upload action runs on: see runbook step 10"
+            echo "::error title=Audit model::the runner node check found no regular file at ${externals//[[:cntrl:]%]/?}/node24/bin/node, the node the upload action runs on: see runbook step 10"
             exit 1
           fi
           nodes=("${externals}"/node*/bin/node)
@@ -1979,11 +2170,11 @@ jobs:
             exit 1
           fi
           for node in "${nodes[@]}"; do
-            shown="${node//[[:cntrl:]]/?}"
+            shown="${node//[[:cntrl:]%]/?}"
             part="${node}"
             while :; do
               if [ -L "${part}" ]; then
-                echo "::error title=Audit model::the link check found a link at ${part//[[:cntrl:]]/?}, on the path of the runner node ${shown}: see runbook step 10"
+                echo "::error title=Audit model::the link check found a link at ${part//[[:cntrl:]%]/?}, on the path of the runner node ${shown}: see runbook step 10"
                 exit 1
               fi
               case "${part}" in
@@ -2002,12 +2193,41 @@ jobs:
             fi
             for part in "${node%/bin/node}/lib" "${node%/bin/node}/lib/node"; do
               if [ -L "${part}" ]; then
-                echo "::error title=Audit model::the link check found a link at ${part//[[:cntrl:]]/?}, beside the runner node ${shown}: see runbook step 10"
+                echo "::error title=Audit model::the link check found a link at ${part//[[:cntrl:]%]/?}, beside the runner node ${shown}: see runbook step 10"
                 exit 1
               fi
             done
             if [ -e "${node%/bin/node}/lib/node" ]; then
               echo "::error title=Audit model::the node global folder check found ${shown%/bin/node}/lib/node, the third global folder of the runner node ${shown}: see runbook step 10"
+              exit 1
+            fi
+          done
+          trees=("/home/runner/work/_actions/actions/upload-artifact")
+          for node in "${nodes[@]}"; do
+            trees+=("${node%/bin/node}")
+          done
+          for tree in "${trees[@]}"; do
+            if ! offenders="$(find "${tree}" \( -not -user root -o -not -group root -o \( -not -type l -perm /222 \) \) -printf '%u:%g %m %p\n' 2>/dev/null)"; then
+              echo "::error title=Audit model::the immutability check could not read the tree ${tree//[[:cntrl:]%]/?}: see runbook step 10"
+              exit 1
+            fi
+            offenders="${offenders//"${nl}"/ }"
+            if [ -n "${offenders}" ]; then
+              echo "::error title=Audit model::the immutability check found ${offenders//[[:cntrl:]%]/?} in the tree ${tree//[[:cntrl:]%]/?}, want root:root with no write bit on every entry: see runbook step 10"
+              exit 1
+            fi
+            info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${tree}")" || info="owner and mode unreadable"
+            echo "the immutable tree ${tree//[[:cntrl:]%]/?}: ${info}"
+          done
+          parents=("/home/runner/work" "/home/runner/work/_actions" "/home/runner/work/_actions/actions" "/home/runner/work/_actions/actions/upload-artifact")
+          parents+=("${externals}" "${runner}" "${runner%/*}" "/home/runner/actions-runner")
+          for parent in "${parents[@]}"; do
+            flags="$(/usr/bin/lsattr -d -- "${parent}" 2>/dev/null)" || flags=""
+            flags="${flags%%[[:space:]]*}"
+            info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${parent}" 2>/dev/null)" || info="owner and mode unreadable"
+            echo "the immutable directory ${parent//[[:cntrl:]%]/?}: ${info}, flags ${flags}"
+            if [ -z "${flags}" ] || [ "${flags}" = "${flags//i/}" ]; then
+              echo "::error title=Audit model::the immutability check found the flags ${flags} on ${parent//[[:cntrl:]%]/?}, want the i flag the step before the model session set: see runbook step 10"
               exit 1
             fi
           done

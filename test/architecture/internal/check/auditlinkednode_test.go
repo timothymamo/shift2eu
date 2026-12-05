@@ -3178,7 +3178,7 @@ func (tree *auditRunnerTree) walkBound(t *testing.T) int {
 
 	bound := 0
 
-	for _, name := range []string{auditModelRecordStep, auditModelVerifyStep} {
+	for _, name := range []string{auditModelRecordStep, auditModelVerifyStep, auditModelImmutableStep} {
 		bound = max(bound, tree.stepWalkBound(t, name))
 	}
 
@@ -3598,26 +3598,35 @@ func (tree *auditRunnerTree) requireWorkerAncestry(t *testing.T, worker string) 
 	}
 }
 
-// rewrite puts the tree's directories in place of /home/runner, /srv/audit and the runner image's own cache
-// directory /opt/runner-cache, puts the tree's own uid in place of the uid 0 the steps' owner checks expect,
-// for the externals target and for the image's cache directory and the directories between it and the
-// target, puts the shipped read of the target's owner and mode (or a case's own) in the steps' own words,
+// rewrite puts the tree's directories in place of /home/runner, /srv/audit, the /opt the runner image's own
+// cache directory hangs from (and so /opt/runner-cache with it), puts the tree's own uid in place of the uid 0
+// the steps' owner checks expect, for the externals target and for the image's cache directory and the
+// directories between it and the target, puts the shipped read of the target's owner and mode (or a case's own) in the steps' own words,
 // puts the shipped read of an ancestor's owner and mode (or a case's own) in their place too, and drops the
 // root ownership the steps install their manifests with, which a test that runs as the runner's user cannot
-// set. A step that runs sudo for anything else fails the test: it would wait on a prompt no one answers. The
-// steps hard-code all of those literals (issue #869): auditStepCacheDir, auditStepOwnerSeam,
-// auditStepTargetStatSeam, auditStepAncestorStatSeam, auditStepCacheOwnerSeam and the sudo install pair are
-// the only spellings this rewrite reads.
+// set, and the verify step's immutability checks, which need root and a filesystem that carries the
+// immutable flag (issue #863). A step that runs sudo for anything else fails the test: it would wait on a
+// prompt no one answers. The steps hard-code all of those literals (issue #869): auditStepCacheDir,
+// auditStepOwnerSeam, auditStepTargetStatSeam, auditStepAncestorStatSeam, auditStepCacheOwnerSeam and the
+// sudo install pair are the only spellings this rewrite reads.
 func (tree *auditRunnerTree) rewrite(t *testing.T, script string) string {
 	t.Helper()
+
+	// The verify step's immutability checks go first, while the block still reads as the pinned one: the
+	// replacements below turn its first line's /home/runner into the tree's root, so the helper could no
+	// longer find the block and the step would run the checks over a tree it can never pass (issue #863).
+	script = auditStepWithoutTheImmutabilityChecks(t, script)
 
 	for _, replacement := range []struct{ old, val string }{
 		{old: "/home/runner", val: tree.root},
 		{old: "/srv/audit", val: tree.audit},
-		// The runner image's own cache directory, which the hosted runner links R/externals into, and the
-		// uid 0 the owner checks expect: a test can write neither /opt/runner-cache nor a root-owned file,
-		// so the tree's own directory and its own uid stand in for both (issue #869).
-		{old: auditStepCacheDir, val: tree.cache},
+		// The directory the runner image's cache hangs from, /opt, and with it the image's own cache directory
+		// auditStepCacheDir below it, which the hosted runner links R/externals into: the tree's own stand-in
+		// for /opt, its cache directory's parent, takes its place with everything the steps name below it, so
+		// /opt/runner-cache becomes the tree's own cache directory and a case that loosens /opt itself (its
+		// group and the world may write it, another user owns it) is read by the step's own stat (issue #869,
+		// issue #863's review round 3, audit finding A2).
+		{old: "/opt", val: filepath.Dir(tree.cache)},
 		{old: auditStepOwnerSeam, val: auditStepOwnerComparison(tree.owner)},
 		// The one read of the externals target's owner and its mode, which a case may replace with a read
 		// that fails or prints no mode, and the uid 0 the ancestor check expects of the image's cache
@@ -3637,6 +3646,74 @@ func (tree *auditRunnerTree) rewrite(t *testing.T, script string) string {
 	}
 
 	return script
+}
+
+// auditStepVerifyImmutabilityDrift is a line the verify step's script holds and no other step of the model
+// job does: its comparison of the upload action's tree with the list the record step installed. It tells the
+// verify step's script from the record step's and from the immutable step's, which open their own listings
+// with the same first line the immutability checks' block opens with (issue #863's review round 2, finding
+// C).
+const auditStepVerifyImmutabilityDrift = "the upload action's tree is not the tree the job recorded before the model session"
+
+// auditLineSequence returns the index of the first line of the first occurrence of want in lines, or -1 when
+// lines holds no such run (issue #863's review round 2, finding C).
+func auditLineSequence(lines, want []string) int {
+	for i := 0; i+len(want) <= len(lines); i++ {
+		if slices.Equal(lines[i:i+len(want)], want) {
+			return i
+		}
+	}
+
+	return -1
+}
+
+// auditStepWithoutTheImmutabilityChecks returns the script without the immutability checks issue #863 adds to
+// the verify step: the owner they check is root's and the tree's is the test's own uid's, chattr needs root to
+// set the immutable flag, the flag needs a filesystem that carries it, and a tree the test may write is
+// writable by nobody but root, so no default test can satisfy the checks or tell a refusal of them from a
+// refusal of the tree. The block is pinned line by line by check.AuditWorkflow, in the step that sets it and in
+// the verify step (issue #863), and this file runs everything else the verify step does over a real tree. A
+// script that holds part of the block alone fails the case: the block is dropped whole or not at all. Every
+// other step this file runs, the record step's and the immutable step's, holds no block, so a script without it
+// comes back unchanged: the checks are the verify step's, and the static check refuses their absence from the
+// workflow. A verify step's script without them is the drift this helper must name, never a script it runs with
+// its checks on (issue #863's review round 2, finding C).
+func auditStepWithoutTheImmutabilityChecks(t *testing.T, script string) string {
+	t.Helper()
+
+	lines := strings.Split(script, "\n")
+
+	block := strings.Split(strings.TrimSuffix(auditModelVerifyImmutableChecks, "\n"), "\n")
+	for i, line := range block {
+		block[i] = strings.TrimPrefix(line, "          ")
+	}
+
+	// The block is found by its first two lines, never by its first alone: the immutable step's script opens
+	// its trees array with the same first line and reads the nodes below the externals directory it resolved
+	// next, so a block found by that line would be dropped from a step that never held it (issue #863's review
+	// round 2, finding C, and its follow-up, amendment of 2026-12-05).
+	start := auditLineSequence(lines, block[:2])
+	if start < 0 {
+		if strings.Contains(script, auditStepVerifyImmutabilityDrift) {
+			t.Fatalf("the verify step's script holds no immutability checks: it holds %q and its checks' block not at all, want the block the pin gives it (issue #863): this test drops the block it cannot satisfy, so a verify step that ships no checks, or a block the pin no longer writes as this file holds it, is named here rather than run over a tree no default test can make root's, read-only and immutable (issue #863's review round 2, finding C)", auditStepVerifyImmutabilityDrift)
+		}
+
+		// Another step's script, which runs as it ships, or a workflow that does not hold the checks yet: the
+		// static check is where their absence is refused (issue #863).
+		return script
+	}
+
+	if start+len(block) > len(lines) {
+		t.Fatalf("the verify step's script holds its immutability checks from the line %q only, want the block's %d lines whole: this test drops the block it cannot satisfy, and a block half there is one it cannot read (issue #863)", block[0], len(block))
+	}
+
+	for i, line := range block {
+		if lines[start+i] != line {
+			t.Fatalf("the verify step's immutability checks differ from the pinned block at line %d: the step has %q, the block %q (issue #863)", i+1, lines[start+i], line)
+		}
+	}
+
+	return strings.Join(slices.Concat(lines[:start], lines[start+len(block):]), "\n")
 }
 
 // auditWorkflowStepCode returns the shell lines of the step name in document, the YAML's indentation

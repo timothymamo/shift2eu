@@ -2881,7 +2881,7 @@ holds only while no file command from the model step survives: that is the launc
 - every sandboxed Bash command runs under bubblewrap with `--die-with-parent`, so when the CLI's process
   ends, bwrap's own tree is killed (`PR_SET_PDEATHSIG`); a process of the CLI's built-in read-only class,
   which runs without the wrapper, would have to detach itself, which has not been shown possible;
-- the job's end: the model job's `timeout-minutes` (120; 198 since issue #836, 205 since issue #847) and the hosted runner's end of the job, when, to
+- the job's end: the model job's `timeout-minutes` (120; 198 since issue #836, 205 since issue #847, 210 since issue #863) and the hosted runner's end of the job, when, to
   our understanding of actions/runner, it ends the processes that carry the job's `RUNNER_TRACKING_ID`
   and the ephemeral VM is discarded. Not checked on a real runner, and a process can clear that variable,
   so the VM's discard is the bound relied on.
@@ -3234,7 +3234,8 @@ two model-free steps check the code it runs:
   ([NodeScriptActionHandler.cs L129 at `59540b3e`](https://github.com/actions/runner/blob/59540b3eb0fc69115cf94026fb3e68786b49af02/src/Runner.Worker/Handlers/NodeScriptActionHandler.cs#L129)),
   so issue #863's immutability must hold the link's own directory entry (its parent's entry, or the
   link itself with `chattr +i` or an `-h`-aware lock) as well as `R/externals.<version>`; the window
-  from the verify step to the upload stays the open item of issue #853 item 11. `check.AuditWorkflow`
+  from the verify step to the upload stays the open item of issue #853 item 11 (closed by the
+  2026-12-05 amendment below, issue #863). `check.AuditWorkflow`
   pins the rule's lines in both steps, each step's own refusal, and the verify step's recorded-directory
   branch; `test/architecture` runs both steps over the self-update's absolute link and a relative one,
   and over every refused shape (a target elsewhere or outside `/home/runner`, a sibling of another
@@ -3291,12 +3292,14 @@ two model-free steps check the code it runs:
   the image's own cache, where a new location fails closed in one line and gets its own review, as
   issue #867's did. The owner and mode clauses keep a cache directory the runner's user could write, or
   a session could have replaced, from being trusted by its path alone. **What remains.** `/opt`, above
-  the cache directory, is not checked. A link retargeted to another directory between the two steps is
+  the cache directory, is not checked (checked since the second 2026-12-05 amendment below, issue
+  #882). A link retargeted to another directory between the two steps is
   refused by the verify step's recorded-directory check; a directory swapped at the same recorded path is
   caught by the digests only, and now, when the swap needs a write to the cache directory or a directory
   between it and the target, also by the cache directory check, which the verify step repeats. The
   window from the verify step to the upload stays issue #853 item 11's, with issue #863's immutability
-  now to cover the cache directory as well. `check.AuditWorkflow` pins the new lines of both steps (the
+  now to cover the cache directory as well (closed by the 2026-12-05 amendment below, issue #863).
+  `check.AuditWorkflow` pins the new lines of both steps (the
   prefix, the one read of the owner and the mode and its split, the rule's clauses with the empty-mode
   refusal, the cache directory check and its refusal, the walk's climb below the resolved directory, the
   record step's target line and per-node line); `test/architecture` runs both steps over the image's
@@ -3306,14 +3309,184 @@ two model-free steps check the code it runs:
   group- or world-writable cache directory or one another uid owns, a group-writable directory between
   it and the target, a target that is a link or reached through one, a link at `node24` or its `bin`
   below the target, and a link retargeted to another cache directory after the record step).
+- *Amended 2026-12-05 (issue #863): the upload action's tree and the runner's node made immutable
+  before the session.* This adopts what issue #853 item 11's amendment recorded and left open. **The
+  step.** A new model-free step, `Make the upload action's tree and the runner's node immutable`, runs
+  after the record step (before it since the second 2026-12-05 amendment below, which also gives it its
+  own resolution) and before `Stop Docker and remove the runner user's sudo rule`, while sudo
+  still works and before the session (`timeout-minutes: 5`; the model job's steps now add up to 200
+  minutes, its 5 minutes of set-up and post steps make 205, and the job's `timeout-minutes` is raised to
+  210, leaving 5 minutes over). It resolves nothing itself: it reads the runner root R and every
+  node from the root-owned `/srv/audit/node.paths` the record step installed (R on the first line, each
+  node's resolved real path after it), since a second resolution would be a second rule to hold. That
+  read is sound because `/srv/audit` is root's `0755` and `node.paths` root's `0444`, so the runner's
+  user can neither rewrite nor replace it, and no step between the record step and this one runs a
+  session. **What
+  it locks.** The trees, made root-owned and read-only (`sudo /usr/bin/chown -R root:root` and `sudo
+  /usr/bin/chmod -R a-w`): the upload action's tree `/home/runner/work/_actions/actions/upload-artifact`,
+  which the record step digests, and each node's directory (`.../node*`, the recorded path without
+  `/bin/node`). The directories whose entries name those trees, made immutable (`sudo /usr/bin/chattr
+  +i`): `/home/runner/work`, `_actions`, `_actions/actions` and `upload-artifact` for the action, and,
+  for the nodes, the resolved externals directory (since issue #869 `/opt/runner-cache/externals` on
+  the hosted image), R, R's parent (`cached`) and `/home/runner/actions-runner`. **Why the flag goes on
+  the parents.** A read-only,
+  root-owned tree can still be renamed away or replaced as a whole through a directory entry the
+  runner's user may write; an immutable inode can be neither renamed nor unlinked, and an immutable
+  directory takes no new entry and loses none, so with `+i` on each directory along the way neither the
+  trees nor the `R/externals` link can be swapped. A tree's own `+i` would leave its parent writable,
+  which is why the flag sits on the parents and not on the trees alone (`upload-artifact` is both a
+  tree and a parent). **The guards.** chown, chmod, chattr
+  and lsattr run by their absolute paths, as the job's other tools do; each sudo call is an `if !`
+  guard with its own `::error title=Audit model::the immutability check could not ...` line, so a
+  failure on the hosted image is that check's line, naming runbook step 10, and never a tool's stderr
+  under `set -e`. Each tree prints `the immutable tree <T>: owner <uid> (<user>), mode <octal>
+  (<symbolic>)` and each directory `the immutable directory <D>: owner ..., mode ..., flags <lsattr
+  flags>`, every path with control characters and `%` as `?`, so the first hosted run shows what the
+  step set. **The verify step** now also checks, after the node checks and before the tree compare,
+  that every entry of the action's tree and of each node's directory is `root:root` and that no entry
+  but a link has a write bit (`find "${tree}" \( -not -user root -o -not -group root -o \( -not -type l
+  -perm /222 \) \)`), printing the offenders on one line with control characters and `%` as `?`, and
+  that each of the eight directories carries the `i` flag (`/usr/bin/lsattr -d`); either difference is one
+  `::error` line that fails the step before the upload action's code runs. **Why links are left out of
+  the mode test.** `find` without `-L` reads a link's own mode, which is always `0777` and which `chmod
+  -R a-w` cannot change; the node directories ship `bin/npm`, `bin/npx` and `bin/corepack` as links, so a
+  mode test over links would fail every hosted run. A link is still held by the owner test: `chown -R`
+  without `-L` or `-H` traverses physically and changes the link itself, so every link of a tree is
+  `root:root` after the step, and the argument that drops the mode test for links does not drop the
+  owner test. Its target, if inside a tree, is held by that target's own entry; a link added or retargeted is the tree compare's
+  and the node checks' (issues #847, #867). **Why `/opt/runner-cache` itself is not locked.** The
+  externals directory below it is immutable, so it cannot be renamed or unlinked through
+  `/opt/runner-cache` whatever that directory's mode; issue #869's cache directory check already
+  requires `/opt/runner-cache` and every directory down to the target to be root-owned and writable by
+  neither group nor world, in both steps, so the runner's user can add no entry there either; and the
+  image's other tooling owns that directory, so a flag on it would reach beyond what the upload runs.
+  That reasoning holds for `/opt` because `/opt` and `/opt/runner-cache` are root-owned, so the
+  runner's user can rename neither. It does not hold for `/home/runner/work` and
+  `/home/runner/actions-runner` (the directory above `cached`): both are the runner's user's own, in
+  the runner's user's writable `/home/runner`, so a process the session leaves behind could rename
+  either after the verify step and plant a new tree at the old path, which the Worker resolves by
+  string. Both are therefore locked as well: an inode with the `i` flag cannot be renamed, and `/home`
+  is root's, so `/home/runner` itself cannot be renamed either. The externals lock rests on the same
+  premise for `/opt`: it holds only while the runner's user cannot rename `/opt/runner-cache`, that is
+  while `/opt` stays root-owned and writable by neither group nor world (true on the stock image),
+  which is the open question of `/opt` this amendment names and does not check. **What it
+  closes.** The time-of-check-to-time-of-use window on those trees from the verify step to the upload
+  (issue #853 item 11): after this step the session, running as the runner's user with no sudo, finds
+  nothing of those trees it may write, rename or unlink, so no file of those trees can be swapped. It
+  does not close the upload step's other inputs: a file command a leftover process writes into the
+  runner's file-command directory (`_temp/_runner_file_commands`, a `NODE_OPTIONS` line in
+  `GITHUB_ENV`, say; review S4 above) and the `PATH` residual of a cancelled or timed-out model step,
+  which gets no repair (issue #627, comment item 6), still bound the upload step. **On every bump of
+  `actions/upload-artifact`**, re-check that it still runs no `post:` step: a post step would run from
+  the immutable tree after the session, outside the verify step's reach. `check.AuditWorkflow` pins the step's script line by line, its
+  place between the record step and the sudo removal, and the verify step's new block; it refuses any
+  `chattr` and any `chmod` that gives a write bit back (`+w`, `=w` or an octal mode) in the steps after
+  it (the sudo removal, the sandbox and the encrypt step; the verify step's script is pinned whole).
+  **The first hosted run is the confirmation** issue #863's "First" item asks for: the runner may write
+  a new entry directly in `/home/runner/work` or `/home/runner/actions-runner`, or under `_actions`, R
+  or `cached`, during or after the job (its post-job cleanup, its `_diag` logs, a `.completed` marker),
+  which only a run on the hosted image shows; the existing `_temp`, workspace and `_diag` directories
+  stay writable, since the flag on a directory does not reach its subdirectories. It is the maintainer's first manual
+  run after the merge, read as runbook step 10 describes; a failure there (`Operation not permitted`, or
+  an `immutability check` `::error` line) comes back as an amendment, not a silent revert. **Whether
+  the tools are there.** The runner-images documentation of the Ubuntu 24.04 image neither lists
+  `chattr` and `lsattr` nor rules them out; they come from e2fsprogs, a required package of every Ubuntu
+  base system, so they are expected at `/usr/bin`. Nothing offline confirms it: the step's guards are
+  the evidence on the first run, where a missing tool or a filesystem without the flag is the
+  `could not set the i flag` or `could not read the flags` line, before the session starts.
+- *Amended 2026-12-05, second (issues #863 and #882): the lock before the record step, its own
+  resolution, `%` in the node link walk and `/opt` in the cache directory check.* **Cause.** Audit run
+  47506680929, on main `ef4e9e61`, stopped in the record step: `the externals target
+  /opt/runner-cache/externals: owner 1001, mode 777`. On the hosted image the runner cache is owned by
+  the runner's user and writable by everyone, so issue #869's owner and mode rule refuses it, and the
+  immutable step of the amendment above, placed after the record step, never ran. Locking after
+  recording cannot pass on that image. **The order.** The immutable step now runs before `Record the
+  upload action's digests`, still after the checkout copy and while sudo works; `check.AuditWorkflow`
+  pins it there (the step list's order), and `test/architecture` holds the shipped workflow to the lock
+  before the record step. This supersedes the amendment above's "runs after the record step", "its
+  place between the record step and the sudo removal", "It resolves nothing itself" and "a second
+  resolution would be a second rule to hold". **Its own resolution.** `/srv/audit/node.paths`
+  is the record step's output, so the lock step can no longer read it, and it resolves what it locks
+  itself, with the record step's binding: the `/proc/<pid>/exe` walk up to ten ancestors to the
+  `Runner.Worker` that executes the step, `<version>` one directory below `cached` (empty, a `/`, `.`,
+  `..` or a control character refused), no link from `/home/runner` down to R; then `R/externals`, or,
+  when it is a link, its `readlink -f` target, which the link's text (one trailing `/` stripped) must
+  name directly, as the record step's `direct != target` rule wants, which must be a directory and no
+  link, and either `R/externals.<version>` (`<version>` of `[0-9A-Za-z._-]`, not all dots) or below
+  `/opt/runner-cache/`. The amendment above rejected a second resolution as "a second rule to hold";
+  the order leaves no other source, and the lock step holds only what it needs to aim its `sudo` calls
+  at the right paths. **It refuses before it changes anything.** Every layout the lock validates is
+  refused first, before its first `sudo` call (issue #863's review rounds 2 and 3): a chained externals link (`direct != target`); in the cache layout, a `/opt`
+  that is a link, not root's or writable by group or world, read with the record step's own `stat -c
+  '%u %a'` and rule and never changed, since the chain the step locks hangs from it; no regular file at
+  `<externals>/node24/bin/node`, the node the upload action runs on, as the record step refuses it; a
+  `node*/bin/node` that is no regular file (which includes a pattern that matches nothing); and a tree
+  it locks, the upload action's or a `node*` directory, that is a link or no directory (`chown -R` and
+  `chmod -R` follow a link given as their argument, and a missing tree is one the record step cannot
+  read). It validates every tree first and only then changes the cache chain and the trees, so a run
+  it refuses leaves the runner as it found it, apart from a tool that fails during the changes and the
+  race-only guards below. The record step's checks of the trees' contents (a node that is not its own
+  `readlink -f` path, `lib` or `lib/node` a link or a `lib/node` global folder, a link inside the upload
+  action's tree or on a runner node's path from `/home/runner` down to it, a `node_modules` on the
+  action's path) follow the lock, which has by then only tightened what it would lock anyway (the trees
+  root-owned and read-only, `i` on the parents, in the cache layout the cache chain root's without group
+  or world write), so a run that fails on those leaves the trees and, in the cache layout, the cache
+  chain locked, nothing else changed. Each refusal is its own `the immutability check ...` line
+  naming runbook step 10. It still does not judge the tree: **the record step keeps its own,
+  independent resolution and every check**
+  (ancestor binding, link walks, the externals rule, owner, mode, the cache directory check, the node
+  checks), none relaxed; it now finds a tree the lock step made root's. **What the lock adds.** In the
+  cache layout, the externals target and every directory above it up to and including
+  `/opt/runner-cache` are made `root:root` and writable by neither group nor world, each directory
+  alone (`sudo /usr/bin/chown -h root:root`, which never follows a link of the directory's name, and
+  `sudo /usr/bin/chmod go-w`, never `-R`, so nothing else in the image's cache changes), a link among
+  them refused before its `chown`, and each directory read again after its `chmod` and refused if it is
+  then a link or no directory; each prints `the root-owned directory <D>: owner ..., mode ...`. Every
+  chain entry comes out of `readlink -f`, so the guard before the `chown` and the read after the
+  `chmod`, like the `-L` clause on the externals target, catch a race alone: no test can time one,
+  and the workflow's comment says so, so a later round does not drop them for want of a test row. The
+  trees (`chown -R root:root`, now `chmod -R a-w,go+rX`, so a tree entry the image left readable only
+  by its owner stays readable and searchable by the record and verify steps, which run as the runner's
+  user; no write bit is given back) and the immutable parents (`chattr +i`) are the amendment above's,
+  the node directories now found as `<externals>/node*/bin/node`. The release layouts get no directory lock beyond the
+  amendment above's: their externals directory already carries the `i` flag. This supersedes the
+  amendment above's "Why `/opt/runner-cache` itself is not locked": the image leaves it writable, so
+  the premise that the cache check already held it root's was false on the hosted image. Every refusal
+  of the lock step is one `::error title=Audit model::the immutability check ...` line with every path's
+  control characters and `%` as `?`. **`%` in every path (issue #882, a).** The node link walk's
+  two refusals, `... found a link at <P>, on the path of the runner node <N>` and `..., beside the
+  runner node <N>`, in the record and the verify step, now render `<P>` with `${part//[[:cntrl:]%]/?}`
+  and `<N>` with `shown="${node//[[:cntrl:]%]/?}"`, and so does every other path the lock, record and
+  verify steps print: the runner root refusals' worker and link, the root `/srv/audit/node.paths`
+  records, which the verify step's seven refusals that name it print only as `rootshown`, rendered once
+  from `root="${recorded%%"${nl}"*}"` (issue #863's review round 3), the `node24` line, the node's plain
+  owner and mode line, the action tree's links, the manifest check's node, and its list of the
+  action's entries (`tr '[:cntrl:]%' '?'`). A `%0A` in a path is then no line break in the
+  annotation's text, and `test/architecture` refuses any rendering of the control characters alone in
+  those three steps.
+  **`/opt` in the cache directory check (issue #882, b).** The check walks from the target's parent up
+  to and including `/opt` (the walk's arm `"/opt/runner-cache"|"/opt/runner-cache"/*`), and refuses
+  `/opt` as it refuses the cache directory: a link, an owner other than uid `0`, a group or world write
+  bit, or an owner and mode that cannot be read, in both steps, by the check's line, which names
+  `/opt` itself (`on the way from /opt down to the externals target`, `between /opt and the externals
+  directory below /opt/runner-cache/`), so a refusal of `/opt` names a range it is part of. This
+  closes the "What remains: `/opt` is not checked" of issue #869's amendment and the "open question of
+  `/opt`" of the amendment above. The lock step does not change `/opt`: on the stock image it is
+  root's and `0755`, and a run where it is not fails the record step's check in one line, for review.
+  **What remains.** The next manual run is the confirmation, as before; the order change also means
+  the record step reads the trees after the `chown`, which changes no digest (owners and modes are not
+  digested).
 
 `check.AuditWorkflow` holds both steps, their order and their commands (the node search as the shipped
 line whole), and `test/architecture` holds the real workflow to one `uses:` in the model job, the pinned
 upload, last, after the verify step. The residual: a process that outlives the CLI could change a file in
 the gap between the check and the action's start (time of check to time of use), or write a file command
 into `$GITHUB_ENV` after the launcher's after-digest (an `LD_PRELOAD` or a `NODE_OPTIONS` line, say),
-which the runner applies to the verify and the upload steps (review S4); both are the outliving-process
-residual above, admitted, bounded by `--die-with-parent` and the VM's discard. Its reach is narrow: `ACTIONS_RUNTIME_TOKEN` is scoped to this
+which the runner applies to the verify and the upload steps (review S4). The first half is closed for
+the upload action's tree and the runner's node directories by the 2026-12-05 amendment above (issue
+#863): they are immutable before the session, so no file of them can be swapped after the check. The
+file-command half stays the outliving-process residual above, admitted, bounded by `--die-with-parent`
+and the VM's discard. Its reach is narrow: `ACTIONS_RUNTIME_TOKEN` is scoped to this
 run's artifacts and cache, and item 14 keeps every workflow off the Actions cache, so the token's cache
 scope reaches nothing a later run restores.
 
@@ -3628,7 +3801,7 @@ input, so the token inherits exactly the App's grants of Decision 1, and holds n
 four, `contents`, `pull-requests`, `issues` and `security-events`, until the first full run failed on the
 last); the publish step alone holds the App's token and `AUDIT_FINGERPRINT_KEY`.
 
-**Time budget:** checks 180 minutes (340 since review round D of PR 5c, 355 since round E, below), model 205 (120 until issue #836, 198 until issue #847; its model step 90, around the preflight's 10-minute and
+**Time budget:** checks 180 minutes (340 since review round D of PR 5c, 355 since round E, below), model 210 (120 until issue #836, 198 until issue #847, 205 until issue #863; its model step 90, around the preflight's 10-minute and
 the audit's 40-minute deadlines), publish 90 (30 until issue #847); every step has its own `timeout-minutes`. *Amended
 2026-12-02 (issue #836):* the model job's steps' own timeouts add up to 193 minutes, past its 120, so
 the job's limit, not a step's, could end a step still within its own and skip every later step, the
@@ -3640,8 +3813,11 @@ job's steps to 195, and the 193 + 5 at exactly 198 left no slack, so the model j
 steps' 195, the 5 minutes of set-up and post steps and 5 minutes of slack. The publish job, whose 30
 minutes sat below its steps' 80 so that the job's limit could end a publish step still within its own,
 is now held to the same rule: its limit is 90, the steps' 80, the 5 minutes of set-up and post steps
-and 5 minutes of slack, and `check.AuditWorkflow` sums its steps as it does the other two jobs'. In
-both jobs a step's own timeout fires before the job's, and raising a step's `timeout-minutes` by more
+and 5 minutes of slack, and `check.AuditWorkflow` sums its steps as it does the other two jobs'. *Amended 2026-12-05
+(issue #863):* the immutable step's 5 minutes (the upload section's amendment, above) bring the model
+job's steps to 200, which with the 5 minutes of set-up and post steps leaves no slack at 205, so the
+model job's limit is 210: the steps' 200, the 5 minutes of set-up and post steps and 5 minutes of
+slack. In both jobs a step's own timeout fires before the job's, and raising a step's `timeout-minutes` by more
 than the slack needs the job's limit raised in the same change.
 
 **The Actions cache (residual risk).** Anything in the checks job runs as the runner's user and could read
