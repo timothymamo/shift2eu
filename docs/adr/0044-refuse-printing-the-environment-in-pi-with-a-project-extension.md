@@ -1796,3 +1796,29 @@ forms of G3 below; see the amendment after this one.
 - **One table of the open forms** (issue #830, item 2). *Open forms (current state)*, at the top of issue
   #815's amendment, gathers every form still open and every accepted false refusal from the rounds above; the
   rounds stay as written. A round that closes or opens a form updates the table with it.
+
+## Amendment (2026-12-04, issue #866): the 32 KB cost check measures CPU time relative to a reference, and growth
+
+The rounds above hold both lists at "1000 ms per command" of wall clock over 32 KB. A linear list reached that
+under load with no pattern changed (1090 to 1325 ms), so `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes`
+now measures node's CPU time relative to a reference match, best of several runs, which load barely moves
+(`test/architecture/pienvdenycost_test.go`):
+
+- **Reference units, not milliseconds.** GitHub's hosted runner took 4 to 15 times the VM's CPU time for the same
+  matches (CI run 47364828531), so every absolute bound is in units of a fixed linear match, `(?:'){400}x` over
+  32 KB of single quotes, which node measures in the same process between the patterns it scales (about 25 ms on
+  the VM). The milliseconds below are the VM equivalents. Times are divided by the best reference beside them, so a
+  burst on the reference alone over-estimates a pattern rather than letting it under a bound, and the check refuses
+  a node on which the reference itself stops growing about fourfold from 8 KB to 32 KB.
+- **Per case, the whole list** stays bounded at 40 units (about 1000 ms), on the best of up to three runs, the first
+  pass included. That bound on an agent's wait is now relative to the machine: about 1 s on the VM, the one place
+  the refusal runs. The test log prints each run's unit (`one reference unit X ms`), and a VM unit well above 30 ms
+  means the absolute bound has moved with it.
+- **Per pattern**, one above a floor of 4 units (about 100 ms) at 32 KB, judged only when the best of five is still
+  above the floor, must grow less than eightfold from the
+  command cut at 8 KB to all 32 KB (best of five each): a linear pattern grows about fourfold, a quadratic one about
+  sixteenfold.
+- **One named exception**: the `gh auth status` token pattern, recorded as quadratic in round 9 of issue #815 (about 40 to
+  54 ms at 32 KB today, under 2 units), is exempt from the growth check alone, still counts in its case's total, and
+  is held to its own ceiling of 10 units (about 250 ms) until a follow-up makes it linear. A second exception is a
+  decision to record here.
