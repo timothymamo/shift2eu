@@ -120,6 +120,12 @@ type auditAnnotationRefusal struct {
 // renders a path and appends a raw value beside the rendering, and a second, raw assignment of a rendered name
 // - by =, +=, an array element, read, for, printf -v, mapfile, readarray or a nameref declaration - are all
 // refused, and so is a rendering assigned where no command starts, as in a nameref declaration's argument.
+//
+// Issue #894's items 1 to 3 extend the same table: a line's further commands hold annotations of their own,
+// which the rule judges as it judges the first (item 1); ::warning and ::notice reach the log through the same
+// un-escaping of % as ::error, so the rule judges their text too (item 2); and the parentheses inside a
+// $(...)'s own quotes belong to the substitution, so a correct annotation that holds one is accepted, and one
+// whose tr still renders the control characters alone is refused for that tr, naming the whole substitution.
 func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 	t.Parallel()
 
@@ -245,6 +251,85 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 			name: "a quoted annotation that ends a command list",
 			code: []string{
 				`recorded="$(cat /srv/audit/node.paths)" || { echo "::error title=Audit model::the node set check could not read /srv/audit/node.paths: see runbook step 10"; exit 1; }`,
+			},
+		},
+		// A line may hold more than one command: the annotation of a command that follows a recognised echo is
+		// an annotation of the step too, and the rule judges it as the annotation it is, never stops at the first
+		// echo it read (issue #894, item 1). The three rows below print a second annotation the rule refuses in
+		// the form it would refuse a first one - outside double quotes, through echo -e, and with its quotes
+		// closing around a rendering - and each wants the line the rule refuses, as it already names the line of
+		// an annotation printed in a form it cannot read and of one printed outside double quotes.
+		{
+			name: "a second, unquoted annotation after a quoted one, ended by a semicolon",
+			code: []string{
+				`echo "::error title=Audit model::the first here: see runbook step 10"; echo ::error title=Audit model::the second here: see runbook step 10`,
+			},
+			want: []string{
+				`echo "::error title=Audit model::the first here: see runbook step 10"; echo ::error title=Audit model::the second here: see runbook step 10`,
+			},
+		},
+		{
+			name: "a second annotation after a quoted one, printed through echo -e",
+			code: []string{
+				`echo "::error title=Audit model::the first here: see runbook step 10" && echo -e "::error title=Audit model::the second here: see runbook step 10"`,
+			},
+			want: []string{
+				`echo "::error title=Audit model::the first here: see runbook step 10" && echo -e "::error title=Audit model::the second here: see runbook step 10"`,
+			},
+		},
+		{
+			name: "a second annotation after a quoted one, whose quotes close again around a rendering",
+			code: []string{
+				`echo "::error title=Audit model::the first here: see runbook step 10"; echo "::error title=Audit model::the second "${node//[[:cntrl:]%]/?}" here: see runbook step 10"`,
+			},
+			want: []string{
+				`echo "::error title=Audit model::the first here: see runbook step 10"; echo "::error title=Audit model::the second "${node//[[:cntrl:]%]/?}" here: see runbook step 10"`,
+			},
+		},
+		// The rule holds the same annotation text whichever workflow command prints it: a ::warning and a
+		// ::notice reach the maintainer's log through the same un-escaping of %, so a raw path in one of them
+		// is the break the rule refuses in an ::error line (issue #894, item 2).
+		{
+			name: "a ::warning annotation printing a raw expansion",
+			code: []string{
+				`echo "::warning title=Audit model::the runner node check found ${node}: see runbook step 10"`,
+			},
+			want: []string{"${node}"},
+		},
+		{
+			name: "a ::notice annotation printed outside double quotes",
+			code: []string{
+				`echo ::notice title=Audit model::the runner node check found ${node//[[:cntrl:]%]/?}, which is no regular file: see runbook step 10`,
+			},
+			want: []string{
+				`echo ::notice title=Audit model::the runner node check found ${node//[[:cntrl:]%]/?}, which is no regular file: see runbook step 10`,
+			},
+		},
+		// A parenthesis inside the quotes of a $(...) substitution is the substitution's own character, not one
+		// that opens or closes the $(...): the rule reads the substitution whole, so a correct annotation that
+		// holds one is safe as it stands, and one whose tr still replaces the control characters alone is refused
+		// for that tr - the text the rule names is the substitution the line prints, never a cut one (issue #894,
+		// item 3).
+		{
+			name: "a quoted annotation whose $(...) holds a ( inside quotes",
+			code: []string{
+				`echo "::error title=Audit model::the entries are: $(printf '%s' "no(ne" | tr '[:cntrl:]%' '?')see runbook step 10"`,
+			},
+		},
+		{
+			name: "a quoted annotation whose $(...) holds a ) inside quotes",
+			code: []string{
+				`echo "::error title=Audit model::the entries are: $(printf '%s' "no)ne" | tr '[:cntrl:]%' '?')see runbook step 10"`,
+			},
+		},
+		{
+			name: "a quoted annotation whose $(...) holds a ) inside quotes, and a tr that renders the control characters alone",
+			code: []string{
+				`echo "::error title=Audit model::the entries are: $(printf '%s' "a)b" | tr '[:cntrl:]' '?')see runbook step 10"`,
+			},
+			want: []string{
+				`echo "::error title=Audit model::the entries are: $(printf '%s' "a)b" | tr '[:cntrl:]' '?')see runbook step 10"`,
+				`$(printf '%s' "a)b" | tr '[:cntrl:]' '?')`,
 			},
 		},
 		{
