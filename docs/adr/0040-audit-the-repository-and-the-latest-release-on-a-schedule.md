@@ -2881,7 +2881,7 @@ holds only while no file command from the model step survives: that is the launc
 - every sandboxed Bash command runs under bubblewrap with `--die-with-parent`, so when the CLI's process
   ends, bwrap's own tree is killed (`PR_SET_PDEATHSIG`); a process of the CLI's built-in read-only class,
   which runs without the wrapper, would have to detach itself, which has not been shown possible;
-- the job's end: the model job's `timeout-minutes` (120; 198 since issue #836, 205 since issue #847) and the hosted runner's end of the job, when, to
+- the job's end: the model job's `timeout-minutes` (120; 198 since issue #836, 205 since issue #847, 210 since issue #863) and the hosted runner's end of the job, when, to
   our understanding of actions/runner, it ends the processes that carry the job's `RUNNER_TRACKING_ID`
   and the ephemeral VM is discarded. Not checked on a real runner, and a process can clear that variable,
   so the VM's discard is the bound relied on.
@@ -3398,8 +3398,11 @@ line whole), and `test/architecture` holds the real workflow to one `uses:` in t
 upload, last, after the verify step. The residual: a process that outlives the CLI could change a file in
 the gap between the check and the action's start (time of check to time of use), or write a file command
 into `$GITHUB_ENV` after the launcher's after-digest (an `LD_PRELOAD` or a `NODE_OPTIONS` line, say),
-which the runner applies to the verify and the upload steps (review S4); both are the outliving-process
-residual above, admitted, bounded by `--die-with-parent` and the VM's discard. Its reach is narrow: `ACTIONS_RUNTIME_TOKEN` is scoped to this
+which the runner applies to the verify and the upload steps (review S4). The first half is closed for
+the upload action's tree and the runner's node directories by the 2026-12-05 amendment above (issue
+#863): they are immutable before the session, so no file of them can be swapped after the check. The
+file-command half stays the outliving-process residual above, admitted, bounded by `--die-with-parent`
+and the VM's discard. Its reach is narrow: `ACTIONS_RUNTIME_TOKEN` is scoped to this
 run's artifacts and cache, and item 14 keeps every workflow off the Actions cache, so the token's cache
 scope reaches nothing a later run restores.
 
@@ -3714,7 +3717,7 @@ input, so the token inherits exactly the App's grants of Decision 1, and holds n
 four, `contents`, `pull-requests`, `issues` and `security-events`, until the first full run failed on the
 last); the publish step alone holds the App's token and `AUDIT_FINGERPRINT_KEY`.
 
-**Time budget:** checks 180 minutes (340 since review round D of PR 5c, 355 since round E, below), model 205 (120 until issue #836, 198 until issue #847; its model step 90, around the preflight's 10-minute and
+**Time budget:** checks 180 minutes (340 since review round D of PR 5c, 355 since round E, below), model 210 (120 until issue #836, 198 until issue #847, 205 until issue #863; its model step 90, around the preflight's 10-minute and
 the audit's 40-minute deadlines), publish 90 (30 until issue #847); every step has its own `timeout-minutes`. *Amended
 2026-12-02 (issue #836):* the model job's steps' own timeouts add up to 193 minutes, past its 120, so
 the job's limit, not a step's, could end a step still within its own and skip every later step, the
@@ -3726,8 +3729,11 @@ job's steps to 195, and the 193 + 5 at exactly 198 left no slack, so the model j
 steps' 195, the 5 minutes of set-up and post steps and 5 minutes of slack. The publish job, whose 30
 minutes sat below its steps' 80 so that the job's limit could end a publish step still within its own,
 is now held to the same rule: its limit is 90, the steps' 80, the 5 minutes of set-up and post steps
-and 5 minutes of slack, and `check.AuditWorkflow` sums its steps as it does the other two jobs'. In
-both jobs a step's own timeout fires before the job's, and raising a step's `timeout-minutes` by more
+and 5 minutes of slack, and `check.AuditWorkflow` sums its steps as it does the other two jobs'. *Amended 2026-12-05
+(issue #863):* the immutable step's 5 minutes (the upload section's amendment, above) bring the model
+job's steps to 200, which with the 5 minutes of set-up and post steps leaves no slack at 205, so the
+model job's limit is 210: the steps' 200, the 5 minutes of set-up and post steps and 5 minutes of
+slack. In both jobs a step's own timeout fires before the job's, and raising a step's `timeout-minutes` by more
 than the slack needs the job's limit raised in the same change.
 
 **The Actions cache (residual risk).** Anything in the checks job runs as the runner's user and could read
