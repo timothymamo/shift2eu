@@ -3427,23 +3427,23 @@ two model-free steps check the code it runs:
   read). It validates every tree first and only then changes the cache chain and the trees, so a run
   it refuses leaves the runner as it found it, apart from a tool that fails during the changes and the
   race-only guards below (since issue #901, a refusal at `/opt`'s read after its `chmod`, or later,
-  also leaves `/opt` without its group and world write bits). The record step's checks of the trees' contents (a node that is not its own
-  `readlink -f` path, `lib` or `lib/node` a link or a `lib/node` global folder, a link inside the upload
-  action's tree or on a runner node's path from `/home/runner` down to it, a `node_modules` on the
-  action's path) follow the lock, which has by then only tightened what it would lock anyway (the trees
-  root-owned and read-only, `i` on the parents, in the cache layout the cache chain root's without group
-  or world write), so a run that fails on those leaves the trees and, in the cache layout, the cache
-  chain locked, nothing else changed. Each refusal is its own `the immutability check ...` line
-  naming runbook step 10. It still does not judge the tree: **the record step keeps its own,
-  independent resolution and every check**
-  (ancestor binding, link walks, the externals rule, owner, mode, the cache directory check, the node
-  checks), none relaxed; it now finds a tree the lock step made root's. **What the lock adds.** In the
-  cache layout, the externals target and every directory above it up to and including
-  `/opt/runner-cache` are made `root:root` and writable by neither group nor world, each directory
-  alone (`sudo /usr/bin/chown -h root:root`, which never follows a link of the directory's name, and
-  `sudo /usr/bin/chmod go-w`, never `-R`, so nothing else in the image's cache changes), a link among
-  them refused before its `chown`, and each directory read again after its `chmod` and refused if it is
-  then a link or no directory; each prints `the root-owned directory <D>: owner ..., mode ...`. Every
+  also leaves `/opt` without its group and world write bits). The record step's checks of the trees'
+  contents (a node that is not its own `readlink -f` path, `lib` or `lib/node` a link or a `lib/node`
+  global folder, a link inside the upload action's tree or on a runner node's path from `/home/runner`
+  down to it, a `node_modules` on the action's path) follow the lock, which has by then only tightened
+  what it would lock anyway (the trees root-owned and read-only, `i` on the parents, in the cache
+  layout the cache chain root's without group or world write), so a run that fails on those leaves the
+  trees and, in the cache layout, the cache chain locked, nothing else changed. Each refusal is its
+  own `the immutability check ...` line naming runbook step 10. It still does not judge the tree:
+  **the record step keeps its own, independent resolution and every check** (ancestor binding, link
+  walks, the externals rule, owner, mode, the cache directory check, the node checks), none relaxed;
+  it now finds a tree the lock step made root's. **What the lock adds.** In the cache layout, the
+  externals target and every directory above it up to and including `/opt/runner-cache` are made
+  `root:root` and writable by neither group nor world, each directory alone (`sudo /usr/bin/chown -h
+  root:root`, which never follows a link of the directory's name, and `sudo /usr/bin/chmod go-w`,
+  never `-R`, so nothing else in the image's cache changes), a link among them refused before its
+  `chown`, and each directory read again after its `chmod` and refused if it is then a link or no
+  directory; each prints `the root-owned directory <D>: owner ..., mode ...`. Every
   chain entry comes out of `readlink -f`, so the guard before the `chown` and the read after the
   `chmod`, like the `-L` clause on the externals target, catch a race alone: no test can time one,
   and the workflow's comment says so, so a later round does not drop them for want of a test row. The
@@ -3498,8 +3498,8 @@ two model-free steps check the code it runs:
   world-writable, and only then takes the bits off; the order is kept on purpose, since a run refused
   before the changes leaves the runner as found, every step before the lock is pinned, trusted code,
   the model session runs only after the `chmod` and the sudo removal, and `/` is root's, so `/opt`
-  itself cannot be swapped. `check.AuditWorkflow` pins the new
-  lines, and a step whose lines stop short of its pin now names the first pinned line it lacks.
+  itself cannot be swapped. `check.AuditWorkflow` pins the new lines; a step cut short at its end now
+  names the pinned line after its last, and one that drops a block names that block's first line.
 
 `check.AuditWorkflow` holds both steps, their order and their commands (the node search as the shipped
 line whole), and `test/architecture` holds the real workflow to one `uses:` in the model job, the pinned

@@ -1610,9 +1610,9 @@ jobs:
       # before the chain, this step takes the group and world write bits off /opt itself (chmod go-w, never
       # a chown: /opt must already be root's; no -L guard before that chmod, unlike the chain's directories:
       # / is root's, so the runner cannot plant a link at /opt, the check before the first sudo call refused
-      # an image-shipped link and the read after it refuses one), reads it again and refuses it when it is a link, not root's
-      # or still writable by group or world, and prints its owner and mode as it prints each chain
-      # directory; the record and verify steps then check that walk, /opt included, unchanged.
+      # an image-shipped link and the read after it refuses one), reads it again and refuses it when it is
+      # a link, not root's or still writable by group or world, and prints its owner and mode as it prints
+      # each chain directory; the record and verify steps then check that walk, /opt included, unchanged.
       - name: Make the upload action's tree and the runner's node immutable
         timeout-minutes: 5
         run: |
