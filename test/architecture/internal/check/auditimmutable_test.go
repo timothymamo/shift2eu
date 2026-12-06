@@ -450,6 +450,26 @@ func TestAuditWorkflowPinsTheImmutableUploadTreeStep(t *testing.T) {
 		return mutate(t, acceptedWorkflow, auditModelImmutableBlock, mutated)
 	}
 
+	// cutShortBefore returns the accepted workflow with the immutable step's block cut off right before the
+	// pinned line pinned starts, the step's block being the anchor: a step that stops before the pin's end
+	// with every line it holds the pin's head, so no line of its own differs and only the pin's own end can
+	// refuse it, and whose last line is one the pin holds again at its own end - the cut a case takes after a
+	// loop the step ends on the pin's own last word (issue #901's review round 2).
+	cutShortBefore := func(t *testing.T, pinned string) string {
+		t.Helper()
+
+		block := strings.Split(strings.TrimSuffix(auditModelImmutableBlock, "\n"), "\n")
+
+		at := slices.IndexFunc(block, func(l string) bool {
+			return strings.HasPrefix(strings.TrimSpace(l), pinned)
+		})
+		if at < 0 {
+			t.Fatalf("the pinned immutable step holds no line %q, want the line the case cuts the step short at (issue #901)", pinned)
+		}
+
+		return mutate(t, acceptedWorkflow, auditModelImmutableBlock, strings.Join(block[:at], "\n")+"\n")
+	}
+
 	// withoutTheCauseLine returns one of the step's sudo guards without its ::error line, the guard, its exit 1
 	// and its fi left: a case about a failure the run reads as the tool's stderr alone (issue #863).
 	withoutTheCauseLine := func(t *testing.T, guard string) string {
@@ -568,6 +588,12 @@ func TestAuditWorkflowPinsTheImmutableUploadTreeStep(t *testing.T) {
 				`            fi`, `            sudo /usr/bin/chmod go-w -- /opt`),
 			want: []string{auditModelImmutableStep, "could not take the group and world write bits off /opt"},
 			what: "the immutable step's chmod of /opt without the guard that names the check, so under set -e a chmod that fails ends the step on the tool's own stderr and the runbook's immutability check title names nothing the maintainer can look for (issue #901)",
+		},
+		{
+			name: "an immutable step cut short before the directories it locks",
+			doc:  cutShortBefore(t, `parents=("/home/runner/work"`),
+			want: []string{auditModelImmutableStep, "ends before its pinned script's line", "`parents=(\"/home/runner/work\""},
+			what: "the immutable step that stops after the trees it validates, before the list of directories whose entries name them, the chmod of /opt and the cache chain whose every directory it locks: every line it holds is the pin's head and its last line is a done the pin holds again at its own end, so the line its refusal names is the parents list the step never reached, never the done the step happens to end with (issue #901's review round 2)",
 		},
 		{
 			name: "an immutable step that gives nothing to root",
@@ -1420,7 +1446,12 @@ func TestTheImmutableStepRefusesAPathItCannotLock(t *testing.T) {
 		// case may make before its refusal - every other case has the stub take the bits off, as a real chmod
 		// does (issue #901).
 		chmodsOpt bool
-		want      []string
+		// failsOptChmod is whether the case's stub makes the step's chmod of /opt exit 1, as a real chmod does
+		// on a file system that mounts the directory read-only or on a directory an operator made immutable: the
+		// step's own guard names the check and ends the step before it locks one directory of the cache chain,
+		// so the one call the case makes is the chmod that failed (issue #901's review round 2).
+		failsOptChmod bool
+		want          []string
 	}{
 		{
 			name:   "a step no Runner.Worker runs",
@@ -1559,6 +1590,21 @@ func TestTheImmutableStepRefusesAPathItCannotLock(t *testing.T) {
 			want:      []string{"still a link, not root's or writable by group or world"},
 		},
 		{
+			// The hosted image's /opt is root's and 777, and the step takes the group and world write bits off it
+			// itself: a chmod that fails - a file system that mounts the directory read-only, or an immutable
+			// flag an operator set on it - must end the step on its own ::error line, naming the check, before it
+			// gives one directory of the cache chain to root and locks it (issue #901's review round 2).
+			name: "a /opt whose group and world write bits the step's chmod cannot take off",
+			build: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepRunnerCacheLink(t, tree, filepath.Join(tree.cache, "externals"))
+				auditImmutableWritableOpt(t, tree)
+			},
+			failsOptChmod: true,
+			want:          []string{"could not take the group and world write bits off"},
+		},
+		{
 			// /opt must be root's, as the record and verify steps require: the case makes the directory's owner
 			// read as another user's by pointing the rule's own comparison at the next uid (tree.cacheOwner), the
 			// way the record step's rows about a cache directory another user owns do, since no directory of the
@@ -1584,7 +1630,14 @@ func TestTheImmutableStepRefusesAPathItCannotLock(t *testing.T) {
 				tc.build(t, tree)
 			}
 
-			code, log := auditImmutableStubWith(t, tree, "", !tc.chmodsOpt)
+			after := ""
+			if tc.failsOptChmod {
+				after = "if [ \"${tool}\" = \"/usr/bin/chmod\" ] && [ \"${2:-}\" = \"go-w\" ] && [ \"${last}\" = '" + filepath.Dir(tree.cache) + "' ]; then\n" +
+					"  exit 1\n" +
+					"fi\n"
+			}
+
+			code, log := auditImmutableStubWith(t, tree, after, !tc.chmodsOpt && !tc.failsOptChmod)
 
 			var (
 				out string
@@ -1601,15 +1654,22 @@ func TestTheImmutableStepRefusesAPathItCannotLock(t *testing.T) {
 
 			calls := auditImmutableCallsMade(t, log)
 
-			requireOneRefusalLine(t, "the immutable step", out, err, tc.want)
+			want := tc.want
+			if tc.failsOptChmod {
+				// The guard's ::error line names the directory the step could not change, which the tree's rewrite
+				// makes its own stand-in for /opt, so the case names the tree's directory and the colon after it.
+				want = slices.Concat(want, []string{"off " + filepath.Dir(tree.cache) + ":"})
+			}
+
+			requireOneRefusalLine(t, "the immutable step", out, err, want)
 
 			var wantCalls []string
-			if tc.chmodsOpt {
+			if tc.chmodsOpt || tc.failsOptChmod {
 				wantCalls = []string{"/usr/bin/chmod go-w -- " + filepath.Dir(tree.cache)}
 			}
 
 			if diff := cmp.Diff(wantCalls, calls); diff != "" {
-				t.Errorf("the calls the immutable step made over %s differ from the ones it makes up to its refusal (-want +got):\n%s\nit refuses before it locks anything, but for the chmod of /opt of a case whose /opt still carries the group and world write bits - a real chmod takes them off - so a run that fails leaves /opt's chain and the trees as it found them (issue #863, issue #901)", tc.name, diff)
+				t.Errorf("the calls the immutable step made over %s differ from the ones it makes up to its refusal (-want +got):\n%s\nit refuses before it locks anything, but for the chmod of /opt of a case whose /opt still carries the group and world write bits - a real chmod takes them off - or of the case whose chmod of /opt fails, whose guard ends the step before the chain's first directory, so a run that fails leaves /opt's chain and the trees as it found them (issue #863, issue #901)", tc.name, diff)
 			}
 
 			if tc.opt {
