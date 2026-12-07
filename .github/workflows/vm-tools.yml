@@ -63,11 +63,11 @@ jobs:
       # The Lima the dev environment documents (docs/dev-environment.md), so CI and developers agree on
       # what a valid template is. limactl validate needs no VM and no virtualisation.
       # renovate: datasource=github-releases depName=lima-vm/lima
-      LIMA_VERSION: "v2.3.0"
+      LIMA_VERSION: "v2.3.1"
       # SHA-256 of lima-<version>-Linux-x86_64.tar.gz, the runner's architecture. Renovate moves the
       # digestVersion and the digest together with LIMA_VERSION, in one PR.
-      # renovate: datasource=github-release-attachments depName=lima-vm/lima digestVersion=v2.3.0
-      LIMA_SHA256: "cc8ba97f1c801b899f7c9eda9919dfc4ce4fa2c140c53e5add15aa2d0a1936f9"
+      # renovate: datasource=github-release-attachments depName=lima-vm/lima digestVersion=v2.3.1
+      LIMA_SHA256: "7689effbf7725295236084c620d8f6c53e3a5a8d262f14c92fd2e19459e51f13"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
