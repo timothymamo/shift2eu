@@ -1174,6 +1174,69 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 				"echo \"::error title=Audit model: found no node file: see runbook step 10\" | tee\t-a \"$GITHUB_STEP_SUMMARY\"",
 			},
 		},
+		// A tee's own words may run a command that rewrites the annotation on its way to the log while the
+		// stage after the pipe is still tee alone: a command substitution among the tee's words names the file
+		// tee writes, so tr '?' '%' >&2 hands tee the % it restored, and the %0A of a name reaches the log as
+		// the break the rendering removed. Neither spelling, unquoted or double-quoted, nor a backtick
+		// substitution, is the tee's own word: each opens a command outside the annotation and the line is
+		// refused as the line (issue #902, item 2).
+		{
+			name: "a quoted annotation piped through tee to an unquoted command substitution that restores %, refused as the line",
+			code: []string{
+				`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" | tee $(tr '?' '%' >&2)`,
+			},
+			want: []string{`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" | tee $(tr '?' '%' >&2)`},
+		},
+		{
+			name: "a quoted annotation piped through tee to a double-quoted command substitution that restores %, refused as the line",
+			code: []string{
+				`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" | tee "$(tr '?' '%' >&2)"`,
+			},
+			want: []string{`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" | tee "$(tr '?' '%' >&2)"`},
+		},
+		{
+			name: "a quoted annotation piped through tee to a backtick substitution that restores %, refused as the line",
+			code: []string{
+				"echo \"::error title=x: found ${n//[[:cntrl:]%]/?}\" | tee `tr '?' '%' >&2`",
+			},
+			want: []string{"echo \"::error title=x: found ${n//[[:cntrl:]%]/?}\" | tee `tr '?' '%' >&2`"},
+		},
+		// A $'...' word is quoted too, and a quote escaped inside it ends no word of the tee's: the row's word
+		// prints a lone quote and the stages after it rewrite the annotation as any unquoted pipeline does, so
+		// the line is refused as the line (issue #902, item 2).
+		{
+			name: "a quoted annotation piped through tee to a $'...' word holding an escaped quote, refused as the line",
+			code: []string{
+				`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" | tee $'\'' | tr '?' '%' #'`,
+			},
+			want: []string{`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" | tee $'\'' | tr '?' '%' #'`},
+		},
+		// A backslash at the end of the tee's line continues the command on the next one, where a tr that
+		// restores % runs: the first line is the line that pipelines the annotation into a stage after tee and
+		// is refused as the line, as the single-line spelling above is (issue #902, item 2).
+		{
+			name: "a quoted annotation piped through tee at a line's end, continued with a tr that restores %, refused as the line",
+			code: []string{
+				`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" | tee \`,
+				`| tr '?' '%'`,
+			},
+			want: []string{`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" | tee \`},
+		},
+		// A tee that writes the step summary alone, with --append or -a, or that redirects its own output to
+		// /dev/null, rewrites nothing: the annotation reaches the log as echo printed it, and the rows pin the
+		// accepted direction the rows above must not narrow (issue #902, item 2).
+		{
+			name: "a quoted annotation piped through tee --append to the step summary",
+			code: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10" | tee --append "${GITHUB_STEP_SUMMARY}"`,
+			},
+		},
+		{
+			name: "a quoted annotation piped through tee -a to the step summary, its own output redirected",
+			code: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10" | tee -a "$GITHUB_STEP_SUMMARY" >/dev/null`,
+			},
+		},
 	}
 
 	for _, tc := range tests {
