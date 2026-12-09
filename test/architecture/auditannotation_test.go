@@ -1580,6 +1580,39 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 			},
 			want: []string{`exec > >(tr '?' '%'); echo "::error title=x: found ${n//[[:cntrl:]%]/?}"`},
 		},
+		// The words before the echo are read for the redirections alone, and a > the line holds as a comparison
+		// is one of them: the rule reads (( n > 0 )) as a redirection to a target it does not accept and refuses
+		// the line, deliberately, since it cannot tell the two apart (issue 902).
+		{
+			name: "a quoted annotation whose command a comparison's && runs, refused as the line",
+			code: []string{
+				`(( n > 0 )) && echo "::error title=Audit model: found no node file: see runbook step 10"`,
+			},
+			want: []string{
+				`(( n > 0 )) && echo "::error title=Audit model: found no node file: see runbook step 10"`,
+			},
+		},
+		// The two redirects a step honestly writes to the left of the echo hand the annotation to /dev/null and
+		// to stderr, so they stay accepted there, and a lone | before the echo only makes it a later stage of
+		// the pipeline, whose own output is not piped on (issue 902).
+		{
+			name: "a quoted annotation whose stderr the line sends to /dev/null before the echo",
+			code: []string{
+				`2>/dev/null echo "::error title=Audit model: found no node file: see runbook step 10"`,
+			},
+		},
+		{
+			name: "a quoted annotation whose line sends stdout to stderr before the echo",
+			code: []string{
+				`>&2 echo "::error title=Audit model: found no node file: see runbook step 10"`,
+			},
+		},
+		{
+			name: "a quoted annotation a lone pipe before the echo makes a later stage of the pipeline",
+			code: []string{
+				`cmd | echo "::error title=Audit model: found no node file: see runbook step 10"`,
+			},
+		},
 		// The refusal above must not narrow the ; that ends the annotation's own command: what follows it runs
 		// as a command of its own, and an echo of plain text, an && true || false and an exit 1 each print no
 		// command that rewrites the annotation, so their lines stay accepted (issue #902).
