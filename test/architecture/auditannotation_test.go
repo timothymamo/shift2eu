@@ -25,7 +25,8 @@ var auditAnnotationSteps = []string{
 // refused (issue #863). The rule judges an annotation only when the whole of it sits
 // inside one pair of double quotes: an opening quote, inner quotes only escaped or inside a ${...}, $(...) or
 // `...` substitution, and one closing quote that nothing but whitespace and then a command of its own -
-// nothing, a redirection, ;, && or || - follows. A line that prints one unquoted is refused, because bash
+// nothing, a redirection, ;, && or || - follows, or a single pipe to a tee that is the pipeline's last stage
+// (issue #902, auditAnnotationQuoteEndsTheText). A line that prints one unquoted is refused, because bash
 // pathname-expands an unquoted word after substituting it, and a rendering keeps *, ? and [, so a rendering of
 // a name holding one of them is a pattern whose matching directory entry is printed raw, and a bare $name
 // word-splits on the value's whitespace (issue #863).
@@ -132,8 +133,8 @@ var auditAnnotationValueExpansions = []string{
 // printed the recorded runner root as ${recorded%%"${nl}"*} in seven ::error lines, and a root the record
 // step accepted with a literal %0A in its name was the exact break of #882 (a) that this rule now refuses
 // (issue #863). The bare and the backtick shapes of the same break, and a name the step assigns a rendering
-// and something else beside, are refused too (issue #863); auditAnnotationRefusals judges both this workflow and the small
-// synthetic steps of TestAuditAnnotationRefusalsJudgesAStep.
+// and something else beside, are refused too (issue #863); auditAnnotationRefusals judges both this workflow
+// and the small synthetic steps of TestAuditAnnotationRefusalsJudgesAStep.
 //
 // The bare forms are refused unless they are the step's own rendered variable: an unquoted $name word-splits
 // on the value's whitespace, so ${name} is the shape that shows the rule what the line prints, and $shown may
@@ -166,17 +167,18 @@ type auditAnnotationRefusal struct {
 }
 
 // TestAuditAnnotationRefusalsJudgesAStep pins the rule on small synthetic steps, one shape each, so a shape
-// the workflow does not hold today cannot slip through it later (issue #863): each row is a step's own lines, and the annotation's text is
-// the words after echo, which the rule judges only when the whole of them sits inside one pair of double
-// quotes - a quote that closes again before the text's end leaves the rest unquoted, and the line is refused
-// on its own, since bash pathname-expands an unquoted word after substituting it, so a rendering of a name
-// holding a glob character prints the entry it matches raw. A line that holds ::error in another form than
-// echo "::error ..." is refused too, so no printf or echo -e carries an annotation past the rule unseen. A bare
-// $name may print only a variable every assignment of which renders the path and which the step words nowhere
-// else, and only after that rendering; a positional parameter, a backtick substitution, an assignment that
-// renders a path and appends a raw value beside the rendering, and a second, raw assignment of a rendered name
-// - by =, +=, an array element, read, for, printf -v, mapfile, readarray or a nameref declaration - are all
-// refused, and so is a rendering assigned where no command starts, as in a nameref declaration's argument.
+// the workflow does not hold today cannot slip through it later (issue #863): each row is a step's own lines,
+// and the annotation's text is the words after echo, which the rule judges only when the whole of them sits
+// inside one pair of double quotes - a quote that closes again before the text's end leaves the rest unquoted,
+// and the line is refused on its own, since bash pathname-expands an unquoted word after substituting it, so a
+// rendering of a name holding a glob character prints the entry it matches raw. A line that holds ::error in
+// another form than echo "::error ..." is refused too, so no printf or echo -e carries an annotation past the
+// rule unseen. A bare $name may print only a variable every assignment of which renders the path and which the
+// step words nowhere else, and only after that rendering; a positional parameter, a backtick substitution, an
+// assignment that renders a path and appends a raw value beside the rendering, and a second, raw assignment of
+// a rendered name - by =, +=, an array element, read, for, printf -v, mapfile, readarray or a nameref
+// declaration - are all refused, and so is a rendering assigned where no command starts, as in a nameref
+// declaration's argument.
 //
 // Issue #894's items 1 to 3 extend the same table: a line's further commands hold annotations of their own,
 // which the rule judges as it judges the first (item 1); ::warning and ::notice reach the log through the same
@@ -1174,7 +1176,7 @@ func auditAnnotationRefusals(code []string) []auditAnnotationRefusal {
 			refusals = append(refusals, auditAnnotationRefusal{
 				line:    i + 1,
 				text:    strings.TrimSpace(line),
-				problem: "prints a workflow command (::error, ::warning, ::notice or any other ::<name>, or the legacy ##[<name>], in either case) other than as echo \"::error ...\": want every workflow command printed as echo \"::<name> ...\" (or echo \"##[<name>]...\"), the one form this rule reads, because printf, echo -e, an echo whose text starts outside its double quotes, and a mark or name that expansions, quotes, backslashes or numeric escapes assemble each print a command the rule cannot judge (issue #863, issue #894, items 1 and 2, issue #902)",
+				problem: "prints a workflow command (::error, ::warning, ::notice or any other ::<name>, or the legacy ##[<name>], in either case) other than as echo \"::error ...\": want every workflow command printed as echo \"::<name> ...\" (or echo \"##[<name>]...\"), the one form this rule reads, because printf, echo -e, an echo whose text starts outside its double quotes, and a mark or name that expansions, quotes, backslashes or numeric escapes assemble each print a command the rule cannot judge; the rule fails closed, so a : between two expansions, as in PATH=\"${tool}:${PATH}\" or chown \"${uid}:${gid}\", is refused too, and so is \"${uid}\"':'\"${gid}\": join the values in a printf format, where no expansion, quote or backslash borders the :, as printf -v owner '%s:%s' \"${uid}\" \"${gid}\" (issue #863, issue #894, items 1 and 2, issue #902)",
 			})
 		}
 
@@ -1333,12 +1335,19 @@ const auditAnnotationNameExpanders = "$`\"'\\"
 //
 // The runner reads the command bash prints, so the rule, which names a command only by the letter after its
 // literal mark, cannot read such a line and refuses it. It fails closed: an expansion beside a mark byte is
-// read as the bytes the mark lacks, whatever it holds, so "${a}:${b}" is refused although bash prints no
-// command when a ends in no colon (issue #894, issue #902).
+// read as the bytes the mark lacks, whatever it holds, so "${a}:${b}", PATH="${tool}:${PATH}" and
+// chown "${uid}:${gid}" are refused although bash prints no command when a ends in no colon (issue #894, issue
+// #902). Quotes around the : do not help, since they may split a mark: "${uid}"':'"${gid}" is refused too.
+// The way around it is a : that no expansion, quote or backslash borders, as in a printf format:
+// printf -v owner '%s:%s' "${uid}" "${gid}" and then chown "${owner}".
 //
-// A limit remains (issue #902): a mark an expansion spells whole, with no literal byte of the mark beside it, as
-// ${m}error with m set to ::, is not seen, since every ${x}word would be refused otherwise. A mark spelled with
-// numeric escapes, as $'\x3a\x3aerror' or printf '\072\072error', is auditAnnotationHoldsEscapedMarkByte's.
+// A class of limits remains (issue #902): the rule reads marks the source spells with literal bytes, split by
+// expansions, quotes or escapes, so a mark an expansion spells whole, as ${m}error with m set to ::, or one a
+// command computes is not seen: a brace expansion ({::,}error, {:,}:error), printf arguments (printf '%s:error'
+// :, printf '%c%c' : :), a glob (?:error), several writes that form one line (echo -n :; echo ...), and tr, rev
+// or base64. Reading them would take a rule that refused every ${...} followed by a letter, and such a rule
+// would refuse honest annotations such as ${shown}found. A mark spelled with numeric escapes, as
+// $'\x3a\x3aerror' or printf '\072\072error', is auditAnnotationHoldsEscapedMarkByte's.
 func auditAnnotationHoldsUnreadName(text string) bool {
 	for _, mark := range auditAnnotationCommandMarks {
 		reader := auditAnnotationMarkReader{text: text, mark: mark, seen: map[auditAnnotationMarkKey]bool{}}
@@ -1535,7 +1544,7 @@ func auditAnnotationOpaqueEnd(text string, at int) int {
 const auditAnnotationMarkBytes = ":#["
 
 // auditAnnotationHoldsEscapedMarkByte reports whether text spells a byte of a workflow command's mark - :, #
-// or [ - with a numeric escape: \x3a, \072, \0072, : or \U0000003a and their twins for # and [. printf
+// or [ - with a numeric escape: \x3a, \072, \0072, \u003a or \U0000003a and their twins for # and [. printf
 // prints its format's escapes as the bytes they stand for, and echo -e, printf's %b and a $'...' word do too,
 // so a mark spelled that way, as $'\x3a\x3aerror' or printf '\072\072error', prints a workflow command whose
 // mark the source does not hold (issue #902). The rule reads the escape wherever it stands, outside every
