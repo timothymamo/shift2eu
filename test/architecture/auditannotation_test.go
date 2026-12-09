@@ -960,6 +960,69 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 			},
 			want: []string{`echo ":"":error title=t::${node}"`},
 		},
+		// The rule reads a workflow command by the mark it spells literally, its bytes split by quotes at
+		// most: a mark bash builds another way holds no mark the rule sees, so it passes although bash prints
+		// the command, and the annotation's raw text breaks the log as any other does. Each row below prints
+		// the command in bash and wants the line, the form the rule cannot read, as the rows above do (issue
+		// #902, item 1). The first two put an expansion between the mark's bytes (#${e}#[error] and
+		// ##${b}error] print ##[error], with e set to the empty word and b to [); the rest spell :: with bash's
+		// own escapes - a backslash escape (:\:error, whose backslash is no escape inside double quotes, so
+		// bash prints ::error only for the unquoted word), ANSI-C hex escapes ($'\x3a\x3aerror') and printf's
+		// octal escapes ('\072\072error').
+		{
+			name: "a legacy workflow command whose mark an expansion splits, refused as the line",
+			code: []string{
+				`e=`,
+				`echo "#${e}#[error]found ${node}"`,
+			},
+			want: []string{`echo "#${e}#[error]found ${node}"`},
+		},
+		{
+			name: "a legacy workflow command whose mark holds an expansion, refused as the line",
+			code: []string{
+				`b=[`,
+				`echo "##${b}error]found ${node}"`,
+			},
+			want: []string{`echo "##${b}error]found ${node}"`},
+		},
+		{
+			name: "a workflow command whose mark a backslash escape splits, refused as the line",
+			code: []string{
+				`echo :\:error title=Audit model: found ${node}: see runbook step 10`,
+			},
+			want: []string{`echo :\:error title=Audit model: found ${node}: see runbook step 10`},
+		},
+		{
+			name: "a workflow command whose mark is spelled with ANSI-C hex escapes, refused as the line",
+			code: []string{
+				`echo $'\x3a\x3aerror title=Audit model: found '"${node}"`,
+			},
+			want: []string{`echo $'\x3a\x3aerror title=Audit model: found '"${node}"`},
+		},
+		{
+			name: "a workflow command whose mark is spelled with printf octal escapes, refused as the line",
+			code: []string{
+				`printf '\072\072error title=Audit model: found %s\n' "${node}"`,
+			},
+			want: []string{`printf '\072\072error title=Audit model: found %s\n' "${node}"`},
+		},
+		// A pipe after an annotation's closing quote starts another command, never a further word of the
+		// annotation, so a line that prints a correct annotation and pipes the log through tee prints the
+		// same annotation the accepted row "a quoted annotation redirected to the step's own output" above
+		// prints. The rule refuses it today, once as the line and once for the variable the tee's own words
+		// hold, so the two rows below pin the accepted direction (issue #902, item 2).
+		{
+			name: "a quoted annotation piped through tee to the step summary",
+			code: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10" | tee -a "$GITHUB_STEP_SUMMARY"`,
+			},
+		},
+		{
+			name: "a quoted annotation piped through tee to stderr",
+			code: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10" | tee /dev/stderr`,
+			},
+		},
 	}
 
 	for _, tc := range tests {
