@@ -1533,6 +1533,53 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 			},
 			want: []string{`{ echo "::error title=x: found ${n//[[:cntrl:]%]/?}"; } | tee -a "$BASH_ENV"`},
 		},
+		// bash accepts a redirection before the command name, so the words to the left of the annotation's echo
+		// send the line's output to a target the rows above refuse to the right of the annotation's closing
+		// quote: a > >(tr '?' '%') hands it to the process substitution that restores the %, a plain file hands
+		// it to a later reader, and an exec repoints the shell's own stdout for what follows. The rule reads the
+		// words after that quote only, so each row below is refused as the line (issue #902).
+		{
+			name: "a quoted annotation whose line redirects its stdout to a process substitution that restores % before the echo, refused as the line",
+			code: []string{
+				`> >(tr '?' '%') echo "::error title=x: found ${n//[[:cntrl:]%]/?}"`,
+			},
+			want: []string{`> >(tr '?' '%') echo "::error title=x: found ${n//[[:cntrl:]%]/?}"`},
+		},
+		{
+			name: "a quoted annotation whose line redirects its stdout by descriptor to a process substitution that restores % before the echo, refused as the line",
+			code: []string{
+				`1> >(tr '?' '%') echo "::error title=x: found ${n//[[:cntrl:]%]/?}"`,
+			},
+			want: []string{`1> >(tr '?' '%') echo "::error title=x: found ${n//[[:cntrl:]%]/?}"`},
+		},
+		{
+			name: "a quoted annotation a group's leading redirection hands to a process substitution that restores %, refused as the line",
+			code: []string{
+				`{ > >(tr '?' '%') echo "::error title=x: found ${n//[[:cntrl:]%]/?}"; }`,
+			},
+			want: []string{`{ > >(tr '?' '%') echo "::error title=x: found ${n//[[:cntrl:]%]/?}"; }`},
+		},
+		{
+			name: "a quoted annotation whose line redirects its stdout to a plain file before the echo, refused as the line",
+			code: []string{
+				`>somefile echo "::error title=x: found ${n//[[:cntrl:]%]/?}"`,
+			},
+			want: []string{`>somefile echo "::error title=x: found ${n//[[:cntrl:]%]/?}"`},
+		},
+		{
+			name: "a quoted annotation whose command list appends to $BASH_ENV before a second command that prints it, refused as the line",
+			code: []string{
+				`true; >>"$BASH_ENV" echo "::error title=x: found ${n//[[:cntrl:]%]/?}"`,
+			},
+			want: []string{`true; >>"$BASH_ENV" echo "::error title=x: found ${n//[[:cntrl:]%]/?}"`},
+		},
+		{
+			name: "a quoted annotation whose line repoints the shell's stdout through exec to a process substitution that restores %, refused as the line",
+			code: []string{
+				`exec > >(tr '?' '%'); echo "::error title=x: found ${n//[[:cntrl:]%]/?}"`,
+			},
+			want: []string{`exec > >(tr '?' '%'); echo "::error title=x: found ${n//[[:cntrl:]%]/?}"`},
+		},
 		// The refusal above must not narrow the ; that ends the annotation's own command: what follows it runs
 		// as a command of its own, and an echo of plain text, an && true || false and an exit 1 each print no
 		// command that rewrites the annotation, so their lines stay accepted (issue #902).
