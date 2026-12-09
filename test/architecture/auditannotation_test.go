@@ -1237,6 +1237,58 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 				`echo "::error title=Audit model: found no node file: see runbook step 10" | tee -a "$GITHUB_STEP_SUMMARY" >/dev/null`,
 			},
 		},
+		// The allow list's edges: a braced "$NAME" and a ; that ends the tee's command are accepted, while a
+		// glob or a brace expansion among the tee's words names no file the list lets tee write and is refused
+		// as the line (issue #902, reviewer round 2).
+		{
+			name: "a quoted annotation piped through tee to a braced variable, its own output redirected to a descriptor",
+			code: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10" | tee -a "${GITHUB_STEP_SUMMARY}" >&2`,
+			},
+		},
+		{
+			name: "a quoted annotation piped through tee to stderr, another command after it",
+			code: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10" | tee /dev/stderr; echo done`,
+			},
+		},
+		{
+			name: "a quoted annotation piped through tee to a glob, refused as the line",
+			code: []string{
+				`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" | tee *`,
+			},
+			want: []string{`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" | tee *`},
+		},
+		{
+			name: "a quoted annotation piped through tee to a brace expansion, refused as the line",
+			code: []string{
+				`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" | tee {a,b}`,
+			},
+			want: []string{`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" | tee {a,b}`},
+		},
+		// A # that starts a word ends bash's line: what follows it is a comment, never a further pipeline
+		// stage, so a trailing comment after an accepted tee, and one after the annotation alone, leaves the
+		// annotation accepted. A # inside a word starts no comment, so the stage after the tee is read and the
+		// line is refused as the line (issue #902, reviewer round 2).
+		{
+			name: "a quoted annotation piped through tee to the step summary, a trailing comment holding a pipe",
+			code: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10" | tee -a "$GITHUB_STEP_SUMMARY" # a | b`,
+			},
+		},
+		{
+			name: "a quoted annotation, a trailing comment holding a pipe",
+			code: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10" # a | b`,
+			},
+		},
+		{
+			name: "a quoted annotation piped through tee to a file whose name holds a #, then through a tr that restores %, refused as the line",
+			code: []string{
+				`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" | tee a#b | tr '?' '%'`,
+			},
+			want: []string{`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" | tee a#b | tr '?' '%'`},
+		},
 	}
 
 	for _, tc := range tests {
@@ -1356,7 +1408,8 @@ const (
 	// auditAnnotationCostCeiling is the reference units the rule may take over the line, and it leaves the memoised
 	// reader about eight times what it measures: 2.4 to 2.5 units over repeated runs on 2026-12-09 (about 0.16 ms of
 	// rule against about 0.066 ms of the passes), where the reader before issue #902's fix took about 290 ms, about
-	// 4,500 units at the units measured here. Eight times the sound rule leaves the noise of a loaded machine alone,
+	// 4,500 units at the units measured here. Under -race the quotient roughly doubles, 2.5 to 4.7 units, so the
+	// ceiling's headroom there is about four. Eight times the sound rule leaves the noise of a loaded machine alone,
 	// and a return to the walk per path through the expansions is far past it whatever unit the machine measures.
 	auditAnnotationCostCeiling = 20.0
 )
