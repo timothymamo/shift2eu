@@ -1763,12 +1763,122 @@ func auditAnnotationRefusals(code []string) []auditAnnotationRefusal {
 			})
 		}
 
+		if auditAnnotationHandsOnLater(line, echoes) {
+			refusals = append(refusals, auditAnnotationRefusal{
+				line:    i + 1,
+				text:    strings.TrimSpace(line),
+				problem: "holds a pipe, a process substitution or an output redirection to a target the rule does not accept after the command that prints the annotation: want no unquoted lone |, no >( or <( and no output redirection to anything but /dev/null, /dev/stdout, /dev/stderr or a descriptor after the ;, && or || that ends the annotation's command, because a compound command's closer, as in { echo \"::error ...\"; } | tr '?' '%', a loop's done | ..., an if's fi > >(...) or a function called later on the line, hands the annotation to it, and a tr '?' '%' among such stages turns the rendering's ? back into the % of a name's literal %0A; the rule does not parse compound commands, so it fails closed on every such word, wherever it stands after the annotation on the same line (issue #902)",
+			})
+		}
+
 		for _, echo := range echoes {
 			refusals = append(refusals, auditAnnotationPrintingRefusals(echo.text, rendered, i)...)
 		}
 	}
 
 	return refusals
+}
+
+// auditAnnotationHandsOnLater reports whether the line, after a quoted annotation's accepted words have ended
+// at a ;, && or || (auditAnnotationQuoteEndsTheText), holds a word that may hand the annotation's text on to a
+// command that rewrites it: an unquoted lone | (not ||; |& is one), a >( or <( process substitution, or an
+// output redirection whose target auditAnnotationRedirectionTargets does not name and that is no descriptor
+// (issue #902). A compound command - a { ...; } group, a loop's done, an if's fi, a function called later on
+// the line - may hold the annotation and end after its closing quote's ;, and what follows its closer then
+// receives what the annotation printed. The rule does not parse compound commands: it reads every such word
+// from the accepted words' end to the next annotation's echo, or to the line's end, a comment included, and
+// fails closed on it. An annotation whose own words a comment ends hands nothing on.
+func auditAnnotationHandsOnLater(line string, echoes []auditAnnotationEcho) bool {
+	for k, echo := range echoes {
+		if !echo.quoted || echo.comment {
+			continue
+		}
+
+		to := len(line)
+		if k+1 < len(echoes) {
+			to = echoes[k+1].start
+		}
+
+		if auditAnnotationHandsOn(line[echo.tail:to]) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// auditAnnotationHandsOn reports whether words hold, outside single and double quotes and past backslash
+// escapes, a lone |, a >( or <(, or an output redirection auditAnnotationRedirectionTargetEnd does not accept.
+func auditAnnotationHandsOn(words string) bool {
+	var quote byte
+
+	for i := 0; i < len(words); i++ {
+		c := words[i]
+
+		switch {
+		case quote == '\'':
+			if c == '\'' {
+				quote = 0
+			}
+		case c == '\\':
+			i++
+		case quote == '"':
+			if c == '"' {
+				quote = 0
+			}
+		case c == '\'' || c == '"':
+			quote = c
+		case c == '|':
+			if i+1 < len(words) && words[i+1] == '|' {
+				i++
+
+				continue
+			}
+
+			return true
+		case (c == '>' || c == '<') && i+1 < len(words) && words[i+1] == '(':
+			return true
+		case c == '>':
+			end, ok := auditAnnotationRedirectionTargetEnd(words[i+1:])
+			if !ok {
+				return true
+			}
+
+			i += end
+		}
+	}
+
+	return false
+}
+
+// auditAnnotationRedirectionTargetEnd reads after, the bytes after an output redirection's >, as the rest of
+// the operator (>>, >|, >&) and its target: a descriptor digit or - after the &, or a word
+// auditAnnotationRedirectionTargets names, in the same word or after blanks. It returns the bytes it read and
+// whether the target is one of those; any other target, an empty one or >&file among them, fails closed.
+func auditAnnotationRedirectionTargetEnd(after string) (int, bool) {
+	at := 0
+	if at < len(after) && (after[at] == '>' || after[at] == '|') {
+		at++
+	}
+
+	if at < len(after) && after[at] == '&' {
+		at++
+		if at < len(after) && (after[at] >= '0' && after[at] <= '9' || after[at] == '-') {
+			return at + 1, true
+		}
+
+		return at, false
+	}
+
+	trimmed := strings.TrimLeft(after[at:], auditAnnotationBlanks)
+	at = len(after) - len(trimmed)
+
+	end := strings.IndexAny(trimmed, auditAnnotationBlanks+";&|<>()")
+	if end < 0 {
+		end = len(trimmed)
+	}
+
+	return at + end, auditAnnotationRedirectionTargets[trimmed[:end]]
 }
 
 // auditAnnotationUnquotedProblem names what is wrong with an annotation the rule cannot read as quoted, by how it
@@ -1779,7 +1889,7 @@ func auditAnnotationUnquotedProblem(handOff byte) string {
 	case '|':
 		return "pipes the annotation into a stage the rule does not accept: want no pipe after the annotation's closing quote, or a single pipe to tee as the pipeline's last stage whose words are only -a, --append, -i, --ignore-interrupts, --, the files \"$GITHUB_STEP_SUMMARY\", /dev/stdout, /dev/stderr or /dev/null, and output redirections to /dev/null, /dev/stdout, /dev/stderr or a descriptor, because any other stage, or a command among the tee's words, may rewrite the annotation on its way to the log, as a tr '?' '%' turns the rendering's ? back into the % of a name's literal %0A, and any other file hands it to a later reader (issue #902)"
 	case '>':
-		return "redirects the annotation to a target the rule does not accept: want an output redirection after the annotation's closing quote to name /dev/null, /dev/stdout, /dev/stderr or a descriptor such as >&2 or >&3, because any other target, as a process substitution >(tr '?' '%') or a command substitution, may run a command that rewrites the annotation on its way to the log, and a file hands it to a later reader (issue #902)"
+		return "redirects the annotation to a target the rule does not accept: want an output redirection after the annotation's closing quote to name /dev/null, /dev/stdout, /dev/stderr or a descriptor such as >&2 or >&3, written as >, >> or a descriptor digit and >, and no &>, &>> or input redirection (<, <>, <<, <<<) there, which the rule does not read, because any other target, as a process substitution >(tr '?' '%') or a command substitution, may run a command that rewrites the annotation on its way to the log, and a file hands it to a later reader (issue #902)"
 	default:
 		return "prints an annotation outside double quotes: want the annotation's whole text inside one pair of double quotes, because bash pathname-expands an unquoted word after substituting it and the rendering keeps *, ? and [, so a rendering of a name holding one of them becomes a pattern and the directory entry it matches is printed as it is, newline and all, and a bare $name word-splits on the value's whitespace (issue #863, issue #894, item 1)"
 	}
@@ -1830,13 +1940,15 @@ func auditAnnotationPrintingRefusals(text string, rendered map[string]int, i int
 // when a pipe or a redirection the rule does not accept follows the closing quote, otherwise the rest of the
 // line after echo, an opening quote dropped), whether the whole of that text sits inside one pair of double
 // quotes, how an unquoted one hands its quoted text on (auditAnnotationHandOff), the bytes [start, end) of the
-// line the annotation covers, and the comment that ends the line after a quoted one, empty when none does.
+// line the annotation covers, and, for a quoted one, the byte tail where the words after it that the rule
+// accepts end (auditAnnotationQuoteEndsTheText) and whether a comment starts there and runs to the line's end.
 type auditAnnotationEcho struct {
 	text       string
 	quoted     bool
 	handOff    byte
 	start, end int
-	comment    string
+	tail       int
+	comment    bool
 }
 
 // auditAnnotationEchoes returns every annotation the line prints through echo, in order: the words after an
@@ -1874,7 +1986,7 @@ func auditAnnotationEchoes(line string) []auditAnnotationEcho {
 			return append(echoes, auditAnnotationEcho{text: text, start: start, end: len(line)})
 		}
 
-		comment, ok := auditAnnotationQuoteEndsTheText(after[closing+1:])
+		tail, comment, ok := auditAnnotationQuoteEndsTheText(after[closing+1:])
 		if !ok {
 			handOff := auditAnnotationHandOff(after[closing+1:])
 			if handOff != 0 {
@@ -1886,8 +1998,11 @@ func auditAnnotationEchoes(line string) []auditAnnotationEcho {
 			return append(echoes, auditAnnotationEcho{text: text, handOff: handOff, start: start, end: len(line)})
 		}
 
-		echoes = append(echoes, auditAnnotationEcho{text: after[1:closing], quoted: true, start: start, end: start + closing + 1, comment: comment})
-		if comment != "" {
+		echoes = append(echoes, auditAnnotationEcho{
+			text: after[1:closing], quoted: true, start: start, end: start + closing + 1,
+			tail: start + closing + 1 + tail, comment: comment,
+		})
+		if comment {
 			// The comment ends the line: no echo in it runs.
 			return echoes
 		}
@@ -1900,15 +2015,19 @@ func auditAnnotationEchoes(line string) []auditAnnotationEcho {
 // and a letter, outside every annotation auditAnnotationEchoes read from it, as printf, echo -e or an echo whose
 // text starts outside double quotes print one, on a line that is no comment (issue #863, issue #894, items 1
 // and 2), a command whose mark or name bash assembles, as auditAnnotationHoldsUnreadName reads it, wherever it
-// sits (issue #894, issue #902), and a mark byte spelled with a numeric escape (issue #902). A comment that
-// ends the line right after a quoted annotation, or after the tee or redirections it accepts, prints nothing
-// and is not read (issue #902). A bash prefix strip such as ${built##* } holds no ##[ and a letter, so the rule
-// leaves it alone; one that does, as ${x##[a-z]*}, and an IPv6 literal such as fe80::a are refused,
-// deliberately, although bash prints no command for them: the check fails closed, and the way around it is
-// ${x##[[:lower:]]*} (issue #894).
+// sits (issue #894, issue #902), and a mark byte spelled with a numeric escape (issue #902). A comment is cut
+// only where the words a quoted annotation's closing quote, its tee or its redirections are followed by end
+// (auditAnnotationQuoteEndsTheText), and the comment cut there, like a line that is a comment whole, is read
+// only for the legacy ##[ mark (auditAnnotationHoldsLegacyCommand): the runner reads a :: mark only at a
+// printed line's start, which a comment's words never are, but it reads ##[ anywhere in a line, and a # in an
+// unquoted here-doc body is no comment, so the line the rule reads as one may print that mark (issue #902).
+// After a ;, && or || the rest of the line is read whole, a comment in it included. A bash prefix strip such
+// as ${built##* } holds no ##[ and a letter, so the rule leaves it alone; one that does, as ${x##[a-z]*}, and
+// an IPv6 literal such as fe80::a are refused, deliberately, although bash prints no command for them: the
+// check fails closed, and the way around it is ${x##[[:lower:]]*} (issue #894).
 func auditAnnotationUnread(line string, echoes []auditAnnotationEcho) bool {
 	if strings.HasPrefix(strings.TrimSpace(line), "#") {
-		return false
+		return auditAnnotationHoldsLegacyCommand(line)
 	}
 
 	var outside strings.Builder
@@ -1919,15 +2038,28 @@ func auditAnnotationUnread(line string, echoes []auditAnnotationEcho) bool {
 		outside.WriteString(" ")
 
 		from = echo.end
-		to = len(line) - len(echo.comment)
+		if echo.comment {
+			to = echo.tail
+		}
 	}
 
-	// A comment that ends the line after the last annotation prints nothing, so nothing in it is read.
+	// A comment that ends the line after the last annotation is read for the legacy mark alone.
 	outside.WriteString(line[from:to])
 
 	out := outside.String()
 
-	return auditAnnotationHoldsACommand(out) || auditAnnotationHoldsUnreadName(out) || auditAnnotationHoldsEscapedMarkByte(out)
+	return auditAnnotationHoldsACommand(out) || auditAnnotationHoldsUnreadName(out) || auditAnnotationHoldsEscapedMarkByte(out) ||
+		auditAnnotationHoldsLegacyCommand(line[to:])
+}
+
+// auditAnnotationHoldsLegacyCommand reports whether text, a comment, may print the legacy ##[ mark of a
+// workflow command, as auditAnnotationUnread reads the rest of a line for both marks: a literal ##[ and a
+// letter, a ##[ whose bytes or name bash assembles (auditAnnotationHoldsUnreadMark), or a # or [ spelled with
+// a numeric escape (fails closed, as auditAnnotationHoldsEscapedMarkByte does for every mark byte).
+func auditAnnotationHoldsLegacyCommand(text string) bool {
+	return auditAnnotationHoldsMark(text, auditAnnotationLegacyCommandMark) ||
+		auditAnnotationHoldsUnreadMark(text, auditAnnotationLegacyCommandMark) ||
+		auditAnnotationHoldsEscapedByte(text, auditAnnotationLegacyMarkBytes)
 }
 
 // auditAnnotationNameExpanders are the bytes that, right after :: or ##[, make bash write the workflow
@@ -1967,22 +2099,31 @@ const auditAnnotationNameExpanders = "$`\"'\\"
 // Two limits of where an accepted annotation's text goes remain too (issue #902):
 //
 //   - a descriptor is accepted as a redirection's target, >&3, without following where the step pointed it: an
-//     exec 3> >(tr '?' '%') earlier in the step hands the annotation to a command that rewrites it;
-//   - the rule reads one line at a time, so a pipe on a later line after a compound command is not seen: a
-//     { ...; } or $( ... ) that spans lines, a loop's done | tr '?' '%', or a function whose annotation a later
-//     line pipes on.
+//     exec 3> >(tr '?' '%') earlier in the step hands the annotation to a command that rewrites it; and an
+//     earlier exec > >(tr '?' '%') or exec 1>&3 that points the step's stdout itself elsewhere rewrites every
+//     annotation after it, a bare one, one redirected > /dev/stdout and one piped | tee /dev/stdout alike;
+//   - the rule reads one line at a time: a pipe, a process substitution or a redirection on the annotation's
+//     own line after the ;, && or || that ends its command is refused (auditAnnotationHandsOnLater), but one
+//     on a later line is not seen: the closer of a { ...; }, a $( ... ), a loop or an if that spans lines,
+//     or a later line that calls a function holding the annotation and pipes it on.
 func auditAnnotationHoldsUnreadName(text string) bool {
-	for _, mark := range auditAnnotationCommandMarks {
-		reader := newAuditAnnotationMarkReader(text, mark)
+	return slices.ContainsFunc(auditAnnotationCommandMarks, func(mark string) bool {
+		return auditAnnotationHoldsUnreadMark(text, mark)
+	})
+}
 
-		for i := range len(text) {
-			if auditAnnotationExpansionOperator(text, i) {
-				continue
-			}
+// auditAnnotationHoldsUnreadMark reports whether text holds the workflow command mark mark, :: or ##[, whose
+// bytes or name bash assembles, as auditAnnotationHoldsUnreadName reads it.
+func auditAnnotationHoldsUnreadMark(text, mark string) bool {
+	reader := newAuditAnnotationMarkReader(text, mark)
 
-			if reader.markAt(i, auditAnnotationMarkState{}) {
-				return true
-			}
+	for i := range len(text) {
+		if auditAnnotationExpansionOperator(text, i) {
+			continue
+		}
+
+		if reader.markAt(i, auditAnnotationMarkState{}) {
+			return true
 		}
 	}
 
@@ -2179,13 +2320,22 @@ const auditAnnotationMarkBytes = ":#["
 // annotation it reads, and takes every number of digits the escape may hold: it fails closed, and refuses an
 // escaped : even where no command follows, or where the quotes around it keep bash and echo from reading it.
 func auditAnnotationHoldsEscapedMarkByte(text string) bool {
+	return auditAnnotationHoldsEscapedByte(text, auditAnnotationMarkBytes)
+}
+
+// auditAnnotationLegacyMarkBytes are the bytes the legacy mark, ##[, is made of.
+const auditAnnotationLegacyMarkBytes = "#["
+
+// auditAnnotationHoldsEscapedByte reports whether text spells one of bytes with a numeric escape, every number
+// of digits the escape may hold read as auditAnnotationHoldsEscapedMarkByte reads them.
+func auditAnnotationHoldsEscapedByte(text, bytes string) bool {
 	for i := 0; i+1 < len(text); i++ {
 		if text[i] != '\\' {
 			continue
 		}
 
 		for _, value := range auditAnnotationEscapeValues(text[i+1:]) {
-			if strings.ContainsFunc(auditAnnotationMarkBytes, func(mark rune) bool { return int(mark) == value }) {
+			if strings.ContainsFunc(bytes, func(mark rune) bool { return int(mark) == value }) {
 				return true
 			}
 		}
@@ -2300,8 +2450,9 @@ func auditAnnotationClosingQuote(after string) int {
 }
 
 // auditAnnotationQuoteEndsTheText reports whether rest, what follows the annotation's closing quote, lets that
-// quote close the annotation, and returns the comment that ends the line there, if one does (empty when none
-// does). The quote closes the annotation when output redirections the allow list of auditAnnotationTailWords
+// quote close the annotation, and returns the byte of rest where the words it accepts end, as
+// auditAnnotationTailWords returns it, and whether a comment starts there and runs to the line's end. The quote
+// closes the annotation when output redirections the allow list of auditAnnotationTailWords
 // names, and then the line's end, a comment (a # that starts a word), ;, && or ||, follow it: the redirections
 // hand the text to a descriptor or to a file that changes none of it, and the rest ends the echo command and
 // starts its own words under their own quoting (issue #863). A single pipe to tee as the pipeline's last stage
@@ -2312,11 +2463,14 @@ func auditAnnotationClosingQuote(after string) int {
 // among its words or a redirection's target: | tee | tr '?' '%', | tee >(tr '?' '%'), | tee $(tr '?' '%' >&2)
 // and > >(tr '?' '%') each turn the rendering's ? back into the % of a name's literal %0A. The annotation then
 // stays unquoted to the line's end and the line is refused. |& is no single pipe and is refused too. The tee's
-// own words, and every command after the ;, && or || that ends it, are outside the annotation, where the rule
-// reads them as it reads the rest of the line; a comment is no command, so it is read nowhere. A tee to
-// "$GITHUB_STEP_SUMMARY" is accepted for the log's sake; how the summary renders a name as Markdown or HTML
-// (markup injection) is outside this rule's scope.
-func auditAnnotationQuoteEndsTheText(rest string) (string, bool) {
+// own words are outside the annotation, where the rule reads them for marks as it reads the rest of the line.
+// A comment is cut only where the accepted words end, right after the closing quote, the tee or the
+// redirections: there it is read only for the legacy ##[ mark, which the runner reads anywhere in a line
+// (auditAnnotationUnread). After a ;, && or || the rest of the line is read whole, a comment in it included,
+// both for marks and for a stage or a redirection that hands the annotation on
+// (auditAnnotationHandsOnLater). A tee to "$GITHUB_STEP_SUMMARY" is accepted for the log's sake; how the
+// summary renders a name as Markdown or HTML (markup injection) is outside this rule's scope.
+func auditAnnotationQuoteEndsTheText(rest string) (int, bool, bool) {
 	trimmed := strings.TrimLeft(rest, auditAnnotationBlanks)
 
 	if stage, ok := strings.CutPrefix(trimmed, "|"); ok && !strings.HasPrefix(stage, "|") && !strings.HasPrefix(stage, "&") {
@@ -2326,29 +2480,38 @@ func auditAnnotationQuoteEndsTheText(rest string) (string, bool) {
 		// a \f or a no-break space among them, makes another word, which is no tee (fails closed).
 		tail, ok := strings.CutPrefix(stage, "tee")
 		if !ok || tail != "" && strings.IndexByte(auditAnnotationBlanks, tail[0]) < 0 {
-			return "", false
+			return 0, false, false
 		}
 
-		return auditAnnotationTailWords(tail, true)
+		end, comment, ok := auditAnnotationTailWords(tail, true)
+
+		return len(rest) - len(tail) + end, comment, ok
 	}
 
 	return auditAnnotationTailWords(rest, false)
 }
 
 // auditAnnotationHandOff reports how rest, what follows a closing quote that does not close the annotation,
-// hands the quoted text on: '|' when a pipe follows it, '>' when an output redirection does, and 0 when another
-// word does, one bash joins to the annotation's text.
+// hands the quoted text on: '|' when a pipe follows it, '>' when a redirection does - an output one, &> and
+// &>> among them, or an input one, <, <>, << or <<<, with or without a descriptor digit before it, which
+// the allow list names none of - and 0 when another word does, one bash joins to the annotation's text.
 func auditAnnotationHandOff(rest string) byte {
 	rest = strings.TrimLeft(rest, auditAnnotationBlanks)
-
-	switch {
-	case strings.HasPrefix(rest, "|"):
+	if strings.HasPrefix(rest, "|") {
 		return '|'
-	case strings.HasPrefix(rest, ">"), len(rest) > 1 && rest[0] >= '0' && rest[0] <= '9' && rest[1] == '>':
-		return '>'
-	default:
-		return 0
 	}
+
+	// The operator, past the & of &> and &>>, or past a descriptor digit.
+	operator := rest
+	if strings.HasPrefix(operator, "&>") || operator != "" && operator[0] >= '0' && operator[0] <= '9' {
+		operator = operator[1:]
+	}
+
+	if strings.HasPrefix(operator, ">") || strings.HasPrefix(operator, "<") {
+		return '>'
+	}
+
+	return 0
 }
 
 // auditAnnotationBlanks are the bytes that separate the words auditAnnotationQuoteEndsTheText and
@@ -2394,8 +2557,9 @@ const auditAnnotationTeeWordEnds = " \t;&|"
 // auditAnnotationTailWords reports whether words, what follows an annotation's closing quote (tee false) or the
 // tee of a piped annotation (tee true), are only words an allow list names before the line ends, a comment (a #
 // that starts a word, as auditAnnotationLineEnds reads it) ends it, or a ;, && or || ends the command, so
-// nothing after the annotation runs a command that may rewrite it (issue #902). It returns the comment, empty
-// when none ends the line there, and whether the words are such words:
+// nothing after the annotation runs a command that may rewrite it (issue #902). It returns the byte of words
+// where those words end - the line's end, the # of the comment, or the ;, && or || - whether a comment starts
+// there, and whether the words are such words:
 //
 //   - an output redirection, as auditAnnotationRedirection reads it: an optional descriptor digit, > or >>, and
 //     then a descriptor (>&2, 2>&1, >&3) or a file of auditAnnotationRedirectionTargets, in the same word or the
@@ -2409,32 +2573,34 @@ const auditAnnotationTeeWordEnds = " \t;&|"
 // word, a backslash (a line's continuation among them), an unquoted $, a glob, a brace, a single quote, a file
 // the lists do not name - may run a command that rewrites the annotation on its way to the log, or hand it to
 // one, so the annotation is then not quoted and the line is refused.
-func auditAnnotationTailWords(words string, tee bool) (string, bool) {
+func auditAnnotationTailWords(words string, tee bool) (int, bool, bool) {
 	options, expectTarget := tee, false
 
-	for {
-		trimmed := strings.TrimLeft(words, auditAnnotationBlanks)
-		if auditAnnotationLineEnds(words, trimmed) {
-			return trimmed, !expectTarget
+	for at := 0; ; {
+		trimmed := strings.TrimLeft(words[at:], auditAnnotationBlanks)
+		blanks := len(words[at:]) - len(trimmed)
+
+		if auditAnnotationLineEnds(words[at:], trimmed) {
+			return at + blanks, trimmed != "", !expectTarget
 		}
 
-		words = trimmed
+		at += blanks
 
-		if strings.HasPrefix(words, ";") || strings.HasPrefix(words, "&&") || strings.HasPrefix(words, "||") {
-			return "", !expectTarget
+		if strings.HasPrefix(trimmed, ";") || strings.HasPrefix(trimmed, "&&") || strings.HasPrefix(trimmed, "||") {
+			return at, false, !expectTarget
 		}
 
-		end := auditAnnotationTeeWordEnd(words)
-		word := words[:end]
-		words = words[end:]
+		end := auditAnnotationTeeWordEnd(trimmed)
+		word := trimmed[:end]
+		at += end
 
 		switch {
 		case word == "":
 			// A control operator the list does not name, such as | or a lone &.
-			return "", false
+			return at, false, false
 		case expectTarget:
 			if !auditAnnotationRedirectionTargets[word] {
-				return "", false
+				return at, false, false
 			}
 
 			expectTarget = false
@@ -2443,13 +2609,13 @@ func auditAnnotationTailWords(words string, tee bool) (string, bool) {
 		case options && auditAnnotationTeeOptions[word]:
 		case options && strings.HasPrefix(word, "--append="):
 			if !auditAnnotationTeeTargets[strings.TrimPrefix(word, "--append=")] {
-				return "", false
+				return at, false, false
 			}
 		case tee && auditAnnotationTeeTargets[word]:
 		default:
 			target, ok := auditAnnotationRedirection(word)
 			if !ok {
-				return "", false
+				return at, false, false
 			}
 
 			expectTarget = target == ""
