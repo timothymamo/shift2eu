@@ -190,7 +190,9 @@ type auditAnnotationRefusal struct {
 // identifier and the tail; a $(...) rendering is one pipeline whose last stage is exactly the tr; a $(( is
 // arithmetic only when it closes in )); and every ::<name> workflow command, and every one of the legacy
 // ##[<name>] form, its name in either case, is judged. Issue #902 adds the marks bash assembles from
-// expansions, backslashes and numeric escapes, and an annotation piped to tee.
+// expansions, backslashes and numeric escapes, and an annotation piped to tee, and its third round narrows the
+// tee's targets and a redirection's to the ones a step honestly writes, and reads a trailing comment as no
+// annotation at all.
 func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 	t.Parallel()
 
@@ -1315,6 +1317,136 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 				"echo \"::error title=Audit model: found no node file: see runbook step 10\" | tee\u00a0-a \"$GITHUB_STEP_SUMMARY\"",
 			},
 			want: []string{"echo \"::error title=Audit model: found no node file: see runbook step 10\" | tee\u00a0-a \"$GITHUB_STEP_SUMMARY\""},
+		},
+		// A redirection after the annotation's closing quote opens a command of its own as the ; of a command
+		// list does, and the redirection's target may run one: a process substitution or a command substitution
+		// among its words prints the annotation as the line's command wrote it, then hands the text to a command
+		// that rewrites it on its way to the log, so a tr '?' '%' there turns the rendering's ? back into the %
+		// of a name's literal %0A. The target is therefore read as the tee's own words are (issue #902, reviewer
+		// round 3), and the three rows below refuse the line a target the rule cannot read. The accepted
+		// direction stays the one a step needs: a descriptor, >&3, which is the row "a quoted annotation
+		// redirected to the step's own output" above, and the two files a redirection may name, /dev/null and
+		// /dev/stderr, each of which changes nothing of the text. A plain file, > somefile, is neither accepted
+		// nor refused here: this round narrows the redirection's target only where it may run a command.
+		{
+			name: "a quoted annotation redirected to a process substitution that restores %, refused as the line",
+			code: []string{
+				`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" > >(tr '?' '%')`,
+			},
+			want: []string{`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" > >(tr '?' '%')`},
+		},
+		{
+			name: "a quoted annotation appended to a process substitution that restores %, refused as the line",
+			code: []string{
+				`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" >> >(tr '?' '%')`,
+			},
+			want: []string{`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" >> >(tr '?' '%')`},
+		},
+		{
+			name: "a quoted annotation redirected to a command substitution that restores %, refused as the line",
+			code: []string{
+				`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" > $(tr '?' '%' >&2)`,
+			},
+			want: []string{`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" > $(tr '?' '%' >&2)`},
+		},
+		{
+			name: "a quoted annotation redirected to /dev/null",
+			code: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10" > /dev/null`,
+			},
+		},
+		{
+			name: "a quoted annotation redirected to stderr",
+			code: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10" >&2`,
+			},
+		},
+		// The files a tee may name are narrowed to the honest uses: the step summary, which the log's reader
+		// writes the annotation to on purpose, and /dev/stdout, /dev/stderr and /dev/null, which change nothing
+		// of the text. Every other target hands the annotation to something else - /dev/fd/3 to a descriptor the
+		// step opened, $BASH_ENV and $GITHUB_ENV to the next step's shell or environment, a plain file to a later
+		// command that may re-read it - so the tee's words no longer prove the annotation reaches the log as echo
+		// printed it and the line is refused as the line (issue #902, auditor round 3). A redirection among the
+		// tee's own words is read the same way, so a 1>/dev/fd/3 beside an accepted /dev/null is refused too.
+		{
+			name: "a quoted annotation piped through tee to a descriptor path, refused as the line",
+			code: []string{
+				`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" | tee /dev/fd/3`,
+			},
+			want: []string{`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" | tee /dev/fd/3`},
+		},
+		{
+			name: "a quoted annotation piped through tee to /dev/null, its own output redirected to a descriptor path, refused as the line",
+			code: []string{
+				`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" | tee /dev/null 1>/dev/fd/3`,
+			},
+			want: []string{`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" | tee /dev/null 1>/dev/fd/3`},
+		},
+		{
+			name: "a quoted annotation piped through tee to $BASH_ENV, refused as the line",
+			code: []string{
+				`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" | tee -a "$BASH_ENV"`,
+			},
+			want: []string{`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" | tee -a "$BASH_ENV"`},
+		},
+		{
+			name: "a quoted annotation piped through tee to $GITHUB_ENV, refused as the line",
+			code: []string{
+				`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" | tee -a "$GITHUB_ENV"`,
+			},
+			want: []string{`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" | tee -a "$GITHUB_ENV"`},
+		},
+		{
+			name: "a quoted annotation piped through tee to a plain file, refused as the line",
+			code: []string{
+				`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" | tee somefile`,
+			},
+			want: []string{`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" | tee somefile`},
+		},
+		{
+			name: "a quoted annotation piped through tee to stdout",
+			code: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10" | tee /dev/stdout`,
+			},
+		},
+		{
+			name: "a quoted annotation piped through tee only to /dev/null",
+			code: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10" | tee /dev/null`,
+			},
+		},
+		// tee's -a and -i have the long spellings --append and --ignore-interrupts, which change no byte of
+		// what tee writes, and -- ends its options so the word after it is a file: each spelling names the
+		// summary or /dev/stderr the short rows above already accept, so the allow list must read them as the
+		// options they are (issue #902, reviewer nit 4).
+		{
+			name: "a quoted annotation piped through tee --append= to the step summary",
+			code: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10" | tee --append="$GITHUB_STEP_SUMMARY"`,
+			},
+		},
+		{
+			name: "a quoted annotation piped through tee -- to stderr",
+			code: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10" | tee -- /dev/stderr`,
+			},
+		},
+		// A # that starts a word ends bash's line, so what follows it is a comment bash never runs: a comment
+		// prints nothing, and no command, expansion or escape it holds can reach the log. The rule therefore
+		// reads no annotation in it and judges no mark it spells - a literal ::error line quoted in the comment
+		// no more than the \x3a\x3a a trailing comment assembles - as it already reads no mark after the
+		// annotation's own # (issue #902, reviewer nit 5).
+		{
+			name: "a quoted annotation whose trailing comment names an ::error line",
+			code: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10" # ::error raw ${n}`,
+			},
+		},
+		{
+			name: "a quoted annotation whose trailing comment spells the mark with numeric escapes",
+			code: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10" # \x3a\x3a raw ${n}`,
+			},
 		},
 	}
 
