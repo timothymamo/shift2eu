@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 )
@@ -1118,6 +1119,53 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 			},
 			want: []string{`printf '\0072\0072error title=Audit model: found %s\n' "${node}"`},
 		},
+		// The escape check reads every form of a numeric escape, not only the \xNN and the \NNN forms the rows
+		// above pin: \uNNNN (\u003a for :, \u005b for [), the bare octal \NNN (\133 for [) and \x23 for # each
+		// spell a mark byte printf prints as that byte, so the line that prints the command is refused as the
+		// line (issue #902, item 1).
+		{
+			name: "a workflow command whose mark is spelled with printf \\u escapes, refused as the line",
+			code: []string{
+				`printf '\u003a\u003aerror title=Audit model: found %s\n' "${node}"`,
+			},
+			want: []string{`printf '\u003a\u003aerror title=Audit model: found %s\n' "${node}"`},
+		},
+		{
+			name: "a legacy workflow command whose mark is spelled with a printf \\u escape, refused as the line",
+			code: []string{
+				`printf '##\u005berror]found %s\n' "${node}"`,
+			},
+			want: []string{`printf '##\u005berror]found %s\n' "${node}"`},
+		},
+		{
+			name: "a legacy workflow command whose mark is spelled with a bare printf octal escape, refused as the line",
+			code: []string{
+				`printf '##\133error]found %s\n' "${node}"`,
+			},
+			want: []string{`printf '##\133error]found %s\n' "${node}"`},
+		},
+		{
+			name: "a legacy workflow command whose mark is spelled with printf \\x hex escapes, refused as the line",
+			code: []string{
+				`printf '\x23\x23[error]found %s\n' "${node}"`,
+			},
+			want: []string{`printf '\x23\x23[error]found %s\n' "${node}"`},
+		},
+		// The escape check reads the digits of the form each escape spells and no other: a \0 that no octal
+		// digit follows is the NUL byte and printf prints the x3a after it as itself, and \x58 is X, so neither
+		// line spells a mark byte, prints a workflow command or is refused (issue #902, item 2).
+		{
+			name: "a printf format holding a \\0 that no octal digit follows",
+			code: []string{
+				`printf 'a\0x3ab'`,
+			},
+		},
+		{
+			name: "a printf format holding a \\x escape of no mark byte",
+			code: []string{
+				`printf '\x58'`,
+			},
+		},
 		// A tab ends tee's word as a space does, so the annotation is the same accepted one the space spelling
 		// above prints, and the rule once refused it as the line (issue #902, item 2).
 		{
@@ -1143,6 +1191,112 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 		})
 	}
 }
+
+// TestAuditAnnotationRefusalsStaysCheap pins the rule's cost over the line shape issue #902's reader exists for: one
+// line of 160 ${a} expansions and no literal mark byte. auditAnnotationMarkAt tries every number of a mark's missing
+// bytes at each of them, so before auditAnnotationMarkReader remembered its answers the line was read once per path
+// through the expansions, about 290 ms, and the rule the audit's own check runs over every workflow it reads took
+// that long on a line a session writes as easily as any other; the reader remembers the answer for every position
+// and state, which takes some hundreds of microseconds. A rule that stops remembering that answer, or one that walks
+// each byte once per expansion beside it, is what this test holds out.
+//
+// The bound is in reference units, not milliseconds: one unit is auditAnnotationCostReferenceRuns linear passes over
+// the same line's bytes, the walk the rule's own scan takes, timed beside the rule in the same rounds, so the
+// machine's speed and the load on it move both alike and only the rule's own work moves the quotient
+// (test/architecture/pienvdenycost_test.go reads its bounds the same way, there over node's CPU time). Both are timed
+// in turns and the best of auditAnnotationCostRounds is read: load only ever adds time, so the best run of each is the
+// closest the machine gets to its own cost, and one burst that hits one of them cannot inflate the quotient alone.
+func TestAuditAnnotationRefusalsStaysCheap(t *testing.T) {
+	t.Parallel()
+
+	// The line of issue #902's report: 160 expansions, no literal mark byte, so the rule walks the whole of it.
+	line := "x=" + strings.Repeat("${a}", 160)
+
+	bestOf := func(work func()) time.Duration {
+		var best time.Duration
+
+		for round := range auditAnnotationCostRounds {
+			started := time.Now()
+			work()
+
+			if elapsed := time.Since(started); round == 0 || elapsed < best {
+				best = elapsed
+			}
+		}
+
+		return best
+	}
+
+	// One pass reads every byte of the line and carries what it read, so the compiler can hoist neither the pass out of
+	// its runs nor a run out of the rounds: a reference that cost nothing would divide the rule by no work of its own.
+	read, sum := 0, 0
+	for i := range len(line) {
+		sum += int(line[i])
+	}
+
+	reference := bestOf(func() {
+		for range auditAnnotationCostReferenceRuns {
+			for i := range len(line) {
+				read += int(line[i])
+			}
+		}
+	})
+
+	var refusals []auditAnnotationRefusal
+
+	rule := bestOf(func() {
+		refusals = auditAnnotationRefusals([]string{line})
+	})
+
+	// The passes are counted as they carry each byte, so the reference that was timed is the one read here: a pass
+	// that read nothing, or another line, is no yardstick for the rule's own walk of this one.
+	if want := auditAnnotationCostRounds * auditAnnotationCostReferenceRuns * sum; read != want {
+		t.Fatalf("the reference passes carried %d of the %d bytes of the timed line over %d rounds of %d passes, want %d: a pass that read nothing, or read another line, is no yardstick for the rule's own walk of this one (issue #902)",
+			read, len(line), auditAnnotationCostRounds, auditAnnotationCostReferenceRuns, want)
+	}
+
+	// The line prints no workflow command, so the rule reports none: a rule that judged another line is no cost read
+	// over this one.
+	if len(refusals) != 0 {
+		t.Fatalf("the rule reported %d refusals over the %d-byte line of %d expansions, want none: the line prints no workflow command, so the cost measured is the walk of a line the rule reads whole (issue #902)",
+			len(refusals), len(line), 160)
+	}
+
+	if reference <= 0 || rule <= 0 {
+		t.Fatalf("the rounds timed the rule at %s and its reference at %s: the clock answered no elapsed time for one of them, and a quotient of it would read as a cost the rule never had, so measure again rather than read a zero (issue #902)",
+			rule, reference)
+	}
+
+	units := float64(rule) / float64(reference)
+
+	t.Logf("auditAnnotationRefusals took %s over the %d-byte line, best of %d rounds, against its reference of %d passes over the same line %s: %.1f reference units",
+		rule, len(line), auditAnnotationCostRounds, auditAnnotationCostReferenceRuns, reference, units)
+
+	if units > auditAnnotationCostCeiling {
+		t.Fatalf("auditAnnotationRefusals took %.1f reference units (%s, against %s of %d passes over the same %d-byte line), and the ceiling is %.0f units: auditAnnotationMarkAt tries every number of a mark's missing bytes at every expansion, so a reader that remembers no answer reads one line once per path through its expansions again - about 290 ms at 160 expansions before issue #902's fix, which is some 1,800 times the rule's own time here - and a line a session writes can hold as many expansions as it likes, which would stall the audit's check on it (issue #902)",
+			units, rule, reference, auditAnnotationCostReferenceRuns, len(line), auditAnnotationCostCeiling)
+	}
+}
+
+// The numbers of TestAuditAnnotationRefusalsStaysCheap (issue #902).
+const (
+	// auditAnnotationCostRounds is how many times the rule and its reference are timed in turns before the best of each
+	// is read: load only adds time, so one round a burst hit is not the verdict, and the rounds stay few since both
+	// measurements are of the same short line.
+	auditAnnotationCostRounds = 5
+
+	// auditAnnotationCostReferenceRuns is how many linear passes over the timed line make one reference unit: a pass is
+	// about a microsecond, and a unit of a hundred of them is in the rule's own range (about 0.16 ms here), so one
+	// burst of load on either measurement is a comparable part of both and the quotient holds.
+	auditAnnotationCostReferenceRuns = 100
+
+	// auditAnnotationCostCeiling is the reference units the rule may take over the line, and it leaves the memoised
+	// reader about eight times what it measures: 2.4 to 2.5 units over repeated runs on 2026-12-09 (about 0.16 ms of
+	// rule against about 0.066 ms of the passes), where the reader before issue #902's fix took about 290 ms, about
+	// 4,500 units at the units measured here. Eight times the sound rule leaves the noise of a loaded machine alone,
+	// and a return to the walk per path through the expansions is far past it whatever unit the machine measures.
+	auditAnnotationCostCeiling = 20.0
+)
 
 // auditAnnotationRefusals judges one step's lines against the rule, the control characters alone and the raw
 // printings of the workflow commands it prints: every ::error, ::warning, ::notice and other ::<name> command on
