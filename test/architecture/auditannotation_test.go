@@ -1341,12 +1341,14 @@ const auditAnnotationNameExpanders = "$`\"'\\"
 // numeric escapes, as $'\x3a\x3aerror' or printf '\072\072error', is auditAnnotationHoldsEscapedMarkByte's.
 func auditAnnotationHoldsUnreadName(text string) bool {
 	for _, mark := range auditAnnotationCommandMarks {
+		reader := auditAnnotationMarkReader{text: text, mark: mark, seen: map[auditAnnotationMarkKey]bool{}}
+
 		for i := range len(text) {
 			if auditAnnotationExpansionOperator(text, i) {
 				continue
 			}
 
-			if auditAnnotationMarkAt(text, i, mark, auditAnnotationMarkState{}) {
+			if reader.markAt(i, auditAnnotationMarkState{}) {
 				return true
 			}
 		}
@@ -1388,12 +1390,42 @@ type auditAnnotationMarkState struct {
 	literal, split, held bool
 }
 
-// auditAnnotationMarkAt reports whether text, read from at in state, spells mark and then a name the rule
-// cannot read, as auditAnnotationHoldsUnreadName describes: quotes and backslashes may sit between the mark's
-// bytes once one is matched, and an expansion anywhere in the mark may stand for any number of its missing
-// bytes, every number of which is tried. A mark no literal byte of which stands in the text is the limit
-// auditAnnotationHoldsUnreadName names (issue #902).
-func auditAnnotationMarkAt(text string, at int, mark string, state auditAnnotationMarkState) bool {
+// auditAnnotationMarkKey is one position and state auditAnnotationMarkReader has read a mark from.
+type auditAnnotationMarkKey struct {
+	at    int
+	state auditAnnotationMarkState
+}
+
+// auditAnnotationMarkReader reads one mark in one text, and remembers the answer for every position and state
+// it read from: the answer depends on nothing else, so the reads that start at every byte of the text share
+// it, and a line of many expansions, each of which may stand for any number of the mark's bytes, is read once
+// per position and state instead of once per path through them (issue #902).
+type auditAnnotationMarkReader struct {
+	text, mark string
+	seen       map[auditAnnotationMarkKey]bool
+}
+
+// markAt is auditAnnotationMarkAt, remembered.
+func (r auditAnnotationMarkReader) markAt(at int, state auditAnnotationMarkState) bool {
+	key := auditAnnotationMarkKey{at: at, state: state}
+	if got, ok := r.seen[key]; ok {
+		return got
+	}
+
+	got := auditAnnotationMarkAt(r, at, state)
+	r.seen[key] = got
+
+	return got
+}
+
+// auditAnnotationMarkAt reports whether r's text, read from at in state, spells r's mark and then a name the
+// rule cannot read, as auditAnnotationHoldsUnreadName describes: quotes and backslashes may sit between the
+// mark's bytes once one is matched, and an expansion anywhere in the mark may stand for any number of its
+// missing bytes, every number of which is tried. A mark no literal byte of which stands in the text is the
+// limit auditAnnotationHoldsUnreadName names (issue #902).
+func auditAnnotationMarkAt(r auditAnnotationMarkReader, at int, state auditAnnotationMarkState) bool {
+	text, mark := r.text, r.mark
+
 	if state.matched == len(mark) {
 		if !state.literal || at >= len(text) {
 			return false
@@ -1413,12 +1445,12 @@ func auditAnnotationMarkAt(text string, at int, mark string, state auditAnnotati
 		next.matched++
 		next.literal = true
 
-		return auditAnnotationMarkAt(text, at+1, mark, next)
+		return r.markAt(at+1, next)
 	case (state.matched > 0 || state.held) && strings.IndexByte(`"'\`, text[at]) >= 0:
 		next := state
 		next.split = true
 
-		return auditAnnotationMarkAt(text, at+1, mark, next)
+		return r.markAt(at+1, next)
 	}
 
 	end := auditAnnotationOpaqueEnd(text, at)
@@ -1431,7 +1463,7 @@ func auditAnnotationMarkAt(text string, at int, mark string, state auditAnnotati
 		next.matched = matched
 		next.held = true
 
-		if auditAnnotationMarkAt(text, end, mark, next) {
+		if r.markAt(end, next) {
 			return true
 		}
 	}
