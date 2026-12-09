@@ -190,8 +190,8 @@ type auditAnnotationRefusal struct {
 // identifier and the tail; a $(...) rendering is one pipeline whose last stage is exactly the tr; a $(( is
 // arithmetic only when it closes in )); and every ::<name> workflow command, and every one of the legacy
 // ##[<name>] form, its name in either case, is judged. Issue #902 adds the marks bash assembles from
-// expansions, backslashes and numeric escapes, and an annotation piped to tee, and its third round narrows the
-// tee's targets and a redirection's to the ones a step honestly writes, and reads a trailing comment as no
+// expansions, backslashes and numeric escapes, and an annotation piped to tee, whose targets and whose
+// redirection's are narrowed to the ones a step honestly writes, and a trailing comment, which is no
 // annotation at all.
 func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 	t.Parallel()
@@ -1239,9 +1239,11 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 				`echo "::error title=Audit model: found no node file: see runbook step 10" | tee -a "$GITHUB_STEP_SUMMARY" >/dev/null`,
 			},
 		},
-		// The allow list's edges: a braced "$NAME" and a ; that ends the tee's command are accepted, while a
-		// glob or a brace expansion among the tee's words names no file the list lets tee write and is refused
-		// as the line (issue #902, reviewer round 2).
+		// The allow list's edges: the step summary braced as "${GITHUB_STEP_SUMMARY}" and a ; that ends the
+		// tee's command are accepted, while a glob or a brace expansion among the tee's words names no file the
+		// list lets tee write and is refused as the line (issue #902). The braces are read as the word they are,
+		// so only the step summary may be braced: they accept no other name, and the "$BASH_ENV" row below
+		// stays refused.
 		{
 			name: "a quoted annotation piped through tee to a braced variable, its own output redirected to a descriptor",
 			code: []string{
@@ -1271,7 +1273,7 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 		// A # that starts a word ends bash's line: what follows it is a comment, never a further pipeline
 		// stage, so a trailing comment after an accepted tee, and one after the annotation alone, leaves the
 		// annotation accepted. A # inside a word starts no comment, so the stage after the tee is read and the
-		// line is refused as the line (issue #902, reviewer round 2).
+		// line is refused as the line (issue #902).
 		{
 			name: "a quoted annotation piped through tee to the step summary, a trailing comment holding a pipe",
 			code: []string{
@@ -1322,12 +1324,11 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 		// list does, and the redirection's target may run one: a process substitution or a command substitution
 		// among its words prints the annotation as the line's command wrote it, then hands the text to a command
 		// that rewrites it on its way to the log, so a tr '?' '%' there turns the rendering's ? back into the %
-		// of a name's literal %0A. The target is therefore read as the tee's own words are (issue #902, reviewer
-		// round 3), and the three rows below refuse the line a target the rule cannot read. The accepted
-		// direction stays the one a step needs: a descriptor, >&3, which is the row "a quoted annotation
-		// redirected to the step's own output" above, and the two files a redirection may name, /dev/null and
-		// /dev/stderr, each of which changes nothing of the text. A plain file, > somefile, is neither accepted
-		// nor refused here: this round narrows the redirection's target only where it may run a command.
+		// of a name's literal %0A. The target is therefore read as the tee's own words are (issue #902), and the
+		// rows below refuse the line a target the rule cannot read. The accepted direction stays the one a step
+		// needs: a descriptor, >&3, which is the row "a quoted annotation redirected to the step's own output"
+		// above, a redirection of stderr only, 2>/dev/null and 2>&1, and the two files such a redirection may
+		// name, /dev/null and /dev/stderr, each of which changes nothing of the text.
 		{
 			name: "a quoted annotation redirected to a process substitution that restores %, refused as the line",
 			code: []string{
@@ -1349,6 +1350,25 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 			},
 			want: []string{`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" > $(tr '?' '%' >&2)`},
 		},
+		// The descriptor a redirection names is a word of its own, read as the target is: 2> >(...) sends the
+		// annotation's stderr to the same command a bare > would, so the line is refused as the line (issue
+		// #902).
+		{
+			name: "a quoted annotation whose stderr is redirected to a process substitution that restores %, refused as the line",
+			code: []string{
+				`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" 2> >(tr '?' '%')`,
+			},
+			want: []string{`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" 2> >(tr '?' '%')`},
+		},
+		// A file the redirection's list does not name hands the annotation to a later reader rather than to
+		// the log, so the line is refused as the line (issue #902).
+		{
+			name: "a quoted annotation redirected to a plain file, refused as the line",
+			code: []string{
+				`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" > somefile`,
+			},
+			want: []string{`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" > somefile`},
+		},
 		{
 			name: "a quoted annotation redirected to /dev/null",
 			code: []string{
@@ -1361,12 +1381,27 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 				`echo "::error title=Audit model: found no node file: see runbook step 10" >&2`,
 			},
 		},
+		// A descriptor on the left of a redirection picks the stream that redirection sends: 2>/dev/null and
+		// 2>&1 move the command's stderr, which holds none of the annotation, so its own output - the log's -
+		// stays as echo printed it and the annotation is accepted (issue #902).
+		{
+			name: "a quoted annotation whose stderr is redirected to /dev/null",
+			code: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10" 2>/dev/null`,
+			},
+		},
+		{
+			name: "a quoted annotation whose stderr is redirected to its stdout",
+			code: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10" 2>&1`,
+			},
+		},
 		// The files a tee may name are narrowed to the honest uses: the step summary, which the log's reader
 		// writes the annotation to on purpose, and /dev/stdout, /dev/stderr and /dev/null, which change nothing
 		// of the text. Every other target hands the annotation to something else - /dev/fd/3 to a descriptor the
 		// step opened, $BASH_ENV and $GITHUB_ENV to the next step's shell or environment, a plain file to a later
 		// command that may re-read it - so the tee's words no longer prove the annotation reaches the log as echo
-		// printed it and the line is refused as the line (issue #902, auditor round 3). A redirection among the
+		// printed it and the line is refused as the line (issue #902). A redirection among the
 		// tee's own words is read the same way, so a 1>/dev/fd/3 beside an accepted /dev/null is refused too.
 		{
 			name: "a quoted annotation piped through tee to a descriptor path, refused as the line",
@@ -1418,7 +1453,7 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 		// tee's -a and -i have the long spellings --append and --ignore-interrupts, which change no byte of
 		// what tee writes, and -- ends its options so the word after it is a file: each spelling names the
 		// summary or /dev/stderr the short rows above already accept, so the allow list must read them as the
-		// options they are (issue #902, reviewer nit 4).
+		// options they are (issue #902).
 		{
 			name: "a quoted annotation piped through tee --append= to the step summary",
 			code: []string{
@@ -1435,7 +1470,7 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 		// prints nothing, and no command, expansion or escape it holds can reach the log. The rule therefore
 		// reads no annotation in it and judges no mark it spells - a literal ::error line quoted in the comment
 		// no more than the \x3a\x3a a trailing comment assembles - as it already reads no mark after the
-		// annotation's own # (issue #902, reviewer nit 5).
+		// annotation's own # (issue #902).
 		{
 			name: "a quoted annotation whose trailing comment names an ::error line",
 			code: []string{
