@@ -1554,6 +1554,39 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 				`echo "::error title=Audit model: found no node file: see runbook step 10"; exit 1`,
 			},
 		},
+		// The words after that ; are read as the further commands they are, so a pipe or a redirection there
+		// is judged by what it hands the line's output to (issue #902): a second echo whose stderr goes to its
+		// stdout and whose output goes to /dev/null changes nothing of what reaches the log, and a pipe spelled
+		// inside a single-quoted word is no pipeline stage, while an output redirection to a plain file hands
+		// that echo's text to a later reader and refuses the line. The same holds for a nested annotation: the
+		// || { ...; exit 1; } group the model job writes prints on and hands its output to nothing.
+		{
+			name: "a quoted annotation whose command a ; ends, followed by an echo whose stderr goes to its stdout and its output to /dev/null",
+			code: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10"; echo x 2>&1 >/dev/null`,
+			},
+		},
+		{
+			name: "a quoted annotation whose command a ; ends, followed by an echo whose single-quoted word holds a pipe",
+			code: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10"; echo 'a|b'`,
+			},
+		},
+		{
+			name: "a quoted annotation ended by ||, a second annotation inside the group that follows it and exits",
+			code: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10" || { echo "::error title=Audit model: found no node file: see runbook step 10"; exit 1; }`,
+			},
+		},
+		{
+			name: "a quoted annotation whose command a ; ends, followed by an echo redirected to a plain file, refused as the line",
+			code: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10"; echo x > out`,
+			},
+			want: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10"; echo x > out`,
+			},
+		},
 		// The # that ends a comment ends nothing in an unquoted here-doc body, where bash reads the # as a
 		// word of the command the runner sees: the legacy ##[ mark after it still prints a command, and the
 		// field the step has not rendered breaks the log through it, so the body line is the line the rule
@@ -1579,6 +1612,18 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 			},
 			want: []string{
 				`echo "::error title=Audit model: found no node file: see runbook step 10" # ##[error]${raw}`,
+			},
+		},
+		// The cut comment is read for the legacy ##[ mark however it spells its bytes, so the # of a ##[error]
+		// written with \x23 escapes is refused as the literal # is, where the :: escapes of the accepted row
+		// above are left alone (issue #902).
+		{
+			name: "a quoted annotation whose trailing comment spells the legacy mark with \\x23 escapes, refused as the line",
+			code: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10" # \x23\x23[error]${raw}`,
+			},
+			want: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10" # \x23\x23[error]${raw}`,
 			},
 		},
 		// A ; ends the annotation's command list, and the # that follows it starts a word of its own there, so
