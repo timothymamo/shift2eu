@@ -1632,11 +1632,15 @@ func auditAnnotationClosingQuote(after string) int {
 
 // auditAnnotationQuoteEndsTheText reports whether rest, what follows the annotation's closing quote, lets that
 // quote close the annotation: whitespace and then nothing, a redirection, ;, && and ||, which end the echo
-// command and start their own words under their own quoting (issue #863), or a pipe to tee, which prints the
-// annotation as echo printed it, to its own output and to the files it names (issue #902). Any other pipeline
-// stage could change what reaches the log, so the annotation stays unquoted to the line's end and the line is
-// refused. The tee's own words, and every command after it, are outside the annotation, where the rule reads
-// them as it reads the rest of the line.
+// command and start their own words under their own quoting (issue #863), or a single pipe to tee as the
+// pipeline's last stage, which prints the annotation as echo printed it, to its own output and to the files it
+// names (issue #902). Any other pipeline stage could change what reaches the log, and so could a stage after
+// the tee or a process substitution among its words, as | tee | tr '?' '%' or | tee >(tr '?' '%') turn the
+// rendering's ? back into the % of a name's literal %0A: the annotation then stays unquoted to the line's end
+// and the line is refused. |& is no single pipe and is refused too. The tee's own words, and every command
+// after the ;, && or || that ends it, are outside the annotation, where the rule reads them as it reads the
+// rest of the line. A tee to "$GITHUB_STEP_SUMMARY" is accepted for the log's sake; how the summary renders a
+// name as Markdown or HTML (markup injection) is outside this rule's scope.
 func auditAnnotationQuoteEndsTheText(rest string) bool {
 	rest = strings.TrimLeft(rest, " \t")
 
@@ -1644,13 +1648,58 @@ func auditAnnotationQuoteEndsTheText(rest string) bool {
 		return true
 	}
 
-	if stage, ok := strings.CutPrefix(rest, "|"); ok && !strings.HasPrefix(stage, "|") {
-		command, _, _ := strings.Cut(strings.TrimLeft(stage, " \t"), " ")
+	if stage, ok := strings.CutPrefix(rest, "|"); ok && !strings.HasPrefix(stage, "|") && !strings.HasPrefix(stage, "&") {
+		stage = strings.TrimLeft(stage, " \t")
 
-		return command == "tee"
+		if words := strings.Fields(stage); len(words) == 0 || words[0] != "tee" {
+			return false
+		}
+
+		return auditAnnotationTeeIsLast(stage[len("tee"):])
 	}
 
 	return rest[0] == '>' || strings.HasPrefix(rest, ";") || strings.HasPrefix(rest, "&&") || strings.HasPrefix(rest, "||")
+}
+
+// auditAnnotationTeeIsLast reports whether words, what follows the tee of a piped annotation, keep the tee
+// the pipeline's last stage: outside quotes they hold no pipe (|, |&) and no process substitution (>(, <()
+// before the line ends or a ;, && or || ends the tee's command (issue #902). Quoted bytes and backslash
+// escapes are the tee's own words, not operators.
+func auditAnnotationTeeIsLast(words string) bool {
+	for i := 0; i < len(words); i++ {
+		switch c := words[i]; c {
+		case '\\':
+			i++
+		case '\'':
+			end := strings.IndexByte(words[i+1:], '\'')
+			if end < 0 {
+				return false
+			}
+
+			i += end + 1
+		case '"':
+			end := auditAnnotationClosingQuote(words[i:])
+			if end < 0 {
+				return false
+			}
+
+			i += end
+		case ';':
+			return true
+		case '&':
+			if strings.HasPrefix(words[i:], "&&") {
+				return true
+			}
+		case '|':
+			return strings.HasPrefix(words[i:], "||")
+		case '>', '<':
+			if strings.HasPrefix(words[i+1:], "(") {
+				return false
+			}
+		}
+	}
+
+	return true
 }
 
 // auditAnnotationBare reports whether the item an ::error line prints is a bare expansion, $name or $1, which
