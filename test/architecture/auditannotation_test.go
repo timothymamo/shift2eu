@@ -1859,7 +1859,7 @@ func auditAnnotationRefusals(code []string) []auditAnnotationRefusal {
 			refusals = append(refusals, auditAnnotationRefusal{
 				line:    i + 1,
 				text:    strings.TrimSpace(line),
-				problem: "holds a pipe, a process substitution or an output redirection to a target the rule does not accept after the command that prints the annotation: want no unquoted lone |, no >( or <( and no output redirection to anything but /dev/null, /dev/stdout, /dev/stderr or a descriptor after the ;, && or || that ends the annotation's command, because a compound command's closer, as in { echo \"::error ...\"; } | tr '?' '%', a loop's done | ..., an if's fi > >(...) or a function called later on the line, hands the annotation to it, and a tr '?' '%' among such stages turns the rendering's ? back into the % of a name's literal %0A; the rule does not parse compound commands, so it fails closed on every such word, wherever it stands after the annotation on the same line (issue #902)",
+				problem: "holds a pipe, a process substitution or an output redirection to a target the rule does not accept after the command that prints the annotation, or a process substitution or such a redirection before its echo: want no unquoted lone |, no >( or <( and no output redirection to anything but /dev/null, /dev/stdout, /dev/stderr or a descriptor after the ;, && or || that ends the annotation's command, and no >( or <( and no such redirection anywhere before the annotation's echo, because bash accepts a redirection before a command's name, as > >(tr '?' '%') echo \"::error ...\", and an exec > >(...); earlier on the line repoints the shell's stdout, and because a compound command's closer, as in { echo \"::error ...\"; } | tr '?' '%', a loop's done | ..., an if's fi > >(...) or a function called later on the line, hands the annotation to it, and a tr '?' '%' among such stages turns the rendering's ? back into the % of a name's literal %0A; the rule does not parse compound commands, so it fails closed on every such word, wherever it stands after the annotation on the same line (issue #902)",
 			})
 		}
 
@@ -1880,7 +1880,24 @@ func auditAnnotationRefusals(code []string) []auditAnnotationRefusal {
 // receives what the annotation printed. The rule does not parse compound commands: it reads every such word
 // from the accepted words' end to the next annotation's echo, or to the line's end, a comment included, and
 // fails closed on it. An annotation whose own words a comment ends hands nothing on.
+//
+// It also reads the bytes before the first quoted annotation's echo, for the redirections alone (issue #902):
+// bash accepts a redirection before a command's name, as > >(tr '?' '%') echo "::error ...", >somefile echo
+// "::error ..." or { > >(...) echo "::error ..."; }, and an exec > >(...); earlier on the line repoints the
+// shell's own stdout, so a >( or <( or an output redirection to a target the rule does not accept anywhere
+// before the echo refuses the line, while 2>/dev/null echo "::error ..." and >&2 echo "::error ..." stay
+// accepted. A lone | there is no hand-off of the annotation's output (the echo is then a later stage of the
+// pipeline, its own output not piped on), so the prefix refuses none; nor does the || of cmd || { echo
+// "::error ..."; exit 1; }. The bytes between two annotations are read from the first one's accepted words'
+// end, above, pipes included.
 func auditAnnotationHandsOnLater(line string, echoes []auditAnnotationEcho) bool {
+	if len(echoes) > 0 && echoes[0].quoted {
+		before := echoes[0].start - len(auditAnnotationEchoMark)
+		if auditAnnotationHandsOn(line[:before], false) {
+			return true
+		}
+	}
+
 	for k, echo := range echoes {
 		if !echo.quoted || echo.comment {
 			continue
@@ -1891,7 +1908,7 @@ func auditAnnotationHandsOnLater(line string, echoes []auditAnnotationEcho) bool
 			to = echoes[k+1].start
 		}
 
-		if auditAnnotationHandsOn(line[echo.tail:to]) {
+		if auditAnnotationHandsOn(line[echo.tail:to], true) {
 			return true
 		}
 	}
@@ -1900,8 +1917,9 @@ func auditAnnotationHandsOnLater(line string, echoes []auditAnnotationEcho) bool
 }
 
 // auditAnnotationHandsOn reports whether words hold, outside single and double quotes and past backslash
-// escapes, a lone |, a >( or <(, or an output redirection auditAnnotationRedirectionTargetEnd does not accept.
-func auditAnnotationHandsOn(words string) bool {
+// escapes, a >( or <(, an output redirection auditAnnotationRedirectionTargetEnd does not accept, or, when
+// pipes is set, a lone |.
+func auditAnnotationHandsOn(words string, pipes bool) bool {
 	var quote byte
 
 	for i := 0; i < len(words); i++ {
@@ -1927,7 +1945,9 @@ func auditAnnotationHandsOn(words string) bool {
 				continue
 			}
 
-			return true
+			if pipes {
+				return true
+			}
 		case (c == '>' || c == '<') && i+1 < len(words) && words[i+1] == '(':
 			return true
 		case c == '>':
@@ -2192,12 +2212,14 @@ const auditAnnotationNameExpanders = "$`\"'\\"
 //
 //   - a descriptor is accepted as a redirection's target, >&3, without following where the step pointed it: an
 //     exec 3> >(tr '?' '%') earlier in the step hands the annotation to a command that rewrites it; and an
-//     earlier exec > >(tr '?' '%') or exec 1>&3 that points the step's stdout itself elsewhere rewrites every
-//     annotation after it, a bare one, one redirected > /dev/stdout and one piped | tee /dev/stdout alike;
+//     exec > >(tr '?' '%') or exec 1>&3 on an earlier line that points the step's stdout itself elsewhere
+//     rewrites every annotation after it, a bare one, one redirected > /dev/stdout and one piped | tee
+//     /dev/stdout alike (on the annotation's own line, before its echo, a >( or <( and a redirection to a
+//     target the rule does not accept are refused, but exec 1>&3 there is a descriptor and stays accepted);
 //   - the rule reads one line at a time: a pipe, a process substitution or a redirection on the annotation's
-//     own line after the ;, && or || that ends its command is refused (auditAnnotationHandsOnLater), but one
-//     on a later line is not seen: the closer of a { ...; }, a $( ... ), a loop or an if that spans lines,
-//     or a later line that calls a function holding the annotation and pipes it on.
+//     own line after the ;, && or || that ends its command, and a process substitution or a redirection
+//     before its echo, is refused (auditAnnotationHandsOnLater), but one on another line is not seen: the
+//     closer of a { ...; }, a $( ... ), a loop or an if that spans lines, or a later line that calls a function holding the annotation and pipes it on.
 func auditAnnotationHoldsUnreadName(text string) bool {
 	return slices.ContainsFunc(auditAnnotationCommandMarks, func(mark string) bool {
 		return auditAnnotationHoldsUnreadMark(text, mark)
