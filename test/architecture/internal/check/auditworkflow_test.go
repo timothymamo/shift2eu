@@ -8100,8 +8100,13 @@ func auditOptStartsAt(line string, start int) bool {
 
 	c := line[start-1]
 
-	return !strings.ContainsRune("_-./~$}", rune(c)) &&
-		(c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9')
+	return !auditOptNameByte(c) && !strings.ContainsRune("./~$}", rune(c))
+}
+
+// auditOptNameByte reports whether c may sit in a directory's name next to /opt: an ASCII letter, a digit, _
+// or -. It is the class isNameByte in releaseplease.go holds, which this black-box test cannot call.
+func auditOptNameByte(c byte) bool {
+	return c == '_' || c == '-' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
 }
 
 // auditOptEndsAt reports whether the /opt that ends at end in line is the directory /opt itself: the line
@@ -8114,8 +8119,7 @@ func auditOptEndsAt(line string, end int) bool {
 
 	c := line[end]
 
-	return c != '/' && c != '_' && c != '-' && c != '.' &&
-		(c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9')
+	return !auditOptNameByte(c) && c != '/' && c != '.'
 }
 
 // auditWithoutTheBareOpt returns line with every /opt that names the directory itself rendered as
