@@ -1567,7 +1567,7 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 			want: []string{`>somefile echo "::error title=x: found ${n//[[:cntrl:]%]/?}"`},
 		},
 		{
-			name: "a quoted annotation whose command list appends to $BASH_ENV before a second command that prints it, refused as the line",
+			name: "a quoted annotation whose redirection before the echo appends the line's output to $BASH_ENV, refused as the line",
 			code: []string{
 				`true; >>"$BASH_ENV" echo "::error title=x: found ${n//[[:cntrl:]%]/?}"`,
 			},
@@ -1582,7 +1582,7 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 		},
 		// The words before the echo are read for the redirections alone, and a > the line holds as a comparison
 		// is one of them: the rule reads (( n > 0 )) as a redirection to a target it does not accept and refuses
-		// the line, deliberately, since it cannot tell the two apart (issue 902).
+		// the line, deliberately, since it cannot tell the two apart (issue #902).
 		{
 			name: "a quoted annotation whose command a comparison's && runs, refused as the line",
 			code: []string{
@@ -1594,7 +1594,7 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 		},
 		// The two redirects a step honestly writes to the left of the echo hand the annotation to /dev/null and
 		// to stderr, so they stay accepted there, and a lone | before the echo only makes it a later stage of
-		// the pipeline, whose own output is not piped on (issue 902).
+		// the pipeline, whose own output is not piped on (issue #902).
 		{
 			name: "a quoted annotation whose stderr the line sends to /dev/null before the echo",
 			code: []string{
