@@ -1410,7 +1410,7 @@ func auditAnnotationHoldsEscapedMarkByte(text string) bool {
 		}
 
 		for _, value := range auditAnnotationEscapeValues(text[i+1:]) {
-			if value < 0x80 && strings.IndexByte(auditAnnotationMarkBytes, byte(value)) >= 0 {
+			if strings.ContainsFunc(auditAnnotationMarkBytes, func(mark rune) bool { return int(mark) == value }) {
 				return true
 			}
 		}
