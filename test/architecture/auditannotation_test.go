@@ -2203,8 +2203,8 @@ const auditAnnotationNameExpanders = "$`\"'\\"
 // expansions, quotes or escapes, so a mark an expansion spells whole, as ${m}error with m set to ::, or one a
 // command computes is not seen: a brace expansion ({::,}error, {:,}:error), printf arguments (printf '%s:error'
 // :, printf '%c%c' : :), a glob (?:error), several writes that form one line (echo -n :; echo ...) or that
-// rewrite one another, as a later command re-reading a tee's file (| tee -a f && tr '?' '%' < f), and tr, rev
-// or base64. Reading them would take a rule that refused every ${...} followed by a letter, and such a rule
+// rewrite one another, as a later command re-reading the file a tee wrote (| tee -a "$GITHUB_STEP_SUMMARY",
+// then tr '?' '%' < "$GITHUB_STEP_SUMMARY"), and tr, rev or base64. Reading them would take a rule that refused every ${...} followed by a letter, and such a rule
 // would refuse honest annotations such as ${shown}found. A mark spelled with numeric escapes, as
 // $'\x3a\x3aerror' or printf '\072\072error', is auditAnnotationHoldsEscapedMarkByte's.
 //
@@ -2220,6 +2220,10 @@ const auditAnnotationNameExpanders = "$`\"'\\"
 //     own line after the ;, && or || that ends its command, and a process substitution or a redirection
 //     before its echo, is refused (auditAnnotationHandsOnLater), but one on another line is not seen: the
 //     closer of a { ...; }, a $( ... ), a loop or an if that spans lines, or a later line that calls a function holding the annotation and pipes it on.
+//
+// The line reading fails closed on one edge: a > the line holds as a comparison, not a redirection, as in
+// (( n > 0 )) or [[ a > b ]] before or after the echo on the annotation's own line, is read as a redirection
+// and the line is refused. Put the test on a line of its own.
 func auditAnnotationHoldsUnreadName(text string) bool {
 	return slices.ContainsFunc(auditAnnotationCommandMarks, func(mark string) bool {
 		return auditAnnotationHoldsUnreadMark(text, mark)
