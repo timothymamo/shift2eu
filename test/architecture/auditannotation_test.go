@@ -1074,7 +1074,7 @@ func auditAnnotationRefusals(code []string) []auditAnnotationRefusal {
 			refusals = append(refusals, auditAnnotationRefusal{
 				line:    i + 1,
 				text:    strings.TrimSpace(line),
-				problem: "prints a workflow command (::error, ::warning, ::notice or any other ::<name>, or the legacy ##[<name>], in either case) other than as echo \"::error ...\": want every workflow command printed as echo \"::<name> ...\" (or echo \"##[<name>]...\"), the one form this rule reads, because printf, echo -e and an echo whose text starts outside its double quotes each print a command the rule cannot judge (issue #863's audit, finding N1, issue #894, items 1 and 2, and its review round, audit findings L3 and L5)",
+				problem: "prints a workflow command (::error, ::warning, ::notice or any other ::<name>, or the legacy ##[<name>], in either case) other than as echo \"::error ...\": want every workflow command printed as echo \"::<name> ...\" (or echo \"##[<name>]...\"), the one form this rule reads, because printf, echo -e, an echo whose text starts outside its double quotes, and a mark or name that expansions, quotes, backslashes or numeric escapes assemble each print a command the rule cannot judge (issue #863, issue #894, items 1 and 2, issue #902)",
 			})
 		}
 
@@ -1210,34 +1210,44 @@ func auditAnnotationUnread(line string, echoes []auditAnnotationEcho) bool {
 
 	outside.WriteString(line[from:])
 
-	return auditAnnotationHoldsACommand(outside.String()) || auditAnnotationHoldsUnreadName(outside.String())
+	out := outside.String()
+
+	return auditAnnotationHoldsACommand(out) || auditAnnotationHoldsUnreadName(out) || auditAnnotationHoldsEscapedMarkByte(out)
 }
 
 // auditAnnotationNameExpanders are the bytes that, right after :: or ##[, make bash write the workflow
-// command's name: an expansion, a backtick substitution or a quote that the name goes on in.
-const auditAnnotationNameExpanders = "$`\"'"
+// command's name: an expansion, a backtick substitution, a quote that the name goes on in, or a backslash
+// escape.
+const auditAnnotationNameExpanders = "$`\"'\\"
 
-// auditAnnotationHoldsUnreadName reports whether text holds a workflow command whose name is no literal letter
-// in the source: :: or ##[ and then a $, a backtick or a quote, as in "::${level} ...", "::`level` ..." or
-// "::"error" ...", or a mark whose own bytes quotes split, as ":"":error ..." does, which holds no :: although
-// bash prints one. The runner reads the name bash prints, so the rule, which names a command only by the
-// letter after its mark, cannot read such a line and refuses it (issue #894's review round 3, audit finding
-// N2).
+// auditAnnotationHoldsUnreadName reports whether text holds a workflow command whose mark or name bash
+// assembles, so that the source spells no literal mark and letter the rule can read:
 //
-// A known limit: the rule takes the mark, :: or ##[, as written literally, its bytes split by quotes at most. A
-// mark an expansion splits, as #${e}#[error] or ##${b}error], or one spelled with bash escapes, as :\:error,
-// $'\x3a\x3aerror' or printf '\072\072error', holds no mark the rule sees, so it passes although bash prints a
-// workflow command. Such a spelling is deliberate, no honest mistake; a follow-up issue is to be filed for it
-// (issue #894's review round 4, reviewer finding F2 and audit finding L2).
+//   - :: or ##[ and then a $, a backtick, a quote or a backslash, as in "::${level} ...", "::`level` ..." or
+//     "::"error" ...": bash writes the name;
+//   - a mark whose own bytes quotes or backslashes split, as ":"":error ..." or :\:error do, and then a letter:
+//     bash drops the quotes and the backslash and prints the mark;
+//   - a mark an expansion splits, holds or stands next to, as #${e}#[error], ##${b}error] or ${c}:error: an
+//     expansion, a backtick substitution, or a $'...' or $"..." word between the mark's bytes, or right before
+//     its first literal byte, may stand for any of its missing bytes, and then a letter or one of the bytes
+//     above follows.
+//
+// The runner reads the command bash prints, so the rule, which names a command only by the letter after its
+// literal mark, cannot read such a line and refuses it. It fails closed: an expansion beside a mark byte is
+// read as the bytes the mark lacks, whatever it holds, so "${a}:${b}" is refused although bash prints no
+// command when a ends in no colon (issue #894, issue #902).
+//
+// A limit remains (issue #902): a mark an expansion spells whole, with no literal byte of the mark beside it, as
+// ${m}error with m set to ::, is not seen, since every ${x}word would be refused otherwise. A mark spelled with
+// numeric escapes, as $'\x3a\x3aerror' or printf '\072\072error', is auditAnnotationHoldsEscapedMarkByte's.
 func auditAnnotationHoldsUnreadName(text string) bool {
 	for _, mark := range auditAnnotationCommandMarks {
 		for i := range len(text) {
-			end, split := auditAnnotationMarkAt(text, i, mark)
-			if end < 0 || end >= len(text) {
+			if auditAnnotationExpansionOperator(text, i) {
 				continue
 			}
 
-			if strings.IndexByte(auditAnnotationNameExpanders, text[end]) >= 0 || split && auditAnnotationLetter(text[end]) {
+			if auditAnnotationMarkAt(text, i, mark, auditAnnotationMarkState{}) {
 				return true
 			}
 		}
@@ -1246,29 +1256,221 @@ func auditAnnotationHoldsUnreadName(text string) bool {
 	return false
 }
 
-// auditAnnotationMarkAt returns the byte after mark when text spells it at at, with quotes allowed between the
-// mark's own bytes, or -1, and whether quotes split it. Only quotes: a mark an expansion splits or bash escapes
-// spell is not seen, the known limit auditAnnotationHoldsUnreadName names.
-func auditAnnotationMarkAt(text string, at int, mark string) (int, bool) {
-	split := false
-	j := at
+// auditAnnotationExpansionOperator reports whether the byte at at is the operator of a parameter expansion,
+// right after ${ and a name, or the second byte of a doubled one: the # of ${x#"${y}"}, the ## of ${x##*/} or
+// the : of ${x:-y}. Bash prints no operator, so a mark that starts there starts no command bash prints (issue
+// #902). The words after the operator are read on from their own first byte, so a default value such as
+// ${x:-::error} is still read.
+func auditAnnotationExpansionOperator(text string, at int) bool {
+	start := at
+	if start > 0 && text[start-1] == text[at] {
+		start--
+	}
 
-	for k := 0; k < len(mark); {
-		switch {
-		case j >= len(text):
-			return -1, false
-		case text[j] == mark[k]:
-			j++
-			k++
-		case k > 0 && (text[j] == '"' || text[j] == '\''):
-			split = true
-			j++
-		default:
-			return -1, false
+	for _, from := range []int{at, start} {
+		name := from
+		for name > 0 && auditAnnotationNameByte(text[name-1]) {
+			name--
+		}
+
+		if name < from && name >= 2 && text[name-2:name] == "${" {
+			return true
 		}
 	}
 
-	return j, split
+	return false
+}
+
+// auditAnnotationMarkState is how far auditAnnotationMarkAt has read a mark: the mark's bytes it matched, and
+// whether one of them stood literally in the text, quotes or backslashes split them, and an expansion stood
+// for some of them.
+type auditAnnotationMarkState struct {
+	matched              int
+	literal, split, held bool
+}
+
+// auditAnnotationMarkAt reports whether text, read from at in state, spells mark and then a name the rule
+// cannot read, as auditAnnotationHoldsUnreadName describes: quotes and backslashes may sit between the mark's
+// bytes once one is matched, and an expansion anywhere in the mark may stand for any number of its missing
+// bytes, every number of which is tried. A mark no literal byte of which stands in the text is the limit
+// auditAnnotationHoldsUnreadName names (issue #902).
+func auditAnnotationMarkAt(text string, at int, mark string, state auditAnnotationMarkState) bool {
+	if state.matched == len(mark) {
+		if !state.literal || at >= len(text) {
+			return false
+		}
+
+		return strings.IndexByte(auditAnnotationNameExpanders, text[at]) >= 0 ||
+			(state.split || state.held) && auditAnnotationLetter(text[at])
+	}
+
+	if at >= len(text) {
+		return false
+	}
+
+	switch {
+	case text[at] == mark[state.matched]:
+		next := state
+		next.matched++
+		next.literal = true
+
+		return auditAnnotationMarkAt(text, at+1, mark, next)
+	case (state.matched > 0 || state.held) && strings.IndexByte(`"'\`, text[at]) >= 0:
+		next := state
+		next.split = true
+
+		return auditAnnotationMarkAt(text, at+1, mark, next)
+	}
+
+	end := auditAnnotationOpaqueEnd(text, at)
+	if end < 0 {
+		return false
+	}
+
+	for matched := state.matched; matched <= len(mark); matched++ {
+		next := state
+		next.matched = matched
+		next.held = true
+
+		if auditAnnotationMarkAt(text, end, mark, next) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// auditAnnotationOpaqueEnd returns the byte after the item that starts at at and whose value bash writes, so
+// the rule cannot read it: a ${...} or $(...) expansion, a $name or a one-character special parameter, a
+// $'...' or $"..." word, or a backtick substitution. It returns -1 when no such item starts there, and the
+// text's length for one the text never closes.
+func auditAnnotationOpaqueEnd(text string, at int) int {
+	if text[at] == '`' {
+		if end := strings.IndexByte(text[at+1:], '`'); end >= 0 {
+			return at + end + 2
+		}
+
+		return len(text)
+	}
+
+	if text[at] != '$' || at+1 >= len(text) {
+		return -1
+	}
+
+	switch c := text[at+1]; {
+	case c == '{' || c == '(':
+		close := byte('}')
+		if c == '(' {
+			close = ')'
+		}
+
+		if end := auditAnnotationExpansionClose(text, at+1, c, close); end >= 0 {
+			return end + 1
+		}
+
+		return len(text)
+	case c == '\'':
+		for i := at + 2; i < len(text); i++ {
+			switch text[i] {
+			case '\\':
+				i++
+			case '\'':
+				return i + 1
+			}
+		}
+
+		return len(text)
+	case c == '"':
+		if end := auditAnnotationClosingQuote(text[at+1:]); end >= 0 {
+			return at + 1 + end + 1
+		}
+
+		return len(text)
+	case auditAnnotationNameStart(c):
+		end := at + 1
+		for end < len(text) && auditAnnotationNameByte(text[end]) {
+			end++
+		}
+
+		return end
+	case c >= '0' && c <= '9' || strings.IndexByte("?@*#-!$", c) >= 0:
+		return at + 2
+	default:
+		return -1
+	}
+}
+
+// auditAnnotationMarkBytes are the bytes the two workflow command marks, :: and ##[, are made of.
+const auditAnnotationMarkBytes = ":#["
+
+// auditAnnotationHoldsEscapedMarkByte reports whether text spells a byte of a workflow command's mark - :, #
+// or [ - with a numeric escape: \x3a, \072, \0072, : or \U0000003a and their twins for # and [. printf
+// prints its format's escapes as the bytes they stand for, and echo -e, printf's %b and a $'...' word do too,
+// so a mark spelled that way, as $'\x3a\x3aerror' or printf '\072\072error', prints a workflow command whose
+// mark the source does not hold (issue #902). The rule reads the escape wherever it stands, outside every
+// annotation it reads, and takes every number of digits the escape may hold: it fails closed, and refuses an
+// escaped : even where no command follows, or where the quotes around it keep bash and echo from reading it.
+func auditAnnotationHoldsEscapedMarkByte(text string) bool {
+	for i := 0; i+1 < len(text); i++ {
+		if text[i] != '\\' {
+			continue
+		}
+
+		for _, value := range auditAnnotationEscapeValues(text[i+1:]) {
+			if value < 0x80 && strings.IndexByte(auditAnnotationMarkBytes, byte(value)) >= 0 {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+// auditAnnotationEscapeValues returns every value the numeric escape whose body, the bytes after its
+// backslash, starts rest may stand for: \x and one or two hexadecimal digits, \u and up to four, \U and up to
+// eight, or one to three octal digits, and after a 0 also the one to three octal digits that follow it, as echo
+// -e reads \0NNN. A body that starts no numeric escape stands for none.
+func auditAnnotationEscapeValues(rest string) []int {
+	switch rest[0] {
+	case 'x':
+		return auditAnnotationDigitPrefixes(rest[1:], 2, 16)
+	case 'u':
+		return auditAnnotationDigitPrefixes(rest[1:], 4, 16)
+	case 'U':
+		return auditAnnotationDigitPrefixes(rest[1:], 8, 16)
+	}
+
+	values := auditAnnotationDigitPrefixes(rest, 3, 8)
+	if rest[0] == '0' {
+		values = append(values, auditAnnotationDigitPrefixes(rest[1:], 3, 8)...)
+	}
+
+	return values
+}
+
+// auditAnnotationDigitPrefixes returns the value of each of digits' first one to most bytes, read in base,
+// for as long as each byte is a digit of that base.
+func auditAnnotationDigitPrefixes(digits string, most, base int) []int {
+	var values []int
+
+	value := 0
+
+	for n := 0; n < most && n < len(digits); n++ {
+		c := digits[n]
+		if c >= 'A' && c <= 'F' {
+			c += 'a' - 'A'
+		}
+
+		digit := strings.IndexByte("0123456789abcdef"[:base], c)
+		if digit < 0 {
+			break
+		}
+
+		value = value*base + digit
+		values = append(values, value)
+	}
+
+	return values
 }
 
 // auditAnnotationClosingQuote returns the byte of after, the words after echo, that closes the double quote
@@ -1331,13 +1533,23 @@ func auditAnnotationClosingQuote(after string) int {
 }
 
 // auditAnnotationQuoteEndsTheText reports whether rest, what follows the annotation's closing quote, lets that
-// quote close the annotation: whitespace and then nothing, a redirection, or ;, && and ||, which end the echo
-// command and start their own words under their own quoting (issue #863's audit, finding L1b).
+// quote close the annotation: whitespace and then nothing, a redirection, ;, && and ||, which end the echo
+// command and start their own words under their own quoting (issue #863), or a pipe to tee, which prints the
+// annotation as echo printed it, to its own output and to the files it names (issue #902). Any other pipeline
+// stage could change what reaches the log, so the annotation stays unquoted to the line's end and the line is
+// refused. The tee's own words, and every command after it, are outside the annotation, where the rule reads
+// them as it reads the rest of the line.
 func auditAnnotationQuoteEndsTheText(rest string) bool {
 	rest = strings.TrimLeft(rest, " \t")
 
 	if rest == "" {
 		return true
+	}
+
+	if stage, ok := strings.CutPrefix(rest, "|"); ok && !strings.HasPrefix(stage, "|") {
+		command, _, _ := strings.Cut(strings.TrimLeft(stage, " \t"), " ")
+
+		return command == "tee"
 	}
 
 	return rest[0] == '>' || strings.HasPrefix(rest, ";") || strings.HasPrefix(rest, "&&") || strings.HasPrefix(rest, "||")
