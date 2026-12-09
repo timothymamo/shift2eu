@@ -1065,6 +1065,65 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 			},
 			want: []string{`echo "::error title=Audit model: found no node file: see runbook step 10" | tee -a "$GITHUB_STEP_SUMMARY"; echo "::${level} title=t: found ${node}"`},
 		},
+		// A tee prints the annotation as echo printed it only while tee is the last stage: a stage after it,
+		// a process substitution among its own words, or a tr or sed that turns the rendering's ? back into the
+		// % it replaced all rewrite the text on its way to the log, so a name holding a literal %0A reaches the
+		// log as the break the rendering removed, and the line is refused as the line a non-tee stage's is.
+		// These rows pin the refusal the rule's own words ask for (issue #902, item 2).
+		{
+			name: "a quoted annotation piped through tee and then through a tr that restores %, refused as the line",
+			code: []string{
+				`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" | tee | tr '?' '%'`,
+			},
+			want: []string{`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" | tee | tr '?' '%'`},
+		},
+		{
+			name: "a quoted annotation piped through tee into a file and then through a sed that restores %, refused as the line",
+			code: []string{
+				`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" | tee /dev/null | sed 's/?/%/g'`,
+			},
+			want: []string{`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" | tee /dev/null | sed 's/?/%/g'`},
+		},
+		{
+			name: "a quoted annotation piped through tee into a process substitution that restores %, refused as the line",
+			code: []string{
+				`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" | tee >(tr '?' '%')`,
+			},
+			want: []string{`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" | tee >(tr '?' '%')`},
+		},
+		// |& is one operator, not the single pipe the rule accepts before tee, so the line prints an
+		// annotation the rule reads, refused as the line (issue #902, item 2).
+		{
+			name: "a quoted annotation piped to a tee with |&, refused as the line",
+			code: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10" |& tee /dev/stderr`,
+			},
+			want: []string{`echo "::error title=Audit model: found no node file: see runbook step 10" |& tee /dev/stderr`},
+		},
+		// The mark a $'...' word prints is no literal mark the rule reads, and a printf format's \0NNN octal
+		// escape is as unreadable as its \NNN form, so both lines are refused as the line (issue #902, item 1).
+		{
+			name: "a workflow command whose mark a $'...' word spells, refused as the line",
+			code: []string{
+				`echo $'::error title=Audit model: found no node file: see runbook step 10'`,
+			},
+			want: []string{`echo $'::error title=Audit model: found no node file: see runbook step 10'`},
+		},
+		{
+			name: "a workflow command whose mark is spelled with printf \\0NNN octal escapes, refused as the line",
+			code: []string{
+				`printf '\0072\0072error title=Audit model: found %s\n' "${node}"`,
+			},
+			want: []string{`printf '\0072\0072error title=Audit model: found %s\n' "${node}"`},
+		},
+		// A tab ends tee's word as a space does, so the annotation is the same accepted one the space spelling
+		// above prints, and the rule once refused it as the line (issue #902, item 2).
+		{
+			name: "a quoted annotation piped through tee, a tab before its -a",
+			code: []string{
+				"echo \"::error title=Audit model: found no node file: see runbook step 10\" | tee\t-a \"$GITHUB_STEP_SUMMARY\"",
+			},
+		},
 	}
 
 	for _, tc := range tests {
