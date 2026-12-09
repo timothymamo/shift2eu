@@ -1001,6 +1001,35 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 			},
 			want: []string{`printf '\072\072error title=Audit model: found %s\n' "${node}"`},
 		},
+		// An expansion right before the mark's first literal byte may stand for that byte too, so
+		// "${c}:error" prints an ::error although the source spells a single colon, and the rule refuses
+		// the line. A # that is a parameter expansion's operator is no mark byte, though: ${x#"${y}"}
+		// strips a prefix and prints no command, so that line stays accepted. The words after an operator
+		// are read on from their own first byte, so a mark a ${x:-...} default word holds is still
+		// judged and refused (issue #902).
+		{
+			name: "a workflow command whose mark an expansion stands before, refused as the line",
+			code: []string{
+				`c=:`,
+				`printf "${c}:error title=Audit model: found ${node}: see runbook step 10\n"`,
+			},
+			want: []string{`printf "${c}:error title=Audit model: found ${node}: see runbook step 10\n"`},
+		},
+		{
+			name: "a # that is a ${name#...} operator stripping a quoted prefix",
+			code: []string{
+				`runner=/opt/ai-review`,
+				`target=/opt/ai-review/vendor/externals.tgz`,
+				`release="${target#"${runner}"/externals.}"`,
+			},
+		},
+		{
+			name: "a workflow command inside a ${x:-...} default word, refused as the line",
+			code: []string{
+				`printf '%s\n' "${x:-::error title=Audit model: found ${node}: see runbook step 10}"`,
+			},
+			want: []string{`printf '%s\n' "${x:-::error title=Audit model: found ${node}: see runbook step 10}"`},
+		},
 		// A pipe after an annotation's closing quote starts another command, never a further word of the
 		// annotation, so a line that prints a correct annotation and pipes the log through tee prints the
 		// same annotation the accepted row "a quoted annotation redirected to the step's own output" above
@@ -1017,6 +1046,24 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 			code: []string{
 				`echo "::error title=Audit model: found no node file: see runbook step 10" | tee /dev/stderr`,
 			},
+		},
+		// Only tee prints the annotation as echo printed it: any other pipeline stage may change what
+		// reaches the log, so the annotation stays unquoted to the line's end and the line is refused. And
+		// the rest of the line after the tee is read as the rest of the line, so a second, unread annotation
+		// after it is refused too (issue #902, item 2).
+		{
+			name: "a quoted annotation piped through grep, refused as the line",
+			code: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10" | grep -F 'found no node file'`,
+			},
+			want: []string{`echo "::error title=Audit model: found no node file: see runbook step 10" | grep -F 'found no node file'`},
+		},
+		{
+			name: "a second, unread annotation after a quoted one piped through tee, refused as the line",
+			code: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10" | tee -a "$GITHUB_STEP_SUMMARY"; echo "::${level} title=t: found ${node}"`,
+			},
+			want: []string{`echo "::error title=Audit model: found no node file: see runbook step 10" | tee -a "$GITHUB_STEP_SUMMARY"; echo "::${level} title=t: found ${node}"`},
 		},
 	}
 
