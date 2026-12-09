@@ -1483,6 +1483,117 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 				`echo "::error title=Audit model: found no node file: see runbook step 10" # \x3a\x3a raw ${n}`,
 			},
 		},
+		// A lone | or a redirection after a compound command's own closer is what the words right after the
+		// annotation's closing quote never are, yet it is where such a command ends: a { ...; } group, a for
+		// loop's done, an if's fi or a function body can hold the annotation and then hand the text it printed
+		// to a stage or a redirection target that rewrites it, a tr '?' '%' among them, which turns the
+		// rendering's ? back into the % of a name's literal %0A. The rule reads the rest of the line after the
+		// annotation as the further commands it is (issue #902), so each row below is refused as the line, and
+		// the last one is the $BASH_ENV tee the rows above already refuse where it stands right after the
+		// annotation's quote.
+		{
+			name: "a quoted annotation a group's closer hands to a tr that restores %, refused as the line",
+			code: []string{
+				`{ echo "::error title=x: found ${n//[[:cntrl:]%]/?}"; } | tr '?' '%'`,
+			},
+			want: []string{`{ echo "::error title=x: found ${n//[[:cntrl:]%]/?}"; } | tr '?' '%'`},
+		},
+		{
+			name: "a quoted annotation a group's closer redirects to a process substitution that restores %, refused as the line",
+			code: []string{
+				`{ echo "::error title=x: found ${n//[[:cntrl:]%]/?}"; } > >(tr '?' '%')`,
+			},
+			want: []string{`{ echo "::error title=x: found ${n//[[:cntrl:]%]/?}"; } > >(tr '?' '%')`},
+		},
+		{
+			name: "a quoted annotation a for loop's done hands to a tr that restores %, refused as the line",
+			code: []string{
+				`for x in 1; do echo "::error title=x: found ${n//[[:cntrl:]%]/?}"; done | tr '?' '%'`,
+			},
+			want: []string{`for x in 1; do echo "::error title=x: found ${n//[[:cntrl:]%]/?}"; done | tr '?' '%'`},
+		},
+		{
+			name: "a quoted annotation an if's fi redirects to a process substitution that restores %, refused as the line",
+			code: []string{
+				`if true; then echo "::error title=x: found ${n//[[:cntrl:]%]/?}"; fi > >(tr '?' '%')`,
+			},
+			want: []string{`if true; then echo "::error title=x: found ${n//[[:cntrl:]%]/?}"; fi > >(tr '?' '%')`},
+		},
+		{
+			name: "a quoted annotation a function's closer hands to a tr that restores %, refused as the line",
+			code: []string{
+				`f() { echo "::error title=x: found ${n//[[:cntrl:]%]/?}"; }; f | tr '?' '%'`,
+			},
+			want: []string{`f() { echo "::error title=x: found ${n//[[:cntrl:]%]/?}"; }; f | tr '?' '%'`},
+		},
+		{
+			name: "a quoted annotation a group's closer pipes through tee to $BASH_ENV, refused as the line",
+			code: []string{
+				`{ echo "::error title=x: found ${n//[[:cntrl:]%]/?}"; } | tee -a "$BASH_ENV"`,
+			},
+			want: []string{`{ echo "::error title=x: found ${n//[[:cntrl:]%]/?}"; } | tee -a "$BASH_ENV"`},
+		},
+		// The refusal above must not narrow the ; that ends the annotation's own command: what follows it runs
+		// as a command of its own, and an echo of plain text, an && true || false and an exit 1 each print no
+		// command that rewrites the annotation, so their lines stay accepted (issue #902).
+		{
+			name: "a quoted annotation whose command a ; ends, a second echo after it",
+			code: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10"; echo done`,
+			},
+		},
+		{
+			name: "a quoted annotation whose command && and || end, no command that rewrites it",
+			code: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10" && true || false`,
+			},
+		},
+		{
+			name: "a quoted annotation whose command a ; ends, an exit after it",
+			code: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10"; exit 1`,
+			},
+		},
+		// The # that ends a comment ends nothing in an unquoted here-doc body, where bash reads the # as a
+		// word of the command the runner sees: the legacy ##[ mark after it still prints a command, and the
+		// field the step has not rendered breaks the log through it, so the body line is the line the rule
+		// refuses (issue #902). A cut comment is therefore still read for the ##[ mark, while a :: mark is read
+		// only at a line's start and stays unread in a comment: the single-line spelling after the here-doc row
+		// is refused as the line, and the trailing comment whose :: mark the accepted row above holds stays
+		// accepted.
+		{
+			name: "a legacy workflow command in an unquoted here-doc body, refused as the body line",
+			code: []string{
+				`cat <<EOF`,
+				`echo "::error title=Audit model: found no node file: see runbook step 10" # ##[error]${raw}`,
+				`EOF`,
+			},
+			want: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10" # ##[error]${raw}`,
+			},
+		},
+		{
+			name: "a quoted annotation whose trailing comment holds a legacy workflow command, refused as the line",
+			code: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10" # ##[error]${raw}`,
+			},
+			want: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10" # ##[error]${raw}`,
+			},
+		},
+		// A ; ends the annotation's command list, and the # that follows it starts a word of its own there, so
+		// the comment runs to the line's end and the rule reads it whole, as it reads any word after the ;: the
+		// :: mark in it is refused with the line, deliberately, where the comment after the annotation's own
+		// closing quote is left alone (issue #902).
+		{
+			name: "a quoted annotation whose command a ; ends, a comment after it naming an ::error line, refused as the line",
+			code: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10"; # ::error raw ${n}`,
+			},
+			want: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10"; # ::error raw ${n}`,
+			},
+		},
 	}
 
 	for _, tc := range tests {
