@@ -1289,6 +1289,33 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 			},
 			want: []string{`echo "::error title=x: found ${n//[[:cntrl:]%]/?}" | tee a#b | tr '?' '%'`},
 		},
+		// A # ends the line only where a word may start: a redirection still wants its target, so a # after
+		// the > names none and bash reports a syntax error rather than reading a comment, and the line is
+		// refused as the line (issue #902).
+		{
+			name: "a quoted annotation piped through tee to the step summary, a redirection whose target is a comment, refused as the line",
+			code: []string{
+				`echo "::error title=Audit model: found no node file: see runbook step 10" | tee -a "$GITHUB_STEP_SUMMARY" > # c`,
+			},
+			want: []string{`echo "::error title=Audit model: found no node file: see runbook step 10" | tee -a "$GITHUB_STEP_SUMMARY" > # c`},
+		},
+		// Only a blank separates the pipe from its stage and tee's own words: a vertical tab before tee, or a
+		// no-break space before its -a, makes another word there, so the stage is no tee and the line is
+		// refused as the line (issue #902).
+		{
+			name: "a quoted annotation piped through a stage whose tee starts after a vertical tab, refused as the line",
+			code: []string{
+				"echo \"::error title=Audit model: found no node file: see runbook step 10\" |\vtee -a \"$GITHUB_STEP_SUMMARY\"",
+			},
+			want: []string{"echo \"::error title=Audit model: found no node file: see runbook step 10\" |\vtee -a \"$GITHUB_STEP_SUMMARY\""},
+		},
+		{
+			name: "a quoted annotation piped through a tee whose -a starts after a no-break space, refused as the line",
+			code: []string{
+				"echo \"::error title=Audit model: found no node file: see runbook step 10\" | tee\u00a0-a \"$GITHUB_STEP_SUMMARY\"",
+			},
+			want: []string{"echo \"::error title=Audit model: found no node file: see runbook step 10\" | tee\u00a0-a \"$GITHUB_STEP_SUMMARY\""},
+		},
 	}
 
 	for _, tc := range tests {
