@@ -1628,7 +1628,7 @@ const auditAnnotationNameExpanders = "$`\"'\\"
 // $'\x3a\x3aerror' or printf '\072\072error', is auditAnnotationHoldsEscapedMarkByte's.
 func auditAnnotationHoldsUnreadName(text string) bool {
 	for _, mark := range auditAnnotationCommandMarks {
-		reader := auditAnnotationMarkReader{text: text, mark: mark, seen: map[auditAnnotationMarkKey]bool{}}
+		reader := newAuditAnnotationMarkReader(text, mark)
 
 		for i := range len(text) {
 			if auditAnnotationExpansionOperator(text, i) {
@@ -1690,6 +1690,11 @@ type auditAnnotationMarkKey struct {
 type auditAnnotationMarkReader struct {
 	text, mark string
 	seen       map[auditAnnotationMarkKey]bool
+}
+
+// newAuditAnnotationMarkReader returns a reader of mark in text that remembers nothing yet.
+func newAuditAnnotationMarkReader(text, mark string) auditAnnotationMarkReader {
+	return auditAnnotationMarkReader{text: text, mark: mark, seen: map[auditAnnotationMarkKey]bool{}}
 }
 
 // markAt is auditAnnotationMarkAt, remembered.
@@ -1950,7 +1955,7 @@ func auditAnnotationClosingQuote(after string) int {
 }
 
 // auditAnnotationQuoteEndsTheText reports whether rest, what follows the annotation's closing quote, lets that
-// quote close the annotation: whitespace and then nothing, a redirection, ;, && and ||, which end the echo
+// quote close the annotation: blanks and then nothing or a comment (a # that starts a word), a redirection, ;, && and ||, which end the echo
 // command and start their own words under their own quoting (issue #863), or a single pipe to tee as the
 // pipeline's last stage, which prints the annotation as echo printed it, to its own output and to the files it
 // names (issue #902). Any other pipeline stage could change what reaches the log, and so could a stage after
@@ -1962,23 +1967,39 @@ func auditAnnotationClosingQuote(after string) int {
 // annotation, where the rule reads them as it reads the rest of the line. A tee to "$GITHUB_STEP_SUMMARY" is accepted for the log's sake; how the summary renders a
 // name as Markdown or HTML (markup injection) is outside this rule's scope.
 func auditAnnotationQuoteEndsTheText(rest string) bool {
-	rest = strings.TrimLeft(rest, " \t")
+	trimmed := strings.TrimLeft(rest, auditAnnotationBlanks)
 
-	if rest == "" {
+	if auditAnnotationLineEnds(rest, trimmed) {
 		return true
 	}
 
-	if stage, ok := strings.CutPrefix(rest, "|"); ok && !strings.HasPrefix(stage, "|") && !strings.HasPrefix(stage, "&") {
-		stage = strings.TrimLeft(stage, " \t")
+	rest = trimmed
 
-		if words := strings.Fields(stage); len(words) == 0 || words[0] != "tee" {
+	if stage, ok := strings.CutPrefix(rest, "|"); ok && !strings.HasPrefix(stage, "|") && !strings.HasPrefix(stage, "&") {
+		stage = strings.TrimLeft(stage, auditAnnotationBlanks)
+
+		// The tee is its own word: "tee" and then a blank or the line's end. Any other byte after it, a \v,
+		// a \f or a no-break space among them, makes another word, which is no tee (fails closed).
+		tail, ok := strings.CutPrefix(stage, "tee")
+		if !ok || tail != "" && strings.IndexByte(auditAnnotationBlanks, tail[0]) < 0 {
 			return false
 		}
 
-		return auditAnnotationTeeIsLast(stage[len("tee"):])
+		return auditAnnotationTeeIsLast(tail)
 	}
 
 	return rest[0] == '>' || strings.HasPrefix(rest, ";") || strings.HasPrefix(rest, "&&") || strings.HasPrefix(rest, "||")
+}
+
+// auditAnnotationBlanks are the bytes that separate the words auditAnnotationQuoteEndsTheText and
+// auditAnnotationTeeIsLast read: bash's blanks, space and tab. Any other whitespace is a byte of a word.
+const auditAnnotationBlanks = " \t"
+
+// auditAnnotationLineEnds reports whether trimmed, text with its leading blanks trimmed, ends bash's line: it is
+// empty, or it starts with a # that starts a word, because blanks preceded it, so the rest is a comment and
+// no further stage or command (issue #902). A # inside a word, right after the byte before it, starts none.
+func auditAnnotationLineEnds(text, trimmed string) bool {
+	return trimmed == "" || trimmed[0] == '#' && len(trimmed) < len(text)
 }
 
 // auditAnnotationTeeOptions are the options a tee after an annotation may take: append, and ignore SIGINT.
@@ -1990,7 +2011,8 @@ var auditAnnotationTeeOptions = map[string]bool{"-a": true, "--append": true, "-
 const auditAnnotationTeeWordEnds = " \t;&|"
 
 // auditAnnotationTeeIsLast reports whether words, what follows the tee of a piped annotation, are only words
-// an allow list names before the line ends or a ;, && or || ends the tee's command, so the tee is the
+// an allow list names before the line ends, a comment (a # that starts a word) ends it, or a ;, && or || ends
+// the tee's command, so the tee is the
 // pipeline's last stage and runs nothing (issue #902):
 //
 //   - an option of auditAnnotationTeeOptions;
@@ -2006,9 +2028,14 @@ func auditAnnotationTeeIsLast(words string) bool {
 	expectTarget := false
 
 	for {
-		words = strings.TrimLeft(words, " \t")
+		trimmed := strings.TrimLeft(words, auditAnnotationBlanks)
+		if auditAnnotationLineEnds(words, trimmed) {
+			return !expectTarget
+		}
 
-		if words == "" || strings.HasPrefix(words, ";") || strings.HasPrefix(words, "&&") || strings.HasPrefix(words, "||") {
+		words = trimmed
+
+		if strings.HasPrefix(words, ";") || strings.HasPrefix(words, "&&") || strings.HasPrefix(words, "||") {
 			return !expectTarget
 		}
 
