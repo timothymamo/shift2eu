@@ -1454,8 +1454,9 @@ func auditAnnotationPrintingRefusals(text string, rendered map[string]int, i int
 	return refusals
 }
 
-// auditAnnotationEcho is one annotation a line prints through echo: its text (inside the quotes when quoted,
-// otherwise the rest of the line after echo, an opening quote dropped), whether the whole of that text sits
+// auditAnnotationEcho is one annotation a line prints through echo: its text (inside the quotes when quoted or
+// when a pipe the rule does not accept follows the closing quote, otherwise the rest of the line after echo, an
+// opening quote dropped), whether the whole of that text sits
 // inside one pair of double quotes, and the bytes [start, end) of the line the annotation covers.
 type auditAnnotationEcho struct {
 	text       string
@@ -1495,6 +1496,12 @@ func auditAnnotationEchoes(line string) []auditAnnotationEcho {
 
 		closing := auditAnnotationClosingQuote(after)
 		if closing < 0 || !auditAnnotationQuoteEndsTheText(after[closing+1:]) {
+			if closing >= 0 && strings.HasPrefix(strings.TrimLeft(after[closing+1:], " \t"), "|") {
+				// A pipe ends echo's words: what the annotation prints is its quoted text, and the stage
+				// after the pipe, which may rewrite it, refuses the line as unquoted (issue #902).
+				text = after[1:closing]
+			}
+
 			return append(echoes, auditAnnotationEcho{text: text, start: start, end: len(line)})
 		}
 
@@ -1561,7 +1568,8 @@ const auditAnnotationNameExpanders = "$`\"'\\"
 // A class of limits remains (issue #902): the rule reads marks the source spells with literal bytes, split by
 // expansions, quotes or escapes, so a mark an expansion spells whole, as ${m}error with m set to ::, or one a
 // command computes is not seen: a brace expansion ({::,}error, {:,}:error), printf arguments (printf '%s:error'
-// :, printf '%c%c' : :), a glob (?:error), several writes that form one line (echo -n :; echo ...), and tr, rev
+// :, printf '%c%c' : :), a glob (?:error), several writes that form one line (echo -n :; echo ...) or that
+// rewrite one another, as a later command re-reading a tee's file (| tee -a f && tr '?' '%' < f), and tr, rev
 // or base64. Reading them would take a rule that refused every ${...} followed by a letter, and such a rule
 // would refuse honest annotations such as ${shown}found. A mark spelled with numeric escapes, as
 // $'\x3a\x3aerror' or printf '\072\072error', is auditAnnotationHoldsEscapedMarkByte's.
@@ -1893,11 +1901,12 @@ func auditAnnotationClosingQuote(after string) int {
 // command and start their own words under their own quoting (issue #863), or a single pipe to tee as the
 // pipeline's last stage, which prints the annotation as echo printed it, to its own output and to the files it
 // names (issue #902). Any other pipeline stage could change what reaches the log, and so could a stage after
-// the tee or a process substitution among its words, as | tee | tr '?' '%' or | tee >(tr '?' '%') turn the
-// rendering's ? back into the % of a name's literal %0A: the annotation then stays unquoted to the line's end
-// and the line is refused. |& is no single pipe and is refused too. The tee's own words, and every command
-// after the ;, && or || that ends it, are outside the annotation, where the rule reads them as it reads the
-// rest of the line. A tee to "$GITHUB_STEP_SUMMARY" is accepted for the log's sake; how the summary renders a
+// the tee or a command among its words, as | tee | tr '?' '%', | tee >(tr '?' '%') or | tee $(tr '?' '%' >&2)
+// turn the rendering's ? back into the % of a name's literal %0A, so the tee's words must be ones the allow
+// list of auditAnnotationTeeIsLast names (options, plain paths, "$NAME" and simple output redirections);
+// otherwise the annotation stays unquoted to the line's end and the line is refused. |& is no single pipe and
+// is refused too. The tee's own words, and every command after the ;, && or || that ends it, are outside the
+// annotation, where the rule reads them as it reads the rest of the line. A tee to "$GITHUB_STEP_SUMMARY" is accepted for the log's sake; how the summary renders a
 // name as Markdown or HTML (markup injection) is outside this rule's scope.
 func auditAnnotationQuoteEndsTheText(rest string) bool {
 	rest = strings.TrimLeft(rest, " \t")
@@ -1919,45 +1928,155 @@ func auditAnnotationQuoteEndsTheText(rest string) bool {
 	return rest[0] == '>' || strings.HasPrefix(rest, ";") || strings.HasPrefix(rest, "&&") || strings.HasPrefix(rest, "||")
 }
 
-// auditAnnotationTeeIsLast reports whether words, what follows the tee of a piped annotation, keep the tee
-// the pipeline's last stage: outside quotes they hold no pipe (|, |&) and no process substitution (>(, <()
-// before the line ends or a ;, && or || ends the tee's command (issue #902). Quoted bytes and backslash
-// escapes are the tee's own words, not operators.
+// auditAnnotationTeeOptions are the options a tee after an annotation may take: append, and ignore SIGINT.
+// Neither changes what tee writes.
+var auditAnnotationTeeOptions = map[string]bool{"-a": true, "--append": true, "-i": true, "--ignore-interrupts": true}
+
+// auditAnnotationTeeWordEnds are the bytes that end one of a tee's words for auditAnnotationTeeIsLast: blanks,
+// and the first byte of ;, &&, || and every other control operator.
+const auditAnnotationTeeWordEnds = " \t;&|"
+
+// auditAnnotationTeeIsLast reports whether words, what follows the tee of a piped annotation, are only words
+// an allow list names before the line ends or a ;, && or || ends the tee's command, so the tee is the
+// pipeline's last stage and runs nothing (issue #902):
+//
+//   - an option of auditAnnotationTeeOptions;
+//   - a plain path, as auditAnnotationTeePlainPath reads it, such as /dev/stderr or summary.md;
+//   - a double-quoted plain variable, "$NAME" or "${NAME}";
+//   - an output redirection, as auditAnnotationTeeRedirection reads it, such as >/dev/null, >&2 or 2>&1.
+//
+// The list fails closed: any other word - a pipe or |&, a command, backtick or process substitution, a $'...'
+// word, a backslash (a line's continuation among them), an unquoted $, a glob, a brace, a single quote - may
+// run a command that rewrites the annotation on its way to the log, so the annotation is then not quoted and
+// the line is refused.
 func auditAnnotationTeeIsLast(words string) bool {
-	for i := 0; i < len(words); i++ {
-		switch c := words[i]; c {
-		case '\\':
-			i++
-		case '\'':
-			end := strings.IndexByte(words[i+1:], '\'')
-			if end < 0 {
+	expectTarget := false
+
+	for {
+		words = strings.TrimLeft(words, " \t")
+
+		if words == "" || strings.HasPrefix(words, ";") || strings.HasPrefix(words, "&&") || strings.HasPrefix(words, "||") {
+			return !expectTarget
+		}
+
+		end := auditAnnotationTeeWordEnd(words)
+		word := words[:end]
+		words = words[end:]
+
+		switch {
+		case word == "":
+			// A control operator the list does not name, such as | or a lone &.
+			return false
+		case expectTarget:
+			if !auditAnnotationTeeTarget(word) {
 				return false
 			}
 
-			i += end + 1
-		case '"':
-			end := auditAnnotationClosingQuote(words[i:])
-			if end < 0 {
+			expectTarget = false
+		case auditAnnotationTeeOptions[word] || auditAnnotationTeeTarget(word) && !strings.HasPrefix(word, "-"):
+		default:
+			target, ok := auditAnnotationTeeRedirection(word)
+			if !ok {
 				return false
 			}
 
-			i += end
-		case ';':
-			return true
-		case '&':
-			if strings.HasPrefix(words[i:], "&&") {
-				return true
-			}
-		case '|':
-			return strings.HasPrefix(words[i:], "||")
-		case '>', '<':
-			if strings.HasPrefix(words[i+1:], "(") {
-				return false
-			}
+			expectTarget = target == ""
+		}
+	}
+}
+
+// auditAnnotationTeeWordEnd returns the byte that ends the word words starts with: the first of
+// auditAnnotationTeeWordEnds, except the & of a >& redirection, or the end of words.
+func auditAnnotationTeeWordEnd(words string) int {
+	for end := 0; end < len(words); end++ {
+		if strings.IndexByte(auditAnnotationTeeWordEnds, words[end]) < 0 {
+			continue
+		}
+
+		if words[end] != '&' || end == 0 || words[end-1] != '>' {
+			return end
+		}
+	}
+
+	return len(words)
+}
+
+// auditAnnotationTeeTarget reports whether word is a file auditAnnotationTeeIsLast lets tee or a redirection
+// name: a plain path or a double-quoted plain variable.
+func auditAnnotationTeeTarget(word string) bool {
+	if auditAnnotationTeePlainPath(word) {
+		return true
+	}
+
+	name, ok := strings.CutPrefix(word, `"$`)
+	if !ok {
+		return false
+	}
+
+	name, ok = strings.CutSuffix(name, `"`)
+	if !ok {
+		return false
+	}
+
+	if braced, ok := strings.CutPrefix(name, "{"); ok {
+		if name, ok = strings.CutSuffix(braced, "}"); !ok {
+			return false
+		}
+	}
+
+	if name == "" || !auditAnnotationNameStart(name[0]) {
+		return false
+	}
+
+	for i := range len(name) {
+		if !auditAnnotationNameByte(name[i]) {
+			return false
 		}
 	}
 
 	return true
+}
+
+// auditAnnotationTeePlainPath reports whether word is a path bash reads as written: letters, digits, /, ., _
+// and -, nothing it expands or quotes.
+func auditAnnotationTeePlainPath(word string) bool {
+	if word == "" {
+		return false
+	}
+
+	for i := range len(word) {
+		if c := word[i]; !auditAnnotationNameByte(c) && strings.IndexByte("/.-", c) < 0 {
+			return false
+		}
+	}
+
+	return true
+}
+
+// auditAnnotationTeeRedirection reads word as an output redirection: an optional file descriptor digit, > or
+// >>, and then a descriptor (&2, &1) or a file auditAnnotationTeeTarget accepts. It returns the file or
+// descriptor, empty when the file is the next word (> /dev/null), and whether word is such a redirection.
+func auditAnnotationTeeRedirection(word string) (string, bool) {
+	if word != "" && word[0] >= '0' && word[0] <= '9' {
+		word = word[1:]
+	}
+
+	rest, ok := strings.CutPrefix(word, ">")
+	if !ok {
+		return "", false
+	}
+
+	rest = strings.TrimPrefix(rest, ">")
+
+	if rest == "" {
+		return "", true
+	}
+
+	if fd, ok := strings.CutPrefix(rest, "&"); ok {
+		return rest, len(fd) == 1 && fd[0] >= '0' && fd[0] <= '9'
+	}
+
+	return rest, auditAnnotationTeeTarget(rest)
 }
 
 // auditAnnotationBare reports whether the item an ::error line prints is a bare expansion, $name or $1, which
