@@ -3890,7 +3890,7 @@ func (a *auditReader) pinnedScript(first int, path string, lines, script []strin
 			missing = len(lines) - kept
 		}
 
-		a.r.fail("line %d: %s ends before its pinned script's line `%s`: a step that stops short drops the checks its pin holds after it (ADR 0040, issue #847)", first+missing, path, strings.TrimSpace(script[missing]))
+		a.r.fail("line %d: %s drops its pinned script's line `%s`: a step that stops short drops the checks its pin holds after it (ADR 0040, issue #847)", first+missing, path, strings.TrimSpace(script[missing]))
 	}
 }
 
