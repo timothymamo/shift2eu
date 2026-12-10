@@ -3843,12 +3843,12 @@ func (a *auditReader) run(e yamlread.Entry, path string, want *auditStep, env []
 }
 
 // pinnedScript refuses every line of a step's script that is not the line its
-// pinned script holds at the same place, and a script that ends before its
-// pin does; first is the script's first line's number. Each refusal names the
-// pinned line it wanted, never the whole script (issue #847's review
-// findings), so no line a deny list cannot read, such as a shell write to
-// .git/config or .git/hooks or a set +e the lists read past, settles anything
-// the step's checks rely on (ADR 0040, issues #627, #847).
+// pinned script holds at the same place, and a step shorter than its pin,
+// naming the pinned line it drops; first is the script's first line's number.
+// Each refusal names the pinned line it wanted, never the whole script (issue
+// #847's review findings), so no line a deny list cannot read, such as a shell
+// write to .git/config or .git/hooks or a set +e the lists read past, settles
+// anything the step's checks rely on (ADR 0040, issues #627, #847).
 func (a *auditReader) pinnedScript(first int, path string, lines, script []string) {
 	// The YAML reader's final newline leaves one empty last line.
 	if n := len(lines); n > 0 && lines[n-1] == "" {
@@ -3890,7 +3890,7 @@ func (a *auditReader) pinnedScript(first int, path string, lines, script []strin
 			missing = len(lines) - kept
 		}
 
-		a.r.fail("line %d: %s drops its pinned script's line `%s`: a step that stops short drops the checks its pin holds after it (ADR 0040, issue #847)", first+missing, path, strings.TrimSpace(script[missing]))
+		a.r.fail("line %d: %s drops its pinned script's line `%s`: a step that drops pinned lines drops the checks they hold (ADR 0040, issue #847)", first+missing, path, strings.TrimSpace(script[missing]))
 	}
 }
 

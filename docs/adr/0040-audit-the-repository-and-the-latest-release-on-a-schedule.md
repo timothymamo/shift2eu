@@ -3014,10 +3014,12 @@ two model-free steps check the code it runs:
   only in command position, so the same words in an echoed message are no refusal while the quoted
   text holds no shell separator, parenthesis, backtick, or the word `trap` and a quote (`'` or `"`)
   (such a message is refused, which fails closed), and the refusal of a rebound `libnode` builds its
-  pattern from runes and always follows an anchor. *Review findings:* the
-  pin also refuses a step that ends before its pinned script does (`drops its pinned script's
-  line`, issue #901: the step may drop a block in the middle and go on), and each refusal names the pinned line it wanted at that position (`want "<line>"`, or `the
-  pinned script ends before it` for a line past the pin's end), never the whole script. Command position
+  pattern from runes and always follows an anchor. *Review findings:* the pin also refuses a step
+  shorter than its pinned script (`drops its pinned script's line`, issue #901: the step may drop a
+  block in the middle and go on; a step that drops pinned lines drops the checks they hold), and each
+  refusal names the pinned line it wanted at that position (`want "<line>"`, `the pinned script ends
+  before it` for a line past the pin's end, or the pinned line a short step drops), never the whole
+  script. Command position
   for `shellOptionOff` now also covers the words a shell reads a command after (`if`, `elif`, `while`,
   `until`, `time` and its `-p`, `command`, `builtin`, `eval`, `exec`, `env`), a backtick, a case arm's
   `)`, a leading backslash (`\set`) and the start of a `trap`'s quoted string. *Round 4:* also the
@@ -3478,9 +3480,9 @@ two model-free steps check the code it runs:
   directory below /opt/runner-cache/`), so a refusal of `/opt` names a range it is part of. This
   closes the "What remains: `/opt` is not checked" of issue #869's amendment and the "open question of
   `/opt`" of the amendment above. The lock step does not change `/opt` (amended by issue #901, below:
-  the lock takes its group and world write bits off, and only a `/opt` that is still a link, not
-  root's, or writable by group or world after the lock fails the record step's check in one line, for
-  review).
+  the lock takes its group and world write bits off and its own re-read refuses a `/opt` that is
+  still a link, not root's, or writable by group or world; only such a `/opt` changed after that
+  re-read fails the record step's check in one line, for review).
   **What remains.** The next manual run is the confirmation, as before; the order change also means
   the record step reads the trees after the `chown`, which changes no digest (owners and modes are not
   digested).
