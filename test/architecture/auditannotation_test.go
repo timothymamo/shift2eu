@@ -1742,10 +1742,11 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 // auditAnnotationMarkReader remembered its answers the line was read once per path through the expansions, about
 // 290 ms, and the rule the audit's own check runs over every workflow it reads took that long on a line a session
 // writes as easily as any other; the reader remembers the answer for every position and state, which keeps that work
-// affine in the line's length. A rule that stops remembering that answer, or one that walks each byte once per
-// expansion beside it, is what this test holds out. It counts the calls the reader makes and the answers it evaluates
-// instead of timing them, so no clock and no machine's load decides the verdict (CLAUDE.md, Testing: default tests
-// never depend on time or map order).
+// affine in the line's length. A rule that stops remembering that answer is what this test holds out. It counts the
+// calls the reader makes and the answers it evaluates instead of timing them, so no clock and no machine's load decides
+// the verdict (CLAUDE.md, Testing: default tests never depend on time or map order). What it counts is the reader's own
+// walk and nothing wider: the byte scans of the helpers around it, auditAnnotationOpaqueEnd's and
+// auditAnnotationExpansionScan's among them, move no counter here.
 //
 // auditAnnotationReadMark reports the work of one read of one mark: Calls is every call of the reader's markAt, the
 // answered ones included, and Evaluations is every run of auditAnnotationMarkAt, one per answer the reader did not
@@ -1759,13 +1760,14 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 //   - Every evaluation makes a bounded number of calls: one at the next byte for a matched mark byte, one for a quote
 //     or a backslash that splits the mark, or one per number of held bytes, len(mark)-matched+1 tries and so at most
 //     len(mark)+1 of them; and the rule starts a read at most once per byte of the line. So
-//     Calls <= len(line) + Evaluations * (len(mark)+2).
+//     Calls <= len(line) + Evaluations * (len(mark)+1).
 //
 // Together the two make the whole work affine in the line's length, with a constant that depends on the mark alone:
-// Calls <= len(line) + (len(line)+1) * (len(mark)+1) * 8 * (len(mark)+2). A reader without the memo evaluates one line
+// Calls <= len(line) + (len(line)+1) * (len(mark)+1) * 8 * (len(mark)+1). A reader without the memo evaluates one line
 // once per path through its expansions, whose count grows far past that bound with the expansions the line holds, as
-// the 290 ms did; a rule that walks the line once per expansion beside the reader moves Calls the same way. Neither
-// stays under these bounds, whatever the machine's speed.
+// the 290 ms did, and stays outside it whatever the machine's speed. The counters read the reader's own walk, not a
+// rule's whole cost: the helpers' scans of the line's bytes, in auditAnnotationOpaqueEnd, auditAnnotationExpansionScan,
+// auditAnnotationExpansionOperator and the rest of auditAnnotationRefusals, are not counted here.
 //
 // The counts are also held positive, and Calls above Evaluations, so that a reader which walked nothing is not read as
 // cheap, nor is one that answered every call from a table filled before the line was walked: on this line no literal
@@ -1774,9 +1776,10 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 // tries len(mark)+1 numbers of held bytes at that end; the held reads short of the mark try the rest of the numbers
 // again, (len(mark)+1)*(len(mark)+2)/2 - 1 calls a block, and the last expansion's held reads reach the line's end and
 // call nothing. The 160 expansions therefore make at least 160*(len(mark)+1) + 159*((len(mark)+1)*(len(mark)+2)/2 - 1)
-// calls, 1,275 for :: and 2,071 for ##[, where a line of 642 bytes reads at most 642 positions and at most
-// len(mark)+1 held states of each of the 160 expansion ends: at most 1,122 and 1,282 evaluations. The calls outnumber
-// the evaluations on this line by its own structure, before any clock could say a thing about it (issue #902).
+// calls, 1,275 for :: and 2,071 for ##[, where a line of 642 bytes has 643 start positions (0 to 642, a read may start
+// at its end) and at most len(mark)+1 held states of each of the 160 expansion ends: at most 1,123 and 1,283
+// evaluations. The calls outnumber the evaluations on this line by its own structure, before any clock could say a
+// thing about it (issue #902).
 func TestAuditAnnotationMarkReaderWorkStaysLinear(t *testing.T) {
 	t.Parallel()
 
@@ -1817,13 +1820,13 @@ func TestAuditAnnotationMarkReaderWorkStaysLinear(t *testing.T) {
 					work.Evaluations, len(line), mark, space, len(line)+1, len(mark)+1)
 			}
 
-			if bound := len(line) + work.Evaluations*(len(mark)+2); work.Calls > bound {
-				t.Fatalf("auditAnnotationReadMark called markAt %d times over the %d-byte line of the %q mark, want at most the %d start bytes plus %d calls for each of its %d evaluations = %d: an evaluation makes one call at the next byte for a matched mark byte, one for a quote or a backslash, or one for each of at most %d held numbers, and none makes more than len(mark)+2 (issue #902)",
-					work.Calls, len(line), mark, len(line), len(mark)+2, work.Evaluations, bound, len(mark)+1)
+			if bound := len(line) + work.Evaluations*(len(mark)+1); work.Calls > bound {
+				t.Fatalf("auditAnnotationReadMark called markAt %d times over the %d-byte line of the %q mark, want at most the %d start bytes plus %d calls for each of its %d evaluations = %d: an evaluation makes one call at the next byte for a matched mark byte, one for a quote or a backslash, or one for each of at most len(mark)+1 numbers of held bytes, and none makes more than len(mark)+1 (issue #902)",
+					work.Calls, len(line), mark, len(line), len(mark)+1, work.Evaluations, bound)
 			}
 
 			if work.Calls <= work.Evaluations {
-				t.Fatalf("auditAnnotationReadMark called markAt %d times and evaluated %d answers over the %d-byte line of the %q mark, want more calls than evaluations: the 160 expansions fan out to the next one and the held reads they leave fan out again, 1,275 calls for :: and 2,071 for ##[ against at most 1,122 and 1,282 evaluations, so a reader whose calls do not exceed its evaluations answered no call it had already answered, or walked another line (issue #902)",
+				t.Fatalf("auditAnnotationReadMark called markAt %d times and evaluated %d answers over the %d-byte line of the %q mark, want more calls than evaluations: the 160 expansions fan out to the next one and the held reads they leave fan out again, 1,275 calls for :: and 2,071 for ##[ against at most 1,123 and 1,283 evaluations, so a reader whose calls do not exceed its evaluations answered no call it had already answered, or walked another line (issue #902)",
 					work.Calls, work.Evaluations, len(line), mark)
 			}
 		})
