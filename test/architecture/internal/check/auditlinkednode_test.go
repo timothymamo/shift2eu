@@ -2655,6 +2655,12 @@ func requireOneRefusalLine(t *testing.T, step, out string, err error, checks []s
 func requireOneRefusalLineHoldingEvery(t *testing.T, step, out string, err error, wants []string) {
 	t.Helper()
 
+	// A case with no want at all leaves only the shape checks, so nothing in it fails on the text the refusal
+	// states: the case cannot fail, which is no case (issue #901's review).
+	if len(wants) == 0 {
+		t.Fatalf("%s: wants holds no string, so the case cannot fail: name the text the refusal line states (issue #901's review)", step)
+	}
+
 	// Every line holds the empty string, so a want text that is empty passes for any refusal at all: the case
 	// cannot fail, which is no case (issue #847's review finding S3).
 	for _, want := range wants {
