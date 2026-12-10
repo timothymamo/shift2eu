@@ -98,6 +98,12 @@ type auditStep struct {
 	// guard that names the tool and fails the step (PRD #175, "A failed run
 	// is visible").
 	guardsChecksums bool
+	// downloads are the tools a download step fetches for the job's later
+	// steps to run by the word PATH resolves (issue #918, item 1): each one's
+	// release is fetched by curl into a file named for the tool and that file
+	// is compared with the tool's <TOOL>_SHA256 pin under a guard, so a later
+	// step runs the pinned release and no other.
+	downloads []string
 	// verifies is row 7's step (round E of PR 5c): each of its verifications
 	// records its outcome in one branch, a failed verification as the finding
 	// "<check> verification-failed", never as a check that did not run. Since
@@ -1701,7 +1707,13 @@ var auditJobs = []auditJob{
 				runs:  []auditCommand{latestTag, tagShape},
 				order: []auditCommand{latestTag, tagShape},
 			},
-			{name: "Download the pinned tools and verify their checksums", runs: []auditCommand{checksumCheck}, guardsChecksums: true},
+			// Rows 3 to 5's tools run from PATH: actionlint ran as go -C tools run
+			// under go.sum until issue #918 item 1 made it a downloaded release,
+			// so each one's curl and guard are held by name.
+			{
+				name: "Download the pinned tools and verify their checksums", runs: []auditCommand{checksumCheck}, guardsChecksums: true,
+				downloads: []string{"gitleaks", "osv-scanner", "zizmor", "actionlint"},
+			},
 			{
 				name: "Download the Go modules",
 				runs: []auditCommand{modDownload},
@@ -3780,6 +3792,10 @@ func (a *auditReader) run(e yamlread.Entry, path string, want *auditStep, env []
 		a.checksumGuards(code, path)
 	}
 
+	for _, tool := range want.downloads {
+		a.download(code, path, tool)
+	}
+
 	if want.verifies {
 		a.verifications(code, path, want.check)
 		a.releaseBlocks(code, path, want.check)
@@ -5102,6 +5118,26 @@ func (a *auditReader) checksumGuards(code, path string) {
 			a.r.fail(`%s runs %q, a checksum check that is no guard: want if ! echo "${<TOOL>_SHA256}  <file>" | sha256sum --check --strict -; then, `+
 				`echo "::error ..." naming the tool and the runbook step, exit 1 and fi, each on a line of its own (PRD #175, a failed run is visible)`, path, strings.TrimSpace(line))
 		}
+	}
+}
+
+// download holds one tool's download in a download step (issue #918, item 1):
+// a curl that writes the release to a file named for the tool, and the guard
+// that compares that same file with the tool's <TOOL>_SHA256 pin. Without the
+// curl a later step runs whatever the runner's PATH holds; without the guard,
+// a release no pin covers.
+func (a *auditReader) download(code, path, tool string) {
+	file := `\$\{[A-Za-z_]+\}/` + regexp.QuoteMeta(tool) + `(?:\.tar\.gz)?`
+	pin := strings.ToUpper(strings.ReplaceAll(tool, "-", "_")) + "_SHA256"
+
+	curl := regexp.MustCompile(`(?m)^[ \t]*curl -[^\n]*o "` + file + `" "https://[^"\n]+"$`)
+	if !curl.MatchString(code) {
+		a.r.fail(`%s downloads no %s: want a curl that writes its pinned release to "${RUNNER_TEMP}/...%s", which the later steps run from PATH (issue #918, item 1)`, path, tool, tool)
+	}
+
+	guard := regexp.MustCompile(`(?m)^[ \t]*if ! echo "\$\{` + pin + `\}  ` + file + `" \| sha256sum --check --strict -` + refusalBranch)
+	if !guard.MatchString(code) {
+		a.r.fail(`%s does not guard %s's download with its pin: want if ! echo "${%s}  <file>" | sha256sum --check --strict -; then, echo "::error ...", exit 1 and fi, each on a line of its own (issue #918, item 1)`, path, tool, pin)
 	}
 }
 
