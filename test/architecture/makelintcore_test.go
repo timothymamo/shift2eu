@@ -157,10 +157,16 @@ func TestMakeLintCoreRunsShellcheckActionlintAndGitleaks(t *testing.T) {
 			}
 
 			// gitleaks scans the history reachable from HEAD, the range
-			// --log-opts=HEAD names, and never prints a secret it finds. A run over
-			// the whole object database would read commits no branch reaches; the
-			// order after git is the script's own, so only the set is pinned.
-			wantGitleaks := []string{"git", "--log-opts=HEAD", "--redact", "--no-banner"}
+			// --log-opts=HEAD names, never prints a secret it finds, and honours no
+			// inline allow comment (--ignore-gitleaks-allow): a comment holding
+			// gitleaks' inline allow marker on a line of the scanned history would
+			// otherwise silence the rule for that line, so a PR could carry the one
+			// comment that makes the required Lint check pass over its own secret;
+			// a known false positive goes into .gitleaksignore by fingerprint
+			// instead. A run over the whole object database would read commits no
+			// branch reaches; the order after git is the script's own, so only the
+			// set is pinned.
+			wantGitleaks := []string{"git", "--log-opts=HEAD", "--ignore-gitleaks-allow", "--redact", "--no-banner"}
 
 			if len(calls[2].Args) == 0 || calls[2].Args[0] != "git" {
 				t.Errorf("gitleaks's arguments are %q, want them to start with git: it scans a git repository\n", calls[2].Args)
@@ -170,7 +176,7 @@ func TestMakeLintCoreRunsShellcheckActionlintAndGitleaks(t *testing.T) {
 				slices.Sort(want)
 
 				if diff := cmp.Diff(want, got); diff != "" {
-					t.Errorf("gitleaks's arguments after git (-want +got): it scans the history reachable from HEAD and never prints a secret it finds:\n%s", diff)
+					t.Errorf("gitleaks's arguments after git (-want +got): it scans the history reachable from HEAD, never prints a secret it finds, and honours no inline allow comment, so an inline allow comment in a PR's own diff cannot silence the Lint check:\n%s", diff)
 				}
 			}
 		})

@@ -12,9 +12,10 @@ import (
 	"github.com/google/go-cmp/cmp"
 )
 
-// makeSourcesGlob lists the mk/ files make reads beside the template core's
-// Makefile (docs/adr/0057).
-const makeSourcesGlob = "mk/*.mk"
+// makefileInclude matches one of the template core's includes: a whole line
+// naming an mk/ file by the Makefile's own directory, MAKEFILE_DIR, which is how
+// it includes them however make found it (issue #918).
+var makefileInclude = regexp.MustCompile(`(?m)^include \$\(MAKEFILE_DIR\)(mk/\S+)$`)
 
 // checkStepsAssignment matches the assignment of CHECK_STEPS in the template
 // core's Makefile.
@@ -30,39 +31,38 @@ var checkExtraPrerequisite = regexp.MustCompile(`(?m)^check-extra:[ \t]+(\S.*)$`
 var commitAssignment = regexp.MustCompile(`(?m)^COMMIT\s*\?=.*$`)
 
 // readMakeSources returns the Makefile and every mk/ file it includes, keyed by
-// their slash-separated paths from the repository root.
+// their slash-separated paths from the repository root. It reads the Makefile's
+// own include lines, so a file in mk/ that the Makefile does not include is not
+// read: make reads nothing of it, and a step in it would never run. An include
+// that names a file which is not there fails the test, as make would.
 func readMakeSources(t *testing.T, root string) map[string]string {
 	t.Helper()
 
-	paths := []string{"Makefile"}
-
-	matches, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(makeSourcesGlob)))
-	if err != nil {
-		t.Fatalf("list %s: %v", makeSourcesGlob, err)
-	}
-
-	for _, match := range matches {
-		rel, err := filepath.Rel(root, match)
-		if err != nil {
-			t.Fatalf("relative path of %s: %v", match, err)
-		}
-
-		paths = append(paths, filepath.ToSlash(rel))
-	}
-
-	if len(paths) < 2 {
-		t.Fatalf("%s holds no mk/ file, so this test would pin nothing: the template core's Makefile and its included files are what make reads", makeSourcesGlob)
-	}
-
-	sources := make(map[string]string, len(paths))
-
-	for _, rel := range paths {
+	readFile := func(rel string) string {
 		body, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
 		if err != nil {
 			t.Fatalf("read %s: %v", rel, err)
 		}
 
-		sources[rel] = string(body)
+		return string(body)
+	}
+
+	makefile := readFile("Makefile")
+
+	includes := makefileInclude.FindAllStringSubmatch(makefile, -1)
+	if len(includes) == 0 {
+		t.Fatalf("the Makefile holds no `include $(MAKEFILE_DIR)mk/...` line, so this test would pin nothing: the template core's Makefile and the mk/ files it includes are what make reads")
+	}
+
+	sources := map[string]string{"Makefile": makefile}
+
+	for _, include := range includes {
+		rel := include[1]
+		if _, ok := sources[rel]; ok {
+			t.Fatalf("the Makefile includes %s twice, so one of the two includes overrides the other's targets", rel)
+		}
+
+		sources[rel] = readFile(rel)
 	}
 
 	return sources
@@ -108,7 +108,7 @@ func TestMakeCheckRunsTheTemplateSteps(t *testing.T) {
 
 	wantPrerequisites := []string{"infra-check", "tidy-check"}
 	if diff := cmp.Diff(wantPrerequisites, prerequisites); diff != "" {
-		t.Errorf("check-extra's prerequisites across the Makefile and mk/*.mk (-want +got): make check runs every one of them, so the go pack's tidy-check and shift2eu's offline infra-check must both be there:\n%s", diff)
+		t.Errorf("check-extra's prerequisites across the Makefile and the mk/ files it includes (-want +got): make check runs every one of them, so the go pack's tidy-check and shift2eu's offline infra-check must both be there:\n%s", diff)
 	}
 }
 

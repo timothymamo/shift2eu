@@ -36,7 +36,7 @@ func TestScheduledAuditToolPinsMatchTheDevScripts(t *testing.T) {
 		t.Fatalf("resolve %q: %v", repoRoot, err)
 	}
 
-	read := func(rel string) string {
+	read := func(t *testing.T, rel string) string {
 		t.Helper()
 
 		body, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
@@ -49,7 +49,7 @@ func TestScheduledAuditToolPinsMatchTheDevScripts(t *testing.T) {
 
 	pins := map[string][]string{}
 
-	for _, m := range auditToolPin.FindAllStringSubmatch(read(scheduledAuditWorkflow), -1) {
+	for _, m := range auditToolPin.FindAllStringSubmatch(read(t, scheduledAuditWorkflow), -1) {
 		pins[m[1]] = append(pins[m[1]], m[2])
 	}
 
@@ -64,7 +64,7 @@ func TestScheduledAuditToolPinsMatchTheDevScripts(t *testing.T) {
 		t.Run(tool.script, func(t *testing.T) {
 			t.Parallel()
 
-			body := read(tool.script)
+			body := read(t, tool.script)
 
 			version := pinnedVersion.FindStringSubmatch(body)
 			if version == nil {
