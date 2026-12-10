@@ -13,6 +13,30 @@ import (
 	"testing"
 )
 
+// sandboxRootPattern names the directory one sandbox lives in.
+const sandboxRootPattern = "shift2eu-devenv-sandbox-"
+
+// newSandboxRoot creates the directory one sandbox lives in and removes it with the test, as t.TempDir does. It is
+// not t.TempDir, which names the directory after the test and so keeps whatever a test name holds (a space, a
+// comma, a tilde, a percent) in every path the sandbox hands a script or make. Only the unix-tagged make
+// test-browser runs use it since the gate check's tests went (issue #918).
+func newSandboxRoot(t *testing.T) string {
+	t.Helper()
+
+	root, err := os.MkdirTemp("", sandboxRootPattern) //nolint:usetesting // t.TempDir names its directory after the test, which puts the test name's characters in every path of the sandbox
+	if err != nil {
+		t.Fatalf("create the sandbox root: %v", err)
+	}
+
+	t.Cleanup(func() {
+		if err := os.RemoveAll(root); err != nil {
+			t.Errorf("remove the sandbox root %s: %v", root, err)
+		}
+	})
+
+	return root
+}
+
 // writeClone writes a clone of the repository's Makefile and the mk/ files it includes at dir and makes it a git
 // repository of its own, so a recipe that asks git runs against the clone, never the worktree the tests run from,
 // and returns dir.

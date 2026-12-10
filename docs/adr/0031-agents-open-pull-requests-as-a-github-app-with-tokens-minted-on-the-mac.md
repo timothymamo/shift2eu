@@ -58,7 +58,8 @@
 >   .githooks`); the setting lives in the mounted `.git/config`.
 > - `make gate-check` is a host target, so the release-tag skill runs `dev/protect-main-check.sh` in the
 >   VM and asks the maintainer for `make gate-check` from the host clone; a trusted fresh clone of `main`
->   on a machine with no workspace runs `dev/protect-main-check.sh` directly. `make deck`'s warning about
+>   on a machine with no workspace runs `dev/protect-main-check.sh` directly (superseded for the gate check
+>   by the issue #918 amendment below). `make deck`'s warning about
 >   the App variables in "the workspace's shell" is gone: from the host clone they are the normal case,
 >   and `make deck` hands them to no process in the VM.
 >
@@ -686,3 +687,5 @@ the table with the App token, and that `bypass_actors` is absent or empty for th
   guards (`agents-token*`, `vm-agents-token-ssh*`, `vm-gh-wrapper`, `deck`, `vm-*`, `HOST_TARGETS`). The
   gate check stays here as `dev/protect-main-check.sh`, run by its path (`make gate-check` is gone). The
   decision stands: the agents still open pull requests as the App, with tokens minted on the Mac.
+- Amended (2026-12-10, issue #918): the gate check went to agents-host too; `make gate-check` in
+  `mk/gate-check.mk` runs its rendered copy, and the release-tag skill asks the maintainer to run it.

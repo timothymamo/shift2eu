@@ -14,20 +14,19 @@ clean (CLAUDE.md, rule 9).
 
 ## RED: pin the behaviour
 
-1. Find where the behaviour belongs (see the layer table in CLAUDE.md) and the closest existing test.
-   Prefer **extending an existing table-driven test** over writing a new function.
+1. Find where the behaviour belongs (the layer table in CLAUDE.md, "Architecture") and the closest existing
+   test. Prefer **extending an existing table-driven test** over writing a new function.
 2. Pick the lowest test level that can observe the behaviour:
 
    | Level | Where | Use for |
    |---|---|---|
    | Unit | `*_test.go` next to the code, `package foo_test` | Domain rules, use cases with fakes |
-   | Contract | `internal/adapter/{source,target}/*test` | Behaviour every provider adapter must share |
-   | Golden | `testdata/*.golden` next to the test | Report renderers, CLI output |
-   | Integration | `//go:build integration` | Real cloud APIs, read-only credentials, never in default CI |
-   | E2E | `test/e2e`, `//go:build e2e` | Build the binary, run it against `testdata/` fixtures |
+   | Contract | a `<port>test` package beside the adapters | Behaviour every adapter of one port must share |
+   | Golden | `testdata/*.golden` next to the test | Renderers, command output |
+   | E2E | `test/e2e`, `//go:build e2e` | Build the binary, run it against `testdata/` fixtures (`make test-e2e`) |
 
-   `e2e` and `integration` are the only custom build tags. Never negate them (`!e2e`, `!integration`):
-   lint always sets both, so a file behind a negated tag is never linted.
+   `e2e` is the only custom build tag. Never negate it (`!e2e`): lint always sets it, so a file behind a
+   negated tag is never linted.
 
 3. Write the test, run only it (`go test ./internal/... -run 'TestName/case'`) and confirm it fails
    **for the right reason** (an assertion on the missing behaviour, not a compile error in an unrelated
@@ -52,8 +51,8 @@ Co-Authored-By: pi (DeepSeek V4.1 Flash)
 
 Never add a trailer with an email address you do not own (`noreply@pi.dev`, `noreply@deepseek.com`,
 `noreply@earendil-works.com`, ...): GitHub credits the account that verified the address, and
-`noreply@pi.dev` belongs to a third-party account (issue #653). The squash merge copies the trailers of
-a PR's commits, so a wrong one reaches `main`.
+`noreply@pi.dev` belongs to a third-party account. The squash merge copies the trailers of a PR's commits,
+so a wrong one reaches `main`.
 
 `test/lint`'s `TestBranchCoAuthorTrailers` (issue #663) enforces this on a branch's own commits, in the
 required check `Co-author trailers (base)` (`.github/workflows/coauthor-trailers.yml`, under
@@ -73,12 +72,15 @@ new address the project owns, add it to that file on a line of its own, with a c
 - Black-box by default (`package foo_test`). Use an internal test file only for unexported logic that
   cannot be reached otherwise, and say why in a comment.
 - Standard library `testing` only; for deep comparisons use `github.com/google/go-cmp/cmp` and report
-  `cmp.Diff(want, got)`. No assertion frameworks.
+  `cmp.Diff(want, got)` (a new dependency: say why in the commit message, CLAUDE.md rule 6). No assertion
+  frameworks.
 - Fakes, not mocks: hand-written in-memory implementations of the port interface, kept in the test file
   or in `internal/testutil` when shared.
 - Golden files: update with `go test ./<pkg> -update` and review the diff before committing.
-- Fixtures in `testdata/` are sanitised: no real account IDs, ARNs, subscription IDs, project IDs, IPs
-  or names. Use documentation values (`123456789012`, `192.0.2.0/24`, `example.com`).
-- Tests never call real clouds, never need credentials and never depend on wall-clock time or the order
+- Fixtures in `testdata/` are sanitised: no real account IDs, IPs or names. Use documentation values
+  (`192.0.2.0/24`, `example.com`).
+- Tests never call real services, never need credentials and never depend on wall-clock time or the order
   of map iteration.
 - Helpers call `t.Helper()`; use `t.TempDir()`, `t.Setenv()` and `t.Context()` instead of manual setup.
+
+If `.claude/skills/go-tdd/PROJECT.md` exists, read it too before you start: it holds this project's own rules for this skill, and they apply with the ones above.

@@ -2,7 +2,7 @@ name: AI review
 
 # Reviews every pull request into main with the AI reviewer (PRD #161 milestone 4, ADR 0033): ci/aireview
 # reads the pull request through the GitHub API as data, asks Claude for findings with main's CLAUDE.md
-# and its review-change and security-audit skills, through one run of the Claude Code CLI on the
+# and its review-change and security-audit skills (each SKILL.md and PROJECT.md), through one run of the Claude Code CLI on the
 # maintainer's Claude subscription, and posts one review as the reviewer App, COMMENT or REQUEST_CHANGES,
 # never an approval. The review is advice: this is never a required check, and a failed run (GitHub or
 # the model failing, the subscription's usage limit reached, an expired token) is a failing check, not a
@@ -51,7 +51,7 @@ jobs:
     steps:
       # No ref: and no repository: on purpose. Under pull_request_target the checkout is the base branch,
       # main, never the pull request's head or merge commit: the reviewer's program and the instructions
-      # it reads (CLAUDE.md and the two skills) are main's. No credential is left in .git/config.
+      # it reads (CLAUDE.md and the two skills' SKILL.md and PROJECT.md) are main's. No credential is left in .git/config.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

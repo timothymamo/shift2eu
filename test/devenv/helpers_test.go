@@ -1,23 +1,20 @@
-// Helpers shared by the devenv tests: reading the repository's files, running a script of dev/ or make in a
-// sandbox of its own, and the recording shims that let a test prove what a script ran. Every run gets an
-// environment of the test's own, never the test process's, so no real credential of the machine can reach a
-// script (CLAUDE.md rule 3), and no test reaches a real API.
+// Helpers shared by the devenv tests: reading the repository's files and running make in a sandbox of its own.
+// Every run gets an environment of the test's own, never the test process's, so no real credential of the machine
+// can reach a script (CLAUDE.md rule 3), and no test reaches a real API.
 //
 // The VM and host tooling these helpers once also served (the agents App's token plumbing, the Lima template, the
-// host targets) moved to agents-host, the repository the VM is built from (issue #916).
+// host targets) moved to agents-host, the repository the VM is built from (issue #916), and the gate check's
+// sandbox and recording shims went with dev/protect-main-check.sh (issue #918).
 package devenv_test
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -106,108 +103,6 @@ func realTool(t *testing.T, name string) string {
 	return path
 }
 
-// sandboxRootPattern names the directory one sandbox lives in.
-const sandboxRootPattern = "shift2eu-devenv-sandbox-"
-
-// newSandboxRoot creates the directory one sandbox lives in and removes it with the test, as t.TempDir does. It is
-// not t.TempDir, which names the directory after the test and so keeps whatever a test name holds (a space, a
-// comma, a tilde, a percent) in every path the sandbox hands a script or make.
-func newSandboxRoot(t *testing.T) string {
-	t.Helper()
-
-	root, err := os.MkdirTemp("", sandboxRootPattern) //nolint:usetesting // t.TempDir names its directory after the test, which puts the test name's characters in every path of the sandbox
-	if err != nil {
-		t.Fatalf("create the sandbox root: %v", err)
-	}
-
-	t.Cleanup(func() {
-		if err := os.RemoveAll(root); err != nil {
-			t.Errorf("remove the sandbox root %s: %v", root, err)
-		}
-	})
-
-	return root
-}
-
-// sandbox is one throwaway environment for a run of a script of dev/.
-type sandbox struct {
-	root     string // the directory holding everything, from newSandboxRoot()
-	hostHome string // HOME of the process that runs the script, and its working directory
-	binDir   string // first on PATH: the recording curl and openssl, and a test's own stand-ins
-	argvLog  string // one tool=<name> line and one arg=<arg> line per shimmed call
-}
-
-// newSandbox builds a sandbox with the recording curl and openssl, and removes it with the test.
-func newSandbox(t *testing.T) *sandbox {
-	t.Helper()
-
-	root := newSandboxRoot(t)
-	sb := &sandbox{
-		root:     root,
-		hostHome: filepath.Join(root, "host-home"),
-		binDir:   filepath.Join(root, "bin"),
-		argvLog:  filepath.Join(root, "argv.log"),
-	}
-
-	for _, dir := range []string{sb.hostHome, sb.binDir, filepath.Join(root, "tmp")} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatalf("create %s: %v", dir, err)
-		}
-	}
-
-	for _, tool := range []string{"curl", "openssl"} {
-		sb.writeRecordingShim(t, tool)
-	}
-
-	return sb
-}
-
-// baseEnv is the environment one run of a script gets: only the variables the scripts may read, never the
-// test process's own, so no real credential of the machine can reach the script (CLAUDE.md rule 3).
-func (sb *sandbox) baseEnv() map[string]string {
-	return map[string]string{
-		"PATH":                   sb.binDir + ":/usr/local/bin:/usr/bin:/bin",
-		"HOME":                   sb.hostHome,
-		"TMPDIR":                 filepath.Join(sb.root, "tmp"),
-		"SHIFT2EU_TEST_ARGV_LOG": sb.argvLog,
-	}
-}
-
-// argvLogText is what the recording shims have logged so far.
-func (sb *sandbox) argvLogText(t *testing.T) string {
-	t.Helper()
-
-	body, err := os.ReadFile(sb.argvLog)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return ""
-		}
-
-		t.Fatalf("read %s: %v", sb.argvLog, err)
-	}
-
-	return string(body)
-}
-
-// run runs a script of dev/ through sh with args and stdin, under env alone, from the sandbox's host home
-// (so a script that writes to its working directory writes inside the sandbox, never in the repository).
-func (sb *sandbox) run(t *testing.T, script string, args []string, env map[string]string, stdin string) (string, string, error) {
-	t.Helper()
-
-	cmd := exec.Command("sh", append([]string{script}, args...)...)
-	cmd.Env = envList(env)
-	cmd.Dir = sb.hostHome
-	cmd.Stdin = strings.NewReader(stdin)
-
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	err := cmd.Run()
-
-	return stdout.String(), stderr.String(), err
-}
-
 // envList renders an environment for os/exec, sorted so two runs see the same order.
 func envList(env map[string]string) []string {
 	names := make([]string, 0, len(env))
@@ -223,100 +118,6 @@ func envList(env map[string]string) []string {
 	}
 
 	return list
-}
-
-// recordingShim records the argv of the real tool it runs, so a test can prove no secret reaches a command line.
-const recordingShim = `#!/bin/sh
-# Records the argv of the real %[1]s it runs, so a test can prove no secret reaches a command line.
-{
-  printf 'tool=%[1]s\n'
-  for a in "$@"; do printf 'arg=%%s\n' "$a"; done
-} >> "${SHIFT2EU_TEST_ARGV_LOG:?set SHIFT2EU_TEST_ARGV_LOG}"
-exec %[2]s "$@"
-`
-
-// recordingCurlShim is the recording stand-in for curl. It logs its argv, and it refuses any URL that is not on
-// this machine: no devenv test may reach a real API. The URL reaches curl on its standard input, so the shim reads
-// it there and hands it on from a shell variable.
-const recordingCurlShim = `#!/bin/sh
-{
-  printf 'tool=curl\n'
-  for a in "$@"; do printf 'arg=%%s\n' "$a"; done
-} >> "${SHIFT2EU_TEST_ARGV_LOG:?set SHIFT2EU_TEST_ARGV_LOG}"
-cfg="$(cat)"
-case "${cfg}" in
-*'url = '*) printf 'curl-stdin-url=yes\n' >> "${SHIFT2EU_TEST_ARGV_LOG:?set SHIFT2EU_TEST_ARGV_LOG}" ;;
-esac
-if printf '%%s\n' "${cfg}" | grep -E '^[[:space:]]*url[[:space:]]*=' | grep -vE '^[[:space:]]*url[[:space:]]*=[[:space:]]*"https?://(127\.0\.0\.1|localhost)([:/"]|$)' >/dev/null; then
-  echo 'the devenv tests refuse to reach any URL but a fake API on this machine' >&2
-  exit 7
-fi
-printf '%%s\n' "${cfg}" | %s "$@"
-`
-
-// writeRecordingShim puts a recording stand-in for the real tool name first on the sandbox's PATH.
-func (sb *sandbox) writeRecordingShim(t *testing.T, name string) {
-	t.Helper()
-
-	real := realTool(t, name)
-	path := filepath.Join(sb.binDir, name)
-
-	shim := fmt.Sprintf(recordingShim, name, strconv.Quote(real))
-	if name == "curl" {
-		shim = fmt.Sprintf(recordingCurlShim, strconv.Quote(real))
-	}
-
-	writeFileMode(t, path, []byte(shim), 0o700)
-}
-
-// invocations returns the argv of every call of one tool the recording shims logged, in call order.
-func invocations(log, tool string) [][]string {
-	var (
-		calls  [][]string
-		cur    []string
-		ofTool bool
-	)
-
-	for _, line := range strings.Split(log, "\n") {
-		switch {
-		case strings.HasPrefix(line, "tool="):
-			if ofTool {
-				calls = append(calls, cur)
-			}
-
-			cur, ofTool = nil, line == "tool="+tool
-		case ofTool && strings.HasPrefix(line, "arg="):
-			cur = append(cur, strings.TrimPrefix(line, "arg="))
-		}
-	}
-
-	if ofTool {
-		calls = append(calls, cur)
-	}
-
-	return calls
-}
-
-// secret is a value that must never reach a command line, a log line or an output. kind names it for the
-// failure message; the value itself is never printed, so a failing test leaks nothing.
-type secret struct {
-	kind  string
-	value string
-}
-
-// assertNoSecrets fails when text holds any secret, naming the secret's kind and never its value.
-func assertNoSecrets(t *testing.T, where string, text string, secrets []secret) {
-	t.Helper()
-
-	for _, s := range secrets {
-		if s.value == "" {
-			continue
-		}
-
-		if strings.Contains(text, s.value) {
-			t.Errorf("%s holds the %s; it must never appear there (CLAUDE.md rule 3)", where, s.kind)
-		}
-	}
 }
 
 // writeFileMode writes content to path with mode, creating the directory above it. The file is created

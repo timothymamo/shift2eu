@@ -9,8 +9,9 @@
 // history event (zshhistory_test.go, issue #335), the Makefile's dev-script
 // and recipe-comment conventions (makefile_test.go, issues #242, #337 and
 // #437), the targets make test, make test-browser, make site-programs and make
-// worktree run, the gate check dev/protect-main-check.sh (gatecheck_test.go,
-// gatefiles_test.go), the deck's role commands in .dot-agent-deck.toml: every
+// worktree run, the files the Protect main gate rests on (gatefiles_test.go;
+// the gate check itself, make gate-check, runs agents-host's script since
+// issue #918), the deck's role commands in .dot-agent-deck.toml: every
 // role's model and the pi roles' commands word for word with their agent line
 // (deckmodels_test.go), and that
 // dev/infra-rules.sh holds the static rules of infra/'s OpenTofu
@@ -144,9 +145,6 @@
 // a variable or a function defined elsewhere. It counts only loops written
 // "for ...; do" on one line.
 // Nothing here runs a shell or a curl, and nothing of it reaches the network.
-// TestProtectMainCheckSaysWhenJqCannotRun (gatecheck_test.go) pins that the
-// gate check says when jq itself cannot run, with the jq's path and its error,
-// instead of blaming GitHub's answer (issue #321).
 //
 // Every test that runs the Makefile runs the make SHIFT2EU_TEST_MAKE names
 // (make_test.go, issue #314), make when it is unset, so the suite can run under
