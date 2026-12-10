@@ -57,7 +57,7 @@ func TestScheduledSecurityAuditWorkflowFixtureHoldsThePinnedSteps(t *testing.T) 
 }
 
 // TestScheduledSecurityAuditWorkflowFixtureHoldsTheModelJobsTimeout holds the fixture's model job to the
-// shipped workflow's (issue #863's review round 2, findings D and F5): the job's timeout-minutes is the
+// shipped workflow's (issue #863): the job's timeout-minutes is the
 // ceiling its steps stay under, and a step the workflow adds or a timeout it raises is refused by the check's
 // rule only when the sum of the steps' own timeouts, with the job's minutes of set-up and post steps, is past
 // it. The fixture stands in for the workflow, so the ceiling is the one the workflow declares: the immutable
@@ -76,7 +76,7 @@ func TestScheduledSecurityAuditWorkflowFixtureHoldsTheModelJobsTimeout(t *testin
 		t.Fatalf("%s's model job declares %q, %s's %q: the fixture is the accepted shape every case of the check "+
 			"package's TestAuditWorkflow mutates, so the job's ceiling is the one the workflow declares; the model "+
 			"job's steps add up to 200 minutes and the job's 5 minutes of set-up and post steps leave 5 to spare at "+
-			"210, where 205 leaves none (issue #863's review round 2, findings D and F5)",
+			"210, where 205 leaves none (issue #863)",
 			auditWorkflow, want, auditWorkflowFixture, got)
 	}
 }
