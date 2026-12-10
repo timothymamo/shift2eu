@@ -81,7 +81,7 @@ jobs:
   lint-shell:
     name: Lint shell scripts and workflows
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
       # renovate: datasource=github-releases depName=koalaman/shellcheck
       SHELLCHECK_VERSION: "v0.12.0"
@@ -104,7 +104,8 @@ jobs:
           fi
           name="shellcheck-${SHELLCHECK_VERSION}"
           asset="${name}.linux.x86_64.tar.gz"
-          # Worst case 120 + 120 = 240 s, below the job's 10 minutes (issue #795).
+          # Worst case 120 + 120 = 240 s each for shellcheck, actionlint and gitleaks (issue #795), plus the
+          # history scan: under the job's 15 minutes.
           curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 20 --max-time 120 --retry-max-time 120 -o "${RUNNER_TEMP}/${asset}" \
             "https://github.com/koalaman/shellcheck/releases/download/${SHELLCHECK_VERSION}/${asset}"
           if ! echo "${SHELLCHECK_SHA256}  ${RUNNER_TEMP}/${asset}" | sha256sum -c --strict -; then

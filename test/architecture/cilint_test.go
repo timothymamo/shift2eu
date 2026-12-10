@@ -422,9 +422,9 @@ func TestCILintMatrixCoversEveryReleaseTarget(t *testing.T) {
 
 	for _, want := range []struct{ key, value string }{
 		{"name", "Lint"},
-		// lint-shell runs shellcheck and actionlint once (issue #164): the
-		// Lint check gates it as it gates the matrix, so the required check
-		// needs no new name. It needs no co-author job (issue #723): that
+		// lint-shell runs shellcheck, actionlint and gitleaks once (issue
+		// #164, docs/adr/0057): the Lint check gates it as it gates the
+		// matrix, so the required check needs no new name. It needs no co-author job (issue #723): that
 		// check is coauthor-trailers.yml's own and required on its own, so
 		// the Lint check must report nothing about it, which a Lint that
 		// still waited on it would either block or report wrongly.

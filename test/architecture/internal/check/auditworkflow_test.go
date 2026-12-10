@@ -351,10 +351,10 @@ const (
 	// model key's public half is read, and the anchor the cases that put another
 	// name in a checks-job env: use.
 	auditModelKeyVar = "          AUDIT_MODEL_PUBLIC_KEY: ${{ vars.AUDIT_MODEL_PUBLIC_KEY }}\n"
-	// auditActionlint is the one later Go command, with the flags every Go
-	// command after the module download must carry, under row 5's own timeout and
-	// with its exit recorded.
-	auditActionlint = "GOFLAGS=-mod=readonly GOPROXY=off timeout 5m go -C tools run github.com/rhysd/actionlint/cmd/actionlint ../.github/workflows > \"${out}/actionlint.json\" 2> \"${out}/actionlint.stderr\" || rc=$?\n"
+	// auditActionlint is row 5's actionlint run, the pinned release the
+	// download step checked, under its own timeout and with its exit recorded:
+	// the anchor the cases that put a later Go command in its place use.
+	auditActionlint = "timeout 5m actionlint -format '{{json .}}' > \"${out}/actionlint.json\" 2> \"${out}/actionlint.stderr\" || rc=$?\n"
 	// auditWrapperBuild is the model job's own Go command, the wrapper's build.
 	auditWrapperBuild = "GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o \"${RUNNER_TEMP}/audit-exec\" ./ci/auditexec\n"
 	// auditWrapperInstall is the model job's installation of the wrapper, root-owned
@@ -681,6 +681,7 @@ const (
 		"          out=\"${results}/workflows\"\n" +
 		"          mkdir -p \"${out}\"\n" +
 		"          rc=0\n" +
+		"          # The release dev/actionlint.sh pins, as the download step checked it, which finds .github/workflows itself.\n" +
 		"          " + auditActionlint +
 		"          echo \"${rc}\" > \"${out}/actionlint.exit\"\n" +
 		"          if [ \"${rc}\" -eq 124 ]; then\n" +

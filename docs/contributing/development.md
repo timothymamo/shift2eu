@@ -61,7 +61,8 @@ build) and `mk/gate-check.mk`.
   without a code of the form `SC` and four digits (`disable=all` included) or without the reason after
   a second `#`, in a shell script or in a workflow's `run:` script, and refuses a tracked
   `.shellcheckrc`, `shellcheckrc` or `.github/actionlint.y*ml`. `make lint-core` also refuses an untracked
-  `.github/actionlint.y*ml` and ignores `SHELLCHECK_OPTS`.
+  `.github/actionlint.y*ml` and ignores `SHELLCHECK_OPTS`; it refuses a `.gitleaks.toml`, tracked or
+  not, and ignores `GITLEAKS_CONFIG` and `GITLEAKS_CONFIG_TOML`.
 
 To install CI's pinned shellcheck (outside the VM, or in it to reproduce the Lint check's findings),
 take the version and the amd64 digest from CI's lint-shell job in `.github/workflows/ci.yml`
