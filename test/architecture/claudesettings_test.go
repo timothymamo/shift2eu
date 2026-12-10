@@ -1462,6 +1462,9 @@ func TestProjectClaudeSettingsAllowListNamesDeclaredMakeTargets(t *testing.T) {
 		name    string
 		allow   []string
 		targets map[string]struct{}
+		// spellsNoMake marks a row whose rule the probe layer alone must refuse, since its own words spell no make
+		// (claudeMakeRuleContent reads none): the row then pins the reach rather than the words of the guard.
+		spellsNoMake bool
 		// want are the findings the check must report, one per entry that is not exactly `make <one declared
 		// target>`: an empty row is the check's pass.
 		want []string
@@ -1539,6 +1542,39 @@ func TestProjectClaudeSettingsAllowListNamesDeclaredMakeTargets(t *testing.T) {
 			allow:   []string{"Bash(cd mk && make check *)"},
 			targets: targets,
 			want:    []string{claudeMakeRuleWiderFinding("Bash(cd mk && make check *)")},
+		},
+		// The compound operators written with no space around them (issue #918, review round 5): such a word holds two
+		// commands or more, and make may stand right behind the `&&`, the `;`, the `|`, the parentheses or the
+		// backtick, which a read of the words alone takes for one longer word and so never sees.
+		{
+			name:    "make behind a conjunction with no space",
+			allow:   []string{"Bash(cd x&&make *)"},
+			targets: targets,
+			want:    []string{claudeMakeRuleWiderFinding("Bash(cd x&&make *)")},
+		},
+		{
+			name:    "make behind a semicolon with no space",
+			allow:   []string{"Bash(true;make *)"},
+			targets: targets,
+			want:    []string{claudeMakeRuleWiderFinding("Bash(true;make *)")},
+		},
+		{
+			name:    "make inside a subshell with no space after its parenthesis",
+			allow:   []string{"Bash((make *))"},
+			targets: targets,
+			want:    []string{claudeMakeRuleWiderFinding("Bash((make *))")},
+		},
+		{
+			name:    "make behind a pipe with no space",
+			allow:   []string{"Bash(a|make *)"},
+			targets: targets,
+			want:    []string{claudeMakeRuleWiderFinding("Bash(a|make *)")},
+		},
+		{
+			name:    "make followed by a semicolon with no space",
+			allow:   []string{"Bash(make;*)"},
+			targets: targets,
+			want:    []string{claudeMakeRuleWiderFinding("Bash(make;*)")},
 		},
 		{
 			name:    "make anywhere in the content",
@@ -1624,10 +1660,42 @@ func TestProjectClaudeSettingsAllowListNamesDeclaredMakeTargets(t *testing.T) {
 		// The rule below spells make nowhere: it reaches `env make <target> -p` by its argument alone, which is what
 		// the second layer of the guard probes for. A guard that reads the words alone passes it.
 		{
-			name:    "env alone, which spells no make word and runs make by its argument",
-			allow:   []string{"Bash(env *)"},
-			targets: targets,
-			want:    []string{claudeMakeRuleWiderFinding("Bash(env *)")},
+			name:         "env alone, which spells no make word and runs make by its argument",
+			allow:        []string{"Bash(env *)"},
+			targets:      targets,
+			spellsNoMake: true,
+			want:         []string{claudeMakeRuleWiderFinding("Bash(env *)")},
+		},
+		// One row per probe shape (issue #918, review round 5), each a rule that spells no make in its own words and
+		// is refused by the probe alone: gmake's letters, an assignment in front of the print, a relative path to
+		// make, and the `-p` the print ends with.
+		{
+			name:         "gmake's first letters, which reach its database print",
+			allow:        []string{"Bash(gm*)"},
+			targets:      targets,
+			spellsNoMake: true,
+			want:         []string{claudeMakeRuleWiderFinding("Bash(gm*)")},
+		},
+		{
+			name:         "an assignment, which reaches the print behind it",
+			allow:        []string{"Bash(X=1 *)"},
+			targets:      targets,
+			spellsNoMake: true,
+			want:         []string{claudeMakeRuleWiderFinding("Bash(X=1 *)")},
+		},
+		{
+			name:         "a relative path, which reaches the make behind it",
+			allow:        []string{"Bash(../*)"},
+			targets:      targets,
+			spellsNoMake: true,
+			want:         []string{claudeMakeRuleWiderFinding("Bash(../*)")},
+		},
+		{
+			name:         "a flag, which reaches the print that ends with it",
+			allow:        []string{"Bash(* -p)"},
+			targets:      targets,
+			spellsNoMake: true,
+			want:         []string{claudeMakeRuleWiderFinding("Bash(* -p)")},
 		},
 		{
 			name:    "the CLI's prefix form of make, which names no target at all",
@@ -1662,6 +1730,15 @@ func TestProjectClaudeSettingsAllowListNamesDeclaredMakeTargets(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+
+			if tc.spellsNoMake {
+				for _, rule := range tc.allow {
+					if content, ok := claudeMakeRuleContent(rule); ok {
+						t.Errorf("%s: %q spells make (%q), so no probe layer refuses this row: the row pins what the rule reaches and not what its words say (issue #918, review round 5)",
+							claudeProjectSettingsPath, rule, content)
+					}
+				}
+			}
 
 			if diff := cmp.Diff(tc.want, claudeAllowRulesNamingNoMakeTarget(tc.allow, tc.targets)); diff != "" {
 				t.Errorf("%s: the `Bash(make ...)` entries of permissions.allow and the targets the Makefile and its mk/ files declare (-want +got): a make entry that is wider than make and one declared target reaches every flag of that target, -p included, and one whose target no declaration holds reads as permission for a target that does not exist (issue #918):\n%s",
