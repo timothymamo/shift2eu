@@ -1137,7 +1137,6 @@ func auditWriteFakeProgram(t *testing.T, dir, name, body string) {
 	// and the mode follows it. gosec's G302 refuses every mode above 0600, an
 	// executable's included, so the directive names it.
 	if err := os.Chmod(path, 0o700); err != nil { //nolint:gosec // G302: a fake command in t.TempDir() needs its execute bit, owner-only
-
 		t.Fatalf("make the fake %s command %s executable: %v", name, path, err)
 	}
 }
