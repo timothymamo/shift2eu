@@ -1704,7 +1704,7 @@ var auditJobs = []auditJob{
 			{name: "Download the pinned tools and verify their checksums", runs: []auditCommand{checksumCheck}, guardsChecksums: true},
 			{
 				name: "Download the Go modules",
-				runs: []auditCommand{modDownload, command(`go -C tools mod download`, "go -C tools mod download")},
+				runs: []auditCommand{modDownload},
 			},
 			{
 				name:    "govulncheck",

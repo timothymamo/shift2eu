@@ -15,8 +15,8 @@
   // Never automerge: Renovate's pull requests need the maintainer's approval like any other, and get no
   // bypass of Protect main (PRD #161).
   automerge: false,
-  // The gomod manager finds go.mod and tools/go.mod, actionlint's module of its own (ADR 0022), by its
-  // default file pattern; gomodTidy tidies each in its own directory.
+  // The gomod manager finds go.mod by its default file pattern; gomodTidy tidies it. actionlint, which
+  // tools/go.mod once pinned (ADR 0022), is a release dev/actionlint.sh pins (docs/adr/0057).
   postUpdateOptions: ['gomodTidy'],
   // Open security PRs from the OSV database straight away, outside the nightly schedule.
   osvVulnerabilityAlerts: true,
@@ -39,7 +39,7 @@
       // go-version-file), and the scheduled audit's govulncheck install reads it at run time, so they need
       // no copy here (issue #687). It names its files, so it matches no other pin of the Go toolchain.
       description: 'Go toolchain: go.mod go directive',
-      matchFileNames: ['go.mod', 'tools/go.mod'],
+      matchFileNames: ['go.mod'],
       matchDatasources: ['golang-version'],
       rangeStrategy: 'bump',
       groupName: 'Go toolchain',
@@ -55,7 +55,7 @@
     {
       // make test-bash32 runs the inventory scripts' e2e rows under bash 3.2.57, the release macOS ships as
       // /bin/bash (issue #848). A newer bash tests nothing macOS runs: only the image's digest may move.
-      description: 'bash: the Makefile bash image stays on 3.2, macOS /bin/bash',
+      description: 'bash: the mk/shift2eu.mk bash image stays on 3.2, macOS /bin/bash',
       matchDatasources: ['docker'],
       matchDepNames: ['bash'],
       allowedVersions: '/^3\\.2(\\.|$)/',
@@ -102,6 +102,19 @@
       groupName: 'shellcheck',
       prBodyNotes: [
         '**Before merging:** `digestVersion` in `.github/workflows/ci.yml` must equal the new version, and the "Lint" check must be green: its lint-shell job downloads the release and checks it against `SHELLCHECK_SHA256`. shellcheck releases carry no signature or attestation, so compare the new digest with the one GitHub lists for the release asset. New findings the version reports are fixed in this PR.',
+      ],
+    },
+    {
+      // dev/actionlint.sh and dev/gitleaks.sh, make lint-core's pinned releases (docs/adr/0057), pin their tool
+      // by version and by a SHA-256 per platform (test/architecture holds every digestVersion equal to the
+      // version): one PR per tool, so the version never moves without its digests. The rule names the two
+      // scripts as its files, so its notes reach no PR of the scheduled audit's own gitleaks pin.
+      description: 'actionlint and gitleaks: dev/ script version and digests together',
+      matchFileNames: ['dev/actionlint.sh', 'dev/gitleaks.sh'],
+      matchDepNames: ['rhysd/actionlint', 'gitleaks/gitleaks'],
+      groupName: '{{depName}} in dev/',
+      prBodyNotes: [
+        '**Before merging:** every `digestVersion` in the `dev/` script must equal the new version, and the "Lint" check must be green: its lint-shell job runs the script, which downloads the new release and checks it against the pinned digest for the runner\'s platform. Compare the other platforms\' digests with those in the release\'s checksums file. New findings the version reports are fixed in this PR.',
       ],
     },
     {
@@ -174,9 +187,9 @@
     // is unchanged, so it proposes no such PR today. The two rules below split it by file, as the version
     // rules above do (issue #913): CI's pins and OpenTofu's never share a PR.
     // Every file the digest customManager reads that pins one of these dep names must be covered by one
-    // of these two rules (today: infra/tofu.yaml by the OpenTofu copy; ci.yml and
-    // scheduled-security-audit.yml by the CI copy). The VM's pins and their rule moved to agents-host
-    // (issue #916).
+    // of these rules (today: infra/tofu.yaml by the OpenTofu copy; ci.yml and
+    // scheduled-security-audit.yml by the CI copy; dev/actionlint.sh and dev/gitleaks.sh by the dev/ copy).
+    // The VM's pins and their rule moved to agents-host (issue #916).
     {
       // CI's own pins: cosign in the scheduled audit, shellcheck in ci.yml's lint-shell job. The Lint
       // check's lint-shell job checks shellcheck's amd64 digest on every push, and the scheduled audit
@@ -205,6 +218,21 @@
       automerge: false,
       prBodyNotes: [
         '**Security review required. Do not merge without investigation.** The asset of an existing release tag changed: the new digest is not a new version. Find out from the upstream project why the asset was replaced, and merge only once that is explained and the "Infra tools" check is green.',
+      ],
+    },
+    {
+      // make lint-core's pinned releases in dev/actionlint.sh and dev/gitleaks.sh (docs/adr/0057). The Lint
+      // check's lint-shell job runs both scripts on every push, and each refuses an archive whose digest is
+      // not its pin.
+      description: 'dev/: actionlint and gitleaks, a release asset changed under an existing tag',
+      matchFileNames: ['dev/actionlint.sh', 'dev/gitleaks.sh'],
+      matchDepNames: ['rhysd/actionlint', 'gitleaks/gitleaks'],
+      matchUpdateTypes: ['digest'],
+      groupName: 'replaced actionlint or gitleaks release asset in dev/',
+      addLabels: ['security-review'],
+      automerge: false,
+      prBodyNotes: [
+        '**Security review required. Do not merge without investigation.** The asset of an existing release tag changed: the new digest is not a new version. Find out from the upstream project why the asset was replaced, and compare the new digest with the one in the release\'s checksums file. Merge only once that is explained; the "Lint" check is what verifies the new digest for the runner\'s platform.',
       ],
     },
   ],
@@ -250,15 +278,30 @@
       ],
     },
     {
-      // The Makefile's container image pins (PRD #297 milestone 2: make test-browser's headless Chromium,
-      // which CI's browser job runs through make, so this is its one copy): "# renovate: datasource=docker
-      // depName=<image>" above "NAME := <image>:<tag>@sha256:<digest>". Renovate updates the tag and the
-      // digest together.
-      description: 'Container images pinned by tag and digest in the Makefile',
+      // make lint-core's pinned releases (docs/adr/0057): dev/actionlint.sh and dev/gitleaks.sh pin a version
+      // ('version="<tag>"' under a github-releases comment) and a SHA-256 per platform ('sha256_<os>_<arch>=
+      // "<digest>"' under a github-release-attachments comment whose digestVersion is the version), as shell
+      // assignments, which the two managers above, reading YAML values, do not match. Renovate updates the
+      // version, each digestVersion and each digest together.
+      description: 'Versions and SHA-256 digests of the releases dev/actionlint.sh and dev/gitleaks.sh pin',
       customType: 'regex',
-      managerFilePatterns: ['/^Makefile$/'],
+      managerFilePatterns: ['/^dev/(?:actionlint|gitleaks)\\.sh$/'],
       matchStrings: [
-        '# renovate: datasource=(?<datasource>docker) depName=(?<depName>\\S+)\\s+[A-Z_]+\\s*:=\\s*[^\\s:]+:(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})',
+        '# renovate: datasource=(?<datasource>github-releases) depName=(?<depName>\\S+)\\s+[A-Za-z_][A-Za-z0-9_]*="(?<currentValue>[^"\\s]+)"',
+        '# renovate: datasource=(?<datasource>github-release-attachments) depName=(?<depName>\\S+) digestVersion=(?<currentValue>\\S+)\\s+[A-Za-z_][A-Za-z0-9_]*="(?<currentDigest>[a-f0-9]{64})"',
+      ],
+    },
+    {
+      // The container image pins of mk/shift2eu.mk, which the Makefile includes (docs/adr/0057; PRD #297
+      // milestone 2: make test-browser's headless Chromium, which CI's browser job runs through make, so this
+      // is its one copy; issue #848: make test-bash32's bash): "# renovate: datasource=docker
+      // depName=<image>" above "NAME := <image>:<tag>@sha256:<digest>", NAME upper case and digits
+      // (BASH32_IMAGE). Renovate updates the tag and the digest together.
+      description: 'Container images pinned by tag and digest in mk/shift2eu.mk',
+      customType: 'regex',
+      managerFilePatterns: ['/^mk/shift2eu\\.mk$/'],
+      matchStrings: [
+        '# renovate: datasource=(?<datasource>docker) depName=(?<depName>\\S+)\\s+[A-Z_][A-Z0-9_]*\\s*:=\\s*[^\\s:]+:(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})',
       ],
     },
     {

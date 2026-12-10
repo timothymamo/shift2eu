@@ -222,7 +222,8 @@ func auditPrintableASCIIProblemOf(subject, whole string) string {
 // auditModulesLineShapes are the exact line shapes the checks job's "Download the
 // Go modules" step may hold (issue #713): the shell's strict-mode line, the guard
 // that fails the run when the value the install step checked never reached the
-// step, the line that takes that value, the two module downloads, and the three
+// step, the line that takes that value, the module download (the tools module's
+// went with tools/go.mod, docs/adr/0057), and the three
 // checks that hold every Go command after them to it, with their ::error, exit 1
 // and fi lines. This file runs the whole step under make test, so every line of it
 // must match one of these in full, and nothing else: a list of words that fetch
@@ -243,10 +244,6 @@ var auditModulesLineShapes = []auditFragmentLineShape{
 	{
 		name:    "the download of the root module's modules",
 		pattern: regexp.MustCompile(`^go mod download$`),
-	},
-	{
-		name:    "the download of the tools module's modules",
-		pattern: regexp.MustCompile(`^go -C tools mod download$`),
 	},
 	{
 		name:    "the check that the go command is go.mod's Go",

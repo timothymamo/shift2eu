@@ -681,11 +681,12 @@ func TestCIRunScriptAcceptsOnlyALiteralBlockScalar(t *testing.T) {
 }
 
 // checkLintShellJob pins the lint-shell job the Lint check needs (issue #164):
-// it runs dev/shellcheck.sh and dev/actionlint.sh, make lint's shellcheck and
-// actionlint steps, and neither the job nor a step of it may be skipped or
-// excused. dev/actionlint.sh hands actionlint the shellcheck on PATH and fails
-// without one, so CI cannot pass with actionlint's shellcheck check switched
-// off; TestMakeLintRunsEveryReleaseTarget pins its arguments.
+// it runs dev/shellcheck.sh, dev/actionlint.sh and dev/gitleaks.sh, make
+// lint-core's three steps (docs/adr/0057), and neither the job nor a step of it
+// may be skipped or excused. dev/actionlint.sh hands actionlint the shellcheck on
+// PATH and fails without one, so CI cannot pass with actionlint's shellcheck
+// check switched off; TestMakeLintCoreRunsShellcheckActionlintAndGitleaks pins
+// its arguments.
 func checkLintShellJob(t *testing.T, jobs map[string][]ciLine) {
 	t.Helper()
 
@@ -710,7 +711,7 @@ func checkLintShellJob(t *testing.T, jobs map[string][]ciLine) {
 		t.Fatalf("the lint-shell job's steps: %v", err)
 	}
 
-	var shellcheck, actionlint bool
+	var shellcheck, actionlint, gitleaks bool
 
 	for _, item := range items {
 		keys, err := ciKeys(item.lines)
@@ -730,6 +731,10 @@ func checkLintShellJob(t *testing.T, jobs map[string][]ciLine) {
 			actionlint = true
 		}
 
+		if _, run, ok := ciScalar(item.lines, "run"); ok && run == "dev/gitleaks.sh" {
+			gitleaks = true
+		}
+
 		if block, ok := ciBlock(item.lines, "run"); ok {
 			for _, l := range block {
 				if l.text == "dev/shellcheck.sh" {
@@ -745,6 +750,10 @@ func checkLintShellJob(t *testing.T, jobs map[string][]ciLine) {
 
 	if !actionlint {
 		t.Errorf("no step of the lint-shell job runs dev/actionlint.sh, so CI checks no workflow, or checks it without shellcheck")
+	}
+
+	if !gitleaks {
+		t.Errorf("no step of the lint-shell job runs dev/gitleaks.sh, so CI scans no history for secrets as make lint-core does (docs/adr/0057)")
 	}
 }
 

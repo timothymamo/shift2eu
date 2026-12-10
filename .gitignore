@@ -65,6 +65,8 @@ crash.*.log
 /.scratch/
 # Catalog units keep the vendor pages they fetch in scratch/; they are never committed (issue #688).
 /scratch/
+# Pinned tools dev/*.sh download and check by SHA-256 (dev/actionlint.sh, dev/gitleaks.sh).
+/.cache/
 # Personal Claude Code overrides; the shared .claude/settings.json is committed.
 .claude/settings.local.json
 CLAUDE.local.md

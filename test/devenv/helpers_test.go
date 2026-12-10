@@ -30,6 +30,33 @@ const moduleRoot = "../.."
 // makefilePath is the Makefile, relative to the repository root.
 const makefilePath = "Makefile"
 
+// makeSourcePaths are the files make reads for the Makefile, relative to the repository root: the Makefile and
+// the mk/ files it includes (docs/adr/0057), in the order it includes them. A test that pins a target reads all of
+// them, since a target may live in any.
+var makeSourcePaths = []string{makefilePath, "mk/shift2eu.mk", "mk/lang.mk", "mk/gate-check.mk"}
+
+// readMakeSources returns the Makefile and the mk/ files it includes, joined in include order, so a test scans
+// every target and recipe make reads. It fails when one of them is missing, and when the Makefile no longer
+// includes one of the mk/ files, so the list cannot drift from what make reads.
+func readMakeSources(t *testing.T) string {
+	t.Helper()
+
+	makefile := readRepoFile(t, makefilePath)
+
+	var joined strings.Builder
+
+	for _, rel := range makeSourcePaths {
+		if rel != makefilePath && !regexp.MustCompile(`(?m)^include `+regexp.QuoteMeta(rel)+`$`).MatchString(makefile) {
+			t.Fatalf("the Makefile does not include %s: update makeSourcePaths with what the Makefile includes", rel)
+		}
+
+		joined.WriteString(readRepoFile(t, rel))
+		joined.WriteString("\n")
+	}
+
+	return joined.String()
+}
+
 // readRepoFile reads a file of the repository, failing when it is not there.
 func readRepoFile(t *testing.T, rel string) string {
 	t.Helper()
