@@ -4,8 +4,13 @@ The `start-work` skill (`SKILL.md` beside this file) reads this file. It is not 
 
 - A branch name reads like `feat/12-aws-ec2-discovery`.
 - In the worktree, `go test ./...` acts on this branch alone too, like `make check`, `make test` and `git`.
-- Closing a unit deletes its dispatch worktree with every worktree nested in it, which is why a PR's
-  worktree is created inside the dispatch worktree and removed before the unit is closed:
-  `docs/adr/0010-create-pull-request-worktrees-inside-the-dispatch-worktree.md`.
+- What closing a unit does to its dispatch worktree (this corrects the "Worktrees inside a dispatch
+  worktree" paragraph of `SKILL.md`, which says closing deletes nested worktrees, dirty or locked ones
+  included): `dot-agent-deck close` removes the dispatch worktree only when it has no uncommitted changes
+  and no other worktrees inside it. A dispatch worktree that still holds a PR's worktree is kept
+  (`kept: holds other worktrees`), and one with uncommitted changes is kept (`kept: uncommitted
+  changes`); `dot-agent-deck docs closing-agents`, Worktrees. The branches and their commits survive
+  either way. Remove the PR's worktree before the unit is closed, so the dispatch worktree can go with
+  it: `docs/adr/0010-create-pull-request-worktrees-inside-the-dispatch-worktree.md`.
 - The dispatch directories beside the repository (`../shift2eu-dispatch-*`) are dot-agent-deck's:
   `docs/adr/0008-mount-a-workspace-directory-for-dispatcher-mode.md`.

@@ -7,7 +7,9 @@
   #375 and #388 (constant error classes, and the skipped split review's summary of the parts that
   answered), 2026-11-20. Amended by issue #276 (the Claude Code pin check), 2026-11-21. Amended by
   issue #452 (the Claude Code pin check runs on every pull request, so it can be required), 2026-11-21.
-  Amended by issue #779 (the model is Claude Sonnet 5.5, see *The model*), 2026-11-30
+  Amended by issue #779 (the model is Claude Sonnet 5.5, see *The model*), 2026-11-30. Amended by
+  issue #918 (the trusted instructions also include `.claude/skills/review-change/PROJECT.md` and
+  `.claude/skills/security-audit/PROJECT.md`, read from main's checkout like the skills), 2026-12-10
 - Date: 2026-11-18
 
 ## Context

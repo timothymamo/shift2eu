@@ -156,8 +156,8 @@ In order (for a unit already closed when its PR was ready, skip steps 3 to 5):
 2. `git -C <repository root> pull --ff-only`.
 3. `git worktree list`. If the PR's worktree, nested under `<unit dir>/.worktrees/`, is still listed,
    `git -C <repository root> worktree remove <path>` (after `git worktree unlock <path>` when it is
-   locked). Do this before `close`: `close` deletes the dispatch worktree with every worktree nested in
-   it, dirty or locked ones included.
+   locked). Do this before `close`: `close` keeps a dispatch worktree that still holds another worktree
+   (`kept: holds other worktrees`), and the unit's worktree is then left for step 5.
 4. `<cli> close <unit>`. It refuses a unit that has not reported `work-done --done`; `--force` overrides
    that, and only with the maintainer's say.
 5. `git worktree list`. For each entry of this unit that is left, `git -C <repository root> worktree

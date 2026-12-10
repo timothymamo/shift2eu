@@ -77,18 +77,22 @@ func TestMakefileOffersNoGateTransition(t *testing.T) {
 	}
 }
 
-// TestReleaseTagSkillRunsTheGateCheckWithoutATransitionFlag pins the other place the contract is written down:
-// the release-tag skill's step 2 has the maintainer run make gate-check and waits for it to exit 0, so neither the
-// skill nor its PROJECT.md may tell a maintainer or an agent to quote a `transition:` line, nor offer
-// GATE_TRANSITION or --transition as an option (PRD #161 milestone 3).
-func TestReleaseTagSkillRunsTheGateCheckWithoutATransitionFlag(t *testing.T) {
+// TestReleaseTagSkillAsksTheMaintainerForTheGateCheck pins the other place the contract is written down: the
+// release-tag skill's step 2 asks the maintainer to run make gate-check and waits for it to exit 0 (an agent no
+// longer runs the check itself since the script went to agents-host, issue #918), so the skill's SKILL.md has to
+// name make gate-check, and neither it nor its PROJECT.md may tell a maintainer or an agent to quote a
+// `transition:` line, nor offer GATE_TRANSITION or --transition as an option (PRD #161 milestone 3).
+func TestReleaseTagSkillAsksTheMaintainerForTheGateCheck(t *testing.T) {
 	t.Parallel()
 
-	var all strings.Builder
+	const skill = ".claude/skills/release-tag/SKILL.md"
+
+	if !strings.Contains(readRepoFile(t, skill), "make gate-check") {
+		t.Errorf("%s no longer asks the maintainer for make gate-check, so the release gate's step 2 checks nothing a release depends on (PRD #161 milestone 2, issue #918)", skill)
+	}
 
 	for _, name := range releaseTagSkillFiles {
 		body := readRepoFile(t, name)
-		all.WriteString(body)
 
 		for _, forbidden := range []string{"--transition", "GATE_TRANSITION", "transition:"} {
 			for i, line := range strings.Split(body, "\n") {
@@ -98,10 +102,6 @@ func TestReleaseTagSkillRunsTheGateCheckWithoutATransitionFlag(t *testing.T) {
 				}
 			}
 		}
-	}
-
-	if !strings.Contains(all.String(), "make gate-check") {
-		t.Errorf("%v no longer ask for the gate check, so this test cannot pin how the skill reads its result (PRD #161 milestone 2)", releaseTagSkillFiles)
 	}
 }
 

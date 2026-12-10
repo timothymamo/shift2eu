@@ -384,7 +384,10 @@ request rule, with fewer than 1 required approval or one of the three rules abov
 bypass list missing on a repository admin's token, a token that may bypass `Protect main`
 (`current_user_can_bypass` other than `never`), or a CODEOWNERS file on `main` without rules, without a
 `*` rule, with a rule that has no owner, with an owner other than you, or with errors GitHub reports. The
-`release-tag` skill asks you to run it in its step 2; you can run it whenever you like. Its exit status:
+`release-tag` skill asks you to run it in its step 2; you can run it whenever you like. The script is
+agents-host's rendered copy, which `make gate-check` runs, not a file of this repository: the lines above
+and the exit statuses below describe it as this repository last held it, and the gap list the release gate
+needs is in `.claude/skills/release-tag/PROJECT.md`. Its exit status:
 
 | Exit | Means |
 |---|---|
