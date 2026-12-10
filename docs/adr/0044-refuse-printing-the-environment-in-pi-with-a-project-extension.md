@@ -1905,5 +1905,8 @@ holds the step's form exactly, and Renovate's `Node` group bumps both in one PR.
 installer `dev/vm-pi-tester.sh` and `make vm-pi-tester`, `dev/lima.yaml`, which installed the root-owned copies,
 and their tests moved to agents-host, the repository the VM is now built from, and were removed from this
 repository. The refusal itself, `.pi/extensions/deny-env-printing.ts` and `.pi/deny-env-printing.json`, stays
-here; the installed copies of it and the installed wrapper on the VM now come from agents-host. The decision
-stands.
+here; the installed copies of it and the installed wrapper on the VM now come from agents-host. The pin on the
+deck's pi-role commands and agent line (`TestPiTesterCommandRunsTheLaunchWrapper`,
+`test/devenv/deckmodels_test.go`) stays in this repository with `.dot-agent-deck.toml`, in place of the wiring
+pin the `test/devenv/pitester_test.go` named above held; only the wrapper's own behaviour tests moved. The
+decision stands.

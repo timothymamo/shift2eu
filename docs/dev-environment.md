@@ -332,15 +332,14 @@ writes them, and the bot's identity, into the VM:
 | `~/.config/shift2eu/agents-app-identity` | `<slug>[bot]`, then `<bot user id>+<slug>[bot]@users.noreply.github.com` | The mint, which sets it as the VM user's git identity |
 
 `/usr/local/bin/gh` is a root-owned wrapper; the real gh is `/usr/local/libexec/shift2eu/gh` (both installed by
-agents-host). With the token
-file it runs gh with that token as `GH_TOKEN` and unsets the other GitHub token variables gh reads first;
-without the file, or with one that is expired, malformed or not mode 0600, it fails without running gh and
-names the file. There is no fallback (PRD #161 milestone 3). The git credential helper calls the wrapper, so
-`git push` follows the same rule, and a running agent's next call uses the newest token without restarting
-the deck. The wrapper is plumbing, not a boundary: the VM user has `sudo` and can run the real gh, but with
-no GitHub credential in the VM other than the App's token, that gh has nothing else to act as. To check the
-identity, in the VM: `git -C <repo> var GIT_AUTHOR_IDENT` in a workspace repository prints the bot's name
-and noreply address, `<bot user id>+shift2eu-agents[bot]@users.noreply.github.com`, then a date.
+agents-host). With the token file it runs gh with that token as `GH_TOKEN` and unsets the other GitHub token
+variables gh reads first; without the file, or with one that is expired, malformed or not mode 0600, it fails
+without running gh and names the file. There is no fallback (PRD #161 milestone 3). The git credential helper
+calls the wrapper, so `git push` follows the same rule, and a running agent's next call uses the newest token
+without restarting the deck. The wrapper is plumbing, not a boundary: the VM user has `sudo` and can run the
+real gh, but with no GitHub credential in the VM other than the App's token, that gh has nothing else to act
+as. To check the identity, in the VM: `git -C <repo> var GIT_AUTHOR_IDENT` in a workspace repository prints
+the bot's name and noreply address, `<bot user id>+shift2eu-agents[bot]@users.noreply.github.com`, then a date.
 
 #### The key under a separate account
 
@@ -397,14 +396,13 @@ never gets (ADR 0031, d): GitHub leaves the list out or returns it empty, and ei
 check therefore reads the repository's `permissions.admin` first, and on a token that is not a repository
 admin it prints `unverified: bypass_actors cannot be verified with this token (not a repository admin):
 run dev/protect-main-check.sh as the maintainer, with your own admin token, from a trusted clone of main (the host
-clone), never the workspace` instead of a verdict. That part is yours: run
-`dev/protect-main-check.sh` from a trusted clone of `main`, logged in to `gh` as yourself with an admin token
-(`gh auth login`), as runbook step 5 does. (Its make target went with the host targets to agents-host,
-issue #916.) A fine-grained personal token reports your role on the repository in `permissions.admin`, not
-what the token itself may do: without Administration on the token, GitHub leaves the bypass list out and
-the check reports `gap: bypass_actors is missing although this token is a repository admin`. A token that
-returned `[]` without being able to see the bypass actors would make the check pass falsely, so run the
-gate check only with `gh auth login`'s token, whose answer runbook step 5 checks once by hand.
+clone), never the workspace` instead of a verdict. That part is yours, with the token `gh auth login` gives
+you, as runbook step 5 does. (Its make target went with the host targets to agents-host, issue #916.) A
+fine-grained personal token reports your role on the repository in `permissions.admin`, not what the token
+itself may do: without Administration on the token, GitHub leaves the bypass list out and the check reports
+`gap: bypass_actors is missing although this token is a repository admin`. A token that returned `[]` without
+being able to see the bypass actors would make the check pass falsely, so run the gate check only with
+`gh auth login`'s token, whose answer runbook step 5 checks once by hand.
 
 A gap always fails the check: the mode that reported gaps without failing a release before the switch-over
 is gone (PRD #161 milestone 3), and its old flag is refused like any other argument (exit 2).
@@ -469,6 +467,7 @@ and IDs in the host clone's `.envrc`. Nothing changes yet.
 ```bash
 # Mac, host clone
 git -C ~/src/shift2eu-host pull --ff-only
+git -C ~/src/shift2eu-host log -1 --oneline   # PASS: milestone 1's merge commit (PRD #161) is the newest on main
 ```
 
 The token mint itself lives in agents-host now (issue #916): check it there.
@@ -2089,9 +2088,9 @@ written into bash's tables `BASH_ALIASES` and `BASH_CMDS` (any bare mention of e
 `echo "${BASH_ALIASES[@]}"` stays allowed); `gh config set` and `clear-cache`, and `gh auth login`, `logout`, `refresh`, `setup-git` and
 `switch` (`gh config get` and `gh auth status` stay allowed); `gh api` with a method other than `GET` (in any
 case), with `-f`, `-F`, `--field`, `--raw-field` or `--input`, or with any quoted option; `make` with the
-targets the list names (agents-host's VM, deck and token targets, and `make worktree`); a `git`, `gh` or `make` command with 512 characters in
-one segment; a `git` or `gh` command with more than eight options before its verb; a `git` or `gh` command
-with a quote or a backslash in a word up to and including its verb, option values included, or a brace
+targets the list names (agents-host's VM, deck and token targets, and `make worktree`); a `git`, `gh` or
+`make` command with 512 characters in one segment; a `git` or `gh` command with more than eight options
+before its verb; a `git` or `gh` command with a quote or a backslash in a word up to and including its verb, option values included, or a brace
 expansion in git's verb (`git {push,}`, `git 'push'`, `git -C "/tmp/a b" push`, `gh pr 'merge' 1`; for
 `gh api` the verb is `api`, so `gh api -H 'Accept: x' <path>` stays allowed); a `git`, `gh` or `make` command
 whose line ends in a backslash-newline; and a command word built by a brace expansion, an ANSI-C or locale
@@ -2130,19 +2129,19 @@ an agent can write (issue #692, ADR 0044's amendment of 2026-11-27). The wrapper
 files and hands pi `--extension` with the installed extension; a copy of either refusal file in the unit's
 folder that is missing or differs is not used for the checks or for `--extension`, and the pane's stderr
 shows one line naming the project and installed paths; the line is expected on a branch that changes one of
-them. pi loads no extension and no trusted setting of the project
-(`--no-extensions`, `--no-approve`, issue #702); the skills it reads by `--skill` are still the branch's text.
-What stays open (ADR 0044, What is left): pi reads the project's settings as data before trust and runs its
-migrations there (a branch's `.pi/hooks` or `.pi/tools` makes it wait for a key); the user-level config under
-`~/.pi/agent` (`settings.json`, `models.json`, `SYSTEM.md`, `APPEND_SYSTEM.md`, `AGENTS.md`) is always
-trusted and writable by any process of the same uid, so a write there runs at the next tester start; and the
-deck's tester command in `.dot-agent-deck.toml` controls pi's later arguments, pinned word for word by
+them. pi loads no extension and no trusted setting of the project (`--no-extensions`, `--no-approve`, issue
+#702); the skills it reads by `--skill` are still the branch's text. What stays open (ADR 0044, What is
+left): pi reads the project's settings as data before trust and runs its migrations there (a branch's
+`.pi/hooks` or `.pi/tools` makes it wait for a key); the user-level config under `~/.pi/agent`
+(`settings.json`, `models.json`, `SYSTEM.md`, `APPEND_SYSTEM.md`, `AGENTS.md`) is always trusted and writable
+by any process of the same uid, so a write there runs at the next tester start; and the deck's tester command
+in `.dot-agent-deck.toml` controls pi's later arguments, pinned word for word by
 `TestPiTesterCommandRunsTheLaunchWrapper`.
 After merging a change to `.pi/extensions/deny-env-printing.ts` or `.pi/deny-env-printing.json`, the
-maintainer carries the merged files into agents-host's copies and reinstalls them in the VM (or rebuilds the VM)
-so the tester starts with them; the merge alone reaches no VM, and
-until then it starts with the copy installed before. Agents never do. Like the gh wrapper, this guards against
-a branch silently changing what the tester starts with; it is no boundary against the VM user, who has sudo.
+maintainer carries the merged files into agents-host's copies and reinstalls them in the VM (or rebuilds the
+VM) so the tester starts with them; the merge alone reaches no VM, and until then it starts with the copy
+installed before. Agents never do. Like the gh wrapper, this guards against a branch silently changing what
+the tester starts with; it is no boundary against the VM user, who has sudo.
 The wrapper:
 
 - refuses to start anything, exiting 1 with a message naming `PATH`, when `PATH` has an empty entry (a
@@ -2205,9 +2204,9 @@ The wrapper:
   `daemon.env`, the App token file and other processes' `/proc/<pid>/environ` stay readable, guarded
   only by pi's refusal: its file tools refuse the App token folder `~/.config/shift2eu` (by path
   and as an ancestor of a `grep` or `find`; a glob may name it) as they refuse the deck's, and its
-  patterns refuse a command naming that folder, the token or identity file or the marker `SHIFT2EU_PI_TESTER`, or starting a command with a cleared or fresh
-  environment (`env -i`, `env -`, `exec -c`, `sudo -i`, `su -l`, `su -`); a program the tester writes
-  and runs can bypass both. Its `gh` and `git push` keep working through the App token file under
+  patterns refuse a command naming that folder, the token or identity file or the marker
+  `SHIFT2EU_PI_TESTER`, or starting a command with a cleared or fresh environment (`env -i`, `env -`,
+  `exec -c`, `sudo -i`, `su -l`, `su -`); a program the tester writes and runs can bypass both. Its `gh` and `git push` keep working through the App token file under
   `HOME` (ADR 0031), not the environment.
 
 The refusal's limits and costs (ADR 0044, the amendment's consequences):
@@ -2235,10 +2234,10 @@ reviewer pane runs pi (its stderr has no `pi-tester:` refusal line and the pane 
 
 pi looks for `fd` at its start: `~/.pi/agent/bin/fd` first, then `fd` and `fdfind` on the `PATH`, and with
 none of them it downloads the latest fd release from GitHub into `~/.pi/agent/bin`, unpinned and unchecked.
-The VM therefore has Ubuntu's `fd-find`, linked as `/usr/local/bin/fd` (installed by agents-host; issue #800). After a rebuild, check
-that a tester or reviewer pane's start shows no `fd not found. Downloading...` line and that
-`~/.pi/agent/bin/fd` does not exist. pi prefers `~/.pi/agent/bin` over the `PATH`, so a copy it downloaded
-earlier would shadow apt's: remove it by hand (`rm -f ~/.pi/agent/bin/fd ~/.pi/agent/bin/rg`).
+The VM therefore has Ubuntu's `fd-find`, linked as `/usr/local/bin/fd` (installed by agents-host; issue
+#800). After a rebuild, check that a tester or reviewer pane's start shows no `fd not found. Downloading...`
+line and that `~/.pi/agent/bin/fd` does not exist. pi prefers `~/.pi/agent/bin` over the `PATH`, so a copy it
+downloaded earlier would shadow apt's: remove it by hand (`rm -f ~/.pi/agent/bin/fd ~/.pi/agent/bin/rg`).
 
 ## Containers and image verification
 
@@ -2277,13 +2276,13 @@ its own platform's image: no QEMU is registered, since that needs root.
 VM user and its subordinate UIDs, so escaping it gains no more than the VM user already has. That holds
 because the VM user already has passwordless `sudo` (Lima's default): there is no root left to protect
 inside the VM. In exchange RootlessKit creates user namespaces, which Ubuntu otherwise restricts because
-they are a common start of kernel privilege escalations; the VM's provisioning (agents-host) adds an AppArmor profile that
-allows it for `/usr/local/nerdctl/bin/rootlesskit` (the same profile Ubuntu ships for
+they are a common start of kernel privilege escalations; the VM's provisioning (agents-host) adds an AppArmor
+profile that allows it for `/usr/local/nerdctl/bin/rootlesskit` (the same profile Ubuntu ships for
 `/usr/bin/rootlesskit`), and any VM process can run that program, so any VM process can create a user
 namespace through it. `uidmap` adds the setuid-root `newuidmap` and `newgidmap`. If `sudo` is ever taken
 away from the VM user, revisit the profile and `uidmap`: they would then be a path towards root. None of
-it reaches the Mac. No registry login or credential helper is configured: pulls are anonymous, and agents never push
-(`release.yml` does). Do not run `nerdctl login` in the VM.
+it reaches the Mac. No registry login or credential helper is configured: pulls are anonymous, and agents
+never push (`release.yml` does). Do not run `nerdctl login` in the VM.
 
 In a rootless runtime, container UID 0 is the VM user, not root. To let a container read your `0600`
 inventory, run it with `--user 0:0` rather than the `--user "$(id -u):$(id -g)"` of
