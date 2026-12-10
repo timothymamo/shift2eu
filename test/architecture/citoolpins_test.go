@@ -72,11 +72,11 @@ func TestNoCIToolingNamesTheVMTemplate(t *testing.T) {
 	}
 
 	// The positive control (issue #913's review): the walk must find the name
-	// where a workflow or a test would hold it, and skip exactly the two places
-	// that are the host's - test/devenv and .github/workflows/vm-tools.yml - and
-	// the files that are no workflow. A walk that reads nothing, or one that
-	// reads the wrong files, fails here instead of passing the check above by
-	// finding nothing.
+	// where a workflow - .yml or .yaml, GitHub runs both - or a test would hold
+	// it, and skip exactly the two places that are the host's - test/devenv and
+	// .github/workflows/vm-tools.yml - and the files that are no workflow. A
+	// walk that reads nothing, or one that reads the wrong files, fails here
+	// instead of passing the check above by finding nothing.
 	t.Run("a temporary tree", func(t *testing.T) {
 		t.Parallel()
 
@@ -85,9 +85,10 @@ func TestNoCIToolingNamesTheVMTemplate(t *testing.T) {
 		for _, rel := range []string{
 			"test/notes.md",
 			"test/devenv/notes.md",
+			".github/workflows/notes.md",
 			".github/workflows/notes.yml",
-			".github/workflows/vm-tools.yml",
 			".github/workflows/notes.yaml",
+			".github/workflows/vm-tools.yml",
 		} {
 			path := filepath.Join(base, filepath.FromSlash(rel))
 
@@ -106,7 +107,7 @@ func TestNoCIToolingNamesTheVMTemplate(t *testing.T) {
 			scanned int
 		}{
 			{dir: "test", named: []string{"test/notes.md"}, scanned: 1},
-			{dir: ".github/workflows", named: []string{".github/workflows/notes.yml"}, scanned: 1},
+			{dir: ".github/workflows", named: []string{".github/workflows/notes.yaml", ".github/workflows/notes.yml"}, scanned: 2},
 		} {
 			t.Run(tc.dir, func(t *testing.T) {
 				t.Parallel()
@@ -141,8 +142,9 @@ type toolingWalk struct {
 // toolingFilesNaming returns what walking dir, a tree under base, found: the
 // files that hold name, and how many files the walk read. It reads every
 // regular file, except the host tooling's own (test/devenv) and, in
-// .github/workflows, every file but the workflows themselves and vm-tools.yml.
-// It walks through an os.Root, so no path it reads can reach outside dir.
+// .github/workflows, every file but the workflows themselves - .yml and .yaml,
+// the two extensions GitHub runs - and vm-tools.yml. It walks through an
+// os.Root, so no path it reads can reach outside dir.
 func toolingFilesNaming(base, dir, name string) (toolingWalk, error) {
 	root, err := os.OpenRoot(filepath.Join(base, filepath.FromSlash(dir)))
 	if err != nil {
@@ -166,7 +168,10 @@ func toolingFilesNaming(base, dir, name string) (toolingWalk, error) {
 		case !d.Type().IsRegular():
 			return nil
 		case dir == ".github/workflows":
-			if filepath.Ext(rel) != ".yml" || rel == "vm-tools.yml" {
+			// GitHub runs a workflow whatever extension it has, .yml or .yaml,
+			// so a pin a maintainer moved into a .yaml file is read too
+			// (issue #913's review).
+			if ext := filepath.Ext(rel); (ext != ".yml" && ext != ".yaml") || rel == "vm-tools.yml" {
 				return nil
 			}
 		}
@@ -329,6 +334,18 @@ func TestWorkflowsSharingAToolPinAgree(t *testing.T) {
 	// unprefixed is the same release written without its leading v.
 	unprefixed := func(value string) string { return strings.TrimPrefix(value, "v") }
 
+	// auditWithoutV is the scheduled audit's document with its COSIGN_VERSION
+	// written as the other spelling of the release release.yml's
+	// cosign-release names. It is a case only while the rewrite changes the
+	// document: once the audit's pin lost its leading v the rewrite would be a
+	// no-op, and the case would quietly repeat the first one instead of pinning
+	// the two spellings (issue #913's review).
+	auditWithoutV := ciToolPinRewritten(audit, cosignVersionPin, unprefixed)
+
+	if auditWithoutV == audit {
+		t.Fatalf("removing a leading v from %s's COSIGN_VERSION changed nothing, so the case that pins the two spellings of one release would repeat the first one: that case rests on %s naming its release with a leading v, as v<release>, and it no longer does (issue #913)", auditWorkflow, auditWorkflow)
+	}
+
 	for _, tc := range []struct {
 		name string
 		pins []ciToolPin
@@ -338,7 +355,7 @@ func TestWorkflowsSharingAToolPinAgree(t *testing.T) {
 	}{
 		{name: "the scheduled audit's cosign is the release's", pins: cosignPins(release, audit), agree: true},
 		{name: "the scheduled audit's govulncheck is security.yml's", pins: govulncheckPins(security, audit), agree: true},
-		{name: "a v on one side alone names the same release", pins: cosignPins(release, ciToolPinRewritten(audit, cosignVersionPin, unprefixed)), agree: true},
+		{name: "a v on one side alone names the same release", pins: cosignPins(release, auditWithoutV), agree: true},
 		{name: "release.yml's cosign bumped alone is refused", pins: cosignPins(ciToolPinRewritten(release, cosignReleasePin, moved), audit)},
 		{name: "release.yml's second cosign-installer step bumped alone is refused", pins: cosignPins(ciToolPinRewritten(release, cosignReleasePin, movedButFirst()), audit)},
 		{name: "the scheduled audit's cosign bumped alone is refused", pins: cosignPins(release, ciToolPinRewritten(audit, cosignVersionPin, moved))},
