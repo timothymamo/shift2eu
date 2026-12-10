@@ -17,6 +17,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -1110,6 +1112,271 @@ func TestProjectClaudeSettingsRefusesTheUnwantedCommands(t *testing.T) {
 			if !matched {
 				t.Errorf("%s: no rule of permissions.deny refuses the command %q, which runs the 1Password CLI or changes what the notifier's timer runs, and so reaches every item of the vault or the folder of the Telegram pair (CLAUDE.md rule 3, issue #746, issue #754)",
 					claudeProjectSettingsPath, command)
+			}
+		})
+	}
+}
+
+// claudeAllowRuleRefusals returns one finding per allow rule and command of the refused list the rule matches: each
+// `Bash` rule is read with claudeBashRuleMatches, exactly as the deny rules above are, so the finding names the entry
+// that hands a refused command back by its shape and the command it reaches. A rule that is no `Bash` rule (a
+// WebFetch or a WebSearch entry, say) refuses nothing and is skipped.
+func claudeAllowRuleRefusals(allow, refused []string) []string {
+	// The findings stay nil when the rules reach nothing, so a passing row compares equal to the table's empty want.
+	var findings []string
+
+	for _, rule := range allow {
+		content, ok := claudeBashRuleContent(rule)
+		if !ok {
+			continue
+		}
+
+		for _, command := range refused {
+			if claudeBashRuleMatches(content, command) {
+				findings = append(findings, fmt.Sprintf("%s matches the refused command %q", rule, command))
+			}
+		}
+	}
+
+	return findings
+}
+
+// TestProjectClaudeSettingsAllowListRefusesNoRefusedCommand pins the allow list against the deny list's own tables
+// (issue #918 item 4, review round 1): every `Bash` rule of permissions.allow is read with claudeBashRuleMatches, as
+// Claude Code reads it, against every command the tables above list as refused, and a rule that matches one hands
+// that command back - `Bash(make *)` reaches `make -p`, `Bash(sudo *)` a sudo of the user manager's verbs,
+// `Bash(*otelcol*)` the Collector's key file - so a file that refuses a command by its name would hand it back by a
+// rule's shape, and a reader of the two lists takes them for entries that cannot both stand. The refused commands
+// are the two tables the tests above pin, so a command added there is checked here as well.
+//
+// The first row is the file itself, whose rules must reach none of them. The rows after it feed the check rules that
+// do reach one - `Bash(make *)`, `Bash(sudo *)` and `Bash(*otelcol*)`, each a widening the review asked this guard
+// for - so the check is shown to catch them without an edit to the settings file, and each row's refused command is
+// one the real deny list refuses (by `Bash(make -p*)`, by the refused table's own sudo row, and by
+// `Bash(*cat */etc/shift2eu/otelcol.env*)`).
+func TestProjectClaudeSettingsAllowListRefusesNoRefusedCommand(t *testing.T) {
+	t.Parallel()
+
+	data := readRepositoryFile(t, claudeProjectSettingsPath)
+
+	doc, err := decodeJSONDocument(data)
+	if err != nil {
+		t.Fatalf("%s: %v", claudeProjectSettingsPath, err)
+	}
+
+	allow, _ := projectPermissionRules(t, doc)
+
+	rules := make([]string, 0, len(allow))
+	for rule := range allow {
+		rules = append(rules, rule)
+	}
+
+	slices.Sort(rules)
+
+	// The parity commands are built from the pi tables' own spellings, as the refused-commands test above reads them:
+	// a spelling either agent's denial refuses is one no allow rule of this file may hand back.
+	refused := make([]string, 0, len(claudeProjectRefusedCommands))
+	refused = append(refused, claudeProjectRefusedCommands...)
+	refused = append(refused, claudeProjectSystemdParityCommands()...)
+
+	tests := []struct {
+		name    string
+		allow   []string
+		refused []string
+		// want are the findings the check must report, one per rule and command it catches, in the allow list's and
+		// then the refused list's order: an empty row is the check's pass.
+		want []string
+	}{
+		{
+			name:    "the project's own allow list",
+			allow:   rules,
+			refused: refused,
+		},
+		{
+			name:    "a wildcard make rule, which reaches the command the deny list refuses behind make",
+			allow:   []string{"Bash(make *)"},
+			refused: []string{"make check && o''p whoami", "make -p"},
+			want: []string{
+				`Bash(make *) matches the refused command "make check && o''p whoami"`,
+				`Bash(make *) matches the refused command "make -p"`,
+			},
+		},
+		{
+			name:    "a wildcard sudo rule, which reaches the sudo the deny list refuses",
+			allow:   []string{"Bash(sudo *)"},
+			refused: []string{"sudo systemctl edit x.service"},
+			want:    []string{`Bash(sudo *) matches the refused command "sudo systemctl edit x.service"`},
+		},
+		{
+			name:    "a rule naming the Collector's folder anywhere, which reaches its key file",
+			allow:   []string{"Bash(*otelcol*)"},
+			refused: []string{"cat /etc/shift2eu/otelcol.env"},
+			want:    []string{`Bash(*otelcol*) matches the refused command "cat /etc/shift2eu/otelcol.env"`},
+		},
+		{
+			name:    "a rule that names no refused command",
+			allow:   []string{"Bash(make lint-core)", "WebSearch"},
+			refused: refused,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if diff := cmp.Diff(tc.want, claudeAllowRuleRefusals(tc.allow, tc.refused)); diff != "" {
+				t.Errorf("%s: the rules of permissions.allow and the commands the deny list's tables refuse (-want +got): a rule that reaches a refused command hands it back by its shape, so the allow list contradicts the denial beside it (issue #918, review round 1):\n%s",
+					claudeProjectSettingsPath, diff)
+			}
+		})
+	}
+}
+
+// makefileTargetDeclaration matches a target declaration of a make source: a target word at the start of its own line
+// and the colon after it, and not an assignment's `:=`, whose colon has a `=` after it once the spaces are crossed. A
+// declaration continues with a prerequisite, the `##` help comment make help reads, or the end of the line; a
+// variable's name, an `include` line and a recipe's tab-indented line declare no target.
+var makefileTargetDeclaration = regexp.MustCompile(`(?m)^([A-Za-z0-9][A-Za-z0-9_.-]*)[ \t]*:(?:[ \t]+[^=]|[ \t]*$)`)
+
+// claudeDeclaredMakeTargets returns every target the make sources declare, keyed by the target word: the sources are
+// the Makefile and the mk/ files it includes (readMakeSources), so a target of a file make never includes is no
+// target here either.
+func claudeDeclaredMakeTargets(sources map[string]string) map[string]struct{} {
+	targets := make(map[string]struct{})
+
+	for _, body := range sources {
+		for _, match := range makefileTargetDeclaration.FindAllStringSubmatch(body, -1) {
+			targets[match[1]] = struct{}{}
+		}
+	}
+
+	return targets
+}
+
+// claudeMakeTargetWord returns the word a `Bash(make <word>)` allow entry names after make, and reports false for an
+// entry that is no such rule: another tool's rule, a rule naming no word after make, or one naming two (a variable's
+// assignment beside the target, say), which this check leaves to the reader. The word of a wildcard entry is the
+// wildcard itself, which no declaration holds.
+func claudeMakeTargetWord(rule string) (string, bool) {
+	content, ok := claudeBashRuleContent(rule)
+	if !ok {
+		return "", false
+	}
+
+	words := strings.Fields(content)
+	if len(words) != 2 || words[0] != "make" {
+		return "", false
+	}
+
+	return words[1], true
+}
+
+// claudeAllowRulesNamingNoMakeTarget returns one finding per `Bash(make <word>)` allow entry whose word no target
+// declaration of the make sources holds: a typo'd or invented target reads as permission for the target its speller
+// meant, and grants a make invocation that fails, while a wildcard in the target's place grants every target the
+// file declares and every flag make reads.
+func claudeAllowRulesNamingNoMakeTarget(allow []string, targets map[string]struct{}) []string {
+	// The findings stay nil when every entry names a declared target, so a passing row compares equal to the table's
+	// empty want.
+	var findings []string
+
+	for _, rule := range allow {
+		word, ok := claudeMakeTargetWord(rule)
+		if !ok {
+			continue
+		}
+
+		if _, declared := targets[word]; declared {
+			continue
+		}
+
+		findings = append(findings, fmt.Sprintf("%s names the word %q, which no target declaration of the Makefile or the mk/ files it includes holds", rule, word))
+	}
+
+	return findings
+}
+
+// TestProjectClaudeSettingsAllowListNamesDeclaredMakeTargets pins the other shape a widened allow entry of issue
+// #918's review round 1 hides: a `Bash(make <target>)` entry whose target the Makefile does not declare. The word is
+// looked up in the targets the Makefile and the mk/ files it includes declare, read from the files themselves
+// (readMakeSources) and never by running make, so `Bash(make lintcore)` - a typo for `lint-core` - fails here instead
+// of reading as permission for a target that does not exist, and `Bash(make *)` fails for the flags and targets it
+// spans.
+//
+// The first row is the file itself, whose make entries must all name a declared target: `lint-core` from the
+// Makefile's own core, `cover` and `tidy` from the go pack, `test-e2e` from the same, and the rows after it feed the
+// check entries that must fail it - the typo `Bash(make lintcore)`, a wildcard in the target's place, and a declared
+// target of an included mk/ file, which shows the check reads those files rather than the Makefile alone.
+func TestProjectClaudeSettingsAllowListNamesDeclaredMakeTargets(t *testing.T) {
+	t.Parallel()
+
+	root, err := filepath.Abs(repoRoot)
+	if err != nil {
+		t.Fatalf("resolve %q: %v", repoRoot, err)
+	}
+
+	targets := claudeDeclaredMakeTargets(readMakeSources(t, root))
+
+	data := readRepositoryFile(t, claudeProjectSettingsPath)
+
+	doc, err := decodeJSONDocument(data)
+	if err != nil {
+		t.Fatalf("%s: %v", claudeProjectSettingsPath, err)
+	}
+
+	allow, _ := projectPermissionRules(t, doc)
+
+	rules := make([]string, 0, len(allow))
+	for rule := range allow {
+		rules = append(rules, rule)
+	}
+
+	slices.Sort(rules)
+
+	tests := []struct {
+		name   string
+		allow  []string
+		target map[string]struct{}
+		// want are the findings the check must report, one per entry whose word no declaration holds: an empty row is
+		// the check's pass.
+		want []string
+	}{
+		{
+			name:   "the project's own allow list",
+			allow:  rules,
+			target: targets,
+		},
+		{
+			name:   "a target the Makefile does not declare",
+			allow:  []string{"Bash(make lintcore)"},
+			target: targets,
+			want:   []string{`Bash(make lintcore) names the word "lintcore", which no target declaration of the Makefile or the mk/ files it includes holds`},
+		},
+		{
+			name:   "a wildcard in the target's place",
+			allow:  []string{"Bash(make *)"},
+			target: targets,
+			want:   []string{`Bash(make *) names the word "*", which no target declaration of the Makefile or the mk/ files it includes holds`},
+		},
+		{
+			name:   "a target of an mk/ file the Makefile includes",
+			allow:  []string{"Bash(make test-bash32)"},
+			target: targets,
+		},
+		{
+			name:   "an entry that names no make target",
+			allow:  []string{"Bash(go build *)", "Bash(dot-agent-deck work-done *)"},
+			target: targets,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if diff := cmp.Diff(tc.want, claudeAllowRulesNamingNoMakeTarget(tc.allow, tc.target)); diff != "" {
+				t.Errorf("%s: the `Bash(make <target>)` entries of permissions.allow and the targets the Makefile and its mk/ files declare (-want +got): an entry whose target no declaration holds reads as permission for a target that does not exist (issue #918, review round 1):\n%s",
+					claudeProjectSettingsPath, diff)
 			}
 		})
 	}
