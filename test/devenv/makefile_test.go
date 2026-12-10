@@ -158,7 +158,7 @@ func TestMakefileHasNoHostTargets(t *testing.T) {
 		}
 	}
 
-	for _, guard := range []string{"HOST_TARGETS", "ENVRC_GUARD", "LIMA_INSTANCE", "WORKSPACE_REPO"} {
+	for _, guard := range []string{"HOST_TARGETS", "ENVRC_GUARD", "LIMA_INSTANCE", "WORKSPACE_REPO", "VM_ENV", "VM_SHELL_ENV", "REPO_ROOT"} {
 		if _, ok := makeVariable(body, guard); ok {
 			t.Errorf("the Makefile still assigns %s, a guard of the host targets that moved to agents-host (issue #916)", guard)
 		}

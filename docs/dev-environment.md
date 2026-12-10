@@ -331,7 +331,8 @@ writes them, and the bot's identity, into the VM:
 | `~/.config/shift2eu/agents-app-token` | The token, then its expiry in Unix seconds, five minutes before GitHub's | `gh`, on every call |
 | `~/.config/shift2eu/agents-app-identity` | `<slug>[bot]`, then `<bot user id>+<slug>[bot]@users.noreply.github.com` | The mint, which sets it as the VM user's git identity |
 
-`/usr/local/bin/gh` is a root-owned wrapper; the real gh is `/usr/local/libexec/shift2eu/gh`. With the token
+`/usr/local/bin/gh` is a root-owned wrapper; the real gh is `/usr/local/libexec/shift2eu/gh` (both installed by
+agents-host). With the token
 file it runs gh with that token as `GH_TOKEN` and unsets the other GitHub token variables gh reads first;
 without the file, or with one that is expired, malformed or not mode 0600, it fails without running gh and
 names the file. There is no fallback (PRD #161 milestone 3). The git credential helper calls the wrapper, so
@@ -395,7 +396,8 @@ GitHub returns a ruleset's bypass list only to a token that may change the rules
 never gets (ADR 0031, d): GitHub leaves the list out or returns it empty, and either proves nothing. The
 check therefore reads the repository's `permissions.admin` first, and on a token that is not a repository
 admin it prints `unverified: bypass_actors cannot be verified with this token (not a repository admin):
-run dev/protect-main-check.sh as the maintainer` instead of a verdict. That part is yours: run
+run dev/protect-main-check.sh as the maintainer, with your own admin token, from a trusted clone of main (the host
+clone), never the workspace` instead of a verdict. That part is yours: run
 `dev/protect-main-check.sh` from a trusted clone of `main`, logged in to `gh` as yourself with an admin token
 (`gh auth login`), as runbook step 5 does. (Its make target went with the host targets to agents-host,
 issue #916.) A fine-grained personal token reports your role on the repository in `permissions.admin`, not
@@ -467,8 +469,9 @@ and IDs in the host clone's `.envrc`. Nothing changes yet.
 ```bash
 # Mac, host clone
 git -C ~/src/shift2eu-host pull --ff-only
-# PASS: the token mint is there (agents-host now)
 ```
+
+The token mint itself lives in agents-host now (issue #916): check it there.
 
 *Roll back:* nothing is enforced; until milestone 3, without a token file the VM went on with your
 personal token, `GITHUB_TOKEN`.
@@ -2136,7 +2139,8 @@ trusted and writable by any process of the same uid, so a write there runs at th
 deck's tester command in `.dot-agent-deck.toml` controls pi's later arguments, pinned word for word by
 `TestPiTesterCommandRunsTheLaunchWrapper`.
 After merging a change to `.pi/extensions/deny-env-printing.ts` or `.pi/deny-env-printing.json`, the
-maintainer reinstalls them in the VM from agents-host (or rebuilds the VM) so the tester starts with them;
+maintainer carries the merged files into agents-host's copies and reinstalls them in the VM (or rebuilds the VM)
+so the tester starts with them; the merge alone reaches no VM, and
 until then it starts with the copy installed before. Agents never do. Like the gh wrapper, this guards against
 a branch silently changing what the tester starts with; it is no boundary against the VM user, who has sudo.
 The wrapper:
@@ -2231,7 +2235,7 @@ reviewer pane runs pi (its stderr has no `pi-tester:` refusal line and the pane 
 
 pi looks for `fd` at its start: `~/.pi/agent/bin/fd` first, then `fd` and `fdfind` on the `PATH`, and with
 none of them it downloads the latest fd release from GitHub into `~/.pi/agent/bin`, unpinned and unchecked.
-The VM therefore has Ubuntu's `fd-find`, linked as `/usr/local/bin/fd` (issue #800). After a rebuild, check
+The VM therefore has Ubuntu's `fd-find`, linked as `/usr/local/bin/fd` (installed by agents-host; issue #800). After a rebuild, check
 that a tester or reviewer pane's start shows no `fd not found. Downloading...` line and that
 `~/.pi/agent/bin/fd` does not exist. pi prefers `~/.pi/agent/bin` over the `PATH`, so a copy it downloaded
 earlier would shadow apt's: remove it by hand (`rm -f ~/.pi/agent/bin/fd ~/.pi/agent/bin/rg`).
@@ -2273,7 +2277,7 @@ its own platform's image: no QEMU is registered, since that needs root.
 VM user and its subordinate UIDs, so escaping it gains no more than the VM user already has. That holds
 because the VM user already has passwordless `sudo` (Lima's default): there is no root left to protect
 inside the VM. In exchange RootlessKit creates user namespaces, which Ubuntu otherwise restricts because
-they are a common start of kernel privilege escalations; the VM's provisioning adds an AppArmor profile that
+they are a common start of kernel privilege escalations; the VM's provisioning (agents-host) adds an AppArmor profile that
 allows it for `/usr/local/nerdctl/bin/rootlesskit` (the same profile Ubuntu ships for
 `/usr/bin/rootlesskit`), and any VM process can run that program, so any VM process can create a user
 namespace through it. `uidmap` adds the setuid-root `newuidmap` and `newgidmap`. If `sudo` is ever taken

@@ -10,7 +10,9 @@
 // and recipe-comment conventions (makefile_test.go, issues #242, #337 and
 // #437), the targets make test, make test-browser, make site-programs and make
 // worktree run, the gate check dev/protect-main-check.sh (gatecheck_test.go,
-// gatefiles_test.go), the deck roles' models (deckmodels_test.go), and that
+// gatefiles_test.go), the deck's role commands in .dot-agent-deck.toml: every
+// role's model and the pi roles' commands word for word with their agent line
+// (deckmodels_test.go), and that
 // dev/infra-rules.sh holds the static rules of infra/'s OpenTofu
 // configuration (infrarules_test.go, issue #422).
 //

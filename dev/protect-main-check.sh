@@ -27,7 +27,8 @@
 #   2  it could not check: jq is not on PATH or does not run, gh failed on a read, there is not exactly one
 #      ruleset named Protect main with a numeric id, an answer is not what GitHub documents, or an argument
 #      was given (it takes none)
-#   3  no gap, but at least one check is unverified: the maintainer runs it again, with their own token
+#   3  no gap, but at least one check is unverified: the maintainer runs it again, with their own admin token,
+#      from a trusted clone of main (the host clone), never the workspace
 #
 # A gap always fails: the transition mode of the time before the switch-over is gone (PRD #161 milestone 3),
 # so its old flag is refused like any other argument.
@@ -164,7 +165,7 @@ ruleset_report="$(printf '%s\n' "${ruleset}" | jq 2>/dev/null -r --argjson repo 
       elif $actors != null and ($actors | length) > 0 then "gap: bypass_actors is not empty: "
         + ([$actors[] | "\(.actor_type | clean) \(.actor_id | clean) (\(.bypass_mode | clean))"] | join(", "))
       elif ($repo.admin | not) then
-        "unverified: bypass_actors cannot be verified with this token (not a repository admin): run dev/protect-main-check.sh as the maintainer"
+        "unverified: bypass_actors cannot be verified with this token (not a repository admin): run dev/protect-main-check.sh as the maintainer, with your own admin token, from a trusted clone of main (the host clone), never the workspace"
       elif $actors == null then "gap: bypass_actors is missing although this token is a repository admin"
       else "ok: bypass_actors is empty"
       end),

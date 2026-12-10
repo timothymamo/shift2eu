@@ -1573,9 +1573,10 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		"find . -exec bash -n {} \\;",
 		"find . -execdir gofumpt -l {} \\;",
 		// The Collector's own work (PRD #646 M1 and M1.4): reading its journal prints no value, so the refusal
-		// of the key file, of the unit's environment and of print-config must not reach it.
-		"go test ./test/devenv -run Otelcol",
-		"go test ./test/devenv -run Telemetry",
+		// of the key file, of the unit's environment and of print-config must not reach it. A search of the
+		// repository for the key file's name reads no file under /etc/shift2eu, so a refusal broadened to every
+		// mention of otelcol.env is caught here.
+		"grep -rn otelcol.env docs/",
 		"journalctl -u otelcol",
 		"journalctl -u otelcol -n 50 --no-pager",
 		// A search of the repository for the folder's name, and a test run naming the Collector: neither has a

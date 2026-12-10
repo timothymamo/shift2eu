@@ -122,5 +122,5 @@ The refresh is not changed.
 - Amended (2026-12-10, issue #916): `dev/vm-boot-launchd.sh`, `dev/lima.yaml` and the targets
   `vm-boot-install`, `vm-boot-uninstall`, `vm-up` and `vm-stop` moved to agents-host, the repository the VM
   is now built from, and were removed from this repository. The decision stands; the boot LaunchDaemon now
-  lives in agents-host, and so does its runbook, which point 2 names as the section "The VM at boot as a
-  LaunchDaemon" of `docs/dev-environment.md`.
+  lives in agents-host, and so does its runbook: the section "The VM at boot as a LaunchDaemon" that point 2
+  names, which `docs/dev-environment.md` used to hold, now lives with agents-host.

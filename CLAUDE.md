@@ -213,7 +213,8 @@ for its checks or for `--extension` and names them in one line. The wrapper star
 and the deck's extension by `--extension`; it drops an `--approve` or `-a` with one line, keeps the other
 agents' keys out of pi's environment (and, with its marker, out of login shells) and refuses to start pi
 unless node loads the installed extension (issue #662). After a merge that changes
-either refusal file the maintainer reinstalls them in the VM from agents-host (or rebuilds the VM); agents never do. Both
+either refusal file the maintainer carries the merged files into agents-host's copies and reinstalls them in the VM
+(or rebuilds the VM); a merge alone reaches no VM, and agents never do either step. Both
 roles still run as the same user, so the keys file and the App token file stay readable to them, guarded only by
 the deny patterns.
 
