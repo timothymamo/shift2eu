@@ -355,6 +355,27 @@ const (
 	// download step checked, under its own timeout and with its exit recorded:
 	// the anchor the cases that put a later Go command in its place use.
 	auditActionlint = "timeout 5m actionlint -format '{{json .}}' > \"${out}/actionlint.json\" 2> \"${out}/actionlint.stderr\" || rc=$?\n"
+	// auditChecksActionlintVersion and auditChecksActionlintDigest are the
+	// download step's actionlint pins as the accepted shape writes them, each with
+	// the Renovate comment above it: the release the step downloads, checksums and
+	// puts on PATH for row 5 to run by the word the shell resolves (issue #918,
+	// item 1). They are two constants so that a case can drop either one alone.
+	auditChecksActionlintVersion = "          # The release dev/actionlint.sh pins (docs/adr/0057); ACTIONLINT_SHA256 is its\n" +
+		"          # linux_amd64 archive's.\n" +
+		"          # renovate: datasource=github-releases depName=rhysd/actionlint\n" +
+		"          ACTIONLINT_VERSION: v1.7.11\n"
+	auditChecksActionlintDigest = "          # renovate: datasource=github-release-attachments depName=rhysd/actionlint digestVersion=v1.7.11\n" +
+		"          ACTIONLINT_SHA256: \"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\"\n"
+	// auditChecksActionlintDownload and auditChecksActionlintGuard are that
+	// download: the curl of the release, and the guard that compares the archive
+	// with the pin before the tar puts the binary on PATH. A download step without
+	// either fetches an actionlint no pin covers, or fails with sha256sum's own
+	// line, and row 5 runs whatever actionlint PATH then holds.
+	auditChecksActionlintDownload = "          curl -fsSLo \"${RUNNER_TEMP}/actionlint.tar.gz\" \"https://github.com/rhysd/actionlint/releases/download/${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION#v}_linux_amd64.tar.gz\"\n"
+	auditChecksActionlintGuard    = "          if ! echo \"${ACTIONLINT_SHA256}  ${RUNNER_TEMP}/actionlint.tar.gz\" | sha256sum --check --strict -; then\n" +
+		"            echo \"::error title=Audit checks::actionlint's checksum differs from its pin: see runbook step 11\"\n" +
+		"            exit 1\n" +
+		"          fi\n"
 	// auditWrapperBuild is the model job's own Go command, the wrapper's build.
 	auditWrapperBuild = "GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o \"${RUNNER_TEMP}/audit-exec\" ./ci/auditexec\n"
 	// auditWrapperInstall is the model job's installation of the wrapper, root-owned
@@ -1542,7 +1563,7 @@ type auditChecksum struct {
 }
 
 // auditChecksums are the accepted fixture's tool downloads, in the order the
-// steps run them: the checks job's four, the model job's three and the publish
+// steps run them: the checks job's five, the model job's three and the publish
 // job's one. Each download is one guard of its own, so a case per download is
 // what holds every one of them: a step whose guard is required once would still
 // accept a download left bare. The two artifacts' zips are no tool pin: their
@@ -1552,6 +1573,7 @@ var auditChecksums = []auditChecksum{
 	{"checks", "gitleaks", "GITLEAKS_SHA256", "gitleaks.tar.gz"},
 	{"checks", "osv-scanner", "OSV_SCANNER_SHA256", "osv-scanner"},
 	{"checks", "zizmor", "ZIZMOR_SHA256", "zizmor.tar.gz"},
+	{"checks", "actionlint", "ACTIONLINT_SHA256", "actionlint.tar.gz"},
 	{"checks", "age", "AGE_SHA256", "age.tar.gz"},
 	{"model", "bubblewrap", "BUBBLEWRAP_DEB_SHA256", "bubblewrap.deb"},
 	{"model", "socat", "SOCAT_DEB_SHA256", "socat.deb"},
@@ -2614,15 +2636,19 @@ func TestAuditWorkflow(t *testing.T) {
 
 		// Modules are fetched once, and every later Go command runs offline
 		// against what it fetched: a later command that downloads its own module
-		// is one no checksum in the workflow pins.
+		// is one no checksum in the workflow pins. The anchor is row 5's actionlint
+		// run, and the command that takes its place is the repository's own pin
+		// check, a Go command of the module: no tool's module to name, which is what
+		// keeps the cases about the two variables and not about a module the tree
+		// no longer holds (issue #918, item 1).
 		{
 			name:     "a later Go command without GOFLAGS",
-			workflow: mutate(t, acceptedWorkflow, auditActionlint, "GOPROXY=off go -C tools run github.com/rhysd/actionlint/cmd/actionlint ../.github/workflows\n"),
+			workflow: mutate(t, acceptedWorkflow, auditActionlint, "GOPROXY=off go run ./ci/claudecodepin\n"),
 			wantIn:   "GOFLAGS",
 		},
 		{
 			name:     "a later Go command without GOPROXY",
-			workflow: mutate(t, acceptedWorkflow, auditActionlint, "GOFLAGS=-mod=readonly go -C tools run github.com/rhysd/actionlint/cmd/actionlint ../.github/workflows\n"),
+			workflow: mutate(t, acceptedWorkflow, auditActionlint, "GOFLAGS=-mod=readonly go run ./ci/claudecodepin\n"),
 			wantIn:   "GOPROXY",
 		},
 
@@ -2690,6 +2716,29 @@ func TestAuditWorkflow(t *testing.T) {
 			name:     "a downloaded tool without a SHA-256",
 			workflow: mutate(t, acceptedWorkflow, auditPublishGitleaks, "          # renovate: datasource=github-releases depName=gitleaks/gitleaks\n          GITLEAKS_VERSION: v8.30.0\n        run: |\n"),
 			wantIn:   "SHA-256",
+		},
+		// The checks job runs each of its tools by the word the shell resolves
+		// through PATH, so each tool's release must be downloaded, compared with its
+		// pin and put on PATH in the step before: a later step's actionlint is the
+		// release's own only while its curl and its guard are there, and a pin with
+		// no download behind it pins nothing (issue #918, item 1). The SHA-256 case
+		// is the one pins() already holds for every downloaded tool, gitleaks,
+		// osv-scanner and zizmor among them; the download and its guard are what no
+		// rule held, so a workflow that dropped them ran an actionlint no pin covers.
+		{
+			name:     "actionlint's download without its curl",
+			workflow: mutate(t, acceptedWorkflow, auditChecksActionlintDownload, ""),
+			wantIn:   "actionlint",
+		},
+		{
+			name:     "actionlint's download without its checksum guard",
+			workflow: mutate(t, acceptedWorkflow, auditChecksActionlintGuard, ""),
+			wantIn:   "actionlint",
+		},
+		{
+			name:     "actionlint's version pinned without its SHA-256",
+			workflow: mutate(t, acceptedWorkflow, auditChecksActionlintDigest, ""),
+			wantIn:   "ACTIONLINT_SHA256",
 		},
 
 		// Review round 1, findings F1, F2 and F4 to F12: the checks the reviewer and

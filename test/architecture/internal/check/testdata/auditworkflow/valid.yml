@@ -93,6 +93,12 @@ jobs:
           ZIZMOR_VERSION: v1.19.0
           # renovate: datasource=github-release-attachments depName=zizmorcore/zizmor digestVersion=v1.19.0
           ZIZMOR_SHA256: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          # The release dev/actionlint.sh pins (docs/adr/0057); ACTIONLINT_SHA256 is its
+          # linux_amd64 archive's.
+          # renovate: datasource=github-releases depName=rhysd/actionlint
+          ACTIONLINT_VERSION: v1.7.11
+          # renovate: datasource=github-release-attachments depName=rhysd/actionlint digestVersion=v1.7.11
+          ACTIONLINT_SHA256: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
           # renovate: datasource=github-releases depName=FiloSottile/age
           AGE_VERSION: v1.3.1
           # renovate: datasource=github-release-attachments depName=FiloSottile/age digestVersion=v1.3.1
@@ -137,6 +143,12 @@ jobs:
             exit 1
           fi
           tar -C "${bin}" -xzf "${RUNNER_TEMP}/zizmor.tar.gz" zizmor
+          curl -fsSLo "${RUNNER_TEMP}/actionlint.tar.gz" "https://github.com/rhysd/actionlint/releases/download/${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION#v}_linux_amd64.tar.gz"
+          if ! echo "${ACTIONLINT_SHA256}  ${RUNNER_TEMP}/actionlint.tar.gz" | sha256sum --check --strict -; then
+            echo "::error title=Audit checks::actionlint's checksum differs from its pin: see runbook step 11"
+            exit 1
+          fi
+          tar -C "${bin}" -xzf "${RUNNER_TEMP}/actionlint.tar.gz" actionlint
           curl -fsSLo "${RUNNER_TEMP}/age.tar.gz" "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION#v}-linux-amd64.tar.gz"
           if ! echo "${AGE_SHA256}  ${RUNNER_TEMP}/age.tar.gz" | sha256sum --check --strict -; then
             echo "::error title=Audit checks::age's checksum differs from its pin: see runbook step 11"
