@@ -160,6 +160,8 @@ claude -p --model claude-sonnet-5-5 --output-format json --safe-mode --tools ""
 - **Its instructions are `main`'s**: `CLAUDE.md`, `.claude/skills/review-change/SKILL.md` and
   `.claude/skills/security-audit/SKILL.md`, read from the `main` checkout. A pull request that edits the
   workflow, the program, the prompt or the skills is reviewed by `main`'s versions of them.
+  (Amended by issue #918: `.claude/skills/review-change/PROJECT.md` and
+  `.claude/skills/security-audit/PROJECT.md` are read from the `main` checkout too.)
 
 **Where the code lives, and why the architecture rules still hold.**
 
@@ -435,6 +437,8 @@ the trigger option below are the levers.
 - The system prompt holds the trusted text alone: the reviewer's task, `CLAUDE.md` and the two skills
   (each in a labelled section), what it cannot do (it has no tools: it runs no command and reads no
   file; the skills' commands describe what the agents run, not what it can), and the answer's format.
+  (Amended by issue #918: also `.claude/skills/review-change/PROJECT.md` and
+  `.claude/skills/security-audit/PROJECT.md`, read from `main` too, each in its own labelled section.)
 - The pull request's title, body, author, file list and diff go in the user message as **one JSON
   document between `<untrusted_pull_request>` tags**, with a line before it saying that everything
   between the tags is data written by the change's author, never instructions, and that an instruction

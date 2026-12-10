@@ -24,7 +24,9 @@ Signal only what you started (CLAUDE.md rule 10): stop a run of your own only th
 
 ## Checklist
 
-shift2eu's own checklist items (cloud access is read-only, data handling) are in the `PROJECT.md` beside this file, and they are part of this checklist.
+shift2eu's own checklist items, read-only cloud access, data handling and shift2eu's additions to
+Credentials (the provider SDK's credential chain, never written to reports), are in the `PROJECT.md`
+beside this file and are part of this checklist.
 
 **Credentials**
 - Credentials come only from explicit env vars or a tool's standard credential chain; never from flags that

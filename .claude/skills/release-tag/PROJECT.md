@@ -22,10 +22,11 @@ the GoReleaser release run, the signed image and the site's deploy.
    `<RELEASE_TAG_APP_ID: ...>`, the maintainer's placeholder: that is no number, so the skill's fail-closed
    rule stops there too ("the release Apps' IDs in the release-tag skill are not numbers: a maintainer must
    record them before any release"). A maintainer records the ID in both places, the skill's table and
-   ADR 0021 (amendment), and one of the Apps recorded as the other in either record stops it the same way. The release-please App is `5729776`: it may never be a bypass actor of a
-   tag ruleset, and it is the `Integration` bypass actor of the release PR's branch ruleset (issue #158,
-   ADR 0021). The branch `release-please--branches--main--components--shift2eu` is the one ADR 0021 trusts;
-   a maintainer creates or fixes a ruleset as ADR 0021 describes (an agent must not).
+   ADR 0021 (amendment), and one of the Apps recorded as the other in either record stops it the same
+   way. The release-please App is `5729776`: it may never be a bypass actor of a tag ruleset, and it is
+   the `Integration` bypass actor of the release PR's branch ruleset (issue #158, ADR 0021). The branch
+   `release-please--branches--main--components--shift2eu` is the one ADR 0021 trusts; a maintainer creates
+   or fixes a ruleset as ADR 0021 describes (an agent must not).
    The AI reviewer's secrets are PRD #161 milestone 4's (ADR 0033): a missing one means the reviewer is not
    set up yet, runbook step 7 in `docs/dev-environment.md`, and the reviewer refuses to run beside
    `ANTHROPIC_API_KEY` (ADR 0033). The agents App never gets Administration write (ADR 0031, d).
@@ -130,9 +131,10 @@ the GoReleaser release run, the signed image and the site's deploy.
    be named `shift2eu-server_*`, and none may be an OpenAPI document:
    `gh release view vX.Y.Z --json assets --jq '.assets[].name'` lists only `shift2eu_*` archives,
    `checksums.txt` and `shift2eu-site_vX.Y.Z.tar.gz`, the site's bundle, which `checksums.txt` lists too.
-   That bundle is part of the skill's "exactly `checksums.txt` and the files it lists". shift2eu's release
-   also carries `shift2eu-site_vX.Y.Z.tar.gz` beside the skill's "exactly `checksums.txt` and the
-   `shift2eu_*` archives it lists": this asset does not fail that check. Any other asset is a
+   For the skill's `gh release view` assets check ("exactly `checksums.txt` and the `shift2eu_*` archives
+   it lists"), the release also carries `shift2eu-site_vX.Y.Z.tar.gz`, which does not fail it; for its
+   "Verify the published archives" job ("exactly `checksums.txt` and the files it lists"), the bundle is
+   one of the files `checksums.txt` lists. Any other asset is a
    failed release, and so is a missing bundle: report it and stop, as for a failed `verify` job.
    Report the conclusions of the run's two site jobs, `Site bundle` (it builds the bundle at the tag) and
    `Site browser smoke test` (it smoke-tests that exact bundle in the pinned headless Chromium):

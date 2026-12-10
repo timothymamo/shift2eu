@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"io/fs"
+	"maps"
 	"strings"
 	"testing"
 
@@ -43,7 +44,10 @@ func TestReadInstructionsFailsClosedWithoutAProjectFile(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := readInstructions(fakeCheckout(all, tc.missing))
+			files := maps.Clone(all)
+			delete(files, tc.missing)
+
+			got, err := readInstructions(fakeCheckout(files))
 			if err == nil {
 				t.Fatalf("readInstructions() without %s: no error, want one: a review without the project's own rules must fail, not run on the template's SKILL.md alone (issue #918)", tc.missing)
 			}
@@ -65,7 +69,7 @@ func TestReadInstructionsFailsClosedWithoutAProjectFile(t *testing.T) {
 	t.Run("every file present", func(t *testing.T) {
 		t.Parallel()
 
-		got, err := readInstructions(fakeCheckout(all, ""))
+		got, err := readInstructions(fakeCheckout(all))
 		if err != nil {
 			t.Fatalf("readInstructions() with every file present: %v", err)
 		}
@@ -84,12 +88,12 @@ func TestReadInstructionsFailsClosedWithoutAProjectFile(t *testing.T) {
 	})
 }
 
-// fakeCheckout returns a read function over files, without skip: a missing
-// path answers an error wrapping fs.ErrNotExist, as os.ReadFile does.
-func fakeCheckout(files map[string]string, skip string) func(string) ([]byte, error) {
+// fakeCheckout returns a read function over files: a path not in files answers
+// an error wrapping fs.ErrNotExist, as os.ReadFile does.
+func fakeCheckout(files map[string]string) func(string) ([]byte, error) {
 	return func(name string) ([]byte, error) {
 		content, ok := files[name]
-		if !ok || name == skip {
+		if !ok {
 			return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
 		}
 

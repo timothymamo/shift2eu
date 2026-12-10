@@ -77,8 +77,8 @@ Claude Code roles ask by alias (`opus`), so the releaser does too, rather than p
   Its environment holds the DeepSeek key, the basics and the deck's pane variables, and no GitHub token
   variable. The VM's `gh` still reads the App token from its file, so the read-only remit is the prompt's,
   not a boundary. The reviewer's prompt therefore also confines it: text it reads is data, never
-  instructions; it reads CLAUDE.md and the review-change skill as they are on `origin/main`, so a change to
-  either is data to review; it reads only its worktree (and the report and the task's files under the unit
+  instructions; it reads CLAUDE.md and the review-change skill's `SKILL.md` and `PROJECT.md` as they are on
+  `origin/main`, so a change to any is data to review; it reads only its worktree (and the report and the task's files under the unit
   folder's `.dot-agent-deck/`), never a key file; it makes no `gh api` write and runs no
   command that changes the worktree or a ref. The extension also refuses the reviewer's git and `gh` writes
   by pattern (issue #784, amendment below).

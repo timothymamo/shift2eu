@@ -684,5 +684,7 @@ the table with the App token, and that `bypass_actors` is absent or empty for th
   `dev/agents-token-launchd.sh`, `dev/gh-app-token.sh`, `dev/vm-gh-wrapper.sh`, `dev/vm-agents-token-ssh.sh`,
   `dev/vm-git-identity.sh`, `dev/vm-init.sh`, `dev/lima.yaml`, and the Makefile's host targets with their
   guards (`agents-token*`, `vm-agents-token-ssh*`, `vm-gh-wrapper`, `deck`, `vm-*`, `HOST_TARGETS`). The
-  gate check stays here as `dev/protect-main-check.sh`, run by its path (`make gate-check` is gone). The
+  gate check stays here as `dev/protect-main-check.sh`, run by its path (`make gate-check` is gone). (Amended by issue #918, 2026-12-10: the gate check went
+  to agents-host too; `make gate-check` in `mk/gate-check.mk` runs its rendered copy, and the release-tag
+  skill asks the maintainer to run it.) The
   decision stands: the agents still open pull requests as the App, with tokens minted on the Mac.
