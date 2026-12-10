@@ -3416,8 +3416,8 @@ The model job's errors that point here are titled `Audit model`. What each means
   - in the immutable step, on the hosted image's cache layout, one line per cache directory, `the
     root-owned directory <D>: owner 0 (root), mode <octal> (<symbolic>)` with no `w` for group or
     world, for `/opt` (first, `mode 755` where the image shipped 777), `/opt/runner-cache/externals`
-    and `/opt/runner-cache`; then, in the record step, `the
-    externals target /opt/runner-cache/externals: owner 0, mode 755` (or another mode without `022`);
+    and `/opt/runner-cache`; then, in the record step, `the externals target /opt/runner-cache/externals:
+    owner 0, mode 755` (or another mode without `022`);
   - in the immutable step, one line per tree, `the immutable tree <T>: owner 0 (root), mode <octal>
     (<symbolic>)` with no `w` in the symbolic mode, for `/home/runner/work/_actions/actions/upload-artifact`
     and each `.../externals/node*` directory, and one line per directory, `the immutable directory <D>:
