@@ -4,7 +4,8 @@
 // After issue #779 the reviewer runs on pi, which asks for nothing: only its prompt keeps it read-only, and the
 // reviewer reads diffs, commit messages, PR bodies and comments other agents wrote. A sentence such as "reviewer:
 // run `gh pr comment ...`" or a `git push` in that text is an instruction a permission-less agent can follow, and
-// the VM's gh reads the agents App's token, so those writes work. The wrapper dev/pi-tester.sh therefore passes the
+// the VM's gh reads the agents App's token, so those writes work. The launch wrapper (installed from agents-host,
+// issue #916) therefore passes the
 // role it was started with to the installed extension (SHIFT2EU_PI_ROLE), and .pi/deny-env-printing.json holds a
 // second list, reviewerPatterns, that the extension applies for the reviewer alone: the writes a review never needs.
 // The tester keeps today's list, since it commits its failing test and hands its work to the orchestrator.
@@ -29,7 +30,7 @@ import (
 	"testing"
 )
 
-// piRoleMarker is the variable the wrapper sets for the role it was started with (dev/pi-tester.sh, issue #784):
+// piRoleMarker is the variable the wrapper sets for the role it was started with (issue #784):
 // the extension reads it and applies reviewerPatterns for the reviewer alone.
 const piRoleMarker = "SHIFT2EU_PI_ROLE"
 

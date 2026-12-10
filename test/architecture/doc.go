@@ -202,7 +202,7 @@
 // TestScriptsRunDirectlyAreExecutable fails on a script under dev/ or
 // .github/scripts/, a file whose staged content starts with #!, that is not
 // 100755 in the git index: the Makefile runs the scripts under dev/ directly,
-// and the rename in #117 lost dev/claude-settings.sh's executable bit without
+// and the rename in #117 lost a dev/ script's executable bit without
 // any check noticing (issue #125); CI runs
 // .github/scripts/release-please-dry-run.sh directly (issue #142). It reads
 // mode and content from the index, not the checkout's file system.

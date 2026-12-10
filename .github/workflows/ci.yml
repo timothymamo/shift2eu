@@ -298,8 +298,9 @@ jobs:
   # TestTestMakeIsTheVersionNamed check that it reports 3.81 and reads that recipe as 3.81 does. Fakes only,
   # as in make test: no network beyond Go's module fetches, no credential. actions/setup-go exports
   # GOTOOLCHAIN=local after installing go.mod's go line, as for the other jobs. The job's name, "Makefile
-  # tests under make 3.81", is what a required check would name: renaming it would drop such a check. Its
-  # tests reach agents-token-refresh-install, so it fails until #437's fix (PR #441) is on main.
+  # tests under make 3.81", is what a required check would name: renaming it would drop such a check. The
+  # host targets moved to agents-host (issue #916); the Makefile this repository keeps is still read by
+  # the Mac's make 3.81 when the maintainer runs it there, so its tests still run under it.
   make-381:
     name: Makefile tests under make 3.81
     runs-on: macos-26

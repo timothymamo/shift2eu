@@ -13,8 +13,7 @@
 // TestInfraWorkflowCurlsHaveTimeouts pins the same flags, and those of issue #795, on every curl of every
 // workflow of the repository (.github/workflows/*.yml and *.yaml, read through workflowFiles in
 // workflowcurl_test.go): the "Infra tools" workflow (its verify-tofu-pins job downloads OpenTofu's SHA256SUMS,
-// signature and certificate), the "VM tools" workflow (its verify-pins job downloads Lima, cosign, gh and, since
-// issue #791, otelcol-contrib's archives, which are some 100 MB each), ci.yml's lint-shell job (which installs
+// signature and certificate), ci.yml's lint-shell job (which installs
 // the pinned shellcheck) and the scheduled security audit (which downloads its pinned tools, the audit's sandbox
 // packages and, in publish, the two tools it scans with). It reads each workflow's text, so it runs no curl and
 // needs no network either. A command continued over several lines is read as one, as the shell reads it. That a
@@ -133,9 +132,8 @@ func TestTofuDownloadHasTimeouts(t *testing.T) {
 // waiting on it, open (issue #434). Issue #795 added the workflows whose downloads had no deadline of their own
 // (ci.yml's lint-shell job and the scheduled security audit) and pinned --retry-max-time to --retry: without the
 // budget --retry 3 repeats for as long as the socket allows, and without --retry the budget is a flag that
-// promises a retry curl never makes. The otelcol-contrib archives are the largest assets of them, so a stalled
-// one with no deadline would hold a check for as long as GitHub keeps the socket open. A per-file --max-time is
-// allowed: the archives take longer than OpenTofu's checksums, and only a positive value is pinned here.
+// promises a retry curl never makes. A per-file --max-time is allowed: a large asset takes longer than OpenTofu's
+// checksums, and only a positive value is pinned here.
 func TestInfraWorkflowCurlsHaveTimeouts(t *testing.T) {
 	t.Parallel()
 

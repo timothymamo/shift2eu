@@ -1,14 +1,19 @@
 // Package devenv holds the checks of the development environment's files under
-// dev/ and of the Makefile's VM targets that need no tool beyond Go and the
-// shell: among them the broken Lima templates the validate-template job of
-// .github/workflows/vm-tools.yml must see Lima refuse (issue #137), and the
-// swap file dev/lima.yaml provisions (issue #294). It also pins that the shell
-// blocks of docs/dev-environment.md hold no `!` interactive zsh would expand
-// as a history event (zshhistory_test.go, issue #335), that the host targets
-// that load the VM's credentials refuse a host clone .envrc that reads a
-// parent, and a .envrc or .env in or above the workspace, before they run
-// anything and without printing a value (envrcguard_test.go, issue #402), and
-// that dev/infra-rules.sh holds the static rules of infra/'s OpenTofu
+// dev/ and of the Makefile that need no tool beyond Go and the shell. The VM
+// and its host tooling (the Lima template, the host targets and their guards,
+// the agents App's token plumbing, the notifier and the telemetry) moved to
+// agents-host, the repository the VM is built from, with their tests (issue
+// #916); TestMakefileHasNoHostTargets (makefile_test.go) pins that none of
+// them comes back into this Makefile. The package pins that the shell blocks
+// of docs/dev-environment.md hold no `!` interactive zsh would expand as a
+// history event (zshhistory_test.go, issue #335), the Makefile's dev-script
+// and recipe-comment conventions (makefile_test.go, issues #242, #337 and
+// #437), the targets make test, make test-browser, make site-programs and make
+// worktree run, the gate check dev/protect-main-check.sh (gatecheck_test.go,
+// gatefiles_test.go), the deck's role commands in .dot-agent-deck.toml: every
+// role's model and the pi roles' commands word for word with their agent line
+// (deckmodels_test.go), and that
+// dev/infra-rules.sh holds the static rules of infra/'s OpenTofu
 // configuration (infrarules_test.go, issue #422).
 //
 // TestInfraRules runs the script on the real infra/, which must hold every
@@ -48,8 +53,8 @@
 // call's worst case is --max-time alone while it does not retry, and
 // --max-time plus --retry-max-time while it does, because the last attempt
 // may start just before the retry budget runs out and then take a full
-// --max-time, as the budget comments of .github/workflows/vm-tools.yml state
-// theirs. curl's own backoff sleeps between attempts sit outside that sum, so
+// --max-time, as the budget comments of the workflows state theirs. curl's own
+// backoff sleeps between attempts sit outside that sum, so
 // the margin each workflow's timeout leaves absorbs them. A run whose
 // downloads stall past its step's or its job's timeout-minutes is killed
 // there, and what it did is lost. A step's GNU timeout commands wrap a tool
@@ -139,87 +144,9 @@
 // a variable or a function defined elsewhere. It counts only loops written
 // "for ...; do" on one line.
 // Nothing here runs a shell or a curl, and nothing of it reaches the network.
-// TestVMToolsWorkflowChecksTheOtelcolPins and
-// TestVMToolsPinCheckCatchesTheRegressions (vmtoolspins_test.go, issue #791)
-// read the "VM tools" workflow's verify-pins job and pin that it downloads each
-// otelcol-contrib archive of the pinned release (never its .sha256 file),
-// verifies its keyless signature, checks its pin for both architectures and
-// exits what it recorded, against the job and mutated copies of it.
-//
-// The swap tests (limaswap_test.go) pin the template's swapSize param and run
-// its one system provision step that names PARAM_swapSize under bash, against
-// a fake guest root (SHIFT2EU_SWAP_ROOT) with fakes of fallocate, chmod,
-// mkswap, swapon, swapoff, sysctl and df first on PATH, unprivileged.
-//
-// The apt tests (limaapt_test.go, issue #498) read the template's provisioning
-// and pin that one system step writes the apt drop-in of timeouts and retries
-// before every apt-get call, and that the ubuntuMirror param is read by one
-// step that rewrites the archive URIs of ubuntu.sources before the first
-// apt-get update, and the opt-in ubuntuSecurityMirror param (issue #790) by
-// that same step, for the security URIs; with the vm-up tests, that make vm-up
-// and make vm-create pass UBUNTU_MIRROR and UBUNTU_SECURITY_MIRROR to limactl
-// as those params, read raw and validated before limactl runs.
-// TestAPTSourcesStep (limaaptstep_test.go) runs that same step under bash
-// against a fake guest root (SHIFT2EU_APT_ROOT) with no root and nothing
-// faked, and pins the drop-in it writes and every rewrite of ubuntu.sources:
-// one URI or several on a URIs line, the security stanzas it leaves alone
-// unless the security mirror is set, the country mirrors it leaves alone, each
-// set mirror that finds no URI of its own as a failure, the default mirrors as
-// no change, and a second run. For issue #794 they also pin the drop-in's
-// budget - its timeout and retries keep a stalled or dead mirror's index fetch
-// inside Lima's boot limit, as measured against apt 3.2 - and that the
-// provisioning's apt-get update carries --error-on=any.
-//
-// The fd tests (limafd_test.go, issue #800) pin that the system step's apt
-// package list installs fd-find and that a system step links /usr/local/bin/fd
-// to /usr/bin/fdfind after that install, and that a user step force-removes
-// pi's own ~/.pi/agent/bin/fd and rg at every boot, so pi finds apt's binaries
-// on the PATH and never downloads or keeps its own.
-//
-// TestLimaProbeNeverRunsTheGHWrapper (limaprobe_test.go, issue #479) reads the
-// template's readiness probe and pins that no command of it runs the gh
-// wrapper, which refuses without the agents App's token that exists only after
-// the VM does; that it checks the real gh's attestation subcommand; and that
-// it checks the wrapper with test -x and sh -n instead of running it.
-//
-// Each template in dev/testdata/lima-invalid is dev/lima.yaml with one known
-// breakage, and beside it a .expect holds the text Lima's refusal of it must
-// contain. TestInvalidLimaTemplatesDifferOnlyByTheirBreakage pins that each
-// template is exactly dev/lima.yaml with its one-line edit applied, and that
-// its .expect holds its case's refusal text and one newline.
-// TestInvalidLimaTemplatesHaveACase pins that the directory holds one template
-// and one .expect for every case and nothing else. A template that differed in
-// more than its breakage could be refused for another reason, and one left
-// behind when dev/lima.yaml changes would no longer test the real template.
-// Since dev/lima.yaml itself must pass the same job, a refusal of a template
-// can then only come from its breakage, and the job checks it is the one its
-// .expect names. With -update the first test writes the templates and the
-// .expect files from dev/lima.yaml and the cases instead of comparing.
-//
-// The package also pins the Makefile's VM targets as rules rather than through a run of one of them
-// (makerules_test.go): every recipe that reads LIMA_INSTANCE runs $(LIMA_INSTANCE_CHECK) first and nothing but
-// the check expands the name at make level (issue #313), and every recipe line that calls limactl puts
-// $(VM_SHELL_ENV) before it (issue #326, item 2). The parser is pinned with synthetic Makefile texts, and the
-// LIMA_INSTANCE targets of the behavioural tests come from it, so a target added to the Makefile is tested
-// without anyone adding it to a list. TestVMUpSetsTheGitHooksInTheVM pins that vm-up re-sets the main checkout's
-// core.hooksPath inside the VM on every start (issue #326, item 1), and
-// TestMakeRunsLimactlWithoutTheAgentsAppVariables that the App's variables stay out of the environment of every
-// limactl those targets run (item 2). TestProtectMainCheckSaysWhenJqCannotRun (gatecheck_test.go) pins that the
-// gate check says when jq itself cannot run, with the jq's path and its error, instead of blaming GitHub's
-// answer (issue #321).
-//
-// The 1Password tests (optoken_test.go, PRD #730 milestone 1, ADR 0052) pin that the service account's token, which
-// `op run` hands make, never reaches the VM, Lima or the token refresher: vm-env-check and vm-env refuse an OP_ name
-// in VM_ENV and a value that is still an unresolved op:// reference before any limactl call, a merge drops every
-// OP_ line of the VM's daemon.env with a warning that names it and never a fragment of a kept line's value, every
-// limactl of every host target runs without any OP_ variable (by prefix: the fake limactl records the OP_ names of
-// its own environment and two controls, OPX_KEEP and MY_OP_KEEP, sandbox_test.go), the limactl that
-// dev/agents-app-token.sh calls for make agents-token and make agents-token-refresh among them, which still gets
-// the agents App's three variables, no limactl runs when the filter's awk cannot run (fail closed), limactl start
-// and limactl shell --start run without the default VM_ENV credentials, the refresh agents-token-refresh-start
-// starts and the plist agents-token-refresh-install renders hold no OP_ variable, no sentinel value reaches any
-// output, recorded environment, daemon.env or plist, and dev/lima.yaml installs no `op`. The refusal hint's 1Password
-// causes are pinned beside the Keychain's (decksetup_test.go, vmcreate_credentials_test.go).
+// TestProtectMainCheckSaysWhenJqCannotRun (gatecheck_test.go) pins that the
+// gate check says when jq itself cannot run, with the jq's path and its error,
+// instead of blaming GitHub's answer (issue #321).
 //
 // Every test that runs the Makefile runs the make SHIFT2EU_TEST_MAKE names
 // (make_test.go, issue #314), make when it is unset, so the suite can run under
@@ -242,11 +169,8 @@
 // (makeprogramscan_test.go) refuses a literal make handed to exec.Command or
 // exec.CommandContext in the package's test files, a guard against a test
 // that runs make by accident: it catches the literal "make" or "gmake", not a
-// program name built any other way. On
-// macOS the fake VM's PATH starts with a GNU-style ln -T shim (sandbox_test.go,
-// gnuLnT), as the VM is Linux and BSD ln has no -T.
+// program name built any other way.
 //
 // The package has no production code. The test runs in make test, make check
-// and CI's make cover, without the network or credentials; whether Lima
-// refuses each template is checked by the job, with the pinned Lima.
+// and CI's make cover, without the network or credentials.
 package devenv

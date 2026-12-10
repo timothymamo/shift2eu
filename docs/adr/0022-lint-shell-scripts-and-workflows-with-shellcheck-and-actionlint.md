@@ -156,3 +156,9 @@ held:
   same way: CI's shellcheck digest goes to its own security-review PR, checked by the `Lint` check,
   and the VM's to the VM's, which nothing checks before a VM is provisioned.
 - `docs/contributing/development.md` takes the version and amd64 digest to install from `ci.yml`.
+- Amended (2026-12-10, issue #916): `dev/lima.yaml` (with the VM's shellcheck pin), its invalid fixtures
+  `dev/testdata/lima-invalid/`, `.github/workflows/vm-tools.yml` and the VM and host scripts of `dev/`
+  moved to agents-host, the repository the VM is now built from, and were removed from this repository, so
+  shellcheck and actionlint no longer lint them here. CI's shellcheck pin stays in `ci.yml` (PR #915), and
+  `dev/shellcheck.sh` and `dev/actionlint.sh` still lint every shell script and workflow this repository
+  holds. The decision stands.

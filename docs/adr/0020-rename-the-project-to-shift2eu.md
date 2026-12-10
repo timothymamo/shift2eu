@@ -74,3 +74,5 @@ on `v0.x`).
   (#116 step 5): `dev/lima.yaml` applies only at creation.
 - `SHIFT2EU_SERVER_TOKEN` replaces `EUSOV_SERVER_TOKEN`. `shift2eu-server` has not been released, so no
   deployment reads the old name.
+- Amended (2026-12-10, issue #916): `dev/lima.yaml` moved to agents-host, the repository the VM is now
+  built from, and was removed from this repository.

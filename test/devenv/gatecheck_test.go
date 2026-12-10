@@ -29,8 +29,8 @@ import (
 )
 
 const (
-	// protectMainScript is the gate check the maintainer runs by hand, make gate-check runs and the
-	// release-tag skill runs before a release.
+	// protectMainScript is the gate check the maintainer runs by hand and the release-tag skill runs before a
+	// release.
 	protectMainScript = "dev/protect-main-check.sh"
 
 	// gateFixtureDir holds the fake API's recorded answers.
@@ -98,7 +98,7 @@ const (
 
 // unverifiedActors is the one line a token that is not a repository admin gets in place of the bypass check:
 // an empty bypass list proves nothing when the token could not have read a non-empty one.
-const unverifiedActors = "unverified: bypass_actors cannot be verified with this token (not a repository admin): run make gate-check as the maintainer"
+const unverifiedActors = "unverified: bypass_actors cannot be verified with this token (not a repository admin): run dev/protect-main-check.sh as the maintainer, with your own admin token, from a trusted clone of main (the host clone), never the workspace"
 
 // reportPrefixes are the only prefixes a line of the report may start with.
 var reportPrefixes = []string{"ok: ", "gap: ", "unverified: "}

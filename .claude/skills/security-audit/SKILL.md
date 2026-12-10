@@ -51,7 +51,7 @@ Signal only what you started (CLAUDE.md rule 10): stop a run of your own only th
   `permissions`; no `pull_request_target` that checks out PR code; checkouts use
   `persist-credentials: false`.
 - New dependencies are maintained, compatibly licensed, and actually needed.
-- Pinned versions Renovate cannot detect by itself (such as the `param:` versions in `dev/lima.yaml`)
+- Pinned versions Renovate cannot detect by itself (such as the tool versions in the workflows' `env:` blocks)
   keep their `# renovate:` comment, so Renovate can patch them. A pin without one silently goes stale.
 - For a Renovate PR: read the release notes between the old and new version for security fixes,
   breaking changes and new maintainers or ownership changes, and confirm a changed action SHA

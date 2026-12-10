@@ -139,8 +139,8 @@ provider (checked against `infra/site/.terraform.lock.hcl`); it fetches nothing 
 5. Architectural decisions get an ADR in `docs/adr/` (skill: `adr`).
 6. New third-party dependencies need a reason in the commit message. Prefer the standard library.
 7. Version bumps come from Renovate PRs (`.github/renovate.json5`), not by hand. Renovate finds `go.mod`
-   and workflow actions by itself; any other pinned version (such as the `param:` versions in
-   `dev/lima.yaml`) needs a `# renovate: datasource=... depName=...` comment on the line above. Keep those
+   and workflow actions by itself; any other pinned version (such as the tool versions in the
+   workflows' `env:` blocks) needs a `# renovate: datasource=... depName=...` comment on the line above. Keep those
    comments when editing, and add one to every new pin of that kind.
 8. **Never delete a local branch.** That is the maintainer's job: `.claude/settings.json` denies
    `git branch -D` on purpose. Never work around the deny (`git branch -d`, `git update-ref -d`, deleting
@@ -205,15 +205,16 @@ commands, never to one agent's built-in tools. Rule 3 has a second layer in both
 `.claude/settings.json`, and in pi the installed copy of `.pi/extensions/deny-env-printing.ts`, which
 refuses the commands `.pi/deny-env-printing.json` lists (ADR 0044). The tester and the reviewer start through
 `/usr/local/lib/shift2eu/pi-tester/pi-tester.sh` with their role word first (`tester` or `reviewer`; any other
-word stops it, issue #779), one root-owned copy of `dev/pi-tester.sh` and of the
-refusal's two files that `dev/lima.yaml` installs (issue #692), which does not use the unit folder's copies
+word stops it, issue #779), the root-owned launch wrapper and copy of the refusal's two files that
+agents-host installs in the VM (issues #692 and #916), which does not use the unit folder's copies
 for its checks or for `--extension` and names them in one line. The wrapper starts pi with `--no-approve
 --no-extensions` (issue #702), so pi applies no trust-gated project setting (it still reads
 `.pi/settings.json` as data before trust) and discovers no extension, and loads only the installed refusal
 and the deck's extension by `--extension`; it drops an `--approve` or `-a` with one line, keeps the other
 agents' keys out of pi's environment (and, with its marker, out of login shells) and refuses to start pi
 unless node loads the installed extension (issue #662). After a merge that changes
-any of the three files the maintainer runs `make vm-pi-tester` (or rebuilds the VM); agents never do. Both
+either refusal file the maintainer carries the merged files into agents-host's copies and reinstalls them in the VM
+(or rebuilds the VM); a merge alone reaches no VM, and agents never do either step. Both
 roles still run as the same user, so the keys file and the App token file stay readable to them, guarded only by
 the deny patterns.
 

@@ -360,3 +360,7 @@ the one pin of the toolchain `make`, CI and the release run; Renovate's "Go tool
 go lines and the Dockerfile's `golang` image only. `dev/lima.yaml`'s `goVersion`, while the file stays,
 moves in a `VM Go toolchain` group of its own, and the Makefile's comment no longer names it as the
 source of the VM's Go.
+
+*Amended (2026-12-10, issue #916):* `dev/lima.yaml` and Renovate's rules for the VM's pins, the
+`VM Go toolchain` group among them, are removed from this repository: the VM's Go pin lives in agents-host,
+the repository the VM is now built from. The go line's pin through `GOTOOLCHAIN` is unchanged.

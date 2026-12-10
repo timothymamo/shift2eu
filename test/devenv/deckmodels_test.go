@@ -1,15 +1,118 @@
 // Pins the model each of the deck's roles runs (issue #779): the reviewer joins the tester on pi with DeepSeek, the
 // releaser moves from Sonnet to Haiku, and every role asks for its model by an alias rather than a pinned ID, so a
-// vendor's release does not leave a role on a model that is gone. The pi roles' commands and their agent lines are
-// pinned word for word in pitester_test.go; this file pins the models of the Claude Code roles beside them, in the
-// package that parses the deck's configuration.
+// vendor's release does not leave a role on a model that is gone. It also pins the pi roles' commands word for word
+// and their agent line (TestPiTesterCommandRunsTheLaunchWrapper): .dot-agent-deck.toml stays in this repository, so
+// that pin stays with it. Only the launch wrapper's own behaviour, and the tests of it, moved to agents-host with the
+// rest of the VM's tooling (issue #916); nothing here reads a file of agents-host.
 package devenv_test
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 )
+
+// deckConfigPath is the deck's configuration, whose role blocks name each role's command.
+const deckConfigPath = ".dot-agent-deck.toml"
+
+// The deck's two pi roles, by name (issue #779).
+const (
+	deckTesterRole   = "tester"
+	deckReviewerRole = "reviewer"
+)
+
+// deckRoleSettingLine matches a `key = "value"` line of a role block of the deck's configuration, and the value
+// it holds.
+func deckRoleSettingLine(key string) *regexp.Regexp {
+	return regexp.MustCompile(`^` + regexp.QuoteMeta(key) + ` *= *"(.*)"$`)
+}
+
+// deckCommandLine matches the command line of a role block of the deck's configuration, and the command it holds.
+var deckCommandLine = deckRoleSettingLine("command")
+
+// deckAgentLine matches the agent line of a role block of the deck's configuration, and the agent it names.
+var deckAgentLine = deckRoleSettingLine("agent")
+
+// piTesterInstalledScript is the root-owned path the deck's pi roles start the launch wrapper from (issue #692): the
+// copy agents-host installs in the VM, never the unit folder's, so a branch cannot weaken what it checks.
+const piTesterInstalledScript = "/usr/local/lib/shift2eu/pi-tester/pi-tester.sh"
+
+// piTesterArgs are the arguments .dot-agent-deck.toml's commands pass the wrapper after the role word (issue #779),
+// which must reach pi unchanged. The commands carry no `--approve` since issue #702.
+var piTesterArgs = []string{"--provider", "deepseek", "--model", "deepseek-flash", "--thinking", "high"}
+
+// piTesterRoles are the roles the one wrapper starts (issue #779): the tester and the reviewer, both pi on DeepSeek.
+var piTesterRoles = []string{deckTesterRole, deckReviewerRole}
+
+// deckTesterAgent is the agent the pi roles' agent line names (issue #691): the deck cannot see the agent behind a
+// launcher, so the line is the only place it learns the role runs pi.
+const deckTesterAgent = "pi"
+
+// TestPiTesterCommandRunsTheLaunchWrapper pins the wiring for both roles the wrapper starts (issue #691, issue #779):
+// the deck's tester and reviewer roles run the installed wrapper by its absolute, root-owned path, never the unit
+// folder's copy, or a branch could weaken what it checks before it starts (issue #662, issue #692); the wrapper's
+// first argument is the role word, then the same provider, model and thinking flags for both, and nothing else - the
+// whole word list is compared - and the role's agent line names the agent the deck cannot see behind that launcher
+// (issue #691). A command that adds an argument of its own is no small matter: a trailing `--skill /tmp/x/.claude/
+// skills/review-change` passed a pin that allowed an `--skill` after the flags, and the wrapper then reads that path
+// as one of its own (issue #779). The test reads the deck's configuration only (issue #916).
+func TestPiTesterCommandRunsTheLaunchWrapper(t *testing.T) {
+	t.Parallel()
+
+	for _, role := range piTesterRoles {
+		t.Run(role, func(t *testing.T) {
+			t.Parallel()
+
+			command := deckRoleSetting(t, role, deckCommandLine)
+
+			// The whole word list, word for word: any argument after the flags is one the wrapper reads as its own
+			// (issue #779).
+			want := append([]string{piTesterInstalledScript, role}, piTesterArgs...)
+
+			if diff := cmp.Diff(want, strings.Fields(command)); diff != "" {
+				t.Errorf("%s: the %s role's command is %q, want it to start with the installed wrapper %s and the role word %q, then pass it %v: a command starting anywhere else runs a copy the unit folder can change, and the wrapper is what keeps the pane's environment to its own credential and stops it when the env-printing refusal cannot be loaded (issue #779, -want +got):\n%s",
+					deckConfigPath, role, command, piTesterInstalledScript, role, piTesterArgs, diff)
+			}
+
+			if agent := deckRoleSetting(t, role, deckAgentLine); agent != deckTesterAgent {
+				t.Errorf("%s: the %s role's agent is %q, want %q: the role starts %s, a launcher, and the deck cannot see the agent behind a launcher, so the agent line is the only place the deck learns this role runs pi (issue #691, ADR 0044, issue #779)",
+					deckConfigPath, role, agent, deckTesterAgent, piTesterInstalledScript)
+			}
+		})
+	}
+}
+
+// deckRoleSetting returns one setting of role from the deck's configuration, or the empty string when the role block
+// names it nowhere. The role blocks are split on their table header, and the block named role is the one holder of
+// the setting; a setting it does not hold is reported by the test that asked for it.
+func deckRoleSetting(t *testing.T, role string, line *regexp.Regexp) string {
+	t.Helper()
+
+	const roleHeader = "[[orchestrations.roles]]"
+
+	blocks := strings.Split(readRepoFile(t, deckConfigPath), roleHeader)
+
+	for _, block := range blocks[1:] {
+		if !strings.Contains(block, "\nname = \""+role+"\"") {
+			continue
+		}
+
+		for _, blockLine := range strings.Split(block, "\n") {
+			if match := line.FindStringSubmatch(strings.TrimSpace(blockLine)); match != nil {
+				return match[1]
+			}
+		}
+
+		return ""
+	}
+
+	t.Fatalf("%s: no role block is named %q", deckConfigPath, role)
+
+	return ""
+}
 
 // deckClaudeAliases are the words the Claude Code CLI's --model takes for a model family, rather than a pinned ID
 // (issue #779): the deck's Claude Code roles ask by alias, as they already asked for `opus`.
