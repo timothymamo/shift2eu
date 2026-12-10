@@ -1707,9 +1707,14 @@ var auditJobs = []auditJob{
 				runs:  []auditCommand{latestTag, tagShape},
 				order: []auditCommand{latestTag, tagShape},
 			},
-			// Rows 3 to 5's tools run from PATH: actionlint ran as go -C tools run
-			// under go.sum until issue #918 item 1 made it a downloaded release,
-			// so each one's curl and guard are held by name.
+			// downloads names the four tools the accepted fixture downloads in
+			// this step and later steps run from PATH (actionlint ran as go -C
+			// tools run under go.sum until issue #918 item 1 made it a downloaded
+			// release), so each one's curl and guard are held by name. Scorecard,
+			// cosign, trivy and age are pinned in the fixture without a download
+			// here, so their curls and guards are held by no rule yet: a
+			// follow-up to issue #918 will derive the list from every curl in the
+			// step.
 			{
 				name: "Download the pinned tools and verify their checksums", runs: []auditCommand{checksumCheck}, guardsChecksums: true,
 				downloads: []string{"gitleaks", "osv-scanner", "zizmor", "actionlint"},
@@ -5130,12 +5135,12 @@ func (a *auditReader) download(code, path, tool string) {
 	file := `\$\{[A-Za-z_]+\}/` + regexp.QuoteMeta(tool) + `(?:\.tar\.gz)?`
 	pin := strings.ToUpper(strings.ReplaceAll(tool, "-", "_")) + "_SHA256"
 
-	curl := regexp.MustCompile(`(?m)^[ \t]*curl -[^\n]*o "` + file + `" "https://[^"\n]+"$`)
+	curl := mustCompile(`(?m)^[ \t]*curl -[^\n]*o "` + file + `" "https://[^"\n]+"$`)
 	if !curl.MatchString(code) {
-		a.r.fail(`%s downloads no %s: want a curl that writes its pinned release to "${RUNNER_TEMP}/...%s", which the later steps run from PATH (issue #918, item 1)`, path, tool, tool)
+		a.r.fail(`%s downloads no %s: want a curl that writes its pinned release to "${<dir>}/%s", which the later steps run from PATH (issue #918, item 1)`, path, tool, tool)
 	}
 
-	guard := regexp.MustCompile(`(?m)^[ \t]*if ! echo "\$\{` + pin + `\}  ` + file + `" \| sha256sum --check --strict -` + refusalBranch)
+	guard := mustCompile(`(?m)^[ \t]*if ! echo "\$\{` + pin + `\}  ` + file + `" \| sha256sum --check --strict -` + refusalBranch)
 	if !guard.MatchString(code) {
 		a.r.fail(`%s does not guard %s's download with its pin: want if ! echo "${%s}  <file>" | sha256sum --check --strict -; then, echo "::error ...", exit 1 and fi, each on a line of its own (issue #918, item 1)`, path, tool, pin)
 	}
