@@ -1084,7 +1084,7 @@ func TestPiEnvDenyListAllowsTheReviewersReads(t *testing.T) {
 		// The commands the first list allows, which have to stay allowed for the reviewer too: a review reads the
 		// repository and the environment's refusals are the same for both roles.
 		"go test ./test/devenv/ -run TestX",
-		"grep -n sudo dev/lima.yaml",
+		"grep -n sudo Makefile",
 		"cat CLAUDE.md",
 		"dot-agent-deck work-done --task-file '.dot-agent-deck/x.md'",
 		// A word that only holds one of the refused words: a file named after a push, and a path holding `git

@@ -352,3 +352,11 @@ or the parity compares, read the PDF report.
   maintainer (2026-11-28)*, 10). So the CLI's `--format pdf` fails with the error, and the web adapter
   reports a reporter error (`KindInternal`), instead of either crashing; the glue's own recovery stays for
   any other panic.
+
+## Amendment: the Go toolchain group no longer moves dev/lima.yaml (issue #913, 2026-12-10)
+
+The agents' VM is now built from the agents-host repository, not from `dev/lima.yaml`. The go line stays
+the one pin of the toolchain `make`, CI and the release run; Renovate's "Go toolchain" group now bumps the
+go lines and the Dockerfile's `golang` image only. `dev/lima.yaml`'s `goVersion`, while the file stays,
+moves in a `VM Go toolchain` group of its own, and the Makefile's comment no longer names it as the
+source of the VM's Go.

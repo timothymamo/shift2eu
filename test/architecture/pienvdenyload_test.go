@@ -22,14 +22,15 @@
 // does nothing (the list is read in the factory, when pi calls it), so no refused
 // command runs here and nothing is passed to a shell. Type stripping erases the
 // `import type` of pi's package, so the check needs no loader and no package of
-// its own: only node, which the VM installs for pi (dev/lima.yaml, nodeVersion).
+// its own: only node, the release ci.yml's Test job pins in its own NODE_VERSION
+// (issues #548, #913).
 //
 // The test runs whatever `node` the PATH holds. Where there is none (a Mac with
 // no Node, a runner that has not set one up) or where it is too old to strip
-// types by default, it skips with a message naming the Node dev/lima.yaml pins,
-// and fails instead when SHIFT2EU_REQUIRE_NODE=1 is set, which is how CI refuses
-// a silent skip everywhere (ci.yml's and release.yml's Test jobs install the
-// pinned Node and set it).
+// types by default, it skips with a message naming the Node ci.yml's Test job
+// pins, and fails instead when SHIFT2EU_REQUIRE_NODE=1 is set, which is how CI
+// refuses a silent skip everywhere (ci.yml's and release.yml's Test jobs pin a
+// Node, install it and set it).
 package architecture_test
 
 import (
@@ -106,9 +107,9 @@ func TestPiEnvDenyExtensionLoads(t *testing.T) {
 
 	pinned := piPinnedNodeVersion(t)
 
-	// node is the one program this check needs, and the pinned one is in the VM
-	// (dev/lima.yaml, nodeVersion). It also has to strip TypeScript types, which
-	// only a recent one does: an old node would fail the import with
+	// node is the one program this check needs, and the release ci.yml's Test job
+	// pins is the one CI installs for it. It also has to strip TypeScript types,
+	// which only a recent one does: an old node would fail the import with
 	// ERR_UNKNOWN_FILE_EXTENSION, and a check that reported that as a broken
 	// extension would send its reader after the wrong file. piNodeDecision draws
 	// the line between the two.
@@ -394,8 +395,9 @@ func (v piNodeVerdict) String() string {
 
 // piNodeState is what the check knows about the node it found before it loads
 // anything: whether there is one at all (found), what it calls itself
-// (version), whether it strips TypeScript types by default (strips), the version
-// dev/lima.yaml pins (pinned), and whether SHIFT2EU_REQUIRE_NODE=1 (required).
+// (version), whether it strips TypeScript types by default (strips), the release
+// ci.yml's Test job pins (pinned), and whether SHIFT2EU_REQUIRE_NODE=1
+// (required).
 type piNodeState struct {
 	found    bool
 	version  string
@@ -408,8 +410,8 @@ type piNodeState struct {
 // cases, skip them because this machine cannot load a .ts file and the
 // environment accepts a skip, or fail because it cannot and
 // SHIFT2EU_REQUIRE_NODE=1 says the check has to run. The reason names the version
-// found, the one dev/lima.yaml pins and this issue, so a skip in a log says what
-// to install; it is empty when the cases run. A node that cannot strip types
+// found, the one ci.yml's Test job pins and this issue, so a skip in a log says
+// what to install; it is empty when the cases run. A node that cannot strip types
 // never reaches them: its import would fail with ERR_UNKNOWN_FILE_EXTENSION, and
 // that must not pass for a broken extension.
 func piNodeDecision(state piNodeState) (piNodeVerdict, string) {
@@ -423,7 +425,7 @@ func piNodeDecision(state piNodeState) (piNodeVerdict, string) {
 		trouble = fmt.Sprintf("node %s does not strip TypeScript types on import (type stripping is on by default from Node 22.18 / 23.6), so it cannot load the pi deny extension", state.version)
 	}
 
-	install := fmt.Sprintf("install Node %s, the version dev/lima.yaml pins (issue #548, ADR 0044)", state.pinned)
+	install := fmt.Sprintf("install Node %s, the release ci.yml's Test job pins (issues #548, #913)", state.pinned)
 
 	if state.required {
 		return piNodeFail, trouble + ", and SHIFT2EU_REQUIRE_NODE=1 says this check has to run here: " + install
@@ -465,23 +467,21 @@ func piNodeEnvFrom(lookup func(name string) (string, bool)) []string {
 	return out
 }
 
-// piNodeVersionPin parses dev/lima.yaml's nodeVersion param, the Node the VM
-// installs for pi and the one ci.yml's and release.yml's Test jobs install for
-// this check. It is check.PinnedNodeVersion, built from the same pattern as
-// those jobs' sed, two spaces and `nodeVersion: "X"`, never any other
-// indentation or spacing (issue #554).
+// piNodeVersionPin reads a workflow's own NODE_VERSION pin, the one ci.yml's and
+// release.yml's Test jobs install for this check: the value in double quotes,
+// with the Renovate rule that moves it on the line above (issues #554, #913).
 var piNodeVersionPin = check.PinnedNodeVersion
 
-// piPinnedNodeVersion returns the Node version dev/lima.yaml pins, which a skip
-// or a failure names as the one to install.
+// piPinnedNodeVersion returns the Node release ci.yml's Test job pins, which a
+// skip or a failure names as the one to install.
 func piPinnedNodeVersion(t *testing.T) string {
 	t.Helper()
 
-	const lima = "dev/lima.yaml"
+	const ci = ".github/workflows/ci.yml"
 
-	version, err := piNodeVersionPin(readRepositoryFile(t, lima))
+	version, err := piNodeVersionPin(ci, readRepositoryFile(t, ci))
 	if err != nil {
-		t.Fatalf("%s: cannot read its nodeVersion, so a skip cannot say which Node this check needs (issue #548): %v", lima, err)
+		t.Fatalf("%s: cannot read its Node pin, so a skip cannot say which Node this check needs (issues #548, #913): %v", ci, err)
 	}
 
 	return version

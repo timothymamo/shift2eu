@@ -74,9 +74,10 @@ jobs:
   # shellcheck on every shell script git tracks, and actionlint on the workflows, which hands their run:
   # scripts to the same shellcheck (issue #164, ADR 0022), as make lint runs them. Neither depends on the
   # target, so they run once, in a job of their own that the Lint check needs. shellcheck is the release
-  # dev/lima.yaml pins, at the same version and SHA-256 (test/architecture holds the two pins equal), never
-  # the runner's preinstalled one; actionlint is the tool tools/go.mod pins, verified by tools/go.sum, a
-  # module of its own so its requirements stay out of the shipped module's (ADR 0022).
+  # this job pins below, by version and SHA-256 (test/architecture holds the version, the digest and its
+  # digestVersion consistent, issue #913), never the runner's preinstalled one; actionlint is the tool
+  # tools/go.mod pins, verified by tools/go.sum, a module of its own so its requirements stay out of the
+  # shipped module's (ADR 0022).
   lint-shell:
     name: Lint shell scripts and workflows
     runs-on: ubuntu-latest
@@ -84,8 +85,8 @@ jobs:
     env:
       # renovate: datasource=github-releases depName=koalaman/shellcheck
       SHELLCHECK_VERSION: "v0.12.0"
-      # SHA-256 of shellcheck-<version>.linux.x86_64.tar.gz, the runner's architecture: dev/lima.yaml's
-      # shellcheckSha256Amd64. Renovate moves digestVersion and the digest together with the version.
+      # SHA-256 of shellcheck-<version>.linux.x86_64.tar.gz, the runner's architecture. Renovate moves
+      # digestVersion and the digest together with the version.
       # renovate: datasource=github-release-attachments depName=koalaman/shellcheck digestVersion=v0.12.0
       SHELLCHECK_SHA256: "11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e"
     steps:
@@ -179,25 +180,26 @@ jobs:
           go -C tools mod tidy -diff
       # Node for TestPiEnvDenyExtensionLoads (issue #548, ADR 0044), which loads pi's deny extension with
       # Node's own type stripping, a stricter stand-in for pi's jiti loader: a top level that throws fails
-      # both. It is the one release the VM installs for pi, read from dev/lima.yaml's nodeVersion, so the
-      # Renovate comment there stays its only pin; release.yml's Test job reads it the same way, and
-      # pienvdenyload_test.go's piNodeVersionPin parses the same line (the strict X.Y.Z check below fails
-      # if the line's form ever drifts from the sed's two spaces and double quotes). setup-node installs
-      # that exact version, checked only by TLS to its download host, unlike the VM's SHASUMS256 check:
-      # accepted for a binary that only runs a test, in a job whose token is contents: read. Its cache
-      # stays off, as no package manager runs here. test/architecture/citestnode_test.go
+      # both. The workflow pins it itself, in NODE_VERSION below, with its own Renovate comment (issue
+      # #913); release.yml's Test job pins the same release (test/architecture holds the two equal), and
+      # pienvdenyload_test.go reads this line (the strict X.Y.Z check below fails if its form drifts).
+      # setup-node installs that exact version, checked only by TLS to its download host: accepted for a
+      # binary that only runs a test, in a job whose token is contents: read. Its cache stays off, as no
+      # package manager runs here. test/architecture/citestnode_test.go
       # (TestCITestJobPinsTheNodeTheExtensionLoadRuns) holds these steps exactly and refuses an edit that
       # drops or loosens them, as test/architecture/internal/check/releaseworkflow.go holds release.yml's.
-      - name: The Node release dev/lima.yaml pins
+      - name: The Node release the tests run on
         id: node
+        env:
+          # renovate: datasource=node-version depName=node
+          NODE_VERSION: "26.14.0"
         run: |
           set -euo pipefail
-          version="$(sed -nE 's/^  nodeVersion: "([^"]*)"$/\1/p' dev/lima.yaml)"
-          if ! [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error file=dev/lima.yaml::nodeVersion is not one release like 1.2.3: '${version}'"
+          if ! [[ "${NODE_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error file=.github/workflows/ci.yml::NODE_VERSION is not one release like 1.2.3: '${NODE_VERSION}'"
             exit 1
           fi
-          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          echo "version=${NODE_VERSION}" >> "${GITHUB_OUTPUT}"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.node.outputs.version }}
