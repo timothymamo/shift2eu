@@ -1211,6 +1211,21 @@ func TestProjectClaudeSettingsAllowListRefusesNoRefusedCommand(t *testing.T) {
 			allow:   []string{"Bash(make lint-core)", "WebSearch"},
 			refused: refused,
 		},
+		// The CLI's legacy prefix form, `Bash(<prefix>:*)`, which grants every command the prefix starts at a word
+		// boundary (issue #918, review round 3): its content holds no space, so a check that reads the rule's first
+		// word alone skips it, and it reaches the make and the sudo the deny list refuses.
+		{
+			name:    "the CLI's prefix form of make, which reaches the command the deny list refuses behind make",
+			allow:   []string{"Bash(make:*)"},
+			refused: []string{"make check && o''p whoami"},
+			want:    []string{`Bash(make:*) matches the refused command "make check && o''p whoami"`},
+		},
+		{
+			name:    "the CLI's prefix form of sudo, which reaches the sudo the deny list refuses",
+			allow:   []string{"Bash(sudo:*)"},
+			refused: []string{"sudo systemctl edit x.service"},
+			want:    []string{`Bash(sudo:*) matches the refused command "sudo systemctl edit x.service"`},
+		},
 	}
 
 	for _, tc := range tests {
@@ -1292,6 +1307,14 @@ func claudeMakeRuleTarget(content string) (string, bool) {
 	}
 
 	return words[1], true
+}
+
+// claudeMakeRuleWiderFinding returns the one finding a make rule that is not exactly `make <one declared target>`
+// gets, whatever it is instead: a second word, a wildcard, the CLI's `:*` suffix, make behind a path, an assignment,
+// `env` or another command, `gmake`, a flag in the target's place, or no target at all. One wording for all of them,
+// built here, keeps the check and the table's want from spelling the same sentence out twice.
+func claudeMakeRuleWiderFinding(rule string) string {
+	return fmt.Sprintf("%s is not exactly `make <one declared target>`: a wider rule grants every flag of that target, -p included, which prints make's database and the environment's keys with it (CLAUDE.md rule 3)", rule)
 }
 
 // claudeAllowRulesNamingNoMakeTarget returns one finding per `Bash(make ...)` allow entry that is not exactly
@@ -1409,6 +1432,75 @@ func TestProjectClaudeSettingsAllowListNamesDeclaredMakeTargets(t *testing.T) {
 			targets: targets,
 			want:    []string{`Bash(make*) grants more than one target after make: a make rule must name exactly one target, because a wider rule grants every flag of that target, -p included, which prints make's database and the environment's keys with it (CLAUDE.md rule 3)`},
 		},
+		// The spellings that run make without standing first in the content (issue #918, review round 3): make after
+		// its own path, behind an assignment or `env`, later in a compound command, inside a wildcard, and as `gmake`.
+		// Each grants every flag of the target it names, `-p` among them, which prints the environment's keys.
+		{
+			name:    "make after its own path",
+			allow:   []string{"Bash(/usr/bin/make test *)"},
+			targets: targets,
+			want:    []string{claudeMakeRuleWiderFinding("Bash(/usr/bin/make test *)")},
+		},
+		{
+			name:    "make behind an environment assignment",
+			allow:   []string{"Bash(CGO_ENABLED=0 make test *)"},
+			targets: targets,
+			want:    []string{claudeMakeRuleWiderFinding("Bash(CGO_ENABLED=0 make test *)")},
+		},
+		{
+			name:    "make behind make's own flags variable",
+			allow:   []string{"Bash(MAKEFLAGS=p make check)"},
+			targets: targets,
+			want:    []string{claudeMakeRuleWiderFinding("Bash(MAKEFLAGS=p make check)")},
+		},
+		{
+			name:    "make behind env",
+			allow:   []string{"Bash(env make *)"},
+			targets: targets,
+			want:    []string{claudeMakeRuleWiderFinding("Bash(env make *)")},
+		},
+		{
+			name:    "make later in a compound command",
+			allow:   []string{"Bash(cd mk && make check *)"},
+			targets: targets,
+			want:    []string{claudeMakeRuleWiderFinding("Bash(cd mk && make check *)")},
+		},
+		{
+			name:    "make anywhere in the content",
+			allow:   []string{"Bash(*make check*)"},
+			targets: targets,
+			want:    []string{claudeMakeRuleWiderFinding("Bash(*make check*)")},
+		},
+		{
+			name:    "gmake, which is make",
+			allow:   []string{"Bash(gmake *)"},
+			targets: targets,
+			want:    []string{claudeMakeRuleWiderFinding("Bash(gmake *)")},
+		},
+		{
+			name:    "gmake with a declared target, which is no `make <target>` rule",
+			allow:   []string{"Bash(gmake lint-core)"},
+			targets: targets,
+			want:    []string{claudeMakeRuleWiderFinding("Bash(gmake lint-core)")},
+		},
+		{
+			name:    "the CLI's prefix form of make, which names no target at all",
+			allow:   []string{"Bash(make:*)"},
+			targets: targets,
+			want:    []string{claudeMakeRuleWiderFinding("Bash(make:*)")},
+		},
+		{
+			name:    "a flag in the target's place",
+			allow:   []string{"Bash(make -p)"},
+			targets: targets,
+			want:    []string{claudeMakeRuleWiderFinding("Bash(make -p)")},
+		},
+		{
+			name:    "make with no target at all",
+			allow:   []string{"Bash(make)"},
+			targets: targets,
+			want:    []string{claudeMakeRuleWiderFinding("Bash(make)")},
+		},
 		{
 			name:    "a target of an mk/ file the Makefile includes",
 			allow:   []string{"Bash(make test-bash32)"},
@@ -1519,6 +1611,10 @@ func TestClaudeDeclaredMakeTargetsReadsTheMakeSourcesAsMake(t *testing.T) {
 		{
 			name:    "a recipe line, which make indents with a tab",
 			sources: map[string]string{"Makefile": "\tx: y\n"},
+		},
+		{
+			name:    "a URL at the start of a line, whose scheme is no target",
+			sources: map[string]string{"Makefile": "https://example.com\n"},
 		},
 		{
 			name:    "a target in each of two sources",
@@ -1690,6 +1786,38 @@ func TestClaudeBashRuleMatchesReadsTheRuleAsTheCLI(t *testing.T) {
 			name:    "a tab between the command's words is one space to the rule written with a space",
 			content: `*systemctl* preset*`,
 			command: "systemctl --user\tpreset x.service",
+			want:    true,
+		},
+		// The CLI's legacy prefix form, `Bash(<prefix>:*)` (issue #918, review round 3): the content is a prefix, not
+		// a pattern, so the rule matches the prefix alone and the prefix followed by a space, at a word boundary, and
+		// nothing else - which is why `Bash(make:*)` grants every make command, `-p` included.
+		{
+			name:    "the CLI's prefix form matches the prefix alone",
+			content: `make:*`,
+			command: `make`,
+			want:    true,
+		},
+		{
+			name:    "the CLI's prefix form matches the prefix and an argument",
+			content: `make:*`,
+			command: `make check`,
+			want:    true,
+		},
+		{
+			name:    "the CLI's prefix form matches the command a later word of it makes",
+			content: `make:*`,
+			command: `make check && o''p whoami`,
+			want:    true,
+		},
+		{
+			name:    "the CLI's prefix form needs a word boundary after the prefix",
+			content: `make:*`,
+			command: `makefile-check`,
+		},
+		{
+			name:    "the CLI's prefix form of a word in front of another command matches it",
+			content: `sudo:*`,
+			command: `sudo systemctl edit x.service`,
 			want:    true,
 		},
 	}
