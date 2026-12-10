@@ -2250,9 +2250,25 @@ func auditAnnotationHoldsUnreadName(text string) bool {
 }
 
 // auditAnnotationHoldsUnreadMark reports whether text holds the workflow command mark mark, :: or ##[, whose
-// bytes or name bash assembles, as auditAnnotationHoldsUnreadName reads it.
+// bytes or name bash assembles, as auditAnnotationHoldsUnreadName reads it. It is auditAnnotationReadMark's
+// answer, so the rule and the work TestAuditAnnotationMarkReaderWorkStaysLinear counts come from one walk.
 func auditAnnotationHoldsUnreadMark(text, mark string) bool {
-	reader := newAuditAnnotationMarkReader(text, mark)
+	held, _ := auditAnnotationReadMark(text, mark)
+
+	return held
+}
+
+// auditAnnotationMarkWork is the work one read of one mark takes.
+type auditAnnotationMarkWork struct {
+	Calls       int // every call of the reader's markAt, the answered ones included
+	Evaluations int // every run of auditAnnotationMarkAt, one per answer the reader did not have
+}
+
+// auditAnnotationReadMark reports whether text holds the mark, and the work of reading it: the reads start at
+// every byte of text but an expansion's operator, and share one reader. The work is counted so that the rule's
+// cost over a line of many expansions is pinned by what the reader does, not by a clock (issue #902).
+func auditAnnotationReadMark(text, mark string) (held bool, work auditAnnotationMarkWork) {
+	reader := newAuditAnnotationMarkReader(text, mark, &work)
 
 	for i := range len(text) {
 		if auditAnnotationExpansionOperator(text, i) {
@@ -2260,11 +2276,11 @@ func auditAnnotationHoldsUnreadMark(text, mark string) bool {
 		}
 
 		if reader.markAt(i, auditAnnotationMarkState{}) {
-			return true
+			return true, work
 		}
 	}
 
-	return false
+	return false, work
 }
 
 // auditAnnotationExpansionOperator reports whether the byte at at is the operator of a parameter expansion,
@@ -2309,24 +2325,32 @@ type auditAnnotationMarkKey struct {
 // auditAnnotationMarkReader reads one mark in one text, and remembers the answer for every position and state
 // it read from: the answer depends on nothing else, so the reads that start at every byte of the text share
 // it, and a line of many expansions, each of which may stand for any number of the mark's bytes, is read once
-// per position and state instead of once per path through them (issue #902).
+// per position and state instead of once per path through them (issue #902). It counts its work in work, its
+// calls and the answers it evaluates, so a test pins that cost without a clock (issue #902); the counter sits
+// behind a pointer since markAt has a value receiver, and belongs to one read, so parallel tests share none.
 type auditAnnotationMarkReader struct {
 	text, mark string
 	seen       map[auditAnnotationMarkKey]bool
+	work       *auditAnnotationMarkWork
 }
 
-// newAuditAnnotationMarkReader returns a reader of mark in text that remembers nothing yet.
-func newAuditAnnotationMarkReader(text, mark string) auditAnnotationMarkReader {
-	return auditAnnotationMarkReader{text: text, mark: mark, seen: map[auditAnnotationMarkKey]bool{}}
+// newAuditAnnotationMarkReader returns a reader of mark in text that remembers nothing yet and counts its work
+// in work.
+func newAuditAnnotationMarkReader(text, mark string, work *auditAnnotationMarkWork) auditAnnotationMarkReader {
+	return auditAnnotationMarkReader{text: text, mark: mark, seen: map[auditAnnotationMarkKey]bool{}, work: work}
 }
 
-// markAt is auditAnnotationMarkAt, remembered.
+// markAt is auditAnnotationMarkAt, remembered: every call counts in the reader's Calls, and every answer it
+// did not have in its Evaluations.
 func (r auditAnnotationMarkReader) markAt(at int, state auditAnnotationMarkState) bool {
+	r.work.Calls++
+
 	key := auditAnnotationMarkKey{at: at, state: state}
 	if got, ok := r.seen[key]; ok {
 		return got
 	}
 
+	r.work.Evaluations++
 	got := auditAnnotationMarkAt(r, at, state)
 	r.seen[key] = got
 
