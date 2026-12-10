@@ -1655,13 +1655,19 @@ func TestTheImmutableStepRefusesAPathItCannotLock(t *testing.T) {
 			calls := auditImmutableCallsMade(t, log)
 
 			want := tc.want
+
 			if tc.failsOptChmod {
 				// The guard's ::error line names the directory the step could not change, which the tree's rewrite
-				// makes its own stand-in for /opt, so the case names the tree's directory and the colon after it.
+				// makes its own stand-in for /opt, so the case names the tree's directory and the colon after it,
+				// and requires it beside the check's own words: the check's words alone would let a line that names
+				// another directory pass, and the failure's line is the one the maintainer recovers from (issue
+				// #901's review).
 				want = slices.Concat(want, []string{"off " + filepath.Dir(tree.cache) + ":"})
-			}
 
-			requireOneRefusalLine(t, "the immutable step", out, err, want)
+				requireOneRefusalLineHoldingEvery(t, "the immutable step", out, err, want)
+			} else {
+				requireOneRefusalLine(t, "the immutable step", out, err, want)
+			}
 
 			var wantCalls []string
 			if tc.chmodsOpt || tc.failsOptChmod {
