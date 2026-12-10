@@ -2264,13 +2264,40 @@ func claudeContentHoldsAnUnescapedStar(content string) bool {
 	return false
 }
 
+// auditDenyListHoldingAPrefixForm returns the audit settings' deny list and fails the test when it holds no rule of the
+// CLI's prefix form: the audit file is the one file row below that reads real `:*` rules - fourteen of its 27 today -
+// and a row over a list that had lost them would pass the guard whatever the guard did with a prefix's star, so it must
+// not go vacuous silently (issue #918).
+func auditDenyListHoldingAPrefixForm(t *testing.T) []string {
+	t.Helper()
+
+	deny := settingsDenyList(t, claudeSettingsPath)
+
+	for _, rule := range deny {
+		content, ok := claudeBashRuleContent(rule)
+		if !ok {
+			continue
+		}
+
+		if _, held := strings.CutSuffix(content, ":*"); held {
+			return deny
+		}
+	}
+
+	t.Fatalf("%s: this row reads no prefix form: permissions.deny holds no `:*` rule, so the row would pass whatever the guard did with a prefix's star and pins nothing (issue #918)",
+		claudeSettingsPath)
+
+	return nil
+}
+
 // TestClaudeSettingsDenyListPrefixFormHoldsNoStar pins the guard that keeps the unsettled case out of the deny side
 // (issue #918, review round 5, the auditor's first nit): a deny rule of the CLI's prefix form whose prefix holds an
 // unescaped `*` is one the permissions docs do not settle, so neither settings file may hold one, and a test that
-// reads a deny rule may take the matcher's wide reading of it for the CLI's. Neither file holds any `:*` deny rule at
-// all today - the project's 292 entries and the audit's 27 are exact, wildcard or Read and Edit rules - so both file
-// rows are the guard's pass, and the rows after them feed it the rules it must find, one whose prefix holds an escaped
-// star included: that one is a literal star to the matcher, so it decides nothing.
+// reads a deny rule may take the matcher's wide reading of it for the CLI's. The project's 292 deny entries hold no
+// `:*` rule at all, while the audit's 27 hold fourteen, none with a star in its prefix, so both file rows are the
+// guard's pass, and the audit's row reads real `:*` rules, asserting that it does. The rows after them feed the guard
+// the rules it must find, one whose prefix holds an escaped star included: that one is a literal star to the matcher,
+// so it decides nothing.
 func TestClaudeSettingsDenyListPrefixFormHoldsNoStar(t *testing.T) {
 	t.Parallel()
 
@@ -2286,7 +2313,7 @@ func TestClaudeSettingsDenyListPrefixFormHoldsNoStar(t *testing.T) {
 		},
 		{
 			name: "the audit's own deny list",
-			deny: settingsDenyList(t, claudeSettingsPath),
+			deny: auditDenyListHoldingAPrefixForm(t),
 		},
 		{
 			name: "a prefix form whose prefix holds a star",
@@ -2367,9 +2394,10 @@ func claudeBashRuleMatches(content, command string) bool {
 	// matcher below as the wildcard rule the CLI reads, a prefix's own star included. The docs do not say how a `*`
 	// inside the prefix is read (`Bash(sudo * edit:*)`), and this test reads it the wider way on purpose, as the
 	// wildcard sibling the rewrite makes it, because on the allow side the wider reading refuses more rules and so
-	// fails closed. No deny rule of either settings file holds a `:*` prefix with a star - neither holds a `:*` deny
-	// rule at all today - and TestClaudeSettingsDenyListPrefixFormHoldsNoStar keeps it so, which is what stops the
-	// unsettled case from deciding a deny-side answer.
+	// fails closed. No deny rule of either settings file holds a `:*` prefix with a star - the project's deny list
+	// holds no `:*` rule at all, and the audit's fourteen hold none with a star in the prefix - and
+	// TestClaudeSettingsDenyListPrefixFormHoldsNoStar keeps it so, which is what stops the unsettled case from
+	// deciding a deny-side answer.
 	if prefix, ok := strings.CutSuffix(content, ":*"); ok {
 		content = prefix + " *"
 	}
