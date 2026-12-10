@@ -568,7 +568,7 @@ func TestAuditWorkflowPinsTheImmutableUploadTreeStep(t *testing.T) {
 			// takes them off, so the audit stops before the model session on every run (issue #901).
 			name: "an immutable step that refuses /opt's group and world write bits instead of taking them off",
 			doc:  mutate(t, mutate(t, acceptedWorkflow, auditModelImmutableOpt, auditModelImmutableOptRefused), auditModelImmutableOptLock+"\n", ""),
-			want: []string{auditModelImmutableStep, "ends before its pinned script", `if [ "${#cache[@]}" -ne 0 ]; then`},
+			want: []string{auditModelImmutableStep, "drops its pinned script", `if [ "${#cache[@]}" -ne 0 ]; then`},
 			what: "the lock step of PR #885, which reads /opt before any sudo call and refuses it for the group and world write bits the hosted image leaves on it (root's, mode 777), and never takes those bits off: /opt is the directory the cache chain hangs from, and the step holds sudo, so it takes the bits off itself and re-reads /opt, rather than refuse every run on the runner (issue #901)",
 		},
 		{
@@ -592,7 +592,7 @@ func TestAuditWorkflowPinsTheImmutableUploadTreeStep(t *testing.T) {
 		{
 			name: "an immutable step cut short before the directories it locks",
 			doc:  cutShortBefore(t, `parents=("/home/runner/work"`),
-			want: []string{auditModelImmutableStep, "ends before its pinned script's line", "`parents=(\"/home/runner/work\""},
+			want: []string{auditModelImmutableStep, "drops its pinned script's line", "`parents=(\"/home/runner/work\""},
 			what: "the immutable step that stops after the trees it validates, before the list of directories whose entries name them, the chmod of /opt and the cache chain whose every directory it locks: every line it holds is the pin's head and its last line is a done the pin holds again at its own end, so the line its refusal names is the parents list the step never reached, never the done the step happens to end with (issue #901's review round 2)",
 		},
 		{

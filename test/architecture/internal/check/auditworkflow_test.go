@@ -6795,7 +6795,7 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 			ref:   auditModelRecordBlock,
 			step:  auditModelRecordStep,
 			block: auditWithoutLastLine(t, auditModelRecordBlock),
-			want:  []string{"ends before its pinned script's line", "`done`"},
+			want:  []string{"drops its pinned script's line", "`done`"},
 			what: "the record step whose script stops one line short of the shipped one, its last fi dropped, so " +
 				"its last refusal closes nowhere and a branch it was pinned to hold is gone: no line of the step " +
 				"differs from its pin, so only the pin's own end can refuse it, and the line it names is the done " +
@@ -6806,7 +6806,7 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 			ref:   auditModelVerifyBlock,
 			step:  auditModelVerifyStep,
 			block: auditWithoutLastLine(t, auditModelVerifyBlock),
-			want:  []string{"ends before its pinned script's line", "`fi`"},
+			want:  []string{"drops its pinned script's line", "`fi`"},
 			what: "the verify step whose script stops one line short of the shipped one, its last fi dropped, so " +
 				"the node_modules refusal it ends with closes nowhere: the step is a strict prefix of its pin, and " +
 				"the line it names is the fi the pin ends with, the line after the step's last (issue #901's " +
