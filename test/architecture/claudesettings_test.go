@@ -373,7 +373,7 @@ func TestProjectClaudeSettingsDeniesWritingTheSystemdUserPaths(t *testing.T) {
 		t.Fatalf("%s: %v", claudeProjectSettingsPath, err)
 	}
 
-	allow, deny := projectPermissionRules(t, doc)
+	allow, deny := projectPermissionRules(t, doc, claudeProjectSettingsPath)
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
 	// one the other covers (issue #815).
@@ -413,7 +413,7 @@ func TestProjectClaudeSettingsDenyPrintingTheEnvironment(t *testing.T) {
 		t.Fatalf("%s: %v", claudeProjectSettingsPath, err)
 	}
 
-	allow, deny := projectPermissionRules(t, doc)
+	allow, deny := projectPermissionRules(t, doc, claudeProjectSettingsPath)
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
 	// one the other covers (issue #815).
@@ -449,7 +449,7 @@ func TestProjectClaudeSettingsDenyNoWriteRule(t *testing.T) {
 		t.Fatalf("%s: %v", claudeProjectSettingsPath, err)
 	}
 
-	_, deny := projectPermissionRules(t, doc)
+	_, deny := projectPermissionRules(t, doc, claudeProjectSettingsPath)
 
 	offending := make([]string, 0, len(deny))
 
@@ -530,7 +530,7 @@ func TestProjectClaudeSettingsRefusesTheRemovedTabForms(t *testing.T) {
 		t.Fatalf("%s: %v", claudeProjectSettingsPath, err)
 	}
 
-	_, deny := projectPermissionRules(t, doc)
+	_, deny := projectPermissionRules(t, doc, claudeProjectSettingsPath)
 
 	cases := []struct {
 		name    string
@@ -639,7 +639,7 @@ func TestProjectClaudeSettingsRefusesTheRemovedTabForms(t *testing.T) {
 func claudeProjectDenyList(t *testing.T, doc any) []string {
 	t.Helper()
 
-	return projectRuleList(t, projectPermissions(t, doc), "deny")
+	return projectRuleList(t, projectPermissions(t, doc, claudeProjectSettingsPath), "deny", claudeProjectSettingsPath)
 }
 
 // claudeProjectAllowedCommands are the commands the deny list must leave alone, and the ones a rule written for the
@@ -992,7 +992,7 @@ func TestProjectClaudeSettingsAllowsTheLegitimateCommands(t *testing.T) {
 		t.Fatalf("%s: %v", claudeProjectSettingsPath, err)
 	}
 
-	_, deny := projectPermissionRules(t, doc)
+	_, deny := projectPermissionRules(t, doc, claudeProjectSettingsPath)
 
 	rules := make([]string, 0, len(deny))
 	for rule := range deny {
@@ -1041,7 +1041,7 @@ func TestProjectClaudeSettingsRefusesTheUnwantedCommands(t *testing.T) {
 		t.Fatalf("%s: %v", claudeProjectSettingsPath, err)
 	}
 
-	_, deny := projectPermissionRules(t, doc)
+	_, deny := projectPermissionRules(t, doc, claudeProjectSettingsPath)
 
 	rules := make([]string, 0, len(deny))
 	for rule := range deny {
@@ -1133,7 +1133,7 @@ func TestProjectClaudeSettingsAllowListRefusesNoRefusedCommand(t *testing.T) {
 		t.Fatalf("%s: %v", claudeProjectSettingsPath, err)
 	}
 
-	allow := projectSortedAllowRules(t, doc)
+	allow := projectSortedAllowRules(t, doc, claudeProjectSettingsPath)
 
 	// The parity commands are built from the pi tables' own spellings, as the refused-commands test above reads them:
 	// a spelling either agent's denial refuses is one no allow rule of this file may hand back.
@@ -1202,7 +1202,7 @@ func TestProjectClaudeSettingsAllowListRefusesNoRefusedCommand(t *testing.T) {
 			t.Parallel()
 
 			if diff := cmp.Diff(tc.want, claudeAllowRuleRefusals(tc.allow, tc.refused)); diff != "" {
-				t.Errorf("%s: the rules of permissions.allow and the commands the deny list's tables refuse (-want +got): a rule that reaches a refused command hands it back by its shape, so the allow list contradicts the denial beside it (issue #918, review round 1):\n%s",
+				t.Errorf("%s: the rules of permissions.allow and the commands the deny list's tables refuse (-want +got): a rule that reaches a refused command hands it back by its shape, so the allow list contradicts the denial beside it (issue #918):\n%s",
 					claudeProjectSettingsPath, diff)
 			}
 		})
@@ -1358,9 +1358,10 @@ func claudeMakeRuleWiderFinding(rule string) string {
 // claudeMakeProbes returns the commands a make rule wider than one target reaches, which the guard reads a rule that
 // spells make nowhere against (issue #918, review round 4): `make -p` and `gmake -p`, the database print itself, and
 // for every target the make sources declare the same print through that target - `make <target> -p`, behind an
-// assignment (`X=1 make <target> -p`), behind `env`, and after make's own path - so `Bash(env *)`, which spells make
-// nowhere, is refused by what it reaches rather than by what its words say. The list is sorted and no finding names a
-// probe, so a map's order reaches no output.
+// assignment (`X=1 make <target> -p`), behind `env`, and behind a relative path to make
+// (`../usr/bin/make <target> -p`) - so `Bash(env *)`, which spells make nowhere, is refused by what it reaches rather
+// than by what its words say. The list is sorted (slices.Sort, once the targets' names are sorted) and no finding names
+// a probe, so a map's order reaches no output.
 func claudeMakeProbes(targets map[string]struct{}) []string {
 	probes := []string{"gmake -p", "make -p"}
 
@@ -1380,6 +1381,8 @@ func claudeMakeProbes(targets map[string]struct{}) []string {
 			"make "+target+" -p",
 		)
 	}
+
+	slices.Sort(probes)
 
 	return probes
 }
@@ -1482,7 +1485,7 @@ func TestProjectClaudeSettingsAllowListNamesDeclaredMakeTargets(t *testing.T) {
 		t.Fatalf("%s: %v", claudeProjectSettingsPath, err)
 	}
 
-	allow := projectSortedAllowRules(t, doc)
+	allow := projectSortedAllowRules(t, doc, claudeProjectSettingsPath)
 
 	tests := []struct {
 		name    string
@@ -1904,7 +1907,7 @@ func TestClaudeDeclaredMakeTargetsReadsTheMakeSourcesAsMake(t *testing.T) {
 			slices.Sort(got)
 
 			if diff := cmp.Diff(tc.want, got); diff != "" {
-				t.Errorf("claudeDeclaredMakeTargets(%v) report the targets the sources declare (-want +got): a parser that missed a declaration passes the check above without ever checking a real target, and one that read a variable's name as a target makes it hold for a target no Makefile declares (issue #918, review round 2):\n%s",
+				t.Errorf("claudeDeclaredMakeTargets(%v) report the targets the sources declare (-want +got): a parser that missed a declaration passes the check above without ever checking a real target, and one that read a variable's name as a target makes it hold for a target no Makefile declares (issue #918):\n%s",
 					tc.sources, diff)
 			}
 		})
@@ -2057,9 +2060,10 @@ func TestClaudeBashRuleMatchesReadsTheRuleAsTheCLI(t *testing.T) {
 			command: "systemctl --user\tpreset x.service",
 			want:    true,
 		},
-		// The CLI's legacy prefix form, `Bash(<prefix>:*)` (issue #918, review round 3): the content is a prefix, not
-		// a pattern, so the rule matches the prefix alone and the prefix followed by a space, at a word boundary, and
-		// nothing else - which is why `Bash(make:*)` grants every make command, `-p` included.
+		// The CLI's legacy prefix form, `Bash(<prefix>:*)` (issue #918, review round 3), reads as its trailing-wildcard
+		// sibling `Bash(<prefix> *)` and as nothing else (the permissions docs' "Wildcard patterns", review round 4):
+		// the rows below are the wildcard rule's own answers, which is why `Bash(make:*)` grants every make command,
+		// `-p` included, and why `Bash(make:*)` reaches no `makefile-check`.
 		{
 			name:    "the CLI's prefix form matches the prefix alone",
 			content: `make:*`,
@@ -2127,10 +2131,18 @@ func TestClaudeBashRuleMatchesReadsTheRuleAsTheCLI(t *testing.T) {
 }
 
 // TestClaudeAuditSettingsDenyListRefusesThePrefixForm pins the audit's own `:*` rules against the matcher this file
-// reads the project's rules with (ADR 0040, issue #918 review round 4): the audit's deny list holds no wildcard rule,
-// five of its entries are the CLI's prefix form, and the rows below read them from the file itself, so a matcher that
-// read `:*` otherwise would leave the audit's refusal of the environment and of sudo untested here. A row whose rule
-// the file does not hold fails too: a rule nothing carries pins nothing.
+// reads the project's rules with (ADR 0040, issue #918 review round 4): the audit's deny list holds one wildcard rule,
+// `Bash(*/proc/*/environ*)`, and fourteen entries of the CLI's `:*` prefix form - `git push`, `git commit`, `git tag`,
+// `git remote`, `gh`, `curl`, `wget`, `nc`, `ssh`, `docker`, `sudo`, `env`, `printenv` and `set` - and the rows below
+// read them from the file itself, so a matcher that read `:*` otherwise would leave the audit's refusal of the
+// environment and of sudo untested here. A row whose rule the file does not hold fails too: a rule nothing carries
+// pins nothing.
+//
+// The three rows answer as they did under the old prefix reading, which matched the prefix at a word boundary: it too
+// refuses `env A=1 printenv` by `Bash(env:*)`, leaves `environment-check` alone, and refuses `sudo ls` by
+// `Bash(sudo:*)`. What the `:*` rewrite changes is pinned by the `sudo * edit:*` rows of
+// TestClaudeBashRuleMatchesReadsTheRuleAsTheCLI, not here; these rows pin that the audit's own rules keep refusing what
+// the matcher reads them as (issue #918, review round 5, the reviewer's N6).
 func TestClaudeAuditSettingsDenyListRefusesThePrefixForm(t *testing.T) {
 	t.Parallel()
 
@@ -2143,7 +2155,7 @@ func TestClaudeAuditSettingsDenyListRefusesThePrefixForm(t *testing.T) {
 
 	// The whole document is pinned by TestClaudeSettingsFileIsTheADRsOnly above, so its permissions object and its
 	// deny list are there; only the list is read here, the allow one beside it unused.
-	_, deny := projectPermissionRules(t, doc)
+	_, deny := projectPermissionRules(t, doc, claudeSettingsPath)
 
 	tests := []struct {
 		name    string
@@ -2186,6 +2198,122 @@ func TestClaudeAuditSettingsDenyListRefusesThePrefixForm(t *testing.T) {
 			if got := claudeBashRuleMatches(content, tc.command); got != tc.want {
 				t.Errorf("claudeBashRuleMatches(%q, %q) = %t, want %t: the audit's prefix rules are read as the installed Claude Code reads them, one trailing wildcard for the `:*` suffix (issue #918, review round 4)",
 					content, tc.command, got, tc.want)
+			}
+		})
+	}
+}
+
+// settingsDenyList returns permissions.deny of the settings file at path as the list of rules the file writes, in the
+// file's order and with a repeat kept, and fails the test when the list is empty: a guard over an empty deny list pins
+// nothing, and would pass whatever the file held. The path is the file read, named in every failure.
+func settingsDenyList(t *testing.T, path string) []string {
+	t.Helper()
+
+	doc, err := decodeJSONDocument(readRepositoryFile(t, path))
+	if err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+
+	rules := projectRuleList(t, projectPermissions(t, doc, path), "deny", path)
+
+	if len(rules) == 0 {
+		t.Fatalf("%s: permissions.deny is empty, so this guard pins nothing", path)
+	}
+
+	return rules
+}
+
+// claudeDenyRulesHoldingAStarredPrefixForm returns the deny rules whose CLI prefix form, `Bash(<prefix>:*)`, holds an
+// unescaped `*` in its prefix (issue #918, review round 5, the auditor's first nit): the permissions docs do not say
+// how a `*` inside the prefix is read, so a rule like `Bash(sudo * edit:*)` may reach either the wildcard sibling this
+// file's matcher reads (claudeBashRuleMatches) or something narrower, and a test must never let that unsettled case
+// decide what the deny side refuses. The escaped `\*` is a literal star and so no unsettled case, which is why it is
+// not reported here.
+func claudeDenyRulesHoldingAStarredPrefixForm(deny []string) []string {
+	var offending []string
+
+	for _, rule := range deny {
+		content, ok := claudeBashRuleContent(rule)
+		if !ok {
+			continue
+		}
+
+		prefix, ok := strings.CutSuffix(content, ":*")
+		if !ok || !claudeContentHoldsAnUnescapedStar(prefix) {
+			continue
+		}
+
+		offending = append(offending, rule)
+	}
+
+	return offending
+}
+
+// claudeContentHoldsAnUnescapedStar reports whether a rule's content holds a `*` the matcher reads as its wildcard
+// rather than as the literal star an escaped `\*` is.
+func claudeContentHoldsAnUnescapedStar(content string) bool {
+	for i := 0; i < len(content); i++ {
+		switch content[i] {
+		case '\\':
+			i++
+		case '*':
+			return true
+		}
+	}
+
+	return false
+}
+
+// TestClaudeSettingsDenyListPrefixFormHoldsNoStar pins the guard that keeps the unsettled case out of the deny side
+// (issue #918, review round 5, the auditor's first nit): a deny rule of the CLI's prefix form whose prefix holds an
+// unescaped `*` is one the permissions docs do not settle, so neither settings file may hold one, and a test that
+// reads a deny rule may take the matcher's wide reading of it for the CLI's. Neither file holds any `:*` deny rule at
+// all today - the project's 292 entries and the audit's 27 are exact, wildcard or Read and Edit rules - so both file
+// rows are the guard's pass, and the rows after them feed it the rules it must find, one whose prefix holds an escaped
+// star included: that one is a literal star to the matcher, so it decides nothing.
+func TestClaudeSettingsDenyListPrefixFormHoldsNoStar(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		deny []string
+		// want are the rules the guard must report, in the deny list's order: an empty row is the guard's pass.
+		want []string
+	}{
+		{
+			name: "the project's own deny list",
+			deny: settingsDenyList(t, claudeProjectSettingsPath),
+		},
+		{
+			name: "the audit's own deny list",
+			deny: settingsDenyList(t, claudeSettingsPath),
+		},
+		{
+			name: "a prefix form whose prefix holds a star",
+			deny: []string{"Bash(sudo * edit:*)"},
+			want: []string{"Bash(sudo * edit:*)"},
+		},
+		{
+			name: "a prefix form whose prefix holds an escaped star",
+			deny: []string{`Bash(a\*:*)`},
+		},
+		{
+			name: "a prefix form whose prefix holds no star",
+			deny: []string{"Bash(make:*)"},
+		},
+		{
+			name: "a wildcard rule with no prefix form",
+			deny: []string{"Bash(*/proc/*/environ*)"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if diff := cmp.Diff(tc.want, claudeDenyRulesHoldingAStarredPrefixForm(tc.deny)); diff != "" {
+				t.Errorf("%s: the deny rules whose `:*` prefix holds a star (-want +got): the permissions docs do not say how a star inside a prefix is read, so such a rule must never stand in a deny list this file's tests read (issue #918, review round 5):\n%s",
+					tc.name, diff)
 			}
 		})
 	}
@@ -2236,7 +2364,12 @@ func claudeBashRuleMatches(content, command string) bool {
 
 	// The `:*` suffix is the trailing wildcard it stands for, and nothing else (the permissions docs' "Wildcard
 	// patterns", issue #918, review round 4): it becomes a ` *` here, so the rule is read by the unescaping and the
-	// matcher below as the wildcard rule the CLI reads, a prefix's own star included.
+	// matcher below as the wildcard rule the CLI reads, a prefix's own star included. The docs do not say how a `*`
+	// inside the prefix is read (`Bash(sudo * edit:*)`), and this test reads it the wider way on purpose, as the
+	// wildcard sibling the rewrite makes it, because on the allow side the wider reading refuses more rules and so
+	// fails closed. No deny rule of either settings file holds a `:*` prefix with a star - neither holds a `:*` deny
+	// rule at all today - and TestClaudeSettingsDenyListPrefixFormHoldsNoStar keeps it so, which is what stops the
+	// unsettled case from deciding a deny-side answer.
 	if prefix, ok := strings.CutSuffix(content, ":*"); ok {
 		content = prefix + " *"
 	}
@@ -2374,16 +2507,16 @@ func claudeCollapseWhitespace(s string) string {
 	return collapsed.String()
 }
 
-// projectSortedAllowRules returns permissions.allow of the document as the list of every rule the file writes, a
-// repeat kept, then sorted, and fails the test when the list is empty: a guard over an empty allow list pins nothing,
-// and would pass whatever the file held (issue #918, review round 2).
-func projectSortedAllowRules(t *testing.T, doc any) []string {
+// projectSortedAllowRules returns permissions.allow of the settings file at path as the list of every rule the file
+// writes, a repeat kept, then sorted, and fails the test when the list is empty: a guard over an empty allow list pins
+// nothing, and would pass whatever the file held (issue #918, review round 2).
+func projectSortedAllowRules(t *testing.T, doc any, path string) []string {
 	t.Helper()
 
-	rules := projectRuleList(t, projectPermissions(t, doc), "allow")
+	rules := projectRuleList(t, projectPermissions(t, doc, path), "allow", path)
 
 	if len(rules) == 0 {
-		t.Fatalf("%s: permissions.allow is empty, so this guard pins nothing", claudeProjectSettingsPath)
+		t.Fatalf("%s: permissions.allow is empty, so this guard pins nothing", path)
 	}
 
 	slices.Sort(rules)
@@ -2392,18 +2525,19 @@ func projectSortedAllowRules(t *testing.T, doc any) []string {
 }
 
 // projectPermissions returns the document's permissions object, and fails the test when the document is no JSON
-// object or holds no permissions object: a settings file Claude Code cannot read refuses nothing.
-func projectPermissions(t *testing.T, doc any) map[string]any {
+// object or holds no permissions object: a settings file Claude Code cannot read refuses nothing. The path is the file
+// the document was decoded from, named in every failure so a run says which file it read.
+func projectPermissions(t *testing.T, doc any, path string) map[string]any {
 	t.Helper()
 
 	root, ok := doc.(map[string]any)
 	if !ok {
-		t.Fatalf("%s: the document is no JSON object", claudeProjectSettingsPath)
+		t.Fatalf("%s: the document is no JSON object", path)
 	}
 
 	permissions, ok := root["permissions"].(map[string]any)
 	if !ok {
-		t.Fatalf("%s: no permissions object", claudeProjectSettingsPath)
+		t.Fatalf("%s: no permissions object", path)
 	}
 
 	return permissions
@@ -2411,17 +2545,17 @@ func projectPermissions(t *testing.T, doc any) map[string]any {
 
 // projectRuleList returns permissions[key] as the list of rules the file writes, in the file's order and with a
 // repeat kept, and fails the test when the list is missing, is no list or holds a value that is no rule.
-func projectRuleList(t *testing.T, permissions map[string]any, key string) []string {
+func projectRuleList(t *testing.T, permissions map[string]any, key, path string) []string {
 	t.Helper()
 
 	value, ok := permissions[key]
 	if !ok {
-		t.Fatalf("%s: permissions holds no %s list", claudeProjectSettingsPath, key)
+		t.Fatalf("%s: permissions holds no %s list", path, key)
 	}
 
 	list, ok := value.([]any)
 	if !ok {
-		t.Fatalf("%s: permissions.%s is no list", claudeProjectSettingsPath, key)
+		t.Fatalf("%s: permissions.%s is no list", path, key)
 	}
 
 	rules := make([]string, 0, len(list))
@@ -2429,7 +2563,7 @@ func projectRuleList(t *testing.T, permissions map[string]any, key string) []str
 	for _, entry := range list {
 		rule, ok := entry.(string)
 		if !ok {
-			t.Fatalf("%s: permissions.%s holds a value that is no rule: %v", claudeProjectSettingsPath, key, entry)
+			t.Fatalf("%s: permissions.%s holds a value that is no rule: %v", path, key, entry)
 		}
 
 		rules = append(rules, rule)
@@ -2441,20 +2575,22 @@ func projectRuleList(t *testing.T, permissions map[string]any, key string) []str
 // projectPermissionRules returns the rule strings of the document's
 // permissions.allow and permissions.deny lists as sets, and fails the test when
 // the document holds no permissions object or one of the two lists is missing or
-// no list of strings: a settings file Claude Code cannot read refuses nothing.
-func projectPermissionRules(t *testing.T, doc any) (allow, deny map[string]struct{}) {
+// no list of strings: a settings file Claude Code cannot read refuses nothing. The
+// path is the file the document was decoded from, named in every failure so a test
+// reading the audit's file does not blame the project's.
+func projectPermissionRules(t *testing.T, doc any, path string) (allow, deny map[string]struct{}) {
 	t.Helper()
 
-	permissions := projectPermissions(t, doc)
+	permissions := projectPermissions(t, doc, path)
 
-	return projectRules(t, permissions, "allow"), projectRules(t, permissions, "deny")
+	return projectRules(t, permissions, "allow", path), projectRules(t, permissions, "deny", path)
 }
 
 // projectRules returns permissions[key] as a set of rule strings.
-func projectRules(t *testing.T, permissions map[string]any, key string) map[string]struct{} {
+func projectRules(t *testing.T, permissions map[string]any, key, path string) map[string]struct{} {
 	t.Helper()
 
-	list := projectRuleList(t, permissions, key)
+	list := projectRuleList(t, permissions, key, path)
 	rules := make(map[string]struct{}, len(list))
 
 	for _, rule := range list {
