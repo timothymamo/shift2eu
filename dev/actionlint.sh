@@ -89,7 +89,7 @@ if [ ! -x "${bin}" ]; then
   work="$(mktemp -d "${cache}/.download.XXXXXX")"
   trap 'rm -rf "${work}"' EXIT
   echo >&2 "actionlint: downloading ${asset} (${version}) into ${cache}"
-  curl -fsSL --retry 3 -o "${work}/${asset}" \
+  curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 --retry 3 --retry-max-time 120 -o "${work}/${asset}" \
     "https://github.com/rhysd/actionlint/releases/download/${version}/${asset}" ||
     die "could not download ${asset}"
   got="$(sha256 "${work}/${asset}")"

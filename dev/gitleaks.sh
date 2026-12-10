@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Scans the repository's git history for secrets with gitleaks, for make lint-core and the Security workflow.
+# Scans the repository's git history for secrets with gitleaks, for make lint-core and CI's Lint check (the
+# lint-shell job in .github/workflows/ci.yml).
 #
 # gitleaks is the release pinned below: on first use the script downloads its archive for this platform,
 # checks it against the pinned SHA-256 and caches the binary under .cache/gitleaks/<version>/ (git-ignored),
@@ -7,10 +8,16 @@
 # does not match stops the run and caches nothing. Renovate bumps the version and the four digests in one PR
 # (the "# renovate:" comments, CLAUDE.md rule 7, .github/renovate.json5).
 #
-# It runs gitleaks git, which reads every commit git can reach from this checkout (CI checks out the whole
-# history for it), with --redact, so a finding names the file, the line, the commit and the rule but never
-# prints the secret itself into a log. A known false positive goes into .gitleaksignore by its fingerprint,
-# with a comment saying why it is not a secret.
+# It runs gitleaks git with --log-opts=HEAD, which reads every commit reachable from HEAD (CI checks out the
+# whole history for it, fetch-depth: 0), so a flagged commit on another branch never fails an unrelated PR's
+# Lint check and a local run never scans other units' branches; with --redact, so a finding names the file, the
+# line, the commit and the rule but never prints the secret itself into a log. A known false positive goes
+# into .gitleaksignore by its fingerprint, with a comment saying why it is not a secret.
+#
+# gitleaks reads a .gitleaks.toml in the repository root whenever one exists, tracked or not, and the
+# GITLEAKS_CONFIG and GITLEAKS_CONFIG_TOML variables, and any of them can allow whole rules or paths, so a
+# native run could report less than CI's. test/lint refuses a tracked .gitleaks.toml; this script refuses one
+# that merely exists (a symbolic link too, dangling or not) and unsets both variables before it runs gitleaks.
 #
 # Usage: dev/gitleaks.sh   (from the repository root, where make runs it)
 set -euo pipefail
@@ -31,6 +38,13 @@ die() {
   echo >&2 "gitleaks: $*"
   exit 1
 }
+
+unset GITLEAKS_CONFIG GITLEAKS_CONFIG_TOML
+
+config=".gitleaks.toml"
+if [ -e "${config}" ] || [ -L "${config}" ]; then
+  die "${config} exists: it can silence gitleaks's rules, so make lint-core does not run with it; remove it"
+fi
 
 case "$(uname -s)" in
 Linux) os=linux ;;
@@ -68,7 +82,7 @@ if [ ! -x "${bin}" ]; then
   work="$(mktemp -d "${cache}/.download.XXXXXX")"
   trap 'rm -rf "${work}"' EXIT
   echo >&2 "gitleaks: downloading ${asset} (${version}) into ${cache}"
-  curl -fsSL --retry 3 -o "${work}/${asset}" \
+  curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 --retry 3 --retry-max-time 120 -o "${work}/${asset}" \
     "https://github.com/gitleaks/gitleaks/releases/download/${version}/${asset}" ||
     die "could not download ${asset}"
   got="$(sha256 "${work}/${asset}")"
@@ -81,4 +95,4 @@ if [ ! -x "${bin}" ]; then
   trap - EXIT
 fi
 
-exec "${bin}" git --redact --no-banner .
+exec "${bin}" git --log-opts=HEAD --redact --no-banner

@@ -5,8 +5,9 @@
 #
 # No `#` comment, whole-line or mid-line, anywhere in a backslash-continued recipe command (the Makefile says why).
 
-# The folder this file is in, mk/, so go.mod is found beside the Makefile wherever make runs from: the last word
-# of MAKEFILE_LIST while this file is read is this file, however make found it.
+# The folder this file is in, mk/, so go.mod is found in the folder above it wherever make runs from: the last
+# word of MAKEFILE_LIST while this file is read is this file, as the Makefile includes it by its own directory
+# ($(MAKEFILE_DIR)mk/lang.mk, issue #918), so make -C <dir> -f <checkout>/Makefile reads the checkout's go.mod.
 LANG_MK_DIR := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 
 # The Go toolchain every go command make runs builds with (issue #347, docs/adr/0035): go.mod's exact go line
@@ -42,7 +43,7 @@ export GOTOOLCHAIN
 BINARY  := shift2eu
 PKG     := github.com/timothymamo/shift2eu
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-COMMIT  ?= $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo none)
+COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 DATE    ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS := -s -w \
 	-X $(PKG)/internal/version.version=$(VERSION) \

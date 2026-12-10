@@ -1,3 +1,10 @@
+# This Makefile's own directory, with a trailing slash (issue #347, issue #918): the last word of MAKEFILE_LIST
+# before any include is this file, however make found it (make, make -C <dir>, make -f <dir>/Makefile from
+# elsewhere, or with MAKEFILES set), so the includes below read the mk/ files beside this Makefile, not beside
+# make's working directory. Keep it the first assignment, ahead of any include. abspath and lastword exist in GNU
+# Make 3.81. Make splits words on spaces, so a path with a space in it yields a wrong directory.
+MAKEFILE_DIR := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
+
 # The project's core targets (docs/adr/0057-split-the-makefile-into-the-template-core-and-mk-files.md). The
 # language pack's mk/lang.mk supplies fmt, lint, test, vuln and build, and may add prerequisites to check-extra;
 # mk/gate-check.mk is the variant for the repository's visibility; mk/shift2eu.mk holds shift2eu's product
@@ -14,9 +21,9 @@
 # mk/shift2eu.mk comes first: it reads its variables raw and exports them before any $(shell ...) runs, since
 # make hands exported variables, command-line ones included, to every $(shell ...), expanding them, so a
 # $(shell ...) evaluated before those lines would run a value's $(...) as make code.
-include mk/shift2eu.mk
-include mk/lang.mk
-include mk/gate-check.mk
+include $(MAKEFILE_DIR)mk/shift2eu.mk
+include $(MAKEFILE_DIR)mk/lang.mk
+include $(MAKEFILE_DIR)mk/gate-check.mk
 
 ##@ Development
 
@@ -43,14 +50,16 @@ check-extra:
 	@:
 
 # Every step runs, even after one fails, as its own make; their output streams whole, and the failed steps are
-# repeated at the end, since in a long run they scroll away. make check exits 1 when any step failed.
+# repeated at the end, since in a long run they scroll away. make check exits 1 when any step failed. Each step's
+# make reads this Makefile by its own path, since a sub-make given no -f looks in its working directory, which is
+# not this Makefile's when make was run as make -C <dir> -f <checkout>/Makefile.
 CHECK_STEPS := lint-core lint test vuln check-extra
 .PHONY: check
 check: ## Everything CI gates on: lint-core, lint, test, vuln and check-extra; run before every commit
 	@failed=""; \
 	for step in $(CHECK_STEPS); do \
 		echo "check: make $$step"; \
-		$(MAKE) --no-print-directory $$step || failed="$$failed $$step"; \
+		$(MAKE) --no-print-directory -f '$(MAKEFILE_DIR)Makefile' $$step || failed="$$failed $$step"; \
 	done; \
 	if [ -n "$$failed" ]; then echo "make check: failed steps:$$failed" >&2; exit 1; fi
 

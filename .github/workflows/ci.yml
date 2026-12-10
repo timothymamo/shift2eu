@@ -220,7 +220,7 @@ jobs:
       - name: End-to-end tests
         run: make test-e2e
       # The inventory scripts' rows again under bash 3.2.57, macOS /bin/bash's release (issue #848): the
-      # runner's bash 5 hides bash 3.2's differences. make test-bash32 copies bash out of the Makefile's
+      # runner's bash 5 hides bash 3.2's differences. make test-bash32 copies bash out of mk/shift2eu.mk's
       # pinned bash image with docker, in a container with no network.
       - name: Inventory scripts under bash 3.2
         run: make test-bash32
@@ -253,7 +253,7 @@ jobs:
         run: .github/scripts/verify-archives.sh
 
   # The site's headless-browser smoke test (PRD #297 milestones 2 and 3, docs/adr/0036): make test-browser
-  # serves the bundle make site built and this job unpacked, runs the headless Chromium the Makefile pins by
+  # serves the bundle make site built and this job unpacked, runs the headless Chromium mk/shift2eu.mk pins by
   # digest with the host network and DevTools on 127.0.0.1 only, on a random port, and drives the bundle
   # served from a local httptest origin. The test never touches the internet; the image pull is the job's
   # only download beyond Go's.

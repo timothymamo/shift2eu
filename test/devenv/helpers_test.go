@@ -37,7 +37,8 @@ var makeSourcePaths = []string{makefilePath, "mk/shift2eu.mk", "mk/lang.mk", "mk
 
 // readMakeSources returns the Makefile and the mk/ files it includes, joined in include order, so a test scans
 // every target and recipe make reads. It fails when one of them is missing, and when the Makefile no longer
-// includes one of the mk/ files, so the list cannot drift from what make reads.
+// includes one of the mk/ files, so the list cannot drift from what make reads. The Makefile includes them by its
+// own directory, $(MAKEFILE_DIR)mk/..., so make finds them however it found the Makefile (issue #918).
 func readMakeSources(t *testing.T) string {
 	t.Helper()
 
@@ -46,7 +47,7 @@ func readMakeSources(t *testing.T) string {
 	var joined strings.Builder
 
 	for _, rel := range makeSourcePaths {
-		if rel != makefilePath && !regexp.MustCompile(`(?m)^include `+regexp.QuoteMeta(rel)+`$`).MatchString(makefile) {
+		if rel != makefilePath && !regexp.MustCompile(`(?m)^include \$\(MAKEFILE_DIR\)`+regexp.QuoteMeta(rel)+`$`).MatchString(makefile) {
 			t.Fatalf("the Makefile does not include %s: update makeSourcePaths with what the Makefile includes", rel)
 		}
 

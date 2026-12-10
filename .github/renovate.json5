@@ -107,14 +107,15 @@
     {
       // dev/actionlint.sh and dev/gitleaks.sh, make lint-core's pinned releases (docs/adr/0057), pin their tool
       // by version and by a SHA-256 per platform (test/architecture holds every digestVersion equal to the
-      // version): one PR per tool, so the version never moves without its digests. The rule names the two
-      // scripts as its files, so its notes reach no PR of the scheduled audit's own gitleaks pin.
-      description: 'actionlint and gitleaks: dev/ script version and digests together',
-      matchFileNames: ['dev/actionlint.sh', 'dev/gitleaks.sh'],
+      // version): one PR per tool, so the version never moves without its digests. The scheduled audit pins
+      // the same two releases (ACTIONLINT_* and GITLEAKS_*, linux_amd64 only; test/architecture holds them
+      // equal to the dev/ scripts'), so the rule names its workflow too and one PR bumps both copies.
+      description: 'actionlint and gitleaks: dev/ script and scheduled audit version and digests together',
+      matchFileNames: ['dev/actionlint.sh', 'dev/gitleaks.sh', '.github/workflows/scheduled-security-audit.yml'],
       matchDepNames: ['rhysd/actionlint', 'gitleaks/gitleaks'],
-      groupName: '{{depName}} in dev/',
+      groupName: '{{depName}} in dev/ and the scheduled audit',
       prBodyNotes: [
-        '**Before merging:** every `digestVersion` in the `dev/` script must equal the new version, and the "Lint" check must be green: its lint-shell job runs the script, which downloads the new release and checks it against the pinned digest for the runner\'s platform. Compare the other platforms\' digests with those in the release\'s checksums file. New findings the version reports are fixed in this PR.',
+        '**Before merging:** every `digestVersion` in the `dev/` script and beside `ACTIONLINT_SHA256` or `GITLEAKS_SHA256` in `.github/workflows/scheduled-security-audit.yml` must equal the new version, and the "Lint" check must be green: its lint-shell job runs the script, which downloads the new release and checks it against the pinned digest for the runner\'s platform. Compare the other platforms\' digests, and the audit\'s linux_amd64 one, with those in the release\'s checksums file. New findings the version reports are fixed in this PR.',
       ],
     },
     {
@@ -188,21 +189,22 @@
     // rules above do (issue #913): CI's pins and OpenTofu's never share a PR.
     // Every file the digest customManager reads that pins one of these dep names must be covered by one
     // of these rules (today: infra/tofu.yaml by the OpenTofu copy; ci.yml and
-    // scheduled-security-audit.yml by the CI copy; dev/actionlint.sh and dev/gitleaks.sh by the dev/ copy).
+    // scheduled-security-audit.yml by the CI copy, the audit's actionlint and gitleaks included;
+    // dev/actionlint.sh and dev/gitleaks.sh by the dev/ copy).
     // The VM's pins and their rule moved to agents-host (issue #916).
     {
-      // CI's own pins: cosign in the scheduled audit, shellcheck in ci.yml's lint-shell job. The Lint
-      // check's lint-shell job checks shellcheck's amd64 digest on every push, and the scheduled audit
-      // checks cosign's digest when it next runs.
-      description: 'CI: cosign and shellcheck in the workflows, a release asset changed under an existing tag',
+      // CI's own pins: cosign, actionlint and gitleaks in the scheduled audit, shellcheck in ci.yml's
+      // lint-shell job. The Lint check's lint-shell job checks shellcheck's amd64 digest on every push, and
+      // the scheduled audit checks cosign's, actionlint's and gitleaks's digests when it next runs.
+      description: 'CI: cosign, shellcheck, actionlint and gitleaks in the workflows, a release asset changed under an existing tag',
       matchFileNames: ['.github/workflows/ci.yml', '.github/workflows/scheduled-security-audit.yml'],
-      matchDepNames: ['sigstore/cosign', 'koalaman/shellcheck'],
+      matchDepNames: ['sigstore/cosign', 'koalaman/shellcheck', 'rhysd/actionlint', 'gitleaks/gitleaks'],
       matchUpdateTypes: ['digest'],
-      groupName: 'replaced CI cosign or shellcheck release asset',
+      groupName: 'replaced CI cosign, shellcheck, actionlint or gitleaks release asset',
       addLabels: ['security-review'],
       automerge: false,
       prBodyNotes: [
-        '**Security review required. Do not merge without investigation.** The asset of an existing release tag changed: the new digest is not a new version. Find out from the upstream project why the asset was replaced, and compare the new digest with the one GitHub lists for the asset. Merge only once that is explained; the "Lint" check (shellcheck) or the next scheduled audit run (cosign) is what verifies the new digest.',
+        '**Security review required. Do not merge without investigation.** The asset of an existing release tag changed: the new digest is not a new version. Find out from the upstream project why the asset was replaced, and compare the new digest with the one GitHub lists for the asset. Merge only once that is explained; the "Lint" check (shellcheck) or the next scheduled audit run (cosign, actionlint, gitleaks) is what verifies the new digest.',
       ],
     },
     {

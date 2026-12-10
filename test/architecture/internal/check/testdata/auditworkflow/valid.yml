@@ -1173,7 +1173,7 @@ jobs:
           if [ -n "${last}" ]; then
             base="$(git log -1 --format=%H -- "${last}")"
             printf 'last_report=%s\nbase=%s\n' "${last}" "${base}" > "${out}/dependencies.txt"
-            git diff "${base}" "${GITHUB_SHA}" -- go.mod go.sum tools/go.mod tools/go.sum Dockerfile .github/workflows .github/claude-code.yaml infra/tofu.yaml > "${out}/dependencies.diff"
+            git diff "${base}" "${GITHUB_SHA}" -- go.mod go.sum dev/actionlint.sh dev/gitleaks.sh Dockerfile .github/workflows .github/claude-code.yaml infra/tofu.yaml > "${out}/dependencies.diff"
           else
             echo "no earlier report" > "${out}/dependencies.txt"
           fi

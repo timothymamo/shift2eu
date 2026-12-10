@@ -1,6 +1,7 @@
 # 0035. Run the assessment in the browser as a WebAssembly driving adapter
 
-- Status: Accepted
+- Status: Accepted. Amended by [0057](0057-split-the-makefile-into-the-template-core-and-mk-files.md)
+  (2026-12-10): `tools/go.mod` is gone
 - Date: 2026-11-19
 
 ## Context
@@ -133,7 +134,8 @@ decision is unchanged; this states how the pin holds.
   the module and the bundled `wasm_exec.js` to one toolchain. A `toolchain` line equal to the go line does
   not last: `go mod tidy` drops it, and CI (`go mod tidy -diff`), `make tidy` and Renovate's `gomodTidy` all
   run tidy. A `toolchain` line that differs would split the pin, the module's minimum Go from the Go it is
-  built with. `tools/go.mod` has the same go line (test/architecture, `TestToolsModuleFollowsTheRootModulesGo`).
+  built with. `tools/go.mod` had the same go line (test/architecture, `TestToolsModuleFollowsTheRootModulesGo`)
+  until ADR 0057 removed the tools module and that test with it (2026-12-10).
 - **A line in `go.mod` never stops a newer local Go.** Go only switches up: a go or toolchain line older
   than the local Go is satisfied by it, so the newer Go builds the module and its `GOROOT` provides
   `wasm_exec.js`. The pin is therefore enforced where Go runs:

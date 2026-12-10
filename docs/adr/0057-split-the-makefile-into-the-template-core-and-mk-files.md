@@ -75,3 +75,19 @@ history; the scheduled audit downloads the same actionlint release by its linux_
   git-ignored); the scripts fail rather than run an unchecked binary.
 - `TestToolsModuleFollowsTheRootModulesGo` and the tools module's govulncheck and osv-scanner runs are
   gone with the module.
+- Nothing scans actionlint's or gitleaks's own dependencies for vulnerabilities any more: `make vuln` and
+  the scheduled audit lost the `tools/` govulncheck and osv-scanner runs. Renovate's tracking of the two
+  releases replaces it: a fixed release reaches this repository as a version bump.
+- A binary under `.cache/` is trusted once written: the scripts check the archive's SHA-256 when they
+  download it, not the cached binary on each run. `.cache/` sits in the working tree, the same trust domain
+  as the scripts themselves; CI downloads fresh on each run; delete `.cache/` to verify again.
+- gitleaks scans the history reachable from HEAD (`--log-opts=HEAD`), so a flagged commit on another branch
+  never fails an unrelated PR, and locally a run never scans other units' branches. That needs the whole
+  history in CI: the lint-shell job checks out with `fetch-depth: 0`, which `checkLintShellJob` pins.
+- `dev/gitleaks.sh` refuses a configuration it did not choose: it stops when a `.gitleaks.toml` exists in the
+  repository root, tracked or not (a symbolic link too), and unsets `GITLEAKS_CONFIG` and
+  `GITLEAKS_CONFIG_TOML`, as `dev/actionlint.sh` refuses `.github/actionlint.yaml`, so a native run never
+  reports less than CI's.
+- The Makefile includes the `mk/` files by its own directory (`MAKEFILE_DIR`), not by the template's plain
+  `include mk/...`, so `make -C <dir> -f <checkout>/Makefile` reads the checkout's files, as the single
+  Makefile did (issue #918).
