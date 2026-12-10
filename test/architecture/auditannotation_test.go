@@ -2271,7 +2271,7 @@ type auditAnnotationMarkWork struct {
 // every byte of text but an expansion's operator, and share one reader. The work is counted so that the rule's
 // cost over a line of many expansions is pinned by what the reader does, not by a clock (issue #902).
 func auditAnnotationReadMark(text, mark string) (held bool, work auditAnnotationMarkWork) {
-	reader := newAuditAnnotationMarkReader(text, mark, &work)
+	reader := newAuditAnnotationMarkReader(text, mark)
 
 	for i := range len(text) {
 		if auditAnnotationExpansionOperator(text, i) {
@@ -2279,11 +2279,11 @@ func auditAnnotationReadMark(text, mark string) (held bool, work auditAnnotation
 		}
 
 		if reader.markAt(i, auditAnnotationMarkState{}) {
-			return true, work
+			return true, reader.work
 		}
 	}
 
-	return false, work
+	return false, reader.work
 }
 
 // auditAnnotationExpansionOperator reports whether the byte at at is the operator of a parameter expansion,
@@ -2329,23 +2329,24 @@ type auditAnnotationMarkKey struct {
 // it read from: the answer depends on nothing else, so the reads that start at every byte of the text share
 // it, and a line of many expansions, each of which may stand for any number of the mark's bytes, is read once
 // per position and state instead of once per path through them (issue #902). It counts its work in work, its
-// calls and the answers it evaluates, so a test pins that cost without a clock (issue #902); the counter sits
-// behind a pointer since markAt has a value receiver, and belongs to one read, so parallel tests share none.
+// calls and the answers it evaluates, so a test pins that cost without a clock (issue #902); the counter is
+// held by value and belongs to one reader, used through a pointer, so parallel tests share none and no caller
+// can hand it a nil counter.
 type auditAnnotationMarkReader struct {
 	text, mark string
 	seen       map[auditAnnotationMarkKey]bool
-	work       *auditAnnotationMarkWork
+	work       auditAnnotationMarkWork
 }
 
-// newAuditAnnotationMarkReader returns a reader of mark in text that remembers nothing yet and counts its work
-// in work.
-func newAuditAnnotationMarkReader(text, mark string, work *auditAnnotationMarkWork) auditAnnotationMarkReader {
-	return auditAnnotationMarkReader{text: text, mark: mark, seen: map[auditAnnotationMarkKey]bool{}, work: work}
+// newAuditAnnotationMarkReader returns a reader of mark in text that remembers nothing yet and has counted no
+// work.
+func newAuditAnnotationMarkReader(text, mark string) *auditAnnotationMarkReader {
+	return &auditAnnotationMarkReader{text: text, mark: mark, seen: map[auditAnnotationMarkKey]bool{}}
 }
 
 // markAt is auditAnnotationMarkAt, remembered: every call counts in the reader's Calls, and every answer it
 // did not have in its Evaluations.
-func (r auditAnnotationMarkReader) markAt(at int, state auditAnnotationMarkState) bool {
+func (r *auditAnnotationMarkReader) markAt(at int, state auditAnnotationMarkState) bool {
 	r.work.Calls++
 
 	key := auditAnnotationMarkKey{at: at, state: state}
@@ -2365,7 +2366,7 @@ func (r auditAnnotationMarkReader) markAt(at int, state auditAnnotationMarkState
 // mark's bytes once one is matched, and an expansion anywhere in the mark may stand for any number of its
 // missing bytes, every number of which is tried. A mark no literal byte of which stands in the text is the
 // limit auditAnnotationHoldsUnreadName names (issue #902).
-func auditAnnotationMarkAt(r auditAnnotationMarkReader, at int, state auditAnnotationMarkState) bool {
+func auditAnnotationMarkAt(r *auditAnnotationMarkReader, at int, state auditAnnotationMarkState) bool {
 	text, mark := r.text, r.mark
 
 	if state.matched == len(mark) {
