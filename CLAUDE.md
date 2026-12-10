@@ -100,13 +100,15 @@ make site-programs     # ci/sitedeploy and ci/sitecheck into bin/, static and -t
 make inventory-scripts # regenerate docs/guide/inventory/shift2eu-inventory-<source>.sh from the inventory guide
 make test-browser      # a bundle of its own (never bin/site), then the headless-browser smoke test in a pinned Chromium container
 make test-sitefront    # the site front's behaviour test in the pinned Caddy container (host port 8080: one run at a time)
+make gate-check        # Protect main and CODEOWNERS require the maintainer's approval (mk/gate-check.mk): the maintainer's alone, on the Mac; agents never run it
 ```
 
 Every make target runs exactly go.mod's go line (`GOTOOLCHAIN`, `mk/lang.mk`, issue #347, ADR 0035). When the
 local Go is another release, the go command fetches the pinned toolchain once, checksum-verified through
 `sum.golang.org`, before anything runs: the only network access the pin adds (the tests' own is under Testing).
-The VM installs the pinned Go, so normally nothing is fetched. `GOTOOLCHAIN=local make ...` never downloads, and
-fails with Go's own error on a mismatch instead. `make infra-check` fetches, on first use
+The VM installs the pinned Go, so normally nothing is fetched. `GOTOOLCHAIN=local make ...` never downloads; a
+local Go older than the go line then fails with Go's own error, and one that differs fails
+`TestGoModPinsTheBuildingToolchain` (`test/site`) in `make test`. `make infra-check` fetches, on first use
 per worktree, only the OpenTofu release `infra/tofu.yaml` pins (SHA-256-checked) and the `scaleway/scaleway`
 provider (checked against `infra/site/.terraform.lock.hcl`); it fetches nothing else, and never contacts Scaleway.
 `make lint-core` fetches, on first use per worktree, only the actionlint and gitleaks releases
@@ -136,14 +138,12 @@ code, the tests and the docs cite:
 2. **Never commit real data.** Inventories and reports from real accounts stay out of git. Fixtures are
    sanitised (`123456789012`, `192.0.2.0/24`, `example.com`).
 
-With rule 3 below (never handle credentials yourself): use the SDK's default credential chain.
-
 ## Rules
 
 The general rules. They start at 3, the number the deck, the skills and pi's refusal cite; the project's own rules
 are under Project rules above.
 
-3. **Never handle credentials yourself.** Never read, print, log or
+3. **Never handle credentials yourself.** Use the SDK's default credential chain. Never read, print, log or
    persist credentials or the files that hold them. The agents' API keys and tokens are in the
    environment and in `~/.config/dot-agent-deck/daemon.env`, and the local OpenTelemetry Collector's
    Honeycomb ingest key is in `/etc/shift2eu/otelcol.env` (ADR 0053): never print the environment (`env`,
@@ -226,8 +226,10 @@ Skills live only in `.claude/skills`: Claude Code finds them there, and the test
 `--skill` (its wrapper starts pi with `--no-approve --no-extensions`, issue #702; `.pi/settings.json` names
 them only for a pi run by hand with `--approve`). Keep skills agent-neutral: refer to files and shell
 commands, never to one agent's built-in tools. A skill's project-specific rules go in a `PROJECT.md` beside
-its `SKILL.md` (`.claude/skills/<skill>/PROJECT.md`), which every skill's last line tells the agent to read when
-it exists: the `SKILL.md` files themselves stay the template's, so they can be replaced by a newer copy.
+its `SKILL.md` (`.claude/skills/<skill>/PROJECT.md`), which the last line of every skill taken from the
+template tells the agent to read when it exists: those `SKILL.md` files stay the template's, so they can be
+replaced by a newer copy. `add-cloud-provider` and `security-audit-run` are shift2eu's own skills: their
+`SKILL.md` holds all their rules, with no `PROJECT.md`.
 Rule 3 has a second layer in both agents: the deny rules of
 `.claude/settings.json`, and in pi the installed copy of `.pi/extensions/deny-env-printing.ts`, which
 refuses the commands `.pi/deny-env-printing.json` lists (ADR 0044). The tester and the reviewer start through
@@ -249,8 +251,8 @@ Workers start with no memory of earlier tasks: everything needed is in the task 
 and the skills. The first line of every task, `Worktree: <path>`, names the worktree to work in. Workers report only to their orchestrator via `dot-agent-deck work-done`; units report
 to the dispatcher, and only the dispatcher talks to the maintainer. The single human gate is the
 maintainer's approval and merge of a PR (PRD #161): no agent approves, merges an unapproved PR or enables
-auto-merge. The AI review (`.github/workflows/ai-review.yml`, which runs `ci/aireview` on every pull request
-into `main`, ADR 0033) is advice only: the maintainer weighs its comments and change requests, it never
+auto-merge. The AI review (`.github/workflows/ai-review.yml`, which runs `ci/aireview` on every ready pull request
+from this repository into `main`, skipping drafts and forks, ADR 0033) is advice only: the maintainer weighs its comments and change requests, it never
 approves, and its check, `AI review`, is never a required check. Nobody pushes to an agent's branch by hand: on
 a public repository a push by the maintainer could not be approved (`require_last_push_approval`).
 
