@@ -1284,7 +1284,26 @@ func claudeMakeRuleContent(rule string) (string, bool) {
 // `"make"`, `'make'`, `mak\e`, `MAKE`, `.*make` and `/usr/bin/make` are each a make word this way; `makefile-check`
 // is none, since its name is longer, while a word that holds make only after a star (`re*make`) reads as make - a false
 // positive accepted on purpose, as the guard fails closed.
+//
+// A word that carries a compound operator with no space around it holds two commands or more, so the word is cut at
+// the operator first and each piece read on its own (issue #918, review round 5): `Bash(cd x&&make *)`,
+// `Bash(true;make *)`, `Bash((make *))`, `Bash(a|make *)`, `Bash(make;*)` and a backtick in front of make each reach
+// make, which a read of the whole word would take for one longer word that names no command. The pieces hold no
+// operator, so the cut reaches the read below on its first pass and recurses once.
 func claudeWordRunsMake(word string) bool {
+	// FieldsFunc keeps the pieces the operator joins, and none of them carries an operator any more, so a piece that
+	// is not the whole word goes through the read below at the next call.
+	if pieces := strings.FieldsFunc(word, claudeWordSplitsAtCompoundOperator); len(pieces) > 1 ||
+		(len(pieces) == 1 && pieces[0] != word) {
+		for _, piece := range pieces {
+			if claudeWordRunsMake(piece) {
+				return true
+			}
+		}
+
+		return false
+	}
+
 	word = strings.TrimLeft(word, "*")
 	word = strings.Map(func(character rune) rune {
 		if character == '"' || character == '\'' || character == '\\' {
@@ -1304,6 +1323,13 @@ func claudeWordRunsMake(word string) bool {
 	}
 
 	return strings.EqualFold(word, "make") || strings.EqualFold(word, "gmake")
+}
+
+// claudeWordSplitsAtCompoundOperator reports whether a character joins or separates the commands a rule's word holds
+// without a space around it (issue #918, review round 5): the `;` of a command list, the `&` of the same list and of a
+// background command, the `|` of a pipeline, the parentheses of a subshell and the backtick of a command substitution.
+func claudeWordSplitsAtCompoundOperator(character rune) bool {
+	return strings.ContainsRune(";&|()`", character)
 }
 
 // claudeMakeRuleTarget returns the one target word a rule of exactly `make <target>` names after make, and reports
