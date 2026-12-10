@@ -1762,7 +1762,7 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 //     len(mark)+1 of them; and the rule starts a read at most once per byte of the line. So
 //     Calls <= len(line) + Evaluations * (len(mark)+1).
 //
-// Together the two make the whole work affine in the line's length, with a constant that depends on the mark alone:
+// Together the two make the counted work affine in the line's length, with a constant that depends on the mark alone:
 // Calls <= len(line) + (len(line)+1) * (len(mark)+1) * 8 * (len(mark)+1). A reader without the memo evaluates one line
 // once per path through its expansions, whose count grows far past that bound with the expansions the line holds, as
 // the 290 ms did, and stays outside it whatever the machine's speed. The counters read the reader's own walk, not a
@@ -1776,10 +1776,10 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 // tries len(mark)+1 numbers of held bytes at that end; the held reads short of the mark try the rest of the numbers
 // again, (len(mark)+1)*(len(mark)+2)/2 - 1 calls a block, and the last expansion's held reads reach the line's end and
 // call nothing. The 160 expansions therefore make at least 160*(len(mark)+1) + 159*((len(mark)+1)*(len(mark)+2)/2 - 1)
-// calls, 1,275 for :: and 2,071 for ##[, where a line of 642 bytes has 643 start positions (0 to 642, a read may start
-// at its end) and at most len(mark)+1 held states of each of the 160 expansion ends: at most 1,123 and 1,283
-// evaluations. The calls outnumber the evaluations on this line by its own structure, before any clock could say a
-// thing about it (issue #902).
+// calls, 1,275 for :: and 2,071 for ##[, where a line of 642 bytes has 643 positions a key can name (0 to 642: a
+// recursion reaches the line's end, the start loop never does) and at most len(mark)+1 held states of each of the 160
+// expansion ends: at most 1,123 and 1,283 evaluations. The calls outnumber the evaluations on this line by its own
+// structure, before any clock could say a thing about it (issue #902).
 func TestAuditAnnotationMarkReaderWorkStaysLinear(t *testing.T) {
 	t.Parallel()
 
