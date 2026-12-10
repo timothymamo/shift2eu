@@ -1,18 +1,18 @@
 // Pins ci.yml's Test job to the Node TestPiEnvDenyExtensionLoads has to run on
 // (issue #548, ADR 0044), as release.yml's Test job is pinned by
-// releaseworkflow.go: both jobs set up the Node dev/lima.yaml pins, check that
-// it is the node on the PATH, and run the tests with SHIFT2EU_REQUIRE_NODE=1.
+// releaseworkflow.go: both jobs pin a Node release themselves, check that it is
+// the node on the PATH, and run the tests with SHIFT2EU_REQUIRE_NODE=1.
 //
 // The load check in pienvdenyload_test.go cannot see the one failure that costs
 // it its whole point: on a runner without the Node that strips TypeScript types
 // it skips, and unless SHIFT2EU_REQUIRE_NODE=1 tells it to fail instead, CI
-// passes with the extension never loaded. So ci.yml's Test job must install the
-// Node dev/lima.yaml pins, check that the node on the PATH is that one, and set
-// SHIFT2EU_REQUIRE_NODE=1 on the step that runs the tests (issue #548). One
-// declaration of those steps holds both workflows (issue #554): this file pins
-// the refusals of check.CITestJobNode against the real ci.yml and the edits an
-// attack or a careless edit could make to it, and releaseworkflow_test.go pins
-// the same refusals for release.yml.
+// passes with the extension never loaded. So ci.yml's Test job must pin a Node
+// release in its own NODE_VERSION, install it, check that the node on the PATH
+// is that one, and set SHIFT2EU_REQUIRE_NODE=1 on the step that runs the tests
+// (issues #548, #913). One declaration of those steps holds both workflows
+// (issue #554): this file pins the refusals of check.CITestJobNode against the
+// real ci.yml and the edits an attack or a careless edit could make to it, and
+// releaseworkflow_test.go pins the same refusals for release.yml.
 package check_test
 
 import (
@@ -26,11 +26,10 @@ import (
 // The parts of ci.yml's Test job the cases below break, each as the workflow
 // writes it.
 const (
-	// ciNodeVersionSed is the line that makes a step the read of dev/lima.yaml's
-	// nodeVersion, the one pin of the Node the VM installs for pi: two spaces
-	// and the double quotes, exactly as pienvdenyload_test.go's
-	// piNodeVersionPin parses the same line.
-	ciNodeVersionSed = `version="$(sed -nE 's/^  nodeVersion: "([^"]*)"$/\1/p' dev/lima.yaml)"`
+	// ciNodeVersionComment is the line above the one place ci.yml names the
+	// Node release: the Renovate rule that moves the pin, and the marker that
+	// makes a step the pin step (issue #913).
+	ciNodeVersionComment = "# renovate: datasource=node-version depName=node"
 
 	// ciNodeCheckPrefix and ciNodeCheckLine start and make up the line that
 	// makes a step the check that the node on the PATH is the pinned one.
@@ -63,18 +62,29 @@ const (
 )
 
 // TestCITestJobNode pins that check.CITestJobNode refuses every edit that would
-// leave ci.yml's Test job no longer setting up dev/lima.yaml's Node for
+// leave ci.yml's Test job no longer pinning a Node release for
 // TestPiEnvDenyExtensionLoads, no longer checking that it is the node on the
 // PATH, or no longer running the tests with SHIFT2EU_REQUIRE_NODE=1 - and
-// returns nothing for the workflow as ci.yml has it (issue #554). The cases
-// break each part in turn, as an edit could, and each names the message its
-// break has to produce, so the check cannot pass the workflow by finding
+// returns nothing for the workflow as ci.yml has it (issues #554, #913). The
+// cases break each part in turn, as an edit could, and each names the message
+// its break has to produce, so the check cannot pass the workflow by finding
 // nothing.
 func TestCITestJobNode(t *testing.T) {
 	t.Parallel()
 
 	ci, _ := readWorkflows(t)
 	doc := string(ci)
+
+	pinned, err := check.PinnedNodeVersion(".github/workflows/ci.yml", ci)
+	if err != nil {
+		t.Fatalf(".github/workflows/ci.yml pins no Node release for TestPiEnvDenyExtensionLoads: %v (issue #913)", err)
+	}
+
+	// ciPinValue is the line the pin step holds the release in, as ci.yml
+	// writes it now: its value is the one a Renovate rule moves, so a case that
+	// changes the line replaces the value the workflow holds rather than one
+	// written here.
+	ciPinValue := "          NODE_VERSION: \"" + pinned + "\"\n"
 
 	// in returns the workflow with old replaced by new, once. A replacement
 	// that no longer matches fails the test: the case would otherwise pin the
@@ -261,82 +271,93 @@ func TestCITestJobNode(t *testing.T) {
 			wantIn:   "ci.yml's test job holds build-script:",
 		},
 
-		// The step that reads dev/lima.yaml's nodeVersion: the pin of the Node,
-		// and the output the two steps after it take the version from.
+		// The step that pins the Node release: the one place the workflow names
+		// it, as NODE_VERSION with the Renovate rule above it, and the output
+		// the two steps after it take the version from (issue #913).
 		{
-			name:     "no step reading dev/lima.yaml's nodeVersion",
-			workflow: withoutStep(ciNodeVersionSed),
-			wantIn:   "holds 0 steps whose run reads dev/lima.yaml's nodeVersion",
+			name:     "no pin of the Node release",
+			workflow: withoutStep(ciNodeVersionComment),
+			wantIn:   `holds 0 steps named "The Node release the tests run on"`,
 		},
 		{
-			name:     "the read of another file",
-			workflow: in(ciNodeVersionSed, `version="$(sed -nE 's/^  nodeVersion: "([^"]*)"$/\1/p' dev/other.yaml)"`),
-			wantIn:   "holds 0 steps whose run reads dev/lima.yaml's nodeVersion",
+			name:     "the pin of a version that is no release",
+			workflow: in(ciPinValue, "          NODE_VERSION: lts/*\n"),
+			wantIn:   "sets NODE_VERSION to lts/*, want a double-quoted one X.Y.Z release",
 		},
 		{
-			name:     "the read with another sed pattern",
-			workflow: in(ciNodeVersionSed, `version="$(sed -nE 's/^ nodeVersion: "([^"]*)"$/\1/p' dev/lima.yaml)"`),
-			wantIn:   "holds 0 steps whose run reads dev/lima.yaml's nodeVersion",
+			name:     "the pin unquoted",
+			workflow: in(ciPinValue, "          NODE_VERSION: "+pinned+"\n"),
+			wantIn:   "want a double-quoted one X.Y.Z release",
 		},
 		{
-			name:     "the read with a hard-coded version",
-			workflow: in(ciNodeVersionSed, `version="1.2.3"`),
-			wantIn:   "holds 0 steps whose run reads dev/lima.yaml's nodeVersion",
+			name:     "the pin empty",
+			workflow: in(ciPinValue, "          NODE_VERSION: \"\"\n"),
+			wantIn:   "want a double-quoted one X.Y.Z release",
 		},
 		{
-			name:     "the read without its id",
+			name:     "the pin without its env",
+			workflow: in("        env:\n          "+ciNodeVersionComment+"\n"+ciPinValue, ""),
+			wantIn:   "holds no env: block, want NODE_VERSION",
+		},
+		{
+			name:     "the pin with a second variable beside it",
+			workflow: in(ciPinValue, ciPinValue+"          NODE: 1\n"),
+			wantIn:   `env holds the key "NODE"`,
+		},
+		{
+			name:     "the pin without its id",
 			workflow: in("        id: node\n", ""),
 			wantIn:   "holds no id:, so actions/setup-node cannot take the version from its output",
 		},
 		{
-			name:     "the read without its X.Y.Z check",
-			workflow: in(`if ! [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then`, `if [ -z "${version}" ]; then`),
+			name:     "the pin without its X.Y.Z check",
+			workflow: in(`if ! [[ "${NODE_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then`, `if [ -z "${NODE_VERSION}" ]; then`),
 			wantIn:   "does not check that it is one X.Y.Z release",
 		},
 		{
-			name:     "the read without its output",
-			workflow: in(`echo "version=${version}" >> "${GITHUB_OUTPUT}"`, `echo "${version}"`),
+			name:     "the pin without its output",
+			workflow: in(`echo "version=${NODE_VERSION}" >> "${GITHUB_OUTPUT}"`, `echo "${NODE_VERSION}"`),
 			wantIn:   "does not write the version to its step output",
 		},
 		{
 			// A block scalar's indicator may carry a chomping or an indentation
-			// flag: the step is still the one whose run reads the nodeVersion.
-			name:     "the read whose script strips its line ends",
-			workflow: in("        id: node\n        run: |\n", "        id: node\n        run: |-\n"),
+			// flag: the step is still the one whose run writes the pin's output.
+			name:     "the pin whose script strips its line ends",
+			workflow: in(ciPinValue+"        run: |\n", ciPinValue+"        run: |-\n"),
 		},
 		{
-			name:     "the read whose script keeps its trailing line ends",
-			workflow: in("        id: node\n        run: |\n", "        id: node\n        run: |+\n"),
+			name:     "the pin whose script keeps its trailing line ends",
+			workflow: in(ciPinValue+"        run: |\n", ciPinValue+"        run: |+\n"),
 		},
 		{
 			// A folded scalar is not a literal block: YAML joins its lines into
 			// one, which the shell would run as a single command, so the reader
 			// refuses it rather than comparing the script it stands for.
-			name:     "the read whose script is folded",
-			workflow: in("        id: node\n        run: |\n", "        id: node\n        run: >\n"),
-			wantIn:   "want the read of dev/lima.yaml's nodeVersion: run",
+			name:     "the pin whose script is folded",
+			workflow: in(ciPinValue+"        run: |\n", ciPinValue+"        run: >\n"),
+			wantIn:   "want the pin of the Node release: run",
 			wantAlso: "has lines below it, want one value on its line",
 		},
 		{
-			name:     "the read whose script is folded and chomped",
-			workflow: in("        id: node\n        run: |\n", "        id: node\n        run: >-\n"),
-			wantIn:   "want the read of dev/lima.yaml's nodeVersion: run",
+			name:     "the pin whose script is folded and chomped",
+			workflow: in(ciPinValue+"        run: |\n", ciPinValue+"        run: >-\n"),
+			wantIn:   "want the pin of the Node release: run",
 			wantAlso: "has lines below it, want one value on its line",
 		},
 		{
-			name:     "the read with a key the pin does not read",
-			workflow: inStep(ciNodeVersionSed, "timeout-minutes", "5"),
-			wantIn:   `holds the key "timeout-minutes", want exactly name, id, run`,
+			name:     "the pin with a key the pin does not read",
+			workflow: inStep(ciNodeVersionComment, "timeout-minutes", "5"),
+			wantIn:   `holds the key "timeout-minutes", want exactly name, id, env, run`,
 		},
 		{
-			name:     "the read the job skips",
-			workflow: inStep(ciNodeVersionSed, "if", "false"),
-			wantIn:   `holds the key "if", want exactly name, id, run`,
+			name:     "the pin the job skips",
+			workflow: inStep(ciNodeVersionComment, "if", "false"),
+			wantIn:   `holds the key "if", want exactly name, id, env, run`,
 		},
 		{
-			name:     "the read tolerating a failure",
-			workflow: inStep(ciNodeVersionSed, "continue-on-error", "true"),
-			wantIn:   `holds the key "continue-on-error", want exactly name, id, run`,
+			name:     "the pin tolerating a failure",
+			workflow: inStep(ciNodeVersionComment, "continue-on-error", "true"),
+			wantIn:   `holds the key "continue-on-error", want exactly name, id, env, run`,
 		},
 
 		// actions/setup-node: the pinned Node installed, from the read's output,
@@ -474,8 +495,8 @@ func TestCITestJobNode(t *testing.T) {
 
 		// The order the four steps depend on.
 		{
-			name:     "the read after actions/setup-node",
-			workflow: movedAfter(ciNodeVersionSed, "package-manager-cache: false"),
+			name:     "the pin after actions/setup-node",
+			workflow: movedAfter(ciNodeVersionComment, "package-manager-cache: false"),
 			wantIn:   "want it before: setup-node takes the version from that step's output",
 		},
 		{
@@ -503,7 +524,7 @@ func TestCITestJobNode(t *testing.T) {
 
 			if tc.wantIn == "" {
 				for _, message := range messages {
-					t.Errorf("CITestJobNode(ci.yml) = %q, want no message: the Test job must set up dev/lima.yaml's Node for TestPiEnvDenyExtensionLoads and run the tests with SHIFT2EU_REQUIRE_NODE=1 (issue #554)", message)
+					t.Errorf("CITestJobNode(ci.yml) = %q, want no message: the Test job must pin a Node release for TestPiEnvDenyExtensionLoads and run the tests with SHIFT2EU_REQUIRE_NODE=1 (issues #554, #913)", message)
 				}
 
 				return

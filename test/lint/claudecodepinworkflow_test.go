@@ -539,7 +539,7 @@ type claudeCodePinHistory struct {
 // network.
 //
 // The test needs bash, git and jq on PATH, and fails rather than skips without
-// them: the dev VM installs all three (dev/lima.yaml) and the job runs on
+// them: the dev VM's template installs all three and the job runs on
 // ubuntu-latest, so their absence is a broken machine, and a skip would let
 // every row below pass unrun.
 func TestClaudeCodePinChangesStepDecides(t *testing.T) {
@@ -564,7 +564,7 @@ func TestClaudeCodePinChangesStepDecides(t *testing.T) {
 	// rows below as run where no row ran.
 	for _, tool := range []string{"bash", "git", "jq"} {
 		if _, err := exec.LookPath(tool); err != nil {
-			t.Fatalf("%s is not on PATH, and the changes step needs bash, git and jq: the dev VM installs all three (dev/lima.yaml) and the job runs on ubuntu-latest, so a machine without them fails here rather than skipping the rows below: %v", tool, err)
+			t.Fatalf("%s is not on PATH, and the changes step needs bash, git and jq: the dev VM's template installs all three and the job runs on ubuntu-latest, so a machine without them fails here rather than skipping the rows below: %v", tool, err)
 		}
 	}
 

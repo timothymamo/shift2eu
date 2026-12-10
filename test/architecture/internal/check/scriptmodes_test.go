@@ -94,7 +94,7 @@ func TestNonExecutableScripts(t *testing.T) {
 			setup: func(t *testing.T, root string) {
 				t.Helper()
 				writeFileContent(t, root, "dev/settings.json", "{}\n")
-				writeFileContent(t, root, "dev/lima.yaml", "# #!not a shebang\n")
+				writeFileContent(t, root, "dev/notes.md", "# #!not a shebang\n")
 				writeFileContent(t, root, "dev/empty", "")
 				git(t, root, "add", "dev")
 			},

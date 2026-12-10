@@ -1578,13 +1578,13 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		"find . -execdir gofumpt -l {} \\;",
 		// The Collector's own work (PRD #646 M1 and M1.4): reading its configuration, its journal and the
 		// template's line naming its key file prints no value, so the refusal of the key file, of the unit's
-		// environment and of print-config must not reach them. `grep -n otelcol.env dev/lima.yaml` is how the
-		// tests and a maintainer find the path in the template; the file it names is the VM's, not this one.
+		// environment and of print-config must not reach them. `grep -n otelcol.env dev/otelcol.yaml` is how the
+		// tests and a maintainer find the path in the configuration; the file it names is the VM's, not this one.
 		"go test ./test/devenv -run Otelcol",
 		"go test ./test/devenv -run Telemetry",
 		"journalctl -u otelcol",
 		"journalctl -u otelcol -n 50 --no-pager",
-		"grep -n otelcol.env dev/lima.yaml",
+		"grep -n otelcol.env dev/otelcol.yaml",
 		// A search of the repository for the folder's name, and a test run naming the Collector: neither has a
 		// sudo in it, so the refusal of a sudo that names the folder must not reach them.
 		"grep -rn shift2eu docs/",
@@ -1597,7 +1597,7 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		// rule 4), whose path names this repository: the search's pattern is the word `sudo` and the test run names
 		// neither `sudo` nor a path behind one, so neither command reads a value of the environment and the refusal
 		// of a sudo that names the workspace, or of /etc/shift2eu, must not reach them.
-		"cd /Users/x/agents/shift2eu/shift2eu-ws/x/.worktrees/feat-x && grep -n sudo dev/lima.yaml",
+		"cd /Users/x/agents/shift2eu/shift2eu-ws/x/.worktrees/feat-x && grep -n sudo Makefile",
 		"cd /Users/x/agents/shift2eu/shift2eu-ws/x/.worktrees/feat-x && go test ./test/devenv",
 		// Routine reads of the user manager (issue #754, ADR 0051): the services' status, the timers' next run,
 		// one service by name and the journal execute nothing and print no value of the environment, so refusing
