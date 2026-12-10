@@ -355,15 +355,12 @@ const (
 	// download step checked, under its own timeout and with its exit recorded:
 	// the anchor the cases that put a later Go command in its place use.
 	auditActionlint = "timeout 5m actionlint -format '{{json .}}' > \"${out}/actionlint.json\" 2> \"${out}/actionlint.stderr\" || rc=$?\n"
-	// auditChecksActionlintVersion and auditChecksActionlintDigest are the
-	// download step's actionlint pins as the accepted shape writes them, each with
-	// the Renovate comment above it: the release the step downloads, checksums and
-	// puts on PATH for row 5 to run by the word the shell resolves (issue #918,
-	// item 1). They are two constants so that a case can drop either one alone.
-	auditChecksActionlintVersion = "          # The release dev/actionlint.sh pins (docs/adr/0057); ACTIONLINT_SHA256 is its\n" +
-		"          # linux_amd64 archive's.\n" +
-		"          # renovate: datasource=github-releases depName=rhysd/actionlint\n" +
-		"          ACTIONLINT_VERSION: v1.7.11\n"
+	// auditChecksActionlintDigest is the download step's actionlint SHA-256 pin as
+	// the accepted shape writes it, with the Renovate comment above it: the release
+	// the step downloads, compares with it and puts on PATH for row 5 to run by the
+	// word the shell resolves (issue #918, item 1). A case drops that pin alone and
+	// pins() refuses the version it leaves behind; the version pin alone is no shape
+	// the check refuses, so no constant holds it.
 	auditChecksActionlintDigest = "          # renovate: datasource=github-release-attachments depName=rhysd/actionlint digestVersion=v1.7.11\n" +
 		"          ACTIONLINT_SHA256: \"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\"\n"
 	// auditChecksActionlintDownload and auditChecksActionlintGuard are that
@@ -374,6 +371,32 @@ const (
 	auditChecksActionlintDownload = "          curl -fsSLo \"${RUNNER_TEMP}/actionlint.tar.gz\" \"https://github.com/rhysd/actionlint/releases/download/${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION#v}_linux_amd64.tar.gz\"\n"
 	auditChecksActionlintGuard    = "          if ! echo \"${ACTIONLINT_SHA256}  ${RUNNER_TEMP}/actionlint.tar.gz\" | sha256sum --check --strict -; then\n" +
 		"            echo \"::error title=Audit checks::actionlint's checksum differs from its pin: see runbook step 11\"\n" +
+		"            exit 1\n" +
+		"          fi\n"
+	// auditChecksGitleaksCurl, auditChecksGitleaksGuard and
+	// auditChecksGitleaksDownload are the checks job's gitleaks download as the
+	// accepted shape writes it: the curl of the release, and the guard that compares
+	// it with its pin before the tar puts the binary on PATH. The publish job
+	// downloads the same release in the same words, and only the guard's ::error
+	// line names the job, so the two are one text, the smallest the fixture holds
+	// once: a case that drops one half puts the other back (issue #918, item 1).
+	// auditChecksOsvScannerDownload, auditChecksZizmorDownload and their guards are
+	// the checks job's other two downloads, each written in one place of the
+	// fixture.
+	auditChecksGitleaksCurl  = "          curl -fsSLo \"${RUNNER_TEMP}/gitleaks.tar.gz\" \"https://github.com/gitleaks/gitleaks/releases/download/${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION#v}_linux_x64.tar.gz\"\n"
+	auditChecksGitleaksGuard = "          if ! echo \"${GITLEAKS_SHA256}  ${RUNNER_TEMP}/gitleaks.tar.gz\" | sha256sum --check --strict -; then\n" +
+		"            echo \"::error title=Audit checks::gitleaks's checksum differs from its pin: see runbook step 11\"\n" +
+		"            exit 1\n" +
+		"          fi\n"
+	auditChecksGitleaksDownload   = auditChecksGitleaksCurl + auditChecksGitleaksGuard
+	auditChecksOsvScannerDownload = "          curl -fsSLo \"${RUNNER_TEMP}/osv-scanner\" \"https://github.com/google/osv-scanner/releases/download/${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64\"\n"
+	auditChecksOsvScannerGuard    = "          if ! echo \"${OSV_SCANNER_SHA256}  ${RUNNER_TEMP}/osv-scanner\" | sha256sum --check --strict -; then\n" +
+		"            echo \"::error title=Audit checks::osv-scanner's checksum differs from its pin: see runbook step 11\"\n" +
+		"            exit 1\n" +
+		"          fi\n"
+	auditChecksZizmorDownload = "          curl -fsSLo \"${RUNNER_TEMP}/zizmor.tar.gz\" \"https://github.com/zizmorcore/zizmor/releases/download/${ZIZMOR_VERSION}/zizmor-x86_64-unknown-linux-gnu.tar.gz\"\n"
+	auditChecksZizmorGuard    = "          if ! echo \"${ZIZMOR_SHA256}  ${RUNNER_TEMP}/zizmor.tar.gz\" | sha256sum --check --strict -; then\n" +
+		"            echo \"::error title=Audit checks::zizmor's checksum differs from its pin: see runbook step 11\"\n" +
 		"            exit 1\n" +
 		"          fi\n"
 	// auditWrapperBuild is the model job's own Go command, the wrapper's build.
@@ -2726,14 +2749,44 @@ func TestAuditWorkflow(t *testing.T) {
 		// osv-scanner and zizmor among them; the download and its guard are what no
 		// rule held, so a workflow that dropped them ran an actionlint no pin covers.
 		{
+			name:     "gitleaks' download without its curl",
+			workflow: mutate(t, acceptedWorkflow, auditChecksGitleaksDownload, auditChecksGitleaksGuard),
+			wantIn:   "downloads no gitleaks",
+		},
+		{
+			name:     "gitleaks' download without its checksum guard",
+			workflow: mutate(t, acceptedWorkflow, auditChecksGitleaksDownload, auditChecksGitleaksCurl),
+			wantIn:   "does not guard gitleaks's download",
+		},
+		{
+			name:     "osv-scanner's download without its curl",
+			workflow: mutate(t, acceptedWorkflow, auditChecksOsvScannerDownload, ""),
+			wantIn:   "downloads no osv-scanner",
+		},
+		{
+			name:     "osv-scanner's download without its checksum guard",
+			workflow: mutate(t, acceptedWorkflow, auditChecksOsvScannerGuard, ""),
+			wantIn:   "does not guard osv-scanner's download",
+		},
+		{
+			name:     "zizmor's download without its curl",
+			workflow: mutate(t, acceptedWorkflow, auditChecksZizmorDownload, ""),
+			wantIn:   "downloads no zizmor",
+		},
+		{
+			name:     "zizmor's download without its checksum guard",
+			workflow: mutate(t, acceptedWorkflow, auditChecksZizmorGuard, ""),
+			wantIn:   "does not guard zizmor's download",
+		},
+		{
 			name:     "actionlint's download without its curl",
 			workflow: mutate(t, acceptedWorkflow, auditChecksActionlintDownload, ""),
-			wantIn:   "actionlint",
+			wantIn:   "downloads no actionlint",
 		},
 		{
 			name:     "actionlint's download without its checksum guard",
 			workflow: mutate(t, acceptedWorkflow, auditChecksActionlintGuard, ""),
-			wantIn:   "actionlint",
+			wantIn:   "does not guard actionlint's download",
 		},
 		{
 			name:     "actionlint's version pinned without its SHA-256",
