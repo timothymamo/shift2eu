@@ -82,16 +82,19 @@ Hexagonal (ports and adapters). Dependencies point inwards only. See `docs/archi
 
 ```bash
 make worktree BRANCH=feat/12-short-name   # create or resume the worktree for a PR (prints its path)
-make check             # lint-core + lint + test + govulncheck + tidy-check + infra-check: must pass before every commit
-make lint-core         # shellcheck, plus actionlint and gitleaks, the pinned releases dev/*.sh fetch and check by SHA-256
-make infra-check       # infra/'s OpenTofu config offline (pinned tofu via dev/tofu.sh); agents never plan or apply
-make test              # unit + contract tests, race detector, no network of its own (module fetches: see Testing)
-make test-integration  # real cloud APIs, read-only credentials (never in default CI)
-make test-e2e          # build the binary and run it against testdata fixtures
-make test-bash32       # the inventory scripts' e2e rows under bash 3.2.57 (macOS /bin/bash), copied from a pinned image (Linux)
-make lint              # golangci-lint natively and for every release target, then test/lint, incl. architecture rules
-make fmt               # gofumpt + goimports
+make check             # lint-core + lint + test + vuln + tidy-check + infra-check: must pass before every commit
+make lint-core         # shellcheck, actionlint and gitleaks, whatever the language
+make lint              # golangci-lint natively and for every release target, incl. the depguard rules, then test/lint, incl. architecture rules
+make test              # unit, contract and golden tests with the race detector, no network of their own (module fetches: see Testing)
+make test-e2e          # build the binary and run it against testdata fixtures (test/e2e, //go:build e2e)
+make vuln              # govulncheck on the code and its dependencies
+make fmt               # gofumpt + goimports (golangci-lint fmt)
 make build             # ./bin/shift2eu
+make tidy              # go mod tidy (make check fails on an untidy go.mod or go.sum)
+make help              # every target
+make infra-check       # infra/'s OpenTofu config offline (pinned tofu via dev/tofu.sh); agents never plan or apply
+make test-integration  # real cloud APIs, read-only credentials (never in default CI)
+make test-bash32       # the inventory scripts' e2e rows under bash 3.2.57 (macOS /bin/bash), copied from a pinned image (Linux)
 make site              # the site's bundle into bin/site and its archive bin/shift2eu-site_<version>.tar.gz
 make site-programs     # ci/sitedeploy and ci/sitecheck into bin/, static and -trimpath, as the release builds them
 make inventory-scripts # regenerate docs/guide/inventory/shift2eu-inventory-<source>.sh from the inventory guide
@@ -99,11 +102,11 @@ make test-browser      # a bundle of its own (never bin/site), then the headless
 make test-sitefront    # the site front's behaviour test in the pinned Caddy container (host port 8080: one run at a time)
 ```
 
-Every make target runs exactly go.mod's go line (`GOTOOLCHAIN`, issue #347, ADR 0035). When the local Go is
-another release, the go command fetches the pinned toolchain once (checksum-verified via `sum.golang.org`)
-before anything runs: the only network access the pin adds (the tests' own is under Testing). The VM
-installs the pinned Go, so normally nothing is fetched. `GOTOOLCHAIN=local make ...` never downloads; a
-mismatch then fails `TestGoModPinsTheBuildingToolchain` instead. `make infra-check` fetches, on first use
+Every make target runs exactly go.mod's go line (`GOTOOLCHAIN`, `mk/lang.mk`, issue #347, ADR 0035). When the
+local Go is another release, the go command fetches the pinned toolchain once, checksum-verified through
+`sum.golang.org`, before anything runs: the only network access the pin adds (the tests' own is under Testing).
+The VM installs the pinned Go, so normally nothing is fetched. `GOTOOLCHAIN=local make ...` never downloads, and
+fails with Go's own error on a mismatch instead. `make infra-check` fetches, on first use
 per worktree, only the OpenTofu release `infra/tofu.yaml` pins (SHA-256-checked) and the `scaleway/scaleway`
 provider (checked against `infra/site/.terraform.lock.hcl`); it fetches nothing else, and never contacts Scaleway.
 `make lint-core` fetches, on first use per worktree, only the actionlint and gitleaks releases
@@ -113,21 +116,34 @@ provider (checked against `infra/site/.terraform.lock.hcl`); it fetches nothing 
 
 - Test first. Behaviour changes start with a failing test (skill: `go-tdd`).
 - Table-driven tests, black-box `package foo_test`, standard `testing` plus `go-cmp`. Fakes, not mocks.
-- Shared adapter behaviour is pinned by contract suites: `internal/adapter/source/sourcetest`,
-  `internal/adapter/target/targettest`. Every provider adapter runs them.
-- Renderers and CLI output use golden files under `testdata/`, updated with `-update`.
-- Integration tests use `//go:build integration`; e2e tests use `//go:build e2e` and live in `test/e2e`.
+- Behaviour every adapter of one port must share is pinned by a contract suite, which every adapter runs:
+  `internal/adapter/source/sourcetest` for the sources, `internal/adapter/target/targettest` for the targets.
+- Renderers and command output use golden files under `testdata/`, updated with `-update`.
+- End-to-end tests use `//go:build e2e` and live in `test/e2e` (`make test-e2e`); integration tests use
+  `//go:build integration` (`make test-integration`); the browser smoke test and the site front's behaviour
+  test have their own tags (Architecture).
 - Default tests never open a connection themselves, never need credentials, never depend on time or map
   order. Only go commands fetch: the one that runs them may fetch the pinned toolchain, once, before any test starts
   (see Commands), and on an empty module cache `TestNoProductBinaryReachesChromedp`'s `go list` fetches
   modules through GOPROXY, verified by go.sum (issue #391).
 
-## Rules
+## Project rules
+
+The project's own rules, which the general rules below do not cover. They are rules 1 and 2, the numbers the
+code, the tests and the docs cite:
 
 1. **Never write to a cloud.** Source adapters use read-only APIs only. No create, update, delete or tag calls.
 2. **Never commit real data.** Inventories and reports from real accounts stay out of git. Fixtures are
    sanitised (`123456789012`, `192.0.2.0/24`, `example.com`).
-3. **Never handle credentials yourself.** Use the SDK's default credential chain. Never read, print, log or
+
+With rule 3 below (never handle credentials yourself): use the SDK's default credential chain.
+
+## Rules
+
+The general rules. They start at 3, the number the deck, the skills and pi's refusal cite; the project's own rules
+are under Project rules above.
+
+3. **Never handle credentials yourself.** Never read, print, log or
    persist credentials or the files that hold them. The agents' API keys and tokens are in the
    environment and in `~/.config/dot-agent-deck/daemon.env`, and the local OpenTelemetry Collector's
    Honeycomb ingest key is in `/etc/shift2eu/otelcol.env` (ADR 0053): never print the environment (`env`,
@@ -138,12 +154,12 @@ provider (checked against `infra/site/.terraform.lock.hcl`); it fetches nothing 
    created. Work only
    inside that worktree; the repository root stays on `main` and is never edited. Never commit or push to
    `main`, and never pass `--no-verify` to get past the hooks that refuse it. Commit messages are
-   Conventional Commits (`feat(mapping): ...`, `fix(aws): ...`, `test(...)`, `docs(...)`).
+   Conventional Commits (`feat(<scope>): ...`, `fix(<scope>): ...`, `test(...)`, `docs(...)`).
 5. Architectural decisions get an ADR in `docs/adr/` (skill: `adr`).
 6. New third-party dependencies need a reason in the commit message. Prefer the standard library.
-7. Version bumps come from Renovate PRs (`.github/renovate.json5`), not by hand. Renovate finds `go.mod`
-   and workflow actions by itself; any other pinned version (such as the tool versions in the
-   workflows' `env:` blocks) needs a `# renovate: datasource=... depName=...` comment on the line above. Keep those
+7. Version bumps come from Renovate PRs (`.github/renovate.json5`), not by hand. Renovate finds the
+   package manifests and workflow actions by itself; any other pinned version (such as the versions in
+   `dev/actionlint.sh` and `dev/gitleaks.sh`, or the tool versions in the workflows' `env:` blocks) needs a `# renovate: datasource=... depName=...` comment on the line above. Keep those
    comments when editing, and add one to every new pin of that kind.
 8. **Never delete a local branch.** That is the maintainer's job: `.claude/settings.json` denies
    `git branch -D` on purpose. Never work around the deny (`git branch -d`, `git update-ref -d`, deleting
@@ -182,6 +198,11 @@ provider (checked against `infra/site/.terraform.lock.hcl`); it fetches nothing 
     - If you kept no pid, or the run has exited, signal nothing: wait, or report it.
     - Why: a coder sent SIGTERM to the process group of a `make` it found with `pgrep -x make`, which may
       have been another unit's run (issue #465).
+11. **Never install system packages or tools.** No `apt`, `brew`, `sudo` install, `curl | sh` or global
+    language-tool install, in the VM or anywhere else, even though the VM user's sudo would allow it. Report the
+    need to your orchestrator instead: the maintainer adds the tool, to the VM's template in `~/agents-host` or
+    as a tool the repository pins. A tool the repository pins by version and checksum and a `make` target fetches
+    is a normal change, reviewed like any other (`docs/dev-environment.md`).
 
 ## Multi-agent workflow
 
@@ -204,12 +225,15 @@ before the maintainer; the GitHub AI reviewer runs Claude Sonnet 5.5 (ADR 0033).
 Skills live only in `.claude/skills`: Claude Code finds them there, and the tester's and reviewer's pi loads them by
 `--skill` (its wrapper starts pi with `--no-approve --no-extensions`, issue #702; `.pi/settings.json` names
 them only for a pi run by hand with `--approve`). Keep skills agent-neutral: refer to files and shell
-commands, never to one agent's built-in tools. Rule 3 has a second layer in both agents: the deny rules of
+commands, never to one agent's built-in tools. A skill's project-specific rules go in a `PROJECT.md` beside
+its `SKILL.md` (`.claude/skills/<skill>/PROJECT.md`), which every skill's last line tells the agent to read when
+it exists: the `SKILL.md` files themselves stay the template's, so they can be replaced by a newer copy.
+Rule 3 has a second layer in both agents: the deny rules of
 `.claude/settings.json`, and in pi the installed copy of `.pi/extensions/deny-env-printing.ts`, which
 refuses the commands `.pi/deny-env-printing.json` lists (ADR 0044). The tester and the reviewer start through
 `/usr/local/lib/shift2eu/pi-tester/pi-tester.sh` with their role word first (`tester` or `reviewer`; any other
-word stops it, issue #779), the root-owned launch wrapper and copy of the refusal's two files that
-agents-host installs in the VM (issues #692 and #916), which does not use the unit folder's copies
+word stops it, issue #779), one root-owned copy of the wrapper and of the
+refusal's two files that the VM's template in `~/agents-host` installs (issues #692 and #916), which does not use the unit folder's copies
 for its checks or for `--extension` and names them in one line. The wrapper starts pi with `--no-approve
 --no-extensions` (issue #702), so pi applies no trust-gated project setting (it still reads
 `.pi/settings.json` as data before trust) and discovers no extension, and loads only the installed refusal
@@ -225,9 +249,10 @@ Workers start with no memory of earlier tasks: everything needed is in the task 
 and the skills. The first line of every task, `Worktree: <path>`, names the worktree to work in. Workers report only to their orchestrator via `dot-agent-deck work-done`; units report
 to the dispatcher, and only the dispatcher talks to the maintainer. The single human gate is the
 maintainer's approval and merge of a PR (PRD #161): no agent approves, merges an unapproved PR or enables
-auto-merge. The AI reviewer's comments and change requests are advice the maintainer weighs. After the
-switch to the agents App, nobody pushes to an agent's branch by hand: a push by the maintainer could not
-be approved (`require_last_push_approval`).
+auto-merge. The AI review (`.github/workflows/ai-review.yml`, which runs `ci/aireview` on every pull request
+into `main`, ADR 0033) is advice only: the maintainer weighs its comments and change requests, it never
+approves, and its check, `AI review`, is never a required check. Nobody pushes to an agent's branch by hand: on
+a public repository a push by the maintainer could not be approved (`require_last_push_approval`).
 
 ### Dispatcher
 

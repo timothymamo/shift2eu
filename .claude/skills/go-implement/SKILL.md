@@ -17,6 +17,8 @@ description: Implementation conventions for shift2eu Go code - layering, errors,
    Never `rm` a path held in a variable or built at run time; leave scratch directories for the system
    to clean (CLAUDE.md, rule 9).
 
+If the task needs a tool the VM does not have, report that and stop: never install one (CLAUDE.md, rule 11).
+
 ## Layering (enforced by `make lint` via depguard)
 
 Follow the layers and the dependency rules in CLAUDE.md's Architecture section; `.golangci.yml`'s depguard
