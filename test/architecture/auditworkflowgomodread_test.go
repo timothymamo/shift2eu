@@ -1132,10 +1132,12 @@ func auditWriteFakeProgram(t *testing.T, dir, name, body string) {
 		t.Fatalf("write the fake %s command into %s: %v", name, dir, err)
 	}
 
-	// The 0755 is what makes the file a command the step's PATH finds: it
-	// lives in the case's own t.TempDir(), so the write stays 0600 and the
-	// mode follows it.
-	if err := os.Chmod(path, os.FileMode(0o755)); err != nil {
+	// The owner's execute bit is what makes the file a command the step's PATH
+	// finds: it lives in the case's own t.TempDir(), so the write stays 0600
+	// and the mode follows it. gosec's G302 refuses every mode above 0600, an
+	// executable's included, so the directive names it.
+	if err := os.Chmod(path, 0o700); err != nil { //nolint:gosec // G302: a fake command in t.TempDir() needs its execute bit, owner-only
+
 		t.Fatalf("make the fake %s command %s executable: %v", name, path, err)
 	}
 }
