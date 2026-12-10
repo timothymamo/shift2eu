@@ -400,8 +400,8 @@ GitHub returns a ruleset's bypass list only to a token that may change the rules
 never gets (ADR 0031, d): GitHub leaves the list out or returns it empty, and either proves nothing. The
 check therefore reads the repository's `permissions.admin` first, and on a token that is not a repository
 admin it prints an `unverified:` line for `bypass_actors` instead of a verdict. That part is yours, with
-the token `gh auth login` gives you, as runbook step 5 does. A
-fine-grained personal token reports your role on the repository in `permissions.admin`, not what the token
+the token `gh auth login` gives you, as runbook step 5 does.
+A fine-grained personal token reports your role on the repository in `permissions.admin`, not what the token
 itself may do: without Administration on the token, GitHub leaves the bypass list out and the check reports
 `gap: bypass_actors is missing although this token is a repository admin`. A token that returned `[]` without
 being able to see the bypass actors would make the check pass falsely, so run the gate check only with

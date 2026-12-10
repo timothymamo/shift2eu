@@ -134,8 +134,8 @@ the GoReleaser release run, the signed image and the site's deploy.
    For the skill's `gh release view` assets check ("exactly `checksums.txt` and the `shift2eu_*` archives
    it lists"), the release also carries `shift2eu-site_vX.Y.Z.tar.gz`, which does not fail it; for its
    "Verify the published archives" job ("exactly `checksums.txt` and the files it lists"), the bundle is
-   one of the files `checksums.txt` lists. Any other asset is a
-   failed release, and so is a missing bundle: report it and stop, as for a failed `verify` job.
+   one of the files `checksums.txt` lists. Any other asset is a failed release, and so is a missing
+   bundle: report it and stop, as for a failed `verify` job.
    Report the conclusions of the run's two site jobs, `Site bundle` (it builds the bundle at the tag) and
    `Site browser smoke test` (it smoke-tests that exact bundle in the pinned headless Chromium):
    `gh run view <id> --json jobs --jq '.jobs[] | select(.name == "Site bundle" or .name == "Site browser smoke test") | .name + " " + .conclusion'`.
