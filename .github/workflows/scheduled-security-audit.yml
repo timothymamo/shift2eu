@@ -101,7 +101,7 @@ jobs:
       # the module download every Go command runs with GOPROXY=off, and go install pkg@version cannot
       # (it looks up the module's deprecation through the proxy). The go install runs under a timeout of
       # 3 minutes (issue #813, item 12), so a stalled proxy or toolchain fetch fails with a message of its
-      # own; the step's 25 minutes hold its curls' 660 seconds and its timeouts' 780. The curls do not
+      # own; the step's 25 minutes hold its curls' 690 seconds and its timeouts' 780. The curls do not
       # retry: the job has no minutes left for a retry budget (ADR 0040).
       - name: Download the pinned tools and verify their checksums
         timeout-minutes: 25
@@ -118,6 +118,11 @@ jobs:
           ZIZMOR_VERSION: v1.33.1
           # renovate: datasource=github-release-attachments depName=zizmorcore/zizmor digestVersion=v1.33.1
           ZIZMOR_SHA256: "3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43"
+          # The release dev/actionlint.sh pins (docs/adr/0057); ACTIONLINT_SHA256 is its linux_amd64 archive's.
+          # renovate: datasource=github-releases depName=rhysd/actionlint
+          ACTIONLINT_VERSION: v1.7.12
+          # renovate: datasource=github-release-attachments depName=rhysd/actionlint digestVersion=v1.7.12
+          ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
           # renovate: datasource=github-releases depName=FiloSottile/age
           AGE_VERSION: v1.3.2
           # renovate: datasource=github-release-attachments depName=FiloSottile/age digestVersion=v1.3.2
@@ -126,8 +131,8 @@ jobs:
           SCORECARD_VERSION: v5.7.0
           # renovate: datasource=github-release-attachments depName=ossf/scorecard digestVersion=v5.7.0
           SCORECARD_SHA256: "3b08ec0a8681806c3e744ec9210742a502c7d66f06f25523b70f7128738235d3"
-          # Same version as release.yml's cosign-release and cosignVersion in dev/lima.yaml, whose amd64
-          # SHA-256 this is: Renovate's cosign group moves all of them in one PR.
+          # Same version as release.yml's cosign-release; COSIGN_SHA256 is cosign-linux-amd64's SHA-256:
+          # Renovate's cosign group moves them in one PR.
           # renovate: datasource=github-releases depName=sigstore/cosign
           COSIGN_VERSION: v3.1.6
           # renovate: datasource=github-release-attachments depName=sigstore/cosign digestVersion=v3.1.6
@@ -136,7 +141,7 @@ jobs:
           TRIVY_VERSION: v0.77.0
           # renovate: datasource=github-release-attachments depName=aquasecurity/trivy digestVersion=v0.77.0
           TRIVY_SHA256: "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
-          # Same version as security.yml's pin and govulncheckVersion in dev/lima.yaml.
+          # Same version as security.yml's pin; Renovate bumps both in one PR.
           # renovate: datasource=go depName=golang.org/x/vuln
           GOVULNCHECK_VERSION: v1.10.0
         run: |
@@ -164,6 +169,12 @@ jobs:
             exit 1
           fi
           tar -C "${bin}" -xzf "${dl}/zizmor.tar.gz" zizmor
+          curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 30 -o "${dl}/actionlint.tar.gz" "https://github.com/rhysd/actionlint/releases/download/${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION#v}_linux_amd64.tar.gz"
+          if ! echo "${ACTIONLINT_SHA256}  ${dl}/actionlint.tar.gz" | sha256sum --check --strict -; then
+            echo "::error title=Audit checks::actionlint's checksum differs from its pin: see runbook step 11"
+            exit 1
+          fi
+          tar -C "${bin}" -xzf "${dl}/actionlint.tar.gz" actionlint
           curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 60 -o "${dl}/age.tar.gz" "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz"
           if ! echo "${AGE_SHA256}  ${dl}/age.tar.gz" | sha256sum --check --strict -; then
             echo "::error title=Audit checks::age's checksum differs from its pin: see runbook step 11"
@@ -236,7 +247,6 @@ jobs:
           fi
           want="go${gomod_go}"
           go mod download
-          go -C tools mod download
           if [ "$(go env GOVERSION)" != "${want}" ]; then
             echo "::error title=Audit checks::the go command is not go.mod's ${want}: see runbook step 11"
             exit 1
@@ -281,15 +291,6 @@ jobs:
           elif [ "${rc}" -ne 0 ]; then
             echo "dependencies tool-failed" >> "${results}/not-run.txt"
           fi
-          rc=0
-          GOFLAGS=-mod=readonly GOPROXY=off timeout 8m govulncheck -C tools -format json github.com/rhysd/actionlint/cmd/actionlint > "${out}/tools.json" 2> "${out}/tools.stderr" || rc=$?
-          echo "${rc}" > "${out}/tools.exit"
-          if [ "${rc}" -eq 124 ]; then
-            echo "dependencies timed-out" >> "${results}/not-run.txt"
-            echo "dependencies: the tools module scan timed out after 8 minutes" >> "${results}/limits.txt"
-          elif [ "${rc}" -ne 0 ]; then
-            echo "dependencies tool-failed" >> "${results}/not-run.txt"
-          fi
       - name: osv-scanner
         timeout-minutes: 20
         run: |
@@ -298,7 +299,7 @@ jobs:
           out="${results}/osv-scanner"
           mkdir -p "${out}"
           rc=0
-          timeout 8m osv-scanner scan source --format json --lockfile go.mod --lockfile tools/go.mod > "${out}/scan.json" 2> "${out}/scan.stderr" || rc=$?
+          timeout 8m osv-scanner scan source --format json --lockfile go.mod > "${out}/scan.json" 2> "${out}/scan.stderr" || rc=$?
           echo "${rc}" > "${out}/scan.exit"
           if [ "${rc}" -eq 124 ]; then
             echo "dependencies timed-out" >> "${results}/not-run.txt"
@@ -351,8 +352,8 @@ jobs:
           out="${results}/workflows"
           mkdir -p "${out}"
           rc=0
-          # As dev/actionlint.sh runs it: tools/go.mod's actionlint, which finds .github/workflows itself.
-          GOFLAGS=-mod=readonly GOPROXY=off timeout 5m go tool -modfile=tools/go.mod actionlint -format '{{json .}}' > "${out}/actionlint.json" 2> "${out}/actionlint.stderr" || rc=$?
+          # The release dev/actionlint.sh pins, as the download step checked it, which finds .github/workflows itself.
+          timeout 5m actionlint -format '{{json .}}' > "${out}/actionlint.json" 2> "${out}/actionlint.stderr" || rc=$?
           echo "${rc}" > "${out}/actionlint.exit"
           if [ "${rc}" -eq 124 ]; then
             echo "workflows timed-out" >> "${results}/not-run.txt"
@@ -1045,7 +1046,7 @@ jobs:
           # The Dockerfile's builder image, by tag and digest: Renovate's Go toolchain group moves it with
           # go.mod's go line and the Dockerfile's copy.
           # renovate: datasource=docker depName=golang
-          GO_IMAGE: "1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280"
+          GO_IMAGE: "1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d"
         run: |
           set -euo pipefail
           results="${RUNNER_TEMP}/results"
@@ -1296,7 +1297,7 @@ jobs:
           if [ -n "${last}" ]; then
             base="$(git log -1 --format=%H -- "${last}")"
             printf 'last_report=%s\nbase=%s\n' "${last}" "${base}" > "${out}/dependencies.txt"
-            git diff "${base}" "${GITHUB_SHA}" -- go.mod go.sum tools/go.mod tools/go.sum Dockerfile .github/workflows .github/claude-code.yaml dev/lima.yaml infra/tofu.yaml > "${out}/dependencies.diff"
+            git diff "${base}" "${GITHUB_SHA}" -- go.mod go.sum dev/actionlint.sh dev/gitleaks.sh Dockerfile .github/workflows .github/claude-code.yaml infra/tofu.yaml > "${out}/dependencies.diff"
           else
             echo "no earlier report" > "${out}/dependencies.txt"
           fi

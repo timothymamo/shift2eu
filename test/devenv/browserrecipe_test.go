@@ -249,7 +249,7 @@ func TestDevtoolsFlagProblems(t *testing.T) {
 func TestMakeTestBrowserRecipeKeepsDevToolsOnAPickedPortOfTheLoopbackInterface(t *testing.T) {
 	t.Parallel()
 
-	real := readRepoFile(t, makefilePath)
+	real := readMakeSources(t)
 
 	t.Run("the real Makefile passes", func(t *testing.T) {
 		t.Parallel()
@@ -324,7 +324,7 @@ const signalRaceIssue = "issue #464"
 func TestMakeTestBrowserRecipeIgnoresFurtherSignalsBeforeItExits(t *testing.T) {
 	t.Parallel()
 
-	recipe, ok := makeRecipes(t, readRepoFile(t, makefilePath))[testBrowserTarget]
+	recipe, ok := makeRecipes(t, readMakeSources(t))[testBrowserTarget]
 	if !ok {
 		t.Fatalf("the Makefile declares no %s target with a recipe, so nothing pins what its traps do with a second signal (%s)",
 			testBrowserTarget, signalRaceIssue)
@@ -844,7 +844,7 @@ func TestWatchdogTrapOrderProblems(t *testing.T) {
 func TestMakeTestBrowserRecipeSetsTheWatchdogTrapBeforeItsSleep(t *testing.T) {
 	t.Parallel()
 
-	recipe, ok := makeRecipes(t, readRepoFile(t, makefilePath))[testBrowserTarget]
+	recipe, ok := makeRecipes(t, readMakeSources(t))[testBrowserTarget]
 	if !ok {
 		t.Fatalf("the Makefile declares no %s target with a recipe, so nothing pins the order the watchdog of its removal starts in (%s)",
 			testBrowserTarget, watchdogOrderIssue)

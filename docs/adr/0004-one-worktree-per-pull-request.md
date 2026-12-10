@@ -52,3 +52,6 @@ a local `renovate/<name>` is resumed only at origin's commit and tracking it (is
   ruleset on GitHub enforces the rule on the server.
 - The repository's very first commit and push to `main` happen before the hooks are enabled, or with
   `--no-verify`.
+- Amended (2026-12-10, issue #916): `make vm-up`, which set the hooks again inside the VM, moved with the
+  other VM targets to agents-host, the repository the VM is now built from, and was removed from this
+  repository. `make git-hooks` and `.githooks/` stay here; the decision stands.

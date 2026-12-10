@@ -22,9 +22,11 @@ func TestBuildPromptKeepsThePullRequestsDataUntrusted(t *testing.T) {
 	t.Parallel()
 
 	instructions := review.Instructions{
-		ClaudeMD:           "CLAUDE-MD-MARKER: the repository's rules, whole",
-		ReviewChangeSkill:  "REVIEW-CHANGE-MARKER: how to review a change",
-		SecurityAuditSkill: "SECURITY-AUDIT-MARKER: what to audit",
+		ClaudeMD:             "CLAUDE-MD-MARKER: the repository's rules, whole",
+		ReviewChangeSkill:    "REVIEW-CHANGE-MARKER: how to review a change",
+		ReviewChangeProject:  "REVIEW-CHANGE-PROJECT-MARKER: shift2eu's own review rules",
+		SecurityAuditSkill:   "SECURITY-AUDIT-MARKER: what to audit",
+		SecurityAuditProject: "SECURITY-AUDIT-PROJECT-MARKER: shift2eu's own audit rules",
 	}
 
 	// The body's closing tag is a planted injection for the prompt-injection
@@ -51,9 +53,25 @@ func TestBuildPromptKeepsThePullRequestsDataUntrusted(t *testing.T) {
 
 	got := review.BuildPrompt(instructions, pr, files, diff, excluded)
 
-	for _, want := range []string{instructions.ClaudeMD, instructions.ReviewChangeSkill, instructions.SecurityAuditSkill} {
+	for _, want := range []string{
+		instructions.ClaudeMD,
+		instructions.ReviewChangeSkill, instructions.ReviewChangeProject,
+		instructions.SecurityAuditSkill, instructions.SecurityAuditProject,
+	} {
 		if !strings.Contains(got.System, want) {
 			t.Errorf("the system prompt does not hold %q whole", want)
+		}
+	}
+
+	// Each skill's SKILL.md is the template's copy and ends by telling its reader to read the PROJECT.md beside
+	// it; the model has no tool to read a file, so the prompt holds each PROJECT.md as a section of its own,
+	// labelled by its path (issue #918).
+	for _, label := range []string{
+		"BEGIN .claude/skills/review-change/PROJECT.md",
+		"BEGIN .claude/skills/security-audit/PROJECT.md",
+	} {
+		if !strings.Contains(got.System, label) {
+			t.Errorf("the system prompt holds no section %q: a skill's PROJECT.md holds this project's own rules for it (issue #918)", label)
 		}
 	}
 

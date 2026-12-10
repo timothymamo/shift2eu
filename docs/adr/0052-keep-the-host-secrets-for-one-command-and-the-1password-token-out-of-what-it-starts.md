@@ -197,3 +197,7 @@ the switch on the host) are milestone 2.
   the agents keep working, since the VM needs nothing from 1Password (PRD #730, An outage of 1Password).
 - Milestone 2 documents the backends and the switch in `docs/dev-environment.md`; after this change merges,
   the maintainer runs `make vm-pi-tester` on the host.
+- Amended (2026-12-10, issue #916): the host targets this ADR holds to it (`vm-env`, `vm-env-check`,
+  `vm-up`, `vm-create`, `vm-telemetry-key`, `vm-pi-tester`, `agents-token*`), `dev/agents-app-token.sh` and
+  `dev/lima.yaml` moved to agents-host, the repository the VM is now built from, and were removed from this
+  repository, with the Makefile's `OP_UNSET_ARGS` filter. The decision stands; it is now held in agents-host.

@@ -15,7 +15,7 @@ has its own branch, and every branch its own worktree under `.worktrees/`
    - `<type>`: the Conventional Commit type of the main change (`feat`, `fix`, `test`, `docs`,
      `refactor`, `perf`, `build`, `ci`, `chore`), or `prd` for writing a new PRD.
    - `<issue>`: the GitHub issue number; for a PRD milestone, the PRD's issue.
-   - `<slug>`: a few kebab-case words, for example `feat/12-aws-ec2-discovery`.
+   - `<slug>`: a few kebab-case words, for example `feat/12-short-name`.
 
    One branch per PR, so a PRD gets one branch per milestone. The one exception is a Renovate PR's
    branch, `renovate/<name>`, for a manual step such as its "Before merging" note: it is never created,
@@ -38,7 +38,7 @@ has its own branch, and every branch its own worktree under `.worktrees/`
    When it refuses, do what its message says; most say to leave the worktree where it is and report it.
 3. Work only in that worktree: run every non-git command from it (`cd <path> && ...`), and read and edit
    files only under it. Run git as `git -C <path> ...`, never `cd <path> && git ...`. Write the
-   worktree path out in full; do not store it in a shell variable. `make check`, `go test ./...` and
+   worktree path out in full; do not store it in a shell variable. `make check`, `make test` and
    `git` then act on this branch alone. Signal only what you started (CLAUDE.md rule 10): stop a run
    of your own only through your agent's tool or by the pid and start time you noted; never a process
    found by name, never a group yourself.
@@ -53,8 +53,7 @@ The PR's merge step (skill `pr-create`) removes the worktree with
 A PR worktree inside a dispatch worktree is removed before that unit is closed. Closing the unit
 (`dot-agent-deck close`, or closing its card or tab in the deck) runs `git worktree remove` on the
 dispatch worktree, which deletes everything in it, nested worktrees included, even dirty or locked ones;
-the branches and their commits survive
-(`docs/adr/0010-create-pull-request-worktrees-inside-the-dispatch-worktree.md`). If `make worktree` then
+the branches and their commits survive. If `make worktree` then
 reports that the branch's worktree no longer exists, do what it says, which clears that one entry:
 `git worktree remove <path>`, after `git worktree unlock <path>` when it says the entry is locked. Then
 run it again. Never run `git worktree prune`: it clears every stale entry in the repository, including
@@ -68,8 +67,9 @@ those of healthy worktrees on a disk that is not mounted.
   of a dispatched unit. Never create one elsewhere (for example `../`), and never `git switch` the
   repository root to another branch.
 - The directories beside the repository, `../shift2eu-dispatch-*` on `agent/dispatch-*` branches,
-  belong to dot-agent-deck's dispatcher, which creates and removes them
-  (`docs/adr/0008-mount-a-workspace-directory-for-dispatcher-mode.md`). An orchestration started in one
+  belong to dot-agent-deck's dispatcher, which creates and removes them. An orchestration started in one
   still runs `make worktree` for each pull request, from the dispatch worktree, which puts the PR's
   worktree inside it where the unit's agents can reach it without a permission prompt. It never commits
   on the `agent/dispatch-*` branch.
+
+If `.claude/skills/start-work/PROJECT.md` exists, read it too before you start: it holds this project's own rules for this skill, and they apply with the ones above.

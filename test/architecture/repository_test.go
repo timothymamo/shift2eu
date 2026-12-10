@@ -1387,7 +1387,8 @@ func TestRecordedReleaseAppIdentifiersAreTheSame(t *testing.T) {
 func TestReleaseTagSkillNamesTheReleaseJobs(t *testing.T) {
 	t.Parallel()
 
-	skill := string(readRepositoryFile(t, ".claude/skills/release-tag/SKILL.md"))
+	// shift2eu's own post-release checks are in the PROJECT.md beside the skill's template copy (issue #918).
+	skill := string(readRepositoryFile(t, ".claude/skills/release-tag/PROJECT.md"))
 	release := string(readRepositoryFile(t, ".github/workflows/release.yml"))
 
 	for _, want := range []struct{ job, name string }{
@@ -1405,7 +1406,7 @@ func TestReleaseTagSkillNamesTheReleaseJobs(t *testing.T) {
 		}
 
 		if !strings.Contains(skill, want.name) {
-			t.Errorf(".claude/skills/release-tag/SKILL.md holds no %q: its post-release check reports the conclusion of release.yml's %s job (PRD #297 milestone 3)",
+			t.Errorf(".claude/skills/release-tag/PROJECT.md holds no %q: its post-release check reports the conclusion of release.yml's %s job (PRD #297 milestone 3)",
 				want.name, want.job)
 		}
 	}

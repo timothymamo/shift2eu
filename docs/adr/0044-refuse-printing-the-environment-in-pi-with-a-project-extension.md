@@ -1890,3 +1890,23 @@ under three units' runs, with no pattern or engine changed: it measured the mach
 - **Next time.** The test log prints the measured growth (`the reference grew X times`). If it shows the growth above
   6 or below 3 again, look at the estimator before moving a bound. A cheap fix for low readings, a lower bound of 1.5,
   is an option to weigh then, not now.
+
+## Amendment (2026-12-10, issue #913): the Test jobs pin their own Node
+
+The agents' VM is now built from the agents-host repository, not from `dev/lima.yaml`, so the Test jobs of
+`ci.yml` and `release.yml` no longer read `nodeVersion` from it. Each pins the Node release
+`TestPiEnvDenyExtensionLoads` runs on itself, in the `NODE_VERSION` of a step named `The Node release the
+tests run on`, with a `# renovate: datasource=node-version depName=node` comment above it.
+`test/architecture` holds the two workflows on the same release (`TestWorkflowsPinOneNodeRelease`) and
+holds the step's form exactly, and Renovate's `Node` group bumps both in one PR. The rest of the decision
+(`SHIFT2EU_REQUIRE_NODE=1`, setup-node checked only by TLS, no cache) is unchanged.
+
+*Amended (2026-12-10, issue #916):* the tester's and reviewer's launch wrapper `dev/pi-tester.sh`, its
+installer `dev/vm-pi-tester.sh` and `make vm-pi-tester`, `dev/lima.yaml`, which installed the root-owned copies,
+and their tests moved to agents-host, the repository the VM is now built from, and were removed from this
+repository. The refusal itself, `.pi/extensions/deny-env-printing.ts` and `.pi/deny-env-printing.json`, stays
+here; the installed copies of it and the installed wrapper on the VM now come from agents-host. The pin on the
+deck's pi-role commands and agent line (`TestPiTesterCommandRunsTheLaunchWrapper`,
+`test/devenv/deckmodels_test.go`) stays in this repository with `.dot-agent-deck.toml`, in place of the wiring
+pin the `test/devenv/pitester_test.go` named above held; only the wrapper's own behaviour tests moved. The
+decision stands.

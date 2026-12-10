@@ -37,3 +37,7 @@ commands.
 - The first `make vm-up` takes several minutes and uses disk and memory on the Mac.
 - Writable mount means agent changes reach the host's working tree immediately; review still happens
   through PRs.
+- Amended (2026-12-10, issue #916): the VM's template `dev/lima.yaml` and the Makefile's host targets that
+  build and set it up (`make vm-up`, `make vm-env` and the rest of `vm-*`) moved to agents-host, the
+  repository the VM is now built from, and were removed from this repository. The decision stands: the agents
+  still run inside an isolated Lima VM; only where its tooling lives changed.

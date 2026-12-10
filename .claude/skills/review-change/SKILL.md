@@ -28,21 +28,23 @@ tool or by the pid and start time you noted; never a process found by name, neve
 ## Check, in this order
 
 1. **Requirements.** Does it do what the PRD's acceptance criteria say, all of them, and nothing unasked?
-2. **Correctness.** Edge cases: empty inventories, unknown resource types, regions outside the EU,
-   pagination, partial failures from a provider API, nil maps and slices, units (GiB vs GB, vCPU vs core).
-3. **Domain fidelity.** Is a mapping verdict justified? A "direct" equivalence must really be
-   feature-compatible; when in doubt it is "partial" with the gap stated.
-4. **Architecture.** The dependency rule holds (`make lint` catches imports, you catch intent): no business
-   rules in adapters or CLI, no SDK types crossing the adapter boundary, ports declared by their consumer.
+2. **Correctness.** Edge cases: empty input, unknown values, pagination, partial failures from an
+   external API, empty or missing collections, units.
+3. **Domain fidelity.** Does the change use the domain's terms and rules (CLAUDE.md, Ubiquitous language)
+   as they are defined, and is every claim it makes about the domain justified?
+4. **Architecture.** The dependency rule in CLAUDE.md's Architecture section holds (`make lint` catches what
+   it can, you catch intent).
 5. **Tests.** Behaviour is pinned at the lowest sensible level; tests assert outcomes, not internals;
    fixtures are sanitised; no network or credentials in default tests. The TDD split held: `test(...)`
-   commits touch only `*_test.go`, `testdata/` and `internal/testutil`, and later commits did not weaken
-   a test to make it pass (`git -C <path> log -p origin/main..HEAD -- '*_test.go'`).
-6. **Readability.** Names use the ubiquitous language; errors carry context; exported identifiers documented.
+   commits touch only the tester's remit (its prompt in `.dot-agent-deck.toml`), and later commits did not
+   weaken a test to make it pass (`git -C <path> log -p origin/main..HEAD -- <the test files>`).
+6. **Readability.** Names use the ubiquitous language; errors carry context; public identifiers documented.
 
 ## Report
 
-For each finding: **severity** (blocker / suggestion / nit), `path/file.go:line`, what is wrong, and a
+For each finding: **severity** (blocker / suggestion / nit), `path:line`, what is wrong, and a
 concrete fix. Say explicitly when you found nothing in a category. End with a verdict:
 *approve*, *approve with suggestions*, or *changes required*. The verdict is never a GitHub approval
 (`gh pr review --approve`, never): approving a pull request is the maintainer's alone.
+
+If `.claude/skills/review-change/PROJECT.md` exists, read it too before you start: it holds this project's own rules for this skill, and they apply with the ones above.

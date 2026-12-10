@@ -37,7 +37,6 @@ examples/                     Dummy sample inventories, one per source, to try s
 docs/                         User and contributor guides, architecture, ADRs (index: docs/README.md)
 prds/                         Product requirements, one per feature
 Dockerfile, .dockerignore     The container image (make image)
-dev/lima.yaml                 Isolated VM for running the agents
 dev/worktree.sh               Creates the worktree for a branch (make worktree)
 .githooks/                    Refuse commits and pushes to main (make git-hooks)
 .worktrees/                   One git worktree per pull request (git-ignored)

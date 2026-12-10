@@ -193,7 +193,7 @@ var claudeProjectEnvDeny = []string{
 	// name of: `grep -r .` over it prints every value in it.
 	"Bash(*.config/dot-agent-deck*)",
 	// The notifier's Telegram pair (issue #644): the bot token and the chat id the
-	// dispatcher's sender reads, written by `make vm-notify-key`. A command that
+	// dispatcher's sender reads, which agents-host's tooling writes. A command that
 	// names the file, or the folder beside the deck's key directory, could print
 	// the pair and take the bot over, so both spellings are refused, as
 	// daemon.env's are above. The folder's rule stays broad (issue #754): a security fix does not narrow the
@@ -206,7 +206,7 @@ var claudeProjectEnvDeny = []string{
 	// The notifier's own files and curl's settings file: the sender the VM's timer runs is root-owned, so an
 	// agent that wrote the sender's settings or its secrets would change what the maintainer receives, and an
 	// agent that wrote the ~/.curlrc curl reads unless --disable comes first could send the token and the text
-	// elsewhere. The pair is make vm-notify-key's alone (issue #644). Each path's rule is the `Edit` one alone
+	// elsewhere. The pair is agents-host's tooling's alone (issue #644). Each path's rule is the `Edit` one alone
 	// (issue #793).
 	"Edit(~/.config/shift2eu-notify/**)",
 	"Edit(~/.curlrc)",
@@ -230,7 +230,7 @@ var claudeProjectEnvDeny = []string{
 	// /etc/shift2eu/otelcol.env on the VM, one process reads it, and every agent runs the trim list without it.
 	// The directory is refused whole, as /proc is, because a walk of it reads whichever file is there now; the
 	// shell verbs that print a file are refused on the file itself, while a command that only names the path
-	// (grep of dev/lima.yaml, the tests, provisioning) stays allowed, as do journalctl and a test run naming
+	// (a grep of the VM's template, the tests, provisioning) stays allowed, as do journalctl and a test run naming
 	// the Collector. `$HONEYCOMB*` is the variable's expansion, and the Collector's own subcommands are refused
 	// with it as a precaution: print-config resolves the key into the output, and `systemctl show` prints
 	// `EnvironmentFiles=<path>` - no value today, but it is one flag away from printing the file's contents.
@@ -345,7 +345,7 @@ var claudeProjectEnvDeny = []string{
 // transient units of `systemctl --user start` and `systemd-run --user`, whose `--unit=x` there runs a command of
 // the agent's choosing. The directory ~/.config/environment.d/ holds the user manager's environment generators,
 // whose variables every unit it starts inherits, LD_PRELOAD among them. No agent writes any of them as part of its
-// work: the VM's units are edited in dev/lima.yaml. Each path's rule is the `Edit` one alone (issue #793). The
+// work: the VM's units are edited in the VM's template. Each path's rule is the `Edit` one alone (issue #793). The
 // `/run` rules start with `//`, an absolute path in Claude Code's rule syntax; a single `/` would be relative to the
 // settings file's project root and match no real path. `//var/run/user/**` is the same directory as
 // `//run/user/**`: /var/run is a symlink to /run on the hosts these roles run on, so a denial that named one

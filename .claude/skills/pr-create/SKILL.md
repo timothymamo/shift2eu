@@ -7,7 +7,7 @@ description: Take committed work on a branch to a verified GitHub pull request -
 
 You never modify source code in this flow. You never approve a pull request (`gh pr review --approve`,
 never), never enable auto-merge (`gh pr merge --auto`, never), and never merge a pull request the
-maintainer has not approved: the maintainer's approval and merge are the single human gate (PRD #161).
+maintainer has not approved: the maintainer's approval and merge are the single human gate.
 
 ## Open
 
@@ -31,8 +31,8 @@ maintainer has not approved: the maintainer's approval and merge are the single 
 
 6. `timeout 3600 gh pr checks <n> --watch --required --fail-fast` until every required check
    completes; if it stops on a failed check, go straight to step 7. Some checks are not required
-   (`Container image`, `Dependency review`), so then wait for every check but `AI review` with this
-   command, which polls every 30 seconds until none is pending:
+   (such as `Dependency review`), so then wait for every check but the AI review's, `AI review`,
+   with this command, which polls every 30 seconds until none is pending:
 
    ```sh
    timeout 3600 sh -c 'until [ "$(gh pr checks <n> --json name,bucket --jq '\''[.[] | select(.name != "AI review" and .bucket == "pending")] | length'\'')" = 0 ]; do sleep 30; done'
@@ -44,15 +44,17 @@ maintainer has not approved: the maintainer's approval and merge are the single 
    does for a failure. Otherwise `gh pr checks <n>` for every check.
 7. On a failed check other than `AI review` (required or not, bucket `fail` or `cancel`):
    `gh run view <run-id> --log-failed`, report the failing job and the exact error, and stop. Do not
-   diagnose or fix; the orchestrator re-delegates. A failed `AI review` is no such failure: report it as
-   step 8 says.
+   diagnose or fix; the orchestrator re-delegates. A failed `AI review` is no such failure:
+   report it as step 8 says.
 
 ## Report and stop
 
 8. Report through `dot-agent-deck work-done`: the PR URL, each check and its result, the head commit, and
-   anything notable. Always include the `AI review` check (ADR 0033), which runs on every pull request,
-   and summarise the reviewer's findings (`gh pr view <n> --json reviews,comments`) as advice for the
-   maintainer, never a reason to merge or not. It is not a required check: when it fails or errors,
+   anything notable. When the project has the AI reviewer (`.github/workflows/ai-review.yml`), always
+   include its `AI review` check, which runs on every pull request into `main` that is not a
+   draft, and summarise the reviewer's findings (`gh pr view <n> --json reviews,comments`). The AI review is
+   advice only, for the maintainer to weigh: never a reason to merge or not, and never an approval. It is
+   not a required check: when it fails or errors,
    report that with its error (`gh run view <run-id> --log-failed`); do not wait on it, re-run it or work
    around it. **Do not merge, do not approve and do not enable auto-merge.** The pull request now waits
    for the maintainer's approval.
@@ -62,7 +64,7 @@ maintainer has not approved: the maintainer's approval and merge are the single 
 9. Check the maintainer's approval first, from the repository root:
    `gh pr view <n> --json author,headRefOid,reviewDecision,reviews`.
    - If the pull request's `author.login` is the maintainer, `timothymamo` (opened under the maintainer's
-     own token before the switch to the agents App), its author cannot approve it: report that the
+     own token), its author cannot approve it: report that the
      maintainer merges it themselves, and stop.
    - Otherwise merge only if **both** hold:
      - the maintainer's (`author.login` exactly `timothymamo`) **latest** review that is not a comment,
@@ -96,3 +98,5 @@ maintainer has not approved: the maintainer's approval and merge are the single 
     error. To bring the worktree back for a fix, run `make worktree BRANCH=<branch>` from the checkout
     the unit started in, as in step 2 of the `start-work` skill: the repository root, or the dispatch
     worktree of a dispatched unit, so the worktree comes back where the unit's agents can reach it.
+
+If `.claude/skills/pr-create/PROJECT.md` exists, read it too before you start: it holds this project's own rules for this skill, and they apply with the ones above.

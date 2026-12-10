@@ -211,3 +211,11 @@ automated ran `gh attestation verify` either.
   machine the agents cannot touch.
 - **Trust the self-check, as the first version did.** Rejected: it proves nothing a replaced binary
   cannot fake.
+
+## Amendment (2026-12-10, issue #916)
+
+`dev/lima.yaml`, which installs the container runtime and its pins in the VM, `make vm-env`, and the
+`VM tools` workflow (`.github/workflows/vm-tools.yml`) whose `verify-pins` job checked those pins moved to
+agents-host, the repository the VM is now built from, and were removed from this repository, with Renovate's
+rules for the VM's pins. The decision stands: the VM still runs a rootless runtime from pinned, verified
+assets; the pins and their check now live in agents-host.

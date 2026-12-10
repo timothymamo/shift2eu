@@ -196,6 +196,26 @@ func TestReviewerPromptConfinesTheReviewerToReading(t *testing.T) {
 	}
 }
 
+// TestReviewerPromptReadsReviewChangeProjectFromMain pins the reviewer's read of review-change's PROJECT.md (issue
+// #918): shift2eu's review rules moved out of the skill's SKILL.md into the PROJECT.md beside it, and the worktree's
+// copy is the change under review. The prompt has to name the origin/main copy, as it does SKILL.md and CLAUDE.md,
+// and count it among the files that instruct.
+func TestReviewerPromptReadsReviewChangeProjectFromMain(t *testing.T) {
+	t.Parallel()
+
+	const project = "origin/main:.claude/skills/review-change/PROJECT.md"
+
+	prompt := rolePrompt(t, reviewerRole)
+
+	if !strings.Contains(prompt, project) {
+		t.Errorf("%s: the %s role's prompt never names %q, so a reviewer reads shift2eu's review rules from the worktree, the change under review, or not at all (issue #918)", deckConfig, reviewerRole, project)
+	}
+
+	if promptLineHolding(prompt, "instruct", "SKILL.md", "PROJECT.md", "origin/main") == "" {
+		t.Errorf("%s: the %s role's prompt holds no line that names the origin/main copies of SKILL.md and PROJECT.md as the ones that instruct, so a reviewer cannot tell main's rules from the change's (issue #918)", deckConfig, reviewerRole)
+	}
+}
+
 // promptLineHolding returns the first line of prompt that holds every one of words, ignoring case, or the empty
 // string when no line holds them all (issue #779).
 func promptLineHolding(prompt string, words ...string) string {

@@ -37,11 +37,8 @@ import (
 // actions/setup-go installs the go line's release from go-version-file and sets
 // GOTOOLCHAIN=local itself, so every build uses exactly the pinned release.
 //
-// tools/go.mod needs no check here: test/architecture's
-// TestToolsModuleFollowsTheRootModulesGo requires its go line - and its
-// toolchain line, when either module has one - to be the root module's, so an
-// exactness or a toolchain-line rule proven against the root's go.mod holds for
-// it too.
+// The root module is the only one: the lint tools' module tools/go.mod is gone
+// (docs/adr/0057), so no second go line needs a check here.
 
 // toolchainPin is what a go.mod says about the Go version the module builds
 // with: its go directive's version as the line writes it, and its toolchain

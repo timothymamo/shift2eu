@@ -19,6 +19,9 @@
   line by line, refuses a node that is no regular file and holds the publish job to the
   steps-within-job rule (2026-12-03)
 - Date: 2026-11-21, amended 2026-11-22 to 2026-12-03
+- Amended by [ADR 0057](0057-split-the-makefile-into-the-template-core-and-mk-files.md) (2026-12-10):
+  `tools/go.mod` is gone, so actionlint is a pinned release and rows 2 and 3 no longer touch `tools/`
+  (the amendment at the end of this record)
 
 ## Context
 
@@ -5229,3 +5232,37 @@ scan raised test values on every run.
   `docs/dev-environment.md`, the runbook PR 5a moved there from the PRD on 2026-11-24, its step numbers
   kept).
 - Milestone 2 amends this record; milestone 3 enables the schedule after the first report is merged.
+
+## Amendment: CI's pins no longer follow dev/lima.yaml (issue #913, 2026-12-10)
+
+The agents' VM is now built from the agents-host repository, not from `dev/lima.yaml`, so no workflow
+reads or names it any more (`vm-tools.yml`, the VM's own check, aside):
+
+- **Pins.** The scheduled audit's cosign is the version `release.yml`'s `cosign-release` pins, with its
+  own `cosign-linux-amd64` SHA-256; Renovate's `cosign` group moves those two workflows together.
+  `dev/lima.yaml`'s cosign pins move in a `VM cosign` group of their own. The audit's govulncheck is
+  held equal to `security.yml`'s alone.
+- **cosign's digest is no longer signature-verified.** `COSIGN_SHA256` used to equal `dev/lima.yaml`'s
+  `cosignSha256Amd64`, which `vm-tools.yml` checks against sigstore/cosign's signature; it has no such
+  counterpart any more. Its authenticity now rests on the asset hash Renovate takes from the release
+  and on the review of the PR that moves it, whose note asks to compare it with the digest GitHub
+  lists for the `cosign-linux-amd64` asset. `COSIGN_VERSION` is held equal to `release.yml`'s
+  `cosign-release` by a test in `test/architecture`.
+- **Supply-chain reads.** The `git diff` of the dependency files no longer lists `dev/lima.yaml`: it
+  covers `go.mod`, `go.sum`, `tools/`, `Dockerfile`, the workflows, the Claude Code pin and
+  `infra/tofu.yaml`.
+- Amended (2026-12-10, issue #916): `dev/lima.yaml` and `.github/workflows/vm-tools.yml` moved to
+  agents-host, the repository the VM is now built from, and were removed from this repository, so the audit
+  reads neither. The decision stands.
+
+## Amendment: actionlint is a pinned release, and the tools module is gone (ADR 0057, 2026-12-10)
+
+[ADR 0057](0057-split-the-makefile-into-the-template-core-and-mk-files.md) removes `tools/go.mod`, which
+pinned actionlint as a Go module. Where this record says actionlint comes from `tools/go.mod`, or that row 2
+runs `go mod download` for `tools/` and row 3 runs govulncheck and osv-scanner on `tools/`, read instead: row
+2 downloads actionlint's linux_amd64 release archive, pinned by version and SHA-256 beside the pins `dev/actionlint.sh`
+holds (`ACTIONLINT_VERSION`, `ACTIONLINT_SHA256`; Renovate moves both copies in one PR, and a test in
+`test/architecture` holds them equal), and checks it before row 5 runs it; row 3 scans the module alone; the
+dependencies diff names `dev/actionlint.sh` and `dev/gitleaks.sh` in place of `tools/go.mod` and
+`tools/go.sum`. Nothing scans actionlint's or gitleaks's own dependencies any
+more; Renovate's tracking of their releases replaces that (ADR 0057, Consequences). The decision stands.

@@ -18,11 +18,10 @@ import (
 // in the root go.mod lets a fork or a local copy stand in for an import the
 // depguard rules allow by prefix, and neither depguard nor the third-party
 // exemption of the package check sees the difference, so the release would
-// carry code no rule vetted. The same holds for tools/go.mod (issue #164): a
-// replace there would point make lint's actionlint at code nobody reviewed with
-// the pin. No tracked module outside a testdata directory, where the probes'
-// fixtures replace stand-in SDKs on purpose, holds one, and none may be added: a
-// fork belongs in an allow entry the rule names, reviewed with it.
+// carry code no rule vetted. No tracked module outside a testdata directory,
+// where the probes' fixtures replace stand-in SDKs on purpose, holds one, and
+// none may be added: a fork belongs in an allow entry the rule names, reviewed
+// with it.
 func TestModulesHaveNoReplace(t *testing.T) {
 	t.Parallel()
 
@@ -30,37 +29,9 @@ func TestModulesHaveNoReplace(t *testing.T) {
 
 	for _, goMod := range trackedModules(t, root) {
 		for _, replace := range readGoMod(t, filepath.Join(root, filepath.FromSlash(goMod))).replaces() {
-			t.Errorf("%s holds the replace directive %s: it puts code no rule vetted where an allow entry allows an import by prefix, or where the tools module pins a lint tool",
+			t.Errorf("%s holds the replace directive %s: it puts code no rule vetted where an allow entry allows an import by prefix",
 				goMod, replace)
 		}
-	}
-}
-
-// TestToolsModuleFollowsTheRootModulesGo pins the auditor's LOW-3 finding (issue
-// #164): tools/go.mod is a module of its own, which Renovate bumps separately,
-// so its go directive, and its toolchain directive when either module has one,
-// could drift from the root's. make lint would then build actionlint with a
-// different toolchain from the one the product builds with, or ask for a go
-// the VM and CI do not have. Both read through the go command's own parser.
-func TestToolsModuleFollowsTheRootModulesGo(t *testing.T) {
-	t.Parallel()
-
-	root := repositoryRoot(t)
-	rootMod := readGoMod(t, filepath.Join(root, "go.mod"))
-	toolsMod := readGoMod(t, filepath.Join(root, "tools", "go.mod"))
-
-	if rootMod.Go == "" {
-		t.Fatal("go.mod has no go directive")
-	}
-
-	if toolsMod.Go != rootMod.Go {
-		t.Errorf("tools/go.mod has go %q, want go.mod's %q: the tools module builds actionlint with the toolchain the product builds with",
-			toolsMod.Go, rootMod.Go)
-	}
-
-	if toolsMod.Toolchain != rootMod.Toolchain {
-		t.Errorf("tools/go.mod has toolchain %q, want go.mod's %q (empty for none): the tools module builds actionlint with the toolchain the product builds with",
-			toolsMod.Toolchain, rootMod.Toolchain)
 	}
 }
 
@@ -69,7 +40,7 @@ func TestToolsModuleFollowsTheRootModulesGo(t *testing.T) {
 // govulncheck (issue #687). A toolchain directive is a second Go version in the
 // same go.mod, which `go mod edit -toolchain` and its own Renovate update move on
 // their own, so the go line would no longer be the one version the module builds
-// with. Both tracked modules are read through the go command's own parser.
+// with. Every tracked module is read through the go command's own parser.
 func TestModulesHoldNoToolchainDirective(t *testing.T) {
 	t.Parallel()
 
@@ -128,17 +99,17 @@ func TestGoModToolchainDirective(t *testing.T) {
 	}
 }
 
-// TestTrackedModulesFindsTheRootAndToolsModules pins the walk the two tests
-// above trust: a walk that found nothing would let every module through.
-func TestTrackedModulesFindsTheRootAndToolsModules(t *testing.T) {
+// TestTrackedModulesFindsTheRootModule pins the walk the two tests above trust: a
+// walk that found nothing would let every module through. The lint tools' module
+// tools/go.mod is gone (docs/adr/0057: actionlint is a pinned release
+// dev/actionlint.sh fetches), so the root module is the one it must find.
+func TestTrackedModulesFindsTheRootModule(t *testing.T) {
 	t.Parallel()
 
 	modules := trackedModules(t, repositoryRoot(t))
 
-	for _, want := range []string{"go.mod", "tools/go.mod"} {
-		if !slices.Contains(modules, want) {
-			t.Errorf("trackedModules = %q, want it to hold %s", modules, want)
-		}
+	if !slices.Contains(modules, "go.mod") {
+		t.Errorf("trackedModules = %q, want it to hold go.mod", modules)
 	}
 
 	for _, goMod := range modules {

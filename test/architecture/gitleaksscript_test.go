@@ -1,0 +1,334 @@
+package architecture_test
+
+import (
+	"errors"
+	"io/fs"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// unsetEnvValue is what the fakes below record for a variable the script left
+// unset, so a test can tell an unset one from an empty one.
+const unsetEnvValue = "<unset>"
+
+// fakeGitleaksEnvTool is the gitleaks dev/gitleaks.sh finds in its cache: it
+// records, per call, the two variables that point gitleaks at a configuration
+// of somebody else's choosing (unsetEnvValue when the script left one unset),
+// then each argument. It proves two things at once: that a run reached gitleaks
+// at all, and what gitleaks was handed.
+const fakeGitleaksEnvTool = `#!/bin/sh
+{ printf '#gitleaks\t%s\t%s' "${GITLEAKS_CONFIG-<unset>}" "${GITLEAKS_CONFIG_TOML-<unset>}"; printf '\t%s' "$@"; printf '\n'; } >> "${SHIFT2EU_FAKE_GITLEAKS_RECORD}"
+exit 0
+`
+
+// gitleaksCall is one call of the fake gitleaks: the values of GITLEAKS_CONFIG
+// and GITLEAKS_CONFIG_TOML it saw, and the arguments the script gave it.
+type gitleaksCall struct {
+	Config     string
+	ConfigTOML string
+	Args       []string
+}
+
+// readGitleaksCalls reads the calls the fake gitleaks recorded, in order, or
+// none when nothing was recorded.
+func readGitleaksCalls(t *testing.T, path string) []gitleaksCall {
+	t.Helper()
+
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+
+	if err != nil {
+		t.Fatalf("read the fake gitleaks's record: %v", err)
+	}
+
+	if len(strings.TrimSpace(string(data))) == 0 {
+		return nil
+	}
+
+	var calls []gitleaksCall
+
+	for _, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+		tool, rest, ok := strings.Cut(line, "\t")
+		if !ok || tool != "#gitleaks" {
+			t.Fatalf("record line %q is no fake gitleaks call", line)
+		}
+
+		fields := strings.Split(rest, "\t")
+		if len(fields) < 2 {
+			t.Fatalf("record line %q holds the variables of no call", line)
+		}
+
+		calls = append(calls, gitleaksCall{Config: fields[0], ConfigTOML: fields[1], Args: fields[2:]})
+	}
+
+	return calls
+}
+
+// gitleaksSandbox copies dev/gitleaks.sh into a directory of its own and places
+// fakeGitleaksEnvTool where the script caches its pinned release, so the script
+// runs the fake and fetches nothing. It returns that directory and the path of
+// the fake's record.
+func gitleaksSandbox(t *testing.T) (work, record string) {
+	t.Helper()
+
+	root, err := filepath.Abs(repoRoot)
+	if err != nil {
+		t.Fatalf("resolve %q: %v", repoRoot, err)
+	}
+
+	body, err := os.ReadFile(filepath.Join(root, "dev", "gitleaks.sh"))
+	if err != nil {
+		t.Fatalf("read dev/gitleaks.sh: %v", err)
+	}
+
+	version := pinnedVersion.FindStringSubmatch(string(body))
+	if version == nil {
+		t.Fatalf("dev/gitleaks.sh holds no version=\"...\" line, so this test cannot place the fake where the script caches it")
+	}
+
+	work = t.TempDir()
+	if err := os.Mkdir(filepath.Join(work, "dev"), 0o700); err != nil {
+		t.Fatalf("make dev: %v", err)
+	}
+
+	writeExecutable(t, filepath.Join(work, "dev", "gitleaks.sh"), body)
+
+	cache := filepath.Join(work, ".cache", "gitleaks", version[1])
+	if err := os.MkdirAll(cache, 0o700); err != nil { //nolint:gosec // G703: under the test's own temporary directory; the version is pinnedVersion's match in a tracked dev/ script
+		t.Fatalf("make %s: %v", cache, err)
+	}
+
+	writeExecutable(t, filepath.Join(cache, "gitleaks"), []byte(fakeGitleaksEnvTool))
+
+	return work, filepath.Join(t.TempDir(), "record")
+}
+
+// runGitleaksScript runs the sandbox's copy of dev/gitleaks.sh from the
+// sandbox, with the fake gitleaks recording to record, and returns its combined
+// output and error.
+func runGitleaksScript(t *testing.T, work, record string) ([]byte, error) {
+	t.Helper()
+
+	cmd := exec.CommandContext(t.Context(), filepath.Join(work, "dev", "gitleaks.sh"))
+	cmd.Dir = work
+	cmd.Env = makeEnv(map[string]string{"SHIFT2EU_FAKE_GITLEAKS_RECORD": record})
+
+	return cmd.CombinedOutput()
+}
+
+// TestGitleaksScriptRefusesAConfigItDidNotChoose pins that dev/gitleaks.sh
+// fails, names the file and runs no gitleaks when a .gitleaks.toml sits at the
+// repository root, before it caches or runs anything: gitleaks reads that file
+// whenever it exists, tracked or not, and it can allow whole rules or paths,
+// so an untracked one would make a developer's make lint-core report less than
+// CI's. test/lint refuses a tracked one. A symbolic link counts too, dangling
+// or not, as gitleaks would follow one. The script runs from a directory of its
+// own holding a copy of it, so the repository's root is never touched.
+func TestGitleaksScriptRefusesAConfigItDidNotChoose(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		config string
+		// link makes the config a dangling symbolic link instead of a file.
+		link bool
+	}{
+		{name: "a .gitleaks.toml file", config: ".gitleaks.toml"},
+		{name: "a dangling symbolic link", config: ".gitleaks.toml", link: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			work, record := gitleaksSandbox(t)
+
+			config := filepath.Join(work, tc.config)
+
+			var createErr error
+			if tc.link {
+				createErr = os.Symlink(filepath.Join(work, "missing.toml"), config)
+			} else {
+				createErr = os.WriteFile(config, []byte("[[rules]]\nid = \"an-allow-list\"\n"), 0o600)
+			}
+
+			if createErr != nil {
+				t.Fatalf("create %s: %v", tc.config, createErr)
+			}
+
+			out, err := runGitleaksScript(t, work, record)
+			if err == nil {
+				t.Fatalf("dev/gitleaks.sh succeeded with %s present, want it to fail\n%s", tc.config, out)
+			}
+
+			// The refusal must name the file and say what it found: an error a
+			// developer can act on, not a gitleaks run reporting other findings.
+			for _, want := range []string{tc.config, "exists"} {
+				if !strings.Contains(string(out), want) {
+					t.Errorf("dev/gitleaks.sh with %s present said %q (%v), want it to name the file and say it exists, as dev/actionlint.sh does, so the run says why it stopped rather than scanning under a configuration of somebody else's choosing",
+						tc.config, out, err)
+				}
+			}
+
+			if calls := readGitleaksCalls(t, record); len(calls) != 0 {
+				t.Errorf("dev/gitleaks.sh with %s present still ran gitleaks, %d time(s): %+v", tc.config, len(calls), calls)
+			}
+		})
+	}
+}
+
+// TestGitleaksScriptNeverHandsGitleaksAConfigFromItsEnvironment pins that the
+// two variables that point gitleaks at a configuration of somebody else's
+// choosing never reach it: GITLEAKS_CONFIG and GITLEAKS_CONFIG_TOML can allow
+// whole rules, so a developer's environment must not make make lint-core's scan
+// report less than CI's. The script either unsets both before it runs gitleaks
+// or refuses to run at all; what the fake gitleaks must never see is a value.
+func TestGitleaksScriptNeverHandsGitleaksAConfigFromItsEnvironment(t *testing.T) {
+	t.Parallel()
+
+	work, record := gitleaksSandbox(t)
+
+	cmd := exec.CommandContext(t.Context(), filepath.Join(work, "dev", "gitleaks.sh"))
+	cmd.Dir = work
+	cmd.Env = makeEnv(map[string]string{
+		"SHIFT2EU_FAKE_GITLEAKS_RECORD": record,
+		"GITLEAKS_CONFIG":               filepath.Join(work, "somebodys.toml"),
+		"GITLEAKS_CONFIG_TOML":          "rules = []",
+	})
+
+	out, err := cmd.CombinedOutput()
+
+	calls := readGitleaksCalls(t, record)
+	if len(calls) == 0 {
+		// It refused to run without a clean environment, which also leaves
+		// gitleaks nothing to see.
+		if err == nil {
+			t.Fatalf("dev/gitleaks.sh with GITLEAKS_CONFIG and GITLEAKS_CONFIG_TOML set neither refused to run nor ran gitleaks\n%s", out)
+		}
+
+		return
+	}
+
+	if err != nil {
+		t.Fatalf("dev/gitleaks.sh with GITLEAKS_CONFIG and GITLEAKS_CONFIG_TOML set failed after running gitleaks: %v\n%s", err, out)
+	}
+
+	for _, call := range calls {
+		if call.Config != unsetEnvValue || call.ConfigTOML != unsetEnvValue {
+			t.Errorf("dev/gitleaks.sh ran gitleaks with GITLEAKS_CONFIG=%q and GITLEAKS_CONFIG_TOML=%q, want both unset: either points gitleaks at a configuration that can silence rules, as the refused .gitleaks.toml would",
+				call.Config, call.ConfigTOML)
+		}
+	}
+}
+
+// curlFlagValue returns the value the curl arguments give flag, the word after
+// it, and whether they hold flag at all. A flag at the very end of the
+// arguments has no value.
+func curlFlagValue(args []string, flag string) (string, bool) {
+	i := slices.Index(args, flag)
+	if i < 0 {
+		return "", false
+	}
+
+	if i+1 >= len(args) {
+		return "", true
+	}
+
+	return args[i+1], true
+}
+
+// TestPinnedToolScriptsDownloadWithCurlsTransportLimits pins how
+// dev/actionlint.sh and dev/gitleaks.sh download their pinned release:
+// over HTTPS and nothing else (--proto =https), with TLS 1.2 at least
+// (--tlsv1.2), with a deadline on the connection and on the whole transfer
+// (--connect-timeout 20, --max-time 120), and with a retry budget. A redirect
+// to another scheme would otherwise hand the run an archive from wherever, and
+// a stalled server would hold make lint-core, so CI's Lint check, open with no
+// deadline of its own. The curl is a fake that fails without writing, so the
+// script stops after the one call whose arguments this test reads.
+func TestPinnedToolScriptsDownloadWithCurlsTransportLimits(t *testing.T) {
+	t.Parallel()
+
+	root, err := filepath.Abs(repoRoot)
+	if err != nil {
+		t.Fatalf("resolve %q: %v", repoRoot, err)
+	}
+
+	for _, tool := range slices.Sorted(maps.Keys(pinnedToolScripts)) {
+		script := pinnedToolScripts[tool]
+
+		t.Run(tool, func(t *testing.T) {
+			t.Parallel()
+
+			body, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(script)))
+			if err != nil {
+				t.Fatalf("read %s: %v", script, err)
+			}
+
+			work := t.TempDir()
+			fakeDir := t.TempDir()
+			record := filepath.Join(t.TempDir(), "record")
+
+			if err := os.Mkdir(filepath.Join(work, "dev"), 0o700); err != nil {
+				t.Fatalf("make dev: %v", err)
+			}
+
+			writeExecutable(t, filepath.Join(work, filepath.FromSlash(script)), body)
+			writeFakeCurl(t, fakeDir)
+			writeFakeShellcheck(t, fakeDir)
+
+			cmd := exec.CommandContext(t.Context(), filepath.Join(work, filepath.FromSlash(script)))
+			cmd.Dir = work
+			cmd.Env = makeEnv(map[string]string{
+				"PATH":                      fakeDir + string(os.PathListSeparator) + os.Getenv("PATH"),
+				"SHIFT2EU_FAKE_LINT_RECORD": record,
+			})
+
+			if out, err := cmd.CombinedOutput(); err == nil {
+				t.Fatalf("%s succeeded although its curl fails without writing an archive, want it to fail\n%s", script, out)
+			}
+
+			calls := readToolCalls(t, record)
+			if names := toolNames(calls); !slices.Equal(names, []string{"curl"}) {
+				t.Fatalf("%s made the calls %q, want exactly one curl and nothing run", script, names)
+			}
+
+			args := calls[0].Args
+
+			for _, tc := range []struct{ flag, value string }{
+				{"--proto", "=https"},
+				{"--tlsv1.2", ""},
+				{"--connect-timeout", "20"},
+				{"--max-time", "120"},
+			} {
+				got, ok := curlFlagValue(args, tc.flag)
+				switch {
+				case !ok:
+					t.Errorf("%s downloads its release without %s, want `%s %s`: the pinned archive is fetched over HTTPS with TLS 1.2 and a deadline, never over a scheme or for as long as a server likes\n%s",
+						script, tc.flag, tc.flag, tc.value, args)
+				case tc.value != "" && got != tc.value:
+					t.Errorf("%s downloads its release with `%s %s`, want `%s %s`\n%s", script, tc.flag, got, tc.flag, tc.value, args)
+				}
+			}
+
+			retry, ok := curlFlagValue(args, "--retry")
+			switch {
+			case !ok:
+				t.Errorf("%s downloads its release without --retry, want a retry budget: one failed download must not be the whole run's answer\n%s", script, args)
+			default:
+				count, err := strconv.Atoi(retry)
+				if err != nil || count < 1 {
+					t.Errorf("%s downloads its release with --retry %q, want a positive number of retries\n%s", script, retry, args)
+				}
+			}
+		})
+	}
+}

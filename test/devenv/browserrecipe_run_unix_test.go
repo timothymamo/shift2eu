@@ -546,14 +546,11 @@ func newBrowserRecipeSandbox(t *testing.T, mode string) *browserRecipeSandbox {
 
 	sb.clone = writeClone(t, filepath.Join(root, "clone"))
 
-	// The workspace the VM mounts, with the checkout WORKSPACE_REPO names, as a clone on the maintainer's Mac has
-	// it: the Makefile resolves its host paths from it while it is read.
 	for _, dir := range []string{
 		sb.binDir,
 		filepath.Join(root, "home"),
 		filepath.Join(root, "tmp"),
 		filepath.Join(root, "rendezvous"),
-		filepath.Join(root, "ws", "shift2eu"),
 	} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatalf("create %s: %v", dir, err)
@@ -566,10 +563,9 @@ func newBrowserRecipeSandbox(t *testing.T, mode string) *browserRecipeSandbox {
 	sb.env = map[string]string{
 		// The machine's own tools, with the two stand-ins first: make resolves the recipe's container command with
 		// command -v, and the recipe's shell finds sh, sed, head, sleep, grep and git behind them.
-		"PATH":           sb.binDir + ":/usr/local/bin:/usr/bin:/bin",
-		"HOME":           filepath.Join(root, "home"),
-		"TMPDIR":         filepath.Join(root, "tmp"),
-		"WORKSPACE_REPO": filepath.Join(root, "ws", "shift2eu"),
+		"PATH":   sb.binDir + ":/usr/local/bin:/usr/bin:/bin",
+		"HOME":   filepath.Join(root, "home"),
+		"TMPDIR": filepath.Join(root, "tmp"),
 
 		"SHIFT2EU_TEST_GO_LOG":          sb.goLog,
 		"SHIFT2EU_TEST_DOCKER_LOG":      sb.dockerLog,
