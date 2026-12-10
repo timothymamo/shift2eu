@@ -59,7 +59,7 @@ jobs:
           GOWORK: "off"
           GOEXPERIMENT: ""
         with:
-          version: v2.15.0
+          version: v2.16.0
           skip-cache: true
       # The rules in test/lint, and the probes that run the golangci-lint installed above to prove forbidigo's
       # groups fire. The step sets no platform, so test/lint runs natively in every entry: the per-target
