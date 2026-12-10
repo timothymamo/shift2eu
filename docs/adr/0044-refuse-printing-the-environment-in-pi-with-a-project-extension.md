@@ -1890,3 +1890,13 @@ under three units' runs, with no pattern or engine changed: it measured the mach
 - **Next time.** The test log prints the measured growth (`the reference grew X times`). If it shows the growth above
   6 or below 3 again, look at the estimator before moving a bound. A cheap fix for low readings, a lower bound of 1.5,
   is an option to weigh then, not now.
+
+## Amendment (2026-12-10, issue #913): the Test jobs pin their own Node
+
+The agents' VM is now built from the agents-host repository, not from `dev/lima.yaml`, so the Test jobs of
+`ci.yml` and `release.yml` no longer read `nodeVersion` from it. Each pins the Node release
+`TestPiEnvDenyExtensionLoads` runs on itself, in the `NODE_VERSION` of a step named `The Node release the
+tests run on`, with a `# renovate: datasource=node-version depName=node` comment above it.
+`test/architecture` holds the two workflows on the same release (`TestWorkflowsPinOneNodeRelease`) and
+holds the step's form exactly, and Renovate's `Node` group bumps both in one PR. The rest of the decision
+(`SHIFT2EU_REQUIRE_NODE=1`, setup-node checked only by TLS, no cache) is unchanged.

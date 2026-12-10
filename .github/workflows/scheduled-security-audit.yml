@@ -126,8 +126,8 @@ jobs:
           SCORECARD_VERSION: v5.7.0
           # renovate: datasource=github-release-attachments depName=ossf/scorecard digestVersion=v5.7.0
           SCORECARD_SHA256: "3b08ec0a8681806c3e744ec9210742a502c7d66f06f25523b70f7128738235d3"
-          # Same version as release.yml's cosign-release and cosignVersion in dev/lima.yaml, whose amd64
-          # SHA-256 this is: Renovate's cosign group moves all of them in one PR.
+          # Same version as release.yml's cosign-release; COSIGN_SHA256 is cosign-linux-amd64's SHA-256:
+          # Renovate's cosign group moves them in one PR.
           # renovate: datasource=github-releases depName=sigstore/cosign
           COSIGN_VERSION: v3.1.6
           # renovate: datasource=github-release-attachments depName=sigstore/cosign digestVersion=v3.1.6
@@ -136,7 +136,7 @@ jobs:
           TRIVY_VERSION: v0.77.0
           # renovate: datasource=github-release-attachments depName=aquasecurity/trivy digestVersion=v0.77.0
           TRIVY_SHA256: "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
-          # Same version as security.yml's pin and govulncheckVersion in dev/lima.yaml.
+          # Same version as security.yml's pin; Renovate bumps both in one PR.
           # renovate: datasource=go depName=golang.org/x/vuln
           GOVULNCHECK_VERSION: v1.10.0
         run: |
@@ -1045,7 +1045,7 @@ jobs:
           # The Dockerfile's builder image, by tag and digest: Renovate's Go toolchain group moves it with
           # go.mod's go line and the Dockerfile's copy.
           # renovate: datasource=docker depName=golang
-          GO_IMAGE: "1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280"
+          GO_IMAGE: "1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d"
         run: |
           set -euo pipefail
           results="${RUNNER_TEMP}/results"
@@ -1296,7 +1296,7 @@ jobs:
           if [ -n "${last}" ]; then
             base="$(git log -1 --format=%H -- "${last}")"
             printf 'last_report=%s\nbase=%s\n' "${last}" "${base}" > "${out}/dependencies.txt"
-            git diff "${base}" "${GITHUB_SHA}" -- go.mod go.sum tools/go.mod tools/go.sum Dockerfile .github/workflows .github/claude-code.yaml dev/lima.yaml infra/tofu.yaml > "${out}/dependencies.diff"
+            git diff "${base}" "${GITHUB_SHA}" -- go.mod go.sum tools/go.mod tools/go.sum Dockerfile .github/workflows .github/claude-code.yaml infra/tofu.yaml > "${out}/dependencies.diff"
           else
             echo "no earlier report" > "${out}/dependencies.txt"
           fi

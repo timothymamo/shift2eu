@@ -68,6 +68,13 @@ var (
 		{key: "image moby/buildkit", re: regexp.MustCompile(`(?:moby/buildkit:|BUILDKIT_VERSION:\s*)(\S+@sha256:[0-9a-f]{64})`)},
 	}
 
+	// nodePin pins the Node release a workflow's Test job installs for
+	// TestPiEnvDenyExtensionLoads: the double-quoted value of its NODE_VERSION,
+	// which a Renovate rule above the line moves (issues #548, #913). The
+	// expression the step after the pin takes the version from is unquoted, so
+	// it is no match.
+	nodePin = regexp.MustCompile(`(?m)^[ ]*NODE_VERSION:[ ]*("[^"]+")[ ]*$`)
+
 	// workflowName matches a workflow's top-level name:.
 	workflowName = regexp.MustCompile(`(?m)^name:\s*(.+?)\s*$`)
 )
@@ -153,7 +160,26 @@ func pinsOf(doc []byte) workflowPins {
 		}
 	}
 
+	// The Node release the Test job pins is a pin like the tools' ones: a
+	// Renovate update moves it in the workflow, never in the Go file that
+	// writes the fixture.
+	set("release node", nodePinOf(doc), "the Node pin")
+
 	return pins
+}
+
+// nodePinOf returns the Node release doc pins, as its pin step writes it, with
+// the double quotes: the value the fixtures' pin steps copy. A workflow that
+// pins none yet - a change in flight that has not reached it - gets the
+// stand-in "0.0.0", one X.Y.Z release like any other, so that the fixtures stay
+// documents the schema accepts and TestReleaseWorkflowFixtureIsTheWorkflow names
+// the file that differs instead.
+func nodePinOf(doc []byte) string {
+	if m := nodePin.FindStringSubmatch(string(doc)); m != nil {
+		return m[1]
+	}
+
+	return `"0.0.0"`
 }
 
 // expand returns template with every placeholder replaced by the pin it stands

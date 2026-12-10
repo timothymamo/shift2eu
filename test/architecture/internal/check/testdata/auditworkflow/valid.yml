@@ -97,15 +97,14 @@ jobs:
           AGE_VERSION: v1.3.1
           # renovate: datasource=github-release-attachments depName=FiloSottile/age digestVersion=v1.3.1
           AGE_SHA256: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
-          # Same version as security.yml's pin and govulncheckVersion in
-          # dev/lima.yaml: go.sum verifies the module, so it has no SHA-256 line.
+          # Same version as security.yml's pin: go.sum verifies the module, so it has no SHA-256 line.
           # renovate: datasource=go depName=golang.org/x/vuln
           GOVULNCHECK_VERSION: v1.10.0
           # renovate: datasource=github-releases depName=ossf/scorecard
           SCORECARD_VERSION: v5.6.0
           # renovate: datasource=github-release-attachments depName=ossf/scorecard digestVersion=v5.6.0
           SCORECARD_SHA256: "19bde07129450cb65a95c6e3b9f34e034341579e6f0e241546ec3ae6efb2dd9a"
-          # Same version as release.yml's cosign-release and cosignVersion in dev/lima.yaml, whose amd64
+          # Same version as release.yml's cosign-release, whose amd64
           # SHA-256 this is: Renovate's cosign group moves all of them in one PR.
           # renovate: datasource=github-releases depName=sigstore/cosign
           COSIGN_VERSION: v3.1.5
@@ -1174,7 +1173,7 @@ jobs:
           if [ -n "${last}" ]; then
             base="$(git log -1 --format=%H -- "${last}")"
             printf 'last_report=%s\nbase=%s\n' "${last}" "${base}" > "${out}/dependencies.txt"
-            git diff "${base}" "${GITHUB_SHA}" -- go.mod go.sum tools/go.mod tools/go.sum Dockerfile .github/workflows .github/claude-code.yaml dev/lima.yaml infra/tofu.yaml > "${out}/dependencies.diff"
+            git diff "${base}" "${GITHUB_SHA}" -- go.mod go.sum tools/go.mod tools/go.sum Dockerfile .github/workflows .github/claude-code.yaml infra/tofu.yaml > "${out}/dependencies.diff"
           else
             echo "no earlier report" > "${out}/dependencies.txt"
           fi

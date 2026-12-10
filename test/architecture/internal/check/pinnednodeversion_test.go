@@ -1,16 +1,15 @@
-// Pins check.PinnedNodeVersion, the reader through which
-// pienvdenyload_test.go names the Node dev/lima.yaml pins (issue #554): the
-// line it reads, the form that line has, and every edit that would leave it
-// reading no version at all.
+// Pins check.PinnedNodeVersion, the reader through which pienvdenyload_test.go
+// names the Node ci.yml's Test job pins and the pin tests hold ci.yml's and
+// release.yml's pins to one release (issues #554, #913): the line it reads, the
+// Renovate rule it requires above that line, and every document it refuses.
 //
-// The function exists so that the load check and the workflows' read step agree
-// on the one pin of the Node the VM installs for pi: both are built from
-// nodeVersionPattern, which only matches a line of exactly two spaces,
-// nodeVersion: , and a double-quoted value. The cases below hold the reader to
-// that line and to the errors it returns otherwise, so a looser pattern (one
-// that reads an unquoted value, another indent, or a CRLF file, none of which
-// the workflows' sed reads) would fail here rather than install one Node and
-// check for another.
+// No workflow pins a Node by reading another document any more (issue #913):
+// each workflow that installs one holds its own NODE_VERSION, with the rule
+// that moves it on the line above, and the pin tests hold the two workflows to
+// one release. The cases below hold the reader to that shape, so a looser
+// pattern - one that reads a value the step would have to unquote, a document
+// with two pins, a pin with no rule above it - fails here rather than letting a
+// Renovate update move one workflow's Node and leave the other's.
 package check_test
 
 import (
@@ -23,214 +22,218 @@ import (
 	"github.com/timothymamo/shift2eu/test/architecture/internal/check"
 )
 
-// limaNodeVersionPath is dev/lima.yaml, the document the workflows' read step
-// and check.PinnedNodeVersion both read, by path from this package.
-const limaNodeVersionPath = "../../../../dev/lima.yaml"
-
-// limaNodeVersionRelease is the form the workflows' read step requires of what
-// the sed read: one X.Y.Z release and nothing else.
-var limaNodeVersionRelease = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
-
-// The dev/lima.yaml documents the cases break. Each is a param: block around
-// the one nodeVersion line, written as dev/lima.yaml writes it: two spaces of
-// indent and the version in double quotes.
+// The workflows whose Node pins this file reads, by path from this package.
 const (
-	// limaNodeVersionDoc is the fixture the cases that change one part of the
-	// line start from, with other params before and after it.
-	limaNodeVersionDoc = `minimumLimaVersion: "2.0.3"
-
-param:
-  nodeVersion: "24.11.1"
-  goVersion: "1.25.5"
-`
-
-	// limaNoNodeVersionDoc pins no Node at all.
-	limaNoNodeVersionDoc = `minimumLimaVersion: "2.0.3"
-
-param:
-  goVersion: "1.25.5"
-`
-
-	// limaEmptyNodeVersionDoc has the line, with nothing between the quotes: a
-	// version actions/setup-node cannot install.
-	limaEmptyNodeVersionDoc = `minimumLimaVersion: "2.0.3"
-
-param:
-  nodeVersion: ""
-  goVersion: "1.25.5"
-`
-
-	// limaColumn0NodeVersionDoc and limaFourSpaceNodeVersionDoc write the line
-	// at another indent, at column 0 and at four spaces: a YAML reader would
-	// still read a version there, while the sed's two spaces read neither.
-	limaColumn0NodeVersionDoc = `minimumLimaVersion: "2.0.3"
-
-param:
-nodeVersion: "24.11.1"
-  goVersion: "1.25.5"
-`
-
-	limaFourSpaceNodeVersionDoc = `minimumLimaVersion: "2.0.3"
-
-param:
-    nodeVersion: "24.11.1"
-  goVersion: "1.25.5"
-`
-
-	// limaUnquotedNodeVersionDoc writes the version without the double quotes,
-	// which the sed does not read.
-	limaUnquotedNodeVersionDoc = `minimumLimaVersion: "2.0.3"
-
-param:
-  nodeVersion: 24.11.1
-  goVersion: "1.25.5"
-`
-
-	// limaWrappedNodeVersionDoc and limaClosingQuoteNodeVersionDoc write the
-	// version as a double-quoted YAML scalar that spans two lines, valid YAML
-	// that a YAML reader reads as one value with a line break in it, while the
-	// workflows' sed, line by line, reads nothing: the nodeVersion line holds no
-	// closing quote. The value the pattern matches wraps the line end, because
-	// Go's [^"] matches a \n, so a reader built on the pattern alone would return
-	// "22.1.0\n  22.2.0" and "22.1.0\n" where the read step installs no version.
-	limaWrappedNodeVersionDoc = `minimumLimaVersion: "2.0.3"
-
-param:
-  nodeVersion: "22.1.0
-  22.2.0"
-  goVersion: "1.25.5"
-`
-
-	limaClosingQuoteNodeVersionDoc = `minimumLimaVersion: "2.0.3"
-
-param:
-  nodeVersion: "22.1.0
-"
-  goVersion: "1.25.5"
-`
-
-	// limaTwoNodeVersionsDoc pins two versions: 24.11.1 first, 26.13.1 in a
-	// second param: block.
-	limaTwoNodeVersionsDoc = `minimumLimaVersion: "2.0.3"
-
-param:
-  nodeVersion: "24.11.1"
-  goVersion: "1.25.5"
-
-param2:
-  nodeVersion: "26.13.1"
-`
-
-	// limaTwoDistinctNodeVersionsDoc pins 24.11.1 and 22.0.0, two different
-	// releases: the document names no one Node, whatever the reader picks.
-	limaTwoDistinctNodeVersionsDoc = `minimumLimaVersion: "2.0.3"
-
-param:
-  nodeVersion: "24.11.1"
-  goVersion: "1.25.5"
-
-param2:
-  nodeVersion: "22.0.0"
-`
+	ciWorkflowPath      = "../../../../.github/workflows/ci.yml"
+	releaseWorkflowPath = "../../../../.github/workflows/release.yml"
 )
 
+// nodeRelease is the form the pin step requires of the release it installs: one
+// X.Y.Z release and nothing else.
+var nodeRelease = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+
+// nodePinDoc is the fixture the cases that change one part of the pin start
+// from: the Test job's pin step as the workflows write it, the release in the
+// step's env: with the Renovate rule above it, and the step after it, whose
+// NODE_VERSION is the expression and not a second pin.
+const nodePinDoc = `jobs:
+  test:
+    name: Test
+    steps:
+      - name: The Node release the tests run on
+        id: node
+        env:
+          # renovate: datasource=node-version depName=node
+          NODE_VERSION: "24.11.1"
+        run: |
+          set -euo pipefail
+          echo "version=${NODE_VERSION}" >> "${GITHUB_OUTPUT}"
+      - name: The node on the PATH is the pinned one
+        env:
+          NODE_VERSION: ${{ steps.node.outputs.version }}
+        run: |
+          set -euo pipefail
+          node --version
+`
+
 // TestPinnedNodeVersion pins what check.PinnedNodeVersion reads out of a
-// dev/lima.yaml document: the version of the line nodeVersionPattern matches
-// and nothing else, and an error naming what the document lacks for every
-// document that holds no such line or pins no version in it (issue #554).
-//
-// The cases follow the workflows' sed, which reads the same pattern: a document
-// the sed prints nothing for must error here, and a document it prints one
-// version for must return that version. A document with two nodeVersion lines
-// must error here as the workflows' step does: the sed prints both, the step's
-// X.Y.Z check refuses the two-line value, and a reader that returned the first
-// version silently would check one Node while the document named another.
+// workflow document, and every document it refuses: one whose pin line is
+// missing, whose value is empty, which holds the line but no Renovate rule
+// directly above it, which holds two pins, and which writes the value in a
+// shape YAML would read as something else than the release it names (issues
+// #554, #913). A document with two pins must error as a document naming two
+// releases does: a rule moves one of them and leaves the other where it was,
+// so a reader that returned the first silently would check one Node while the
+// workflow installs another.
 func TestPinnedNodeVersion(t *testing.T) {
 	t.Parallel()
 
-	lima, err := os.ReadFile(filepath.FromSlash(limaNodeVersionPath))
+	ci, err := os.ReadFile(filepath.FromSlash(ciWorkflowPath))
 	if err != nil {
-		t.Fatalf("read %s: %v", limaNodeVersionPath, err)
+		t.Fatalf("read %s: %v", ciWorkflowPath, err)
 	}
+
+	const (
+		pinLine    = "          NODE_VERSION: \"24.11.1\"\n"
+		pinComment = "          # renovate: datasource=node-version depName=node\n"
+	)
 
 	cases := []struct {
 		name string
-		// lima is the document to read; nil for dev/lima.yaml as it is.
-		lima []byte
-		// want is the version the document pins; "" when it pins none.
+		// doc is the document to read; nil for ci.yml as it is.
+		doc []byte
+		// want is the release the document pins; "" when it pins none.
 		want string
-		// wantRelease says the returned version has to be one non-empty X.Y.Z
-		// release: the case of dev/lima.yaml itself, whose Node a Renovate
-		// update moves, so its version cannot be written here.
+		// wantRelease says the returned value has to be one non-empty X.Y.Z
+		// release: the case of ci.yml itself, whose Node a Renovate update
+		// moves, so its version cannot be written here.
 		wantRelease bool
 		// wantErr is a part of the message of the error the document has to
-		// produce; "" when it pins a version.
+		// produce; "" when it pins a release.
 		wantErr string
 	}{
-		{name: "dev/lima.yaml as it is", wantRelease: true},
-		{name: "a nodeVersion line among the param block's other params", lima: []byte(limaNodeVersionDoc), want: "24.11.1"},
+		{name: "ci.yml as it is", wantRelease: true},
+		{name: "the pin among the job's steps", doc: []byte(nodePinDoc), want: "24.11.1"},
 
-		// CRLF line ends: the line's closing quote sits before a \r, not before
-		// the \n, so the pattern's $ (Go's end of line in multi-line mode)
-		// matches nowhere, and the document is refused like the sed's, which
-		// prints nothing for the same file.
-		{name: "CRLF line ends", lima: []byte(strings.ReplaceAll(limaNodeVersionDoc, "\n", "\r\n")), wantErr: "holds no line"},
+		// CRLF line ends: the workflow is read line by line, and a checkout
+		// that writes CRLF pins the same release.
+		{name: "CRLF line ends", doc: []byte(withCRLF(nodePinDoc)), want: "24.11.1"},
 
-		{name: "no nodeVersion line", lima: []byte(limaNoNodeVersionDoc), wantErr: "holds no line"},
-		{name: "no lines at all", lima: []byte(""), wantErr: "holds no line"},
-		{name: "an empty nodeVersion", lima: []byte(limaEmptyNodeVersionDoc), wantErr: "nodeVersion is empty"},
-		{name: "the nodeVersion line at column 0", lima: []byte(limaColumn0NodeVersionDoc), wantErr: "holds no line"},
-		{name: "the nodeVersion line at four spaces", lima: []byte(limaFourSpaceNodeVersionDoc), wantErr: "holds no line"},
-		{name: "an unquoted nodeVersion", lima: []byte(limaUnquotedNodeVersionDoc), wantErr: "holds no line"},
-
-		// A version spread over two lines: the sed reads nothing for it, the
-		// pattern's [^"] reads across the line end, so the reader refuses the
-		// document with a message saying that the value spans lines, rather than
-		// returning a version no workflow would install.
-		{name: "a nodeVersion spread over two lines", lima: []byte(limaWrappedNodeVersionDoc), wantErr: "spans"},
-		{name: "a nodeVersion whose closing quote is alone on the next line", lima: []byte(limaClosingQuoteNodeVersionDoc), wantErr: "spans"},
-
-		// Two nodeVersion lines: the sed prints both and hands the step's X.Y.Z
-		// check a two-line value that fails it, so the reader refuses the document
-		// too, naming the two lines it found where it wants one.
-		{name: "two nodeVersion lines", lima: []byte(limaTwoNodeVersionsDoc), wantErr: "nodeVersion lines"},
-		{name: "two nodeVersion lines of different versions", lima: []byte(limaTwoDistinctNodeVersionsDoc), wantErr: "nodeVersion lines"},
+		{name: "no pin line", doc: []byte(without(t, without(t, nodePinDoc, pinComment, ""), pinLine, "")), wantErr: "holds no line NODE_VERSION"},
+		{name: "no lines at all", doc: []byte(""), wantErr: "holds no line NODE_VERSION"},
+		{
+			// The step after the pin writes NODE_VERSION as an expression
+			// alone, and so does a pin written the same way: neither names a
+			// release to move.
+			name:    "an expression and no pin",
+			doc:     []byte(without(t, nodePinDoc, pinLine, "          NODE_VERSION: ${{ steps.pin.outputs.version }}\n")),
+			wantErr: "holds no line NODE_VERSION",
+		},
+		{
+			// A value YAML reads as nothing: the step installs no release.
+			name:    "an empty pin",
+			doc:     []byte(without(t, nodePinDoc, pinLine, "          NODE_VERSION: \"\"\n")),
+			wantErr: "NODE_VERSION is empty",
+		},
+		{
+			// An unquoted 24.10 is the number 24.1 to a YAML reader, and the
+			// reader takes the quoted form alone.
+			name:    "an unquoted pin",
+			doc:     []byte(without(t, nodePinDoc, pinLine, "          NODE_VERSION: 24.11.1\n")),
+			wantErr: "holds no line NODE_VERSION",
+		},
+		{
+			name:    "a pin without the Renovate rule above it",
+			doc:     []byte(without(t, nodePinDoc, pinComment, "")),
+			wantErr: "the line above NODE_VERSION is",
+		},
+		{
+			name:    "a blank line between the rule and the pin",
+			doc:     []byte(without(t, nodePinDoc, pinLine, "\n"+pinLine)),
+			wantErr: "the line above NODE_VERSION is",
+		},
+		{
+			name:    "the rule with another datasource",
+			doc:     []byte(without(t, nodePinDoc, pinComment, "          # renovate: datasource=github-releases depName=node\n")),
+			wantErr: "the line above NODE_VERSION is",
+		},
+		{
+			name:    "two pins",
+			doc:     []byte(without(t, nodePinDoc, pinLine, pinLine+pinComment+"          NODE_VERSION: \"26.13.1\"\n")),
+			wantErr: "2 NODE_VERSION pins, want one",
+		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			doc := tc.lima
+			doc := tc.doc
 			if doc == nil {
-				doc = lima
+				doc = ci
 			}
 
-			got, err := check.PinnedNodeVersion(doc)
+			got, err := check.PinnedNodeVersion(tc.name, doc)
 
 			if tc.wantErr != "" {
 				if err == nil {
-					t.Fatalf("PinnedNodeVersion(%q) = %q, want an error holding %q: the workflows' read step refuses that document too (issue #554)", doc, got, tc.wantErr)
+					t.Fatalf("PinnedNodeVersion(the %s document) = %q, want an error holding %q: the pin step refuses that document too (issue #913)", tc.name, got, tc.wantErr)
 				}
 
 				if !strings.Contains(err.Error(), tc.wantErr) {
-					t.Errorf("PinnedNodeVersion(%q) error = %q, want a message holding %q: the message names what the document lacks (issue #554)", doc, err, tc.wantErr)
+					t.Errorf("PinnedNodeVersion(the %s document) error = %q, want a message holding %q: the message names what the document lacks (issue #913)", tc.name, err, tc.wantErr)
 				}
 
 				return
 			}
 
 			if err != nil {
-				t.Fatalf("PinnedNodeVersion(%q) error = %v, want the version the document pins (issue #554)", doc, err)
+				t.Fatalf("PinnedNodeVersion(the %s document) error = %v, want the release the document pins (issue #913)", tc.name, err)
 			}
 
-			if tc.wantRelease && !limaNodeVersionRelease.MatchString(got) {
-				t.Errorf("PinnedNodeVersion(%s) = %q, want one non-empty X.Y.Z release: the workflows' read step installs it and their check compares node against v%s (issue #548)", limaNodeVersionPath, got, got)
+			if tc.wantRelease && !nodeRelease.MatchString(got) {
+				t.Errorf("PinnedNodeVersion(%s) = %q, want one non-empty X.Y.Z release: the pin step installs it and its check compares node against v%s (issue #548)", ciWorkflowPath, got, got)
 			}
 
 			if tc.want != "" && got != tc.want {
-				t.Errorf("PinnedNodeVersion(%q) = %q, want %q (issue #554)", doc, got, tc.want)
+				t.Errorf("PinnedNodeVersion(the %s document) = %q, want %q (issue #913)", tc.name, got, tc.want)
 			}
 		})
 	}
+}
+
+// TestWorkflowsPinOneNodeRelease holds ci.yml's and release.yml's Node pins to
+// one release (issue #913): each workflow holds its own pin, and the same
+// TestPiEnvDenyExtensionLoads runs in both Test jobs, so a release one job
+// installs and the other does not would run the same load check on two Nodes -
+// and a skip in either names the release it needs as the one loaded.
+func TestWorkflowsPinOneNodeRelease(t *testing.T) {
+	t.Parallel()
+
+	pins := make(map[string]string, 2)
+
+	for _, workflow := range []struct {
+		name, path string
+	}{
+		{"ci.yml", ciWorkflowPath},
+		{"release.yml", releaseWorkflowPath},
+	} {
+		data, err := os.ReadFile(filepath.FromSlash(workflow.path))
+		if err != nil {
+			t.Fatalf("read %s: %v", workflow.path, err)
+		}
+
+		version, err := check.PinnedNodeVersion(workflow.name, data)
+		if err != nil {
+			t.Fatalf("%v: each workflow that installs a Node for TestPiEnvDenyExtensionLoads pins it itself, in the NODE_VERSION of its Test job's pin step, with the Renovate rule above it (issue #913)", err)
+		}
+
+		if !nodeRelease.MatchString(version) {
+			t.Errorf("%s pins Node %q, want one X.Y.Z release: the pin step installs it and the check after it compares node against v%s (issue #548)", workflow.path, version, version)
+		}
+
+		pins[workflow.path] = version
+	}
+
+	if pins[ciWorkflowPath] != pins[releaseWorkflowPath] {
+		t.Errorf("ci.yml pins Node %q and release.yml %q, want one release: the same TestPiEnvDenyExtensionLoads runs in both Test jobs, and a skip in either names the release it needs as the one it runs on (issue #913)", pins[ciWorkflowPath], pins[releaseWorkflowPath])
+	}
+}
+
+// without returns doc with old replaced by new, once; it fails the test when
+// doc holds no old, so a case that mistypes the fixture cannot pass for the
+// wrong reason.
+func without(t *testing.T, doc, old, new string) string {
+	t.Helper()
+
+	if !strings.Contains(doc, old) {
+		t.Fatalf("the fixture holds no %q, so the case that changes it would pin nothing (issue #913)", old)
+	}
+
+	return strings.Replace(doc, old, new, 1)
+}
+
+// withCRLF returns doc with CRLF line ends.
+func withCRLF(doc string) string {
+	return strings.ReplaceAll(doc, "\n", "\r\n")
 }

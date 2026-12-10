@@ -44,7 +44,7 @@ jobs:
           fi
       - name: Install govulncheck
         env:
-          # Same version as govulncheckVersion in dev/lima.yaml; Renovate bumps both in one PR.
+          # Same version as the scheduled audit's GOVULNCHECK_VERSION; Renovate bumps both in one PR.
           # renovate: datasource=go depName=golang.org/x/vuln
           GOVULNCHECK_VERSION: v1.10.0
         run: go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
@@ -76,12 +76,12 @@ jobs:
           cache: false
       # dependency-caching: false, set explicitly (issue #813 item 14, ADR 0040): left unset it is off only
       # while the action's own default is off, and a mutable Go cache must not feed the analysis.
-      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           languages: go
           build-mode: autobuild
           dependency-caching: false
-      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
 
   dependency-review:
     name: Dependency review
