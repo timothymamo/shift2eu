@@ -1446,8 +1446,8 @@ jobs:
               ainfo="$(stat -c '%u %a' -- "${ancestor}")" || ainfo=""
               aowner="${ainfo% *}"
               amode="${ainfo#* }"
-              if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ] || (( 8#${amode} & 8#022 )); then
-                echo "::error title=Audit model::the immutability check found ${ancestor//[[:cntrl:]%]/?} with owner ${aowner} and mode ${amode}, the directory the cache chain it locks hangs from, want no link, root's ownership and no group or world write: see runbook step 10"
+              if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ]; then
+                echo "::error title=Audit model::the immutability check found ${ancestor//[[:cntrl:]%]/?} with owner ${aowner} and mode ${amode}, the directory the cache chain it locks hangs from, want no link, root's ownership and a mode it reads as octal, before it takes the group and world write bits off: see runbook step 10"
                 exit 1
               fi
               ancestor="${target}"
@@ -1481,6 +1481,22 @@ jobs:
           done
           parents=("/home/runner/work" "/home/runner/work/_actions" "/home/runner/work/_actions/actions" "/home/runner/work/_actions/actions/upload-artifact")
           parents+=("${externals}" "${runner}" "${runner%/*}" "/home/runner/actions-runner")
+          if [ "${#cache[@]}" -ne 0 ]; then
+            if ! sudo /usr/bin/chmod go-w -- /opt; then
+              echo "::error title=Audit model::the immutability check could not take the group and world write bits off /opt: see runbook step 10"
+              exit 1
+            fi
+            ancestor="/opt"
+            ainfo="$(stat -c '%u %a' -- "${ancestor}")" || ainfo=""
+            aowner="${ainfo% *}"
+            amode="${ainfo#* }"
+            if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ] || (( 8#${amode} & 8#022 )); then
+              echo "::error title=Audit model::the immutability check found ${ancestor//[[:cntrl:]%]/?} with owner ${aowner} and mode ${amode}, the directory the cache chain it locks hangs from, still a link, not root's or writable by group or world after the step took the write bits off, want no link, root's ownership and no group or world write: see runbook step 10"
+              exit 1
+            fi
+            info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${ancestor}")" || info="owner and mode unreadable"
+            echo "the root-owned directory ${ancestor//[[:cntrl:]%]/?}: ${info}"
+          fi
           for dir in "${cache[@]}"; do
             if [ -L "${dir}" ]; then
               echo "::error title=Audit model::the immutability check found a link at ${dir//[[:cntrl:]%]/?}, on the way from the externals target ${externals//[[:cntrl:]%]/?} up to /opt/runner-cache: see runbook step 10"

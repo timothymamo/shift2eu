@@ -121,10 +121,47 @@ const (
             echo "::error title=Audit model::the immutability check found no regular file at ${externals//[[:cntrl:]%]/?}/node24/bin/node, the node the upload action runs on: see runbook step 10"
             exit 1
           fi`
-	// auditModelImmutableOpt is the step's refusal of the directory the cache chain hangs from: /opt, above the
-	// hosted image's cache directory, is read with one stat and never changed, since a runner that may write
-	// /opt can rename /opt/runner-cache and plant a target of its own (issue #882).
+	// auditModelImmutableOpt is the step's refusal of the directory the cache chain hangs from, before its first
+	// sudo call: /opt, the directory the hosted image's cache hangs from, is a directory no run may move, so a
+	// link there, another owner, or a mode it cannot read as octal is refused while the step has changed nothing.
+	// The group and world write bits are no refusal here: the hosted image leaves /opt root's and 777, which the
+	// step takes off itself in its locking part, before the chain (issue #882, issue #901).
 	auditModelImmutableOpt = `              ancestor="/opt"
+              ainfo="$(stat -c '%u %a' -- "${ancestor}")" || ainfo=""
+              aowner="${ainfo% *}"
+              amode="${ainfo#* }"
+              if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ]; then
+                echo "::error title=Audit model::the immutability check found ${ancestor//[[:cntrl:]%]/?} with owner ${aowner} and mode ${amode}, the directory the cache chain it locks hangs from, want no link, root's ownership and a mode it reads as octal, before it takes the group and world write bits off: see runbook step 10"
+                exit 1
+              fi`
+	// auditModelImmutableOptLock is the step's own change to /opt, in its locking part and before the cache chain
+	// loop: the hosted image leaves /opt 777, which the record and verify steps' cache directory walk refuses, so
+	// the lock takes the group and world write bits off it once, under the guard that names the check, then reads
+	// /opt again and refuses it whole - a link, another owner, a mode it cannot read as octal, or a group or world
+	// write bit still there - naming the owner and the mode it read, and attests the directory it found, as it
+	// attests each directory of the chain below (issue #901). It runs only when the cache layout is in use, the
+	// one layout whose chain hangs from /opt.
+	auditModelImmutableOptLock = `          if [ "${#cache[@]}" -ne 0 ]; then
+            if ! sudo /usr/bin/chmod go-w -- /opt; then
+              echo "::error title=Audit model::the immutability check could not take the group and world write bits off /opt: see runbook step 10"
+              exit 1
+            fi
+            ancestor="/opt"
+            ainfo="$(stat -c '%u %a' -- "${ancestor}")" || ainfo=""
+            aowner="${ainfo% *}"
+            amode="${ainfo#* }"
+            if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ] || (( 8#${amode} & 8#022 )); then
+              echo "::error title=Audit model::the immutability check found ${ancestor//[[:cntrl:]%]/?} with owner ${aowner} and mode ${amode}, the directory the cache chain it locks hangs from, still a link, not root's or writable by group or world after the step took the write bits off, want no link, root's ownership and no group or world write: see runbook step 10"
+              exit 1
+            fi
+            info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${ancestor}")" || info="owner and mode unreadable"
+            echo "the root-owned directory ${ancestor//[[:cntrl:]%]/?}: ${info}"
+          fi`
+	// auditModelImmutableOptRefused is the lock step's /opt handling as PR #885 shipped it, the shape the audit's
+	// run 47559443539 failed on: /opt is read once, before any sudo call, and refused for the group and world
+	// write bits the hosted image's own /opt carries, so every run on the runner stops before the audit
+	// (issue #901).
+	auditModelImmutableOptRefused = `              ancestor="/opt"
               ainfo="$(stat -c '%u %a' -- "${ancestor}")" || ainfo=""
               aowner="${ainfo% *}"
               amode="${ainfo#* }"
@@ -144,9 +181,10 @@ const (
 // auditModelImmutableScript is the new step's script, line by line (issue #863's follow-up): the runner root,
 // bound to the Runner.Worker that executes the step and resolved here, since it runs before the record step
 // whose /srv/audit/node.paths holds the root; R/externals resolved to the directory the nodes are really in,
-// with the link's own refusals; in the cache layout, every directory from that target up to and including
-// /opt/runner-cache given to root:root without group or world write, one at a time and before the trees, so
-// the record step's owner and mode checks find what the hosted image leaves runner-owned and 777 already
+// with the link's own refusals; in the cache layout, /opt given no group or world write bit, then every
+// directory from that target up to and including /opt/runner-cache given to root:root without group or world
+// write, one at a time and before the trees, so the record step's owner and mode checks find what the hosted
+// image leaves runner-owned and 777 already
 // locked; the upload action's tree and each node's directory, chowned to root:root and made read-only; the
 // directories whose entries name those trees, made immutable; and, for each directory, each tree and each
 // parent, one plain line with the owner, the mode and the flags it was given, so a failure of the first
@@ -227,6 +265,7 @@ const auditModelImmutableScript = "          set -euo pipefail\n" +
 	"          done\n" +
 	"          parents=(\"/home/runner/work\" \"/home/runner/work/_actions\" \"/home/runner/work/_actions/actions\" \"/home/runner/work/_actions/actions/upload-artifact\")\n" +
 	"          parents+=(\"${externals}\" \"${runner}\" \"${runner%/*}\" \"/home/runner/actions-runner\")\n" +
+	auditModelImmutableOptLock + "\n" +
 	"          for dir in \"${cache[@]}\"; do\n" +
 	"            if [ -L \"${dir}\" ]; then\n" +
 	auditModelImmutableLink + "\n" +
@@ -411,6 +450,26 @@ func TestAuditWorkflowPinsTheImmutableUploadTreeStep(t *testing.T) {
 		return mutate(t, acceptedWorkflow, auditModelImmutableBlock, mutated)
 	}
 
+	// cutShortBefore returns the accepted workflow with the immutable step's block cut off right before the
+	// pinned line pinned starts, the step's block being the anchor: a step that stops before the pin's end
+	// with every line it holds the pin's head, so no line of its own differs and only the pin's own end can
+	// refuse it, and whose last line is one the pin holds again at its own end - the cut a case takes after a
+	// loop the step ends on the pin's own last word (issue #901's review round 2).
+	cutShortBefore := func(t *testing.T, pinned string) string {
+		t.Helper()
+
+		block := strings.Split(strings.TrimSuffix(auditModelImmutableBlock, "\n"), "\n")
+
+		at := slices.IndexFunc(block, func(l string) bool {
+			return strings.HasPrefix(strings.TrimSpace(l), pinned)
+		})
+		if at < 0 {
+			t.Fatalf("the pinned immutable step holds no line %q, want the line the case cuts the step short at (issue #901)", pinned)
+		}
+
+		return mutate(t, acceptedWorkflow, auditModelImmutableBlock, strings.Join(block[:at], "\n")+"\n")
+	}
+
 	// withoutTheCauseLine returns one of the step's sudo guards without its ::error line, the guard, its exit 1
 	// and its fi left: a case about a failure the run reads as the tool's stderr alone (issue #863).
 	withoutTheCauseLine := func(t *testing.T, guard string) string {
@@ -498,10 +557,43 @@ func TestAuditWorkflowPinsTheImmutableUploadTreeStep(t *testing.T) {
 			what: "the immutable step that locks the externals target alone and none of the directories above it up to /opt/runner-cache, so the session's leftovers can rename a directory on the way to the target, or /opt/runner-cache itself, and put a target of their own where the record step then reads one (issue #863's follow-up, amendment of 2026-12-05)",
 		},
 		{
-			name: "an immutable step that reads no /opt",
+			name: "an immutable step that reads no /opt before its sudo calls",
 			doc:  withoutTheLines(t, auditModelImmutableOpt, ""),
 			want: []string{auditModelImmutableStep, "/opt"},
-			what: "the immutable step that locks the cache chain below /opt/runner-cache without reading /opt, the directory the chain hangs from: the hosted image leaves /opt root's, but a runner that may write it can rename /opt/runner-cache and plant a target of its own, which every check on the chain then reads as the image's (issue #882)",
+			what: "the immutable step that locks the cache chain below /opt/runner-cache without reading /opt before its first sudo call, the directory the chain hangs from: a /opt that is a link or another user's is then chmodded where the run can no longer refuse it, and a runner that may write it can rename /opt/runner-cache and plant a target of its own, which every check on the chain then reads as the image's (issue #882, issue #901)",
+		},
+		{
+			// Today's shape, the one run 47559443539 failed on: the step reads /opt before any sudo call and
+			// refuses the group and world write bits the hosted image's own /opt carries (mode 777), and it never
+			// takes them off, so the audit stops before the model session on every run (issue #901).
+			name: "an immutable step that refuses /opt's group and world write bits instead of taking them off",
+			doc:  mutate(t, mutate(t, acceptedWorkflow, auditModelImmutableOpt, auditModelImmutableOptRefused), auditModelImmutableOptLock+"\n", ""),
+			want: []string{auditModelImmutableStep, "drops its pinned script", `if [ "${#cache[@]}" -ne 0 ]; then`},
+			what: "the lock step of PR #885, which reads /opt before any sudo call and refuses it for the group and world write bits the hosted image leaves on it (root's, mode 777), and never takes those bits off: /opt is the directory the cache chain hangs from, and the step holds sudo, so it takes the bits off itself and re-reads /opt, rather than refuse every run on the runner (issue #901)",
+		},
+		{
+			name: "an immutable step that takes /opt's group and world write bits off and never reads /opt again",
+			doc: withoutTheLines(t, `            if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ] || (( 8#${amode} & 8#022 )); then`+"\n"+
+				`              echo "::error title=Audit model::the immutability check found ${ancestor//[[:cntrl:]%]/?} with owner ${aowner} and mode ${amode}, the directory the cache chain it locks hangs from, still a link, not root's or writable by group or world after the step took the write bits off, want no link, root's ownership and no group or world write: see runbook step 10"`+"\n"+
+				`              exit 1`+"\n"+
+				`            fi`, ""),
+			want: []string{auditModelImmutableStep, "still a link, not root's or writable by group or world"},
+			what: "the immutable step that chmods /opt and never reads it again: chmod dereferences its argument and a chmod that failed has changed nothing, so the step reads /opt back and refuses a link, another owner, a mode it cannot read as octal or a group or world write bit still there, before it locks the chain that hangs from it (issue #901)",
+		},
+		{
+			name: "an immutable step that chmods /opt with no ::error line",
+			doc: withoutTheLines(t, `            if ! sudo /usr/bin/chmod go-w -- /opt; then`+"\n"+
+				`              echo "::error title=Audit model::the immutability check could not take the group and world write bits off /opt: see runbook step 10"`+"\n"+
+				`              exit 1`+"\n"+
+				`            fi`, `            sudo /usr/bin/chmod go-w -- /opt`),
+			want: []string{auditModelImmutableStep, "could not take the group and world write bits off /opt"},
+			what: "the immutable step's chmod of /opt without the guard that names the check, so under set -e a chmod that fails ends the step on the tool's own stderr and the runbook's immutability check title names nothing the maintainer can look for (issue #901)",
+		},
+		{
+			name: "an immutable step cut short before the directories it locks",
+			doc:  cutShortBefore(t, `parents=("/home/runner/work"`),
+			want: []string{auditModelImmutableStep, "drops its pinned script's line", "`parents=(\"/home/runner/work\""},
+			what: "the immutable step that stops after the trees it validates, before the list of directories whose entries name them, the chmod of /opt and the cache chain whose every directory it locks: every line it holds is the pin's head and its last line is a done the pin holds again at its own end, so the line its refusal names is the parents list the step never reached, never the done the step happens to end with (issue #901's review round 2)",
 		},
 		{
 			name: "an immutable step that gives nothing to root",
@@ -793,11 +885,18 @@ func TestAuditWorkflowPinsTheImmutableUploadTreeStep(t *testing.T) {
 // runner user's sudo rule; it binds the runner root to the Runner.Worker that executes it, since it runs
 // before the record step whose /srv/audit/node.paths holds the root, and resolves the externals directory
 // itself; it runs chown, chmod, chattr and lsattr by their absolute paths, gives the cache chain and both
-// trees root:root with no group or world write, takes every write bit and sets the immutable flag on the
-// directories whose entries name the trees; and it prints, for each directory, each tree and each parent,
-// the owner, the mode and the flags it set. After it, no step of the model job turns the flag off or gives a
-// write bit back. The check's pins hold the step line by line; this test names the tokens the pins are about,
-// so the shape is read from one run even while the pin is being rewritten.
+// trees root:root with no group or world write, takes the group and world write bits off /opt itself, the
+// directory the chain hangs from, before it locks the chain, takes every write bit and sets the immutable flag
+// on the directories whose entries name the trees; and it prints, for each directory, each tree and each
+// parent, the owner, the mode and the flags it set. After it, no step of the model job turns the flag off or
+// gives a write bit back. The check's pins hold the step line by line; this test names the tokens the pins are
+// about, so the shape is read from one run even while the pin is being rewritten.
+//
+// /opt is the fix issue #901 asks for: the hosted image leaves it root's and 777, which the record and verify
+// steps' cache directory walk refuses, so the step takes the group and world write bits off it under the guard
+// that names the check, reads it again and refuses only a /opt that is still a link, another owner's, a mode
+// it cannot read as octal, or writable by group or world - the refusal that stopped run 47559443539 before the
+// model session, since PR #885's step refused /opt's own write bits instead of taking them off.
 func TestAuditWorkflowShipsTheImmutableUploadTreeStep(t *testing.T) {
 	t.Parallel()
 
@@ -832,6 +931,12 @@ func TestAuditWorkflowShipsTheImmutableUploadTreeStep(t *testing.T) {
 		`runner="${worker%/bin/Runner.Worker}"`,
 		`found no Runner.Worker among the step's ancestor processes`,
 		`ancestor="/opt"`,
+		`before it takes the group and world write bits off`,
+		`if [ "${#cache[@]}" -ne 0 ]; then`,
+		`if ! sudo /usr/bin/chmod go-w -- /opt; then`,
+		`could not take the group and world write bits off /opt`,
+		`still a link, not root's or writable by group or world`,
+		`echo "the root-owned directory ${ancestor//[[:cntrl:]%]/?}: ${info}"`,
 		`found no regular file at ${externals//[[:cntrl:]%]/?}/node24/bin/node`,
 		`if [ -L "${tree}" ] || [ ! -d "${tree}" ]`,
 		`a link or no directory`,
@@ -872,6 +977,24 @@ func TestAuditWorkflowShipsTheImmutableUploadTreeStep(t *testing.T) {
 	chainChmod := lineAt(`sudo /usr/bin/chmod go-w -- "${dir}"`)
 	treeChown := lineAt(`sudo /usr/bin/chown -R root:root -- "${tree}"`)
 	treeChmod := lineAt(`sudo /usr/bin/chmod -R a-w,go+rX -- "${tree}"`)
+
+	// /opt's own write bits come off before the chain that hangs from it, and /opt is read back after that
+	// chmod: the hosted image leaves /opt root's and 777, so a step that refused the bits instead of taking
+	// them off - PR #885's shape - stops every run on the runner before the audit, and a step that took them
+	// off and never read /opt again cannot tell a chmod that failed from one that worked (issue #901).
+	optChmod := lineAt(`sudo /usr/bin/chmod go-w -- /opt`)
+	optRecheck := lineAt(`(( 8#${amode} & 8#022 ))`)
+
+	// The read of /opt comes before the chain too, not only after the chmod: a re-read that ran after the
+	// chain's chown or chmod would attest a /opt the step had already locked the directories below, so a
+	// chmod that failed is read after the run has changed the image (issue #901).
+	if optChmod < 0 || optRecheck < 0 || optChmod > optRecheck || optChmod > chainChown || optChmod > chainChmod || optRecheck > chainChown || optRecheck > chainChmod {
+		t.Errorf("the immutable step chmods /opt at line %d and reads it back at line %d, and runs its cache chain chown at line %d and chmod at line %d, want the chmod of /opt first, then the read of /opt, then the chain: the hosted image leaves /opt root's with mode 777, which the step takes the group and world write bits off before it locks the chain below, and a chmod that left them on is refused by the read that follows it, before the chain it hangs from is locked (issue #901)", optChmod+1, optRecheck+1, chainChown+1, chainChmod+1)
+	}
+
+	if n := strings.Count(strings.Join(code, "\n"), `(( 8#${amode} & 8#022 ))`); n != 1 {
+		t.Errorf("the immutable step reads %d lines with %q, want one: the write bits are no refusal before the step's first sudo call - the hosted image's own /opt carries them - and one rule after the chmod of /opt, which refuses them still there (issue #901)", n, `(( 8#${amode} & 8#022 ))`)
+	}
 
 	if chainChown < 0 || chainChmod < 0 || treeChown < 0 || treeChmod < 0 || chainChown > treeChown || chainChmod > treeChmod {
 		t.Errorf("the immutable step runs its cache chain chown at line %d and chmod at line %d and the trees' chown at line %d and chmod at line %d, want the chain first: the target and the directories above it up to /opt/runner-cache are the runner's user's and writable by everyone on the hosted image, and the step that records the digests refuses them, so the chain is root's and go-w before any tree is read (issue #863's follow-up, amendment of 2026-12-05)", chainChown+1, chainChmod+1, treeChown+1, treeChmod+1)
@@ -1151,6 +1274,10 @@ func TestTheImmutableStepLocksTheUploadActionTreeAndEachNodesDirectory(t *testin
 		// directory, whose chain the step gives to root:root without group or world write before the trees
 		// (issue #863's follow-up, amendment of 2026-12-05).
 		chain bool
+		// writableOpt is whether the case's /opt starts 0777, the mode the hosted image leaves it, and the stub
+		// applies the step's chmod go-w as a real chmod does: /opt is then 755 when the step reads it back, and
+		// the mode it attests is the one the step made, not the one the case planted (issue #901).
+		writableOpt bool
 	}{
 		{
 			name:   "one node behind R/externals",
@@ -1172,6 +1299,16 @@ func TestTheImmutableStepLocksTheUploadActionTreeAndEachNodesDirectory(t *testin
 			layout: cacheLink,
 			kept:   []string{"node20", "node24"},
 			chain:  true,
+		},
+		{
+			// The layout of the hosted image, whose /opt the runner's user may write: the step takes the group
+			// and world write bits off it and then reads it back, so the run that refused 47559443539 passes and
+			// attests the mode it made (issue #901).
+			name:        "two nodes behind the image's cache link and a /opt its group and the world may write",
+			layout:      cacheLink,
+			kept:        []string{"node20", "node24"},
+			chain:       true,
+			writableOpt: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1198,6 +1335,13 @@ func TestTheImmutableStepLocksTheUploadActionTreeAndEachNodesDirectory(t *testin
 
 			tree.requireNodePaths(t, nodes)
 
+			// /opt is loosened after the record step, which refuses the cached image's group- and world-writable
+			// directories on the way down to the target, and before the immutable step, which takes the bits off
+			// it and attests it: that is the 777 -> 755 transition the hosted image's own /opt draws (issue #901).
+			if tc.writableOpt {
+				auditImmutableWritableOpt(t, tree)
+			}
+
 			calls, out, err := auditImmutableRunStubbed(t, tree)
 			if err != nil {
 				t.Fatalf("the immutable step over %s failed: %v, output %q: it gives the upload action's tree and each node's directory to root:root with no write bit and sets the immutable flag on the directories whose entries name them (issue #863)", tc.name, err, out)
@@ -1207,6 +1351,19 @@ func TestTheImmutableStepLocksTheUploadActionTreeAndEachNodesDirectory(t *testin
 
 			if diff := cmp.Diff(want, calls); diff != "" {
 				t.Errorf("the calls the immutable step made over %s differ from the ones issue #863 asks for (-want +got):\n%s\nthe step locks the externals target and the directories above it up to /opt/runner-cache in the cache layout, then gives the upload action's tree and each node's directory to root:root with no write bit, and then sets the immutable flag on the directories whose entries name them and reads the flags back after each: /home/runner/work, its _actions, actions and upload-artifact, the externals directory the nodes are recorded under, the runner root, its cached directory and /home/runner/actions-runner (issue #863's review round 2, findings A and B, and its follow-up, amendment of 2026-12-05)", tc.name, diff)
+			}
+
+			// The step attests the directory it locked with the mode it found: a /opt the hosted image leaves 777
+			// is 755 after the step's chmod, and the run's log is what the next hosted run reads (issue #901).
+			if tc.writableOpt {
+				opt := filepath.Dir(tree.cache)
+				attested := auditLineHolding(strings.Split(out, "\n"), "the root-owned directory "+opt+": ")
+
+				if attested == "" {
+					t.Errorf("the immutable step over %s printed no %q line, output %q: the step attests the directory it took the group and world write bits off, so a run's log holds the owner and the mode /opt was left with (issue #901)", tc.name, "the root-owned directory "+opt+": ", out)
+				} else if !strings.Contains(attested, "mode 755") {
+					t.Errorf("the immutable step over %s attests %q, want the /opt its chmod left with mode 755: the hosted image leaves /opt root's and 777, the step takes the group and world write bits off it, reads it back and prints what it found, so a run that took them off and one that did not are two logs (issue #901)", tc.name, attested)
+				}
 			}
 		})
 	}
@@ -1282,8 +1439,19 @@ func TestTheImmutableStepRefusesAPathItCannotLock(t *testing.T) {
 		// /opt: the tree's rewrite puts the test's own uid in place of the uid 0 that rule compares the owner
 		// with, so the case requires the rule's own comparison (auditStepCacheOwnerSeam) in the step's script
 		// (issue #863's review round 3, audit finding A2).
-		opt  bool
-		want []string
+		opt bool
+		// chmodsOpt is whether the case's /opt carries the group and world write bits when the step reaches its
+		// locking part: the step chmods /opt there, and this is the one case the stub keeps from applying the
+		// mode, so the /opt the case loosened is still 777 when the step reads it back, which is the one call a
+		// case may make before its refusal - every other case has the stub take the bits off, as a real chmod
+		// does (issue #901).
+		chmodsOpt bool
+		// failsOptChmod is whether the case's stub makes the step's chmod of /opt exit 1, as a real chmod does
+		// on a file system that mounts the directory read-only or on a directory an operator made immutable: the
+		// step's own guard names the check and ends the step before it locks one directory of the cache chain,
+		// so the one call the case makes is the chmod that failed (issue #901's review round 2).
+		failsOptChmod bool
+		want          []string
 	}{
 		{
 			name:   "a step no Runner.Worker runs",
@@ -1406,18 +1574,35 @@ func TestTheImmutableStepRefusesAPathItCannotLock(t *testing.T) {
 		},
 		{
 			// The image's cache directory hangs from /opt, and a /opt its group or the world may write is one a
-			// process of the runner's user can swap under the chain the step locks: the record and verify steps
-			// refuse it read-only, and the lock refuses it the same way, before its first sudo call, since the
-			// chain it is about to lock hangs from it (issue #863's review round 3, audit finding A2).
-			name: "a /opt its group and the world may write",
+			// process of the runner's user can swap under the chain the step locks: the step takes the bits off
+			// itself - the hosted image's own /opt is 777 - and then reads /opt back and refuses the bits still
+			// there, before it locks the chain that hangs from it, since this case's stub, unlike every other,
+			// leaves the mode the chmod names unapplied (issue #863's review round 3, audit finding A2, issue #901).
+			name: "a /opt its group and the world may write, which the step's chmod leaves writable",
 			build: func(t *testing.T, tree *auditRunnerTree) {
 				t.Helper()
 
 				auditStepRunnerCacheLink(t, tree, filepath.Join(tree.cache, "externals"))
 				auditStepWritableDir(t, filepath.Dir(tree.cache))
 			},
-			opt:  true,
-			want: []string{"the immutability check"},
+			opt:       true,
+			chmodsOpt: true,
+			want:      []string{"still a link, not root's or writable by group or world"},
+		},
+		{
+			// The hosted image's /opt is root's and 777, and the step takes the group and world write bits off it
+			// itself: a chmod that fails - a file system that mounts the directory read-only, or an immutable
+			// flag an operator set on it - must end the step on its own ::error line, naming the check, before it
+			// gives one directory of the cache chain to root and locks it (issue #901's review round 2).
+			name: "a /opt whose group and world write bits the step's chmod cannot take off",
+			build: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepRunnerCacheLink(t, tree, filepath.Join(tree.cache, "externals"))
+				auditImmutableWritableOpt(t, tree)
+			},
+			failsOptChmod: true,
+			want:          []string{"could not take the group and world write bits off"},
 		},
 		{
 			// /opt must be root's, as the record and verify steps require: the case makes the directory's owner
@@ -1445,7 +1630,14 @@ func TestTheImmutableStepRefusesAPathItCannotLock(t *testing.T) {
 				tc.build(t, tree)
 			}
 
-			code, log := auditImmutableStub(t, tree)
+			after := ""
+			if tc.failsOptChmod {
+				after = "if [ \"${tool}\" = \"/usr/bin/chmod\" ] && [ \"${2:-}\" = \"go-w\" ] && [ \"${last}\" = '" + filepath.Dir(tree.cache) + "' ]; then\n" +
+					"  exit 1\n" +
+					"fi\n"
+			}
+
+			code, log := auditImmutableStubWith(t, tree, after, !tc.chmodsOpt && !tc.failsOptChmod)
 
 			var (
 				out string
@@ -1462,10 +1654,28 @@ func TestTheImmutableStepRefusesAPathItCannotLock(t *testing.T) {
 
 			calls := auditImmutableCallsMade(t, log)
 
-			requireOneRefusalLine(t, "the immutable step", out, err, tc.want)
+			want := tc.want
 
-			if len(calls) != 0 {
-				t.Errorf("the immutable step made the calls %q over %s, want none: it refuses before it locks anything, so a run that fails leaves the trees as it found them (issue #863)", calls, tc.name)
+			if tc.failsOptChmod {
+				// The guard's ::error line names the directory the step could not change, which the tree's rewrite
+				// makes its own stand-in for /opt, so the case names the tree's directory and the colon after it,
+				// and requires it beside the check's own words: the check's words alone would let a line that names
+				// another directory pass, and the failure's line is the one the maintainer recovers from (issue
+				// #901's review).
+				want = slices.Concat(want, []string{"off " + filepath.Dir(tree.cache) + ":"})
+
+				requireOneRefusalLineHoldingEvery(t, "the immutable step", out, err, want)
+			} else {
+				requireOneRefusalLine(t, "the immutable step", out, err, want)
+			}
+
+			var wantCalls []string
+			if tc.chmodsOpt || tc.failsOptChmod {
+				wantCalls = []string{"/usr/bin/chmod go-w -- " + filepath.Dir(tree.cache)}
+			}
+
+			if diff := cmp.Diff(wantCalls, calls); diff != "" {
+				t.Errorf("the calls the immutable step made over %s differ from the ones it makes up to its refusal (-want +got):\n%s\nit refuses before it locks anything, but for the chmod of /opt of a case whose /opt still carries the group and world write bits - a real chmod takes them off - or of the case whose chmod of /opt fails, whose guard ends the step before the chain's first directory, so a run that fails leaves /opt's chain and the trees as it found them (issue #863, issue #901)", tc.name, diff)
 			}
 
 			if tc.opt {
@@ -1513,6 +1723,30 @@ func auditStepWritableDir(t *testing.T, path string) {
 	})
 }
 
+// auditImmutableWritableOpt starts the tree's stand-in for /opt at 0777, the mode the hosted image leaves the
+// directory the cache chain hangs from, and puts the owner's write bit back when the case ends: the immutable
+// step's chmod go-w takes the group and world write bits off it, which the stub applies as a real chmod does
+// (auditImmutableStubWith), so the step reads 755 back and attests it, the 777 -> 755 transition issue #901
+// is about. A directory a failed run left 0555 is one no later run of the suite can clean up, so the cleanup
+// gives the owner u+rwx rather than the mode the case found (issue #901).
+func auditImmutableWritableOpt(t *testing.T, tree *auditRunnerTree) {
+	t.Helper()
+
+	opt := filepath.Dir(tree.cache)
+
+	//nolint:gosec // G302: the directory stands in for the hosted image's /opt that its group and the world may write, the layout the case locks, and its own mode is put back when the case ends
+	if err := os.Chmod(opt, 0o777); err != nil {
+		t.Fatalf("os.Chmod(%q, 0777) = %v, want the directory the group and the world may write, as the hosted image leaves /opt (issue #901)", opt, err)
+	}
+
+	t.Cleanup(func() {
+		//nolint:gosec // G302: the owner needs u+rwx on the directory it stands the hosted image's /opt in, or the test's own temp directory cannot be removed
+		if err := os.Chmod(opt, 0o700); err != nil {
+			t.Errorf("os.Chmod(%q, 0700) = %v, want the owner's write bit back on the directory the step's chmod may have left without one, so the test's temp directory can be removed (issue #901)", opt, err)
+		}
+	})
+}
+
 // TestTheImmutableStepRefusesACacheDirectorySwappedForALink pins the re-read issue #863's review finding 4
 // asks for: after the chown and the chmod of each directory of the cache chain, the step reads the directory
 // again and refuses one that is no longer a directory or has become a link. chown and chmod dereference
@@ -1536,7 +1770,7 @@ func TestTheImmutableStepRefusesACacheDirectorySwappedForALink(t *testing.T) {
 		"  /bin/ln -s -- '" + swapped + "' '" + dir + "'\n" +
 		"fi\n"
 
-	code, log := auditImmutableStubWith(t, tree, after)
+	code, log := auditImmutableStubWith(t, tree, after, true)
 
 	out, err := tree.run(t, code)
 
@@ -1545,12 +1779,13 @@ func TestTheImmutableStepRefusesACacheDirectorySwappedForALink(t *testing.T) {
 	requireOneRefusalLine(t, "the immutable step", out, err, []string{"the immutability check"})
 
 	want := []string{
+		"/usr/bin/chmod go-w -- " + filepath.Dir(tree.cache),
 		"/usr/bin/chown -h root:root -- " + dir,
 		"/usr/bin/chmod go-w -- " + dir,
 	}
 
 	if diff := cmp.Diff(want, calls); diff != "" {
-		t.Errorf("the calls the immutable step made over a cache directory the case swapped for a link while it chmodded it differ from the ones it makes up to its refusal (-want +got):\n%s\nit gives the directory to root without following a link of its name, takes the group and world write bits off, reads the directory again, and refuses the link it finds where its directory was, before it locks the chain's next directory or a tree (issue #863's review finding 4)", diff)
+		t.Errorf("the calls the immutable step made over a cache directory the case swapped for a link while it chmodded it differ from the ones it makes up to its refusal (-want +got):\n%s\nit takes the group and world write bits off /opt first, gives the directory to root without following a link of its name, takes the group and world write bits off, reads the directory again, and refuses the link it finds where its directory was, before it locks the chain's next directory or a tree (issue #863's review finding 4, issue #901)", diff)
 	}
 }
 
@@ -1574,32 +1809,48 @@ func auditImmutableRunStubbed(t *testing.T, tree *auditRunnerTree) ([]string, st
 // auditImmutableStub writes the stub the immutable step's sudo calls and its lsattr read run and the log it
 // appends the argv of every call to, and returns the step's script with those calls pointed at the stub,
 // with the log's path (issue #863's follow-up). The stub is a fake of the tools, not a call counter: it
-// prints the flags line lsattr prints and it fails a chown or a chmod of a path that does not exist, as the
-// tools do, so a case whose tree answers the glob the step locks the nodes with with no path at all draws
-// the step's own guard rather than a call the real tool would have refused.
+// prints the flags line lsattr prints, it applies the step's chmod go-w to the tree's own /opt as a real
+// chmod does, so the 777 the hosted image leaves there is 755 after the step's call, and it fails a chown or
+// a chmod of a path that does not exist, as the tools do, so a case whose tree answers the glob the step
+// locks the nodes with with no path at all draws the step's own guard rather than a call the real tool would
+// have refused.
 func auditImmutableStub(t *testing.T, tree *auditRunnerTree) ([]string, string) {
 	t.Helper()
 
-	return auditImmutableStubWith(t, tree, "")
+	return auditImmutableStubWith(t, tree, "", true)
 }
 
 // auditImmutableStubWith is auditImmutableStub with after run by the stub after it has logged a call, with
 // tool, the tool the step ran by its absolute path, and last, the call's last argument, in its shell: a case
 // that changes the tree between two of the step's calls, which no run of the step's own lines can be timed to
-// (issue #863's review finding 4).
-func auditImmutableStubWith(t *testing.T, tree *auditRunnerTree, after string) ([]string, string) {
+// (issue #863's review finding 4). applyOpt is whether the stub applies the step's chmod go-w to the tree's
+// own /opt, as a real chmod does: every case takes the mode, but the one about a chmod that left the group and
+// world write bits on /opt - a real chmod takes them off, so a stub that applied them would leave the step no
+// /opt to refuse (issue #901).
+func auditImmutableStubWith(t *testing.T, tree *auditRunnerTree, after string, applyOpt bool) ([]string, string) {
 	t.Helper()
 
 	log := filepath.Join(tree.scripts, "immutable-calls.log")
 	stub := filepath.Join(tree.scripts, "immutable-exec")
+	opt := filepath.Dir(tree.cache)
 
 	auditStepFile(t, log, "")
 
-	auditStepFile(t, stub, "#!/usr/bin/bash\n"+
-		"printf '%s\\n' \"$*\" >> '"+log+"'\n"+
-		"tool=\"${1:-}\"\n"+
-		"last=\"${@: -1}\"\n"+
-		after+
+	script := "#!/usr/bin/bash\n" +
+		"printf '%s\\n' \"$*\" >> '" + log + "'\n" +
+		"tool=\"${1:-}\"\n" +
+		"last=\"${@: -1}\"\n" +
+		after
+
+	if applyOpt {
+		auditStepRequireTool(t, "/usr/bin/chmod")
+
+		script += "if [ \"${tool}\" = \"/usr/bin/chmod\" ] && [ \"${2:-}\" = \"go-w\" ] && [ \"${last}\" = '" + opt + "' ]; then\n" +
+			"  /usr/bin/chmod go-w -- '" + opt + "' || exit 1\n" +
+			"fi\n"
+	}
+
+	auditStepFile(t, stub, script+
 		"if [ \"${tool}\" = \"/usr/bin/lsattr\" ]; then printf -- '----i---------e-------\\n'; exit 0; fi\n"+
 		"if [ \"${tool}\" = \"/usr/bin/chown\" ] || [ \"${tool}\" = \"/usr/bin/chmod\" ]; then\n"+
 		"  [ -e \"${last}\" ] || exit 1\n"+
@@ -1656,8 +1907,9 @@ func auditImmutableNodePaths(t *testing.T, tree *auditRunnerTree) []string {
 }
 
 // auditImmutableCalls returns the argv of every call the immutable step makes over recorded, the lines
-// /srv/audit/node.paths holds (issue #863): in the cache layout, one chown and one chmod per directory of the
-// externals target's cache chain, the target and every directory above it up to and including
+// /srv/audit/node.paths holds (issue #863): in the cache layout, one chmod taking the group and world write
+// bits off /opt, the directory the chain hangs from (issue #901), then one chown and one chmod per directory of
+// the externals target's cache chain, the target and every directory above it up to and including
 // /opt/runner-cache, the chown taking the directory itself and never what a link of its name may point at
 // (chown -h, issue #863's audit finding L1); then one chown and one chmod per tree - the upload action's,
 // then each node's directory in the recorded order - the chmod taking the write bits off and leaving group
@@ -1686,6 +1938,11 @@ func auditImmutableCalls(t *testing.T, tree *auditRunnerTree, recorded []string,
 	var calls []string
 
 	if chain {
+		// /opt itself first: the hosted image leaves it root's and 777, the one directory of the chain that is
+		// no longer the runner's, and the step takes the group and world write bits off it before the chain
+		// below it, then reads it back (issue #901).
+		calls = append(calls, "/usr/bin/chmod go-w -- "+filepath.Dir(tree.cache))
+
 		for _, dir := range []string{externals, tree.cache} {
 			calls = append(calls,
 				"/usr/bin/chown -h root:root -- "+dir,

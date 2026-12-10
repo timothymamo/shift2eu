@@ -2641,6 +2641,50 @@ func auditStepRunnerCacheNodeLink(t *testing.T, tree *auditRunnerTree, path, awa
 func requireOneRefusalLine(t *testing.T, step, out string, err error, checks []string) {
 	t.Helper()
 
+	line := auditRequireOneRefusalLine(t, step, out, err)
+
+	if !auditHoldsOneOf(line, checks) {
+		t.Errorf("%s's refusal line %q names none of %v: the refusal names the check it is about (issue #853)", step, line, checks)
+	}
+}
+
+// requireOneRefusalLineHoldingEvery fails unless step failed with exactly one ::error title=Audit model::
+// line that holds every string of wants, each one required rather than offered as an alternative to the
+// others (issue #901's review): the case's check and the path or pinned line it says the refusal names, so a
+// case cannot pass on a check whose own words already hold the other wants while the path or line is wrong.
+func requireOneRefusalLineHoldingEvery(t *testing.T, step, out string, err error, wants []string) {
+	t.Helper()
+
+	// A case with no want at all leaves only the shape checks, so nothing in it fails on the text the refusal
+	// states: the case cannot fail, which is no case (issue #901's review).
+	if len(wants) == 0 {
+		t.Fatalf("%s: wants holds no string, so the case cannot fail: name the text the refusal line states (issue #901's review)", step)
+	}
+
+	// Every line holds the empty string, so a want text that is empty passes for any refusal at all: the case
+	// cannot fail, which is no case (issue #847's review finding S3).
+	for _, want := range wants {
+		if want == "" {
+			t.Fatalf("%s: wants holds an empty string, so the case cannot fail: name the text the refusal line states (issue #847's review finding S3)", step)
+		}
+	}
+
+	line := auditRequireOneRefusalLine(t, step, out, err)
+
+	for _, want := range wants {
+		if !strings.Contains(line, want) {
+			t.Errorf("%s's refusal line %q does not hold %q: the case requires every one of %v in that one line (issue #901's review)", step, line, want, wants)
+		}
+	}
+}
+
+// auditRequireOneRefusalLine returns the one ::error title=Audit model:: line step failed with, once it holds
+// the shape every refusal of either step takes, and fails when the step passed, when it drew no line or more
+// than one, or when that line is no refusal or does not end with the runbook line the maintainer recovers
+// from (issue #853): the check the line names is each caller's to require.
+func auditRequireOneRefusalLine(t *testing.T, step, out string, err error) string {
+	t.Helper()
+
 	if err == nil {
 		t.Fatalf("%s passed, want it to refuse: the step's run stops with its own ::error line before anything it guards runs (issue #853)", step)
 	}
@@ -2655,13 +2699,11 @@ func requireOneRefusalLine(t *testing.T, step, out string, err error, checks []s
 		t.Errorf("%s's one :: line is %q, want a ::error title=Audit model:: line: every refusal of either step is that line (issue #847)", step, lines[0])
 	}
 
-	if !auditHoldsOneOf(lines[0], checks) {
-		t.Errorf("%s's refusal line %q names none of %v: the refusal names the check it is about (issue #853)", step, lines[0], checks)
-	}
-
 	if !strings.HasSuffix(strings.TrimSpace(lines[0]), "see runbook step 10") {
 		t.Errorf("%s's refusal line %q does not end with %q: every refusal of either step names the runbook step the maintainer recovers from (issue #853)", step, lines[0], "see runbook step 10")
 	}
+
+	return lines[0]
 }
 
 // auditStepCachedRunner puts another cached runner version under the runner image's cached directory, the
