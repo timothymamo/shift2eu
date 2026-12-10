@@ -245,18 +245,42 @@
         '**Before merging:** replace the `*_DEB_SHA256` beside the bumped version in `.github/workflows/scheduled-security-audit.yml` with the `SHA256:` of the same `Filename:` in `https://archive.ubuntu.com/ubuntu/dists/noble-updates/main/binary-amd64/Packages.gz`, after checking that index against the `InRelease` file and its signature (`gpgv --keyring /usr/share/keyrings/ubuntu-archive-keyring.gpg InRelease`). The audit\'s model job fails until the digest matches the .deb it downloads.',
       ],
     },
+    // A digest update keeps the tag: the release asset behind an existing tag was replaced. That is how a
+    // compromised release looks, so it gets a PR of its own that is never automerged. Defence in depth
+    // only: the github-release-attachments datasource (Renovate 44) keeps the pinned digest when the tag
+    // is unchanged, so it proposes no such PR today. The two rules below split it by file, as the version
+    // rules above do (issue #913): CI's pins and the VM's never share a PR.
     {
-      // A digest update keeps the tag: the release asset behind an existing gh or cosign tag was replaced.
-      // That is how a compromised release looks, so it gets a PR of its own that is never automerged.
-      // Defence in depth only: the github-release-attachments datasource (Renovate 44) keeps the pinned
-      // digest when the tag is unchanged, so it proposes no such PR today. What catches a replaced gh,
-      // cosign, Lima or otelcol-contrib asset is the weekly run of .github/workflows/vm-tools.yml, which then
-      // fails on the pin (issue #791). vm-tools.yml does not check shellcheck: CI's lint-shell job checks the
-      // amd64 digest on every push, and the arm64 one is checked only when the VM is provisioned. OpenTofu's
-      // pins are checked by the weekly run of .github/workflows/infra-tools.yml against the release's signed
+      // CI's own pins: cosign in the scheduled audit, shellcheck in ci.yml's lint-shell job. vm-tools.yml
+      // never checks them: the Lint check's lint-shell job checks shellcheck's amd64 digest on every push,
+      // and the scheduled audit checks cosign's digest when it next runs.
+      description: 'CI: cosign and shellcheck in the workflows, a release asset changed under an existing tag',
+      matchFileNames: ['.github/workflows/**'],
+      matchDepNames: ['sigstore/cosign', 'koalaman/shellcheck'],
+      matchUpdateTypes: ['digest'],
+      groupName: 'replaced CI cosign or shellcheck release asset',
+      addLabels: ['security-review'],
+      automerge: false,
+      prBodyNotes: [
+        '**Security review required. Do not merge without investigation.** The asset of an existing release tag changed: the new digest is not a new version. Find out from the upstream project why the asset was replaced, and compare the new digest with the one GitHub lists for the asset. Merge only once that is explained; the "Lint" check (shellcheck) or the next scheduled audit run (cosign) is what verifies the new digest.',
+      ],
+    },
+    {
+      // The VM's pins (dev/lima.yaml and its lima-invalid copies), the Lima release vm-tools.yml boots
+      // and OpenTofu's infra/tofu.yaml. What catches a replaced gh, cosign, Lima or otelcol-contrib asset
+      // among the VM's pins is the weekly run of .github/workflows/vm-tools.yml, which then fails on the
+      // pin (issue #791); it covers the VM's pins only, never CI's. vm-tools.yml does not check shellcheck:
+      // the VM's arm64 and amd64 digests are checked only when the VM is provisioned. OpenTofu's pins are
+      // checked by the weekly run of .github/workflows/infra-tools.yml against the release's signed
       // SHA256SUMS. The groupName stays as it was, without otelcol-contrib: Renovate derives the group's
       // branch name from it, and a new name would leave a PR open on the old branch.
-      description: 'gh, cosign, Lima, otelcol-contrib, shellcheck and OpenTofu: a release asset changed under an existing tag',
+      description: 'VM and OpenTofu: gh, cosign, Lima, otelcol-contrib, shellcheck and OpenTofu, a release asset changed under an existing tag',
+      matchFileNames: [
+        'dev/lima.yaml',
+        'dev/testdata/lima-invalid/**',
+        '.github/workflows/vm-tools.yml',
+        'infra/tofu.yaml',
+      ],
       matchDepNames: [
         'cli/cli',
         'sigstore/cosign',
@@ -270,7 +294,7 @@
       addLabels: ['security-review'],
       automerge: false,
       prBodyNotes: [
-        '**Security review required. Do not merge without investigation.** The asset of an existing release tag changed: the new digest is not a new version. Find out from the upstream project why the asset was replaced, and merge only once that is explained and the "VM tools" check is green.',
+        '**Security review required. Do not merge without investigation.** The asset of an existing release tag changed: the new digest is not a new version. Find out from the upstream project why the asset was replaced, and merge only once that is explained and the "VM tools" check (gh, cosign, Lima, otelcol-contrib) or the "Infra tools" check (OpenTofu) is green. Nothing checks the VM\'s shellcheck digests before the VM is provisioned: compare them with those GitHub lists for the assets.',
       ],
     },
   ],
