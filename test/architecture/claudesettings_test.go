@@ -1164,14 +1164,7 @@ func TestProjectClaudeSettingsAllowListRefusesNoRefusedCommand(t *testing.T) {
 		t.Fatalf("%s: %v", claudeProjectSettingsPath, err)
 	}
 
-	allow, _ := projectPermissionRules(t, doc)
-
-	rules := make([]string, 0, len(allow))
-	for rule := range allow {
-		rules = append(rules, rule)
-	}
-
-	slices.Sort(rules)
+	allow := projectSortedAllowRules(t, doc)
 
 	// The parity commands are built from the pi tables' own spellings, as the refused-commands test above reads them:
 	// a spelling either agent's denial refuses is one no allow rule of this file may hand back.
@@ -1189,7 +1182,7 @@ func TestProjectClaudeSettingsAllowListRefusesNoRefusedCommand(t *testing.T) {
 	}{
 		{
 			name:    "the project's own allow list",
-			allow:   rules,
+			allow:   allow,
 			refused: refused,
 		},
 		{
@@ -1232,11 +1225,16 @@ func TestProjectClaudeSettingsAllowListRefusesNoRefusedCommand(t *testing.T) {
 	}
 }
 
-// makefileTargetDeclaration matches a target declaration of a make source: a target word at the start of its own line
-// and the colon after it, and not an assignment's `:=`, whose colon has a `=` after it once the spaces are crossed. A
-// declaration continues with a prerequisite, the `##` help comment make help reads, or the end of the line; a
-// variable's name, an `include` line and a recipe's tab-indented line declare no target.
-var makefileTargetDeclaration = regexp.MustCompile(`(?m)^([A-Za-z0-9][A-Za-z0-9_.-]*)[ \t]*:(?:[ \t]+[^=]|[ \t]*$)`)
+// makefileTargetDeclaration matches a target declaration of a make source: the target words at the start of their own
+// line and the colon after them, one colon (`foo:`) or the two of a double-colon rule (`foo:: bar`), and every word
+// make splits on whitespace before the colon is a target (`a b: c`). A target word takes a leading letter, digit or
+// `_` and then letters, digits, `_`, `.` and `-`, so a word map make takes (`_helper`) is one and a `.PHONY` hint is
+// none. The rest of the line is captured so claudeDeclaredMakeTargets can refuse an assignment, whose colon has a `=`
+// after it once the spaces are crossed (`X := y`, `X ::= y`, `override X := y`, `export X:=1`; `X ?= y` holds no
+// colon at all). A line that declares nothing at all - an `include`, a comment - matches not either way, and so does a
+// recipe's tab-indented line, since a declaration starts in the first column. A `define`...`endef` body is not parsed:
+// no make source holds one, and a body's lines are words rather than declarations.
+var makefileTargetDeclaration = regexp.MustCompile(`(?m)^([A-Za-z0-9_][A-Za-z0-9_. \t-]*?)[ \t]*::?(.*)$`)
 
 // claudeDeclaredMakeTargets returns every target the make sources declare, keyed by the target word: the sources are
 // the Makefile and the mk/ files it includes (readMakeSources), so a target of a file make never includes is no
@@ -1246,43 +1244,76 @@ func claudeDeclaredMakeTargets(sources map[string]string) map[string]struct{} {
 
 	for _, body := range sources {
 		for _, match := range makefileTargetDeclaration.FindAllStringSubmatch(body, -1) {
-			targets[match[1]] = struct{}{}
+			// The `=` after the colon is an assignment's: the name before it is a variable's, and no target's.
+			if strings.HasPrefix(strings.TrimLeft(match[2], " \t"), "=") {
+				continue
+			}
+
+			for _, word := range strings.Fields(match[1]) {
+				targets[word] = struct{}{}
+			}
 		}
 	}
 
 	return targets
 }
 
-// claudeMakeTargetWord returns the word a `Bash(make <word>)` allow entry names after make, and reports false for an
-// entry that is no such rule: another tool's rule, a rule naming no word after make, or one naming two (a variable's
-// assignment beside the target, say), which this check leaves to the reader. The word of a wildcard entry is the
-// wildcard itself, which no declaration holds.
-func claudeMakeTargetWord(rule string) (string, bool) {
+// claudeMakeRuleContent returns the content of a `Bash` rule that names make, and reports false for a rule that does
+// not: another tool's rule, or one whose word only starts with make's letters (`makefile-check`), which runs no make.
+// A star in the word's place (`make*`) is a make rule all the same - it matches every make invocation, every flag
+// included - so the guard below has to read it.
+func claudeMakeRuleContent(rule string) (string, bool) {
 	content, ok := claudeBashRuleContent(rule)
 	if !ok {
 		return "", false
 	}
 
 	words := strings.Fields(content)
-	if len(words) != 2 || words[0] != "make" {
+	if len(words) == 0 {
+		return "", false
+	}
+
+	if words[0] == "make" || strings.HasPrefix(words[0], "make*") {
+		return content, true
+	}
+
+	return "", false
+}
+
+// claudeMakeRuleTarget returns the one target word a `Bash(make <target>)` rule names after make, and reports false for
+// a rule that names anything else there: a second word, a wildcard over the target (`make *`, `make test *`) or the
+// `:*` suffix Claude Code reads as one. Each of those is a wider rule, which grants every flag of the target it names,
+// `-p` among them - and `make -p` prints make's database, the environment's keys in it (CLAUDE.md rule 3) - where the
+// deny list's `Bash(make -p*)` reaches only a flag in make's first position.
+func claudeMakeRuleTarget(content string) (string, bool) {
+	words := strings.Fields(content)
+	if len(words) != 2 || strings.ContainsAny(words[1], "*:") {
 		return "", false
 	}
 
 	return words[1], true
 }
 
-// claudeAllowRulesNamingNoMakeTarget returns one finding per `Bash(make <word>)` allow entry whose word no target
-// declaration of the make sources holds: a typo'd or invented target reads as permission for the target its speller
-// meant, and grants a make invocation that fails, while a wildcard in the target's place grants every target the
-// file declares and every flag make reads.
+// claudeAllowRulesNamingNoMakeTarget returns one finding per `Bash(make ...)` allow entry that is not exactly
+// `make <one declared target>`: an entry naming a wider rule (a second word, a wildcard, a `:*` suffix, `make*`), and
+// one whose single word no target declaration of the make sources holds, which reads as permission for the target its
+// speller meant and grants a make invocation that fails. The pass is the one shape this guard cannot be widened past:
+// the whole content is make and one declared target's word, and nothing after it.
 func claudeAllowRulesNamingNoMakeTarget(allow []string, targets map[string]struct{}) []string {
 	// The findings stay nil when every entry names a declared target, so a passing row compares equal to the table's
 	// empty want.
 	var findings []string
 
 	for _, rule := range allow {
-		word, ok := claudeMakeTargetWord(rule)
+		content, ok := claudeMakeRuleContent(rule)
 		if !ok {
+			continue
+		}
+
+		word, ok := claudeMakeRuleTarget(content)
+		if !ok {
+			findings = append(findings, fmt.Sprintf("%s grants more than one target after make: a make rule must name exactly one target, because a wider rule grants every flag of that target, -p included, which prints make's database and the environment's keys with it (CLAUDE.md rule 3)", rule))
+
 			continue
 		}
 
@@ -1296,17 +1327,20 @@ func claudeAllowRulesNamingNoMakeTarget(allow []string, targets map[string]struc
 	return findings
 }
 
-// TestProjectClaudeSettingsAllowListNamesDeclaredMakeTargets pins the other shape a widened allow entry of issue
-// #918's review round 1 hides: a `Bash(make <target>)` entry whose target the Makefile does not declare. The word is
-// looked up in the targets the Makefile and the mk/ files it includes declare, read from the files themselves
-// (readMakeSources) and never by running make, so `Bash(make lintcore)` - a typo for `lint-core` - fails here instead
-// of reading as permission for a target that does not exist, and `Bash(make *)` fails for the flags and targets it
-// spans.
+// TestProjectClaudeSettingsAllowListNamesDeclaredMakeTargets pins the two shapes a widened allow entry of issue #918's
+// review round 1 and round 2 hides: a `Bash(make <target>)` entry whose target the Makefile does not declare, and one
+// that is wider than make and a single target. The word is looked up in the targets the Makefile and the mk/ files it
+// includes declare, read from the files themselves (readMakeSources) and never by running make, so `Bash(make
+// lintcore)` - a typo for `lint-core` - fails here instead of reading as permission for a target that does not exist.
+// The wider entries fail for what they grant beyond the target: `Bash(make *)`, `Bash(make test *)`, `Bash(make
+// lint-core *)`, `Bash(make tidy:*)` and `Bash(make*)` each reach make's every flag, `-p` included, and `make -p`
+// prints the environment's keys (CLAUDE.md rule 3).
 //
-// The first row is the file itself, whose make entries must all name a declared target: `lint-core` from the
-// Makefile's own core, `cover` and `tidy` from the go pack, `test-e2e` from the same, and the rows after it feed the
-// check entries that must fail it - the typo `Bash(make lintcore)`, a wildcard in the target's place, and a declared
-// target of an included mk/ file, which shows the check reads those files rather than the Makefile alone.
+// The first row is the file itself, whose make entries must all be exactly `make <target>` of a declared target:
+// `lint-core` from the Makefile's own core, `cover` and `tidy` from the go pack, `test-e2e` from the same, and the rows
+// after it feed the check entries that must fail it - the typo `Bash(make lintcore)`, the five wider rules, and, in the
+// pass rows, an entry that names no make target at all and one naming `test-bash32`, a declared target of an included
+// mk/ file that no Makefile line declares, which shows the check reads those files rather than the Makefile alone.
 func TestProjectClaudeSettingsAllowListNamesDeclaredMakeTargets(t *testing.T) {
 	t.Parallel()
 
@@ -1324,49 +1358,66 @@ func TestProjectClaudeSettingsAllowListNamesDeclaredMakeTargets(t *testing.T) {
 		t.Fatalf("%s: %v", claudeProjectSettingsPath, err)
 	}
 
-	allow, _ := projectPermissionRules(t, doc)
-
-	rules := make([]string, 0, len(allow))
-	for rule := range allow {
-		rules = append(rules, rule)
-	}
-
-	slices.Sort(rules)
+	allow := projectSortedAllowRules(t, doc)
 
 	tests := []struct {
-		name   string
-		allow  []string
-		target map[string]struct{}
-		// want are the findings the check must report, one per entry whose word no declaration holds: an empty row is
-		// the check's pass.
+		name    string
+		allow   []string
+		targets map[string]struct{}
+		// want are the findings the check must report, one per entry that is not exactly `make <one declared
+		// target>`: an empty row is the check's pass.
 		want []string
 	}{
 		{
-			name:   "the project's own allow list",
-			allow:  rules,
-			target: targets,
+			name:    "the project's own allow list",
+			allow:   allow,
+			targets: targets,
 		},
 		{
-			name:   "a target the Makefile does not declare",
-			allow:  []string{"Bash(make lintcore)"},
-			target: targets,
-			want:   []string{`Bash(make lintcore) names the word "lintcore", which no target declaration of the Makefile or the mk/ files it includes holds`},
+			name:    "a target the Makefile does not declare",
+			allow:   []string{"Bash(make lintcore)"},
+			targets: targets,
+			want:    []string{`Bash(make lintcore) names the word "lintcore", which no target declaration of the Makefile or the mk/ files it includes holds`},
 		},
 		{
-			name:   "a wildcard in the target's place",
-			allow:  []string{"Bash(make *)"},
-			target: targets,
-			want:   []string{`Bash(make *) names the word "*", which no target declaration of the Makefile or the mk/ files it includes holds`},
+			name:    "a wildcard in the target's place",
+			allow:   []string{"Bash(make *)"},
+			targets: targets,
+			want:    []string{`Bash(make *) grants more than one target after make: a make rule must name exactly one target, because a wider rule grants every flag of that target, -p included, which prints make's database and the environment's keys with it (CLAUDE.md rule 3)`},
 		},
 		{
-			name:   "a target of an mk/ file the Makefile includes",
-			allow:  []string{"Bash(make test-bash32)"},
-			target: targets,
+			name:    "a wildcard after a declared target",
+			allow:   []string{"Bash(make test *)"},
+			targets: targets,
+			want:    []string{`Bash(make test *) grants more than one target after make: a make rule must name exactly one target, because a wider rule grants every flag of that target, -p included, which prints make's database and the environment's keys with it (CLAUDE.md rule 3)`},
 		},
 		{
-			name:   "an entry that names no make target",
-			allow:  []string{"Bash(go build *)", "Bash(dot-agent-deck work-done *)"},
-			target: targets,
+			name:    "a wildcard after a second declared target",
+			allow:   []string{"Bash(make lint-core *)"},
+			targets: targets,
+			want:    []string{`Bash(make lint-core *) grants more than one target after make: a make rule must name exactly one target, because a wider rule grants every flag of that target, -p included, which prints make's database and the environment's keys with it (CLAUDE.md rule 3)`},
+		},
+		{
+			name:    "the CLI's prefix form of a declared target",
+			allow:   []string{"Bash(make tidy:*)"},
+			targets: targets,
+			want:    []string{`Bash(make tidy:*) grants more than one target after make: a make rule must name exactly one target, because a wider rule grants every flag of that target, -p included, which prints make's database and the environment's keys with it (CLAUDE.md rule 3)`},
+		},
+		{
+			name:    "a rule whose word is make and a star",
+			allow:   []string{"Bash(make*)"},
+			targets: targets,
+			want:    []string{`Bash(make*) grants more than one target after make: a make rule must name exactly one target, because a wider rule grants every flag of that target, -p included, which prints make's database and the environment's keys with it (CLAUDE.md rule 3)`},
+		},
+		{
+			name:    "a target of an mk/ file the Makefile includes",
+			allow:   []string{"Bash(make test-bash32)"},
+			targets: targets,
+		},
+		{
+			name:    "an entry that names no make target",
+			allow:   []string{"Bash(go build *)", "Bash(dot-agent-deck work-done *)"},
+			targets: targets,
 		},
 	}
 
@@ -1374,9 +1425,128 @@ func TestProjectClaudeSettingsAllowListNamesDeclaredMakeTargets(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			if diff := cmp.Diff(tc.want, claudeAllowRulesNamingNoMakeTarget(tc.allow, tc.target)); diff != "" {
-				t.Errorf("%s: the `Bash(make <target>)` entries of permissions.allow and the targets the Makefile and its mk/ files declare (-want +got): an entry whose target no declaration holds reads as permission for a target that does not exist (issue #918, review round 1):\n%s",
+			if diff := cmp.Diff(tc.want, claudeAllowRulesNamingNoMakeTarget(tc.allow, tc.targets)); diff != "" {
+				t.Errorf("%s: the `Bash(make ...)` entries of permissions.allow and the targets the Makefile and its mk/ files declare (-want +got): a make entry that is wider than make and one declared target reaches every flag of that target, -p included, and one whose target no declaration holds reads as permission for a target that does not exist (issue #918, review rounds 1 and 2):\n%s",
 					claudeProjectSettingsPath, diff)
+			}
+		})
+	}
+}
+
+// TestClaudeDeclaredMakeTargetsReadsTheMakeSourcesAsMake pins the parser both ways (issue #918, review round 2): the
+// declarations a make source holds, with the target set each one yields, and the lines that declare none - an
+// assignment in every form make reads (`:=`, `::=`, `?=`, `override`d, `export`ed), the `.PHONY` style hint, an
+// include, a comment and a recipe line. The check above reads the real sources with it, so a parser that missed a
+// declaration would pass without ever checking a real target, and one that read a variable's name as a target would
+// make the check hold for a target the Makefile never declares.
+func TestClaudeDeclaredMakeTargetsReadsTheMakeSourcesAsMake(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// sources are the make source bodies the parser reads, as readMakeSources keys them.
+		sources map[string]string
+		// want is the target set the sources declare, sorted: nil is a source that declares no target.
+		want []string
+	}{
+		{
+			name:    "a target with a prerequisite",
+			sources: map[string]string{"Makefile": "test: build\n"},
+			want:    []string{"test"},
+		},
+		{
+			name:    "a declaration that ends at the colon",
+			sources: map[string]string{"Makefile": "clean:\n"},
+			want:    []string{"clean"},
+		},
+		{
+			name:    "a double-colon rule, whose two colons are one declaration",
+			sources: map[string]string{"Makefile": "foo:: bar\n"},
+			want:    []string{"foo"},
+		},
+		{
+			name:    "several targets on one line, which make splits on its whitespace",
+			sources: map[string]string{"Makefile": "a b: c\n"},
+			want:    []string{"a", "b"},
+		},
+		{
+			name:    "a target with no space after the colon",
+			sources: map[string]string{"Makefile": "foo:bar\n"},
+			want:    []string{"foo"},
+		},
+		{
+			name:    "a target whose word starts with an underscore",
+			sources: map[string]string{"Makefile": "_helper: x\n"},
+			want:    []string{"_helper"},
+		},
+		{
+			name:    "a target that sets a variable of its own, as the make pack's browser target does",
+			sources: map[string]string{"Makefile": "test-browser: export TEST_BROWSER_RM_DEADLINE := 30s\n"},
+			want:    []string{"test-browser"},
+		},
+		{
+			name:    "an assignment, whose name make declares no target for",
+			sources: map[string]string{"Makefile": "X := y\n"},
+		},
+		{
+			name:    "an appended assignment, whose two colons make's own `::=` spells",
+			sources: map[string]string{"Makefile": "X ::= y\n"},
+		},
+		{
+			name:    "a conditional assignment",
+			sources: map[string]string{"Makefile": "X ?= y\n"},
+		},
+		{
+			name:    "an overridden assignment, whose `override` is no target word",
+			sources: map[string]string{"Makefile": "override X := y\n"},
+		},
+		{
+			name:    "an exported assignment",
+			sources: map[string]string{"Makefile": "export X:=1\n"},
+		},
+		{
+			name:    "a .PHONY hint, which declares no target of its own",
+			sources: map[string]string{"Makefile": ".PHONY: x\n"},
+		},
+		{
+			name:    "an include line",
+			sources: map[string]string{"Makefile": "include mk/lang.mk\n"},
+		},
+		{
+			name:    "a comment, even one that spells a declaration",
+			sources: map[string]string{"Makefile": "# foo: bar\n"},
+		},
+		{
+			name:    "a recipe line, which make indents with a tab",
+			sources: map[string]string{"Makefile": "\tx: y\n"},
+		},
+		{
+			name:    "a target in each of two sources",
+			sources: map[string]string{"Makefile": "help: ## x\n", "mk/lang.mk": "build: ## y\n"},
+			want:    []string{"build", "help"},
+		},
+		{
+			name:    "a source with no declaration at all",
+			sources: map[string]string{"Makefile": ""},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// got stays nil when the sources declare no target, so a passing row compares equal to the table's nil want.
+			var got []string
+
+			for target := range claudeDeclaredMakeTargets(tc.sources) {
+				got = append(got, target)
+			}
+
+			slices.Sort(got)
+
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("claudeDeclaredMakeTargets(%v) report the targets the sources declare (-want +got): a parser that missed a declaration passes the check above without ever checking a real target, and one that read a variable's name as a target makes it hold for a target no Makefile declares (issue #918, review round 2):\n%s",
+					tc.sources, diff)
 			}
 		})
 	}
@@ -1706,6 +1876,53 @@ func claudeCollapseWhitespace(s string) string {
 	}
 
 	return collapsed.String()
+}
+
+// projectSortedAllowRules returns permissions.allow of the document as the sorted list of rules the file writes, read
+// as claudeProjectDenyList reads the deny list - in the file's order and with a repeat kept - and fails the test when
+// the list is empty: a guard over an empty allow list pins nothing, and would pass whatever the file held (issue #918,
+// review round 2).
+func projectSortedAllowRules(t *testing.T, doc any) []string {
+	t.Helper()
+
+	root, ok := doc.(map[string]any)
+	if !ok {
+		t.Fatalf("%s: the document is no JSON object", claudeProjectSettingsPath)
+	}
+
+	permissions, ok := root["permissions"].(map[string]any)
+	if !ok {
+		t.Fatalf("%s: no permissions object", claudeProjectSettingsPath)
+	}
+
+	value, ok := permissions["allow"]
+	if !ok {
+		t.Fatalf("%s: permissions holds no allow list", claudeProjectSettingsPath)
+	}
+
+	list, ok := value.([]any)
+	if !ok {
+		t.Fatalf("%s: permissions.allow is no list", claudeProjectSettingsPath)
+	}
+
+	rules := make([]string, 0, len(list))
+
+	for _, entry := range list {
+		rule, ok := entry.(string)
+		if !ok {
+			t.Fatalf("%s: permissions.allow holds a value that is no rule: %v", claudeProjectSettingsPath, entry)
+		}
+
+		rules = append(rules, rule)
+	}
+
+	if len(rules) == 0 {
+		t.Fatalf("%s: permissions.allow is empty, so this guard pins nothing", claudeProjectSettingsPath)
+	}
+
+	slices.Sort(rules)
+
+	return rules
 }
 
 // projectPermissionRules returns the rule strings of the document's
