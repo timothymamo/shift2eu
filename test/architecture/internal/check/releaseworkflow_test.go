@@ -70,8 +70,8 @@ const testJobHead = `  test:
 
 // testStepTemplates are the test job's steps: the whole history with every branch, the
 // guard that the tagged commit is on main (ADR 0015), setup-go without the
-// Actions cache, the Node release dev/lima.yaml pins, set up and checked
-// (issue #548), and make test with SHIFT2EU_REQUIRE_NODE=1.
+// Actions cache, the Node release the job pins itself, set up and checked
+// (issues #548, #913), and make test with SHIFT2EU_REQUIRE_NODE=1.
 var testStepTemplates = []string{
 	`      # The whole history, with every branch: the guard below needs origin/main.
       - uses: {{pin actions/checkout}}
@@ -97,18 +97,20 @@ var testStepTemplates = []string{
           go-version-file: go.mod
           cache: false # see the comment on the goreleaser job
 `,
-	`      # Node for TestPiEnvDenyExtensionLoads (issue #548, ADR 0044), as ci.yml's Test job sets it up and
-      # says why: dev/lima.yaml's nodeVersion, exactly, checked only by TLS, no cache.
-      - name: The Node release dev/lima.yaml pins
+	`      # Node for TestPiEnvDenyExtensionLoads (issue #548, ADR 0044), as ci.yml's Test job pins it and
+      # says why: this workflow's own NODE_VERSION, exactly, checked only by TLS, no cache (issue #913).
+      - name: The Node release the tests run on
         id: node
+        env:
+          # renovate: datasource=node-version depName=node
+          NODE_VERSION: {{release node}}
         run: |
           set -euo pipefail
-          version="$(sed -nE 's/^  nodeVersion: "([^"]*)"$/\1/p' dev/lima.yaml)"
-          if ! [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error file=dev/lima.yaml::nodeVersion is not one release like 1.2.3: '${version}'"
+          if ! [[ "${NODE_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error file=.github/workflows/release.yml::NODE_VERSION is not one release like 1.2.3: '${NODE_VERSION}'"
             exit 1
           fi
-          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          echo "version=${NODE_VERSION}" >> "${GITHUB_OUTPUT}"
 `,
 	`      - uses: {{pin actions/setup-node}}
         with:
@@ -2009,6 +2011,12 @@ func TestReleaseWorkflow(t *testing.T) {
 	// that change one of the two.
 	buildkitTag, buildkitDigest, _ := strings.Cut(pin("{{image moby/buildkit}}"), "@sha256:")
 
+	// testNodePin is the line the test job's pin step holds the Node release in,
+	// as the fixture renders it: the value is the one release.yml pins, which a
+	// Renovate update moves, so the cases that change that line take the one the
+	// workflow holds.
+	testNodePin := "          NODE_VERSION: " + nodePinOf(repoRelease) + "\n"
+
 	// beforeGoreleaser inserts step before the goreleaser step.
 	beforeGoreleaser := func(step string) string {
 		return strings.Replace(releaseWorkflow, "      - uses: goreleaser/goreleaser-action@",
@@ -2139,25 +2147,29 @@ func TestReleaseWorkflow(t *testing.T) {
 		{name: "setup-node with its cache on", workflow: in("test", "          package-manager-cache: false\n", "          package-manager-cache: true\n"), wantIn: `want actions/setup-node: with: package-manager-cache is "true"`},
 		{name: "setup-node on another version", workflow: in("test", "          node-version: ${{ steps.node.outputs.version }}\n", "          node-version: lts/*\n"), wantIn: `want actions/setup-node: with: node-version is "lts/*"`},
 		{name: "setup-node pinned by tag", workflow: in("test", "{{commit actions/setup-node}}", "actions/setup-node@v7"), wantIn: `want actions/setup-node: uses is "actions/setup-node@v7"`},
-		{name: "no check of the node on the PATH", workflow: steps("test", withoutStep(t, testSteps, "name: The node on the PATH is the pinned one")), wantIn: "jobs: test: steps holds 6 steps, want exactly 7: actions/checkout, the guard that the tagged commit is on main, actions/setup-go, the read of dev/lima.yaml's nodeVersion, actions/setup-node, the check that node on the PATH is the pinned one, make test"},
+		{name: "no check of the node on the PATH", workflow: steps("test", withoutStep(t, testSteps, "name: The node on the PATH is the pinned one")), wantIn: "jobs: test: steps holds 6 steps, want exactly 7: actions/checkout, the guard that the tagged commit is on main, actions/setup-go, the pin of the Node release, actions/setup-node, the check that node on the PATH is the pinned one, make test"},
 		{
-			name:     "the nodeVersion read without its X.Y.Z check",
-			workflow: in("test", `if ! [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then`, `if [ -z "${version}" ]; then`),
-			wantIn:   "want the read of dev/lima.yaml's nodeVersion: run is",
-			wantAlso: `if [ -z \"${version}\" ]; then`,
+			name:     "the pin without its X.Y.Z check",
+			workflow: in("test", `if ! [[ "${NODE_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then`, `if [ -z "${NODE_VERSION}" ]; then`),
+			wantIn:   "want the pin of the Node release: run is",
+			wantAlso: `if [ -z \"${NODE_VERSION}\" ]; then`,
 		},
 		{
-			// The version source of the read: the sed line that makes the Node
-			// one release dev/lima.yaml pins, and not a file or a literal the
-			// release names itself.
-			name:     "the nodeVersion read from another file",
-			workflow: in("test", "' dev/lima.yaml)\"", "' dev/other.yaml)\""),
-			wantIn:   "want the read of dev/lima.yaml's nodeVersion: run is",
+			// The pin itself: one double-quoted X.Y.Z release in the workflow's
+			// own env:, and nothing another document names (issue #913).
+			name:     "the pin of a version that is no release",
+			workflow: in("test", testNodePin, "          NODE_VERSION: lts/*\n"),
+			wantIn:   "want the pin of the Node release: env: NODE_VERSION is",
 		},
 		{
-			name:     "the nodeVersion read with a hard-coded version",
-			workflow: in("test", "version=\"$(sed -nE 's/^  nodeVersion: \"([^\"]*)\"$/\\1/p' dev/lima.yaml)\"", `version="1.2.3"`),
-			wantIn:   "want the read of dev/lima.yaml's nodeVersion: run is",
+			name:     "the pin unquoted",
+			workflow: in("test", testNodePin, "          NODE_VERSION: 24.11.1\n"),
+			wantIn:   "want the pin of the Node release: env: NODE_VERSION is",
+		},
+		{
+			name:     "the pin with a second variable beside it",
+			workflow: in("test", testNodePin, testNodePin+"          NODE: 1\n"),
+			wantIn:   `want the pin of the Node release: env holds the key "NODE"`,
 		},
 
 		// The Node steps' scripts are literal blocks with clip chomping (|) and
@@ -2166,27 +2178,27 @@ func TestReleaseWorkflow(t *testing.T) {
 		// reader refuses a chomped or a folded run: rather than comparing the
 		// script it stands for, so no edit can slip a form past the comparison.
 		{
-			name:     "the nodeVersion read chomping its line ends",
-			workflow: in("test", "        id: node\n        run: |\n", "        id: node\n        run: |-\n"),
-			wantIn:   "want the read of dev/lima.yaml's nodeVersion: run",
+			name:     "the pin chomping its line ends",
+			workflow: in("test", testNodePin+"        run: |\n", testNodePin+"        run: |-\n"),
+			wantIn:   "want the pin of the Node release: run",
 			wantAlso: "has lines below it, want one value on its line",
 		},
 		{
-			name:     "the nodeVersion read keeping its trailing line ends",
-			workflow: in("test", "        id: node\n        run: |\n", "        id: node\n        run: |+\n"),
-			wantIn:   "want the read of dev/lima.yaml's nodeVersion: run",
+			name:     "the pin keeping its trailing line ends",
+			workflow: in("test", testNodePin+"        run: |\n", testNodePin+"        run: |+\n"),
+			wantIn:   "want the pin of the Node release: run",
 			wantAlso: "has lines below it, want one value on its line",
 		},
 		{
-			name:     "the nodeVersion read folded",
-			workflow: in("test", "        id: node\n        run: |\n", "        id: node\n        run: >\n"),
-			wantIn:   "want the read of dev/lima.yaml's nodeVersion: run",
+			name:     "the pin folded",
+			workflow: in("test", testNodePin+"        run: |\n", testNodePin+"        run: >\n"),
+			wantIn:   "want the pin of the Node release: run",
 			wantAlso: "has lines below it, want one value on its line",
 		},
 		{
-			name:     "the nodeVersion read folded and chomped",
-			workflow: in("test", "        id: node\n        run: |\n", "        id: node\n        run: >-\n"),
-			wantIn:   "want the read of dev/lima.yaml's nodeVersion: run",
+			name:     "the pin folded and chomped",
+			workflow: in("test", testNodePin+"        run: |\n", testNodePin+"        run: >-\n"),
+			wantIn:   "want the pin of the Node release: run",
 			wantAlso: "has lines below it, want one value on its line",
 		},
 		{
@@ -2211,8 +2223,8 @@ func TestReleaseWorkflow(t *testing.T) {
 		// The four Node steps and the job itself hold no key that turns a step
 		// or the job off, or lets it fail unseen: each of them is the way the
 		// load check skips again without the pin saying so (issue #548).
-		{name: "an if on the read of dev/lima.yaml's nodeVersion", workflow: in("test", "      - name: The Node release dev/lima.yaml pins\n", "      - name: The Node release dev/lima.yaml pins\n        if: always()\n"), wantIn: `want the read of dev/lima.yaml's nodeVersion holds the key "if"`},
-		{name: "a continue-on-error on the read of dev/lima.yaml's nodeVersion", workflow: in("test", "      - name: The Node release dev/lima.yaml pins\n", "      - name: The Node release dev/lima.yaml pins\n        continue-on-error: true\n"), wantIn: `want the read of dev/lima.yaml's nodeVersion holds the key "continue-on-error"`},
+		{name: "an if on the pin of the Node release", workflow: in("test", "      - name: The Node release the tests run on\n", "      - name: The Node release the tests run on\n        if: always()\n"), wantIn: `want the pin of the Node release holds the key "if"`},
+		{name: "a continue-on-error on the pin of the Node release", workflow: in("test", "      - name: The Node release the tests run on\n", "      - name: The Node release the tests run on\n        continue-on-error: true\n"), wantIn: `want the pin of the Node release holds the key "continue-on-error"`},
 		{name: "an if on setup-node", workflow: in("test", "      - uses: {{pin actions/setup-node}}\n", "      - uses: {{pin actions/setup-node}}\n        if: always()\n"), wantIn: `want actions/setup-node holds the key "if"`},
 		{name: "a continue-on-error on setup-node", workflow: in("test", "      - uses: {{pin actions/setup-node}}\n", "      - uses: {{pin actions/setup-node}}\n        continue-on-error: true\n"), wantIn: `want actions/setup-node holds the key "continue-on-error"`},
 		{name: "an if on the check of the node on the PATH", workflow: in("test", "      - name: The node on the PATH is the pinned one\n", "      - name: The node on the PATH is the pinned one\n        if: always()\n"), wantIn: `want the check that node on the PATH is the pinned one holds the key "if"`},

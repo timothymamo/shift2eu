@@ -137,3 +137,22 @@ codes and give a reason.**
   provisioned, and `vm-tools.yml` does not check shellcheck.
 - The Lima VM's own provisioning scripts in `dev/lima.yaml` are YAML strings, not tracked scripts, so
   they are not linted. Extracting them would be a separate change.
+
+## Amendment: CI's shellcheck pin is its own (issue #913, 2026-12-10)
+
+The agents' VM is now built from the agents-host repository, not from `dev/lima.yaml`, so CI's
+shellcheck no longer follows the VM's pin. The decision above is unchanged except for how the pin is
+held:
+
+- CI's `lint-shell` job pins shellcheck itself (`SHELLCHECK_VERSION`, `SHELLCHECK_SHA256` with its
+  `digestVersion`). No workflow CI runs reads `dev/lima.yaml` but `vm-tools.yml`, the VM's own check;
+  outside the workflows, `.github/renovate.json5`'s VM rules and its custom managers' file patterns and
+  the Makefile's host targets name it; nothing under `ci/` or `test/` outside `test/devenv` does. `TestShellcheckPinsAgree` keeps its name but now holds `ci.yml`'s version, digest
+  and `digestVersion` consistent with each other, no longer equal to `dev/lima.yaml`'s.
+- Renovate's `shellcheck` group bumps `ci.yml` alone; `dev/lima.yaml`'s shellcheck pins, while the
+  file stays, move in a `VM shellcheck` group of their own, never in the same PR as CI's. The
+  Consequences bullet above (one Renovate PR for `dev/lima.yaml`, its `lima-invalid` copies and
+  `ci.yml`) no longer holds: those are two PRs. A replaced asset under an existing tag is split the
+  same way: CI's shellcheck digest goes to its own security-review PR, checked by the `Lint` check,
+  and the VM's to the VM's, which nothing checks before a VM is provisioned.
+- `docs/contributing/development.md` takes the version and amd64 digest to install from `ci.yml`.

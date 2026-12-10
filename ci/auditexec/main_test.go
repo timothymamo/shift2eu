@@ -1579,8 +1579,8 @@ func TestRunHoldsEveryPathWordToTheAllowList(t *testing.T) {
 				wantPath: "/usr/bin/git",
 			},
 			{
-				name:     "git blame of the checkout's dev/",
-				args:     []string{"git", "blame", "dev/lima.yaml"},
+				name:     "git blame of the checkout's go.mod",
+				args:     []string{"git", "blame", "go.mod"},
 				wantPath: "/usr/bin/git",
 			},
 			{

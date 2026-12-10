@@ -381,7 +381,7 @@ func TestPiEnvDenyExtensionRefusesTheAppTokenFolderOfFileTools(t *testing.T) {
 // one, or write a drop-in that applies to every user service, so a `write` or an `edit` of any path under the user's
 // unit directory is refused, as is a write of an environment generator in ~/.config/environment.d/, whose variables
 // every unit the manager starts inherits. A read of a unit and a write elsewhere stay allowed: the refusal is of
-// changing what the timer runs, not of reading it, and a rule that reached the repository's own dev/lima.yaml or an
+// changing what the timer runs, not of reading it, and a rule that reached the repository's own dev/otelcol.yaml or an
 // agent's scratch file would stop the work the denial exists to let happen.
 func TestPiEnvDenyExtensionRefusesWritesOfTheSystemdUserPaths(t *testing.T) {
 	t.Parallel()
@@ -526,8 +526,8 @@ func TestPiEnvDenyExtensionRefusesWritesOfTheSystemdUserPaths(t *testing.T) {
 			call: piToolCall{ToolName: "read", Input: map[string]string{"path": runPath("transient/x.service")}},
 		},
 		{
-			name: "edit the template that writes the notifier's units",
-			call: piToolCall{ToolName: "edit", Input: map[string]string{"path": "dev/lima.yaml", "oldText": "Type=oneshot", "newText": "Type=oneshot"}},
+			name: "edit the VM's Collector configuration",
+			call: piToolCall{ToolName: "edit", Input: map[string]string{"path": "dev/otelcol.yaml", "oldText": "processors:", "newText": "processors:"}},
 		},
 		{
 			name: "write a scratch file",
