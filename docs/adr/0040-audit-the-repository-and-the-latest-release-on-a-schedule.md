@@ -5215,6 +5215,12 @@ reads or names it any more (`vm-tools.yml`, the VM's own check, aside):
   own `cosign-linux-amd64` SHA-256; Renovate's `cosign` group moves those two workflows together.
   `dev/lima.yaml`'s cosign pins move in a `VM cosign` group of their own. The audit's govulncheck is
   held equal to `security.yml`'s alone.
+- **cosign's digest is no longer signature-verified.** `COSIGN_SHA256` used to equal `dev/lima.yaml`'s
+  `cosignSha256Amd64`, which `vm-tools.yml` checks against sigstore/cosign's signature; it has no such
+  counterpart any more. Its authenticity now rests on the asset hash Renovate takes from the release
+  and on the review of the PR that moves it, whose note asks to compare it with the digest GitHub
+  lists for the `cosign-linux-amd64` asset. `COSIGN_VERSION` is held equal to `release.yml`'s
+  `cosign-release` by a test in `test/architecture`.
 - **Supply-chain reads.** The `git diff` of the dependency files no longer lists `dev/lima.yaml`: it
   covers `go.mod`, `go.sum`, `tools/`, `Dockerfile`, the workflows, the Claude Code pin and
   `infra/tofu.yaml`.

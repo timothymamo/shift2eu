@@ -5,8 +5,11 @@ reaches `main`.
 
 Requirements: Go (version in `go.mod`), [golangci-lint](https://golangci-lint.run) v2,
 [govulncheck](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck),
-[shellcheck](https://www.shellcheck.net) (the version CI's lint-shell job pins in `.github/workflows/ci.yml`), GNU Make. All of them come
-preinstalled in the project's Lima VM ([Working with agents](agents.md)). actionlint needs no install:
+[shellcheck](https://www.shellcheck.net) (the version CI's lint-shell job pins in
+`.github/workflows/ci.yml`), GNU Make. The agents' VM, built from the agents-host repository, comes
+with all of them ([Working with agents](agents.md)), but its shellcheck is agents-host's and may differ
+from `ci.yml`'s `SHELLCHECK_VERSION`: a `make lint` finding in the VM may not reproduce in the Lint
+check, or the other way round. actionlint needs no install:
 `tools/go.mod`, a module of its own, pins it as a tool, and `dev/actionlint.sh` builds and runs it with
 `go tool -modfile=tools/go.mod actionlint`.
 
@@ -51,8 +54,9 @@ make build    # ./bin/shift2eu
   `.shellcheckrc`, `shellcheckrc` or `.github/actionlint.y*ml`. `make lint` also refuses an untracked
   `.github/actionlint.y*ml` and ignores `SHELLCHECK_OPTS`.
 
-To install the pinned shellcheck outside the VM, take the version and the amd64 digest from CI's
-lint-shell job in `.github/workflows/ci.yml` (`SHELLCHECK_VERSION`, `SHELLCHECK_SHA256`). CI pins
+To install CI's pinned shellcheck (outside the VM, or in it to reproduce the Lint check's findings),
+take the version and the amd64 digest from CI's lint-shell job in `.github/workflows/ci.yml`
+(`SHELLCHECK_VERSION`, `SHELLCHECK_SHA256`). CI pins
 Linux amd64 only; on arm64 compare the digest with the one GitHub lists for the release's
 `linux.aarch64` asset. On a Mac, `brew install shellcheck` gives the current release, which can report
 findings that the pinned version does not. On Linux:

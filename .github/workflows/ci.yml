@@ -75,8 +75,9 @@ jobs:
   # scripts to the same shellcheck (issue #164, ADR 0022), as make lint runs them. Neither depends on the
   # target, so they run once, in a job of their own that the Lint check needs. shellcheck is the release
   # this job pins below, by version and SHA-256 (test/architecture holds the version, the digest and its
-  # digestVersion consistent, issue #913), never the runner's preinstalled one; actionlint is the tool tools/go.mod pins, verified by tools/go.sum, a
-  # module of its own so its requirements stay out of the shipped module's (ADR 0022).
+  # digestVersion consistent, issue #913), never the runner's preinstalled one; actionlint is the tool
+  # tools/go.mod pins, verified by tools/go.sum, a module of its own so its requirements stay out of the
+  # shipped module's (ADR 0022).
   lint-shell:
     name: Lint shell scripts and workflows
     runs-on: ubuntu-latest

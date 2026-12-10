@@ -145,8 +145,9 @@ shellcheck no longer follows the VM's pin. The decision above is unchanged excep
 held:
 
 - CI's `lint-shell` job pins shellcheck itself (`SHELLCHECK_VERSION`, `SHELLCHECK_SHA256` with its
-  `digestVersion`), and nothing in `.github/`, `ci/` or `test/` outside `test/devenv` reads
-  `dev/lima.yaml`. `TestShellcheckPinsAgree` keeps its name but now holds `ci.yml`'s version, digest
+  `digestVersion`). No workflow CI runs reads `dev/lima.yaml` (`vm-tools.yml`, the VM's own check,
+  and the VM's rules in `.github/renovate.json5` aside), and nothing under `ci/` or `test/` outside
+  `test/devenv` does. `TestShellcheckPinsAgree` keeps its name but now holds `ci.yml`'s version, digest
   and `digestVersion` consistent with each other, no longer equal to `dev/lima.yaml`'s.
 - Renovate's `shellcheck` group bumps `ci.yml` alone; `dev/lima.yaml`'s shellcheck pins, while the
   file stays, move in a `VM shellcheck` group of their own, never in the same PR as CI's.

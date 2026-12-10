@@ -37,8 +37,10 @@
       // shift2eu is an application, so it is built with the Go it declares. Renovate leaves the go
       // directive alone by default; bump it. CI and the release read go.mod's go line (setup-go's
       // go-version-file), and the scheduled audit's govulncheck install reads it at run time, so they need
-      // no copy here (issue #687). The VM's own Go pin has a rule of its own below (issue #913).
+      // no copy here (issue #687). The VM's own Go pin has a rule of its own below (issue #913); this one
+      // names its files, so the two never both match one pin.
       description: 'Go toolchain: go.mod go directive',
+      matchFileNames: ['go.mod', 'tools/go.mod'],
       matchDatasources: ['golang-version'],
       rangeStrategy: 'bump',
       groupName: 'Go toolchain',
@@ -62,18 +64,24 @@
     {
       // CI's own tool pins live in the workflows that use them (issue #913): ci.yml's golangci-lint
       // action version, security.yml's and the scheduled audit's govulncheck (held equal to each other),
-      // and ci.yml's and release.yml's Node (held equal by test/architecture).
+      // and ci.yml's and release.yml's Node (held equal by test/architecture). Every CI rule names the
+      // workflows as its files: Renovate merges the prBodyNotes of every rule that matches, so a rule by
+      // depName alone would add its notes to the VM's PRs too. The CI and VM rules are disjoint, whatever
+      // their order.
       description: 'golangci-lint: the CI lint job',
+      matchFileNames: ['.github/workflows/**'],
       matchDepNames: ['golangci/golangci-lint'],
       groupName: 'golangci-lint',
     },
     {
       description: 'govulncheck: security.yml and the scheduled audit stay on the same version',
+      matchFileNames: ['.github/workflows/**'],
       matchDepNames: ['golang.org/x/vuln'],
       groupName: 'govulncheck',
     },
     {
       description: 'Node: the Node release ci.yml\'s and release.yml\'s Test jobs pin, together',
+      matchFileNames: ['.github/workflows/**'],
       matchDepNames: ['node'],
       groupName: 'Node',
     },
@@ -89,6 +97,7 @@
     },
     {
       description: 'cosign: release.yml and the scheduled audit, version and digest together',
+      matchFileNames: ['.github/workflows/**'],
       matchDepNames: ['sigstore/cosign'],
       groupName: 'cosign',
       prBodyNotes: [
@@ -99,6 +108,7 @@
       // ci.yml's lint-shell job pins shellcheck by version and the amd64 SHA-256 (test/architecture holds
       // the version and the digest's digestVersion equal): one PR for both.
       description: 'shellcheck: ci.yml version and digest together',
+      matchFileNames: ['.github/workflows/**'],
       matchDepNames: ['koalaman/shellcheck'],
       groupName: 'shellcheck',
       prBodyNotes: [
