@@ -4,7 +4,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/go-cmp/cmp"
 )
@@ -1737,112 +1736,99 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 	}
 }
 
-// TestAuditAnnotationRefusalsStaysCheap pins the rule's cost over the line shape issue #902's reader exists for: one
-// line of 160 ${a} expansions and no literal mark byte. auditAnnotationMarkAt tries every number of a mark's missing
-// bytes at each of them, so before auditAnnotationMarkReader remembered its answers the line was read once per path
-// through the expansions, about 290 ms, and the rule the audit's own check runs over every workflow it reads took
-// that long on a line a session writes as easily as any other; the reader remembers the answer for every position
-// and state, which takes some hundreds of microseconds. A rule that stops remembering that answer, or one that walks
-// each byte once per expansion beside it, is what this test holds out.
+// TestAuditAnnotationMarkReaderWorkStaysLinear pins the rule's cost over the line shape issue #902's reader exists for
+// in the work the reader does, not in time: one line of 160 ${a} expansions and no literal mark byte, read for each of
+// the two marks. auditAnnotationMarkAt tries every number of a mark's missing bytes at each of them, so before
+// auditAnnotationMarkReader remembered its answers the line was read once per path through the expansions, about
+// 290 ms, and the rule the audit's own check runs over every workflow it reads took that long on a line a session
+// writes as easily as any other; the reader remembers the answer for every position and state, which keeps that work
+// affine in the line's length. A rule that stops remembering that answer, or one that walks each byte once per
+// expansion beside it, is what this test holds out. It counts the calls the reader makes and the answers it evaluates
+// instead of timing them, so no clock and no machine's load decides the verdict (CLAUDE.md, Testing: default tests
+// never depend on time or map order).
 //
-// The bound is in reference units, not milliseconds: one unit is auditAnnotationCostReferenceRuns linear passes over
-// the same line's bytes, the walk the rule's own scan takes, timed beside the rule in the same rounds, so the
-// machine's speed and the load on it move both alike and only the rule's own work moves the quotient
-// (test/architecture/pienvdenycost_test.go reads its bounds the same way, there over node's CPU time). Both are timed
-// in turns and the best of auditAnnotationCostRounds is read: load only ever adds time, so the best run of each is the
-// closest the machine gets to its own cost, and one burst that hits one of them cannot inflate the quotient alone.
-func TestAuditAnnotationRefusalsStaysCheap(t *testing.T) {
+// auditAnnotationReadMark reports the work of one read of one mark: Calls is every call of the reader's markAt, the
+// answered ones included, and Evaluations is every run of auditAnnotationMarkAt, one per answer the reader did not
+// have. Three bounds follow from that structure, and none of them from a measured number:
+//
+//   - Evaluations stays inside the reader's key space. An answer is keyed by the position the read starts at, of which
+//     a line of n bytes has n+1 since a read may start at its end, and by the state: the mark's matched bytes, 0 to
+//     len(mark), so len(mark)+1 of them, and the literal, split and held bytes, 8. A key is evaluated only where the
+//     reader has no answer for it, so the reader evaluates each key at most once, and
+//     Evaluations <= (len(line)+1) * (len(mark)+1) * 8.
+//   - Every evaluation makes a bounded number of calls: one at the next byte for a matched mark byte, one for a quote
+//     or a backslash that splits the mark, or one per number of held bytes, len(mark)-matched+1 tries and so at most
+//     len(mark)+1 of them; and the rule starts a read at most once per byte of the line. So
+//     Calls <= len(line) + Evaluations * (len(mark)+2).
+//
+// Together the two make the whole work affine in the line's length, with a constant that depends on the mark alone:
+// Calls <= len(line) + (len(line)+1) * (len(mark)+1) * 8 * (len(mark)+2). A reader without the memo evaluates one line
+// once per path through its expansions, whose count grows far past that bound with the expansions the line holds, as
+// the 290 ms did; a rule that walks the line once per expansion beside the reader moves Calls the same way. Neither
+// stays under these bounds, whatever the machine's speed.
+//
+// The counts are also held positive, and Calls above Evaluations, so that a reader which walked nothing is not read as
+// cheap, nor is one that answered every call from a table filled before the line was walked: on this line no literal
+// mark byte, quote or backslash stands, so no state's literal or split byte is ever set, and a read lands on a start
+// byte or on an expansion's end. Each of the 160 expansions starts a ${a} that closes four bytes later, and its read
+// tries len(mark)+1 numbers of held bytes at that end; the held reads short of the mark try the rest of the numbers
+// again, (len(mark)+1)*(len(mark)+2)/2 - 1 calls a block, and the last expansion's held reads reach the line's end and
+// call nothing. The 160 expansions therefore make at least 160*(len(mark)+1) + 159*((len(mark)+1)*(len(mark)+2)/2 - 1)
+// calls, 1,275 for :: and 2,071 for ##[, where a line of 642 bytes reads at most 642 positions and at most
+// len(mark)+1 held states of each of the 160 expansion ends: at most 1,122 and 1,282 evaluations. The calls outnumber
+// the evaluations on this line by its own structure, before any clock could say a thing about it (issue #902).
+func TestAuditAnnotationMarkReaderWorkStaysLinear(t *testing.T) {
 	t.Parallel()
 
-	// The line of issue #902's report: 160 expansions, no literal mark byte, so the rule walks the whole of it.
+	// The line of issue #902's report: two bytes of prefix and 160 ${a} words, 642 bytes in all, and no literal mark
+	// byte, so the reader walks the whole of it.
 	line := "x=" + strings.Repeat("${a}", 160)
 
-	bestOf := func(work func()) time.Duration {
-		var best time.Duration
+	// The line prints no workflow command, so the rule reports none: a rule read over another line says nothing of the
+	// work this one costs.
+	if refusals := auditAnnotationRefusals([]string{line}); len(refusals) != 0 {
+		t.Fatalf("the rule reported %d refusals over the %d-byte line of 160 expansions, want none: the line prints no workflow command, so the work counted here is the walk of a line the rule reads whole (issue #902)",
+			len(refusals), len(line))
+	}
 
-		for round := range auditAnnotationCostRounds {
-			started := time.Now()
-			work()
+	for _, mark := range auditAnnotationCommandMarks {
+		t.Run("the "+mark+" mark", func(t *testing.T) {
+			t.Parallel()
 
-			if elapsed := time.Since(started); round == 0 || elapsed < best {
-				best = elapsed
+			held, work := auditAnnotationReadMark(line, mark)
+
+			if held {
+				t.Fatalf("auditAnnotationReadMark read the %q mark out of the %d-byte line of 160 expansions, want it unheld: the line holds no literal mark byte, quote or backslash, so no state can hold a matched mark byte and no read can answer true, and a count taken over a read that answered true is a count of another line (issue #902)",
+					mark, len(line))
 			}
-		}
 
-		return best
-	}
-
-	// One pass reads every byte of the line and carries what it read, so the compiler can hoist neither the pass out of
-	// its runs nor a run out of the rounds: a reference that cost nothing would divide the rule by no work of its own.
-	read, sum := 0, 0
-	for i := range len(line) {
-		sum += int(line[i])
-	}
-
-	reference := bestOf(func() {
-		for range auditAnnotationCostReferenceRuns {
-			for i := range len(line) {
-				read += int(line[i])
+			if rule := auditAnnotationHoldsUnreadMark(line, mark); rule != held {
+				t.Fatalf("auditAnnotationHoldsUnreadMark read the %q mark as held=%t where auditAnnotationReadMark read it as held=%t over the same %d-byte line: the rule's answer is that read's answer, or the work counted beside it is the work of another question (issue #902)",
+					mark, rule, held, len(line))
 			}
-		}
-	})
 
-	var refusals []auditAnnotationRefusal
+			if work.Calls <= 0 || work.Evaluations <= 0 {
+				t.Fatalf("auditAnnotationReadMark counted %d calls and %d evaluations over the %d-byte line of the %q mark, want both positive: a reader that walked no byte of the line says nothing of the work of walking it (issue #902)",
+					work.Calls, work.Evaluations, len(line), mark)
+			}
 
-	rule := bestOf(func() {
-		refusals = auditAnnotationRefusals([]string{line})
-	})
+			if space := (len(line) + 1) * (len(mark) + 1) * 8; work.Evaluations > space {
+				t.Fatalf("auditAnnotationReadMark evaluated an answer %d times over the %d-byte line of the %q mark, want at most the %d keys of the reader's space (the %d positions, the %d numbers of matched bytes and the 8 states of the three flags): a reader without the memo evaluates one line once per path through its expansions, and a line a session writes can hold as many expansions as it likes (issue #902)",
+					work.Evaluations, len(line), mark, space, len(line)+1, len(mark)+1)
+			}
 
-	// The passes are counted as they carry each byte, so the reference that was timed is the one read here: a pass
-	// that read nothing, or another line, is no yardstick for the rule's own walk of this one.
-	if want := auditAnnotationCostRounds * auditAnnotationCostReferenceRuns * sum; read != want {
-		t.Fatalf("the reference passes carried %d of the %d bytes of the timed line over %d rounds of %d passes, want %d: a pass that read nothing, or read another line, is no yardstick for the rule's own walk of this one (issue #902)",
-			read, len(line), auditAnnotationCostRounds, auditAnnotationCostReferenceRuns, want)
-	}
+			if bound := len(line) + work.Evaluations*(len(mark)+2); work.Calls > bound {
+				t.Fatalf("auditAnnotationReadMark called markAt %d times over the %d-byte line of the %q mark, want at most the %d start bytes plus %d calls for each of its %d evaluations = %d: an evaluation makes one call at the next byte for a matched mark byte, one for a quote or a backslash, or one for each of at most %d held numbers, and none makes more than len(mark)+2 (issue #902)",
+					work.Calls, len(line), mark, len(line), len(mark)+2, work.Evaluations, bound, len(mark)+1)
+			}
 
-	// The line prints no workflow command, so the rule reports none: a rule that judged another line is no cost read
-	// over this one.
-	if len(refusals) != 0 {
-		t.Fatalf("the rule reported %d refusals over the %d-byte line of %d expansions, want none: the line prints no workflow command, so the cost measured is the walk of a line the rule reads whole (issue #902)",
-			len(refusals), len(line), 160)
-	}
-
-	if reference <= 0 || rule <= 0 {
-		t.Fatalf("the rounds timed the rule at %s and its reference at %s: the clock answered no elapsed time for one of them, and a quotient of it would read as a cost the rule never had, so measure again rather than read a zero (issue #902)",
-			rule, reference)
-	}
-
-	units := float64(rule) / float64(reference)
-
-	t.Logf("auditAnnotationRefusals took %s over the %d-byte line, best of %d rounds, against its reference of %d passes over the same line %s: %.1f reference units",
-		rule, len(line), auditAnnotationCostRounds, auditAnnotationCostReferenceRuns, reference, units)
-
-	if units > auditAnnotationCostCeiling {
-		t.Fatalf("auditAnnotationRefusals took %.1f reference units (%s, against %s of %d passes over the same %d-byte line), and the ceiling is %.0f units: auditAnnotationMarkAt tries every number of a mark's missing bytes at every expansion, so a reader that remembers no answer reads one line once per path through its expansions again - about 290 ms at 160 expansions before issue #902's fix, which is some 1,800 times the rule's own time here - and a line a session writes can hold as many expansions as it likes, which would stall the audit's check on it (issue #902)",
-			units, rule, reference, auditAnnotationCostReferenceRuns, len(line), auditAnnotationCostCeiling)
+			if work.Calls <= work.Evaluations {
+				t.Fatalf("auditAnnotationReadMark called markAt %d times and evaluated %d answers over the %d-byte line of the %q mark, want more calls than evaluations: the 160 expansions fan out to the next one and the held reads they leave fan out again, 1,275 calls for :: and 2,071 for ##[ against at most 1,122 and 1,282 evaluations, so a reader whose calls do not exceed its evaluations answered no call it had already answered, or walked another line (issue #902)",
+					work.Calls, work.Evaluations, len(line), mark)
+			}
+		})
 	}
 }
-
-// The numbers of TestAuditAnnotationRefusalsStaysCheap (issue #902).
-const (
-	// auditAnnotationCostRounds is how many times the rule and its reference are timed in turns before the best of each
-	// is read: load only adds time, so one round a burst hit is not the verdict, and the rounds stay few since both
-	// measurements are of the same short line.
-	auditAnnotationCostRounds = 5
-
-	// auditAnnotationCostReferenceRuns is how many linear passes over the timed line make one reference unit: a pass is
-	// about a microsecond, and a unit of a hundred of them is in the rule's own range (about 0.16 ms here), so one
-	// burst of load on either measurement is a comparable part of both and the quotient holds.
-	auditAnnotationCostReferenceRuns = 100
-
-	// auditAnnotationCostCeiling is the reference units the rule may take over the line, and it leaves the memoised
-	// reader about eight times what it measures: 2.4 to 2.5 units over repeated runs on 2026-12-09 (about 0.16 ms of
-	// rule against about 0.066 ms of the passes), where the reader before issue #902's fix took about 290 ms, about
-	// 4,500 units at the units measured here. Under -race the quotient roughly doubles, 2.5 to 4.7 units, so the
-	// ceiling's headroom there is about four. Eight times the sound rule leaves the noise of a loaded machine alone,
-	// and a return to the walk per path through the expansions is far past it whatever unit the machine measures.
-	auditAnnotationCostCeiling = 20.0
-)
 
 // auditAnnotationRefusals judges one step's lines against the rule, the control characters alone and the raw
 // printings of the workflow commands it prints: every ::error, ::warning, ::notice and other ::<name> command on
