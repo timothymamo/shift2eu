@@ -755,6 +755,43 @@ func checkLintShellJob(t *testing.T, jobs map[string][]ciLine) {
 	if !gitleaks {
 		t.Errorf("no step of the lint-shell job runs dev/gitleaks.sh, so CI scans no history for secrets as make lint-core does (docs/adr/0057)")
 	}
+
+	// dev/gitleaks.sh scans the history reachable from HEAD, so the job's
+	// checkout must hold the whole history: a shallow clone, actions/checkout's
+	// default of one commit, would make the scan pass on nothing it should have
+	// read.
+	checkouts := 0
+
+	for _, item := range items {
+		num, uses, ok := ciScalar(item.lines, "uses")
+		if !ok || !strings.HasPrefix(uses, "actions/checkout@") {
+			continue
+		}
+
+		checkouts++
+
+		with, ok := ciBlock(item.lines, "with")
+		if !ok {
+			t.Errorf("line %d: the lint-shell job's checkout step holds no with: block, want fetch-depth: 0: gitleaks reads the whole history, and one commit is no history", num)
+
+			continue
+		}
+
+		depthLine, depth, ok := ciScalar(with, "fetch-depth")
+		if !ok {
+			t.Errorf("line %d: the lint-shell job's checkout step sets no fetch-depth, want fetch-depth: 0: gitleaks scans the history reachable from HEAD, and a shallow clone holds one commit", num)
+
+			continue
+		}
+
+		if depth != "0" {
+			t.Errorf("line %d: the lint-shell job's checkout step sets fetch-depth: %s, want fetch-depth: 0: gitleaks scans the history reachable from HEAD, and a shallow clone holds one commit", depthLine, depth)
+		}
+	}
+
+	if checkouts == 0 {
+		t.Errorf("the lint-shell job's steps hold no actions/checkout step, so the job checks out no history and gitleaks scans nothing")
+	}
 }
 
 // lintStepSettings are the variables only the golangci-lint step's own env:

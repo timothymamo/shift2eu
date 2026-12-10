@@ -156,9 +156,22 @@ func TestMakeLintCoreRunsShellcheckActionlintAndGitleaks(t *testing.T) {
 				t.Errorf("actionlint's arguments (-want +got): it must be handed the shellcheck dev/actionlint.sh found, since actionlint switches its shellcheck check off for one it cannot run:\n%s", diff)
 			}
 
-			wantGitleaks := []string{"git", "--redact", "--no-banner", "."}
-			if diff := cmp.Diff(wantGitleaks, calls[2].Args); diff != "" {
-				t.Errorf("gitleaks's arguments (-want +got): it scans the history and never prints a secret it finds:\n%s", diff)
+			// gitleaks scans the history reachable from HEAD, the range
+			// --log-opts=HEAD names, and never prints a secret it finds. A run over
+			// the whole object database would read commits no branch reaches; the
+			// order after git is the script's own, so only the set is pinned.
+			wantGitleaks := []string{"git", "--log-opts=HEAD", "--redact", "--no-banner"}
+
+			if len(calls[2].Args) == 0 || calls[2].Args[0] != "git" {
+				t.Errorf("gitleaks's arguments are %q, want them to start with git: it scans a git repository\n", calls[2].Args)
+			} else {
+				got, want := slices.Clone(calls[2].Args[1:]), slices.Clone(wantGitleaks[1:])
+				slices.Sort(got)
+				slices.Sort(want)
+
+				if diff := cmp.Diff(want, got); diff != "" {
+					t.Errorf("gitleaks's arguments after git (-want +got): it scans the history reachable from HEAD and never prints a secret it finds:\n%s", diff)
+				}
 			}
 		})
 	}
