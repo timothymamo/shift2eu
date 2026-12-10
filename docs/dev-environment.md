@@ -8,8 +8,9 @@ The agents run inside a [Lima](https://lima-vm.io) virtual machine. The decision
 > template, the host targets that ran on the Mac, the scripts they ran, the agents App's token mint, the
 > notifier, the telemetry and the check of the VM's pins. Set up, update and rebuild the VM from
 > agents-host and its own documentation; this page keeps what concerns this repository. This repository
-> keeps `dev/tofu.sh`, `dev/infra-*`, `dev/worktree.sh`, `dev/shellcheck.sh`, `dev/actionlint.sh` and the
-> gate check `dev/protect-main-check.sh`, and the agents' make targets (`make check`, `make worktree`, ...).
+> keeps `dev/tofu.sh`, `dev/infra-*`, `dev/worktree.sh`, `dev/shellcheck.sh` and `dev/actionlint.sh`, the
+> agents' make targets (`make check`, `make worktree`, ...) and `make gate-check`, which runs agents-host's gate
+> check (issue #918).
 
 ## Why Lima instead of devbox
 
@@ -371,7 +372,8 @@ yours would need another approver, and there is none. Ask the agents for the cha
 reviewer (milestone 4) comments and may request changes; its findings are advice you weigh, its change
 request is yours to dismiss, and it never approves.
 
-**The gate check**, `dev/protect-main-check.sh`, run by its path from the repository root, reads the repository
+**The gate check**, `make gate-check` (`mk/gate-check.mk`), runs agents-host's `protect-main-check.sh` rendered
+for this repository, which this repository held as `dev/protect-main-check.sh` until issue #918. It reads the repository
 `timothymamo/shift2eu` (spelled out, so a fork's remote or `GH_REPO` cannot change what it checks), its
 `Protect main` ruleset, `.github/CODEOWNERS` on `main` and GitHub's CODEOWNERS errors for that file, and
 prints one line per check: `ok:`, `gap:`, or `unverified:` for what this token may not read. A gap is
@@ -382,22 +384,21 @@ request rule, with fewer than 1 required approval or one of the three rules abov
 bypass list missing on a repository admin's token, a token that may bypass `Protect main`
 (`current_user_can_bypass` other than `never`), or a CODEOWNERS file on `main` without rules, without a
 `*` rule, with a rule that has no owner, with an owner other than you, or with errors GitHub reports. The
-`release-tag` skill runs it in its step 2; you can run it whenever you like. Its exit status:
+`release-tag` skill asks you to run it in its step 2; you can run it whenever you like. Its exit status:
 
 | Exit | Means |
 |---|---|
 | 0 | The gate holds |
 | 1 | The gate has gaps: the release-tag skill stops the release |
 | 2 | It could not check: `jq` is not on `PATH` or does not run (`jq at <path> does not run (<its error>)`, checked with `jq -n 1` before the first read, issue #321), a `gh api` read failed (no access), not exactly one ruleset is named `Protect main`, an answer it did not expect, or an argument (it takes none) |
-| 3 | No gap, but a check is `unverified:`: run `dev/protect-main-check.sh` yourself, with your own admin token |
+| 3 | No gap, but a check is `unverified:`: run `make gate-check` yourself, with your own admin token |
 
 GitHub returns a ruleset's bypass list only to a token that may change the ruleset, which the agents App
 never gets (ADR 0031, d): GitHub leaves the list out or returns it empty, and either proves nothing. The
 check therefore reads the repository's `permissions.admin` first, and on a token that is not a repository
-admin it prints `unverified: bypass_actors cannot be verified with this token (not a repository admin):
-run dev/protect-main-check.sh as the maintainer, with your own admin token, from a trusted clone of main (the host
-clone), never the workspace` instead of a verdict. That part is yours, with the token `gh auth login` gives
-you, as runbook step 5 does. (Its make target went with the host targets to agents-host, issue #916.) A
+admin it prints an `unverified:` line for `bypass_actors` instead of a verdict. That part is yours, with
+the token `gh auth login` gives you, as runbook step 5 does. (The script went to agents-host, issues #916
+and #918; `make gate-check` runs its rendered copy.) A
 fine-grained personal token reports your role on the repository in `permissions.admin`, not what the token
 itself may do: without Administration on the token, GitHub leaves the bypass list out and the check reports
 `gap: bypass_actors is missing although this token is a repository admin`. A token that returned `[]` without
@@ -526,7 +527,7 @@ approval of the most recent reviewable push. Leave the bypass list empty.
 ```bash
 # Mac, host clone, logged in to gh as yourself with an admin token
 git -C ~/src/shift2eu-host pull --ff-only
-dev/protect-main-check.sh           # PASS: exits 0, no gap: and no unverified: line
+make gate-check                     # PASS: exits 0, no gap: and no unverified: line
 # FAIL exit 3: the token is not a repository admin; gh auth login and run it again
 # once, by hand, with that same gh auth login token:
 gh api repos/timothymamo/shift2eu/rulesets --jq '.[] | select(.name == "Protect main") | .id'   # the ruleset <id>
@@ -537,7 +538,7 @@ gh pr view <n> --json reviewDecision   # an open agent pull request; PASS: REVIE
 
 *Roll back:* put the `pull_request` rule of `Protect main` back as it was before this step, turning off
 all four settings: required approvals 0, no review from Code Owners, no dismissal of stale approvals, no
-approval of the most recent reviewable push. *Check:* `dev/protect-main-check.sh` reports those review gaps again
+approval of the most recent reviewable push. *Check:* `make gate-check` reports those review gaps again
 and exits 1, and an open agent pull request's `reviewDecision` (`gh pr view <n> --json reviewDecision`)
 is no longer `REVIEW_REQUIRED`.
 
@@ -553,7 +554,7 @@ works in the VM on the App token. Then:
 
 ```bash
 # Mac, host clone
-dev/protect-main-check.sh           # as yourself with an admin token; PASS: exits 0 (no transition flag any more: a gap always fails it)
+make gate-check                     # as yourself with an admin token; PASS: exits 0 (no transition flag any more: a gap always fails it)
 ```
 
 ```bash
@@ -573,7 +574,7 @@ the check after each of its steps, then approve and merge milestone 4.
 # Mac, host clone; <n> is the next pull request
 gh api repos/timothymamo/shift2eu/pulls/<n>/reviews --jq '.[] | .user.login + " " + .state'
 # PASS: the AI review check ran; the reviewer's review is COMMENTED (CHANGES_REQUESTED once you turn change requests on), never APPROVED
-dev/protect-main-check.sh           # as yourself with an admin token; PASS: still exits 0, so only your approval satisfies Protect main
+make gate-check                     # as yourself with an admin token; PASS: still exits 0, so only your approval satisfies Protect main
 ```
 
 ```bash

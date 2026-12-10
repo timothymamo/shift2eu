@@ -615,9 +615,9 @@ func TestEveryDevScriptARecipeRunsIsExecutableInGit(t *testing.T) {
 		}
 	}
 
-	// The scripts the convention was adopted for, by name: make worktree runs this one by path, and the release-tag
-	// skill runs the gate check by its path.
-	for _, script := range []string{"dev/worktree.sh", "dev/protect-main-check.sh"} {
+	// The script the convention was adopted for, by name: make worktree runs this one by path. The gate check,
+	// dev/protect-main-check.sh, went to agents-host (issue #918).
+	for _, script := range []string{"dev/worktree.sh"} {
 		if mode := modes[script]; mode != "100755" {
 			t.Errorf("%s is mode %s in git, not 100755: it is run by its path and shebang, which needs the executable bit (issues #242 and #337)",
 				script, mode)

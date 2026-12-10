@@ -15,11 +15,15 @@ import (
 // variable can send the App's token to another host (ADR 0033).
 const gitHubAPI = "https://api.github.com"
 
-// main's instructions, read from the working directory, main's checkout.
+// main's instructions, read from the working directory, main's checkout. Each
+// skill's SKILL.md is the template's copy, and its project's own rules are in
+// the PROJECT.md beside it (issue #918).
 const (
-	claudeMDPath      = "CLAUDE.md"
-	reviewChangePath  = ".claude/skills/review-change/SKILL.md"
-	securityAuditPath = ".claude/skills/security-audit/SKILL.md"
+	claudeMDPath             = "CLAUDE.md"
+	reviewChangePath         = ".claude/skills/review-change/SKILL.md"
+	reviewChangeProjectPath  = ".claude/skills/review-change/PROJECT.md"
+	securityAuditPath        = ".claude/skills/security-audit/SKILL.md"
+	securityAuditProjectPath = ".claude/skills/security-audit/PROJECT.md"
 )
 
 // The timeouts: GitHub's calls are quick, the model's answer can take minutes.
@@ -106,15 +110,27 @@ func readInstructions() (review.Instructions, error) {
 		return review.Instructions{}, fmt.Errorf("read %s from main's checkout: %w", reviewChangePath, err)
 	}
 
+	reviewChangeProject, err := os.ReadFile(reviewChangeProjectPath)
+	if err != nil {
+		return review.Instructions{}, fmt.Errorf("read %s from main's checkout: %w", reviewChangeProjectPath, err)
+	}
+
 	securityAudit, err := os.ReadFile(securityAuditPath)
 	if err != nil {
 		return review.Instructions{}, fmt.Errorf("read %s from main's checkout: %w", securityAuditPath, err)
 	}
 
+	securityAuditProject, err := os.ReadFile(securityAuditProjectPath)
+	if err != nil {
+		return review.Instructions{}, fmt.Errorf("read %s from main's checkout: %w", securityAuditProjectPath, err)
+	}
+
 	return review.Instructions{
-		ClaudeMD:           string(claudeMD),
-		ReviewChangeSkill:  string(reviewChange),
-		SecurityAuditSkill: string(securityAudit),
+		ClaudeMD:             string(claudeMD),
+		ReviewChangeSkill:    string(reviewChange),
+		ReviewChangeProject:  string(reviewChangeProject),
+		SecurityAuditSkill:   string(securityAudit),
+		SecurityAuditProject: string(securityAuditProject),
 	}, nil
 }
 

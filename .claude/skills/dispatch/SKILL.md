@@ -188,13 +188,12 @@ Everything the maintainer needs to read (runbooks, reviews, branch lists, issue 
 
 ## Notify the maintainer
 
-The maintainer's Telegram digest (issues #644 and #763, ADR 0051) is the current state of what waits on
+The maintainer's Telegram digest is the current state of what waits on
 them, not a log: one entry per PR waiting to be merged and one per open decision, which the notifier sends at
 the weekday slots 10:00, 12:00, 14:00, 16:00 and 18:00 Europe/Amsterdam, plus the immediate entries, sent
 within five minutes (the next tick, at most three per tick) from 10:00 to before 18:00 on a weekday, and
 otherwise leading the next slot's message. Keep it current with exactly one
-call of the installed notifier (installed in the VM from agents-host, issue #916) at each of these, the text
-in the shape shown:
+call of the installed notifier at each of these, the text in the shape shown:
 
 | When | Call |
 |---|---|
@@ -207,7 +206,7 @@ in the shape shown:
 
 - A **blocker** is one of: a CI job that failed again after its one re-run; a unit stuck on something only
   the maintainer can fix; the audit's publish failing twice; a full disk; a free slot that cannot be used
-  because waiting PRs block every queued item (issue #850). A decision is not a blocker.
+  because waiting PRs block every queued item. A decision is not a blocker.
 - **An idle slot** is that fifth blocker: a slot is free (fewer than `<unit limit>` units running) and every
   approved queue item waits on a waiting PR: it needs that PR merged, touches the same files, or
   `<review limit>` is reached. The text names the free slots and the PR numbers, never a branch or unit
@@ -238,5 +237,7 @@ in the shape shown:
   branches come only from memory: their worktrees are gone.
 - Before the machine the deck runs on is rebuilt or resized, confirm no unit is mid-task, check that the
   memory directory holds no credential or customer data, then back it up to `<notes dir>`. Memory is lost
-  with the machine and is keyed by the checkout's path. Once ready, queue `restart-ready` (Notify the
-  maintainer).
+  with the machine and is keyed by the checkout's path. Once ready, say so in your reply to the maintainer.
+  Also queue `restart-ready` (Notify the maintainer).
+
+If `.claude/skills/dispatch/PROJECT.md` exists, read it too before you start: it holds this project's own rules for this skill, and they apply with the ones above.

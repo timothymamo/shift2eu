@@ -1,6 +1,7 @@
 // Pins the repository files the Protect main gate rests on (PRD #161 milestones 2 and 3): the gate check,
-// which the maintainer runs and the release-tag skill runs before a release, with no transition flag any more -
-// the switch-over is done, so a gap always fails; .github/CODEOWNERS, which names the
+// make gate-check (agents-host's protect-main-check.sh, since issue #918), which the maintainer runs when the
+// release-tag skill asks before a release, with no transition flag any more - the switch-over is done, so a gap
+// always fails; .github/CODEOWNERS, which names the
 // maintainer for every path and nobody else; and .github/renovate.json5, which never automerges, so a Renovate
 // pull request needs the maintainer's approval like any other.
 package devenv_test
@@ -16,6 +17,9 @@ const (
 	codeownersPath = ".github/CODEOWNERS"
 	renovatePath   = ".github/renovate.json5"
 )
+
+// gateMaintainer is the one code owner the gate accepts: the maintainer, whose approval Protect main requires.
+const gateMaintainer = "@timothymamo"
 
 // codeownersRule is one rule of a CODEOWNERS file: the pattern and the owners after it.
 type codeownersRule struct {
@@ -45,14 +49,18 @@ func parseCodeowners(body string) []codeownersRule {
 	return rules
 }
 
-// The release-tag skill runs the same gate check in its step 2, so a maintainer who reads it reads the same
-// contract the script has.
-const releaseTagSkill = ".claude/skills/release-tag/SKILL.md"
+// The release-tag skill asks the maintainer for the same gate check in its step 2 (SKILL.md, the template's
+// copy), and its PROJECT.md states the contract the check must hold for shift2eu, so a maintainer who reads them
+// reads the same contract the check has (issue #918).
+var releaseTagSkillFiles = []string{
+	".claude/skills/release-tag/SKILL.md",
+	".claude/skills/release-tag/PROJECT.md",
+}
 
 // TestMakefileOffersNoGateTransition pins that the transition flag PRD #161 milestone 3 removed has no way back in
 // through the Makefile: no variable through which a run could ask the gate check to let a gap through. The gate
-// check itself is dev/protect-main-check.sh, run by its path (its make target went with the host targets, issue
-// #916), and it refuses --transition like any other argument (TestProtectMainCheckRejectsTheTransitionFlag).
+// check itself is make gate-check (mk/gate-check.mk), which runs agents-host's protect-main-check.sh rendered for
+// shift2eu (issue #918).
 func TestMakefileOffersNoGateTransition(t *testing.T) {
 	t.Parallel()
 
@@ -70,25 +78,30 @@ func TestMakefileOffersNoGateTransition(t *testing.T) {
 }
 
 // TestReleaseTagSkillRunsTheGateCheckWithoutATransitionFlag pins the other place the contract is written down:
-// the release-tag skill's step 2 runs dev/protect-main-check.sh and acts on its exit status, so it must not tell a
-// maintainer or an agent to quote a `transition:` line, nor offer GATE_TRANSITION or --transition as an option
-// (PRD #161 milestone 3).
+// the release-tag skill's step 2 has the maintainer run make gate-check and waits for it to exit 0, so neither the
+// skill nor its PROJECT.md may tell a maintainer or an agent to quote a `transition:` line, nor offer
+// GATE_TRANSITION or --transition as an option (PRD #161 milestone 3).
 func TestReleaseTagSkillRunsTheGateCheckWithoutATransitionFlag(t *testing.T) {
 	t.Parallel()
 
-	body := readRepoFile(t, releaseTagSkill)
+	var all strings.Builder
 
-	if !strings.Contains(body, "dev/protect-main-check.sh") {
-		t.Errorf("%s no longer runs the gate check, so this test cannot pin how the skill reads its result (PRD #161 milestone 2)", releaseTagSkill)
-	}
+	for _, name := range releaseTagSkillFiles {
+		body := readRepoFile(t, name)
+		all.WriteString(body)
 
-	for _, forbidden := range []string{"--transition", "GATE_TRANSITION", "transition:"} {
-		for i, line := range strings.Split(body, "\n") {
-			if strings.Contains(line, forbidden) {
-				t.Errorf("%s:%d still mentions %q: the transition mode is gone (PRD #161 milestone 3), so the gate check fails on any gap and has no line of a fourth kind to quote: %s",
-					releaseTagSkill, i+1, forbidden, strings.TrimSpace(line))
+		for _, forbidden := range []string{"--transition", "GATE_TRANSITION", "transition:"} {
+			for i, line := range strings.Split(body, "\n") {
+				if strings.Contains(line, forbidden) {
+					t.Errorf("%s:%d still mentions %q: the transition mode is gone (PRD #161 milestone 3), so the gate check fails on any gap and has no line of a fourth kind to quote: %s",
+						name, i+1, forbidden, strings.TrimSpace(line))
+				}
 			}
 		}
+	}
+
+	if !strings.Contains(all.String(), "make gate-check") {
+		t.Errorf("%v no longer ask for the gate check, so this test cannot pin how the skill reads its result (PRD #161 milestone 2)", releaseTagSkillFiles)
 	}
 }
 
