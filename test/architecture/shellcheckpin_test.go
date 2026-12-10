@@ -30,8 +30,8 @@ var shellcheckDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // release, SHELLCHECK_SHA256 is the 64-digit SHA-256 of the asset that release
 // names for the runner's architecture, and every digest's renovate digestVersion
 // is the version itself, the one comment Renovate moves the digest with. CI
-// installs that release and refuses the runner's own, so the lint-shell job's
-// findings are the ones make lint finds, at one shellcheck and one digest.
+// installs that release and verifies one digest, never the runner's
+// preinstalled shellcheck.
 func TestShellcheckPinsAgree(t *testing.T) {
 	t.Parallel()
 
