@@ -2251,11 +2251,11 @@ The VM can verify, run and build the shift2eu image, as the VM user, with no roo
 | `cosign` (v3 or later) | the image's signature |
 | `gh` from its release | `gh attestation verify`, which Ubuntu's older `gh` lacks |
 | `crane` | resolving a tag to its digest without pulling the image |
-| `shellcheck` | `make lint`'s shell script lint, and actionlint's check of the workflows' `run:` scripts ([ADR 0022](adr/0022-lint-shell-scripts-and-workflows-with-shellcheck-and-actionlint.md)) |
+| `shellcheck` | `make lint-core`'s shell script lint, and actionlint's check of the workflows' `run:` scripts ([ADR 0022](adr/0022-lint-shell-scripts-and-workflows-with-shellcheck-and-actionlint.md)) |
 
 Their pins, how each one is verified and how a pin is updated live in agents-host. A VM without
-shellcheck makes `make lint` fail with `shellcheck is not installed: re-provision the VM or see
-docs/contributing/development.md`.
+shellcheck makes `make lint-core` fail with `shellcheck is not installed: report it to the maintainer
+(docs/dev-environment.md, docs/contributing/development.md)`.
 
 containerd and BuildKit run **rootless**, as the systemd user services `containerd.service` and
 `buildkit.service`, started at boot like the deck's daemon. Check them, then run the

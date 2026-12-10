@@ -6,18 +6,28 @@
 package devenv_test
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-// writeClone writes a clone of the repository's Makefile at dir and makes it a git repository of its own, so a
-// recipe that asks git runs against the clone, never the worktree the tests run from, and returns dir.
+// writeClone writes a clone of the repository's Makefile and the mk/ files it includes at dir and makes it a git
+// repository of its own, so a recipe that asks git runs against the clone, never the worktree the tests run from,
+// and returns dir.
 func writeClone(t *testing.T, dir string) string {
 	t.Helper()
 
-	writeFileMode(t, filepath.Join(dir, makefilePath), []byte(readRepoFile(t, makefilePath)), 0o600)
+	readMakeSources(t) // fails when the Makefile includes another set of mk/ files than makeSourcePaths names
+
+	if err := os.MkdirAll(filepath.Join(dir, "mk"), 0o700); err != nil {
+		t.Fatalf("create %s: %v", filepath.Join(dir, "mk"), err)
+	}
+
+	for _, rel := range makeSourcePaths {
+		writeFileMode(t, filepath.Join(dir, rel), []byte(readRepoFile(t, rel)), 0o600)
+	}
 
 	init := exec.Command("git", "init", "--quiet", dir)
 	init.Env = envList(map[string]string{

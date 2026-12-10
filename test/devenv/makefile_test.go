@@ -113,7 +113,7 @@ func TestDevScriptsRunThroughShellOrPathMatchesWholeCommands(t *testing.T) {
 func TestMakefileRunsNoDevScriptThroughShOrDotSlash(t *testing.T) {
 	t.Parallel()
 
-	recipes := makeRecipes(t, readRepoFile(t, makefilePath))
+	recipes := makeRecipes(t, readMakeSources(t))
 
 	// Only a broken makeRecipes trips this, never a Makefile change on its own: it is kept so that such a parser
 	// cannot make the test pass on nothing (issue #396, item 6).
@@ -140,7 +140,7 @@ var hostOnlyCommands = []string{"limactl", "launchctl", "sudo", "ssh"}
 func TestMakefileHasNoHostTargets(t *testing.T) {
 	t.Parallel()
 
-	body := readRepoFile(t, makefilePath)
+	body := readMakeSources(t)
 	recipes := makeRecipes(t, body)
 
 	if len(recipes) == 0 {
@@ -563,23 +563,28 @@ func TestContinuedRecipeCommentsMatchesOnlyACommentInsideAContinuedCommand(t *te
 // /usr/bin/make) hands such a line to the shell joined with the line above it, where the `#` comments out the rest of
 // the recipe: the command ends there, silently and with exit 0. GNU Make 4.4 (the VM, CI) runs the same recipe fine,
 // so only this check can see it. A comment that explains a recipe belongs above the target, as a make comment, or in
-// the docs.
+// the docs. Each file make reads for the Makefile is checked on its own (the mk/ files it includes, docs/adr/0057),
+// so an offender is named by its own file and line.
 func TestMakefileHasNoCommentInsideAContinuedRecipe(t *testing.T) {
 	t.Parallel()
 
-	comments := continuedRecipeComments(readRepoFile(t, makefilePath))
-	if len(comments) == 0 {
-		return
+	readMakeSources(t) // fails when the Makefile includes another set of mk/ files than makeSourcePaths names
+
+	for _, rel := range makeSourcePaths {
+		comments := continuedRecipeComments(readRepoFile(t, rel))
+		if len(comments) == 0 {
+			continue
+		}
+
+		var offenders []string
+
+		for _, comment := range comments {
+			offenders = append(offenders, fmt.Sprintf("%s:%d: %s", rel, comment.Line, comment.Text))
+		}
+
+		t.Errorf("%s has a `#` recipe line inside a backslash-continued command:\n%s\n\nGNU Make 3.81 (macOS /usr/bin/make) joins such a line to the line above it and the shell comments out the rest of the recipe, so the recipe ends silently with exit 0 and every step after the comment never runs; GNU Make 4.4 runs it fine, so no test on the VM sees it (issue #437). Move the comment above the target as a make comment, or into the docs' text",
+			rel, strings.Join(offenders, "\n"))
 	}
-
-	var offenders []string
-
-	for _, comment := range comments {
-		offenders = append(offenders, fmt.Sprintf("%s:%d: %s", makefilePath, comment.Line, comment.Text))
-	}
-
-	t.Errorf("%s has a `#` recipe line inside a backslash-continued command:\n%s\n\nGNU Make 3.81 (macOS /usr/bin/make) joins such a line to the line above it and the shell comments out the rest of the recipe, so the recipe ends silently with exit 0 and every step after the comment never runs; GNU Make 4.4 runs it fine, so no test on the VM sees it (issue #437). Move the comment above the target as a make comment, or into the docs' text",
-		makefilePath, strings.Join(offenders, "\n"))
 }
 
 // TestEveryDevScriptARecipeRunsIsExecutableInGit pins the other half of the convention (issues #242 and #337): a
@@ -591,7 +596,7 @@ func TestEveryDevScriptARecipeRunsIsExecutableInGit(t *testing.T) {
 
 	modes := gitFileModes(t, "dev")
 
-	recipes := makeRecipes(t, readRepoFile(t, makefilePath))
+	recipes := makeRecipes(t, readMakeSources(t))
 
 	for _, name := range slices.Sorted(maps.Keys(recipes)) {
 		for _, script := range devScriptsIn(recipes[name]) {

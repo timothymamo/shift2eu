@@ -1,6 +1,8 @@
 # 0022. Lint shell scripts with shellcheck and workflows with actionlint
 
-- Status: Accepted
+- Status: Accepted. Superseded in part by [0057](0057-split-the-makefile-into-the-template-core-and-mk-files.md):
+  actionlint is no longer a tool of `tools/go.mod`, which is gone, but a release `dev/actionlint.sh` pins
+  by version and SHA-256, and shellcheck and actionlint run in `make lint-core`, not `make lint`.
 - Date: 2026-11-12
 
 ## Context

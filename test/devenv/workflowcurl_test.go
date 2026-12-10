@@ -17,8 +17,9 @@ const (
 	// auditWorkflow is the scheduled security audit (ADR 0040): it downloads its pinned tools, the audit's
 	// sandbox packages and, in its publish job, the two tools it scans with. Its budgets, sized in PR #801 from
 	// the real asset sizes at a slowest rate of about 0.5 MB/s, with curls that do not retry (so no
-	// --retry-max-time): the checks job's download step gives gitleaks 60 s, osv-scanner 120, zizmor 60, age 60,
-	// scorecard 60, cosign 180 and trivy 120, 660 s, plus the trivy database's timeout 10m, 1260 s of its 25
+	// --retry-max-time): the checks job's download step gives gitleaks 60 s, osv-scanner 120, zizmor 60,
+	// actionlint 30 (docs/adr/0057), age 60, scorecard 60, cosign 180 and trivy 120, 690 s, plus the trivy
+	// database's timeout 10m and govulncheck's install timeout 3m, 1470 s of its 25
 	// minutes (1500 s); the model job's install step gives the bubblewrap and socat .debs and age 120 s each, 360
 	// s of 1200 s; the publish job's download step gives gitleaks and age 120 s each, 240 s of 600 s. The test
 	// reads these numbers from the workflow, never from here: this comment only says why they are what they are.

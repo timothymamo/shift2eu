@@ -56,7 +56,7 @@ const releaseTagSkill = ".claude/skills/release-tag/SKILL.md"
 func TestMakefileOffersNoGateTransition(t *testing.T) {
 	t.Parallel()
 
-	body := readRepoFile(t, makefilePath)
+	body := readMakeSources(t)
 
 	if transition, ok := makeVariable(body, "GATE_TRANSITION"); ok {
 		t.Errorf("%s still assigns GATE_TRANSITION (%q): the transition mode is gone, so the gate check fails on any gap, always, and a variable that could pass a gap would let a release through it (PRD #161 milestone 3)",

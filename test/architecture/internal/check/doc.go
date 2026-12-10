@@ -163,7 +163,9 @@
 // inherit. Every secret, variable, github.token and App token output is read on
 // the one line its step's spec allows, every Go command after the module
 // download runs with GOFLAGS=-mod=readonly GOPROXY=off, every tool version has
-// a Renovate comment and every downloaded one a SHA-256. Two ciphertexts
+// a Renovate comment and every downloaded one a SHA-256, and each tool later
+// steps run by name (gitleaks, osv-scanner, zizmor, actionlint) is fetched by
+// a curl and guarded by its pin (issue #918 item 1). Two ciphertexts
 // cross, by exact name with a one-day retention. The raw lines also hold the
 // model job free of every check and container, so a document the YAML reader
 // refuses still draws the message that names them, and hold it to

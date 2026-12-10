@@ -71,17 +71,17 @@ jobs:
         env:
           SHIFT2EU_LINT_PROBES: require
 
-  # shellcheck on every shell script git tracks, and actionlint on the workflows, which hands their run:
-  # scripts to the same shellcheck (issue #164, ADR 0022), as make lint runs them. Neither depends on the
-  # target, so they run once, in a job of their own that the Lint check needs. shellcheck is the release
-  # this job pins below, by version and SHA-256 (test/architecture holds the version, the digest and its
-  # digestVersion consistent, issue #913), never the runner's preinstalled one; actionlint is the tool
-  # tools/go.mod pins, verified by tools/go.sum, a module of its own so its requirements stay out of the
-  # shipped module's (ADR 0022).
+  # make lint-core's three checks: shellcheck on every shell script git tracks, actionlint on the workflows,
+  # which hands their run: scripts to the same shellcheck (issue #164, ADR 0022), and gitleaks on the git
+  # history (docs/adr/0057). None depends on the target, so they run once, in a job of their own that the
+  # Lint check needs. shellcheck is the release this job pins below, by version and SHA-256 (test/architecture
+  # holds the version, the digest and its digestVersion consistent, issue #913), never the runner's
+  # preinstalled one; actionlint and gitleaks are the releases dev/actionlint.sh and dev/gitleaks.sh pin and
+  # fetch, each checked by SHA-256 before it runs (docs/adr/0057).
   lint-shell:
     name: Lint shell scripts and workflows
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
       # renovate: datasource=github-releases depName=koalaman/shellcheck
       SHELLCHECK_VERSION: "v0.12.0"
@@ -90,15 +90,11 @@ jobs:
       # renovate: datasource=github-release-attachments depName=koalaman/shellcheck digestVersion=v0.12.0
       SHELLCHECK_SHA256: "11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e"
     steps:
+      # fetch-depth: 0: gitleaks reads the whole history.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # cache: false, as lint-target's: no entry is saved here that a job could restore if its own cache
-      # were ever turned on (key: runner OS and architecture, Go release, go.sum; issue #627, ADR 0040).
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false
+          fetch-depth: 0
       - name: Install the pinned shellcheck
         run: |
           set -euo pipefail
@@ -108,7 +104,8 @@ jobs:
           fi
           name="shellcheck-${SHELLCHECK_VERSION}"
           asset="${name}.linux.x86_64.tar.gz"
-          # Worst case 120 + 120 = 240 s, below the job's 10 minutes (issue #795).
+          # Worst case 120 + 120 = 240 s each for shellcheck, actionlint and gitleaks (issue #795), plus the
+          # history scan: under the job's 15 minutes.
           curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 20 --max-time 120 --retry-max-time 120 -o "${RUNNER_TEMP}/${asset}" \
             "https://github.com/koalaman/shellcheck/releases/download/${SHELLCHECK_VERSION}/${asset}"
           if ! echo "${SHELLCHECK_SHA256}  ${RUNNER_TEMP}/${asset}" | sha256sum -c --strict -; then
@@ -132,6 +129,8 @@ jobs:
           dev/shellcheck.sh
       - name: actionlint the workflows
         run: dev/actionlint.sh
+      - name: gitleaks the history
+        run: dev/gitleaks.sh
 
   # Lint is a required status check, and a matrix reports one check per entry under its own name: this
   # job reports the whole matrix and lint-shell as the one Lint check, and fails unless every entry and
@@ -175,9 +174,7 @@ jobs:
           go-version-file: go.mod
           cache: false
       - name: go.mod is tidy
-        run: |
-          go mod tidy -diff
-          go -C tools mod tidy -diff
+        run: go mod tidy -diff
       # Node for TestPiEnvDenyExtensionLoads (issue #548, ADR 0044), which loads pi's deny extension with
       # Node's own type stripping, a stricter stand-in for pi's jiti loader: a top level that throws fails
       # both. The workflow pins it itself, in NODE_VERSION below, with its own Renovate comment (issue
@@ -224,7 +221,7 @@ jobs:
       - name: End-to-end tests
         run: make test-e2e
       # The inventory scripts' rows again under bash 3.2.57, macOS /bin/bash's release (issue #848): the
-      # runner's bash 5 hides bash 3.2's differences. make test-bash32 copies bash out of the Makefile's
+      # runner's bash 5 hides bash 3.2's differences. make test-bash32 copies bash out of mk/shift2eu.mk's
       # pinned bash image with docker, in a container with no network.
       - name: Inventory scripts under bash 3.2
         run: make test-bash32
@@ -257,7 +254,7 @@ jobs:
         run: .github/scripts/verify-archives.sh
 
   # The site's headless-browser smoke test (PRD #297 milestones 2 and 3, docs/adr/0036): make test-browser
-  # serves the bundle make site built and this job unpacked, runs the headless Chromium the Makefile pins by
+  # serves the bundle make site built and this job unpacked, runs the headless Chromium mk/shift2eu.mk pins by
   # digest with the host network and DevTools on 127.0.0.1 only, on a random port, and drives the bundle
   # served from a local httptest origin. The test never touches the internet; the image pull is the job's
   # only download beyond Go's.

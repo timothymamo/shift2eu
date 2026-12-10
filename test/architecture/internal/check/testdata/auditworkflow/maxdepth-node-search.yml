@@ -103,6 +103,12 @@ jobs:
           ZIZMOR_VERSION: v1.19.0
           # renovate: datasource=github-release-attachments depName=zizmorcore/zizmor digestVersion=v1.19.0
           ZIZMOR_SHA256: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          # The release dev/actionlint.sh pins (docs/adr/0057); ACTIONLINT_SHA256 is its
+          # linux_amd64 archive's.
+          # renovate: datasource=github-releases depName=rhysd/actionlint
+          ACTIONLINT_VERSION: v1.7.11
+          # renovate: datasource=github-release-attachments depName=rhysd/actionlint digestVersion=v1.7.11
+          ACTIONLINT_SHA256: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
           # renovate: datasource=github-releases depName=FiloSottile/age
           AGE_VERSION: v1.3.1
           # renovate: datasource=github-release-attachments depName=FiloSottile/age digestVersion=v1.3.1
@@ -147,6 +153,12 @@ jobs:
             exit 1
           fi
           tar -C "${bin}" -xzf "${RUNNER_TEMP}/zizmor.tar.gz" zizmor
+          curl -fsSLo "${RUNNER_TEMP}/actionlint.tar.gz" "https://github.com/rhysd/actionlint/releases/download/${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION#v}_linux_amd64.tar.gz"
+          if ! echo "${ACTIONLINT_SHA256}  ${RUNNER_TEMP}/actionlint.tar.gz" | sha256sum --check --strict -; then
+            echo "::error title=Audit checks::actionlint's checksum differs from its pin: see runbook step 11"
+            exit 1
+          fi
+          tar -C "${bin}" -xzf "${RUNNER_TEMP}/actionlint.tar.gz" actionlint
           curl -fsSLo "${RUNNER_TEMP}/age.tar.gz" "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION#v}-linux-amd64.tar.gz"
           if ! echo "${AGE_SHA256}  ${RUNNER_TEMP}/age.tar.gz" | sha256sum --check --strict -; then
             echo "::error title=Audit checks::age's checksum differs from its pin: see runbook step 11"
@@ -161,7 +173,6 @@ jobs:
         run: |
           set -euo pipefail
           go mod download
-          go -C tools mod download
       # Rows 3 to 5. A finding is data for the model, not a failure of the job: each tool's output, its
       # stderr and its exit code go to the results directory, and the model triages them. Every tool run is
       # under a timeout of its own that records the check "not run", so that a tool that hangs is the check
@@ -187,15 +198,6 @@ jobs:
           elif [ "${rc}" -ne 0 ]; then
             echo "dependencies tool-failed" >> "${results}/not-run.txt"
           fi
-          rc=0
-          GOFLAGS=-mod=readonly GOPROXY=off timeout 8m govulncheck -C tools -format json github.com/rhysd/actionlint/cmd/actionlint > "${out}/tools.json" 2> "${out}/tools.stderr" || rc=$?
-          echo "${rc}" > "${out}/tools.exit"
-          if [ "${rc}" -eq 124 ]; then
-            echo "dependencies timed-out" >> "${results}/not-run.txt"
-            echo "dependencies: the tools module scan timed out after 8 minutes" >> "${results}/limits.txt"
-          elif [ "${rc}" -ne 0 ]; then
-            echo "dependencies tool-failed" >> "${results}/not-run.txt"
-          fi
       - name: osv-scanner
         timeout-minutes: 20
         run: |
@@ -209,15 +211,6 @@ jobs:
           if [ "${rc}" -eq 124 ]; then
             echo "dependencies timed-out" >> "${results}/not-run.txt"
             echo "dependencies: the repository scan timed out after 8 minutes" >> "${results}/limits.txt"
-          elif [ "${rc}" -ne 0 ] && [ "${rc}" -ne 1 ]; then
-            echo "dependencies tool-failed" >> "${results}/not-run.txt"
-          fi
-          rc=0
-          timeout 8m osv-scanner scan source --recursive tools > "${out}/tools.json" 2> "${out}/tools.stderr" || rc=$?
-          echo "${rc}" > "${out}/tools.exit"
-          if [ "${rc}" -eq 124 ]; then
-            echo "dependencies timed-out" >> "${results}/not-run.txt"
-            echo "dependencies: the tools scan timed out after 8 minutes" >> "${results}/limits.txt"
           elif [ "${rc}" -ne 0 ] && [ "${rc}" -ne 1 ]; then
             echo "dependencies tool-failed" >> "${results}/not-run.txt"
           fi
@@ -264,7 +257,8 @@ jobs:
           out="${results}/workflows"
           mkdir -p "${out}"
           rc=0
-          GOFLAGS=-mod=readonly GOPROXY=off timeout 5m go -C tools run github.com/rhysd/actionlint/cmd/actionlint ../.github/workflows > "${out}/actionlint.json" 2> "${out}/actionlint.stderr" || rc=$?
+          # The release dev/actionlint.sh pins, as the download step checked it, which finds .github/workflows itself.
+          timeout 5m actionlint -format '{{json .}}' > "${out}/actionlint.json" 2> "${out}/actionlint.stderr" || rc=$?
           echo "${rc}" > "${out}/actionlint.exit"
           if [ "${rc}" -eq 124 ]; then
             echo "workflows timed-out" >> "${results}/not-run.txt"
@@ -1183,7 +1177,7 @@ jobs:
           if [ -n "${last}" ]; then
             base="$(git log -1 --format=%H -- "${last}")"
             printf 'last_report=%s\nbase=%s\n' "${last}" "${base}" > "${out}/dependencies.txt"
-            git diff "${base}" "${GITHUB_SHA}" -- go.mod go.sum tools/go.mod tools/go.sum Dockerfile .github/workflows .github/claude-code.yaml infra/tofu.yaml > "${out}/dependencies.diff"
+            git diff "${base}" "${GITHUB_SHA}" -- go.mod go.sum dev/actionlint.sh dev/gitleaks.sh Dockerfile .github/workflows .github/claude-code.yaml infra/tofu.yaml > "${out}/dependencies.diff"
           else
             echo "no earlier report" > "${out}/dependencies.txt"
           fi
