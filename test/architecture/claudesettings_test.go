@@ -1254,13 +1254,14 @@ func claudeDeclaredMakeTargets(sources map[string]string) map[string]struct{} {
 
 // claudeMakeRuleContent returns the content of a `Bash` rule that runs make, in any word of it, and reports false for
 // a rule that names make nowhere: another tool's rule, or one whose word only starts with make's letters
-// (`makefile-check`), which runs no make. A word names make as `make` or `gmake`, with or without the path in front of
-// it (`/usr/bin/make`), and as `make*` or `make:*`, the CLI's prefix form - a star in the word's place matches every
-// make invocation, every flag included - so a rule that writes make after an assignment, behind `env` or `cd`, after
-// its own path or later in a compound command runs make as surely as one that starts with it. The word is read
-// without the star a pattern puts in front of it and after its last `/`, which is why `Bash(*make check*)` and
-// `Bash(/usr/bin/make test *)` are make rules too. A rule whose argument is the word make (`Bash(go build -o make
-// *)`) is a make rule here as well: that is a false positive, accepted on purpose, because the guard fails closed.
+// (`makefile-check`), which runs no make. A word names make as `make` or `gmake`, in any spelling of it (issue #918,
+// review round 4; claudeWordRunsMake reads them): with or without the path in front of it (`/usr/bin/make`), behind
+// the stars a pattern puts around it (`**make`, `make*`, `.*make`), behind an assignment's `=` or the prefix form's
+// `:` (`make=*`, `MAKE=x`, `make:*`, `gmake:*`), with quotes or a backslash inside it (`"make"`, `'make'`, `mak\e`),
+// and in any case (`MAKE`) - so a rule that writes make after an assignment, behind `env` or `cd`, after its own path
+// or later in a compound command runs make as surely as one that starts with it. A rule whose argument is the word
+// make (`Bash(go build -o make *)`) is a make rule here as well: that is a false positive, accepted on purpose,
+// because the guard fails closed.
 func claudeMakeRuleContent(rule string) (string, bool) {
 	content, ok := claudeBashRuleContent(rule)
 	if !ok {
@@ -1268,13 +1269,7 @@ func claudeMakeRuleContent(rule string) (string, bool) {
 	}
 
 	for _, word := range strings.Fields(content) {
-		word = strings.TrimPrefix(word, "*")
-
-		if slash := strings.LastIndexByte(word, '/'); slash >= 0 {
-			word = word[slash+1:]
-		}
-
-		if word == "make" || word == "gmake" || strings.HasPrefix(word, "make*") || strings.HasPrefix(word, "make:") {
+		if claudeWordRunsMake(word) {
 			return content, true
 		}
 	}
@@ -1282,9 +1277,38 @@ func claudeMakeRuleContent(rule string) (string, bool) {
 	return "", false
 }
 
+// claudeWordRunsMake reports whether one word of a rule's content names make, read by its spelling rather than by the
+// pattern it is part of (issue #918, review round 4): the stars in front of it and the one after it come off, the
+// quotes and backslashes inside it are dropped, an assignment's `=` or the prefix form's `:` and a path's last `/` are
+// cut away, and what is left is `make` or `gmake` in any case. `**make`, `make*`, `make:*`, `make=*`, `gmake:*`,
+// `"make"`, `'make'`, `mak\e`, `MAKE`, `.*make` and `/usr/bin/make` are each a make word this way; `makefile-check`
+// is none, since its name is longer, while a word that holds make only after a star (`re*make`) reads as make - a false
+// positive accepted on purpose, as the guard fails closed.
+func claudeWordRunsMake(word string) bool {
+	word = strings.TrimLeft(word, "*")
+	word = strings.Map(func(character rune) rune {
+		if character == '"' || character == '\'' || character == '\\' {
+			return -1
+		}
+
+		return character
+	}, word)
+	word = strings.TrimSuffix(word, "*")
+
+	if cut := strings.IndexAny(word, ":="); cut >= 0 {
+		word = word[:cut]
+	}
+
+	if slash := strings.LastIndexAny(word, "/*"); slash >= 0 {
+		word = word[slash+1:]
+	}
+
+	return strings.EqualFold(word, "make") || strings.EqualFold(word, "gmake")
+}
+
 // claudeMakeRuleTarget returns the one target word a rule of exactly `make <target>` names after make, and reports
 // false for anything else: make behind another word, a second word, a wildcard over the target (`make *`, `make test
-// *`), the `:*` suffix Claude Code reads as a prefix, a flag in the target's place (`make -p`) and no target at all
+// *`), the CLI's `:*` suffix, a flag in the target's place (`make -p`) and no target at all
 // (`make`). Each of those is a wider rule, which grants every flag of the target it names, `-p` among them - and
 // `make -p` prints make's database, the environment's keys in it (CLAUDE.md rule 3) - where the deny list's
 // `Bash(make -p*)` reaches only a flag in make's first position.
@@ -1305,36 +1329,82 @@ func claudeMakeRuleWiderFinding(rule string) string {
 	return fmt.Sprintf("%s is not exactly `make <one declared target>`: a wider rule grants every flag of that target, -p included, which prints make's database and the environment's keys with it (CLAUDE.md rule 3)", rule)
 }
 
+// claudeMakeProbes returns the commands a make rule wider than one target reaches, which the guard reads a rule that
+// spells make nowhere against (issue #918, review round 4): `make -p` and `gmake -p`, the database print itself, and
+// for every target the make sources declare the same print through that target - `make <target> -p`, behind an
+// assignment (`X=1 make <target> -p`), behind `env`, and after make's own path - so `Bash(env *)`, which spells make
+// nowhere, is refused by what it reaches rather than by what its words say. The list is sorted and no finding names a
+// probe, so a map's order reaches no output.
+func claudeMakeProbes(targets map[string]struct{}) []string {
+	probes := []string{"gmake -p", "make -p"}
+
+	names := make([]string, 0, len(targets))
+
+	for target := range targets {
+		names = append(names, target)
+	}
+
+	slices.Sort(names)
+
+	for _, target := range names {
+		probes = append(probes,
+			"../usr/bin/make "+target+" -p",
+			"X=1 make "+target+" -p",
+			"env make "+target+" -p",
+			"make "+target+" -p",
+		)
+	}
+
+	return probes
+}
+
 // claudeAllowRulesNamingNoMakeTarget returns one finding per allow entry that runs make and is not exactly
-// `make <one declared target>`: a wider entry (make behind another word, a path, an assignment or `gmake`, a second
-// word, a wildcard, the CLI's `:*` suffix, a flag in the target's place, no target at all) gets
-// claudeMakeRuleWiderFinding's wording, and one whose single target word no target declaration of the make sources
-// holds reads as permission for the target its speller meant and grants a make invocation that fails. The pass is the
-// one shape this guard cannot be widened past: the whole content is make and one declared target's word, and nothing
-// after it.
+// `make <one declared target>`, in two layers that both fail closed (issue #918, review round 4): a rule that spells
+// make, in any of the spellings claudeWordRunsMake reads (make behind another word, a path, an assignment, `env` or
+// `gmake`, in capitals, quoted or escaped), a second word, a wildcard, the CLI's `:*` suffix, a flag in the target's
+// place and no target at all gets claudeMakeRuleWiderFinding's wording, and so does a rule that spells make nowhere
+// but reaches one of claudeMakeProbes - `Bash(env *)`, which hands `env make <target> -p` back - since what it reaches
+// is what it grants. One whose single target word no target declaration of the make sources holds reads as permission
+// for the target its speller meant and grants a make invocation that fails. The pass is the one shape this guard cannot
+// be widened past: the whole content is make and one declared target's word, and nothing after it, which reaches no
+// probe either.
 func claudeAllowRulesNamingNoMakeTarget(allow []string, targets map[string]struct{}) []string {
 	// The findings stay nil when every entry names a declared target, so a passing row compares equal to the table's
 	// empty want.
 	var findings []string
 
+	// The commands a wider make rule reaches, which refuse a rule that spells make nowhere.
+	probes := claudeMakeProbes(targets)
+
 	for _, rule := range allow {
-		content, ok := claudeMakeRuleContent(rule)
+		content, ok := claudeBashRuleContent(rule)
 		if !ok {
 			continue
 		}
 
-		word, ok := claudeMakeRuleTarget(content)
-		if !ok {
+		if word, ok := claudeMakeRuleTarget(content); ok {
+			if _, declared := targets[word]; declared {
+				continue
+			}
+
+			findings = append(findings, fmt.Sprintf("%s names the word %q, which no target declaration of the Makefile or the mk/ files it includes holds", rule, word))
+
+			continue
+		}
+
+		if _, ok := claudeMakeRuleContent(rule); ok {
 			findings = append(findings, claudeMakeRuleWiderFinding(rule))
 
 			continue
 		}
 
-		if _, declared := targets[word]; declared {
-			continue
-		}
+		for _, probe := range probes {
+			if claudeBashRuleMatches(content, probe) {
+				findings = append(findings, claudeMakeRuleWiderFinding(rule))
 
-		findings = append(findings, fmt.Sprintf("%s names the word %q, which no target declaration of the Makefile or the mk/ files it includes holds", rule, word))
+				break
+			}
+		}
 	}
 
 	return findings
@@ -1352,6 +1422,13 @@ func claudeAllowRulesNamingNoMakeTarget(allow []string, targets map[string]struc
 // round 3) - make after its own path, behind an assignment, `MAKEFLAGS` or `env`, later in a compound command, inside
 // a wildcard, as `gmake`, and as the CLI's `Bash(make:*)` prefix form. `make -p` prints the environment's keys
 // (CLAUDE.md rule 3), and the deny list's `Bash(make -p*)` reaches only a flag in make's first position.
+//
+// Round 4 widened the read on two sides, and the rows hold both (issue #918, review round 4): a word that spells make
+// without spelling it plainly - `Bash(gmake*)`, `Bash(gmake:*)`, `Bash(**make check)`, `Bash("make" *)`, `Bash('make'
+// *)`, `Bash(mak\e *)`, `Bash(.*make test *)`, `Bash(MAKE test *)`, `Bash(make=*)`, `Bash(MAKE=x *)` - is read as make
+// whatever put the stars, the quotes, the escape, the `:` or the `=` around it (claudeWordRunsMake), and a rule that
+// spells make nowhere but reaches one of claudeMakeProbes is refused by that reach: `Bash(env *)` hands
+// `env make <target> -p` back without naming make once (claudeAllowRulesNamingNoMakeTarget's two layers).
 //
 // The first row is the file itself, whose make entries must all be exactly `make <target>` of a declared target:
 // `lint-core` from the Makefile's own core, `cover` and `tidy` from the go pack, `test-e2e` from the same, and the rows
@@ -2046,19 +2123,19 @@ func claudeBashRuleContent(rule string) (string, bool) {
 // gives two parts (the audit's L5). The unescape steps are why round 2's `Bash(*systemctl*\\*)` rule refuses only a
 // literal `*` after `systemctl`, and not a backslash there, which is what the inside-the-verb backslash spellings of
 // the parity table turn on: a rule that is to reach `ed\it` has to spell the backslash, as the `\\<verb>` rules do.
-// A content that ends in `:*` is the CLI's legacy prefix form and is read as a prefix, not as a pattern: the part
-// before the `:*` alone or followed by a space matches, at a word boundary, and nothing else does (issue #918,
-// review round 3).
+// A content that ends in `:*` is the CLI's other spelling of a trailing wildcard - the permissions docs' "Wildcard
+// patterns" (code.claude.com/docs/en/permissions) say `Bash(ls:*)` matches the same commands as `Bash(ls *)`, and only
+// at the end of the rule - so the suffix is rewritten to ` *` and the rule goes through the unescaping and the matcher
+// below, which is why a prefix that holds a star reaches what its wildcard sibling reaches (issue #918, review round 4).
 func claudeBashRuleMatches(content, command string) bool {
 	content = claudeCollapseWhitespace(strings.TrimSpace(content))
 	command = claudeCollapseWhitespace(command)
 
-	// The CLI's legacy prefix form, `Bash(<prefix>:*)`, is a prefix rather than a pattern: the rule matches the part
-	// before the `:*` alone or followed by a space, at a word boundary, and nothing else - which is why it grants
-	// every flag of the command it names (issue #918, review round 3). Both sides are normalised here as they are for
-	// a wildcard rule, since the CLI normalises a prefix rule's content too (claudeCollapseWhitespace).
+	// The `:*` suffix is the trailing wildcard it stands for, and nothing else (the permissions docs' "Wildcard
+	// patterns", issue #918, review round 4): it becomes a ` *` here, so the rule is read by the unescaping and the
+	// matcher below as the wildcard rule the CLI reads, a prefix's own star included.
 	if prefix, ok := strings.CutSuffix(content, ":*"); ok {
-		return command == prefix || strings.HasPrefix(command, prefix+" ")
+		content = prefix + " *"
 	}
 
 	// The rule's own escapes come off first: each names the character after it, so a doubled backslash is one.
