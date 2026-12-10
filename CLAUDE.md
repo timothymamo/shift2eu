@@ -83,7 +83,7 @@ Hexagonal (ports and adapters). Dependencies point inwards only. See `docs/archi
 ```bash
 make worktree BRANCH=feat/12-short-name   # create or resume the worktree for a PR (prints its path)
 make check             # lint-core + lint + test + govulncheck + tidy-check + infra-check: must pass before every commit
-make lint-core         # shellcheck, actionlint and gitleaks (pinned releases dev/*.sh fetch and check by SHA-256)
+make lint-core         # shellcheck, plus actionlint and gitleaks, the pinned releases dev/*.sh fetch and check by SHA-256
 make infra-check       # infra/'s OpenTofu config offline (pinned tofu via dev/tofu.sh); agents never plan or apply
 make test              # unit + contract tests, race detector, no network of its own (module fetches: see Testing)
 make test-integration  # real cloud APIs, read-only credentials (never in default CI)

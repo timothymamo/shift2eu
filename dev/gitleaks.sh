@@ -11,8 +11,10 @@
 # It runs gitleaks git with --log-opts=HEAD, which reads every commit reachable from HEAD (CI checks out the
 # whole history for it, fetch-depth: 0), so a flagged commit on another branch never fails an unrelated PR's
 # Lint check and a local run never scans other units' branches; with --redact, so a finding names the file, the
-# line, the commit and the rule but never prints the secret itself into a log. A known false positive goes
-# into .gitleaksignore by its fingerprint, with a comment saying why it is not a secret.
+# line, the commit and the rule but never prints the secret itself into a log; and with --ignore-gitleaks-allow,
+# so an inline allow comment in a scanned line silences nothing (otherwise a PR's own diff could silence the
+# required Lint check). .gitleaksignore is the only allow route: a known false positive goes into it by its
+# fingerprint, with a comment saying why it is not a secret.
 #
 # gitleaks reads a .gitleaks.toml in the repository root whenever one exists, tracked or not, and the
 # GITLEAKS_CONFIG and GITLEAKS_CONFIG_TOML variables, and any of them can allow whole rules or paths, so a
@@ -95,4 +97,4 @@ if [ ! -x "${bin}" ]; then
   trap - EXIT
 fi
 
-exec "${bin}" git --log-opts=HEAD --redact --no-banner
+exec "${bin}" git --log-opts=HEAD --ignore-gitleaks-allow --redact --no-banner

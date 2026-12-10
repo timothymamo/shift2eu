@@ -48,8 +48,9 @@ build) and `mk/gate-check.mk`.
 - **actionlint** checks `.github/workflows/*.yml`: syntax, `${{ }}` expressions and contexts. It passes
   each `run:` script to shellcheck, also with `--norc`: `dev/actionlint.sh` hands it the path of the
   shellcheck on the `PATH`, as actionlint would otherwise skip that check silently without one.
-- **gitleaks** scans every commit git can reach for secrets, with `--redact`, so a finding never prints
-  the secret; a known false positive goes into `.gitleaksignore` by its fingerprint, with a reason.
+- **gitleaks** scans the history reachable from `HEAD` for secrets, with `--redact`, so a finding never
+  prints the secret, and with `--ignore-gitleaks-allow`, so an inline allow comment silences nothing; a
+  known false positive goes into `.gitleaksignore` by its fingerprint, with a reason, the only allow route.
 - **Without shellcheck** shellcheck's and actionlint's steps fail with `shellcheck is not installed:
   report it to the maintainer (docs/dev-environment.md, docs/contributing/development.md)`. In the VM, see
   [the dev environment](../dev-environment.md#containers-and-image-verification); elsewhere, install it

@@ -5236,8 +5236,8 @@ reads or names it any more (`vm-tools.yml`, the VM's own check, aside):
 [ADR 0057](0057-split-the-makefile-into-the-template-core-and-mk-files.md) removes `tools/go.mod`, which
 pinned actionlint as a Go module. Where this record says actionlint comes from `tools/go.mod`, or that row 2
 runs `go mod download` for `tools/` and row 3 runs govulncheck and osv-scanner on `tools/`, read instead: row
-2 downloads actionlint's linux_amd64 release archive, pinned by version and SHA-256 beside `dev/actionlint.sh`'s
-(`ACTIONLINT_VERSION`, `ACTIONLINT_SHA256`; Renovate moves both copies in one PR, and a test in
+2 downloads actionlint's linux_amd64 release archive, pinned by version and SHA-256 beside the pins `dev/actionlint.sh`
+holds (`ACTIONLINT_VERSION`, `ACTIONLINT_SHA256`; Renovate moves both copies in one PR, and a test in
 `test/architecture` holds them equal), and checks it before row 5 runs it; row 3 scans the module alone; the
 dependencies diff names `dev/actionlint.sh` and `dev/gitleaks.sh` in place of `tools/go.mod` and
 `tools/go.sum`. Nothing scans actionlint's or gitleaks's own dependencies any

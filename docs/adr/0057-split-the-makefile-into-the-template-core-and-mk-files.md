@@ -87,7 +87,9 @@ history; the scheduled audit downloads the same actionlint release by its linux_
 - `dev/gitleaks.sh` refuses a configuration it did not choose: it stops when a `.gitleaks.toml` exists in the
   repository root, tracked or not (a symbolic link too), and unsets `GITLEAKS_CONFIG` and
   `GITLEAKS_CONFIG_TOML`, as `dev/actionlint.sh` refuses `.github/actionlint.yaml`, so a native run never
-  reports less than CI's.
+  reports less than CI's. It also runs gitleaks with `--ignore-gitleaks-allow`, so an inline allow comment
+  silences nothing and a PR's own diff cannot silence the required Lint check: `.gitleaksignore`, by
+  fingerprint, is the only allow route.
 - The Makefile includes the `mk/` files by its own directory (`MAKEFILE_DIR`), not by the template's plain
   `include mk/...`, so `make -C <dir> -f <checkout>/Makefile` reads the checkout's files, as the single
   Makefile did (issue #918).

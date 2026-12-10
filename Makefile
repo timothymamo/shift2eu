@@ -2,7 +2,8 @@
 # before any include is this file, however make found it (make, make -C <dir>, make -f <dir>/Makefile from
 # elsewhere, or with MAKEFILES set), so the includes below read the mk/ files beside this Makefile, not beside
 # make's working directory. Keep it the first assignment, ahead of any include. abspath and lastword exist in GNU
-# Make 3.81. Make splits words on spaces, so a path with a space in it yields a wrong directory.
+# Make 3.81. Make splits words on spaces, so a path with a space in it yields a wrong directory, and check's recipe
+# quotes it in single quotes, so a single quote in the checkout path breaks it too.
 MAKEFILE_DIR := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 
 # The project's core targets (docs/adr/0057-split-the-makefile-into-the-template-core-and-mk-files.md). The
