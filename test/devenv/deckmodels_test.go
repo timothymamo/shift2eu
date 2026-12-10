@@ -1,15 +1,57 @@
 // Pins the model each of the deck's roles runs (issue #779): the reviewer joins the tester on pi with DeepSeek, the
 // releaser moves from Sonnet to Haiku, and every role asks for its model by an alias rather than a pinned ID, so a
-// vendor's release does not leave a role on a model that is gone. The pi roles' commands and their agent lines are
-// pinned word for word in pitester_test.go; this file pins the models of the Claude Code roles beside them, in the
-// package that parses the deck's configuration.
+// vendor's release does not leave a role on a model that is gone. The pi roles' launch wrapper, and with it the pin
+// of their commands word for word, moved to agents-host with the rest of the VM's tooling (issue #916); this file
+// still pins the model every role of the deck's configuration asks for.
 package devenv_test
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 )
+
+// deckConfigPath is the deck's configuration, whose role blocks name each role's command.
+const deckConfigPath = ".dot-agent-deck.toml"
+
+// The deck's two pi roles, by name (issue #779).
+const (
+	deckTesterRole   = "tester"
+	deckReviewerRole = "reviewer"
+)
+
+// deckCommandLine matches the command line of a role block of the deck's configuration, and the command it holds.
+var deckCommandLine = regexp.MustCompile(`^command *= *"(.*)"$`)
+
+// deckRoleSetting returns one setting of role from the deck's configuration, or the empty string when the role block
+// names it nowhere. The role blocks are split on their table header, and the block named role is the one holder of
+// the setting; a setting it does not hold is reported by the test that asked for it.
+func deckRoleSetting(t *testing.T, role string, line *regexp.Regexp) string {
+	t.Helper()
+
+	const roleHeader = "[[orchestrations.roles]]"
+
+	blocks := strings.Split(readRepoFile(t, deckConfigPath), roleHeader)
+
+	for _, block := range blocks[1:] {
+		if !strings.Contains(block, "\nname = \""+role+"\"") {
+			continue
+		}
+
+		for _, blockLine := range strings.Split(block, "\n") {
+			if match := line.FindStringSubmatch(strings.TrimSpace(blockLine)); match != nil {
+				return match[1]
+			}
+		}
+
+		return ""
+	}
+
+	t.Fatalf("%s: no role block is named %q", deckConfigPath, role)
+
+	return ""
+}
 
 // deckClaudeAliases are the words the Claude Code CLI's --model takes for a model family, rather than a pinned ID
 // (issue #779): the deck's Claude Code roles ask by alias, as they already asked for `opus`.

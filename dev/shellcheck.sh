@@ -17,8 +17,8 @@
 # options, so no file name is read as one. A finding is fixed, or silenced on its line with
 # "# shellcheck disable=SCnnnn # reason", which test/lint holds to a code and a reason.
 #
-# The shellcheck run is whichever the PATH finds: the pinned release dev/lima.yaml installs in the VM and CI
-# installs in lint-shell. Without one the script fails, rather than check nothing.
+# The shellcheck run is whichever the PATH finds: the pinned release the VM installs (agents-host, issue #916)
+# and CI installs in lint-shell. Without one the script fails, rather than check nothing.
 #
 # Usage: dev/shellcheck.sh   (from the repository root, where make runs it)
 set -euo pipefail

@@ -419,3 +419,8 @@ through an indirection (`n=key_file`), and a path joined across two lines (`a=/e
   `set -ea`) or `-o allexport` (also after a flag word ending in `o`) is refused, wherever it stands; the
   switch runs `set -eu` alone. A `set +a`, `set -- -a` and a script that never assigns the path are not
   refused.
+- Amended (2026-12-10, issue #916): the Collector's configuration `dev/otelcol.yaml`, `dev/telemetry-switch.sh`,
+  `dev/machine-metrics.sh`, `dev/lima.yaml`, the targets `deck-restart`, `vm-telemetry-key` and
+  `vm-machine-metrics` with the Makefile's host guards, and their tests moved to agents-host, the repository the
+  VM is now built from, and were removed from this repository. The decision stands; the Collector and its
+  switch now live in agents-host.

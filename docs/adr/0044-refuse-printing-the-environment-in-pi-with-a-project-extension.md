@@ -1900,3 +1900,10 @@ tests run on`, with a `# renovate: datasource=node-version depName=node` comment
 `test/architecture` holds the two workflows on the same release (`TestWorkflowsPinOneNodeRelease`) and
 holds the step's form exactly, and Renovate's `Node` group bumps both in one PR. The rest of the decision
 (`SHIFT2EU_REQUIRE_NODE=1`, setup-node checked only by TLS, no cache) is unchanged.
+
+*Amended (2026-12-10, issue #916):* the tester's and reviewer's launch wrapper `dev/pi-tester.sh`, its
+installer `dev/vm-pi-tester.sh` and `make vm-pi-tester`, `dev/lima.yaml`, which installed the root-owned copies,
+and their tests moved to agents-host, the repository the VM is now built from, and were removed from this
+repository. The refusal itself, `.pi/extensions/deny-env-printing.ts` and `.pi/deny-env-printing.json`, stays
+here; the installed copies of it and the installed wrapper on the VM now come from agents-host. The decision
+stands.

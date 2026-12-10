@@ -13,7 +13,7 @@ import (
 // TestNonExecutableScripts pins that a script under a directory, a file whose
 // staged content starts with #!, is 100755 in the git index. The Makefile runs
 // the scripts under dev/ directly, not through a shell, so one that loses its
-// executable bit fails with Permission denied, as dev/claude-settings.sh did
+// executable bit fails with Permission denied, as a dev/ script did
 // after a mass rename (issue #125). The check reads the mode and the content
 // from the index, never from the working tree: the index is what a commit
 // records, and a checkout's file system may not keep modes at all.

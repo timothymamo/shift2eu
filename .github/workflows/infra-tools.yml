@@ -2,8 +2,7 @@ name: Infra tools
 
 # verify-tofu-pins: infra/tofu.yaml pins OpenTofu by a SHA-256 of its release tarball per platform, and
 # dev/tofu.sh trusts those pins: it refuses a tarball whose digest is not its platform's pin, but has no
-# signature to check. This job is what makes a pin authentic (issue #422), the way vm-tools.yml's
-# verify-pins does for gh and cosign. It downloads the release's tofu_<version>_SHA256SUMS with its
+# signature to check. This job is what makes a pin authentic (issue #422). It downloads the release's tofu_<version>_SHA256SUMS with its
 # signature and certificate, checks them with cosign against opentofu/opentofu's release workflow on the
 # release branch v<major>.<minor> (the identity OpenTofu's install documentation names; a release is
 # built from its minor version's branch, never the tag), then checks each pin equals that file's line for

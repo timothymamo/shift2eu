@@ -457,3 +457,7 @@ so each runs the verb whole, and neither agent refused them.
   change and stall check (the `dispatch` skill, *Notify the maintainer*).
 - **The notifier is unchanged.** `queue blocker "<text>"` already sends within five minutes from 10:00 to
   before 18:00 on a weekday, and otherwise leads the next slot's message, as for the other blockers.
+- Amended (2026-12-10, issue #916): the notifier `dev/notify.sh`, its installer `dev/vm-notify.sh`, the
+  targets `vm-notify` and `vm-notify-key`, and `dev/lima.yaml` moved to agents-host, the repository the VM is
+  now built from, and were removed from this repository. The decision stands; the notifier now lives in
+  agents-host.

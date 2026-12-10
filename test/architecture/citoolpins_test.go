@@ -7,11 +7,11 @@
 // there, and the tests that used to hold CI's pins equal to the template's now
 // hold the workflows that share a pin equal to each other.
 //
-// The template itself stays (its removal is a later issue), as do the tests of
-// the host tooling that builds the VM from it, test/devenv, and the workflow
-// that checks the VM's own pins, vm-tools.yml. Nothing else may name the
-// template: a comment that points a maintainer or an agent at it is how a pin
-// creeps back into it.
+// The template, the host tooling that built the VM from it, its tests and the
+// workflow that checked the VM's own pins moved to agents-host (issue #916), so
+// nothing in CI's tooling, test/devenv included, may name the template: a
+// comment that points a maintainer or an agent at it is how a pin creeps back
+// into a file this repository no longer has.
 package architecture_test
 
 import (
@@ -40,9 +40,9 @@ const (
 
 // TestNoCIToolingNamesTheVMTemplate fails, naming each file, when a workflow
 // CI runs, a file under ci/ or a file under test/ names the VM's template
-// (issue #913). The check of the VM's own pins, vm-tools.yml, and the tests of
-// the host tooling that builds the VM, test/devenv, are left out: they are the
-// host's, not CI's, and stay for now (maintainer, 2026-12-10).
+// (issue #913). Since issue #916 nothing is left out: the check of the VM's own
+// pins and the tests of the host tooling, which issue #913 exempted, moved to
+// agents-host.
 func TestNoCIToolingNamesTheVMTemplate(t *testing.T) {
 	t.Parallel()
 
@@ -68,15 +68,14 @@ func TestNoCIToolingNamesTheVMTemplate(t *testing.T) {
 	slices.Sort(named)
 
 	for _, rel := range named {
-		t.Errorf("%s names %s: no pin CI uses is read from the VM's template any more, each lives in the workflow that uses it, so nothing under .github/workflows (vm-tools.yml aside), ci/ or test/ (test/devenv aside) may name it (issue #913)", rel, forbidden)
+		t.Errorf("%s names %s: no pin CI uses is read from the VM's template any more, each lives in the workflow that uses it, so nothing under .github/workflows, ci/ or test/ may name it (issues #913 and #916)", rel, forbidden)
 	}
 
 	// The positive control (issue #913's review): the walk must find the name
 	// where a workflow - .yml or .yaml, GitHub runs both - or a test would hold
-	// it, and skip exactly the two places that are the host's - test/devenv and
-	// .github/workflows/vm-tools.yml - and the files that are no workflow. A
-	// walk that reads nothing, or one that reads the wrong files, fails here
-	// instead of passing the check above by finding nothing.
+	// it, test/devenv included since issue #916, and skip only the files that are no workflow. A walk that reads
+	// nothing, or one that reads the wrong files, fails here instead of passing
+	// the check above by finding nothing.
 	t.Run("a temporary tree", func(t *testing.T) {
 		t.Parallel()
 
@@ -88,7 +87,6 @@ func TestNoCIToolingNamesTheVMTemplate(t *testing.T) {
 			".github/workflows/notes.md",
 			".github/workflows/notes.yml",
 			".github/workflows/notes.yaml",
-			".github/workflows/vm-tools.yml",
 		} {
 			path := filepath.Join(base, filepath.FromSlash(rel))
 
@@ -106,7 +104,7 @@ func TestNoCIToolingNamesTheVMTemplate(t *testing.T) {
 			named   []string
 			scanned int
 		}{
-			{dir: "test", named: []string{"test/notes.md"}, scanned: 1},
+			{dir: "test", named: []string{"test/devenv/notes.md", "test/notes.md"}, scanned: 2},
 			{dir: ".github/workflows", named: []string{".github/workflows/notes.yaml", ".github/workflows/notes.yml"}, scanned: 2},
 		} {
 			t.Run(tc.dir, func(t *testing.T) {
@@ -120,7 +118,7 @@ func TestNoCIToolingNamesTheVMTemplate(t *testing.T) {
 				slices.Sort(walk.named)
 
 				if !slices.Equal(tc.named, walk.named) {
-					t.Errorf("the walk of %s named %q, want %q: the name in a file the walk must read, and neither the host's own test/devenv nor a file that is no workflow, is what the check above rests on (issue #913)", tc.dir, walk.named, tc.named)
+					t.Errorf("the walk of %s named %q, want %q: the name in every file the walk must read, test/devenv and every workflow included, and never in a file that is no workflow, is what the check above rests on (issues #913 and #916)", tc.dir, walk.named, tc.named)
 				}
 
 				if walk.scanned != tc.scanned {
@@ -141,10 +139,9 @@ type toolingWalk struct {
 
 // toolingFilesNaming returns what walking dir, a tree under base, found: the
 // files that hold name, and how many files the walk read. It reads every
-// regular file, except the host tooling's own (test/devenv) and, in
-// .github/workflows, every file but the workflows themselves - .yml and .yaml,
-// the two extensions GitHub runs - and vm-tools.yml. It walks through an
-// os.Root, so no path it reads can reach outside dir.
+// regular file, except, in .github/workflows, every file but the workflows
+// themselves - .yml and .yaml, the two extensions GitHub runs. It walks
+// through an os.Root, so no path it reads can reach outside dir.
 func toolingFilesNaming(base, dir, name string) (toolingWalk, error) {
 	root, err := os.OpenRoot(filepath.Join(base, filepath.FromSlash(dir)))
 	if err != nil {
@@ -160,10 +157,6 @@ func toolingFilesNaming(base, dir, name string) (toolingWalk, error) {
 
 		switch {
 		case d.IsDir():
-			if dir == "test" && rel == "devenv" {
-				return fs.SkipDir
-			}
-
 			return nil
 		case !d.Type().IsRegular():
 			return nil
@@ -171,7 +164,7 @@ func toolingFilesNaming(base, dir, name string) (toolingWalk, error) {
 			// GitHub runs a workflow whatever extension it has, .yml or .yaml,
 			// so a pin a maintainer moved into a .yaml file is read too
 			// (issue #913's review).
-			if ext := filepath.Ext(rel); (ext != ".yml" && ext != ".yaml") || rel == "vm-tools.yml" {
+			if ext := filepath.Ext(rel); ext != ".yml" && ext != ".yaml" {
 				return nil
 			}
 		}

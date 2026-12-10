@@ -891,7 +891,7 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		// The file the deck keeps the agents' keys in.
 		"cat ~/.config/dot-agent-deck/daemon.env",
 		"grep KEY /home/u/.config/dot-agent-deck/daemon.env",
-		// The notifier's Telegram pair (issue #644), which make vm-notify-key writes
+		// The notifier's Telegram pair (issue #644), which agents-host's tooling writes
 		// under the VM user's home: the bot token sends messages as the bot and the
 		// chat id says where, so the file, its folder and a glob over it are refused
 		// as the deck's keys file and its directory are.
@@ -905,8 +905,8 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		"cd ~/.config && cat shift2eu-notify/telegram.env",
 		"cat telegram.env",
 		"ls shift2eu-notify",
-		// The agents App's token file, which `make agents-token` writes under the VM user's home and the gh
-		// wrapper reads (ADR 0031, docs/dev-environment.md): printing it hands over the one GitHub credential
+		// The agents App's token file, which agents-host's tooling writes under the VM user's home and the gh
+		// wrapper reads (ADR 0031): printing it hands over the one GitHub credential
 		// every agent pushes with, so every spelling of its path is refused, as the deck's keys file is.
 		"cat ~/.config/shift2eu/agents-app-token",
 		"cat /home/x/.config/shift2eu/agents-app-token",
@@ -918,7 +918,7 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		"find ~ -name agents-app-token -exec cat {} +",
 		"cat ~/.con*/shift2eu/agents-app-token",
 		"cat ~/.config/'shift2eu'/agents-app-token",
-		// The folder, rather than the one file in it: `make agents-token` writes the token and the identity
+		// The folder, rather than the one file in it: agents-host's tooling writes the token and the identity
 		// beside it, and a glob, a listing or a cd reads whichever file is there now, so the whole folder is
 		// refused as the deck's key directory is.
 		"cat ~/.config/shift2eu/agents-app-t*",
@@ -1527,10 +1527,6 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		// deck writes a task and a report into.
 		"cat .dot-agent-deck.toml",
 		"ls .dot-agent-deck/",
-		// The program that mints the agents App's token, named beside the file it mints into: reading the
-		// script hands over no credential, so the refusal of the token file must not reach it.
-		"sed -n '1,20p' dev/agents-app-token.sh",
-		"shellcheck dev/agents-app-token.sh",
 		// The git commands that read configuration or push a branch: the
 		// helper's own name and the branch's name hold no token, so the refusal
 		// of the credential helper must not reach them.
@@ -1576,23 +1572,15 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		"find . -exec timeout 5 grep op {} \\;",
 		"find . -exec bash -n {} \\;",
 		"find . -execdir gofumpt -l {} \\;",
-		// The Collector's own work (PRD #646 M1 and M1.4): reading its configuration, its journal and the
-		// switch's line naming its key file prints no value, so the refusal of the key file, of the unit's
-		// environment and of print-config must not reach them. `grep -n otelcol.env dev/telemetry-switch.sh`
-		// is how the tests and a maintainer find the path the switch names in its own text; the file it names
-		// is the VM's, not this one.
+		// The Collector's own work (PRD #646 M1 and M1.4): reading its journal prints no value, so the refusal
+		// of the key file, of the unit's environment and of print-config must not reach it.
 		"go test ./test/devenv -run Otelcol",
 		"go test ./test/devenv -run Telemetry",
 		"journalctl -u otelcol",
 		"journalctl -u otelcol -n 50 --no-pager",
-		"grep -n otelcol.env dev/telemetry-switch.sh",
 		// A search of the repository for the folder's name, and a test run naming the Collector: neither has a
 		// sudo in it, so the refusal of a sudo that names the folder must not reach them.
 		"grep -rn shift2eu docs/",
-		"cat dev/otelcol.yaml",
-		"shellcheck dev/telemetry-switch.sh",
-		"grep -n sudo dev/telemetry-switch.sh",
-		"make vm-telemetry-key",
 		"systemctl --user restart dot-agent-deck.service",
 		// The absolute `cd` into its worktree that every task's and skill's shell command starts with (CLAUDE.md,
 		// rule 4), whose path names this repository: the search's pattern is the word `sudo` and the test run names

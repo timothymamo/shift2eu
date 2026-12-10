@@ -410,7 +410,7 @@ func TestTheDocsHaveNoGateTransitionMode(t *testing.T) {
 		t.Fatalf("reading %s: %v", page, err)
 	}
 
-	if !strings.Contains(string(data), "make gate-check") {
+	if !strings.Contains(string(data), "dev/protect-main-check.sh") {
 		t.Fatalf("%s no longer describes the gate check, so this test cannot pin how it documents the check's result (PRD #161 milestone 2)", page)
 	}
 

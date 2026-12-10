@@ -9,7 +9,7 @@
 # does not stop SHELLCHECK_OPTS, whose words shellcheck puts before its own arguments, so the script
 # unsets it. Given a shellcheck it cannot run, actionlint disables that check and still passes, so this
 # script resolves the shellcheck first, fails loudly without it, and hands actionlint the path it
-# found: the pinned one make lint and CI put on the PATH (dev/lima.yaml, ci.yml).
+# found: the pinned one make lint and CI put on the PATH (the VM's from agents-host, ci.yml's).
 #
 # actionlint reads .github/actionlint.yaml or .github/actionlint.yml whenever one exists, tracked or not,
 # and such a file can ignore whole rules, so an untracked one would make a native run report less than

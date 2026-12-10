@@ -109,3 +109,6 @@ Claude Code roles ask by alias (`opus`), so the releaser does too, rather than p
   `vm-pi-tester: installed the pi wrapper and env-printing refusal in <dir>`. The names `pi-tester`,
   `vm-pi-tester` and `SHIFT2EU_PI_TESTER` are not renamed, for the reasons *Alternatives considered* gives:
   the installed path, the boot guard, the deck commands of units already cut and the runbooks name them.
+- Amended (2026-12-10, issue #916): `dev/pi-tester.sh`, `dev/vm-pi-tester.sh`, `make vm-pi-tester` and
+  `dev/lima.yaml` moved to agents-host, the repository the VM is now built from, and were removed from this
+  repository; the installed wrapper on the VM now comes from agents-host. The decision stands.

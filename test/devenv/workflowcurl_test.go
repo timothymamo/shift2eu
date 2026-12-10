@@ -40,11 +40,10 @@ const (
 )
 
 // workflowKnownCurlFiles are the workflows that download with curl today (issue #434's rule, extended to the
-// rest of them by issue #795): the "Infra tools" workflow, the "VM tools" workflow, ci.yml's lint-shell job and
-// the scheduled security audit. Every workflow file is read, so one added later is checked without this list
-// naming it; each of these must still hold a curl, so a scan that stopped finding them fails instead of passing
-// over nothing.
-var workflowKnownCurlFiles = []string{tofuWorkflow, vmToolsWorkflow, ciWorkflow, auditWorkflow}
+// rest of them by issue #795): the "Infra tools" workflow, ci.yml's lint-shell job and the scheduled security
+// audit. Every workflow file is read, so one added later is checked without this list naming it; each of these
+// must still hold a curl, so a scan that stopped finding them fails instead of passing over nothing.
+var workflowKnownCurlFiles = []string{tofuWorkflow, ciWorkflow, auditWorkflow}
 
 // workflowFiles returns every workflow file of the repository, both .yml and .yaml, sorted: the checks cover a
 // workflow added later without this test naming it (issue #795).
@@ -119,8 +118,6 @@ type workflowCurlLoop struct {
 var workflowCurlLoops = []workflowCurlLoop{
 	// The three files of the signed SHA256SUMS, one pass per file.
 	{workflow: tofuWorkflow, job: "verify-tofu-pins", line: `for f in "${sums}" "${sums}.sig" "${sums}.pem"; do`, repeat: 3},
-	// cosign, gh and otelcol-contrib, one pass per architecture.
-	{workflow: vmToolsWorkflow, job: "verify-pins", line: "for arch in amd64 arm64; do", repeat: 2},
 }
 
 // TestInfraWorkflowCurlBudgetsFitTheirTimeouts pins that the worst case of every curl, and the duration of every

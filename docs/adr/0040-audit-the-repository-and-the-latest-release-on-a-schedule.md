@@ -5224,3 +5224,6 @@ reads or names it any more (`vm-tools.yml`, the VM's own check, aside):
 - **Supply-chain reads.** The `git diff` of the dependency files no longer lists `dev/lima.yaml`: it
   covers `go.mod`, `go.sum`, `tools/`, `Dockerfile`, the workflows, the Claude Code pin and
   `infra/tofu.yaml`.
+- Amended (2026-12-10, issue #916): `dev/lima.yaml` and `.github/workflows/vm-tools.yml` moved to
+  agents-host, the repository the VM is now built from, and were removed from this repository, so the audit
+  reads neither. The decision stands.

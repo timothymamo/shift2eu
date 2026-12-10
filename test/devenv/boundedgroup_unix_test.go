@@ -11,10 +11,10 @@ import (
 )
 
 // boundedGroup is the process group runBounded starts a command in, so a timeout can kill the command and
-// every process it started. As processGroup's (procgroup_unix_test.go), its leader is a holder of runBounded's
+// every process it started. Its leader is a holder of runBounded's
 // own, a cat on a pipe only runBounded writes to, not the command: until release reaps the holder its pid, and
 // so the group's id, names this group and no other, so kill's group signal reaches no process outside it even
-// when the command has been reaped already (CLAUDE.md, rule 10). It needs no *testing.T, unlike processGroup, and ends
+// when the command has been reaped already (CLAUDE.md, rule 10). It needs no *testing.T, and ends
 // the holder by closing its stdin rather than by a signal: a process the command left behind on purpose keeps
 // running unless the command timed out.
 type boundedGroup struct {

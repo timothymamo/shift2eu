@@ -119,3 +119,7 @@ The refresh is not changed.
   path) or when `HOME`, `XDG_STATE_HOME` or `LIMA_HOME` change.
 - The open point 2 above stays open until the reboot test on the Mini has passed; the PR asks the maintainer to
   run it.
+- Amended (2026-12-10, issue #916): `dev/vm-boot-launchd.sh`, `dev/lima.yaml` and the targets
+  `vm-boot-install`, `vm-boot-uninstall`, `vm-up` and `vm-stop` moved to agents-host, the repository the VM
+  is now built from, and were removed from this repository. The decision stands; the boot LaunchDaemon now
+  lives in agents-host.
