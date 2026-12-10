@@ -107,7 +107,7 @@ Every make target runs exactly go.mod's go line (`GOTOOLCHAIN`, `mk/lang.mk`, is
 local Go is another release, the go command fetches the pinned toolchain once, checksum-verified through
 `sum.golang.org`, before anything runs: the only network access the pin adds (the tests' own is under Testing).
 The VM installs the pinned Go, so normally nothing is fetched. `GOTOOLCHAIN=local make ...` never downloads; a
-local Go older than the go line then fails with Go's own error, and one that differs fails
+local Go older than the go line then fails with Go's own error, and a newer one fails
 `TestGoModPinsTheBuildingToolchain` (`test/site`) in `make test`. `make infra-check` fetches, on first use
 per worktree, only the OpenTofu release `infra/tofu.yaml` pins (SHA-256-checked) and the `scaleway/scaleway`
 provider (checked against `infra/site/.terraform.lock.hcl`); it fetches nothing else, and never contacts Scaleway.
@@ -227,9 +227,10 @@ Skills live only in `.claude/skills`: Claude Code finds them there, and the test
 them only for a pi run by hand with `--approve`). Keep skills agent-neutral: refer to files and shell
 commands, never to one agent's built-in tools. A skill's project-specific rules go in a `PROJECT.md` beside
 its `SKILL.md` (`.claude/skills/<skill>/PROJECT.md`), which the last line of every skill taken from the
-template tells the agent to read when it exists: those `SKILL.md` files stay the template's, so they can be
-replaced by a newer copy. `add-cloud-provider` and `security-audit-run` are shift2eu's own skills: their
-`SKILL.md` holds all their rules, with no `PROJECT.md`.
+template tells the agent to read when it exists: those `SKILL.md` files stay the template's apart from the
+hunks shift2eu does not take (its own ADR numbers, check names and a few corrections), so a newer copy is
+taken as a diff that keeps those hunks. `add-cloud-provider` and `security-audit-run` are shift2eu's own
+skills: each `SKILL.md` holds all its rules, with no `PROJECT.md`.
 Rule 3 has a second layer in both agents: the deny rules of
 `.claude/settings.json`, and in pi the installed copy of `.pi/extensions/deny-env-printing.ts`, which
 refuses the commands `.pi/deny-env-printing.json` lists (ADR 0044). The tester and the reviewer start through
