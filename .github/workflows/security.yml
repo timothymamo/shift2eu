@@ -44,7 +44,7 @@ jobs:
           fi
       - name: Install govulncheck
         env:
-          # Same version as govulncheckVersion in dev/lima.yaml; Renovate bumps both in one PR.
+          # Same version as the scheduled audit's GOVULNCHECK_VERSION; Renovate bumps both in one PR.
           # renovate: datasource=go depName=golang.org/x/vuln
           GOVULNCHECK_VERSION: v1.10.0
         run: go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"

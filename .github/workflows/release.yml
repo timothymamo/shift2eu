@@ -60,18 +60,20 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false # see the comment on the goreleaser job
-      # Node for TestPiEnvDenyExtensionLoads (issue #548, ADR 0044), as ci.yml's Test job sets it up and
-      # says why: dev/lima.yaml's nodeVersion, exactly, checked only by TLS, no cache.
-      - name: The Node release dev/lima.yaml pins
+      # Node for TestPiEnvDenyExtensionLoads (issue #548, ADR 0044), as ci.yml's Test job pins it and
+      # says why: this workflow's own NODE_VERSION, exactly, checked only by TLS, no cache (issue #913).
+      - name: The Node release the tests run on
         id: node
+        env:
+          # renovate: datasource=node-version depName=node
+          NODE_VERSION: "26.14.0"
         run: |
           set -euo pipefail
-          version="$(sed -nE 's/^  nodeVersion: "([^"]*)"$/\1/p' dev/lima.yaml)"
-          if ! [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error file=dev/lima.yaml::nodeVersion is not one release like 1.2.3: '${version}'"
+          if ! [[ "${NODE_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error file=.github/workflows/release.yml::NODE_VERSION is not one release like 1.2.3: '${NODE_VERSION}'"
             exit 1
           fi
-          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          echo "version=${NODE_VERSION}" >> "${GITHUB_OUTPUT}"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.node.outputs.version }}

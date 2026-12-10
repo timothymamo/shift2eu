@@ -5205,3 +5205,16 @@ scan raised test values on every run.
   `docs/dev-environment.md`, the runbook PR 5a moved there from the PRD on 2026-11-24, its step numbers
   kept).
 - Milestone 2 amends this record; milestone 3 enables the schedule after the first report is merged.
+
+## Amendment: CI's pins no longer follow dev/lima.yaml (issue #913, 2026-12-10)
+
+The agents' VM is now built from the agents-host repository, not from `dev/lima.yaml`, so no workflow
+reads or names it any more (`vm-tools.yml`, the VM's own check, aside):
+
+- **Pins.** The scheduled audit's cosign is the version `release.yml`'s `cosign-release` pins, with its
+  own `cosign-linux-amd64` SHA-256; Renovate's `cosign` group moves those two workflows together.
+  `dev/lima.yaml`'s cosign pins move in a `VM cosign` group of their own. The audit's govulncheck is
+  held equal to `security.yml`'s alone.
+- **Supply-chain reads.** The `git diff` of the dependency files no longer lists `dev/lima.yaml`: it
+  covers `go.mod`, `go.sum`, `tools/`, `Dockerfile`, the workflows, the Claude Code pin and
+  `infra/tofu.yaml`.

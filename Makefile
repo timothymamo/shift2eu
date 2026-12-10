@@ -133,7 +133,7 @@ override MACHINE_METRICS := $(value MACHINE_METRICS)
 # cache, so make can then touch the network. That fetch is verified against the checksum database
 # (sum.golang.org) and is only as trustworthy as your GOSUMDB settings: GOSUMDB=off, or a GONOSUMDB or
 # GOPRIVATE pattern matching golang.org, turns the check off. Normally nothing is fetched: the VM installs the
-# pinned Go from its checksum-verified tarball (dev/lima.yaml), and CI and the release run with
+# pinned Go from its checksum-verified tarball, and CI and the release run with
 # GOTOOLCHAIN=local, which never downloads. Exported, so it reaches every recipe, sub-make, go -C tools, the scripts under dev/
 # and the go commands ci/sitebuild runs, whose go env GOROOT then names the pinned toolchain, the one
 # wasm_exec.js is copied from. It is read from go.mod in this one place, so a Renovate bump of the go line

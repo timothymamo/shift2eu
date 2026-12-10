@@ -35,9 +35,10 @@
     },
     {
       // shift2eu is an application, so it is built with the Go it declares. Renovate leaves the go
-      // directive alone by default; bump it together with the VM's Go version. The scheduled audit's
-      // govulncheck install reads go.mod's go line at run time, so it needs no copy here (issue #687).
-      description: 'Go toolchain: go.mod go directive and dev/lima.yaml',
+      // directive alone by default; bump it. CI and the release read go.mod's go line (setup-go's
+      // go-version-file), and the scheduled audit's govulncheck install reads it at run time, so they need
+      // no copy here (issue #687). The VM's own Go pin has a rule of its own below (issue #913).
+      description: 'Go toolchain: go.mod go directive',
       matchDatasources: ['golang-version'],
       rangeStrategy: 'bump',
       groupName: 'Go toolchain',
@@ -59,18 +60,26 @@
       allowedVersions: '/^3\\.2(\\.|$)/',
     },
     {
-      description: 'golangci-lint: CI and dev/lima.yaml stay on the same version',
+      // CI's own tool pins live in the workflows that use them (issue #913): ci.yml's golangci-lint
+      // action version, security.yml's and the scheduled audit's govulncheck (held equal to each other),
+      // and ci.yml's and release.yml's Node (held equal by test/architecture).
+      description: 'golangci-lint: the CI lint job',
       matchDepNames: ['golangci/golangci-lint'],
       groupName: 'golangci-lint',
     },
     {
-      description: 'govulncheck: CI and dev/lima.yaml stay on the same version',
+      description: 'govulncheck: security.yml and the scheduled audit stay on the same version',
       matchDepNames: ['golang.org/x/vuln'],
       groupName: 'govulncheck',
     },
     {
-      // dev/lima.yaml pins gh and cosign by version and by a SHA-256 per architecture, each a dependency
-      // of its own: bump them in one PR, so the version never moves without its digests.
+      description: 'Node: the Node release ci.yml\'s and release.yml\'s Test jobs pin, together',
+      matchDepNames: ['node'],
+      groupName: 'Node',
+    },
+    {
+      // dev/lima.yaml pins gh (and cosign, below) by version and by a SHA-256 per architecture, each a
+      // dependency of its own: bump them in one PR, so the version never moves without its digests.
       description: 'gh: dev/lima.yaml version and per-architecture digests together',
       matchDepNames: ['cli/cli'],
       groupName: 'gh',
@@ -79,21 +88,67 @@
       ],
     },
     {
-      description: 'cosign: release.yml, the scheduled audit, and dev/lima.yaml version and per-architecture digests, together',
+      description: 'cosign: release.yml and the scheduled audit, version and digest together',
       matchDepNames: ['sigstore/cosign'],
       groupName: 'cosign',
       prBodyNotes: [
-        '**Before merging:** the "VM tools" check must be green: it verifies each pinned digest against sigstore/cosign\'s signature with an independently installed cosign (ADR 0017). Every `digestVersion` in `dev/lima.yaml` must equal the new `cosignVersion`, and the `COSIGN_SHA256` `digestVersion` in `.github/workflows/scheduled-security-audit.yml` the new `COSIGN_VERSION`, whose SHA-256 is the same `cosign-linux-amd64` digest as `cosignSha256Amd64`. The same digests change in each `dev/testdata/lima-invalid/*.yaml`: those copies follow `dev/lima.yaml` and are held equal to it by `test/devenv`. They are never provisioned, so only `dev/lima.yaml`\'s copy is verified; review that one.',
+        '**Before merging:** `cosign-release` in `.github/workflows/release.yml` and `COSIGN_VERSION` in `.github/workflows/scheduled-security-audit.yml` must both be the new version, and the `COSIGN_SHA256` `digestVersion` there the same; compare the new `COSIGN_SHA256` with the digest GitHub lists for the release\'s `cosign-linux-amd64` asset.',
       ],
     },
     {
-      // dev/lima.yaml pins shellcheck by version and a SHA-256 per architecture, and ci.yml's lint-shell job
-      // by the same version and the amd64 SHA-256 (test/architecture holds them equal): one PR for all.
-      description: 'shellcheck: dev/lima.yaml and ci.yml version and digests together',
+      // ci.yml's lint-shell job pins shellcheck by version and the amd64 SHA-256 (test/architecture holds
+      // the version and the digest's digestVersion equal): one PR for both.
+      description: 'shellcheck: ci.yml version and digest together',
       matchDepNames: ['koalaman/shellcheck'],
       groupName: 'shellcheck',
       prBodyNotes: [
-        '**Before merging:** every `digestVersion` in `dev/lima.yaml` and `.github/workflows/ci.yml` must equal the new version, and the "Lint" check must be green: its lint-shell job downloads the release and checks it against `SHELLCHECK_SHA256`. shellcheck releases carry no signature or attestation, so compare the new digests with those GitHub lists for the release assets. The same digests change in each `dev/testdata/lima-invalid/*.yaml`, held equal to `dev/lima.yaml` by `test/devenv`. New findings the version reports are fixed in this PR.',
+        '**Before merging:** `digestVersion` in `.github/workflows/ci.yml` must equal the new version, and the "Lint" check must be green: its lint-shell job downloads the release and checks it against `SHELLCHECK_SHA256`. shellcheck releases carry no signature or attestation, so compare the new digest with the one GitHub lists for the release asset. New findings the version reports are fixed in this PR.',
+      ],
+    },
+    // The VM's template dev/lima.yaml (and its broken copies in dev/testdata/lima-invalid, held equal to
+    // it by test/devenv) pins some of the same tools for the VM. Those pins are no longer CI's (issue
+    // #913): these rules, later than the ones above, move them into VM groups of their own, so a VM bump
+    // never shares a PR with a CI bump.
+    {
+      description: 'VM: dev/lima.yaml Go toolchain',
+      matchFileNames: ['dev/lima.yaml', 'dev/testdata/lima-invalid/**'],
+      matchDatasources: ['golang-version'],
+      groupName: 'VM Go toolchain',
+    },
+    {
+      description: 'VM: dev/lima.yaml golangci-lint',
+      matchFileNames: ['dev/lima.yaml', 'dev/testdata/lima-invalid/**'],
+      matchDepNames: ['golangci/golangci-lint'],
+      groupName: 'VM golangci-lint',
+    },
+    {
+      description: 'VM: dev/lima.yaml govulncheck',
+      matchFileNames: ['dev/lima.yaml', 'dev/testdata/lima-invalid/**'],
+      matchDepNames: ['golang.org/x/vuln'],
+      groupName: 'VM govulncheck',
+    },
+    {
+      description: 'VM: dev/lima.yaml Node, the release the VM installs for pi',
+      matchFileNames: ['dev/lima.yaml', 'dev/testdata/lima-invalid/**'],
+      matchDepNames: ['node'],
+      groupName: 'VM Node',
+    },
+    {
+      description: 'VM: dev/lima.yaml cosign version and per-architecture digests together',
+      matchFileNames: ['dev/lima.yaml', 'dev/testdata/lima-invalid/**'],
+      matchDepNames: ['sigstore/cosign'],
+      groupName: 'VM cosign',
+      prBodyNotes: [
+        '**Before merging:** the "VM tools" check must be green: it verifies each pinned digest against sigstore/cosign\'s signature with an independently installed cosign (ADR 0017). Every `digestVersion` in `dev/lima.yaml` must equal the new `cosignVersion`. The same digests change in each `dev/testdata/lima-invalid/*.yaml`: those copies follow `dev/lima.yaml` and are held equal to it by `test/devenv`. They are never provisioned, so only `dev/lima.yaml`\'s copy is verified; review that one.',
+      ],
+    },
+    {
+      description: 'VM: dev/lima.yaml shellcheck version and per-architecture digests together',
+      matchFileNames: ['dev/lima.yaml', 'dev/testdata/lima-invalid/**'],
+      matchDepNames: ['koalaman/shellcheck'],
+      groupName: 'VM shellcheck',
+      prBodyNotes: [
+        '**Before merging:** every `digestVersion` in `dev/lima.yaml` must equal the new `shellcheckVersion`. shellcheck releases carry no signature or attestation, so compare the new digests with those GitHub lists for the release assets. The same digests change in each `dev/testdata/lima-invalid/*.yaml`, held equal to `dev/lima.yaml` by `test/devenv`.',
       ],
     },
     {
@@ -216,7 +271,7 @@
       // <tag> release (through the release's checksum file, or by hashing each asset when there is none),
       // takes the same asset's digest from the new release, and updates digestVersion and the digest
       // together.
-      description: 'SHA-256 digests of GitHub release assets in dev/lima.yaml, the vm-tools workflow and ci.yml',
+      description: 'SHA-256 digests of GitHub release assets in the workflows, infra/tofu.yaml and the VM template dev/lima.yaml',
       customType: 'regex',
       managerFilePatterns: [
         '/^dev/lima\\.yaml$/',
@@ -225,7 +280,7 @@
         // not leave them behind and fail that test.
         '/^dev/testdata/lima-invalid/[^/]+\\.yaml$/',
         '/^\\.github/workflows/vm-tools\\.yml$/',
-        // ci.yml's lint-shell job pins the shellcheck release the VM does.
+        // ci.yml's lint-shell job pins its shellcheck release by the amd64 SHA-256.
         '/^\\.github/workflows/ci\\.yml$/',
         // The scheduled audit's tools: gitleaks, osv-scanner, zizmor, age, scorecard, cosign and trivy
         // (PRD #175, ADR 0040).
