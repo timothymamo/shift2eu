@@ -1481,6 +1481,77 @@ func TestProjectClaudeSettingsAllowListNamesDeclaredMakeTargets(t *testing.T) {
 			targets: targets,
 			want:    []string{claudeMakeRuleWiderFinding("Bash(gmake lint-core)")},
 		},
+		// The spellings that reach make without a plain make word in the content (issue #918, review round 4): a star
+		// in the word's place or in front of it, the CLI's `:*` suffix on gmake, quotes and an escape inside the word,
+		// a wildcard before a letter of it, capitals, and an assignment's `=` or a word's `:` after it.
+		{
+			name:    "gmake with a star in the target's place",
+			allow:   []string{"Bash(gmake*)"},
+			targets: targets,
+			want:    []string{claudeMakeRuleWiderFinding("Bash(gmake*)")},
+		},
+		{
+			name:    "gmake with the CLI's prefix form",
+			allow:   []string{"Bash(gmake:*)"},
+			targets: targets,
+			want:    []string{claudeMakeRuleWiderFinding("Bash(gmake:*)")},
+		},
+		{
+			name:    "make behind two stars",
+			allow:   []string{"Bash(**make check)"},
+			targets: targets,
+			want:    []string{claudeMakeRuleWiderFinding("Bash(**make check)")},
+		},
+		{
+			name:    "make in double quotes",
+			allow:   []string{`Bash("make" *)`},
+			targets: targets,
+			want:    []string{claudeMakeRuleWiderFinding(`Bash("make" *)`)},
+		},
+		{
+			name:    "make in single quotes",
+			allow:   []string{`Bash('make' *)`},
+			targets: targets,
+			want:    []string{claudeMakeRuleWiderFinding(`Bash('make' *)`)},
+		},
+		{
+			name:    "make with an escaped letter",
+			allow:   []string{`Bash(mak\e *)`},
+			targets: targets,
+			want:    []string{claudeMakeRuleWiderFinding(`Bash(mak\e *)`)},
+		},
+		{
+			name:    "make behind a dot and a star",
+			allow:   []string{"Bash(.*make test *)"},
+			targets: targets,
+			want:    []string{claudeMakeRuleWiderFinding("Bash(.*make test *)")},
+		},
+		{
+			name:    "make in capitals",
+			allow:   []string{"Bash(MAKE test *)"},
+			targets: targets,
+			want:    []string{claudeMakeRuleWiderFinding("Bash(MAKE test *)")},
+		},
+		{
+			name:    "make with an assignment's sign after it",
+			allow:   []string{"Bash(make=*)"},
+			targets: targets,
+			want:    []string{claudeMakeRuleWiderFinding("Bash(make=*)")},
+		},
+		{
+			name:    "an assignment in capitals, whose name is make",
+			allow:   []string{"Bash(MAKE=x *)"},
+			targets: targets,
+			want:    []string{claudeMakeRuleWiderFinding("Bash(MAKE=x *)")},
+		},
+		// The rule below spells make nowhere: it reaches `env make <target> -p` by its argument alone, which is what
+		// the second layer of the guard probes for. A guard that reads the words alone passes it.
+		{
+			name:    "env alone, which spells no make word and runs make by its argument",
+			allow:   []string{"Bash(env *)"},
+			targets: targets,
+			want:    []string{claudeMakeRuleWiderFinding("Bash(env *)")},
+		},
 		{
 			name:    "the CLI's prefix form of make, which names no target at all",
 			allow:   []string{"Bash(make:*)"},
@@ -1516,10 +1587,24 @@ func TestProjectClaudeSettingsAllowListNamesDeclaredMakeTargets(t *testing.T) {
 			t.Parallel()
 
 			if diff := cmp.Diff(tc.want, claudeAllowRulesNamingNoMakeTarget(tc.allow, tc.targets)); diff != "" {
-				t.Errorf("%s: the `Bash(make ...)` entries of permissions.allow and the targets the Makefile and its mk/ files declare (-want +got): a make entry that is wider than make and one declared target reaches every flag of that target, -p included, and one whose target no declaration holds reads as permission for a target that does not exist (issue #918, review rounds 1 and 2):\n%s",
+				t.Errorf("%s: the `Bash(make ...)` entries of permissions.allow and the targets the Makefile and its mk/ files declare (-want +got): a make entry that is wider than make and one declared target reaches every flag of that target, -p included, and one whose target no declaration holds reads as permission for a target that does not exist (issue #918):\n%s",
 					claudeProjectSettingsPath, diff)
 			}
 		})
+	}
+}
+
+// TestClaudeMakeRuleWiderFindingNamesTheRule pins the sentence the make guard reports, which every row of the table
+// above builds through claudeMakeRuleWiderFinding rather than spelling out (issue #918, review round 4): a reader of a
+// failed run is told what a wider rule grants and why it is refused, and because the check and its table share the one
+// function, only this test holds the wording.
+func TestClaudeMakeRuleWiderFindingNamesTheRule(t *testing.T) {
+	t.Parallel()
+
+	const want = "Bash(make *) is not exactly `make <one declared target>`: a wider rule grants every flag of that target, -p included, which prints make's database and the environment's keys with it (CLAUDE.md rule 3)"
+
+	if got := claudeMakeRuleWiderFinding("Bash(make *)"); got != want {
+		t.Errorf("claudeMakeRuleWiderFinding(%q) = %q, want %q", "Bash(make *)", got, want)
 	}
 }
 
@@ -1652,6 +1737,12 @@ func TestClaudeDeclaredMakeTargetsReadsTheMakeSourcesAsMake(t *testing.T) {
 // reaches what the CLI refuses and nothing else. A matcher that reads `\\*` as a wildcard star, `?` as a wildcard,
 // a tab as anything but a word separator or a final ` *` as needing its space passes a rule the CLI reads otherwise,
 // which is a hole no other test here can see.
+//
+// The CLI's `:*` suffix is the other spelling of a trailing wildcard: the permissions docs' "Wildcard patterns"
+// (code.claude.com/docs/en/permissions) say `Bash(ls:*)` matches the same commands as `Bash(ls *)`, at the end of the
+// rule, so a content ending in `:*` is rewritten to `<prefix> *` and read by that same matcher. `Bash(sudo * edit:*)`
+// reaches what `Bash(sudo * edit *)` reaches - and, since a rule of two stars keeps needing its last space, no
+// trailing `-p`-less command - and `Bash(make:*)` what `Bash(make *)` does (issue #918, review round 4).
 func TestClaudeBashRuleMatchesReadsTheRuleAsTheCLI(t *testing.T) {
 	t.Parallel()
 
@@ -1818,6 +1909,29 @@ func TestClaudeBashRuleMatchesReadsTheRuleAsTheCLI(t *testing.T) {
 			command: `sudo systemctl edit x.service`,
 			want:    true,
 		},
+		// The `:*` suffix is the trailing wildcard ` *` and nothing else (the permissions docs' "Wildcard patterns",
+		// issue #918, review round 4): the rewrite keeps whatever star the prefix holds, and the wildcard matcher's
+		// reading of a final space with it, so a prefix that holds a star reaches what its wildcard sibling reaches.
+		{
+			name:    "a prefix rule whose prefix holds a star reaches what its wildcard sibling reaches",
+			content: `sudo * edit:*`,
+			command: `sudo systemctl edit x.service`,
+			want:    true,
+		},
+		// The rewritten rule holds two stars, so its final space is a space and no end of the command (the audit's
+		// L5 above): `Bash(sudo * edit:*)` is `Bash(sudo * edit *)` and still needs what follows that space.
+		{
+			name:    "the rewritten prefix rule of two stars still needs the space its last star follows",
+			content: `sudo * edit:*`,
+			command: `sudo systemctl edit`,
+		},
+		// The suffix stands for a trailing wildcard, not for the prefix on its own: `make:*` is `make *`, which needs
+		// a space after make, so the colon of another word is no match.
+		{
+			name:    "the prefix form of a word is no pattern for a colon written after it",
+			content: `make:*`,
+			command: `make:lint`,
+		},
 	}
 
 	for _, tc := range cases {
@@ -1825,8 +1939,73 @@ func TestClaudeBashRuleMatchesReadsTheRuleAsTheCLI(t *testing.T) {
 			t.Parallel()
 
 			if got := claudeBashRuleMatches(tc.content, tc.command); got != tc.want {
-				t.Errorf("claudeBashRuleMatches(%q, %q) = %t, want %t: the rules of %s are read as the installed Claude Code reads them, through the rule's own unescaping and then the wildcard matcher's (issue #777, the audit's M1)",
+				t.Errorf("claudeBashRuleMatches(%q, %q) = %t, want %t: the rules of %s are read as the installed Claude Code reads them, through the rule's own unescaping and then the wildcard matcher's, with a content ending in `:*` rewritten to the trailing wildcard `<prefix> *` the permissions docs make it (issue #777, the audit's M1)",
 					tc.content, tc.command, got, tc.want, claudeProjectSettingsPath)
+			}
+		})
+	}
+}
+
+// TestClaudeAuditSettingsDenyListRefusesThePrefixForm pins the audit's own `:*` rules against the matcher this file
+// reads the project's rules with (ADR 0040, issue #918 review round 4): the audit's deny list holds no wildcard rule,
+// five of its entries are the CLI's prefix form, and the rows below read them from the file itself, so a matcher that
+// read `:*` otherwise would leave the audit's refusal of the environment and of sudo untested here. A row whose rule
+// the file does not hold fails too: a rule nothing carries pins nothing.
+func TestClaudeAuditSettingsDenyListRefusesThePrefixForm(t *testing.T) {
+	t.Parallel()
+
+	data := readRepositoryFile(t, claudeSettingsPath)
+
+	doc, err := decodeJSONDocument(data)
+	if err != nil {
+		t.Fatalf("%s: %v", claudeSettingsPath, err)
+	}
+
+	// The whole document is pinned by TestClaudeSettingsFileIsTheADRsOnly above, so its permissions object and its
+	// deny list are there; only the list is read here, the allow one beside it unused.
+	_, deny := projectPermissionRules(t, doc)
+
+	tests := []struct {
+		name    string
+		rule    string
+		command string
+		want    bool
+	}{
+		{
+			name:    "the env prefix rule refuses the variable env prints behind it",
+			rule:    "Bash(env:*)",
+			command: `env A=1 printenv`,
+			want:    true,
+		},
+		{
+			name:    "the env prefix rule reaches no longer word that starts with env",
+			rule:    "Bash(env:*)",
+			command: `environment-check`,
+		},
+		{
+			name:    "the sudo prefix rule refuses the sudo of any verb",
+			rule:    "Bash(sudo:*)",
+			command: `sudo ls`,
+			want:    true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if _, held := deny[tc.rule]; !held {
+				t.Fatalf("%s: permissions.deny holds no %q, so this row pins nothing", claudeSettingsPath, tc.rule)
+			}
+
+			content, ok := claudeBashRuleContent(tc.rule)
+			if !ok {
+				t.Fatalf("%q is no Bash rule", tc.rule)
+			}
+
+			if got := claudeBashRuleMatches(content, tc.command); got != tc.want {
+				t.Errorf("claudeBashRuleMatches(%q, %q) = %t, want %t: the audit's prefix rules are read as the installed Claude Code reads them, one trailing wildcard for the `:*` suffix (issue #918, review round 4)",
+					content, tc.command, got, tc.want)
 			}
 		})
 	}
@@ -2095,9 +2274,10 @@ func projectPermissionRules(t *testing.T, doc any) (allow, deny map[string]struc
 func projectRules(t *testing.T, permissions map[string]any, key string) map[string]struct{} {
 	t.Helper()
 
-	rules := make(map[string]struct{})
+	list := projectRuleList(t, permissions, key)
+	rules := make(map[string]struct{}, len(list))
 
-	for _, rule := range projectRuleList(t, permissions, key) {
+	for _, rule := range list {
 		rules[rule] = struct{}{}
 	}
 
