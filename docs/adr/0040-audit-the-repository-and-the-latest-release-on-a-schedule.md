@@ -5501,14 +5501,15 @@ and pass the check.
   end, the next unquoted `;`, `&`, `|`, `(` or `)` outside a `$( )` (a `$( )` whose `$` is unquoted or inside
   double quotes is a command of the curl's own: the scan passes it, nested parentheses included, and goes on
   after its `)`), so a later command's `-o` (`tar -o`) is not the curl's, while a `-o` or `-O` after a
-  `"$(...)"` is. A `\` that is not single-quoted escapes the byte after it, outside quotes, and in double quotes too, so a `\$(` (a
-  literal `$` inside double quotes) opens no `$( )` and an `-O` after it is still the curl's. A download it
-  cannot read is refused: a curl with no double-quoted output flag of its own (an unquoted or single-quoted
-  target, a redirect, a pipe), a second output flag in the same command, `-O`, `-:`, `-K` (also inside a
-  short-flag group, past `-0` to `-4` or `-#`), `--remote-name`, `--remote-name-all`, `--next`, `--output-dir` or `--config`, whole or
-  abbreviated (curl takes any unambiguous prefix of a long option; the check refuses every prefix of one of
-  those names at least as long as `--rem`, `--nex`, `--output-` or `--con`, which also refuses spellings curl
-  itself finds ambiguous), any `--expand-` option (`--expand-output` writes a second file; every one takes its
+  `"$(...)"` is. A `\` that is not single-quoted escapes the byte after it, outside quotes, and in double
+  quotes too, so a `\$(` (a literal `$` inside double quotes) opens no `$( )` and an `-O` after it is still
+  the curl's. A download it cannot read is refused: a curl with no double-quoted output flag of its own (an
+  unquoted or single-quoted target, a redirect, a pipe), a second output flag in the same command, `-O`, `-:`,
+  `-K` (also inside a short-flag group, past any digit (`-0` to `-4`, `-6`) or `-#`), `--remote-name`,
+  `--remote-name-all`, `--next`, `--output-dir` or `--config`, whole or abbreviated (curl takes any
+  unambiguous prefix of a long option; the check refuses every prefix of one of those names at least as long
+  as `--rem`, `--nex`, `--output-` or `--con`, which also refuses spellings curl itself finds ambiguous), any
+  `--expand-` option (`--expand-output` writes a second file; every one takes its
   value from curl's variables, so the prefix is refused whatever follows it, abbreviated down to `--expa`),
   with or without `-o`, a `$(` that never closes on the line (the check cannot tell where the curl's command
   ends, so it fails closed), two downloads on one logical line, a line holding a backtick or an ANSI-C quote
@@ -5589,15 +5590,16 @@ comments stripped: one `run:` step under `set -euo pipefail`, every check tied t
 flag such as `--insecure-ignore-tlog` or another argument is refused), no `exit 0` and no unquoted `|| true` or
 `|| :` anywhere in the script (the one `|| true` inside the `"$(...)"` that reads a pin's lines is allowed,
 because the guard right after it reads that result), no `set +e`, `set +o errexit` or `set +o pipefail` (any
-`set +...`, `set +x` included, is refused, wherever it stands), no `if:` and no
-`continue-on-error`, every checkout without persisted credentials, the schedule trigger, and the installer
-pinned by commit SHA with no `cosign-release` override. Its scan of the words the shell runs takes quoted spans
-out, and a backslash outside quotes escapes the byte after it, so a `\"` opens no quoted span that could hide a
-`|| true` after it. It also refuses copies of the file weakened in each of those ways, so an edit that
-breaks one fails `make check` unless the test changes too, which shows in the PR's diff; the maintainer's review
-of the PR covers the rest. *Limits:* other green tails, such as `|| /bin/true`, `|| sleep 0` or `exit  0` (two
-spaces), and an escaped `\set +e`, are not seen. That is accepted: every guard line of the script is pinned to its exact text, and the
-maintainer reviews the file.
+`set` that turns an option off (`set +...`, also after other options as in `set -u +e`; `set +x` included) is
+refused, wherever it stands), no `if:` and no `continue-on-error`, every checkout without persisted
+credentials, the schedule trigger, and the installer pinned by commit SHA with no `cosign-release` override.
+Its scan of the words the shell runs takes quoted spans out, and a backslash outside quotes escapes the byte
+after it, so a `\"` opens no quoted span that could hide a `|| true` after it. It also refuses copies of the
+file weakened in each of those ways, so an edit that breaks one fails `make check` unless the test changes
+too, which shows in the PR's diff; the maintainer's review of the PR covers the rest. *Limits:* other green
+tails, such as `|| /bin/true`, `|| sleep 0` or `exit  0` (two spaces), and an escaped `\set +e`, are not
+seen. That is accepted: every guard line of the script is pinned to its exact text, and the maintainer
+reviews the file.
 
 *Proof.* The step's script was run outside Actions against the real v3.1.6 release: it passes for the current
 pin, and fails with a wrong digest (another asset's, from the same signed file), with `COSIGN_VERSION` set to
