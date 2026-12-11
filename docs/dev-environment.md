@@ -806,14 +806,17 @@ gh api repos/timothymamo/shift2eu/environments/ai-review/deployment-branch-polic
 
 *Roll back:* delete the environment.
 
-**3. Store its secrets and its variable**, in the environment only, never at repository level:
+**3. Store its secrets and its variable**: the secrets in the environment only, never at repository level;
+the one exception is the variable `AI_REVIEW_REQUEST_CHANGES`, a repository variable since issue #949,
+because the caller's job calls agent-ci's reusable workflow and so cannot name the `ai-review` environment,
+whose variables would never reach it:
 
 | Name | Kind | Value |
 |---|---|---|
 | `AI_REVIEWER_APP_CLIENT_ID` | environment secret | the reviewer App's Client ID |
 | `AI_REVIEWER_APP_PRIVATE_KEY` | environment secret | the whole `.pem` file |
 | `CLAUDE_CODE_OAUTH_TOKEN` | environment secret | your Claude subscription token, from `claude setup-token` (below) |
-| `AI_REVIEW_REQUEST_CHANGES` | environment variable | `false` (or leave it unset): comments only |
+| `AI_REVIEW_REQUEST_CHANGES` | repository variable | `false` (or leave it unset): comments only |
 
 Make the subscription token **on your own machine, never in the VM**: `claude setup-token`, signed in
 with the Claude account whose subscription the reviews should use. Paste it straight into the prompt of
@@ -825,12 +828,23 @@ it in a file or a note. Set no `ANTHROPIC_API_KEY`, here or at repository level 
 gh secret set AI_REVIEWER_APP_CLIENT_ID --env ai-review --repo timothymamo/shift2eu
 gh secret set AI_REVIEWER_APP_PRIVATE_KEY --env ai-review --repo timothymamo/shift2eu < ~/Downloads/<app>.<date>.private-key.pem
 gh secret set CLAUDE_CODE_OAUTH_TOKEN --env ai-review --repo timothymamo/shift2eu
-gh variable set AI_REVIEW_REQUEST_CHANGES --env ai-review --repo timothymamo/shift2eu --body false
+gh variable set AI_REVIEW_REQUEST_CHANGES --repo timothymamo/shift2eu --body false
 gh api repos/timothymamo/shift2eu/environments/ai-review/secrets --jq '.secrets[].name'
 # PASS: exactly AI_REVIEWER_APP_CLIENT_ID, AI_REVIEWER_APP_PRIVATE_KEY and CLAUDE_CODE_OAUTH_TOKEN
 gh api repos/timothymamo/shift2eu/actions/secrets --jq '.secrets[].name'
+# PASS: none of the three secrets' names and no ANTHROPIC_API_KEY (the release-tag skill checks the same before every release)
 gh api repos/timothymamo/shift2eu/actions/variables --jq '.variables[].name'
-# PASS: none of the four names and no ANTHROPIC_API_KEY (the release-tag skill checks the same before every release)
+# PASS: AI_REVIEW_REQUEST_CHANGES among them, and none of the three secrets' names and no ANTHROPIC_API_KEY
+```
+
+Set up before issue #949, the variable is the environment's. Move it once, after the merge of issue
+#949's pull request, with the `gh variable set` line above (`--body` its old value) and then:
+
+```bash
+# your own machine, never the VM, once
+gh variable delete AI_REVIEW_REQUEST_CHANGES --env ai-review --repo timothymamo/shift2eu
+gh api repos/timothymamo/shift2eu/environments/ai-review/variables --jq '.variables[].name'
+# PASS: AI_REVIEW_REQUEST_CHANGES not listed
 ```
 
 GitHub now holds the only copy the workflow needs, and a new key can always be generated:
@@ -865,18 +879,18 @@ an approval. A skipped check means a draft or a fork; a failed one prints its re
 annotation (`AI review failed`).
 
 **Turning change requests on.** After reading its first weeks of comments, set the variable to `true`:
-`gh variable set AI_REVIEW_REQUEST_CHANGES --env ai-review --repo timothymamo/shift2eu --body true`.
+`gh variable set AI_REVIEW_REQUEST_CHANGES --repo timothymamo/shift2eu --body true`.
 From the next run, a blocking finding (severity `blocker`, or any `prompt-injection` finding) makes the
 review `REQUEST_CHANGES`; a later push whose review finds nothing blocking dismisses the reviewer's own
 earlier change request, never anyone else's. You can always dismiss its change request yourself. Set the
-variable back to `false` to go back to comments. Any value but `true`, `false` or empty fails the run, so a
-typo shows instead of silently picking one.
+variable back to `false` to go back to comments. Only `true` turns it on; any other value or an unset
+variable posts COMMENT, with no failing run.
 
 **Rolling back.** Disable the workflow (Actions → AI review → Disable workflow, or
 `gh workflow disable ai-review.yml --repo timothymamo/shift2eu`). It is never a required check, so
 nothing waits for it. To remove it for good, delete the environment and uninstall the App too.
 
-**Model and usage.** Claude Sonnet 5.5 (`claude-sonnet-5-5`, `review.Model`) since 2026-11-30 (issue #779,
+**Model and usage.** Claude Sonnet 5.5 (`claude-sonnet-5-5`, agent-ci's `review.DefaultModel` at the pinned commit) since 2026-11-30 (issue #779,
 [ADR 0054](adr/0054-run-the-reviewer-on-deepseek-the-releaser-on-haiku-and-the-ai-reviewer-on-sonnet.md);
 Claude Opus 5.5 before), one CLI run per review, no tools. Since issue #949 it is agent-ci's default model
 (the caller sets no `model:` input), so a change of model takes effect when the Renovate pull request

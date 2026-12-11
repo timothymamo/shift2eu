@@ -834,7 +834,13 @@ that commit is beside it as a comment (`@de248708cef1ed173915f18b86238474eff805f
 change, the commit of tag `v0.2.0`). It sets two inputs, `request-changes` from the
 `AI_REVIEW_REQUEST_CHANGES` variable and `own-hosts: shift2eu.com www.shift2eu.com`, and passes three
 secrets by name, `AI_REVIEWER_APP_CLIENT_ID`, `AI_REVIEWER_APP_PRIVATE_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`,
-never `secrets: inherit` and never an `ANTHROPIC_API_KEY`. The `ai-review` environment, the guard that
+never `secrets: inherit` and never an `ANTHROPIC_API_KEY`. `AI_REVIEW_REQUEST_CHANGES` is a **repository
+variable** since this amendment, no longer the `ai-review` environment's: an environment's variables reach
+`vars` only in a job that names the environment, and a job that calls a reusable workflow cannot name one,
+so the caller's `${{ vars.AI_REVIEW_REQUEST_CHANGES == 'true' }}` would read the environment's variable as
+unset and stay off for good. A variable is no secret, so repository level costs nothing. Only `true` turns
+change requests on; any other value, or none, posts `COMMENT` without failing the run (the caller hands
+agent-ci a boolean, so the earlier refusal of a mistyped value is gone). The `ai-review` environment, the guard that
 skips drafts, forks and pull requests into any branch but the default one, the concurrency that cancels a
 review in progress, and the CLI's pin and install are the called job's, so the caller sets none of them.
 GitHub names the check after the caller's job and the called one: **`review / AI review`**. It stays
