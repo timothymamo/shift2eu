@@ -871,7 +871,8 @@ func maskAzureNamespaces(text string) string {
 // reviewer's library: the two must accept the same delimiters, this copy also
 // "\n" (issue #630). The case list
 // test/examples/testdata/namespace_may_follow_delimiters.txt guards this copy,
-// and agent-ci's own copy of the list guards the reviewer's (issue #949): a
+// and agent-ci's own copy of the list guards the reviewer's (at the pinned
+// commit de248708, issue #949): a
 // delimiter added to or dropped from one copy must be added to or dropped
 // from both lists and the other copy too.
 //

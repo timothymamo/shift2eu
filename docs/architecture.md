@@ -665,7 +665,7 @@ target, with the `e2e` and `integration` tags (`strictcoverage_test.go`):
   empty allow list is what refuses every import. Its `doc.go` announces flags, the environment and a
   file; a future `os` import comes with a forbidigo group for its reads (the second property fails
   until it does), and any read of a named variable needs an exception decided in an ADR, as
-  `audit-exec-env`'s `syscall.Exec` for `ci/auditexec/main.go` (ADR 0040). The same commit drops the `os`
+  `audit-run-env`'s `os.LookupEnv` for `ci/auditrun/main.go` (ADR 0040). The same commit drops the `os`
   deny entry, as `check.AllowList` refuses a rule whose allow list allows a package its deny list
   names.
 - **`target-docs-are-pure`** (depguard, strict) holds `internal/adapter/target`, a `doc.go` with no

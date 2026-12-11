@@ -4,7 +4,8 @@
 #
 # The rule is written twice: in the AI reviewer's host scan, agent-ci's since
 # issue #949 (timothymamo/agent-ci's ci/aireview/internal/review/scan.go, whose
-# scan_test.go reads agent-ci's own copy of this list), and in the fixture
+# scan_test.go reads agent-ci's own copy of this list at the pinned commit
+# de248708), and in the fixture
 # check (test/examples/fixtures_check_test.go), which cannot import the
 # reviewer's library. fixtures_hostrule_test.go reads this list by
 # testdata/namespace_may_follow_delimiters.txt through the check, and its

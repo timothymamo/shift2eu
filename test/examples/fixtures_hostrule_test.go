@@ -615,7 +615,8 @@ func TestSanitisationProblemsHostNameRule(t *testing.T) {
 	}
 
 	// Issue #630: one case per delimiter the rule accepts, from the list this
-	// copy reads (agent-ci's scan test reads its own copy of it, issue #949), so
+	// copy reads (agent-ci's scan test reads its own copy of it at the pinned
+	// commit de248708, issue #949), so
 	// this copy dropping a delimiter fails here.
 	tests = append(tests, namespaceMayFollowDelimiterCases(t)...)
 
@@ -633,8 +634,9 @@ func TestSanitisationProblemsHostNameRule(t *testing.T) {
 // namespaceMayFollowDelimitersPath is the case list of this package's copy of
 // namespaceMayFollow (issue #630). The AI reviewer's copy, in agent-ci's
 // ci/aireview/internal/review/scan.go (timothymamo/agent-ci, issue #949), read
-// this same file until it moved there; its scan_test.go now reads agent-ci's
-// own copy of the list. From this package's directory.
+// this same file until it moved there; at the pinned commit de248708 its
+// scan_test.go reads agent-ci's own copy of the list. From this package's
+// directory.
 const namespaceMayFollowDelimitersPath = "testdata/namespace_may_follow_delimiters.txt"
 
 // namespaceMarker is the resource type every record of the shared list holds:

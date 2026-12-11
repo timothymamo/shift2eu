@@ -1625,8 +1625,8 @@ linters:
         # its environment reads, as inventoryfile-no-env does
         # (TestEveryOsAllowingRuleHasAnEnvironmentGroup fails until it has
         # one), and any read of a named variable needs an exception decided
-        # in an ADR, as audit-exec-env's syscall.Exec for ci/auditexec (ADR
-        # 0040). The same commit drops the os deny entry:
+        # in an ADR, as audit-run-env's os.LookupEnv for ci/auditrun/main.go
+        # (ADR 0040). The same commit drops the os deny entry:
         # check.AllowList refuses a rule whose allow list allows a package
         # its deny list names.
         config-is-pure:
