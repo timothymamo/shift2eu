@@ -130,30 +130,59 @@ func auditGovulncheckInstall(steps []auditJobStep) (auditJobStep, int, string, b
 	return auditJobStep{}, 0, "", false
 }
 
-// auditGovulncheckScanStep returns the first step of a job that scans with
-// govulncheck rather than asking it its version: a step that runs it with
-// -format, which every scan of the workflow passes and no version check does.
-func auditGovulncheckScanStep(steps []auditJobStep) (auditJobStep, bool) {
+// auditGovulncheckScanStepName is the name of the checks job's step that scans
+// with govulncheck and writes the run's verdict (issue #658).
+const auditGovulncheckScanStepName = "govulncheck"
+
+// auditGovulncheckScanLine returns the step of a job that holds the first line
+// running govulncheck with -format, that line's index among the step's lines, and
+// whether the job runs one at all: a line that runs govulncheck with -format is a
+// scan, and no version check prints one. Since issue #944 the module-download
+// step's self-test runs the source scan's exact command too, so the scan the
+// version check must guard is the first such line of the job, in whichever step
+// it sits (issues #658 and #944).
+func auditGovulncheckScanLine(steps []auditJobStep) (auditJobStep, int, bool) {
 	for _, step := range steps {
-		for _, line := range auditCodeLines(step.lines) {
+		for i, line := range step.lines {
 			if args, ok := auditCommand(line, "govulncheck"); ok && slices.Contains(args, "-format") {
-				return step, true
+				return step, i, true
 			}
 		}
 	}
 
-	return auditJobStep{}, false
+	return auditJobStep{}, 0, false
 }
 
-// auditRunsGovulncheckVersion reports whether step runs govulncheck -version.
-func auditRunsGovulncheckVersion(step auditJobStep) bool {
-	for _, line := range auditCodeLines(step.lines) {
-		if args, ok := auditCommand(line, "govulncheck"); ok && slices.Contains(args, "-version") {
-			return true
+// auditGovulncheckVersionLine returns the step that holds the last line before
+// the scan at (scan, at) running govulncheck -version, that line's index among
+// the step's lines, and whether the job runs one before the scan at all: an
+// earlier step, or an earlier line of the scan's own step. A govulncheck -version
+// after the first -format line guards nothing, so it is no version check for that
+// scan (issues #658 and #944).
+func auditGovulncheckVersionLine(steps []auditJobStep, scan auditJobStep, at int) (auditJobStep, int, bool) {
+	var (
+		found   auditJobStep
+		foundAt int
+		ok      bool
+	)
+
+	for _, step := range steps {
+		if step.index > scan.index {
+			break
+		}
+
+		for i, line := range step.lines {
+			if step.index == scan.index && i >= at {
+				break
+			}
+
+			if args, isGovulncheck := auditCommand(line, "govulncheck"); isGovulncheck && slices.Contains(args, "-version") {
+				found, foundAt, ok = step, i, true
+			}
 		}
 	}
 
-	return false
+	return found, foundAt, ok
 }
 
 // auditGoModGoAssignment matches a shell assignment's name: the variable a
@@ -1335,6 +1364,134 @@ func TestAuditGovulncheckToolchainDerivationReadsGoMod(t *testing.T) {
 	}
 }
 
+// auditGovulncheckScanOrderCase is one case of
+// TestAuditGovulncheckScanLinesTakeTheFirstFormatAfterAVersionCheck: a job's
+// steps, the step this file must find the job's first govulncheck -format line
+// in, and the step it must find the last govulncheck -version line before that
+// one in, each empty for a line the job holds none of (issues #658 and #944).
+type auditGovulncheckScanOrderCase struct {
+	name      string
+	steps     []auditJobStep
+	wantScan  string
+	wantGuard string
+}
+
+// auditGovulncheckOrderSteps returns a job of the given steps, in the order the
+// case gives them: each step's index is its position, which is how the two
+// readers tell an earlier step from a later one.
+func auditGovulncheckOrderSteps(steps ...auditJobStep) []auditJobStep {
+	for i := range steps {
+		steps[i].index = i
+	}
+
+	return steps
+}
+
+// TestAuditGovulncheckScanLinesTakeTheFirstFormatAfterAVersionCheck pins which
+// lines of a job the version check's guard is held to (issues #658 and #944). The
+// scan is the job's first govulncheck -format line, wherever it sits: since issue
+// #944 that is the module-download step's self-test, which scans with the built
+// tool exactly as the scan step does. The version check is the last govulncheck
+// -version line before it, in an earlier step or earlier in the same one, and a
+// job that runs -format with no -version before it is refused, so a self-test that
+// slipped above the guard is a failing test and not a run that scans with a tool
+// built with another Go than go.mod's.
+func TestAuditGovulncheckScanLinesTakeTheFirstFormatAfterAVersionCheck(t *testing.T) {
+	t.Parallel()
+
+	const (
+		versionLine = `timeout 1m govulncheck -version > "${RUNNER_TEMP}/govulncheck-version.txt" 2>&1 || rc=$?`
+		selfTest    = `GOFLAGS=-mod=readonly GOPROXY=off timeout 5m govulncheck -format json ./... > /dev/null 2> "${RUNNER_TEMP}/results/govulncheck/selftest.stderr" || rc=$?`
+		scanLine    = `govulncheck -format json ./... > "${out}/module.json" 2> "${out}/module.stderr" || rc=$?`
+	)
+
+	for _, tc := range []auditGovulncheckScanOrderCase{
+		{
+			name: "the self-test in the modules step, the version check in the install step",
+			steps: auditGovulncheckOrderSteps(
+				auditJobStep{name: "Download the pinned tools", lines: []string{versionLine}},
+				auditJobStep{name: "Download the Go modules", lines: []string{`go mod download`, selfTest}},
+				auditJobStep{name: auditGovulncheckScanStepName, lines: []string{`mkdir -p "${out}"`, scanLine}},
+			),
+			wantScan:  "Download the Go modules",
+			wantGuard: "Download the pinned tools",
+		},
+		{
+			name: "the version check earlier in the scan's own step",
+			steps: auditGovulncheckOrderSteps(
+				auditJobStep{name: "Download the Go modules", lines: []string{versionLine, selfTest}},
+			),
+			wantScan:  "Download the Go modules",
+			wantGuard: "Download the Go modules",
+		},
+		{
+			name: "the last version check before the scan is the one its guard is held to",
+			steps: auditGovulncheckOrderSteps(
+				auditJobStep{name: "Download the pinned tools", lines: []string{versionLine}},
+				auditJobStep{name: "Download the Go modules", lines: []string{versionLine, selfTest}},
+			),
+			wantScan:  "Download the Go modules",
+			wantGuard: "Download the Go modules",
+		},
+		{
+			name: "the version check after the scan in the same step",
+			steps: auditGovulncheckOrderSteps(
+				auditJobStep{name: "Download the Go modules", lines: []string{selfTest, versionLine}},
+			),
+			wantScan: "Download the Go modules",
+		},
+		{
+			name: "the version check only in a step after the scan",
+			steps: auditGovulncheckOrderSteps(
+				auditJobStep{name: "Download the Go modules", lines: []string{selfTest}},
+				auditJobStep{name: "Download the pinned tools", lines: []string{versionLine}},
+			),
+			wantScan: "Download the Go modules",
+		},
+		{
+			name: "a comment that names govulncheck -format runs nothing",
+			steps: auditGovulncheckOrderSteps(
+				auditJobStep{name: "Download the Go modules", lines: []string{`# the scan runs govulncheck -format json ./... and govulncheck -version first`}},
+			),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			scan, scanAt, ok := auditGovulncheckScanLine(tc.steps)
+
+			switch {
+			case tc.wantScan == "" && ok:
+				t.Errorf("auditGovulncheckScanLine(the job of a case whose steps hold no govulncheck -format line) found it in step %q on %q, want none: a comment names no line the job runs (issues #658 and #944)",
+					scan.name, strings.TrimSpace(scan.lines[scanAt]))
+			case tc.wantScan != "" && !ok:
+				t.Fatalf("auditGovulncheckScanLine(the job of this case) found no govulncheck -format line, want it in step %q: the scan is the job's first such line, the self-test included (issues #658 and #944)", tc.wantScan)
+			case tc.wantScan != "" && scan.name != tc.wantScan:
+				t.Fatalf("auditGovulncheckScanLine(the job of this case) = step %q, want the first govulncheck -format line's step %q: the self-test scans with the built tool exactly as the scan step does (issues #658 and #944)",
+					scan.name, tc.wantScan)
+			}
+
+			if !ok {
+				return
+			}
+
+			guard, _, found := auditGovulncheckVersionLine(tc.steps, scan, scanAt)
+
+			switch {
+			case tc.wantGuard == "" && found:
+				t.Errorf("auditGovulncheckVersionLine(the job of a case whose steps run govulncheck -version only after the scan) = step %q, want none: a version check after the first -format line guards no scan (issues #658 and #944)",
+					guard.name)
+			case tc.wantGuard != "" && !found:
+				t.Errorf("auditGovulncheckVersionLine(the job of this case) found no govulncheck -version before the scan in step %q, want the one in step %q: the version check and its guard precede the first -format line, in an earlier step or earlier in the same one (issues #658 and #944)",
+					scan.name, tc.wantGuard)
+			case tc.wantGuard != "" && guard.name != tc.wantGuard:
+				t.Errorf("auditGovulncheckVersionLine(the job of this case) = step %q, want the step %q that holds the last govulncheck -version line before the scan: a version check further up the job is not the one the guard before the scan is held to (issues #658 and #944)",
+					guard.name, tc.wantGuard)
+			}
+		})
+	}
+}
+
 // TestScheduledSecurityAuditWorkflowBuildsGovulncheckWithGoModsGo pins issue
 // #658's first fix: the checks job installs govulncheck as a Go module, and the
 // go command that builds it decides which standard library its findings are
@@ -1460,38 +1617,56 @@ func TestScheduledSecurityAuditWorkflowBuildsGovulncheckWithGoModsGo(t *testing.
 		}
 	})
 
-	// The step before the scan holds the built tool to go.mod's Go. Its
-	// govulncheck -version line names the Go the go command reports for the tool,
-	// never the Go that built it, so the step runs go version on the binary
-	// itself, compares what that prints with go.mod's value, and fails the run
-	// with an ::error naming govulncheck and an exit 1 when the two differ (issue
-	// #658).
+	// The scan is the first line the job runs govulncheck -format on. Since issue
+	// #944 that is the module-download step's self-test, which runs the source
+	// scan's exact command with its findings thrown away: it scans with the built
+	// tool exactly as the scan step does, so the version check and its guard must
+	// precede that line, in an earlier step or earlier in the same one, and the
+	// step that writes the run's verdict (the one named "govulncheck") must follow
+	// it. The version check holds the built tool to go.mod's Go: govulncheck
+	// -version names the Go it would scan for, the line after it runs go version on
+	// the binary itself, compares what that prints with go.mod's value, and fails
+	// the run with an ::error naming govulncheck and an exit 1 when the two differ
+	// (issues #658 and #944).
 	t.Run("govulncheck's built Go is held to go.mod's Go before the scan", func(t *testing.T) {
 		t.Parallel()
 
-		scan, ok := auditGovulncheckScanStep(steps)
+		scan, scanAt, ok := auditGovulncheckScanLine(steps)
 		if !ok {
-			t.Fatalf("%s's checks job runs no govulncheck scan: a step that runs it with -format is the scan the version check guards", auditWorkflow)
+			t.Fatalf("%s's checks job runs no govulncheck -format: a line that runs govulncheck with -format is a scan, and the version check guards every one of them (issues #658 and #944)", auditWorkflow)
 		}
+
+		guard, _, ok := auditGovulncheckVersionLine(steps, scan, scanAt)
+		if !ok {
+			t.Fatalf(`%s's checks job runs govulncheck -format in step %q on %q but runs no govulncheck -version before that line, in an earlier step or earlier in that one: the run must fail when the built tool's Go is not go.mod's, before it scans with it (issues #658 and #944)`,
+				auditWorkflow, scan.name, strings.TrimSpace(scan.lines[scanAt]))
+		}
+
+		for _, problem := range auditGovulncheckVersionGuard(guard, wantGo) {
+			t.Error(problem)
+		}
+
+		// The scan step proper: the self-test throws its findings away and
+		// writes no verdict, so the step that writes the run's must follow it
+		// (issues #658 and #944).
+		proper := auditJobStep{index: -1}
 
 		for _, step := range steps {
-			if step.index >= scan.index {
+			if step.name == auditGovulncheckScanStepName {
+				proper = step
+
 				break
 			}
-
-			if !auditRunsGovulncheckVersion(step) {
-				continue
-			}
-
-			for _, problem := range auditGovulncheckVersionGuard(step, wantGo) {
-				t.Error(problem)
-			}
-
-			return
 		}
 
-		t.Errorf("%s's checks job holds no step before its govulncheck scan (step %q) that runs govulncheck -version: the run must fail when the built tool's Go is not go.mod's, before it scans with it (issue #658)",
-			auditWorkflow, scan.name)
+		switch {
+		case proper.index < 0:
+			t.Errorf("%s's checks job holds no step named %q: the self-test of the source scan writes no verdict, so the run still needs the step that writes row 3's (issue #944)",
+				auditWorkflow, auditGovulncheckScanStepName)
+		case proper.index <= scan.index:
+			t.Errorf("%s's checks job runs govulncheck -format first in step %q (%q), and the step named %q does not follow it: the self-test comes first, and the step that writes the run's verdict after it (issue #944)",
+				auditWorkflow, scan.name, strings.TrimSpace(scan.lines[scanAt]), auditGovulncheckScanStepName)
+		}
 	})
 }
 
