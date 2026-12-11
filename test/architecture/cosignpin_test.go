@@ -218,8 +218,29 @@ func cosignPinMutations(t *testing.T, doc string) []cosignPinMutation {
 			doc:  cosignPinReplaced(t, doc, "          set -euo pipefail\n", "          set -euo pipefail\n          set +o pipefail\n"),
 			want: "set +o pipefail",
 		},
+		// A set can turn an option back off in a flag word right after the flag
+		// that turned it on: set -u +e is set -u then set +e, and set -o nounset +o
+		// errexit turns one option on and another off in one command, so the + word
+		// is no word of its own and the scan has to read past the - flags
+		// (issue #943's last audit finding).
+		{
+			name: "a + flag after a - flag in one set",
+			doc:  cosignPinReplaced(t, doc, "          set -euo pipefail\n", "          set -euo pipefail\n          set -u +e\n"),
+			want: cosignPinSetPlusMessage,
+		},
+		{
+			name: "a set of one option on and another off in flag words",
+			doc:  cosignPinReplaced(t, doc, "          set -euo pipefail\n", "          set -euo pipefail\n          set -o nounset +o errexit\n"),
+			want: cosignPinSetPlusMessage,
+		},
 	}
 }
+
+// cosignPinSetPlusMessage is the words of the message every set +... draws,
+// whatever flag word spells the + option: a mutation that turns an option back
+// off is refused by this message and by no other, so a case whose set names its
+// + word in no plain set +e form still holds the check to overruling it.
+const cosignPinSetPlusMessage = "a set +... turns one of set -euo pipefail's options back off"
 
 // cosignPinReplaced returns doc with old replaced by new, failing when doc does
 // not hold old: a mutation that mistypes the workflow would pass its case for
