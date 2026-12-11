@@ -1957,6 +1957,14 @@ func TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 		{name: "git config and a run of e's", command: "git config -" + strings.Repeat("e", piMaxCommandLength-13) + "1"},
 		{name: "gh auth status and a run of t's", command: "gh auth status -" + strings.Repeat("t", piMaxCommandLength-17) + "1"},
 		{name: "a dollar and a dashed git word repeated", command: piCommandAtTheLimit("$git-")},
+		// The two commands that reach patterns[62]'s pipe arm without an earlier pattern stopping the lists first (round
+		// 5's audit, finding AI, issue #957): patterns[47] refuses `go env GOENV ` repeated, and it reads no escaped
+		// `env` word, so these are the spellings a command of the arm's own words is allowed in - and they are allowed,
+		// which is the answer the arm's rewrite must keep. They pin the answer and no time (the shape check reads the
+		// arm's cost, pienvdenycost_test.go), at the bound the extension still matches, where the arm used to cost
+		// seconds: a rewrite that refused either spelling moves its row.
+		{name: "an escaped env word and GOENV repeated", command: piCommandAtTheLimit(`go \env GOENV `)},
+		{name: "an escaped env word and GOENV repeated with tabs", command: piCommandAtTheLimit("go \\env\tGOENV\t")},
 	}
 
 	// refused are the cases of the table below the lists refuse, by name: the answer the extension gives that command,
