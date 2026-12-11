@@ -52,9 +52,10 @@ build) and `mk/gate-check.mk`.
   prints the secret, and with `--ignore-gitleaks-allow`, so an inline allow comment silences nothing; a
   known false positive goes into `.gitleaksignore` by its fingerprint, with a reason, the only allow route.
 - **Without shellcheck** shellcheck's and actionlint's steps fail with `shellcheck is not installed:
-  report it to the maintainer (docs/dev-environment.md, docs/contributing/development.md)`. In the VM, see
-  [the dev environment](../dev-environment.md#containers-and-image-verification); elsewhere, install it
-  as below.
+  report it to the maintainer (docs/dev-environment.md, docs/contributing/development.md)`. An agent never
+  installs it, in the VM or anywhere else, but reports it to the maintainer, who adds it to the VM
+  (CLAUDE.md, rule 11; see [the dev environment](../dev-environment.md#containers-and-image-verification));
+  the maintainer, outside the VM, can install it as below.
 - **Disable directives:** fix a finding rather than silence it. When a check cannot be satisfied,
   silence it on its own line with a code and a reason:
   `# shellcheck disable=SC2086 # FLAGS is a list and must split`. `test/lint` refuses a directive
@@ -64,8 +65,9 @@ build) and `mk/gate-check.mk`.
   `.github/actionlint.y*ml` and ignores `SHELLCHECK_OPTS`; it refuses a `.gitleaks.toml`, tracked or
   not, and ignores `GITLEAKS_CONFIG` and `GITLEAKS_CONFIG_TOML`.
 
-To install CI's pinned shellcheck (outside the VM, or in it to reproduce the Lint check's findings),
-take the version and the amd64 digest from CI's lint-shell job in `.github/workflows/ci.yml`
+To install CI's pinned shellcheck outside the VM, for instance to reproduce the Lint check's findings (this
+is the maintainer's step: an agent never installs it, in the VM or anywhere else, and the maintainer adds it
+to the VM's template in `~/agents-host`: CLAUDE.md, rule 11), take the version and the amd64 digest from CI's lint-shell job in `.github/workflows/ci.yml`
 (`SHELLCHECK_VERSION`, `SHELLCHECK_SHA256`). CI pins
 Linux amd64 only; on arm64 compare the digest with the one GitHub lists for the release's
 `linux.aarch64` asset. On a Mac, `brew install shellcheck` gives the current release, which can report

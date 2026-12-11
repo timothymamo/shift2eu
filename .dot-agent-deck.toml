@@ -1,7 +1,8 @@
 # dot-agent-deck orchestration for shift2eu.
 #
-# Run it inside the Lima VM, started from agents-host (issue #916; docs/dev-environment.md),
-# so every agent is confined to this repository. Validate edits with `dot-agent-deck validate`.
+# Run it inside the Lima VM, started from agents-host (issue #916): `make vm-up && make deck`, run on the
+# Mac from the project's host folder, ~/agents/shift2eu/host, once `make vm-create` there has created the VM
+# (docs/dev-environment.md), so every agent is confined to this repository. Validate edits with `dot-agent-deck validate`.
 #
 # Every role runs Claude Code except the tester and the reviewer, which run pi on DeepSeek V4.1 Flash
 # (docs/adr/0003-pi-with-deepseek-for-the-tester-role.md, ADR 0054). The releaser runs Claude Code on Haiku.
@@ -93,15 +94,18 @@ the user and never message another worker; you report only to the orchestrator.
 
 [[orchestrations.roles]]
 name = "tester"
-# pi on DeepSeek V4.1 Flash, started through the root-owned launch wrapper that agents-host installs in
-# /usr/local/lib/shift2eu/pi-tester (issue #662, issue #692, issue #916, ADR 0044), never a copy a branch
-# can change: the wrapper refuses to start pi unless the installed env-printing refusal's
-# two files are in place, loads that installed extension into pi, and hands pi only an allow list of
-# variables (its DeepSeek key, the basics, the deck's pane variables), no GitHub token or other agent's key.
-# The maintainer updates the installed copy from agents-host after a merge that changes it. agent = "pi", because the deck
-# cannot see the agent behind a launcher. The wrapper starts pi with --no-approve --no-extensions: pi trusts
-# no project and discovers no extension, loads the installed refusal and the deck's extension by --extension
-# and the skills of .claude/skills by --skill, and drops an --approve or -a passed to it (issue #702).
+# pi on DeepSeek V4.1 Flash, started through the root-owned copy of the pi-tester wrapper that the VM's
+# template in ~/agents-host installs in /usr/local/lib/shift2eu/pi-tester (issue #662, issue #692, issue #916,
+# ADR 0044), never the unit folder's copy, which a branch can change: the wrapper refuses to start pi unless
+# the installed env-printing refusal's two files are in place, loads that installed extension into pi, and
+# hands pi only an allow list of variables (its DeepSeek key, the basics, the deck's pane variables), no GitHub
+# token or other agent's key. After a merge that changes either refusal file the maintainer carries the merged
+# files into agents-host's copies and runs `make vm-pi-tester` in ~/agents/shift2eu/host, or rebuilds the VM
+# (CLAUDE.md, Multi-agent workflow).
+# agent = "pi", because the deck cannot see the agent behind a launcher. The wrapper starts pi with
+# --no-approve --no-extensions: pi trusts no project and discovers no extension, loads the installed refusal
+# and the deck's extension by --extension and the skills of .claude/skills by --skill, and drops an --approve
+# or -a passed to it (issue #702).
 # The first argument names the role (tester or reviewer, issue #779, ADR 0054); the wrapper refuses any other
 # word and never passes it to pi.
 command = "/usr/local/lib/shift2eu/pi-tester/pi-tester.sh tester --provider deepseek --model deepseek-flash --thinking high"
