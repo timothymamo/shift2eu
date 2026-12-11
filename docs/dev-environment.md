@@ -1987,9 +1987,11 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   `git branch -D` and `--delete`, see CLAUDE.md rule 8; the commands that print the environment, `env`,
   `printenv`, bare `set` and `export`, `export -p`, `declare`/`typeset -p`/`-x`, `compgen -v`/`-e`/`-A`,
   `ps e*`, `make -p`/`--print-data-base`, the go command's hook flags `-exec`, `-toolexec` and `-vettool`
-  and the linker's `-extld` and `-extar` (on the command line, behind `GOFLAGS`, with go named by its path,
-  and in their cheap shell spellings: a quote hugging the dash, two empty quotes or one backslash inside the
-  flag; issue #937), any command naming `daemon.env`, `.config/dot-agent-deck`, `telegram.env` or `shift2eu-notify` or expanding a `$..._API_KEY` or
+  and the linker's `-extld` and `-extar` (anywhere on a command line that holds `go `: with go named by its
+  path, behind an assignment such as `X=1 go test`, behind `GOFLAGS`, and in their cheap shell spellings: a
+  quote hugging the dash, two empty quotes or one backslash inside the flag, also inside a `GOFLAGS` value;
+  issue #937), the go command's env file writers `go env -w` and `go env -u` (`go env GOENV`, `go env GOPATH`
+  and `go version` stay unrefused), any command naming `daemon.env`, `.config/dot-agent-deck`, `telegram.env` or `shift2eu-notify` or expanding a `$..._API_KEY` or
   `$..._TOKEN`, reading `/proc`, `~/.config/dot-agent-deck/` or `~/.config/shift2eu-notify/`, and editing or
   writing `~/.config/shift2eu-notify/`, `~/.curlrc` or the go command's env file `~/.config/go/env`; and, for the notifier's timer (issue #754),
   `systemctl` `set-environment`, `unset-environment`, `import-environment`, `edit`, `daemon-reload` and
@@ -2007,7 +2009,13 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   live here, so every checkout has them, including the dispatch worktrees the deck creates. The go hook
   denies are defence in depth, not a boundary: an allowed `go test` or `make test` still runs code the agent
   writes, and a quote pair with a character inside the flag, `$'...'`, a variable or a command substitution
-  still reaches the flag, the bypass class ADR 0052 accepts. No allow rule may start with a command runner
+  still reaches the flag, the bypass class ADR 0052 accepts; so does a `GOENV` that points the go command at
+  another env file. Because the rules read a command's text, they also refuse some ordinary go commands on
+  purpose: two adjacent quotes anywhere (`go test -run ''`), a backslash (`go test -run 'TestA\|TestB'`), a
+  hook's letters in a subtest or path name (`go test -run 'TestX/no-exec'`, `go test ./foo-exec/...`), and,
+  because the rules start with a star, any other command with a word that ends in `go ` before such a flag
+  (`cargo test -exec`). Run the same test or build through `make`, or rewrite the pattern. `-extld` also
+  refuses `-extldflags`, on purpose: that flag can choose the linker too. No allow rule may start with a command runner
   (`xargs`, `sh`, `env`, `time`, ...) or be `go run` or `git -c`, which grant whatever runs behind them;
   `test/architecture` holds both lists (issue #937).
 - **`.claude/worker-settings.json`, checked in.** Loaded by the workers only. It denies
