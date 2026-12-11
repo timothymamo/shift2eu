@@ -105,8 +105,9 @@ func ListAuditIssues(ctx context.Context, c *Client) ([]Issue, error) {
 // private, whatever its dismissal or prev's False positives, or one with no
 // dismissal and no False positives row of prev) and whose
 // fingerprint no matching issue's title holds, in the table's order. A
-// finding the run's report marks fixed or a false positive gets no issue, and
-// an issue of it already filed is left alone (issue #945). A matching issue
+// finding the run's report marks fixed, or lists under False positives
+// without carrying its public row open, gets no issue, and an issue of it
+// already filed is left alone (issue #945). A matching issue
 // is one of existing that is no pull request and whose UserLogin is
 // AuditBotLogin and UserType AuditBotType, open or closed; an outsider's issue
 // carrying the fingerprint matches nothing. A title holds a fingerprint when
