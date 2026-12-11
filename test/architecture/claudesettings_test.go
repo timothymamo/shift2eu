@@ -2153,7 +2153,7 @@ func claudeCommandRunnerSubcommandRead(words []string) (string, bool) {
 // names no subcommand at all (`Bash(go [r]un *)`), which the guard reads the way it reads a bare star, failing closed.
 // `Bash(golangci-lint run*)` is no go command, so the read names no subcommand of it.
 func claudeStarSubcommandRead(words []string) (string, bool) {
-	if len(words) < 2 {
+	if len(words) == 0 {
 		return "", false
 	}
 
@@ -2162,17 +2162,28 @@ func claudeStarSubcommandRead(words []string) (string, bool) {
 		return "", false
 	}
 
+	// A rule whose content is the command's own word alone holds no word its subcommand could stand in, so the star that
+	// word carries leaves every subcommand to it (issue #937, review round 6, the auditor's finding S1): the CLI's prefix
+	// form writes the wildcard after its `:` (`Bash(go:*)`) and the command's own name can carry it (`Bash(go*)`). A word
+	// that spells the name and nothing more (`Bash(go)`) names no subcommand either, and names no star.
+	if len(words) == 1 {
+		return name, words[0] != name && strings.HasSuffix(words[0], "*")
+	}
+
 	sawStar := false
 
 	for i := 1; i < len(words); i++ {
 		word := words[i]
 
-		// A word that is no option and no star names the subcommand, which the stars behind it do not reach.
-		if !strings.HasPrefix(word, "-") && !strings.HasPrefix(word, "*") {
+		// A word that is no option and no star names the subcommand, which the stars behind it do not reach. A word that
+		// holds a star or a bracket names no whole word of its own, so it names no subcommand (issue #937, review round 6,
+		// the auditor's finding S1): `go r*` stands for the rest of the word and reaches `go run`, and `go [r]un` is bash's
+		// bracket expression for it, so the read fails closed on the star all the same.
+		if !strings.HasPrefix(word, "-") && !strings.HasPrefix(word, "*") && !strings.ContainsAny(word, "*[") {
 			return "", false
 		}
 
-		if strings.Contains(word, "*") {
+		if strings.ContainsAny(word, "*[") {
 			sawStar = true
 		}
 
