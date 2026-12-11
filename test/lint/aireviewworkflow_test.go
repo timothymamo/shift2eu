@@ -22,14 +22,12 @@ import (
 // GitHub shows as review / AI review.
 const aiReviewWorkflowPath = ".github/workflows/ai-review.yml"
 
-// agentCIPin is the reusable workflow the caller runs: agent-ci's AI review at the commit agent-ci's
-// v0.2.0 tag points at (issue #949). Renovate moves the pin and this constant together: its rule in
+// agentCIWorkflow is the reusable workflow the caller runs: agent-ci's AI review, at the owner, the
+// repository and the workflow path GitHub names it by (issue #949). Only the commit after @ moves, and
+// Renovate moves it with the release comment beside it, in a pull request of its own: its rule in
 // .github/renovate.json5 (test/lint/agentcirenovate_test.go) keeps the commit and the # vX.Y.Z comment
-// beside it in a pull request of their own.
-const agentCIPin = "timothymamo/agent-ci/.github/workflows/ai-review.yml@de248708cef1ed173915f18b86238474eff805fe"
-
-// agentCIPinVersion is the release the pinned commit is, the trailing comment that moves with the pin.
-const agentCIPinVersion = "v0.2.0"
+// together, so no test pins their value.
+const agentCIWorkflow = "timothymamo/agent-ci/.github/workflows/ai-review.yml"
 
 // agentCIInputs are the with: inputs the caller sets, exactly: whether the review may request changes,
 // on the maintainer's repository variable, and the hosts the review reads before it posts a finding
@@ -66,10 +64,14 @@ var aiReviewWorkflowKeys = []string{"jobs", "name", "on", "permissions"}
 // the one pin file.
 const aiReviewInstallScript = ".github/scripts/install-claude-code.sh"
 
-// aiReviewPinnedReusableWorkflow matches the uses: of a reusable workflow pinned to a commit, the way an
-// action is pinned (CLAUDE.md rule 7): an owner and a repository, a workflow file and a 40-hex-digit
-// commit.
-var aiReviewPinnedReusableWorkflow = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml@[0-9a-f]{40}$`)
+// agentCIPinLine matches the whole line that names agent-ci's AI review, the way the caller writes it
+// (CLAUDE.md rule 7, issue #949): the reusable workflow at a commit, the 40 lowercase hex digits every
+// action of this repository's workflows is pinned with, one space, and the release that commit is as a
+// comment, " # vMAJOR.MINOR.PATCH", with nothing else on the line. Never a branch or a tag, which move
+// under the caller; never a short commit; and never a commit with no release beside it, which tells a
+// reader nothing about what runs. Renovate writes the commit and the comment together (its rule is pinned
+// by test/lint/agentcirenovate_test.go), so this pins the shape and never today's values.
+var agentCIPinLine = regexp.MustCompile(`^ *uses: ` + regexp.QuoteMeta(agentCIWorkflow) + `@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$`)
 
 // aiReviewWorkflow is the parsed caller: its source, its content lines and its one job.
 type aiReviewWorkflow struct {
@@ -208,33 +210,13 @@ func TestAIReviewWorkflowCallsAgentCIsReusableWorkflow(t *testing.T) {
 			t.Fatalf("%s: job %s has no uses:, so it runs no reusable workflow (issue #949)", aiReviewWorkflowPath, workflow.job.Key)
 		}
 
-		pin := aiReviewScalar(t, uses)
-
-		if !aiReviewPinnedReusableWorkflow.MatchString(pin) {
-			t.Errorf("%s: line %d: uses: %s is no reusable workflow pinned to a 40-hex-digit commit; it is pinned like an action (CLAUDE.md rule 7, issue #949)", aiReviewWorkflowPath, uses.Num, pin)
-		}
-
-		if pin != agentCIPin {
-			t.Errorf("%s: line %d: the caller runs %s, want %s: agent-ci's AI review at the commit its v0.2.0 tag points at (issue #949); a Renovate bump moves this pin, the comment beside it and this test's constant together", aiReviewWorkflowPath, uses.Num, pin, agentCIPin)
-		}
-
-		// The comment after the pin is the release the commit is, which Renovate writes and moves with the
-		// commit: a reader checks one against the other, and a pin with no release beside it tells them
-		// nothing about what runs.
+		// The whole line: agent-ci's AI review at a commit, the release that commit is, and nothing else
+		// (CLAUDE.md rule 7, issue #949). Renovate moves the commit and the comment together in a pull
+		// request of its own, so no constant here pins their value.
 		line := strings.Split(string(workflow.src), "\n")[uses.Num-1]
 
-		_, after, ok := strings.Cut(line, "uses:")
-		if !ok {
-			t.Fatalf("%s: line %d: %q holds no uses:, though the reader found one there", aiReviewWorkflowPath, uses.Num, line)
-		}
-
-		_, comment, ok := strings.Cut(after, "#")
-		if !ok {
-			t.Fatalf("%s: line %d: %q holds no # comment, want the release the pinned commit is, %s (issue #949)", aiReviewWorkflowPath, uses.Num, strings.TrimSpace(line), agentCIPinVersion)
-		}
-
-		if got := strings.TrimSpace(comment); got != agentCIPinVersion {
-			t.Errorf("%s: line %d: the pin's comment is %q, want %q, the release the commit is (issue #949)", aiReviewWorkflowPath, uses.Num, got, agentCIPinVersion)
+		if !agentCIPinLine.MatchString(line) {
+			t.Errorf("%s: line %d: %q is no pin of agent-ci's AI review, want uses: %s@<40 lowercase hex digits> # vMAJOR.MINOR.PATCH and nothing else on the line: never a branch, a tag or a short commit, and never a commit with no release beside it (CLAUDE.md rule 7, issue #949)", aiReviewWorkflowPath, uses.Num, strings.TrimSpace(line), agentCIWorkflow)
 		}
 	})
 
@@ -371,6 +353,89 @@ func TestAIReviewWorkflowCallsAgentCIsReusableWorkflow(t *testing.T) {
 			t.Errorf("%s: line %d: %q names ANTHROPIC_API_KEY; Claude Code bills the API instead of the maintainer's subscription whenever one is set, so nothing here sets or reads one (ADR 0033, issue #949)", aiReviewWorkflowPath, i+1, strings.TrimSpace(line))
 		}
 	})
+}
+
+// TestAIReviewWorkflowCallsAgentCIsReusableWorkflowReadsThePin guards the test above against passing
+// because its matcher matches nothing or everything (issue #949, CLAUDE.md rule 7): each shape it holds
+// is read from a probe line, the pin Renovate keeps and the lines a caller must never write, a branch or
+// a tag for a commit, a short commit, uppercase hex, another repository or another workflow, and a pin
+// with no release beside it or with no v on it.
+func TestAIReviewWorkflowCallsAgentCIsReusableWorkflowReadsThePin(t *testing.T) {
+	t.Parallel()
+
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+
+	tests := []struct {
+		name string
+		line string
+		want bool
+	}{
+		{
+			name: "the pin Renovate keeps",
+			line: "    uses: " + agentCIWorkflow + "@" + sha + " # v0.2.0",
+			want: true,
+		},
+		{
+			name: "a tag instead of a commit",
+			line: "    uses: " + agentCIWorkflow + "@v0.2.0 # v0.2.0",
+			want: false,
+		},
+		{
+			name: "a branch instead of a commit",
+			line: "    uses: " + agentCIWorkflow + "@main # v0.2.0",
+			want: false,
+		},
+		{
+			name: "a commit one digit short",
+			line: "    uses: " + agentCIWorkflow + "@" + sha[:39] + " # v0.2.0",
+			want: false,
+		},
+		{
+			name: "a commit one digit long",
+			line: "    uses: " + agentCIWorkflow + "@" + sha + "0 # v0.2.0",
+			want: false,
+		},
+		{
+			name: "uppercase hex",
+			line: "    uses: " + agentCIWorkflow + "@" + strings.ToUpper(sha) + " # v0.2.0",
+			want: false,
+		},
+		{
+			name: "no release beside the commit",
+			line: "    uses: " + agentCIWorkflow + "@" + sha,
+			want: false,
+		},
+		{
+			name: "a release with no v",
+			line: "    uses: " + agentCIWorkflow + "@" + sha + " # 0.2.0",
+			want: false,
+		},
+		{
+			name: "something after the release",
+			line: "    uses: " + agentCIWorkflow + "@" + sha + " # v0.2.0 draft",
+			want: false,
+		},
+		{
+			name: "another repository",
+			line: "    uses: someone-else/agent-ci/.github/workflows/ai-review.yml@" + sha + " # v0.2.0",
+			want: false,
+		},
+		{
+			name: "another workflow path",
+			line: "    uses: timothymamo/agent-ci/.github/workflows/other.yml@" + sha + " # v0.2.0",
+			want: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := agentCIPinLine.MatchString(tc.line); got != tc.want {
+				t.Errorf("agentCIPinLine.MatchString(%q) = %t, want %t: the matcher pins agent-ci's AI review at a 40-lowercase-hex-digit commit with its release comment and nothing else (CLAUDE.md rule 7, issue #949)", tc.line, got, tc.want)
+			}
+		})
+	}
 }
 
 // aiReviewEntry returns the entry of the mapping lines for key, and false when the mapping holds none.
