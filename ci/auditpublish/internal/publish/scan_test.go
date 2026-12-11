@@ -54,12 +54,23 @@ func wantAllowed(t *testing.T, err error) {
 
 // TestScanRefusesTokenPatterns pins each pattern of ADR 0040's scan in the
 // clear, over advisory text: a Claude token, a private key's PEM header, a
-// GitHub token of each kind, a fine-grained token and an age secret key. Every
-// hit wraps ErrScanRefused and names no text.
+// GitHub token of each kind, a fine-grained token and an age secret key of
+// both the legacy X25519 kind and the post-quantum hybrid kind that age
+// v1.4.0's age-keygen makes by default. Every hit wraps ErrScanRefused and
+// names no text.
 func TestScanRefusesTokenPatterns(t *testing.T) {
 	t.Parallel()
 
 	key := testKey(t)
+
+	// pqBody is an invented post-quantum age private key's Bech32 data part:
+	// fifty-eight characters, never a real key. age encodes a 32-byte seed as
+	// 52 five-bit groups and appends the 6-character Bech32 checksum
+	// (internal/bech32/bech32.go at v1.4.0), and upper-cases the result
+	// (pq.go at v1.4.0, HybridIdentity.String). Four letters of the Bech32
+	// alphabet qpzry9x8gf2tvdw0s3jn54khce6mua7l, repeated, keep the body flat
+	// in entropy, so the encoded-run refusal cannot be what refuses it.
+	pqBody := strings.Repeat("Q9ZR", 14) + "Q9"
 
 	tokens := []struct {
 		name  string
@@ -83,6 +94,8 @@ func TestScanRefusesTokenPatterns(t *testing.T) {
 		{"a GitHub fine-grained token", "github_pat_" + strings.Repeat("z9Y8x7W6", 3)},
 		{"an age secret key", "AGE-SECRET-KEY-1" + strings.Repeat("Q", 58)},
 		{"an age secret key in lower case", "age-secret-key-1" + strings.Repeat("q", 58)},
+		{"a post-quantum age secret key", "AGE-SECRET-KEY-PQ-1" + pqBody},
+		{"a post-quantum age secret key in lower case", "age-secret-key-pq-1" + strings.ToLower(pqBody)},
 	}
 
 	for _, tc := range tokens {
@@ -104,6 +117,26 @@ func TestScanRefusesTokenPatterns(t *testing.T) {
 			wantRefused(t, publish.ScanPublic(text, nil, key), tc.token)
 		})
 	}
+
+	t.Run("the post-quantum fixtures' data part is the encoded length", func(t *testing.T) {
+		t.Parallel()
+
+		// A row whose body is a character short or over would pin a pattern
+		// that refuses what age never writes.
+		if len(pqBody) != 58 {
+			t.Fatalf("the invented post-quantum body is %d characters, want the 52 of a 32-byte seed plus the 6 of the checksum", len(pqBody))
+		}
+	})
+
+	t.Run("the post-quantum prefix alone is not refused", func(t *testing.T) {
+		t.Parallel()
+
+		// The prefix is what this repository's prose about age's keys
+		// carries, and what a truncated quote of a key carries: neither is a
+		// key, so the pattern reads the full data part, not the prefix.
+		wantAllowed(t, publish.ScanAdvisory("the key starts AGE-SECRET-KEY-PQ-1", key))
+		wantAllowed(t, publish.ScanAdvisory("the key starts AGE-SECRET-KEY-PQ-1"+strings.Repeat("Q9ZR", 4), key))
+	})
 }
 
 // encodedForm is one way a token reaches a text: in the clear, or encoded once
