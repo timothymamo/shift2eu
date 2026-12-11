@@ -1984,7 +1984,17 @@ bound they cite stay as the record of what was measured; they no longer describe
     paired with another branch's (blind spot 4 below). The text between the two repeats is part of the finding's
     key, so two pairs whose text between differs are two findings, while two identical pairs, the same two repeats
     and the same text between them, are one (the limit below);
-  - *unreadable*: a pattern the parser cannot read, refused rather than assumed cheap.
+  - *unreadable*: a pattern the parser cannot read, refused rather than assumed cheap;
+  - *multiplied runs* (added by round 5 of issue #957, finding AI): two or more bounded runs of one class (a repeat
+    of a fixed or a variable count over a character class or the dot, or the `?` of one) in sequence, whose numbers
+    of lengths multiply past 4096, `[^a]{0,512}[ \t][^a]{0,512}`: one start position tries as many splits as the
+    product, not one run's length. The text between two runs keeps them one sequence where it can be skipped or
+    where every byte it can consume is one the run before it can consume too; a literal the run before it cannot
+    take, or a run whose class shares no byte with it, ends the sequence. A fixed count is no choice, so a product
+    needs two variable runs. The limit, 4096, is 512 times 8: the widest run the lists write beside the widest group
+    repeat the other rules accept. The rule reads no run inside a group a bounded repeat repeats, `([^a]{0,512}){0,8}`
+    (a blind spot of its own), and it bounds the one way bounded runs grow faster than the command; a list that is
+    linear and slow stays unbounded (blind spot 6).
 
   `TestPiPatternSuperLinearShapes` pins each rule on both sides with patterns of its own, every refused row
   measured in node under `.scratch/` when it was added (no committed test reads a clock).
@@ -2093,7 +2103,8 @@ answer the list gave it before the rewrite).
   git patterns stop at the `;`). Nothing a git command needs is that long, and the quote it reads for is a spelling
   of a git word, not a write of its own; the residue is accepted with this record.
 
-`piPatternShapeExceptions` holds six findings of five patterns, all false positives.
+`piPatternShapeExceptions` holds seven findings of six patterns, all false positives: the six this rewrite leaves,
+and `patterns[37]`'s, which round 5 below accepts.
 
 **Issue #957.** An allowed `go test`, `go build`, `go vet` or `go run` runs a program of the command's choosing
 when it carries `-exec`, `-toolexec`, `-vettool`, or the linker's `-extld` or `-extar` behind `-ldflags`, and the
@@ -2194,8 +2205,9 @@ What a regex cannot reach, and stays open:
   the reviewer's word rules but not by these patterns, and a flag assembled from expansions (`-${x}exec`);
 - the shell spellings the patterns do not read (round 4's audit, finding AC): a brace expansion is read only before
   the dash, so `go test -{exec,x}` and `go test -ex{e,}c` stay open; an ANSI-C escape of a flag's letters
-  (`$'\055exec'`, `$'-\x65xec'`); a backslash-newline between a flag's letters or right after the go word; a glob in
-  the go command's path (`/usr/local/go/bin/g? test -exec x`);
+  (`$'\055exec'`, `$'-\x65xec'`); a backslash-newline between a flag's letters (one right after the go word is a
+  piece the segment reads, so `go \` and a newline before `test -exec x` is refused); a glob in the go command's
+  path (`/usr/local/go/bin/g? test -exec x`);
 - a path to the env file that bash assembles at run time (round 4's audit, finding Z), as a class: a `cd` into an
   ancestor (`cd ~/.config && cp x go/env`), a glob in any segment of the path (`~/.conf*/go/env`,
   `~/.config/go*/env`), a link made earlier (`ln -s ~/.config /tmp/c && cp x /tmp/c/go/env`), an archive unpacked
@@ -2209,7 +2221,13 @@ What a regex cannot reach, and stays open:
 - the env file's path reached through a substitution that holds no `GOENV` (round 4's audit, finding AA):
   `eval "$(go env)"; cp x "$GOENV"`, where `go env` prints every variable, and `x=GOENV; cp x "$(go env $x)"`, where
   a variable holds the name. Reading every go command in a substitution would refuse `$(go env GOPATH)` with them;
-  both are pinned as allowed in `acceptedLimits`;
+  both are pinned as allowed in `acceptedLimits`. The same class holds the path kept anywhere else before it is
+  used (round 5's audit and review, finding AL): in a file (`go env GOENV > /tmp/p; cp /tmp/e "$(cat /tmp/p)"`),
+  in a filtered listing of every variable (`go env | grep GOENV | cut -d= -f2`,
+  `cp /tmp/e "$(go env -json | jq -r .GOENV)"`), and handed on through a process substitution
+  (`go env GOENV > >(xargs cp /tmp/e)`); each is pinned as allowed in `acceptedLimits`. The pipe arm's own bounds
+  stay open too: a `GOENV` behind more than eight `G`s after `env`, or a pipe behind more than eight redirections
+  after it, is not read;
 - a race between the extension's check and the write (round 4's audit, finding AD): a background bash loop that
   swaps a link between the realpath and the write tool's open lands the write where the check did not look. It is
   not closed, and bash reaches the file directly anyway (the run-time paths above);
@@ -2273,14 +2291,18 @@ AD), not chased spelling by spelling.
   assignment, a process substitution (`$(cat <(go env GOENV))`) or a newline after `$(` is read. The pipe arm reads
   `go env ... GOENV` (the go word as `patterns[57]` reads it) followed on the same segment by `|`, so
   `go env GOENV | xargs cp x` is refused. `go env GOENV`, `go env GOENV > /tmp/x`, `$(go env GOPATH)`,
-  `$(go env GOMODCACHE)` and `go test $(go list ./... | head -3)` stay allowed.
+  `$(go env GOMODCACHE)` and `go test $(go list ./... | head -3)` stay allowed. The arm cannot tell what reads the
+  pipe, so a pipeline that only reads the path is refused too (`go env GOENV | wc -l`, round 5's review, finding
+  AN): an accepted false refusal, pinned as refused. *Rewritten by round 5 (finding AI) below for its cost.*
 - The dangling link (finding X). The extension's resolution follows a link whose target does not exist yet:
   `realpathSync` stops at the first component that does not exist, so a component that is missing but is a link
   (`lstat`) is replaced by its target (`readlink`, resolved against the link's directory) and the walk starts again.
   So a write through `ln -s ~/.config/go/env /tmp/d` (an absolute or a relative target) or through a dangling link
   to a missing `~/.config/systemd/user` is refused, and a dangling link to an ordinary path stays allowed. At most
-  40 links are followed, the kernel's own limit; past them, and on a self-referential link, the call is refused
-  with the handler's failure reason.
+  40 links are followed (the extension's own cap, Linux's kernel limit); past them, and on a self-referential link,
+  the call is refused with the handler's failure reason. This round resolved a relative target against the link's
+  directory as spelled, which left a dangling link inside a directory reached through a link open; round 5
+  (finding AJ) below closes that case. Hard links and the check-to-write race stay open (the list above).
 - The unresolvable guarded directory (finding AF). A guarded directory's spelling that cannot be resolved (a link
   loop or a denied directory at `~/.config`) is read as written instead of throwing, which refused every write and
   edit of the session; the write's own path keeps the strict resolution, and is checked as written first, so
@@ -2288,3 +2310,52 @@ AD), not chased spelling by spelling.
 - The rows kept (findings AG and AH). The ten-quoted-pieces comment counts two more than the eight pieces; a
   self-referential link, a home directory that is itself a link and a read through a link to `~/.config/go` are
   pinned as they behave already.
+
+**Round 5 (the review's and the audit's findings AI to AP).** Each changed pattern passes the shape check with no new
+exception, Go and node give every row the same answer, and every allowed and `acceptedLimits` row stays allowed.
+
+- The pipe arm's cost (finding AI). Round 4's pipe arm held three `{0,512}` runs of one class in a row: before `env`,
+  between `env` and `GOENV`, and between `GOENV` and the pipe. Each could consume the words the next looks for, so
+  an allowed command that never matches cost about 512 times 512 steps a start position: `go env GOENV ` repeated to
+  32 KiB took 3.5 to 4 s in node, `go\tenv\tGOENV\t`, `go go env GOENV `, `go env x GOENV ` and `go \env GOENV `
+  (which `patterns[47]` does not read) the same order. The shape check read it as linear, each run being a constant
+  on its own, so it gains the multiplied-runs rule (the 2026-12-11 amendment, issue #939, above). The arm is
+  rewritten: the options before `env` are read with `patterns[59]`'s shape instead of a free run; the text between
+  `env` and `GOENV` is a chain of up to nine runs that hold no `G`, joined by up to eight `G`s, so the `G` of `GOENV`
+  delimits it from the run after; and the run after `GOENV` is one run to the pipe, joined by up to eight
+  redirection pieces (`[<>]&[0-9-]?`, `&>>?`). A start position now tries at most nine `GOENV`s, each with one scan
+  to the pipe: the same inputs take 35 to 46 ms at 32 KiB, four times their 8 KiB cost. `go run env GOENV | x`, read
+  before as a free run between `go` and `env`, is no longer refused, as `patterns[59]` does not refuse
+  `go run env -w`. The substitution arm, which ends at `GOENV` and has no run after it, measures linear (11 to 14 ms
+  at 32 KiB on `$(go env ` and `$(go go go ` repeated) and is kept as it is.
+- The redirection before the pipe (finding AL). Those redirection pieces read `go env GOENV 2>&1 | xargs cp x` and
+  `go env GOENV >&2 | xargs cp x`, which the run to the pipe stopped at, the `&` being a separator to it. The path
+  kept elsewhere stays open (the list above).
+- The read-only pipeline (finding AN): `go env GOENV | wc -l` is refused, an accepted false refusal (round 4's
+  bullet above).
+- The two `systemctl` patterns the new rule found. `patterns[28]` read up to 512 bytes, a backslash, then up to 512
+  bytes holding no backslash: the first run could consume the backslashes the second run starts after. It now reads
+  up to 512 bytes holding no backslash, the first backslash, then up to 512 bytes of any kind before the verb. The
+  two forms answer alike wherever the segment after `systemctl` is shorter than 512 bytes; a longer one is refused
+  whole by `patterns[54]`, so the list's answer is the same for every command (a node probe of both lists over
+  random and adversarial commands found no difference). `patterns[37]` (`systemctl ... show ... otelcol`) holds the
+  same two-run shape, and its finding is accepted as an exception, the seventh in `piPatternShapeExceptions`; the
+  pattern is unchanged. The rule's finding is a false positive for it: the `[\t ]show\b` literal between the two
+  runs has to match after every split of the first, so a start tries at most the ` show` words its own 512-byte
+  window holds, never the 513 times 513 splits the rule counts. node measures `systemctl show ` repeated at 17 ms
+  at 8 KiB and 71 ms at 32 KiB, a bounded constant per start. No rewrite within the list's bounds (group repeats of
+  at most eight, Go's repeat count of at most 1000) keeps every verdict: an exact one needs a word-level complement
+  of `[\t ]show\b`, and the one bounded rewrite found, a `\w`-delimited chain, stops refusing
+  `systemctl -w -w -w -w -w -w -w -w -w show otelcol`, a command the pattern must still read.
+- The escaped separator (finding AK). The piece alternation of `patterns[57]`, `[58]` and `[59]` takes a backslash
+  before `;`, `&` or `|`, beside the backslash-newline: bash reads it as a literal byte, not as the end of the
+  command, so `go test -run A\|B -exec x ./...`, `go test a\;b -exec x ./...`, `go test \& -exec x ./...`,
+  `go vet x\;y -vettool=x ./...`, `go build a\|b -ldflags=-extld=x ./...` and `GOFLAGS=a\;b\ -toolexec=x go test`
+  are refused; `go test -run A\|B ./...` stays allowed. Each counts as one of the eight pieces.
+- The link inside a linked directory (finding AJ). A dangling link's relative target is resolved against the real
+  path of the link's directory (`realpathSync`), as the kernel does, not against that directory as spelled. So with
+  `ln -s ~/.config/a /tmp/l` and a dangling `../go/env` or `../systemd/user/x.service` in `~/.config/a`, a write to
+  `/tmp/l/d` is refused; before, it was read as `/tmp/go/env` and allowed.
+- The rows (findings AM, AO and AP). The backslash-newline bullet above says that one right after the go word is
+  read; a chain of 41 dangling links to `~/.config/go/env` is refused with the handler's failure reason (the 40-link
+  cap); round 4's dangling-link bullet names the cap as the extension's own and no longer claims more than it closes.
