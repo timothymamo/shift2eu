@@ -129,8 +129,8 @@ var allowedHostnamesHint = strings.Join(allowedHostnames, ", ") +
 // with one. They are matched with their exact case on purpose: Azure documents
 // them capitalised (Microsoft.Compute), while a lowercase name of the same
 // shape (microsoft.com) is the real public domain and must fail in a sample
-// (a fixture is checked after maskAzureNamespaces, as the AI reviewer's scan
-// reads a line).
+// (a fixture is checked after maskAzureNamespaces, as the AI reviewer's scan,
+// agent-ci's since issue #949, reads a line).
 var allowedResourceTypeNamespaces = []string{
 	"Microsoft.Cdn",
 	"Microsoft.Compute",

@@ -608,39 +608,43 @@ make gate-check                     # as yourself with an admin token; PASS: sti
 PRD #161 milestone 4, [ADR 0033](adr/0033-review-pull-requests-with-an-ai-reviewer-that-only-comments-or-requests-changes.md).
 `.github/workflows/ai-review.yml` reviews every pull request into `main` from this repository when it is
 opened, reopened, marked ready or pushed to (drafts and pull requests from forks are skipped; a new push
-cancels the review in progress). It runs `main`'s `ci/aireview`, which reads the pull request through the
-GitHub API as data (never checking out or running its code), asks the model for findings with `main`'s
-`CLAUDE.md` and the `review-change` and `security-audit` skills, and posts one review as the reviewer
-App: a summary naming the head commit, and inline comments on the lines it flags. It posts `COMMENT` or
-`REQUEST_CHANGES`, never an approval, and stays at `COMMENT` until you turn change requests on. A failed
-run (GitHub or the model failing, your subscription's usage limit reached, an expired token) is a
-failing check, never a required one: your approval stays the only gate. A diff too large to review or
-two unusable answers from the model end in the skipped outcome: a `COMMENT` review saying so, an
-`AI review skipped` warning annotation and a job summary line, with a passing check (ADR 0033, issues
-#367 and #376). So a green AI review check can be a skip: look for the `AI review skipped` warning or the
-review saying so.
+cancels the review in progress). Since issue #949 it holds no review of its own: it calls agent-ci's
+reusable workflow (`timothymamo/agent-ci/.github/workflows/ai-review.yml`, pinned to a commit with its
+release beside it, which Renovate bumps in a pull request of its own), and the check shows as
+**`review / AI review`**. The called job builds agent-ci's reviewer from that commit, reads the pull
+request through the GitHub API as data (never checking out or running its code), asks the model for
+findings with `main`'s `CLAUDE.md` and the `review-change` and `security-audit` skills (each `SKILL.md`
+and `PROJECT.md`), and posts one review as the reviewer App: a summary naming the head commit, and inline
+comments on the lines it flags. It posts `COMMENT` or `REQUEST_CHANGES`, never an approval, and stays at
+`COMMENT` until you turn change requests on. A failed run (GitHub or the model failing, your
+subscription's usage limit reached, an expired token) is a failing check, never a required one: your
+approval stays the only gate. A diff too large to review or two unusable answers from the model end in
+the skipped outcome: a `COMMENT` review saying so, an `AI review skipped` warning annotation and a job
+summary line, with a passing check (ADR 0033, issues #367 and #376). So a green `review / AI review`
+check can be a skip: look for the `AI review skipped` warning or the review saying so. If Settings →
+Actions → General restricts which actions and reusable workflows may run, allow `timothymamo/agent-ci`
+and the actions its called job uses (agent-ci's README).
 
 It asks the model through the **Claude Code CLI on your Claude subscription**, not with an API key: the
-workflow installs the CLI at a pinned version and checks the download against a pinned checksum before
-any secret is in a step (both are the `version:` and `integrity:` lines of `.github/claude-code.yaml`, the
-one pin file every workflow that installs the CLI reads, issue #277; a Renovate bump of the version must
-replace the integrity in the same pull request), and the program
-runs `claude -p` with every tool off, in an empty directory with an empty `HOME`, the pull request on
-stdin and an environment of its own (ADR 0033). `--safe-mode`, with the empty directory and `HOME`, keeps
+called workflow installs the CLI at a pinned version and checks the download against a pinned checksum
+before any secret is in a step (agent-ci's own pin since issue #949; this repository's
+`.github/claude-code.yaml` is the scheduled audit's alone now), and the reviewer runs `claude -p` with
+every tool off, in an empty directory with an empty `HOME`, the pull request on stdin and an environment
+of its own (ADR 0033). `--safe-mode`, with the empty directory and `HOME`, keeps
 `CLAUDE.md`, skills, plugins, hooks and MCP servers off; `--setting-sources ""` skips the user, project
 and local settings files. An admin-managed policy (`/etc/claude-code/managed-settings.json`, managed
 plugins' hooks) would still apply under every flag: the GitHub-hosted runner image ships none, and the
 install step fails if `/etc/claude-code` exists. **Never set `ANTHROPIC_API_KEY`** for it, as a secret, a variable
 or anywhere else: Claude Code prefers an API key over the subscription and bills the API instead, so the
-program refuses to run when one is set.
+reviewer refuses to run when one is set.
 
 **The Claude Code pin check** (issue #276). Renovate bumps the `version:` of `.github/claude-code.yaml`
-but cannot bump its `integrity:`, and a bump's own AI review runs `main`'s copy of the workflow and the pin
-file, so it cannot see a stale integrity. The **Claude Code pin** check (`.github/workflows/claude-code-pin.yml`, which runs
+but cannot bump its `integrity:`, and the scheduled audit installs from `main`'s copy of the pin file, so
+a stale integrity would show only at the next audit after the merge. The **Claude Code pin** check (`.github/workflows/claude-code-pin.yml`, which runs
 `go run ./ci/claudecodepin`) does. It runs on every pull request into `main` (issue #452): a first step
 diffs the pull request's merge commit against its first parent (`git diff --no-renames --name-only -z
 HEAD^1 HEAD`, from a checkout two commits deep) and, when none of `.github/claude-code.yaml`,
-`ai-review.yml`, `.github/scripts/install-claude-code.sh`, the check, its workflow or `go.mod` (whose go line picks the Go
+`.github/scripts/install-claude-code.sh`, the check, its workflow or `go.mod` (whose go line picks the Go
 that builds the check) changed, passes without contacting the registry, printing that the pin's paths are
 unchanged. It fails closed: any other case (another event, no merge commit, a failing `git diff`) runs the
 check or fails the job, and so does a merge commit whose second parent is not the pull request's head as
@@ -850,13 +854,13 @@ tmutil latestbackup   # PASS: a time before the download, or no backup destinati
 *Roll back:* delete the secrets and the variable.
 
 **Renewing the subscription token.** A `claude setup-token` token lasts about a year. When it expires
-(or you revoke it), every `AI review` check fails with an authentication error in its `AI review failed`
+(or you revoke it), every `review / AI review` check fails with an authentication error in its `AI review failed`
 annotation. Run `claude setup-token` again on your own machine and set the secret again with the same
 `gh secret set CLAUDE_CODE_OAUTH_TOKEN --env ai-review --repo timothymamo/shift2eu`; the next push, or a
 re-run of the failed check, reviews again. Note the renewal date in your calendar when you make one.
 
 **4. Merge milestone 4 and watch the first review**, as runbook step 7 says. On the next pull request the
-`AI review` check runs; its review starts with the commit it read and ends saying it is advice and never
+`AI review` check (`review / AI review` since issue #949) runs; its review starts with the commit it read and ends saying it is advice and never
 an approval. A skipped check means a draft or a fork; a failed one prints its reason as an error
 annotation (`AI review failed`).
 
@@ -874,8 +878,9 @@ nothing waits for it. To remove it for good, delete the environment and uninstal
 
 **Model and usage.** Claude Sonnet 5.5 (`claude-sonnet-5-5`, `review.Model`) since 2026-11-30 (issue #779,
 [ADR 0054](adr/0054-run-the-reviewer-on-deepseek-the-releaser-on-haiku-and-the-ai-reviewer-on-sonnet.md);
-Claude Opus 5.5 before), one CLI run per review, no tools. The workflow runs the reviewer's code from main,
-so a change of model takes effect at its merge. There is
+Claude Opus 5.5 before), one CLI run per review, no tools. Since issue #949 it is agent-ci's default model
+(the caller sets no `model:` input), so a change of model takes effect when the Renovate pull request
+that moves agent-ci's pin merges, or when the caller sets `model:`. There is
 **no per-token bill**: every review draws on your Claude subscription's usage limits, which it shares
 with the agents and, once PRD #175 lands, with the [scheduled security audit](security/README.md), which will ask its model
 through the CLI the same way. When a limit is reached, the check fails with that reason and posts
@@ -898,13 +903,12 @@ the narrower trigger below is the lever.
 To review a pull request only when it is opened, reopened or marked ready, and again when you ask:
 
 - In `.github/workflows/ai-review.yml`, set `types: [opened, reopened, ready_for_review, labeled]`
-  (drop `synchronize`), and make the job's `if:` also require, for a `labeled` event, that the label
-  is `ai-review` (`github.event.action != 'labeled' || github.event.label.name == 'ai-review'`).
-- Add a last step, run whatever happened (`if: always()`), that removes the `ai-review` label with the
-  App's token (`gh pr edit <n> --remove-label ai-review`, which needs Pull requests write, already
-  granted), so adding the label again asks for another review.
+  (drop `synchronize`). Since issue #949 the job's guard and steps are agent-ci's called workflow's:
+  requiring the `ai-review` label for a `labeled` event, and removing the label after the run so adding
+  it again asks for another review, take a change there (`timothymamo/agent-ci`), then a Renovate bump
+  of the pin here.
 - Create the label once: `gh label create ai-review --repo timothymamo/shift2eu --description "Ask the AI reviewer for a review"`.
-- `test/lint/aireviewworkflow_test.go` pins the triggers: change it in the same pull request.
+- `test/lint/aireviewworkflow_test.go` pins the caller's triggers and keys: change it in the same pull request.
 
 The trade-offs: a push after the first review goes unreviewed until someone adds the label, and a change
 request the reviewer made on an older head stays until you dismiss it by hand, as no later clean review
@@ -1787,7 +1791,7 @@ in one PR, CLAUDE.md rule 7), then start the new run. `govulncheck could not be 
 minutes: see runbook step 11` (`Audit checks`) is a stalled module proxy or Go toolchain fetch: start the
 new run once, and if it stalls again, check the Go module proxy's and the toolchain download's status
 before a third. The model job's install step checks the Claude
-Code CLI's tarball itself (`.github/scripts/install-claude-code.sh`, shared with the AI reviewer): its own
+Code CLI's tarball itself (`.github/scripts/install-claude-code.sh`, the AI reviewer's too until issue #949): its own
 error is titled `Claude Code CLI` and names no runbook step, so the workflow adds the line `the Claude
 Code CLI did not install: see runbook step 11` (titled `Audit model`) below it. Read the script's line
 above it: `the downloaded tarball does not match the pinned sha512 integrity` is this paragraph, for the
