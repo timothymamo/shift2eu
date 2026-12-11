@@ -1627,7 +1627,7 @@ var claudeProjectGoHookAssignedCommands = []string{
 //
 // The third round (issue #955) gives each rule of the block a row of its own, because a rule no row names can be
 // dropped from the file without a test noticing: the block would then read as closed while the spelling its own rule
-// covers stays open. Each rule the fourth round leaves is refused alone by a row below, checked with this test's own
+// covers stays open. Each rule the fifth round leaves is refused alone by a row below, checked with this test's own
 // matcher by taking one rule at a time out of a scratch copy of the settings, never out of the committed one, and each
 // spelling was reproduced in this worktree's shell (bash 5.3.9) with the harmless `-v` and `go env GOFLAGS`, never an
 // executed hook, and printed `-v`:
@@ -1656,11 +1656,12 @@ var claudeProjectGoHookAssignedCommands = []string{
 //   - `Bash(*set -*a;*)` is dropped. It reads a `set -`, then an `a;` anywhere later on the line, so it refused the
 //     ordinary `set -euo pipefail; ls testdata; go test ./...` (the `a;` of `testdata;`) and `git reset --soft HEAD~1;
 //     ls testdata; go test ./...` while both run nothing of the kind; the two rows of claudeProjectAllowedCommands pin
-//     that they stay allowed. It closed no spelling of its own either - the cluster `set -ua` joins its line with
-//     `&&`, where the rule reads no semicolon - and the clusters that export the value without the plain `set -a`
-//     spelling stay accepted on purpose (ADR 0052, "The bypasses it accepts"): `set -eau; ...`, `set -eua ; ...`,
-//     `set +e -a; ...` and `set -ua && ...`. The row `set -ua; . ./.scratch/goflags.env; go test ./...` left the table
-//     with the rule: no other rule refused it.
+//     that they stay allowed. It closed the spellings whose allexport flag stands before a `;` (`set -ua; . file`,
+//     `set -e -a; . file`) and nothing else; the clusters the block cares about join the line with `&&`, where the rule
+//     read no semicolon. The spellings it closed stay accepted on purpose with the clusters that export the value
+//     without the plain `set -a` spelling (ADR 0052, "The bypasses it accepts"): `set -eau; ...`, `set -eua ; ...`,
+//     `set +e -a; ...`, `set -e -a; ...`, `set -u -a; ...`, `set -x -a; ...`, `set -euo -a; ...` and `set -ua && ...`.
+//     The row `set -ua; . ./.scratch/goflags.env; go test ./...` left the table with the rule: no other rule refused it.
 //   - The quoted option is the same setting: `set '-a'` and `set "-a"` export what follows as `set -a` does, and
 //     neither holds the word `set -a` the plain spelling's rule reads, so each spelling gets a rule of its own.
 //   - A prefix assignment with `+=` exports the value for the command it precedes, and a `:=` parameter expansion
@@ -1680,9 +1681,28 @@ var claudeProjectGoHookAssignedCommands = []string{
 //     go test ./...; done` carries the value, and the `select` form, whose menu answer sets the same variable, does as
 //     well.
 //
-// The block as the fourth round leaves it keeps the rule-by-rule rows above: the dropped rule loses its row, each new
-// rule has one it is the only match for, and the `*eval *GOFLAGS*` row is the one row the broad carrier rule now
-// reaches beside its own, because an `eval` that spells the assignment puts a `$` after a `GOFLAGS=`.
+// The block as the fourth round leaves it keeps the rule-by-rule rows above: the dropped rule loses its row and each
+// new rule has one it is the only match for.
+//
+// The fifth round (issue #955, the auditor's low finding and the reviewer's findings 1 and nit 2 on the review of the
+// fourth round's commit) widens the two loop rules and gives the `eval` rule a row it is the only match for. Each
+// spelling was reproduced in this worktree's shell (bash 5.3.9) with the harmless `-v` and `go env GOFLAGS`, never an
+// executed hook:
+//
+//   - `Bash(*for GOFLAGS *)` and `Bash(*select GOFLAGS *)` become `Bash(*for GOFLAGS*)` and `Bash(*select GOFLAGS*)`.
+//     The space after the name read a loop with an `in` list and missed the loop that has none: `for GOFLAGS; do ...`
+//     takes its values from `"$@"`, and `select GOFLAGS; do ...` takes its answer from the menu, so
+//     `set -ua && set -- -v && for GOFLAGS; do go env GOFLAGS; done` printed `-v`, as did the `select` form (after its
+//     menu). Each of the three rows the round adds is refused by the widened rule alone: the `for` and the `select`
+//     with a `;` after the name, and the `for` with its name on a line of its own. The newline row is a row because the
+//     normalisation leaves a newline as itself - `claudeCollapseWhitespace` collapses spaces and tabs only, as the CLI's
+//     `s_n` does - so `for GOFLAGS` and `do` on two lines hold no space between them and the space-written rule read
+//     none. The wider pair's price is the one the quoted-text paragraph above already names: its two words are read
+//     wherever they stand on the line, so a command that quotes them (`rg -n "for GOFLAGS" docs/`, which the role
+//     writes as `rg -f <pattern file>`) is refused as surely as the loop.
+//   - `set -ua && eval "GOFLAGS='-mod=mod'" && go test ./...` is the `*eval *GOFLAGS*` row of its own: the `eval` row
+//     above writes `$F` after the `GOFLAGS=`, where the broad carrier rule matches as well, so that row pins both
+//     rules and neither alone.
 var claudeProjectGoHookSetCommands = []string{
 	// `set -a` (allexport) gives the export attribute to every assignment after it, so a value read from a file or
 	// built by printf -v reaches the go command with no `=` and no `export` on the line.
@@ -1752,6 +1772,9 @@ var claudeProjectGoHookSetCommands = []string{
 	"typeset -gx GOFLAGS && . ./.scratch/goflags.env && go test ./...",
 	"f(){ local -x GOFLAGS && . ./.scratch/goflags.env && go test ./...; }; f",
 	"set -ua && eval \"GOFLAGS='$F'\" && go test ./...",
+	// The `eval` rule's own row, with a literal value so that no broad carrier rule reaches it as well (issue #955, the
+	// reviewer's nit 3): the row above puts a `$` after the `GOFLAGS=`, which the carrier rule reads too.
+	`set -ua && eval "GOFLAGS='-mod=mod'" && go test ./...`,
 	// The three rules of the shell-flag family, one row each: the short flag on its own for a script, the same glued
 	// to `-c`, and it in a cluster - a `-c` row alone is refused by the `-a` rule as well, so it pins neither of the
 	// two.
@@ -1781,6 +1804,12 @@ var claudeProjectGoHookSetCommands = []string{
 	// whose menu answer sets the same variable, each with no `GOFLAGS=` and no builtin on the line.
 	`set -ua && for GOFLAGS in "$F"; do go test ./...; done`,
 	`set -ua && select GOFLAGS in "$F"; do go test ./...; done`,
+	// The same two loops with no `in` list, which take their values from `"$@"` and from the menu (issue #955, the
+	// auditor's low finding on the review of the fourth round): `set --` puts the value there and the `;` stands where
+	// the space of the `in` form does, and the last row is the same loop with its name on a line of its own.
+	`set -ua && set -- "$F" && for GOFLAGS; do go test ./...; done`,
+	`set -ua && set -- "$F" && select GOFLAGS; do go test ./...; done`,
+	"set -ua && set -- \"$F\" && for GOFLAGS\ndo go test ./...; done",
 }
 
 // claudeProjectGoHookPathCommands returns the same hook flags with the go command named by its path, which no rule written
