@@ -1778,7 +1778,13 @@ var auditJobs = []auditJob{
 			// step that drops one's curl altogether is refused by name. Every
 			// curl's guard, its file and its order, these four's and every other
 			// download's in every step, are held by curlDownloads, which derives
-			// the downloads from the curls themselves (issue #941).
+			// the downloads from the curls themselves (issue #941). The list
+			// stays for what the derived rule cannot hold: that each tool's curl
+			// exists at all, and that its guard names the tool's own pin
+			// (GITLEAKS_SHA256 for gitleaks), which the derived rule does not
+			// infer from the file. Its guard half overlaps the derived rule, so
+			// one missing guard of a listed tool draws two messages: accepted,
+			// as ADR 0040's issue #941 amendment records, to keep both simple.
 			{
 				name: "Download the pinned tools and verify their checksums", guardsChecksums: true,
 				runs:      []auditCommand{checksumCheck, govulncheckInstall, goRootRead, goRootGuard, goRootPath, goToolchainLocal},
@@ -5396,64 +5402,190 @@ func (a *auditReader) download(code, path, tool string) {
 	}
 }
 
-// auditCurlOutput matches a curl that writes its download to a quoted file,
-// by -o, by a short-flag group that ends in o (-fsSLo) or by --output: the
-// file is the quoted text as the step writes it (issue #941).
-var auditCurlOutput = mustCompile(`(?:^|[\s;&|(])curl(?:\s[^\n]*?)?\s(?:-[A-Za-z]*o|--output)[ =]?"([^"\n]+)"`)
+// auditDownloadWord matches a download tool, curl or wget, as a word a command
+// can start with: at the line's start or after a space, ;, &, | or (, so curl
+// inside another word (libcurl) is none. downloadFile also skips a match that
+// sits inside a quoted value, such as the text of an echo (issue #941).
+var auditDownloadWord = mustCompile(`(?:^|[\s;&|(])(curl|wget)(?:\s|$)`)
 
-// curlDownloads holds every curl of a step that writes a quoted file to a
-// checksum guard of that same file (issue #941): if ! echo "${<TOOL>_SHA256}
-// <file>" | sha256sum --check --strict -; then and its refusalBranch, after the
-// curl and before the first other line that names the file. No hand list
-// names the downloads, so a tool added later is held the day its curl is; and
-// a guard below the tar, dpkg or install that uses the file refuses nothing
-// that reached the runner. The pin's name is not derived from the file
-// (bubblewrap.deb is BUBBLEWRAP_DEB_SHA256): the guard names the file, and
-// pins() holds each pin to its tool.
-func (a *auditReader) curlDownloads(code, path string) {
-	lines := strings.Split(code, "\n")
+// auditOutputFlag matches curl's output flag at the start of a word: -o, a
+// short-flag group that ends in o (-fsSLo) or --output. Its first group is the
+// file when the value is double-quoted, after spaces (a joined \ continuation
+// leaves several), after = or right after the flag; empty when the value is
+// written any other way (issue #941).
+var auditOutputFlag = mustCompile(`\A(?:-[A-Za-z]*o|--output)(?:(?:=|[ \t]*)"([^"\n]+)"|[\s='"]|\z)`)
 
-	for i, line := range lines {
-		m := auditCurlOutput.FindStringSubmatch(line)
-		if m == nil {
+// shellQuoted reports, byte by byte, whether line's byte sits inside a quoted
+// value: a single- or double-quoted string, the quotes included. A $( ) inside
+// double quotes is a command again, so a curl there is not hidden by them.
+func shellQuoted(line string) []bool {
+	quoted := make([]bool, len(line))
+
+	var stack []byte // 's' single quotes, 'd' double quotes, 'c' a $( ) or a ( inside one
+
+	for k := 0; k < len(line); k++ {
+		top := byte('p')
+		if len(stack) > 0 {
+			top = stack[len(stack)-1]
+		}
+
+		c := line[k]
+		quoted[k] = top == 's' || top == 'd'
+
+		switch top {
+		case 's':
+			if c == '\'' {
+				stack = stack[:len(stack)-1]
+			}
+		case 'd':
+			switch {
+			case c == '\\' && k+1 < len(line):
+				k++
+				quoted[k] = true
+			case c == '"':
+				stack = stack[:len(stack)-1]
+			case c == '$' && k+1 < len(line) && line[k+1] == '(':
+				k++
+				stack = append(stack, 'c')
+			}
+		default:
+			switch c {
+			case '\\':
+				k++
+			case '\'':
+				stack = append(stack, 's')
+				quoted[k] = true
+			case '"':
+				stack = append(stack, 'd')
+				quoted[k] = true
+			case '(':
+				if top == 'c' {
+					stack = append(stack, 'c')
+				}
+			case ')':
+				if top == 'c' {
+					stack = stack[:len(stack)-1]
+				}
+			}
+		}
+	}
+
+	return quoted
+}
+
+// downloadFile reads one logical line of a step: download is whether the line
+// runs curl or wget as a command, and file the double-quoted value of the last
+// output flag after curl's word that is no part of a quoted value (-H "X-y: -o"
+// holds none). file is empty for a download the check cannot read: wget, or a
+// curl with no output flag, an output flag whose value is not double-quoted, a
+// redirect, a pipe, -O or --remote-name (issue #941).
+func downloadFile(line string) (file string, download bool) {
+	quoted := shellQuoted(line)
+
+	start := -1
+
+	for _, m := range auditDownloadWord.FindAllStringSubmatchIndex(line, -1) {
+		if !quoted[m[2]] {
+			start = m[2]
+
+			if line[m[2]:m[3]] == "wget" {
+				return "", true
+			}
+
+			break
+		}
+	}
+
+	if start < 0 {
+		return "", false
+	}
+
+	for k := start + len("curl"); k < len(line); k++ {
+		if line[k] != '-' || quoted[k] || (line[k-1] != ' ' && line[k-1] != '\t') || quoted[k-1] {
 			continue
 		}
 
-		file := m[1]
-		names := mustCompile(`(?:^|[^A-Za-z0-9_])` + regexp.QuoteMeta(file) + `(?:[^A-Za-z0-9._/-]|$)`)
-		guard := mustCompile(`(?m)\A[ \t]*if ! echo "\$\{[A-Z0-9_]+_SHA256\}  ` + regexp.QuoteMeta(file) + `" \| sha256sum --check --strict -` + refusalBranch)
-		guarded := func(j int) bool { return guard.MatchString(strings.Join(lines[j:], "\n")) }
+		if m := auditOutputFlag.FindStringSubmatch(line[k:]); m != nil {
+			file = m[1]
+		}
+	}
 
-		// The first line after the curl that names the file must be its guard.
-		first := -1
+	return file, true
+}
 
-		for j := i + 1; j < len(lines); j++ {
-			if names.MatchString(lines[j]) {
-				first = j
+// curlDownloads holds every download of a step to a checksum guard of the
+// file it writes (issue #941): if ! echo "${<TOOL>_SHA256}  <file>" | sha256sum
+// --check --strict -; then and its refusalBranch, on the next command line
+// after the curl and at the curl's own indentation. The step is read as
+// logical lines, so a curl split over \ continuations is one command. No hand
+// list names the downloads, so a tool added later is held the day its curl is,
+// and a download the check cannot read is refused, not passed over. A guard
+// anywhere below the next line, or in a block of its own, refuses nothing the
+// lines between it and the curl already did with the file. The pin's name is
+// not derived from the file (bubblewrap.deb is BUBBLEWRAP_DEB_SHA256): the
+// guard names the file, and pins() holds each pin to its tool.
+func (a *auditReader) curlDownloads(code, path string) {
+	lines := logicalLines(code)
 
-				break
+	for i, line := range lines {
+		file, download := downloadFile(line)
+		if !download {
+			continue
+		}
+
+		if file == "" {
+			a.r.fail(`%s runs a download the check cannot read (%q): write it curl ... -o "<file>" and guard it on the next line (issue #941)`, path, strings.TrimSpace(line))
+
+			continue
+		}
+
+		indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+		guard := mustCompile(`(?m)\A([ \t]*)if ! echo "\$\{[A-Z0-9_]+_SHA256\}  ` + regexp.QuoteMeta(file) + `" \| sha256sum --check --strict -` + refusalBranch)
+		guardAt := func(j int) (string, bool) {
+			if !strings.Contains(lines[j], "sha256sum") {
+				return "", false
+			}
+
+			m := guard.FindStringSubmatch(strings.Join(lines[j:], "\n"))
+			if m == nil {
+				return "", false
+			}
+
+			return m[1], true
+		}
+
+		next := i + 1
+		for next < len(lines) && strings.TrimSpace(lines[next]) == "" {
+			next++
+		}
+
+		if next < len(lines) {
+			if at, ok := guardAt(next); ok && at == indent {
+				continue
 			}
 		}
 
-		if first >= 0 && guarded(first) {
-			continue
+		// A guard at the curl's indentation further down is a guard too late;
+		// one at another indentation is in another block, which the curl's own
+		// lines need not reach; none at all, or one naming another file, is no
+		// guard of this download.
+		late, nested := false, false
+
+		for j := i + 1; j < len(lines) && !late; j++ {
+			if at, ok := guardAt(j); ok {
+				late = at == indent
+				nested = nested || at != indent
+			}
 		}
 
-		// A guard below the first use is a guard too late; none at all, or one
-		// naming another file, is no guard of this download.
-		late := false
-
-		for j := first + 1; first >= 0 && j < len(lines) && !late; j++ {
-			late = guarded(j)
-		}
-
-		if late {
+		switch {
+		case late:
 			a.r.fail(`%s checks the checksum of %s after the step uses it: want the guard right after the curl and before the tar, dpkg, install or any other line that names the file (issue #941)`, path, file)
-
-			continue
+		case nested:
+			a.r.fail(`%s checks the checksum of %s in another block: want the guard right after the curl, at the curl's own indentation, before any line that names the file (issue #941)`, path, file)
+		default:
+			a.r.fail(`%s downloads %s and checks it against no pin: want if ! echo "${<TOOL>_SHA256}  %s" | sha256sum --check --strict -; then, echo "::error ...", exit 1 and fi, naming that same file, each on a line of its own (issue #941)`, path, file, file)
 		}
-
-		a.r.fail(`%s downloads %s and checks it against no pin: want if ! echo "${<TOOL>_SHA256}  %s" | sha256sum --check --strict -; then, echo "::error ...", exit 1 and fi, naming that same file, each on a line of its own (issue #941)`, path, file, file)
 	}
 }
 

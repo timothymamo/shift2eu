@@ -165,10 +165,12 @@
 // download runs with GOFLAGS=-mod=readonly GOPROXY=off, every tool version has
 // a Renovate comment and every downloaded one a SHA-256, and each tool later
 // steps run by name (gitleaks, osv-scanner, zizmor, actionlint) is fetched by
-// a curl and guarded by its pin (issue #918 item 1). Every curl of every step
-// that writes a quoted file is a download, with no hand list of tools: a guard
-// comparing that same file with its pin must stand right after the curl,
-// before any other line that names the file (issue #941). Two ciphertexts
+// a curl and guarded by its pin (issue #918 item 1). Every curl or wget of
+// every step is a download, with no hand list of tools, read with its \
+// continuations as one command: one that writes no double-quoted file by -o
+// or --output is refused as unreadable, and for the rest a guard comparing
+// that same file with its pin must be the next command line after the curl,
+// at the curl's own indentation (issue #941). Two ciphertexts
 // cross, by exact name with a one-day retention. The raw lines also hold the
 // model job free of every check and container, so a document the YAML reader
 // refuses still draws the message that names them, and hold it to

@@ -5502,7 +5502,11 @@ and pass the check.
 - **A `\` continuation is read as one command**, so flags split over lines are still seen.
 - **The guard is the next command line after the curl**, at the curl's indentation, and names the same file:
   `if ! echo "${<TOOL>_SHA256}  <file>" | sha256sum --check --strict -; then`, with its `::error`, `exit 1` and
-  `fi`. Neither a guard further down, after a use of the file, nor one in an enclosing block slips past.
+  `fi`. Neither a guard further down, after a use of the file, nor one in an enclosing block slips past: the
+  first is refused as a guard after the step uses the file, the second as a guard in another block (one at any
+  other indentation than the curl's). The file is the double-quoted value of the last output flag that is no
+  part of a quoted value (`-H "X-y: -o"` holds none), and curl or wget counts only as a command word outside
+  quoted text, so an `echo "::error ..."` that names curl is no download, while a curl inside `"$( )"` is one.
 - **The messages name the step**, so a red check says where the unguarded download is.
 
 *The hand list stays.* The four tools' list holds what the derived rule cannot: that the curl exists at all (a
