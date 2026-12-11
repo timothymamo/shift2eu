@@ -1993,10 +1993,13 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   value, such as `GOFLAGS=-'exec'=x`; issue #937), the go command's env file writers `go env -w` and
   `go env -u` and their `=` spellings (`go env -w=true`, `go env -u=1`: both flags take a boolean), also behind
   go's `-C` (`go -C . env -w CC=x`, `go -C=dir env -u GOFLAGS`) and carried by `GOFLAGS`, which `go env`
-  applies to its own `-w` and `-u` (`GOFLAGS=-w=true go env CC=x`; `go env GOENV`, `go env GOPATH`,
-  `go env -json` and `go version` stay unrefused), any command naming `daemon.env`, `.config/dot-agent-deck`,
-  `telegram.env`, `shift2eu-notify` or the go command's env file `.config/go/env` (so `cp`, `tee` or a `>>`
-  redirect cannot write it) or expanding a `$..._API_KEY` or `$..._TOKEN`, reading `/proc`,
+  applies to its own `-w` and `-u`, bare or with `=` (`GOFLAGS=-w go env CC=x`,
+  `GOFLAGS=-w=true go env CC=x`): any `go env` whose command line names `GOFLAGS` before it is refused, and so
+  is an `export` of `GOFLAGS` (`export GOFLAGS=-w; go env CC=x`; `go env GOFLAGS`, `go env GOENV`,
+  `go env GOPATH`, `go env -json`, `GOFLAGS=-mod=mod go test ./...` and `go version` stay unrefused), any
+  command naming `daemon.env`, `.config/dot-agent-deck`, `telegram.env`, `shift2eu-notify` or the go
+  command's env file `.config/go/env` (so `cp`, `tee` or a `>>` redirect cannot write it) or expanding a
+  `$..._API_KEY` or `$..._TOKEN`, reading `/proc`,
   `~/.config/dot-agent-deck/` or `~/.config/shift2eu-notify/`, and editing or writing
   `~/.config/shift2eu-notify/`, `~/.curlrc` or `~/.config/go/env` with the file tools; and, for the
   notifier's timer (issue #754), `systemctl` `set-environment`, `unset-environment`, `import-environment`,
@@ -2017,22 +2020,25 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   character inside the flag, `$'...'`, a variable or a command substitution still reaches the flag, the bypass
   class ADR 0052 accepts; so do a quoted subcommand (`go 'env' -w`), a `GOENV` or `XDG_CONFIG_HOME` that
   points the go command at another env file, and the env file's path written another way: `~/.config//go/env`
-  a pattern could reach but the list accepts, while a write relative to a `cd` (`cd ~/.config/go && ... env`)
-  is beyond any pattern list (a tab between words is refused: the CLI collapses tabs and runs of whitespace
-  to one space before it matches, issue #830). Because the rules read a command's text, they also refuse some
-  ordinary commands on purpose: two adjacent quotes anywhere (`go test -run ''`), a backslash
+  (a pattern could reach that spelling, and the list accepts it), while a write relative to a `cd`
+  (`cd ~/.config/go && ... env`) is beyond any pattern list (a tab between words is refused: the CLI
+  collapses tabs and runs of whitespace to one space before it matches, issue #830). Because the rules read a
+  command's text, they also refuse some ordinary commands on purpose: two adjacent quotes anywhere
+  (`go test -run ''`), a backslash
   (`go test -run 'TestA\|TestB'`), a hook's letters in a subtest or path name (`go test -run 'TestX/no-exec'`,
   `go test ./foo-exec/...`), and, because the rules start with a star, any other command whose text holds
   `go ` and then a hook's letters, a quote pair or a backslash, in a quoted argument or a later piped or
   chained command: `cargo test -exec`, `git commit -m "... go test -exec"`, `gh pr create --body "..."`,
   `dot-agent-deck work-done --task "... go env -w ..."`, `rg -n "go env -w CC=x" docs/`,
-  `go env GOMODCACHE && wc -w f`. Run the same test or build through `make` or rewrite the pattern, and pass
-  such text by file: `git commit -F <file>`, `gh pr create --body-file <file>`,
-  `dot-agent-deck work-done --task-file <file>`, a pattern file for `rg -f`. `-extld` also refuses
-  `-extldflags`, on purpose: that flag can choose the linker too. No allow rule may start with a command
-  runner (`xargs`, `sh`, `env`, `time`, ...) or a `VAR=value` assignment, be `go run`, `git -c`,
-  `git --config-env` or `git --exec-path`, or leave go's or git's subcommand to a star (`Bash(go *)`,
-  `Bash(git *)`, and the prefix forms `Bash(go:*)`, `Bash(git:*)`, `Bash(go*)`): each grants whatever runs
+  `go env | sort -u f`, `go env GOMODCACHE && wc -w f`, and a harmless `GOFLAGS` before a `go env` or in an
+  `export`: `GOFLAGS=-mod=mod go env GOPATH`, `export GOFLAGS=-mod=mod`. Run the same test or build through
+  `make` or rewrite the pattern, and pass such text by file: `git commit -F <file>`,
+  `gh pr create --body-file <file>`, `dot-agent-deck work-done --task-file <file>`, a pattern file for `rg -f`.
+  `-extld` also refuses `-extldflags`, on purpose: that flag can choose the linker too. No allow rule may
+  start with a command runner (`xargs`, `sh`, `env`, `time`, ...) or a `VAR=value` assignment, be `go run`,
+  `git -c`, `git --config-env` or `git --exec-path`, or leave go's or git's subcommand to a star
+  (`Bash(go *)`, `Bash(git *)`, the prefix forms `Bash(go:*)`, `Bash(git:*)`, `Bash(go*)`, `Bash(git*)`, and
+  the rules that spell no whole subcommand, `Bash(go r*)`, `Bash(go [r]un *)`): each grants whatever runs
   behind it; `test/architecture` holds these lists (issue #937).
 - **`.claude/worker-settings.json`, checked in.** Loaded by the workers only. It denies
   `AskUserQuestion`, `EnterPlanMode` and `ExitPlanMode`, the tools that stop a session until a human
