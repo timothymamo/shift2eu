@@ -15,9 +15,7 @@
 
 | | In scope | Out of scope |
 |---|---|---|
-| Source providers | | |
-| Target providers | | |
-| Taxonomy categories | | |
+| <!-- area, e.g. a command, a user, a data source --> | | |
 
 ## Acceptance criteria
 

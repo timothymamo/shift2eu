@@ -13,8 +13,8 @@ import (
 // Permission denied.
 //
 // The Makefile runs the scripts under dev/ directly (dev/worktree.sh for make
-// worktree, dev/claude-settings.sh in the VM for make vm-claude-settings); the
-// rename in #117 lost dev/claude-settings.sh's executable bit and nothing
+// worktree, dev/infra-check.sh for make infra-check); the rename in #117 lost
+// a dev/ script's executable bit and nothing
 // noticed (issue #125). The CI workflow runs .github/scripts/release-please-dry-run.sh
 // directly too (run: .github/scripts/release-please-dry-run.sh), and it was
 // committed as 100644 (issue #142).

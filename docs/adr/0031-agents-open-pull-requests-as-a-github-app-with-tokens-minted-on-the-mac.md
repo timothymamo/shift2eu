@@ -58,7 +58,8 @@
 >   .githooks`); the setting lives in the mounted `.git/config`.
 > - `make gate-check` is a host target, so the release-tag skill runs `dev/protect-main-check.sh` in the
 >   VM and asks the maintainer for `make gate-check` from the host clone; a trusted fresh clone of `main`
->   on a machine with no workspace runs `dev/protect-main-check.sh` directly. `make deck`'s warning about
+>   on a machine with no workspace runs `dev/protect-main-check.sh` directly (superseded for the gate check
+>   by the issue #918 amendment below). `make deck`'s warning about
 >   the App variables in "the workspace's shell" is gone: from the host clone they are the normal case,
 >   and `make deck` hands them to no process in the VM.
 >
@@ -679,3 +680,12 @@ the table with the App token, and that `bypass_actors` is absent or empty for th
   the rulesets' bypass checks become maintainer steps after the switch (milestone 2).
 - Questions only the real App can answer are checks at the runbook's step 3: the pull request's author,
   the commit author, `gh auth status`, the reads of d), and the deck's own `gh` calls.
+- Amended (2026-12-10, issue #916): the host tooling this ADR names moved to agents-host, the repository
+  the VM is now built from, and was removed from this repository: `dev/agents-app-token.sh`,
+  `dev/agents-token-launchd.sh`, `dev/gh-app-token.sh`, `dev/vm-gh-wrapper.sh`, `dev/vm-agents-token-ssh.sh`,
+  `dev/vm-git-identity.sh`, `dev/vm-init.sh`, `dev/lima.yaml`, and the Makefile's host targets with their
+  guards (`agents-token*`, `vm-agents-token-ssh*`, `vm-gh-wrapper`, `deck`, `vm-*`, `HOST_TARGETS`). The
+  gate check stays here as `dev/protect-main-check.sh`, run by its path (`make gate-check` is gone). The
+  decision stands: the agents still open pull requests as the App, with tokens minted on the Mac.
+- Amended (2026-12-10, issue #918): the gate check went to agents-host too; `make gate-check` in
+  `mk/gate-check.mk` runs its rendered copy, and the release-tag skill asks the maintainer to run it.

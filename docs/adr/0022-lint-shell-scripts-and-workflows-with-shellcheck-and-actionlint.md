@@ -1,6 +1,8 @@
 # 0022. Lint shell scripts with shellcheck and workflows with actionlint
 
-- Status: Accepted
+- Status: Accepted. Superseded in part by [0057](0057-split-the-makefile-into-the-template-core-and-mk-files.md):
+  actionlint is no longer a tool of `tools/go.mod`, which is gone, but a release `dev/actionlint.sh` pins
+  by version and SHA-256, and shellcheck and actionlint run in `make lint-core`, not `make lint`.
 - Date: 2026-11-12
 
 ## Context
@@ -137,3 +139,28 @@ codes and give a reason.**
   provisioned, and `vm-tools.yml` does not check shellcheck.
 - The Lima VM's own provisioning scripts in `dev/lima.yaml` are YAML strings, not tracked scripts, so
   they are not linted. Extracting them would be a separate change.
+
+## Amendment: CI's shellcheck pin is its own (issue #913, 2026-12-10)
+
+The agents' VM is now built from the agents-host repository, not from `dev/lima.yaml`, so CI's
+shellcheck no longer follows the VM's pin. The decision above is unchanged except for how the pin is
+held:
+
+- CI's `lint-shell` job pins shellcheck itself (`SHELLCHECK_VERSION`, `SHELLCHECK_SHA256` with its
+  `digestVersion`). No workflow CI runs reads `dev/lima.yaml` but `vm-tools.yml`, the VM's own check;
+  outside the workflows, `.github/renovate.json5`'s VM rules and its custom managers' file patterns and
+  the Makefile's host targets name it; nothing under `ci/` or `test/` outside `test/devenv` does. `TestShellcheckPinsAgree` keeps its name but now holds `ci.yml`'s version, digest
+  and `digestVersion` consistent with each other, no longer equal to `dev/lima.yaml`'s.
+- Renovate's `shellcheck` group bumps `ci.yml` alone; `dev/lima.yaml`'s shellcheck pins, while the
+  file stays, move in a `VM shellcheck` group of their own, never in the same PR as CI's. The
+  Consequences bullet above (one Renovate PR for `dev/lima.yaml`, its `lima-invalid` copies and
+  `ci.yml`) no longer holds: those are two PRs. A replaced asset under an existing tag is split the
+  same way: CI's shellcheck digest goes to its own security-review PR, checked by the `Lint` check,
+  and the VM's to the VM's, which nothing checks before a VM is provisioned.
+- `docs/contributing/development.md` takes the version and amd64 digest to install from `ci.yml`.
+- Amended (2026-12-10, issue #916): `dev/lima.yaml` (with the VM's shellcheck pin), its invalid fixtures
+  `dev/testdata/lima-invalid/`, `.github/workflows/vm-tools.yml` and the VM and host scripts of `dev/`
+  moved to agents-host, the repository the VM is now built from, and were removed from this repository, so
+  shellcheck and actionlint no longer lint them here. CI's shellcheck pin stays in `ci.yml` (PR #915), and
+  `dev/shellcheck.sh` and `dev/actionlint.sh` still lint every shell script and workflow this repository
+  holds. The decision stands.

@@ -113,3 +113,9 @@ and smoke-tests it on every pull request; publishing it to a registry is a follo
   the HTTP API is retired and the release ships the CLI alone. The `server` stage, `make server-image`
   and the server's image are no longer built or published; the paragraph above describes the state
   before that change.
+- Amended (2026-12-10, issue #913): the VM is built from the agents-host repository now, so Renovate's
+  "Go toolchain" group moves the `golang` builder image with the `go` directive alone; `dev/lima.yaml`'s
+  Go pin, while the file stays, moves in a `VM Go toolchain` group of its own.
+- Amended (2026-12-10, issue #916): `dev/lima.yaml` is removed from this repository, with Renovate's rules
+  for the VM's pins, the `VM Go toolchain` group among them; the VM's Go pin lives in agents-host, the
+  repository the VM is now built from. The image's `golang` builder pin is unchanged.

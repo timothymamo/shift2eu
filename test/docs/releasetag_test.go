@@ -14,9 +14,12 @@ import (
 	"testing"
 )
 
-// The release-tag skill, and what its post-release check must say about the site's bundle.
+// The release-tag skill's shift2eu rules, and what its post-release check must say about the site's bundle. The
+// skill's SKILL.md is the agents-host template's copy; shift2eu's own checks (the site's bundle and deploy, the
+// scheduled audit's environment) are in the PROJECT.md beside it, which the skill reads, numbered by the skill's
+// steps (issue #918).
 const (
-	releaseTagSkill = ".claude/skills/release-tag/SKILL.md"
+	releaseTagSkill = ".claude/skills/release-tag/PROJECT.md"
 
 	// siteBundleAsset is the name of the release asset the site job builds: shift2eu-site_<tag>.tar.gz, with
 	// the v of the tag (PRD #297 milestone 3).

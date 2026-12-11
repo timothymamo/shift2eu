@@ -19,6 +19,9 @@
   line by line, refuses a node that is no regular file and holds the publish job to the
   steps-within-job rule (2026-12-03)
 - Date: 2026-11-21, amended 2026-11-22 to 2026-12-03
+- Amended by [ADR 0057](0057-split-the-makefile-into-the-template-core-and-mk-files.md) (2026-12-10):
+  `tools/go.mod` is gone, so actionlint is a pinned release and rows 2 and 3 no longer touch `tools/`
+  (the amendment at the end of this record)
 
 ## Context
 
@@ -3011,10 +3014,12 @@ two model-free steps check the code it runs:
   only in command position, so the same words in an echoed message are no refusal while the quoted
   text holds no shell separator, parenthesis, backtick, or the word `trap` and a quote (`'` or `"`)
   (such a message is refused, which fails closed), and the refusal of a rebound `libnode` builds its
-  pattern from runes and always follows an anchor. *Review findings:* the
-  pin also refuses a step that ends before its pinned script does (`ends before its pinned script's
-  line`), and each refusal names the pinned line it wanted at that position (`want "<line>"`, or `the
-  pinned script ends before it` for a line past the pin's end), never the whole script. Command position
+  pattern from runes and always follows an anchor. *Review findings:* the pin also refuses a step
+  shorter than its pinned script (`drops its pinned script's line`, issue #901: the step may drop a
+  block in the middle and go on; a step that drops pinned lines drops the checks they hold), and each
+  refusal names the pinned line it wanted at that position (`want "<line>"`, `the pinned script ends
+  before it` for a line past the pin's end, or the pinned line a short step drops), never the whole
+  script. Command position
   for `shellOptionOff` now also covers the words a shell reads a command after (`if`, `elif`, `while`,
   `until`, `time` and its `-p`, `command`, `builtin`, `eval`, `exec`, `env`), a backtick, a case arm's
   `)`, a leading backslash (`\set`) and the start of a `trap`'s quoted string. *Round 4:* also the
@@ -3368,7 +3373,8 @@ two model-free steps check the code it runs:
   string. Both are therefore locked as well: an inode with the `i` flag cannot be renamed, and `/home`
   is root's, so `/home/runner` itself cannot be renamed either. The externals lock rests on the same
   premise for `/opt`: it holds only while the runner's user cannot rename `/opt/runner-cache`, that is
-  while `/opt` stays root-owned and writable by neither group nor world (true on the stock image),
+  while `/opt` stays root-owned and writable by neither group nor world (amended by issue #901,
+  below: the hosted image leaves `/opt` 777, and the lock now takes its group and world write bits off),
   which is the open question of `/opt` this amendment names and does not check. **What it
   closes.** The time-of-check-to-time-of-use window on those trees from the verify step to the upload
   (issue #853 item 11): after this step the session, running as the runner's user with no sudo, finds
@@ -3418,30 +3424,32 @@ two model-free steps check the code it runs:
   at the right paths. **It refuses before it changes anything.** Every layout the lock validates is
   refused first, before its first `sudo` call (issue #863's review rounds 2 and 3): a chained externals link (`direct != target`); in the cache layout, a `/opt`
   that is a link, not root's or writable by group or world, read with the record step's own `stat -c
-  '%u %a'` and rule and never changed, since the chain the step locks hangs from it; no regular file at
+  '%u %a'` and rule, since the chain the step locks hangs from it (amended by issue #901, below: the
+  write bits are no longer refused here, the lock takes them off); no regular file at
   `<externals>/node24/bin/node`, the node the upload action runs on, as the record step refuses it; a
   `node*/bin/node` that is no regular file (which includes a pattern that matches nothing); and a tree
   it locks, the upload action's or a `node*` directory, that is a link or no directory (`chown -R` and
   `chmod -R` follow a link given as their argument, and a missing tree is one the record step cannot
   read). It validates every tree first and only then changes the cache chain and the trees, so a run
   it refuses leaves the runner as it found it, apart from a tool that fails during the changes and the
-  race-only guards below. The record step's checks of the trees' contents (a node that is not its own
-  `readlink -f` path, `lib` or `lib/node` a link or a `lib/node` global folder, a link inside the upload
-  action's tree or on a runner node's path from `/home/runner` down to it, a `node_modules` on the
-  action's path) follow the lock, which has by then only tightened what it would lock anyway (the trees
-  root-owned and read-only, `i` on the parents, in the cache layout the cache chain root's without group
-  or world write), so a run that fails on those leaves the trees and, in the cache layout, the cache
-  chain locked, nothing else changed. Each refusal is its own `the immutability check ...` line
-  naming runbook step 10. It still does not judge the tree: **the record step keeps its own,
-  independent resolution and every check**
-  (ancestor binding, link walks, the externals rule, owner, mode, the cache directory check, the node
-  checks), none relaxed; it now finds a tree the lock step made root's. **What the lock adds.** In the
-  cache layout, the externals target and every directory above it up to and including
-  `/opt/runner-cache` are made `root:root` and writable by neither group nor world, each directory
-  alone (`sudo /usr/bin/chown -h root:root`, which never follows a link of the directory's name, and
-  `sudo /usr/bin/chmod go-w`, never `-R`, so nothing else in the image's cache changes), a link among
-  them refused before its `chown`, and each directory read again after its `chmod` and refused if it is
-  then a link or no directory; each prints `the root-owned directory <D>: owner ..., mode ...`. Every
+  race-only guards below (since issue #901, a refusal at `/opt`'s read after its `chmod`, or later,
+  also leaves `/opt` without its group and world write bits). The record step's checks of the trees'
+  contents (a node that is not its own `readlink -f` path, `lib` or `lib/node` a link or a `lib/node`
+  global folder, a link inside the upload action's tree or on a runner node's path from `/home/runner`
+  down to it, a `node_modules` on the action's path) follow the lock, which has by then only tightened
+  what it would lock anyway (the trees root-owned and read-only, `i` on the parents, in the cache
+  layout the cache chain root's without group or world write), so a run that fails on those leaves the
+  trees and, in the cache layout, the cache chain locked, nothing else changed. Each refusal is its
+  own `the immutability check ...` line naming runbook step 10. It still does not judge the tree:
+  **the record step keeps its own, independent resolution and every check** (ancestor binding, link
+  walks, the externals rule, owner, mode, the cache directory check, the node checks), none relaxed;
+  it now finds a tree the lock step made root's. **What the lock adds.** In the cache layout, the
+  externals target and every directory above it up to and including `/opt/runner-cache` are made
+  `root:root` and writable by neither group nor world, each directory alone (`sudo /usr/bin/chown -h
+  root:root`, which never follows a link of the directory's name, and `sudo /usr/bin/chmod go-w`,
+  never `-R`, so nothing else in the image's cache changes), a link among them refused before its
+  `chown`, and each directory read again after its `chmod` and refused if it is then a link or no
+  directory; each prints `the root-owned directory <D>: owner ..., mode ...`. Every
   chain entry comes out of `readlink -f`, so the guard before the `chown` and the read after the
   `chmod`, like the `-L` clause on the externals target, catch a race alone: no test can time one,
   and the workflow's comment says so, so a later round does not drop them for want of a test row. The
@@ -3471,11 +3479,34 @@ two model-free steps check the code it runs:
   `/opt` itself (`on the way from /opt down to the externals target`, `between /opt and the externals
   directory below /opt/runner-cache/`), so a refusal of `/opt` names a range it is part of. This
   closes the "What remains: `/opt` is not checked" of issue #869's amendment and the "open question of
-  `/opt`" of the amendment above. The lock step does not change `/opt`: on the stock image it is
-  root's and `0755`, and a run where it is not fails the record step's check in one line, for review.
+  `/opt`" of the amendment above. The lock step does not change `/opt` (amended by issue #901, below:
+  the lock takes its group and world write bits off and its own re-read refuses a `/opt` that is
+  still a link, not root's, or writable by group or world; only such a `/opt` changed after that
+  re-read fails the record step's check in one line, for review).
   **What remains.** The next manual run is the confirmation, as before; the order change also means
   the record step reads the trees after the `chown`, which changes no digest (owners and modes are not
   digested).
+  **Amended 2026-12-05 (issue #901): the lock step takes the write bits off `/opt`.** *Cause.* The
+  premise above, that the stock image leaves `/opt` root's and `0755`, is false on GitHub's hosted
+  ubuntu-24.04 runner: run 47559443539 found `/opt` with owner `0` and mode `777`, and the lock step,
+  which since PR #885 refused a group- or world-writable `/opt` before any `sudo` call, stopped every
+  run before the model session. *Decision.* Before any `sudo` call the lock step still refuses, in the
+  cache layout, a `/opt` that is a link, not owned by uid `0` or of a mode it cannot read as octal, but
+  no longer for its group and world write bits. In its locking part, when the cache layout is in use
+  and before the cache chain, it runs `sudo /usr/bin/chmod go-w -- /opt` under the guard that names
+  the immutability check (never a `chown`: `/opt` must already be root's), reads `/opt` again with the
+  same `stat -c '%u %a'` and refuses it whole (a link, another owner, an unreadable mode or a group or
+  world write bit still there), then prints `the root-owned directory /opt: owner ..., mode ...` as it
+  attests each chain directory. The record and verify steps keep their `/opt` checks unchanged: they
+  run after the lock step and now see `/opt` without group or world write, so a refusal there means
+  something changed `/opt` after the lock. Taking the bits off `/opt` is a change to the runner, not
+  to anything the audit reads; the VM is discarded after the job. *Accepted window.* The step still
+  validates first (the externals link, `node24`, the trees, the cache chain) while `/opt` is
+  world-writable, and only then takes the bits off; the order is kept on purpose, since a run refused
+  before the changes leaves the runner as found, every step before the lock is pinned, trusted code,
+  the model session runs only after the `chmod` and the sudo removal, and `/` is root's, so `/opt`
+  itself cannot be swapped. `check.AuditWorkflow` pins the new lines; a step cut short at its end now
+  names the pinned line after its last, and one that drops a block names that block's first line.
 
 `check.AuditWorkflow` holds both steps, their order and their commands (the node search as the shipped
 line whole), and `test/architecture` holds the real workflow to one `uses:` in the model job, the pinned
@@ -5205,3 +5236,37 @@ scan raised test values on every run.
   `docs/dev-environment.md`, the runbook PR 5a moved there from the PRD on 2026-11-24, its step numbers
   kept).
 - Milestone 2 amends this record; milestone 3 enables the schedule after the first report is merged.
+
+## Amendment: CI's pins no longer follow dev/lima.yaml (issue #913, 2026-12-10)
+
+The agents' VM is now built from the agents-host repository, not from `dev/lima.yaml`, so no workflow
+reads or names it any more (`vm-tools.yml`, the VM's own check, aside):
+
+- **Pins.** The scheduled audit's cosign is the version `release.yml`'s `cosign-release` pins, with its
+  own `cosign-linux-amd64` SHA-256; Renovate's `cosign` group moves those two workflows together.
+  `dev/lima.yaml`'s cosign pins move in a `VM cosign` group of their own. The audit's govulncheck is
+  held equal to `security.yml`'s alone.
+- **cosign's digest is no longer signature-verified.** `COSIGN_SHA256` used to equal `dev/lima.yaml`'s
+  `cosignSha256Amd64`, which `vm-tools.yml` checks against sigstore/cosign's signature; it has no such
+  counterpart any more. Its authenticity now rests on the asset hash Renovate takes from the release
+  and on the review of the PR that moves it, whose note asks to compare it with the digest GitHub
+  lists for the `cosign-linux-amd64` asset. `COSIGN_VERSION` is held equal to `release.yml`'s
+  `cosign-release` by a test in `test/architecture`.
+- **Supply-chain reads.** The `git diff` of the dependency files no longer lists `dev/lima.yaml`: it
+  covers `go.mod`, `go.sum`, `tools/`, `Dockerfile`, the workflows, the Claude Code pin and
+  `infra/tofu.yaml`.
+- Amended (2026-12-10, issue #916): `dev/lima.yaml` and `.github/workflows/vm-tools.yml` moved to
+  agents-host, the repository the VM is now built from, and were removed from this repository, so the audit
+  reads neither. The decision stands.
+
+## Amendment: actionlint is a pinned release, and the tools module is gone (ADR 0057, 2026-12-10)
+
+[ADR 0057](0057-split-the-makefile-into-the-template-core-and-mk-files.md) removes `tools/go.mod`, which
+pinned actionlint as a Go module. Where this record says actionlint comes from `tools/go.mod`, or that row 2
+runs `go mod download` for `tools/` and row 3 runs govulncheck and osv-scanner on `tools/`, read instead: row
+2 downloads actionlint's linux_amd64 release archive, pinned by version and SHA-256 beside the pins `dev/actionlint.sh`
+holds (`ACTIONLINT_VERSION`, `ACTIONLINT_SHA256`; Renovate moves both copies in one PR, and a test in
+`test/architecture` holds them equal), and checks it before row 5 runs it; row 3 scans the module alone; the
+dependencies diff names `dev/actionlint.sh` and `dev/gitleaks.sh` in place of `tools/go.mod` and
+`tools/go.sum`. Nothing scans actionlint's or gitleaks's own dependencies any
+more; Renovate's tracking of their releases replaces that (ADR 0057, Consequences). The decision stands.

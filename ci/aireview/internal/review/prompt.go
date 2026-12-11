@@ -17,11 +17,15 @@ const (
 )
 
 // Instructions is the trusted text of a review, read from main's checkout:
-// CLAUDE.md and the review-change and security-audit skills.
+// CLAUDE.md and the review-change and security-audit skills, each skill's
+// SKILL.md (the template's copy) and the PROJECT.md beside it, which holds
+// this project's own rules for the skill (issue #918).
 type Instructions struct {
-	ClaudeMD           string
-	ReviewChangeSkill  string
-	SecurityAuditSkill string
+	ClaudeMD             string
+	ReviewChangeSkill    string
+	ReviewChangeProject  string
+	SecurityAuditSkill   string
+	SecurityAuditProject string
 }
 
 // PullRequest is what the reviewer reads of a pull request. Title, Body and
@@ -89,7 +93,9 @@ func BuildPartPrompt(in Instructions, pr PullRequest, files []ChangedFile, diff 
 
 	writeSection(&system, "CLAUDE.md (the repository's rules)", in.ClaudeMD)
 	writeSection(&system, ".claude/skills/review-change/SKILL.md (how to review a change)", in.ReviewChangeSkill)
+	writeSection(&system, ".claude/skills/review-change/PROJECT.md (this project's own rules for reviewing a change)", in.ReviewChangeProject)
 	writeSection(&system, ".claude/skills/security-audit/SKILL.md (what to audit)", in.SecurityAuditSkill)
+	writeSection(&system, ".claude/skills/security-audit/PROJECT.md (this project's own rules for the audit)", in.SecurityAuditProject)
 	system.WriteString(systemAnswerFormat)
 
 	return Prompt{System: system.String(), User: userMessage(pr, files, diff, excluded)}

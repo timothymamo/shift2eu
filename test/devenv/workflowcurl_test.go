@@ -17,8 +17,9 @@ const (
 	// auditWorkflow is the scheduled security audit (ADR 0040): it downloads its pinned tools, the audit's
 	// sandbox packages and, in its publish job, the two tools it scans with. Its budgets, sized in PR #801 from
 	// the real asset sizes at a slowest rate of about 0.5 MB/s, with curls that do not retry (so no
-	// --retry-max-time): the checks job's download step gives gitleaks 60 s, osv-scanner 120, zizmor 60, age 60,
-	// scorecard 60, cosign 180 and trivy 120, 660 s, plus the trivy database's timeout 10m, 1260 s of its 25
+	// --retry-max-time): the checks job's download step gives gitleaks 60 s, osv-scanner 120, zizmor 60,
+	// actionlint 30 (docs/adr/0057), age 60, scorecard 60, cosign 180 and trivy 120, 690 s, plus the trivy
+	// database's timeout 10m and govulncheck's install timeout 3m, 1470 s of its 25
 	// minutes (1500 s); the model job's install step gives the bubblewrap and socat .debs and age 120 s each, 360
 	// s of 1200 s; the publish job's download step gives gitleaks and age 120 s each, 240 s of 600 s. The test
 	// reads these numbers from the workflow, never from here: this comment only says why they are what they are.
@@ -40,11 +41,10 @@ const (
 )
 
 // workflowKnownCurlFiles are the workflows that download with curl today (issue #434's rule, extended to the
-// rest of them by issue #795): the "Infra tools" workflow, the "VM tools" workflow, ci.yml's lint-shell job and
-// the scheduled security audit. Every workflow file is read, so one added later is checked without this list
-// naming it; each of these must still hold a curl, so a scan that stopped finding them fails instead of passing
-// over nothing.
-var workflowKnownCurlFiles = []string{tofuWorkflow, vmToolsWorkflow, ciWorkflow, auditWorkflow}
+// rest of them by issue #795): the "Infra tools" workflow, ci.yml's lint-shell job and the scheduled security
+// audit. Every workflow file is read, so one added later is checked without this list naming it; each of these
+// must still hold a curl, so a scan that stopped finding them fails instead of passing over nothing.
+var workflowKnownCurlFiles = []string{tofuWorkflow, ciWorkflow, auditWorkflow}
 
 // workflowFiles returns every workflow file of the repository, both .yml and .yaml, sorted: the checks cover a
 // workflow added later without this test naming it (issue #795).
@@ -119,8 +119,6 @@ type workflowCurlLoop struct {
 var workflowCurlLoops = []workflowCurlLoop{
 	// The three files of the signed SHA256SUMS, one pass per file.
 	{workflow: tofuWorkflow, job: "verify-tofu-pins", line: `for f in "${sums}" "${sums}.sig" "${sums}.pem"; do`, repeat: 3},
-	// cosign, gh and otelcol-contrib, one pass per architecture.
-	{workflow: vmToolsWorkflow, job: "verify-pins", line: "for arch in amd64 arm64; do", repeat: 2},
 }
 
 // TestInfraWorkflowCurlBudgetsFitTheirTimeouts pins that the worst case of every curl, and the duration of every

@@ -872,9 +872,9 @@ func TestEveryKeyDownloadIsFollowedByItsDeletionBlock(t *testing.T) {
 }
 
 // TestDevEnvironmentDeletesEveryDownloadedKey pins issue #381 on the page the VM is set up from: every step that
-// has the maintainer download a private key - the agents App's, the account's and the AI reviewer's - is followed
-// by a block of its own that deletes the .pem, checks it is gone and looks for it in the download directory and the
-// Trash, and no comment only says to delete it.
+// has the maintainer download a private key - the agents App's and the AI reviewer's (the account mode's steps went
+// to agents-host, issue #916) - is followed by a block of its own that deletes the .pem, checks it is gone and looks
+// for it in the download directory and the Trash, and no comment only says to delete it.
 func TestDevEnvironmentDeletesEveryDownloadedKey(t *testing.T) {
 	t.Parallel()
 
@@ -904,9 +904,8 @@ func TestDevEnvironmentKeyDownloadsPerSection(t *testing.T) {
 	// The key downloads of each section that has any, and the count the page is expected to hold. A download the pin
 	// does not name, or a section whose count moved, fails the test.
 	want := map[string]int{
-		"### The agents App":                    2,
-		"#### The key under a separate account": 4,
-		"### The AI reviewer":                   2,
+		"### The agents App":  2,
+		"### The AI reviewer": 2,
 	}
 
 	data, err := fs.ReadFile(os.DirFS(repoRoot), devEnvironmentPage)

@@ -47,3 +47,6 @@ other role stays on Claude Code.
   enforcement; the Lima VM is the security boundary, and the reviewer checks that the tester's commits
   touched only tests.
 - Skills must stay agent-neutral: they are read by two different harnesses.
+- Amended (2026-12-10, issue #916): `dev/lima.yaml`, which installs pi in the VM, and `make vm-env`, which
+  copies its credential in, moved to agents-host, the repository the VM is now built from, and were removed
+  from this repository. The decision stands.

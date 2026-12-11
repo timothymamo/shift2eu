@@ -195,9 +195,10 @@ The daemon, and through it every agent, gets only the endpoint `http://127.0.0.1
   refused are the `$HONEYCOMB*` and `${HONEYCOMB*` expansions, the Collector's `print-config`
   (which can resolve the key into its output) and `systemctl show ... otelcol`, refused as a precaution: it
   prints only `EnvironmentFiles=<path>`, not the values. Commands that only name the path, such as
-  the tests, `grep -n otelcol.env dev/lima.yaml` and `journalctl -u otelcol`, stay allowed. CLAUDE.md rule 3
-  names the file beside `daemon.env`. The pi extension's installed copy changes, so the maintainer runs
-  `make vm-pi-tester` after the merge (CLAUDE.md, Multi-agent workflow).
+  the tests, `grep -n otelcol.env CLAUDE.md` and `journalctl -u otelcol`, stay allowed. CLAUDE.md rule 3
+  names the file beside `daemon.env`. The pi extension's installed copy changes, so after the merge the maintainer
+  carries the merged files into agents-host's copies and runs `make vm-pi-tester` in the project's host folder,
+  `~/agents/shift2eu/host` (CLAUDE.md, Multi-agent workflow).
 
 **What this boundary is.** The agents run as the VM user, who has passwordless sudo (ADR 0031): the key is
 outside the agents' files and their processes' environment, which keeps an agent from it by rule and by
@@ -419,3 +420,8 @@ through an indirection (`n=key_file`), and a path joined across two lines (`a=/e
   `set -ea`) or `-o allexport` (also after a flag word ending in `o`) is refused, wherever it stands; the
   switch runs `set -eu` alone. A `set +a`, `set -- -a` and a script that never assigns the path are not
   refused.
+- Amended (2026-12-10, issue #916): the Collector's configuration `dev/otelcol.yaml`, `dev/telemetry-switch.sh`,
+  `dev/machine-metrics.sh`, `dev/lima.yaml`, the targets `deck-restart`, `vm-telemetry-key` and
+  `vm-machine-metrics` with the Makefile's host guards, and their tests moved to agents-host, the repository the
+  VM is now built from, and were removed from this repository. The decision stands; the Collector and its
+  switch now live in agents-host.

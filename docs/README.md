@@ -30,8 +30,8 @@ index does not.
    `main`.
 2. [Repository layout](contributing/repository-layout.md): where everything lives.
 3. [Working with agents](contributing/agents.md): the agents' roles and how to start them.
-4. [Development environment](dev-environment.md): the Lima VM the agents run in, its credentials,
-   tools and isolation.
+4. [Development environment](dev-environment.md): the Lima VM the agents run in, which the host commands in
+   `~/agents-host` build and run, its credentials, tools and isolation.
 5. [The site runbook](site-runbook.md): the maintainer's steps for the site's Scaleway hosting, the
    deploy key, the Namecheap records, the GitHub `site` environment, the deploy switch, recovery and
    teardown.
@@ -102,6 +102,7 @@ supersedes it.
 - [0054. Run the reviewer on DeepSeek, the releaser on Haiku and the AI reviewer on Sonnet](adr/0054-run-the-reviewer-on-deepseek-the-releaser-on-haiku-and-the-ai-reviewer-on-sonnet.md)
 - [0055. Bill node counts and minimum sizes, and price container registries by stored GiB, in target snapshot format version 2](adr/0055-bill-node-counts-and-minimum-sizes-and-price-registries-by-stored-gib.md)
 - [0056. Generate per-source inventory scripts from the inventory guide](adr/0056-generate-per-source-inventory-scripts-from-the-inventory-guide.md)
+- [0057. Split the Makefile into the template core and mk/ files, and pin actionlint and gitleaks as releases](adr/0057-split-the-makefile-into-the-template-core-and-mk-files.md)
 
 ## Writing a page
 

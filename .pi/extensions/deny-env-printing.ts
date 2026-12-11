@@ -3,7 +3,8 @@
  *
  * The tester's and the reviewer's pi ask for nothing, and the environment holds the agents' API keys. This
  * extension, whose root-owned installed copy their one wrapper loads by --extension (pi starts with --no-approve
- * --no-extensions, so the project's copy is never discovered: dev/pi-tester.sh, issue #702), hooks `tool_call`,
+ * --no-extensions, so the project's copy is never discovered: the launch wrapper agents-host installs, issue #702),
+ * hooks `tool_call`,
  * the event that sees a tool call before it runs, and blocks:
  *
  * - a bash call whose command is longer than 32 KB, unread (the patterns are quadratic on one long line);
@@ -71,8 +72,8 @@ type DenyList = { reason: string; patterns: RegExp[]; reviewerReason: string; re
 
 type Loaded = { list: DenyList; listPath: string } | { failure: string; listPath: string };
 
-// The variable the wrapper dev/pi-tester.sh sets to the role word it was started with, tester or reviewer, whatever
-// the pane's environment held (issue #784). It is read once, when pi loads the extension: a command the agent runs
+// The variable the launch wrapper (installed from agents-host) sets to the role word it was started with, tester
+// or reviewer, whatever the pane's environment held (issue #784). It is read once, when pi loads the extension: a command the agent runs
 // changes its own shell's environment, never pi's.
 const roleMarker = "SHIFT2EU_PI_ROLE";
 
@@ -151,7 +152,7 @@ const deckKeyDirectory = ".config/dot-agent-deck";
 const deckDirectorySpelling = /\.config[/.]*\/dot-agent/;
 
 // The folder under the home directory that holds the agents App's token file, agents-app-token, and the
-// identity file `make agents-token` writes beside it (ADR 0031, issue #662): the one GitHub credential every
+// identity file agents-host's tooling writes beside it (ADR 0031, issue #662): the one GitHub credential every
 // agent pushes with. Refused whole, by resolved path, as an ancestor of a grep or find, and by its spellings
 // in a path. A search pattern or glob may name it: a pattern is text to look for and a glob filters the
 // names the walk reports, neither is a place the walk goes (issue #691).
@@ -163,11 +164,11 @@ const appTokenDirectorySpelling = /\.config[/.]*\/shift2eu\b/;
 
 // The folder in the VM that holds the local OpenTelemetry Collector's key file, otelcol.env, the Honeycomb
 // ingest key the Collector's EnvironmentFile= reads (PRD #646 decision 5, M1.5): refused whole, by resolved
-// path and as an ancestor of a grep or find, as /proc is. Its configuration otelcol.yaml lies there too and holds
-// no value, but its copy in the repository, dev/otelcol.yaml, is the one to read.
+// path and as an ancestor of a grep or find, as /proc is. Its configuration lies there too and holds no value, but
+// it comes from agents-host, the repository the VM is built from (issue #916), and is read there.
 const collectorKeyDirectory = "/etc/shift2eu";
 
-const collectorKeyReason = `Refused: ${collectorKeyDirectory} holds the Collector's key file otelcol.env, the Honeycomb ingest key; never read it or search under it or above it. Read dev/otelcol.yaml in the repository instead (CLAUDE.md, rule 3, PRD #646).`;
+const collectorKeyReason = `Refused: ${collectorKeyDirectory} holds the Collector's key file otelcol.env, the Honeycomb ingest key; never read it or search under it or above it. The Collector's configuration comes from agents-host (CLAUDE.md, rule 3, PRD #646).`;
 
 // The Unicode spaces pi maps to a plain space before it reads a path: U+00A0, U+2000 to U+200A, U+202F,
 // U+205F and U+3000. The class is built from their code points so that this file holds only ASCII.
@@ -231,7 +232,7 @@ const systemdUserHomeDirectories = [".config/systemd", ".local/share/systemd", "
 const systemdUserRuntimeDirectories = ["/run/user", "/var/run/user"];
 
 const systemdUserReason =
-	"Refused: ~/.config/systemd, ~/.local/share/systemd, /run/user (and /var/run/user) and ~/.config/environment.d set what the user manager runs, the notifier's timer among them; never write or edit under them. The VM's units are edited in dev/lima.yaml (CLAUDE.md, rule 3, issue #754, ADR 0051).";
+	"Refused: ~/.config/systemd, ~/.local/share/systemd, /run/user (and /var/run/user) and ~/.config/environment.d set what the user manager runs, the notifier's timer among them; never write or edit under them. The VM's units come from agents-host (CLAUDE.md, rule 3, issue #754, ADR 0051).";
 
 const handlerFailureReason =
 	"Refused: the env-printing refusal could not check this call, so it is refused (CLAUDE.md, rule 3). Report this through dot-agent-deck work-done and stop.";

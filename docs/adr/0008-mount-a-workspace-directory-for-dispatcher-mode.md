@@ -53,3 +53,6 @@ worktrees are created in it, on the Mac, and nothing else on the Mac becomes vis
   dispatch worktree.
 - Two worktree layouts exist side by side: the deck's dispatch worktrees beside the repository, and the
   per-PR worktrees inside it. The start-work skill says which is which.
+- Amended (2026-12-10, issue #916): `make vm-up` and `make vm-delete`, which mount the workspace and delete
+  the VM, moved with the other VM targets to agents-host, the repository the VM is now built from, and were
+  removed from this repository. The workspace layout this ADR decides stands.

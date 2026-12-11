@@ -1,10 +1,10 @@
 module github.com/timothymamo/shift2eu
 
-go 1.27.4
+go 1.27.5
 
 require (
-	github.com/chromedp/cdproto v0.161.2
-	github.com/chromedp/chromedp v0.24.6
+	github.com/chromedp/cdproto v0.161.5
+	github.com/chromedp/chromedp v0.24.8
 	github.com/google/go-cmp v0.7.0
 )
 

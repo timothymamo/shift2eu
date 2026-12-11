@@ -98,6 +98,12 @@ type auditStep struct {
 	// guard that names the tool and fails the step (PRD #175, "A failed run
 	// is visible").
 	guardsChecksums bool
+	// downloads are the tools a download step fetches for the job's later
+	// steps to run by the word PATH resolves (issue #918, item 1): each one's
+	// release is fetched by curl into a file named for the tool and that file
+	// is compared with the tool's <TOOL>_SHA256 pin under a guard, so a later
+	// step runs the pinned release and no other.
+	downloads []string
 	// verifies is row 7's step (round E of PR 5c): each of its verifications
 	// records its outcome in one branch, a failed verification as the finding
 	// "<check> verification-failed", never as a check that did not run. Since
@@ -1420,7 +1426,7 @@ var (
 	// link between the two readlink reads; a chain, or a target that is
 	// itself a link, is refused by direct != target (review finding 7). It
 	// then refuses, still before any sudo call, in the cache layout a /opt
-	// that is a link, not root's or writable by group or world, no regular
+	// that is a link, not root's or of a mode it cannot read, no regular
 	// file at <externals>/node24/bin/node, a node*/bin/node that is no
 	// regular file and a tree it locks that is a link or no directory (audit
 	// findings L1 and, round 3, A2), so a run that fails changes nothing. Each names the immutability check
@@ -1436,11 +1442,39 @@ var (
 	// Before any sudo call too (issue #863's review round 3, audit finding
 	// A2): no regular file at <externals>/node24/bin/node, the node the
 	// upload action runs on, as the record step refuses it, and, in the
-	// cache layout, a /opt that is a link, not root's or writable by group
-	// or world, read with the ancestor walk's own stat and rule and never
-	// changed, since the cache chain the step locks hangs from it.
-	immutableNode24Msg = "::error title=Audit model::the immutability check found no regular file at ${externals//[[:cntrl:]%]/?}/node24/bin/node, the node the upload action runs on: see runbook step 10"
-	immutableOptMsg    = "::error title=Audit model::the immutability check found ${ancestor//[[:cntrl:]%]/?} with owner ${aowner} and mode ${amode}, the directory the cache chain it locks hangs from, want no link, root's ownership and no group or world write: see runbook step 10"
+	// cache layout, a /opt that is a link, not root's or a mode it cannot
+	// read as octal, read with the ancestor walk's own stat. Its group and
+	// world write bits are no refusal there: the hosted image ships /opt
+	// root's with mode 777 (issue #901, run 47559443539), so the locking
+	// part takes them off itself, reads /opt again and refuses it whole
+	// (immutableOptLockLines).
+	immutableNode24Msg  = "::error title=Audit model::the immutability check found no regular file at ${externals//[[:cntrl:]%]/?}/node24/bin/node, the node the upload action runs on: see runbook step 10"
+	immutableOptCond    = `if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ]`
+	immutableOptMsg     = "::error title=Audit model::the immutability check found ${ancestor//[[:cntrl:]%]/?} with owner ${aowner} and mode ${amode}, the directory the cache chain it locks hangs from, want no link, root's ownership and a mode it reads as octal, before it takes the group and world write bits off: see runbook step 10"
+	immutableOptChmod   = `if ! sudo /usr/bin/chmod go-w -- /opt`
+	immutableOptChmodE  = "::error title=Audit model::the immutability check could not take the group and world write bits off /opt: see runbook step 10"
+	immutableOptLockMsg = "::error title=Audit model::the immutability check found ${ancestor//[[:cntrl:]%]/?} with owner ${aowner} and mode ${amode}, the directory the cache chain it locks hangs from, still a link, not root's or writable by group or world after the step took the write bits off, want no link, root's ownership and no group or world write: see runbook step 10"
+	// immutableOptLockLines is the locking part's /opt block, in the cache
+	// layout only (a non-empty cache): it takes the group and world write
+	// bits off /opt, reads it again with the ancestor walk's stat, refuses a
+	// /opt that is a link, not root's or still writable by group or world,
+	// and attests its owner and mode as it attests each chain directory.
+	immutableOptLockLines = slices.Concat(
+		[]string{`if [ "${#cache[@]}" -ne 0 ]; then`},
+		scriptBranch("  ", immutableOptChmod, immutableOptChmodE),
+		[]string{
+			`  ancestor="/opt"`,
+			"  " + cacheAncestorRead,
+			"  " + cacheAncestorOwner,
+			"  " + cacheAncestorMode,
+		},
+		scriptBranch("  ", cacheAncestorCond, immutableOptLockMsg),
+		[]string{
+			`  info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${ancestor}")" || info="owner and mode unreadable"`,
+			`  echo "the root-owned directory ${ancestor//[[:cntrl:]%]/?}: ${info}"`,
+			"fi",
+		},
+	)
 	// The cache chain's guards: the -L guard before the chown can only catch
 	// a race, since every chain entry comes out of readlink -f (issue #863's
 	// review finding 7); chown -h never follows a link of the directory's
@@ -1476,7 +1510,7 @@ var (
 			"    " + cacheAncestorOwner,
 			"    " + cacheAncestorMode,
 		},
-		scriptBranch("    ", cacheAncestorCond, immutableOptMsg),
+		scriptBranch("    ", immutableOptCond, immutableOptMsg),
 		[]string{
 			`    ancestor="${target}"`,
 			"    while :; do",
@@ -1502,10 +1536,9 @@ var (
 		scriptBranch("  ", immutableTreeLinkCond, immutableTreeLinkMsg),
 		[]string{"done"},
 		immutableParentsLines,
-		[]string{
-			immutableParents,
-			`for dir in "${cache[@]}"; do`,
-		},
+		[]string{immutableParents},
+		immutableOptLockLines,
+		[]string{`for dir in "${cache[@]}"; do`},
 		scriptBranch("  ", `if [ -L "${dir}" ]`, immutableChainLinkMsg),
 		scriptBranch("  ", `if ! sudo /usr/bin/chown -h root:root -- "${dir}"`,
 			"::error title=Audit model::the immutability check could not make ${dir//[[:cntrl:]%]/?} root-owned: see runbook step 10"),
@@ -1701,10 +1734,21 @@ var auditJobs = []auditJob{
 				runs:  []auditCommand{latestTag, tagShape},
 				order: []auditCommand{latestTag, tagShape},
 			},
-			{name: "Download the pinned tools and verify their checksums", runs: []auditCommand{checksumCheck}, guardsChecksums: true},
+			// downloads names the four tools the accepted fixture downloads in
+			// this step and later steps run from PATH (actionlint ran as go -C
+			// tools run under go.sum until issue #918 item 1 made it a downloaded
+			// release), so each one's curl and guard are held by name. Scorecard,
+			// cosign, trivy and age are pinned in the fixture without a download
+			// here, so their curls and guards are held by no rule yet: a
+			// follow-up to issue #918 will derive the list from every curl in the
+			// step.
+			{
+				name: "Download the pinned tools and verify their checksums", runs: []auditCommand{checksumCheck}, guardsChecksums: true,
+				downloads: []string{"gitleaks", "osv-scanner", "zizmor", "actionlint"},
+			},
 			{
 				name: "Download the Go modules",
-				runs: []auditCommand{modDownload, command(`go -C tools mod download`, "go -C tools mod download")},
+				runs: []auditCommand{modDownload},
 			},
 			{
 				name:    "govulncheck",
@@ -3780,6 +3824,10 @@ func (a *auditReader) run(e yamlread.Entry, path string, want *auditStep, env []
 		a.checksumGuards(code, path)
 	}
 
+	for _, tool := range want.downloads {
+		a.download(code, path, tool)
+	}
+
 	if want.verifies {
 		a.verifications(code, path, want.check)
 		a.releaseBlocks(code, path, want.check)
@@ -3795,12 +3843,12 @@ func (a *auditReader) run(e yamlread.Entry, path string, want *auditStep, env []
 }
 
 // pinnedScript refuses every line of a step's script that is not the line its
-// pinned script holds at the same place, and a script that ends before its
-// pin does; first is the script's first line's number. Each refusal names the
-// pinned line it wanted, never the whole script (issue #847's review
-// findings), so no line a deny list cannot read, such as a shell write to
-// .git/config or .git/hooks or a set +e the lists read past, settles anything
-// the step's checks rely on (ADR 0040, issues #627, #847).
+// pinned script holds at the same place, and a step shorter than its pin,
+// naming the pinned line it drops; first is the script's first line's number.
+// Each refusal names the pinned line it wanted, never the whole script (issue
+// #847's review findings), so no line a deny list cannot read, such as a shell
+// write to .git/config or .git/hooks or a set +e the lists read past, settles
+// anything the step's checks rely on (ADR 0040, issues #627, #847).
 func (a *auditReader) pinnedScript(first int, path string, lines, script []string) {
 	// The YAML reader's final newline leaves one empty last line.
 	if n := len(lines); n > 0 && lines[n-1] == "" {
@@ -3816,8 +3864,33 @@ func (a *auditReader) pinnedScript(first int, path string, lines, script []strin
 		}
 	}
 
+	// A step shorter than its pin names one pinned line it lacks (issue
+	// #901); the per-line loop above already carries the exact mismatches.
+	// A step whose every line matches the pin's head is cut short at its
+	// end, and the line named is the pinned line after its last. Otherwise
+	// the line named is the first pinned line it lacks, counted from its
+	// end: the lines it shares with the pin's tail are kept, so a block
+	// dropped from the middle is named by its own first line. The line
+	// comes from the pin, never from the workflow, so the message prints
+	// it as the pin holds it, unquoted, to be read and searched for as the
+	// step's own text.
 	if len(lines) < len(script) {
-		a.r.fail("line %d: %s ends before its pinned script's line %q: a step that stops short drops the checks its pin holds after it (ADR 0040, issue #847)", first+len(lines), path, strings.TrimSpace(script[len(lines)]))
+		head := 0
+		for head < len(lines) && lines[head] == script[head] {
+			head++
+		}
+
+		missing := len(lines)
+		if head < len(lines) {
+			kept := 0
+			for kept < len(lines) && lines[len(lines)-1-kept] == script[len(script)-1-kept] {
+				kept++
+			}
+
+			missing = len(lines) - kept
+		}
+
+		a.r.fail("line %d: %s drops its pinned script's line `%s`: a step that drops pinned lines drops the checks they hold (ADR 0040, issue #847)", first+missing, path, strings.TrimSpace(script[missing]))
 	}
 }
 
@@ -5102,6 +5175,26 @@ func (a *auditReader) checksumGuards(code, path string) {
 			a.r.fail(`%s runs %q, a checksum check that is no guard: want if ! echo "${<TOOL>_SHA256}  <file>" | sha256sum --check --strict -; then, `+
 				`echo "::error ..." naming the tool and the runbook step, exit 1 and fi, each on a line of its own (PRD #175, a failed run is visible)`, path, strings.TrimSpace(line))
 		}
+	}
+}
+
+// download holds one tool's download in a download step (issue #918, item 1):
+// a curl that writes the release to a file named for the tool, and the guard
+// that compares that same file with the tool's <TOOL>_SHA256 pin. Without the
+// curl a later step runs whatever the runner's PATH holds; without the guard,
+// a release no pin covers.
+func (a *auditReader) download(code, path, tool string) {
+	file := `\$\{[A-Za-z_]+\}/` + regexp.QuoteMeta(tool) + `(?:\.tar\.gz)?`
+	pin := strings.ToUpper(strings.ReplaceAll(tool, "-", "_")) + "_SHA256"
+
+	curl := mustCompile(`(?m)^[ \t]*curl -[^\n]*o "` + file + `" "https://[^"\n]+"$`)
+	if !curl.MatchString(code) {
+		a.r.fail(`%s downloads no %s: want a curl that writes its pinned release to "${<dir>}/%s", which the later steps run from PATH (issue #918, item 1)`, path, tool, tool)
+	}
+
+	guard := mustCompile(`(?m)^[ \t]*if ! echo "\$\{` + pin + `\}  ` + file + `" \| sha256sum --check --strict -` + refusalBranch)
+	if !guard.MatchString(code) {
+		a.r.fail(`%s does not guard %s's download with its pin: want if ! echo "${%s}  <file>" | sha256sum --check --strict -; then, echo "::error ...", exit 1 and fi, each on a line of its own (issue #918, item 1)`, path, tool, pin)
 	}
 }
 

@@ -1,5 +1,6 @@
-# shift2eu as a minimal container image (docs/adr/0013-ship-shift2eu-as-a-distroless-container-image.md).
-# It is the only image the release publishes: the HTTP API's is retired (ADR 0037).
+# shift2eu as a minimal container image (docs/adr/0013-ship-shift2eu-as-a-distroless-container-image.md),
+# built by release.yml's image job and by make image. It is the only image the release publishes: the HTTP
+# API's is retired (ADR 0037).
 #
 #   make image                                   # version, commit and date from git
 #   docker buildx build --platform linux/amd64,linux/arm64 .
@@ -8,8 +9,8 @@
 # Renovate's dockerfile manager updates both. test/container pins the build settings to .goreleaser.yaml.
 
 # The builder runs on the build host's platform and cross-compiles for the target one: the binary is
-# pure Go, so no emulation is needed. Its tag is the Go version in go.mod.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
+# pure Go, so no emulation is needed. Its tag is the Go version in go.mod; Renovate moves the two together.
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS build
 
 WORKDIR /src
 
@@ -32,7 +33,8 @@ COPY internal/ internal/
 # Set by docker buildx from --platform.
 ARG TARGETOS
 ARG TARGETARCH
-# The defaults match internal/version; make image passes the values make build uses.
+# The defaults match internal/version; make image passes the values make build uses, and release.yml the
+# values the release binaries carry.
 ARG VERSION=dev
 ARG COMMIT=none
 ARG DATE=unknown

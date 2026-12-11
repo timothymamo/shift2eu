@@ -57,6 +57,10 @@ type releaseStep struct {
 	with map[string]*regexp.Regexp
 	// env is the step's whole env: mapping, line by line; nil for none.
 	env []string
+	// envMatch is the step's whole env: mapping, each key with what its value
+	// must match, line by line; nil for none. It is the form for a pin a
+	// Renovate update moves, whose value the schema cannot hold as written.
+	envMatch map[string]*regexp.Regexp
 	// run is the step's command, a literal block's lines joined by newlines;
 	// "" for none.
 	run string
@@ -142,10 +146,9 @@ var (
 
 	// testSteps are the test job's steps: the whole history, the guard that
 	// the tagged commit is on main (ADR 0015) before anything runs repository
-	// code, Go, the Node release dev/lima.yaml pins for
-	// TestPiEnvDenyExtensionLoads (issue #548), set up and checked by the same
-	// steps as ci.yml's Test job (nodeSteps), and the tests, on a runner of
-	// their own, with
+	// code, Go, the Node release the job pins for TestPiEnvDenyExtensionLoads
+	// (issue #548), set up and checked by the same steps as ci.yml's Test job
+	// (nodeSteps), and the tests, on a runner of their own, with
 	// SHIFT2EU_REQUIRE_NODE=1 so that check fails rather than skips.
 	testSteps = append([]releaseStep{
 		fullCheckoutStep,
@@ -2224,6 +2227,10 @@ func (r *schemaReader) step(it yamlread.Item, path string, want releaseStep) {
 		r.env(step["env"], path+": env", want.env)
 	}
 
+	if want.envMatch != nil {
+		r.envMatch(step["env"], path+": env", want.envMatch)
+	}
+
 	if want.run != "" {
 		r.run(step["run"], path+": run", want.run)
 	}
@@ -2244,6 +2251,54 @@ func (r *schemaReader) env(e yamlread.Entry, path string, want []string) {
 
 	if !slices.Equal(got, want) {
 		r.fail("%s holds %q, want exactly %q, so the step could run with an environment the check never lists", path, got, want)
+	}
+}
+
+// envMatch checks that e's value is exactly the env: mapping want, each key
+// with what its value must match, line by line: the form for a pin a Renovate
+// update moves, whose value the schema cannot hold as written. Its keys are
+// upper case, which the mapping reader refuses; a value the mapping writes with
+// a trailing comment is matched whole, comment and all, so it fails rather than
+// passes.
+func (r *schemaReader) envMatch(e yamlread.Entry, path string, want map[string]*regexp.Regexp) {
+	env := r.block(e, path)
+	if env == nil {
+		return
+	}
+
+	keys := sortedKeys(want)
+	values := make(map[string]string, len(env))
+
+	for _, l := range env {
+		key, value, ok := strings.Cut(l.Text, ":")
+		if !ok {
+			r.fail("line %d: %s holds %q, want lines of KEY: value, exactly %s", l.Num, path, l.Text, strings.Join(keys, ", "))
+
+			return
+		}
+
+		key = strings.TrimSpace(key)
+
+		if !slices.Contains(keys, key) {
+			r.fail("line %d: %s holds the key %q, want exactly %s", l.Num, path, key, strings.Join(keys, ", "))
+
+			return
+		}
+
+		values[key] = strings.TrimSpace(value)
+	}
+
+	for _, key := range keys {
+		value, ok := values[key]
+		if !ok {
+			r.fail("%s holds no %q, want exactly %s", path, key, strings.Join(keys, ", "))
+
+			return
+		}
+
+		if !want[key].MatchString(value) {
+			r.fail("%s: %s is %q, want one matching %s", path, key, value, want[key])
+		}
 	}
 }
 

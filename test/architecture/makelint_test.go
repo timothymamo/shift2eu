@@ -41,18 +41,13 @@ exit 0
 // make lint ends with, is recorded in the same record as the linter runs, as a
 // line "#go\t<GOOS>\t<GOARCH>\t<CGO_ENABLED>\t<SHIFT2EU_LINT_PROBES>\t<arguments>", so the record
 // tells whether it ran and whether it ran after them; it fails when
-// SHIFT2EU_FAKE_LINT_FAIL is test/lint. A go tool call, the actionlint step, is
-// recorded as "#tool\t<GOOS>\t<GOARCH>\t<CGO_ENABLED>\t<SHELLCHECK_OPTS>\t<arguments>",
-// SHELLCHECK_OPTS as unsetShellcheckOpts when it is not set, since actionlint's
-// shellcheck would inherit it, and fails when
-// SHIFT2EU_FAKE_LINT_FAIL is actionlint. Every other call is handed to the real go
-// command, whose path replaces %s, single-quoted.
+// SHIFT2EU_FAKE_LINT_FAIL is test/lint. A go tool call, which no lint step makes
+// since actionlint is a pinned release (docs/adr/0057), is recorded as
+// "#tool\t<arguments>". Every other call is handed to the real go command, whose
+// path replaces %s, single-quoted.
 const fakeGo = `#!/bin/sh
 if [ "$1" = tool ]; then
-	printf '#tool\t%%s\t%%s\t%%s\t%%s\t%%s\n' "${GOOS}" "${GOARCH}" "${CGO_ENABLED}" "${SHELLCHECK_OPTS-<unset>}" "$*" >> "${SHIFT2EU_FAKE_LINT_RECORD}"
-	if [ "${SHIFT2EU_FAKE_LINT_FAIL}" = "actionlint" ]; then
-		exit 3
-	fi
+	printf '#tool\t%%s\n' "$*" >> "${SHIFT2EU_FAKE_LINT_RECORD}"
 	exit 0
 fi
 if [ "$1" = test ]; then
@@ -70,10 +65,10 @@ exec %s "$@"
 // default (issue #881).
 const wantLintTestArgs = "test -count=1 -timeout 20m ./test/lint/"
 
-// fakeShellcheck is the shellcheck make lint finds on PATH. It records each
-// call as a line "#shellcheck", a tab and SHELLCHECK_OPTS (unsetShellcheckOpts
-// when it is not set), then a tab and each argument, and fails when
-// SHIFT2EU_FAKE_LINT_FAIL is shellcheck.
+// fakeShellcheck is the shellcheck dev/shellcheck.sh and dev/actionlint.sh find
+// on PATH. It records each call as a line "#shellcheck", a tab and
+// SHELLCHECK_OPTS (unsetShellcheckOpts when it is not set), then a tab and each
+// argument, and fails when SHIFT2EU_FAKE_LINT_FAIL is shellcheck.
 const fakeShellcheck = `#!/bin/sh
 { printf '#shellcheck\t%s' "${SHELLCHECK_OPTS-<unset>}"; printf '\t%s' "$@"; printf '\n'; } >> "${SHIFT2EU_FAKE_LINT_RECORD}"
 if [ "${SHIFT2EU_FAKE_LINT_FAIL}" = "shellcheck" ]; then
@@ -85,37 +80,22 @@ exit 0
 // unsetShellcheckOpts is what the fakes record for SHELLCHECK_OPTS when it is
 // not set. shellcheck puts that variable's words before its own arguments, and
 // --norc does not stop it, so an --exclude there would silence a check in a
-// developer's make lint and not in CI: the lint scripts unset it (issue #164).
+// developer's make lint-core and not in CI: the lint scripts unset it (issue
+// #164).
 const unsetShellcheckOpts = "<unset>"
 
-// wantActionlintArgs is the whole argument list of the go call that runs
-// actionlint when shellcheck is the shellcheck on PATH: the version tools/go.mod
-// pins, a module of its own (ADR 0022), on .github/workflows, its default, with
-// shellcheck named by the path dev/actionlint.sh found. Given a shellcheck it
-// cannot run, actionlint switches its shellcheck check off and still passes, so
-// the script resolves the path itself and fails without one.
-func wantActionlintArgs(shellcheck string) string {
-	return "tool -modfile=tools/go.mod actionlint -shellcheck=" + shellcheck
-}
-
-// wantShellcheckFlags are the arguments make lint hands shellcheck before the
-// scripts: no .shellcheckrc, which could silence a check on one host and not
-// in CI; style, every finding, as SC2086 (word splitting) is only info; and
-// "--", so no script name is read as an option (issue #164).
+// wantShellcheckFlags are the arguments dev/shellcheck.sh hands shellcheck
+// before the scripts: no .shellcheckrc, which could silence a check on one host
+// and not in CI; style, every finding, as SC2086 (word splitting) is only info;
+// and "--", so no script name is read as an option (issue #164).
 var wantShellcheckFlags = []string{"--norc", "--severity=style", "--"}
 
 // goToolRun is one go tool call make lint made, as the fake go recorded it.
 type goToolRun struct {
-	// After is how many golangci-lint runs the record held before it.
-	After          int
-	GOOS           string
-	GOARCH         string
-	CGOEnabled     string
-	ShellcheckOpts string
-	Args           string
+	Args string
 }
 
-// shellcheckRun is one shellcheck call make lint made.
+// shellcheckRun is one shellcheck call a run made.
 type shellcheckRun struct {
 	// After is how many golangci-lint runs the record held before it.
 	After          int
@@ -221,8 +201,6 @@ func TestMakeLintRunsEveryReleaseTarget(t *testing.T) {
 	// #297).
 	wantRelease := wantLintTargets(targets)
 
-	scripts := trackedShellScripts(t, root)
-
 	tests := []struct {
 		name string
 		// cache is cacheSet or cacheUnset: how the case gives make a
@@ -267,18 +245,6 @@ func TestMakeLintRunsEveryReleaseTarget(t *testing.T) {
 			wantExit: false,
 		},
 		{
-			name:     "a failing shellcheck fails make lint after every run",
-			cache:    cacheSet,
-			fail:     "shellcheck",
-			wantExit: false,
-		},
-		{
-			name:     "a failing actionlint fails make lint after every run",
-			cache:    cacheSet,
-			fail:     "actionlint",
-			wantExit: false,
-		},
-		{
 			name:     "an exported platform and build settings change nothing",
 			cache:    cacheSet,
 			wantExit: true,
@@ -291,14 +257,6 @@ func TestMakeLintRunsEveryReleaseTarget(t *testing.T) {
 				"GOEXPERIMENT":    "fieldtrack",
 				"GOWORK":          "/elsewhere/go.work",
 				"RELEASE_TARGETS": "linux/amd64",
-			},
-		},
-		{
-			name:     "an exported SHELLCHECK_OPTS reaches neither shellcheck nor actionlint",
-			cache:    cacheSet,
-			wantExit: true,
-			env: map[string]string{
-				"SHELLCHECK_OPTS": "--exclude=SC2086 --severity=error",
 			},
 		},
 	}
@@ -356,35 +314,13 @@ func TestMakeLintRunsEveryReleaseTarget(t *testing.T) {
 
 			runs, goTests, goTools, shellchecks := readLintRecord(t, record)
 
-			// shellcheck and actionlint do not depend on the target, so make
-			// lint runs each once, after the linter runs (issue #164).
-			// shellcheck must see exactly the scripts IsShellScript picks, the
-			// rule test/lint holds their directives to, so dev/shellcheck.sh
-			// and test/lint cannot drift apart.
-			if len(shellchecks) != 1 {
-				t.Errorf("make lint ran shellcheck %d times, want exactly once, after the linter runs: %+v", len(shellchecks), shellchecks)
-			} else if run := shellchecks[0]; run.After != len(runs) {
-				t.Errorf("make lint ran shellcheck after %d of %d linter runs, want after all of them", run.After, len(runs))
-			} else if run.ShellcheckOpts != unsetShellcheckOpts {
-				t.Errorf("make lint ran shellcheck with SHELLCHECK_OPTS=%q, want it unset: shellcheck puts its words before its own arguments, and --norc does not stop them",
-					run.ShellcheckOpts)
-			} else if diff := cmp.Diff(append(slices.Clone(wantShellcheckFlags), scripts...), run.Args); diff != "" {
-				t.Errorf("make lint ran shellcheck with the wrong arguments, want %q and every tracked shell script, as test/internal/shellcheck's IsShellScript picks them, in git's order (-want +got):\n%s",
-					wantShellcheckFlags, diff)
-			}
-
-			wantActionlint := wantActionlintArgs(filepath.Join(fakeDir, "shellcheck"))
-			if len(goTools) != 1 {
-				t.Errorf("make lint made %d go tool calls, want exactly one, %q, after the linter runs: %+v", len(goTools), wantActionlint, goTools)
-			} else if run := goTools[0]; run.Args != wantActionlint || run.After != len(runs) {
-				t.Errorf("make lint called go %q after %d of %d linter runs, want go %q after all of them",
-					run.Args, run.After, len(runs), wantActionlint)
-			} else if run.GOOS != "" || run.GOARCH != "" || run.CGOEnabled != "" {
-				t.Errorf("make lint ran actionlint with GOOS=%q GOARCH=%q CGO_ENABLED=%q, want all three unset, so go builds actionlint for the host it runs on",
-					run.GOOS, run.GOARCH, run.CGOEnabled)
-			} else if run.ShellcheckOpts != unsetShellcheckOpts {
-				t.Errorf("make lint ran actionlint with SHELLCHECK_OPTS=%q, want it unset: the shellcheck actionlint starts would inherit it",
-					run.ShellcheckOpts)
+			// shellcheck and actionlint do not depend on the target, so they
+			// are make lint-core's (docs/adr/0057,
+			// TestMakeLintCoreRunsShellcheckActionlintAndGitleaks): make lint
+			// runs neither, nor a go tool.
+			if len(shellchecks) != 0 || len(goTools) != 0 {
+				t.Errorf("make lint ran shellcheck %d times and go tool %d times, want neither: shellcheck and actionlint are make lint-core's (%+v %+v)",
+					len(shellchecks), len(goTools), shellchecks, goTools)
 			}
 
 			// test/lint holds the rules golangci-lint cannot (nolint
@@ -601,10 +537,11 @@ func trackedShellScripts(t *testing.T, root string) []string {
 }
 
 // TestLintScriptsRefuseAMissingShellcheck pins that dev/shellcheck.sh and
-// dev/actionlint.sh fail, and say how to install shellcheck, when none is on
-// the PATH, before they run anything: actionlint would otherwise switch its
+// dev/actionlint.sh fail, and say whom to tell, when no shellcheck is on the
+// PATH, before they run or fetch anything: actionlint would otherwise switch its
 // shellcheck check off and pass (issue #164). The PATH holds only bash, which
-// the scripts' shebang finds, and the fake go, which records any call.
+// the scripts' shebang finds, and a fake go and a fake curl, which record any
+// call.
 func TestLintScriptsRefuseAMissingShellcheck(t *testing.T) {
 	t.Parallel()
 
@@ -626,6 +563,7 @@ func TestLintScriptsRefuseAMissingShellcheck(t *testing.T) {
 			record := filepath.Join(t.TempDir(), "record")
 
 			writeFakeGo(t, fakeDir)
+			writeFakeCurl(t, fakeDir)
 
 			if err := os.Symlink(bash, filepath.Join(fakeDir, "bash")); err != nil {
 				t.Fatalf("link bash into the PATH: %v", err)
@@ -640,15 +578,15 @@ func TestLintScriptsRefuseAMissingShellcheck(t *testing.T) {
 				t.Fatalf("%s succeeded with no shellcheck on the PATH, want it to fail\n%s", script, out)
 			}
 
-			const want = "shellcheck is not installed: re-provision the VM or see docs/contributing/development.md"
+			const want = "shellcheck is not installed: report it to the maintainer (docs/dev-environment.md, docs/contributing/development.md)"
 			if !strings.Contains(string(out), want) {
 				t.Errorf("%s without shellcheck said %q, want it to say %q", script, out, want)
 			}
 
 			if data, err := os.ReadFile(record); err == nil {
-				t.Errorf("%s without shellcheck still called go: %q", script, data)
+				t.Errorf("%s without shellcheck still called go or curl: %q", script, data)
 			} else if !errors.Is(err, fs.ErrNotExist) {
-				t.Fatalf("read the fake go's record: %v", err)
+				t.Fatalf("read the fakes' record: %v", err)
 			}
 		})
 	}
@@ -656,12 +594,12 @@ func TestLintScriptsRefuseAMissingShellcheck(t *testing.T) {
 
 // TestActionlintScriptRefusesAConfigFile pins that dev/actionlint.sh fails, and
 // names the file, when .github/actionlint.yaml or .github/actionlint.yml exists,
-// before it runs actionlint: actionlint reads either one whenever it exists,
-// tracked or not, and it can ignore whole rules, so an untracked one would make
-// a developer's make lint report less than CI's. test/lint refuses a tracked one
-// (issue #164). The script runs from a directory of its own holding a copy of
-// it, so the repository's .github is never touched; a symbolic link counts too,
-// dangling or not, as actionlint would follow one.
+// before it fetches or runs actionlint: actionlint reads either one whenever it
+// exists, tracked or not, and it can ignore whole rules, so an untracked one
+// would make a developer's make lint-core report less than CI's. test/lint
+// refuses a tracked one (issue #164). The script runs from a directory of its
+// own holding a copy of it, so the repository's .github is never touched; a
+// symbolic link counts too, dangling or not, as actionlint would follow one.
 func TestActionlintScriptRefusesAConfigFile(t *testing.T) {
 	t.Parallel()
 
@@ -721,6 +659,7 @@ func TestActionlintScriptRefusesAConfigFile(t *testing.T) {
 			}
 
 			writeFakeGo(t, fakeDir)
+			writeFakeCurl(t, fakeDir)
 			writeFakeShellcheck(t, fakeDir)
 
 			if err := os.Symlink(bash, filepath.Join(fakeDir, "bash")); err != nil {
@@ -742,9 +681,9 @@ func TestActionlintScriptRefusesAConfigFile(t *testing.T) {
 			}
 
 			if data, err := os.ReadFile(record); err == nil {
-				t.Errorf("dev/actionlint.sh with %s present still called go: %q", tc.config, data)
+				t.Errorf("dev/actionlint.sh with %s present still called go, curl or shellcheck: %q", tc.config, data)
 			} else if !errors.Is(err, fs.ErrNotExist) {
-				t.Fatalf("read the fake go's record: %v", err)
+				t.Fatalf("read the fakes' record: %v", err)
 			}
 		})
 	}
@@ -876,14 +815,7 @@ func readLintRecord(t *testing.T, path string) ([]lintRun, []goTestRun, []goTool
 
 	for i, line := range lines {
 		if rest, ok := strings.CutPrefix(line, "#tool\t"); ok {
-			fields := strings.SplitN(rest, "\t", 5)
-			if len(fields) != 5 {
-				t.Fatalf("record line %d = %q, want #tool and 5 tab-separated fields: GOOS, GOARCH, CGO_ENABLED, SHELLCHECK_OPTS and the arguments", i+1, line)
-			}
-
-			goTools = append(goTools, goToolRun{
-				After: len(runs), GOOS: fields[0], GOARCH: fields[1], CGOEnabled: fields[2], ShellcheckOpts: fields[3], Args: fields[4],
-			})
+			goTools = append(goTools, goToolRun{Args: rest})
 
 			continue
 		}

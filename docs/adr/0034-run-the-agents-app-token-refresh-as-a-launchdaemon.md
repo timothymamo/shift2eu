@@ -267,3 +267,8 @@ printed and pinned by the tests.
 - The Linux tests pin the plist, the start target's warnings, and the install's and uninstall's checks and
   `sudo` commands against fake `sudo`, `launchctl`, `plutil` and `limactl`; the real install and a boot are
   checked by hand on the Mac, as the runbook says.
+- Amended (2026-12-10, issue #916): `dev/agents-app-token.sh`, `dev/agents-token-launchd.sh`,
+  `dev/lima.yaml`, the targets `agents-token-refresh-start`, `agents-token-refresh-install` and
+  `agents-token-refresh-uninstall`, and the Linux tests of them moved to agents-host, the repository the VM
+  is now built from, and were removed from this repository. The decision stands; the LaunchDaemon and its
+  tests now live in agents-host.

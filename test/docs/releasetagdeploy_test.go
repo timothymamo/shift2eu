@@ -261,9 +261,10 @@ func TestReleaseTagSkillChecksTheSiteEnvironment(t *testing.T) {
 	}
 }
 
-// skillStep returns step n of the release-tag skill's numbered list: the text
-// from its "n." line to the line of the step after it. Every step is a
-// top-level list item, so its marker starts a line of its own.
+// skillStep returns step n of the numbered list of the release-tag skill's
+// PROJECT.md, whose items carry the skill's step numbers: the text from its
+// "n." line to the line of the step after it. Every step is a top-level list
+// item, so its marker starts a line of its own.
 func skillStep(t *testing.T, skill string, n int) string {
 	t.Helper()
 

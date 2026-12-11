@@ -64,7 +64,7 @@ jobs:
       # release PR while a merged one is still labelled autorelease: pending: the tag job creates that
       # PR's tag and the relabel job relabels it autorelease: tagged. Every input but token would override
       # release-please-config.json, so none is set.
-      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+      - uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
         with:
           token: ${{ steps.app.outputs.token }}
 

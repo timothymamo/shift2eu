@@ -9,20 +9,18 @@
 // the load check uses (pienvdenyload_test.go).
 //
 // The calls are the ones round 3's review left open for the App's token file (finding
-// S1), which `make agents-token` writes to ~/.config/shift2eu/agents-app-token in the
-// VM and the gh wrapper reads (ADR 0031, docs/dev-environment.md): every agent pushes
-// with that one GitHub credential, so a file tool pointed at it, at the folder that
-// holds it, or at an ancestor a grep or find walks through hands the token over,
-// exactly as a read of the deck's daemon.env does. The repository's own
-// dev/agents-app-token.sh mints the file and holds no credential, so reading it
-// stays allowed.
+// S1), which agents-host's tooling writes to ~/.config/shift2eu/agents-app-token in
+// the VM and the gh wrapper reads (ADR 0031): every agent pushes with that one GitHub
+// credential, so a file tool pointed at it, at the folder that holds it, or at an
+// ancestor a grep or find walks through hands the token over, exactly as a read of
+// the deck's daemon.env does. Reading the repository stays allowed.
 //
 // A search *pattern* is not a way in, and refusing one stops real work (round 3's
 // review, finding S1): `grep` with a pattern names text to look for in the tree it is
 // pointed at, never a file to open, and `find` with a pattern names the names the walk
-// under its path reports. From the repository, both read the repository's own
-// dev/agents-app-token.sh and nothing under the home directory, so a pattern naming
-// the App's files is allowed there. A `glob` is no second way in either (issue #691):
+// under its path reports. From the repository, both read the repository's own files
+// and nothing under the home directory, so a pattern naming the App's files is
+// allowed there. A `glob` is no second way in either (issue #691):
 // it only filters the names of the files the walk reaches, so it opens nothing the
 // walk would not report anyway; where the walk goes is its `path`, and a path that is
 // the folder, under it, or an ancestor of it is still refused, as is a `path` naming
@@ -93,8 +91,8 @@ for (const call of doc.calls) {
 process.stdout.write(JSON.stringify(decisions));
 `
 
-// The App's file, as `make agents-token` leaves it under the VM user's home: the folder and the file name the
-// refusal has to know (ADR 0031, docs/dev-environment.md). They are spelled here rather than built from the file
+// The App's file, as agents-host's tooling leaves it under the VM user's home: the folder and the file name the
+// refusal has to know (ADR 0031). They are spelled here rather than built from the file
 // path, because the extension compares the paths pi is given, and a tilde path carries these separators whichever
 // platform the tests run on.
 const (
@@ -249,9 +247,8 @@ func TestPiEnvDenyExtensionRefusesTheAppTokenFolderOfFileTools(t *testing.T) {
 			refused: true,
 		},
 		{
-			// A pattern is text the walk looks for, not a file it opens, and the
-			// repository holds only dev/agents-app-token.sh under that name: refusing
-			// the search would stop an agent reading what the script does.
+			// A pattern is text the walk looks for, not a file it opens: refusing
+			// the search would stop an agent reading what the repository says.
 			name: "grep of the repository with a pattern naming the token file",
 			call: piToolCall{ToolName: "grep", Input: map[string]string{"path": root, "pattern": shift2euAppFile}},
 		},
@@ -313,13 +310,7 @@ func TestPiEnvDenyExtensionRefusesTheAppTokenFolderOfFileTools(t *testing.T) {
 			call:    piToolCall{ToolName: "find", Input: map[string]string{"path": "~", "pattern": shift2euAppFile}},
 			refused: true,
 		},
-		// What the refusal must leave alone: the script that mints the token holds no
-		// credential, and the refusal of the token file must not reach it, nor the work
-		// of reading the repository.
-		{
-			name: "read the script that mints the App's token",
-			call: piToolCall{ToolName: "read", Input: map[string]string{"path": "dev/agents-app-token.sh"}},
-		},
+		// What the refusal must leave alone: the work of reading the repository.
 		{
 			name: "read the development environment's documentation",
 			call: piToolCall{ToolName: "read", Input: map[string]string{"path": "docs/dev-environment.md"}},
@@ -381,7 +372,7 @@ func TestPiEnvDenyExtensionRefusesTheAppTokenFolderOfFileTools(t *testing.T) {
 // one, or write a drop-in that applies to every user service, so a `write` or an `edit` of any path under the user's
 // unit directory is refused, as is a write of an environment generator in ~/.config/environment.d/, whose variables
 // every unit the manager starts inherits. A read of a unit and a write elsewhere stay allowed: the refusal is of
-// changing what the timer runs, not of reading it, and a rule that reached the repository's own dev/lima.yaml or an
+// changing what the timer runs, not of reading it, and a rule that reached a file of the repository or an
 // agent's scratch file would stop the work the denial exists to let happen.
 func TestPiEnvDenyExtensionRefusesWritesOfTheSystemdUserPaths(t *testing.T) {
 	t.Parallel()
@@ -526,8 +517,8 @@ func TestPiEnvDenyExtensionRefusesWritesOfTheSystemdUserPaths(t *testing.T) {
 			call: piToolCall{ToolName: "read", Input: map[string]string{"path": runPath("transient/x.service")}},
 		},
 		{
-			name: "edit the template that writes the notifier's units",
-			call: piToolCall{ToolName: "edit", Input: map[string]string{"path": "dev/lima.yaml", "oldText": "Type=oneshot", "newText": "Type=oneshot"}},
+			name: "edit a file of the repository",
+			call: piToolCall{ToolName: "edit", Input: map[string]string{"path": "infra/tofu.yaml", "oldText": "version:", "newText": "version:"}},
 		},
 		{
 			name: "write a scratch file",
@@ -617,7 +608,7 @@ func piToolCallNode(t *testing.T) string {
 // extension resolves `~` against, a PATH of its own rather than the machine's, and a
 // temporary directory of the test's own (CLAUDE.md rule 3). Every name of env is added
 // to that environment as it is written, which is how a case hands pi the role marker
-// the wrapper sets and nothing else (dev/pi-tester.sh, issue #784).
+// the wrapper sets and nothing else (issue #784).
 func piRunToolCalls(t *testing.T, nodePath, extensionPath, cwd, home string, calls []piToolCall, env ...string) []piToolCallDecision {
 	t.Helper()
 

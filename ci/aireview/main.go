@@ -15,11 +15,15 @@ import (
 // variable can send the App's token to another host (ADR 0033).
 const gitHubAPI = "https://api.github.com"
 
-// main's instructions, read from the working directory, main's checkout.
+// main's instructions, read from the working directory, main's checkout. Each
+// skill's SKILL.md is the template's copy, and its project's own rules are in
+// the PROJECT.md beside it (issue #918).
 const (
-	claudeMDPath      = "CLAUDE.md"
-	reviewChangePath  = ".claude/skills/review-change/SKILL.md"
-	securityAuditPath = ".claude/skills/security-audit/SKILL.md"
+	claudeMDPath             = "CLAUDE.md"
+	reviewChangePath         = ".claude/skills/review-change/SKILL.md"
+	reviewChangeProjectPath  = ".claude/skills/review-change/PROJECT.md"
+	securityAuditPath        = ".claude/skills/security-audit/SKILL.md"
+	securityAuditProjectPath = ".claude/skills/security-audit/PROJECT.md"
 )
 
 // The timeouts: GitHub's calls are quick, the model's answer can take minutes.
@@ -61,7 +65,7 @@ func run() int {
 		return fail(err)
 	}
 
-	instructions, err := readInstructions()
+	instructions, err := readInstructions(os.ReadFile)
 	if err != nil {
 		return fail(err)
 	}
@@ -93,28 +97,43 @@ func run() int {
 	return 0
 }
 
-// readInstructions reads main's CLAUDE.md and review skills.
-// Each path is a constant, read by its own call.
-func readInstructions() (review.Instructions, error) {
-	claudeMD, err := os.ReadFile(claudeMDPath)
+// readInstructions reads main's CLAUDE.md and review skills with readFile
+// (os.ReadFile in production, relative to the working directory, main's
+// checkout). Each path is a constant, read by its own call, and a file that
+// cannot be read fails the run: a review never goes on without part of its
+// instructions (issue #918).
+func readInstructions(readFile func(name string) ([]byte, error)) (review.Instructions, error) {
+	claudeMD, err := readFile(claudeMDPath)
 	if err != nil {
 		return review.Instructions{}, fmt.Errorf("read %s from main's checkout: %w", claudeMDPath, err)
 	}
 
-	reviewChange, err := os.ReadFile(reviewChangePath)
+	reviewChange, err := readFile(reviewChangePath)
 	if err != nil {
 		return review.Instructions{}, fmt.Errorf("read %s from main's checkout: %w", reviewChangePath, err)
 	}
 
-	securityAudit, err := os.ReadFile(securityAuditPath)
+	reviewChangeProject, err := readFile(reviewChangeProjectPath)
+	if err != nil {
+		return review.Instructions{}, fmt.Errorf("read %s from main's checkout: %w", reviewChangeProjectPath, err)
+	}
+
+	securityAudit, err := readFile(securityAuditPath)
 	if err != nil {
 		return review.Instructions{}, fmt.Errorf("read %s from main's checkout: %w", securityAuditPath, err)
 	}
 
+	securityAuditProject, err := readFile(securityAuditProjectPath)
+	if err != nil {
+		return review.Instructions{}, fmt.Errorf("read %s from main's checkout: %w", securityAuditProjectPath, err)
+	}
+
 	return review.Instructions{
-		ClaudeMD:           string(claudeMD),
-		ReviewChangeSkill:  string(reviewChange),
-		SecurityAuditSkill: string(securityAudit),
+		ClaudeMD:             string(claudeMD),
+		ReviewChangeSkill:    string(reviewChange),
+		ReviewChangeProject:  string(reviewChangeProject),
+		SecurityAuditSkill:   string(securityAudit),
+		SecurityAuditProject: string(securityAuditProject),
 	}, nil
 }
 

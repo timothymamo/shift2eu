@@ -93,19 +93,24 @@ jobs:
           ZIZMOR_VERSION: v1.19.0
           # renovate: datasource=github-release-attachments depName=zizmorcore/zizmor digestVersion=v1.19.0
           ZIZMOR_SHA256: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          # The release dev/actionlint.sh pins (docs/adr/0057); ACTIONLINT_SHA256 is its
+          # linux_amd64 archive's.
+          # renovate: datasource=github-releases depName=rhysd/actionlint
+          ACTIONLINT_VERSION: v1.7.11
+          # renovate: datasource=github-release-attachments depName=rhysd/actionlint digestVersion=v1.7.11
+          ACTIONLINT_SHA256: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
           # renovate: datasource=github-releases depName=FiloSottile/age
           AGE_VERSION: v1.3.1
           # renovate: datasource=github-release-attachments depName=FiloSottile/age digestVersion=v1.3.1
           AGE_SHA256: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
-          # Same version as security.yml's pin and govulncheckVersion in
-          # dev/lima.yaml: go.sum verifies the module, so it has no SHA-256 line.
+          # Same version as security.yml's pin: go.sum verifies the module, so it has no SHA-256 line.
           # renovate: datasource=go depName=golang.org/x/vuln
           GOVULNCHECK_VERSION: v1.10.0
           # renovate: datasource=github-releases depName=ossf/scorecard
           SCORECARD_VERSION: v5.6.0
           # renovate: datasource=github-release-attachments depName=ossf/scorecard digestVersion=v5.6.0
           SCORECARD_SHA256: "19bde07129450cb65a95c6e3b9f34e034341579e6f0e241546ec3ae6efb2dd9a"
-          # Same version as release.yml's cosign-release and cosignVersion in dev/lima.yaml, whose amd64
+          # Same version as release.yml's cosign-release, whose amd64
           # SHA-256 this is: Renovate's cosign group moves all of them in one PR.
           # renovate: datasource=github-releases depName=sigstore/cosign
           COSIGN_VERSION: v3.1.5
@@ -138,6 +143,12 @@ jobs:
             exit 1
           fi
           tar -C "${bin}" -xzf "${RUNNER_TEMP}/zizmor.tar.gz" zizmor
+          curl -fsSLo "${RUNNER_TEMP}/actionlint.tar.gz" "https://github.com/rhysd/actionlint/releases/download/${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION#v}_linux_amd64.tar.gz"
+          if ! echo "${ACTIONLINT_SHA256}  ${RUNNER_TEMP}/actionlint.tar.gz" | sha256sum --check --strict -; then
+            echo "::error title=Audit checks::actionlint's checksum differs from its pin: see runbook step 11"
+            exit 1
+          fi
+          tar -C "${bin}" -xzf "${RUNNER_TEMP}/actionlint.tar.gz" actionlint
           curl -fsSLo "${RUNNER_TEMP}/age.tar.gz" "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION#v}-linux-amd64.tar.gz"
           if ! echo "${AGE_SHA256}  ${RUNNER_TEMP}/age.tar.gz" | sha256sum --check --strict -; then
             echo "::error title=Audit checks::age's checksum differs from its pin: see runbook step 11"
@@ -152,7 +163,6 @@ jobs:
         run: |
           set -euo pipefail
           go mod download
-          go -C tools mod download
       # Rows 3 to 5. A finding is data for the model, not a failure of the job: each tool's output, its
       # stderr and its exit code go to the results directory, and the model triages them. Every tool run is
       # under a timeout of its own that records the check "not run", so that a tool that hangs is the check
@@ -178,15 +188,6 @@ jobs:
           elif [ "${rc}" -ne 0 ]; then
             echo "dependencies tool-failed" >> "${results}/not-run.txt"
           fi
-          rc=0
-          GOFLAGS=-mod=readonly GOPROXY=off timeout 8m govulncheck -C tools -format json github.com/rhysd/actionlint/cmd/actionlint > "${out}/tools.json" 2> "${out}/tools.stderr" || rc=$?
-          echo "${rc}" > "${out}/tools.exit"
-          if [ "${rc}" -eq 124 ]; then
-            echo "dependencies timed-out" >> "${results}/not-run.txt"
-            echo "dependencies: the tools module scan timed out after 8 minutes" >> "${results}/limits.txt"
-          elif [ "${rc}" -ne 0 ]; then
-            echo "dependencies tool-failed" >> "${results}/not-run.txt"
-          fi
       - name: osv-scanner
         timeout-minutes: 20
         run: |
@@ -200,15 +201,6 @@ jobs:
           if [ "${rc}" -eq 124 ]; then
             echo "dependencies timed-out" >> "${results}/not-run.txt"
             echo "dependencies: the repository scan timed out after 8 minutes" >> "${results}/limits.txt"
-          elif [ "${rc}" -ne 0 ] && [ "${rc}" -ne 1 ]; then
-            echo "dependencies tool-failed" >> "${results}/not-run.txt"
-          fi
-          rc=0
-          timeout 8m osv-scanner scan source --recursive tools > "${out}/tools.json" 2> "${out}/tools.stderr" || rc=$?
-          echo "${rc}" > "${out}/tools.exit"
-          if [ "${rc}" -eq 124 ]; then
-            echo "dependencies timed-out" >> "${results}/not-run.txt"
-            echo "dependencies: the tools scan timed out after 8 minutes" >> "${results}/limits.txt"
           elif [ "${rc}" -ne 0 ] && [ "${rc}" -ne 1 ]; then
             echo "dependencies tool-failed" >> "${results}/not-run.txt"
           fi
@@ -255,7 +247,8 @@ jobs:
           out="${results}/workflows"
           mkdir -p "${out}"
           rc=0
-          GOFLAGS=-mod=readonly GOPROXY=off timeout 5m go -C tools run github.com/rhysd/actionlint/cmd/actionlint ../.github/workflows > "${out}/actionlint.json" 2> "${out}/actionlint.stderr" || rc=$?
+          # The release dev/actionlint.sh pins, as the download step checked it, which finds .github/workflows itself.
+          timeout 5m actionlint -format '{{json .}}' > "${out}/actionlint.json" 2> "${out}/actionlint.stderr" || rc=$?
           echo "${rc}" > "${out}/actionlint.exit"
           if [ "${rc}" -eq 124 ]; then
             echo "workflows timed-out" >> "${results}/not-run.txt"
@@ -1174,7 +1167,7 @@ jobs:
           if [ -n "${last}" ]; then
             base="$(git log -1 --format=%H -- "${last}")"
             printf 'last_report=%s\nbase=%s\n' "${last}" "${base}" > "${out}/dependencies.txt"
-            git diff "${base}" "${GITHUB_SHA}" -- go.mod go.sum tools/go.mod tools/go.sum Dockerfile .github/workflows .github/claude-code.yaml dev/lima.yaml infra/tofu.yaml > "${out}/dependencies.diff"
+            git diff "${base}" "${GITHUB_SHA}" -- go.mod go.sum dev/actionlint.sh dev/gitleaks.sh Dockerfile .github/workflows .github/claude-code.yaml infra/tofu.yaml > "${out}/dependencies.diff"
           else
             echo "no earlier report" > "${out}/dependencies.txt"
           fi
@@ -1453,8 +1446,8 @@ jobs:
               ainfo="$(stat -c '%u %a' -- "${ancestor}")" || ainfo=""
               aowner="${ainfo% *}"
               amode="${ainfo#* }"
-              if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ] || (( 8#${amode} & 8#022 )); then
-                echo "::error title=Audit model::the immutability check found ${ancestor//[[:cntrl:]%]/?} with owner ${aowner} and mode ${amode}, the directory the cache chain it locks hangs from, want no link, root's ownership and no group or world write: see runbook step 10"
+              if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ]; then
+                echo "::error title=Audit model::the immutability check found ${ancestor//[[:cntrl:]%]/?} with owner ${aowner} and mode ${amode}, the directory the cache chain it locks hangs from, want no link, root's ownership and a mode it reads as octal, before it takes the group and world write bits off: see runbook step 10"
                 exit 1
               fi
               ancestor="${target}"
@@ -1488,6 +1481,22 @@ jobs:
           done
           parents=("/home/runner/work" "/home/runner/work/_actions" "/home/runner/work/_actions/actions" "/home/runner/work/_actions/actions/upload-artifact")
           parents+=("${externals}" "${runner}" "${runner%/*}" "/home/runner/actions-runner")
+          if [ "${#cache[@]}" -ne 0 ]; then
+            if ! sudo /usr/bin/chmod go-w -- /opt; then
+              echo "::error title=Audit model::the immutability check could not take the group and world write bits off /opt: see runbook step 10"
+              exit 1
+            fi
+            ancestor="/opt"
+            ainfo="$(stat -c '%u %a' -- "${ancestor}")" || ainfo=""
+            aowner="${ainfo% *}"
+            amode="${ainfo#* }"
+            if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ] || (( 8#${amode} & 8#022 )); then
+              echo "::error title=Audit model::the immutability check found ${ancestor//[[:cntrl:]%]/?} with owner ${aowner} and mode ${amode}, the directory the cache chain it locks hangs from, still a link, not root's or writable by group or world after the step took the write bits off, want no link, root's ownership and no group or world write: see runbook step 10"
+              exit 1
+            fi
+            info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${ancestor}")" || info="owner and mode unreadable"
+            echo "the root-owned directory ${ancestor//[[:cntrl:]%]/?}: ${info}"
+          fi
           for dir in "${cache[@]}"; do
             if [ -L "${dir}" ]; then
               echo "::error title=Audit model::the immutability check found a link at ${dir//[[:cntrl:]%]/?}, on the way from the externals target ${externals//[[:cntrl:]%]/?} up to /opt/runner-cache: see runbook step 10"

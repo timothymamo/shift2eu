@@ -15,8 +15,8 @@
   // Never automerge: Renovate's pull requests need the maintainer's approval like any other, and get no
   // bypass of Protect main (PRD #161).
   automerge: false,
-  // The gomod manager finds go.mod and tools/go.mod, actionlint's module of its own (ADR 0022), by its
-  // default file pattern; gomodTidy tidies each in its own directory.
+  // The gomod manager finds go.mod by its default file pattern; gomodTidy tidies it. actionlint, which
+  // tools/go.mod once pinned (ADR 0022), is a release dev/actionlint.sh pins (docs/adr/0057).
   postUpdateOptions: ['gomodTidy'],
   // Open security PRs from the OSV database straight away, outside the nightly schedule.
   osvVulnerabilityAlerts: true,
@@ -35,9 +35,11 @@
     },
     {
       // shift2eu is an application, so it is built with the Go it declares. Renovate leaves the go
-      // directive alone by default; bump it together with the VM's Go version. The scheduled audit's
-      // govulncheck install reads go.mod's go line at run time, so it needs no copy here (issue #687).
-      description: 'Go toolchain: go.mod go directive and dev/lima.yaml',
+      // directive alone by default; bump it. CI and the release read go.mod's go line (setup-go's
+      // go-version-file), and the scheduled audit's govulncheck install reads it at run time, so they need
+      // no copy here (issue #687). It names its files, so it matches no other pin of the Go toolchain.
+      description: 'Go toolchain: go.mod go directive',
+      matchFileNames: ['go.mod'],
       matchDatasources: ['golang-version'],
       rangeStrategy: 'bump',
       groupName: 'Go toolchain',
@@ -53,67 +55,67 @@
     {
       // make test-bash32 runs the inventory scripts' e2e rows under bash 3.2.57, the release macOS ships as
       // /bin/bash (issue #848). A newer bash tests nothing macOS runs: only the image's digest may move.
-      description: 'bash: the Makefile bash image stays on 3.2, macOS /bin/bash',
+      description: 'bash: the mk/shift2eu.mk bash image stays on 3.2, macOS /bin/bash',
       matchDatasources: ['docker'],
       matchDepNames: ['bash'],
       allowedVersions: '/^3\\.2(\\.|$)/',
     },
     {
-      description: 'golangci-lint: CI and dev/lima.yaml stay on the same version',
+      // CI's own tool pins live in the workflows that use them (issue #913): ci.yml's golangci-lint
+      // action version, security.yml's and the scheduled audit's govulncheck (held equal to each other),
+      // and ci.yml's and release.yml's Node (held equal by test/architecture). Every CI rule names the
+      // workflows as its files: Renovate merges the prBodyNotes of every rule that matches, so a rule by
+      // depName alone would add its notes to a PR of another file's pin too. The VM's own pins and their
+      // rules moved to agents-host (issue #916).
+      description: 'golangci-lint: the CI lint job',
+      matchFileNames: ['.github/workflows/**'],
       matchDepNames: ['golangci/golangci-lint'],
       groupName: 'golangci-lint',
     },
     {
-      description: 'govulncheck: CI and dev/lima.yaml stay on the same version',
+      description: 'govulncheck: security.yml and the scheduled audit stay on the same version',
+      matchFileNames: ['.github/workflows/**'],
       matchDepNames: ['golang.org/x/vuln'],
       groupName: 'govulncheck',
     },
     {
-      // dev/lima.yaml pins gh and cosign by version and by a SHA-256 per architecture, each a dependency
-      // of its own: bump them in one PR, so the version never moves without its digests.
-      description: 'gh: dev/lima.yaml version and per-architecture digests together',
-      matchDepNames: ['cli/cli'],
-      groupName: 'gh',
-      prBodyNotes: [
-        '**Before merging:** the "VM tools" check must be green: it verifies each pinned digest against gh\'s build attestation (ADR 0017). Every `digestVersion` in `dev/lima.yaml` must equal the new `ghVersion`. The same digests change in each `dev/testdata/lima-invalid/*.yaml`: those copies follow `dev/lima.yaml` and are held equal to it by `test/devenv`. They are never provisioned, so only `dev/lima.yaml`\'s copy is verified; review that one.',
-      ],
+      description: 'Node: the Node release ci.yml\'s and release.yml\'s Test jobs pin, together',
+      matchFileNames: ['.github/workflows/**'],
+      matchDepNames: ['node'],
+      groupName: 'Node',
     },
     {
-      description: 'cosign: release.yml, the scheduled audit, and dev/lima.yaml version and per-architecture digests, together',
+      description: 'cosign: release.yml and the scheduled audit, version and digest together',
+      matchFileNames: ['.github/workflows/**'],
       matchDepNames: ['sigstore/cosign'],
       groupName: 'cosign',
       prBodyNotes: [
-        '**Before merging:** the "VM tools" check must be green: it verifies each pinned digest against sigstore/cosign\'s signature with an independently installed cosign (ADR 0017). Every `digestVersion` in `dev/lima.yaml` must equal the new `cosignVersion`, and the `COSIGN_SHA256` `digestVersion` in `.github/workflows/scheduled-security-audit.yml` the new `COSIGN_VERSION`, whose SHA-256 is the same `cosign-linux-amd64` digest as `cosignSha256Amd64`. The same digests change in each `dev/testdata/lima-invalid/*.yaml`: those copies follow `dev/lima.yaml` and are held equal to it by `test/devenv`. They are never provisioned, so only `dev/lima.yaml`\'s copy is verified; review that one.',
+        '**Before merging:** `cosign-release` in `.github/workflows/release.yml` and `COSIGN_VERSION` in `.github/workflows/scheduled-security-audit.yml` must both be the new version, and the `COSIGN_SHA256` `digestVersion` there the same; compare the new `COSIGN_SHA256` with the digest GitHub lists for the release\'s `cosign-linux-amd64` asset.',
       ],
     },
     {
-      // dev/lima.yaml pins shellcheck by version and a SHA-256 per architecture, and ci.yml's lint-shell job
-      // by the same version and the amd64 SHA-256 (test/architecture holds them equal): one PR for all.
-      description: 'shellcheck: dev/lima.yaml and ci.yml version and digests together',
+      // ci.yml's lint-shell job pins shellcheck by version and the amd64 SHA-256 (test/architecture holds
+      // the version and the digest's digestVersion equal): one PR for both.
+      description: 'shellcheck: ci.yml version and digest together',
+      matchFileNames: ['.github/workflows/**'],
       matchDepNames: ['koalaman/shellcheck'],
       groupName: 'shellcheck',
       prBodyNotes: [
-        '**Before merging:** every `digestVersion` in `dev/lima.yaml` and `.github/workflows/ci.yml` must equal the new version, and the "Lint" check must be green: its lint-shell job downloads the release and checks it against `SHELLCHECK_SHA256`. shellcheck releases carry no signature or attestation, so compare the new digests with those GitHub lists for the release assets. The same digests change in each `dev/testdata/lima-invalid/*.yaml`, held equal to `dev/lima.yaml` by `test/devenv`. New findings the version reports are fixed in this PR.',
+        '**Before merging:** `digestVersion` in `.github/workflows/ci.yml` must equal the new version, and the "Lint" check must be green: its lint-shell job downloads the release and checks it against `SHELLCHECK_SHA256`. shellcheck releases carry no signature or attestation, so compare the new digest with the one GitHub lists for the release asset. New findings the version reports are fixed in this PR.',
       ],
     },
     {
-      // dev/lima.yaml pins otelcol-contrib by version and a SHA-256 per architecture (ADR 0053). Issue #791:
-      // the bump to v0.166.0 pinned the digests of the archives' .sha256 files instead of the archives', and
-      // every VM failed to provision. One PR for the version and both digests, with a note to compare them.
-      description: 'otelcol-contrib: dev/lima.yaml version and per-architecture digests together',
-      matchDepNames: ['open-telemetry/opentelemetry-collector-releases'],
-      groupName: 'otelcol-contrib',
+      // dev/actionlint.sh and dev/gitleaks.sh, make lint-core's pinned releases (docs/adr/0057), pin their tool
+      // by version and by a SHA-256 per platform (test/architecture holds every digestVersion equal to the
+      // version): one PR per tool, so the version never moves without its digests. The scheduled audit pins
+      // the same two releases (ACTIONLINT_* and GITLEAKS_*, linux_amd64 only; test/architecture holds them
+      // equal to the dev/ scripts'), so the rule names its workflow too and one PR bumps both copies.
+      description: 'actionlint and gitleaks: dev/ script and scheduled audit version and digests together',
+      matchFileNames: ['dev/actionlint.sh', 'dev/gitleaks.sh', '.github/workflows/scheduled-security-audit.yml'],
+      matchDepNames: ['rhysd/actionlint', 'gitleaks/gitleaks'],
+      groupName: '{{depName}} in dev/ and the scheduled audit',
       prBodyNotes: [
-        '**Before merging:** the "VM tools" check must be green: it checks each archive against the release workflow\'s keyless signature and its pin. Every `digestVersion` in `dev/lima.yaml` must equal the new `otelcolContribVersion`. Compare each new digest with the digest GitHub lists for the `.tar.gz` archive asset, never the `.sha256` file\'s (issue #791): `gh api repos/open-telemetry/opentelemetry-collector-releases/releases/tags/<tag> --jq \'.assets[] | select(.name | test("^otelcol-contrib_.*_linux_(amd64|arm64)\\\\.tar\\\\.gz$")) | "\\(.name) \\(.digest)"\'`. The same digests change in each `dev/testdata/lima-invalid/*.yaml`, held equal to `dev/lima.yaml` by `test/devenv`.',
-      ],
-    },
-    {
-      // The vm-tools workflow pins Lima by version and by the SHA-256 of its Linux tarball.
-      description: 'Lima: vm-tools.yml version and digest together',
-      matchDepNames: ['lima-vm/lima'],
-      groupName: 'Lima',
-      prBodyNotes: [
-        '**Before merging:** the "VM tools" check must be green: it verifies the Lima tarball against lima-vm/lima\'s build attestation before it checks `LIMA_SHA256`. `digestVersion` in `.github/workflows/vm-tools.yml` must equal the new `LIMA_VERSION`. Upgrade your own Lima to the same version (`brew upgrade lima`).',
+        '**Before merging:** every `digestVersion` in the `dev/` script and beside `ACTIONLINT_SHA256` or `GITLEAKS_SHA256` in `.github/workflows/scheduled-security-audit.yml` must equal the new version, and the "Lint" check must be green: its lint-shell job runs the script, which downloads the new release and checks it against the pinned digest for the runner\'s platform. Compare the other platforms\' digests, and the audit\'s linux_amd64 one, with those in the release\'s checksums file. New findings the version reports are fixed in this PR.',
       ],
     },
     {
@@ -180,32 +182,59 @@
         '**Before merging:** replace the `*_DEB_SHA256` beside the bumped version in `.github/workflows/scheduled-security-audit.yml` with the `SHA256:` of the same `Filename:` in `https://archive.ubuntu.com/ubuntu/dists/noble-updates/main/binary-amd64/Packages.gz`, after checking that index against the `InRelease` file and its signature (`gpgv --keyring /usr/share/keyrings/ubuntu-archive-keyring.gpg InRelease`). The audit\'s model job fails until the digest matches the .deb it downloads.',
       ],
     },
+    // A digest update keeps the tag: the release asset behind an existing tag was replaced. That is how a
+    // compromised release looks, so it gets a PR of its own that is never automerged. Defence in depth
+    // only: the github-release-attachments datasource (Renovate 44) keeps the pinned digest when the tag
+    // is unchanged, so it proposes no such PR today. The two rules below split it by file, as the version
+    // rules above do (issue #913): CI's pins and OpenTofu's never share a PR.
+    // Every file the digest customManager reads that pins one of these dep names must be covered by one
+    // of these rules (today: infra/tofu.yaml by the OpenTofu copy; ci.yml and
+    // scheduled-security-audit.yml by the CI copy, the audit's actionlint and gitleaks included;
+    // dev/actionlint.sh and dev/gitleaks.sh by the dev/ copy).
+    // The VM's pins and their rule moved to agents-host (issue #916).
     {
-      // A digest update keeps the tag: the release asset behind an existing gh or cosign tag was replaced.
-      // That is how a compromised release looks, so it gets a PR of its own that is never automerged.
-      // Defence in depth only: the github-release-attachments datasource (Renovate 44) keeps the pinned
-      // digest when the tag is unchanged, so it proposes no such PR today. What catches a replaced gh,
-      // cosign, Lima or otelcol-contrib asset is the weekly run of .github/workflows/vm-tools.yml, which then
-      // fails on the pin (issue #791). vm-tools.yml does not check shellcheck: CI's lint-shell job checks the
-      // amd64 digest on every push, and the arm64 one is checked only when the VM is provisioned. OpenTofu's
-      // pins are checked by the weekly run of .github/workflows/infra-tools.yml against the release's signed
-      // SHA256SUMS. The groupName stays as it was, without otelcol-contrib: Renovate derives the group's
-      // branch name from it, and a new name would leave a PR open on the old branch.
-      description: 'gh, cosign, Lima, otelcol-contrib, shellcheck and OpenTofu: a release asset changed under an existing tag',
-      matchDepNames: [
-        'cli/cli',
-        'sigstore/cosign',
-        'lima-vm/lima',
-        'open-telemetry/opentelemetry-collector-releases',
-        'koalaman/shellcheck',
-        'opentofu/opentofu',
-      ],
+      // CI's own pins: cosign, actionlint and gitleaks in the scheduled audit, shellcheck in ci.yml's
+      // lint-shell job. The Lint check's lint-shell job checks shellcheck's amd64 digest on every push, and
+      // the scheduled audit checks cosign's, actionlint's and gitleaks's digests when it next runs.
+      description: 'CI: cosign, shellcheck, actionlint and gitleaks in the workflows, a release asset changed under an existing tag',
+      matchFileNames: ['.github/workflows/ci.yml', '.github/workflows/scheduled-security-audit.yml'],
+      matchDepNames: ['sigstore/cosign', 'koalaman/shellcheck', 'rhysd/actionlint', 'gitleaks/gitleaks'],
       matchUpdateTypes: ['digest'],
-      groupName: 'replaced gh, cosign, Lima, shellcheck or OpenTofu release asset',
+      groupName: 'replaced CI cosign, shellcheck, actionlint or gitleaks release asset',
       addLabels: ['security-review'],
       automerge: false,
       prBodyNotes: [
-        '**Security review required. Do not merge without investigation.** The asset of an existing release tag changed: the new digest is not a new version. Find out from the upstream project why the asset was replaced, and merge only once that is explained and the "VM tools" check is green.',
+        '**Security review required. Do not merge without investigation.** The asset of an existing release tag changed: the new digest is not a new version. Find out from the upstream project why the asset was replaced, and compare the new digest with the one GitHub lists for the asset. Merge only once that is explained; the "Lint" check (shellcheck) or the next scheduled audit run (cosign, actionlint, gitleaks) is what verifies the new digest.',
+      ],
+    },
+    {
+      // OpenTofu's infra/tofu.yaml, checked by the weekly run of .github/workflows/infra-tools.yml against
+      // the release's signed SHA256SUMS. The VM's pins it once covered too moved to agents-host (issue
+      // #916), and the group is named for what it covers now.
+      description: 'OpenTofu: an OpenTofu release asset changed under an existing tag',
+      matchFileNames: ['infra/tofu.yaml'],
+      matchDepNames: ['opentofu/opentofu'],
+      matchUpdateTypes: ['digest'],
+      groupName: 'replaced OpenTofu release asset',
+      addLabels: ['security-review'],
+      automerge: false,
+      prBodyNotes: [
+        '**Security review required. Do not merge without investigation.** The asset of an existing release tag changed: the new digest is not a new version. Find out from the upstream project why the asset was replaced, and merge only once that is explained and the "Infra tools" check is green.',
+      ],
+    },
+    {
+      // make lint-core's pinned releases in dev/actionlint.sh and dev/gitleaks.sh (docs/adr/0057). The Lint
+      // check's lint-shell job runs both scripts on every push, and each refuses an archive whose digest is
+      // not its pin.
+      description: 'dev/: actionlint and gitleaks, a release asset changed under an existing tag',
+      matchFileNames: ['dev/actionlint.sh', 'dev/gitleaks.sh'],
+      matchDepNames: ['rhysd/actionlint', 'gitleaks/gitleaks'],
+      matchUpdateTypes: ['digest'],
+      groupName: 'replaced actionlint or gitleaks release asset in dev/',
+      addLabels: ['security-review'],
+      automerge: false,
+      prBodyNotes: [
+        '**Security review required. Do not merge without investigation.** The asset of an existing release tag changed: the new digest is not a new version. Find out from the upstream project why the asset was replaced, and compare the new digest with the one in the release\'s checksums file. Merge only once that is explained; the "Lint" check is what verifies the new digest for the runner\'s platform.',
       ],
     },
   ],
@@ -216,16 +245,10 @@
       // <tag> release (through the release's checksum file, or by hashing each asset when there is none),
       // takes the same asset's digest from the new release, and updates digestVersion and the digest
       // together.
-      description: 'SHA-256 digests of GitHub release assets in dev/lima.yaml, the vm-tools workflow and ci.yml',
+      description: 'SHA-256 digests of GitHub release assets in the workflows and infra/tofu.yaml',
       customType: 'regex',
       managerFilePatterns: [
-        '/^dev/lima\\.yaml$/',
-        // The broken Lima templates in dev/testdata/lima-invalid are dev/lima.yaml with one breakage each,
-        // which test/devenv pins: Renovate bumps their pins in the same PR as dev/lima.yaml's, so a bump does
-        // not leave them behind and fail that test.
-        '/^dev/testdata/lima-invalid/[^/]+\\.yaml$/',
-        '/^\\.github/workflows/vm-tools\\.yml$/',
-        // ci.yml's lint-shell job pins the shellcheck release the VM does.
+        // ci.yml's lint-shell job pins its shellcheck release by the amd64 SHA-256.
         '/^\\.github/workflows/ci\\.yml$/',
         // The scheduled audit's tools: gitleaks, osv-scanner, zizmor, age, scorecard, cosign and trivy
         // (PRD #175, ADR 0040).
@@ -248,9 +271,7 @@
       // amendment, issue #277), which this manager reads instead, so no bump moves a second text. A new
       // workflow with an annotated pin joins this list.
       managerFilePatterns: [
-        '/^dev/lima\\.yaml$/',
-        '/^dev/testdata/lima-invalid/[^/]+\\.yaml$/',
-        '/^\\.github/workflows/(?:ci|release|scheduled-security-audit|security|vm-tools)\\.ya?ml$/',
+        '/^\\.github/workflows/(?:ci|release|scheduled-security-audit|security)\\.ya?ml$/',
         '/^\\.github/claude-code\\.yaml$/',
         '/^infra/tofu\\.yaml$/',
       ],
@@ -259,15 +280,30 @@
       ],
     },
     {
-      // The Makefile's container image pins (PRD #297 milestone 2: make test-browser's headless Chromium,
-      // which CI's browser job runs through make, so this is its one copy): "# renovate: datasource=docker
-      // depName=<image>" above "NAME := <image>:<tag>@sha256:<digest>". Renovate updates the tag and the
-      // digest together.
-      description: 'Container images pinned by tag and digest in the Makefile',
+      // make lint-core's pinned releases (docs/adr/0057): dev/actionlint.sh and dev/gitleaks.sh pin a version
+      // ('version="<tag>"' under a github-releases comment) and a SHA-256 per platform ('sha256_<os>_<arch>=
+      // "<digest>"' under a github-release-attachments comment whose digestVersion is the version), as shell
+      // assignments, which the two managers above, reading YAML values, do not match. Renovate updates the
+      // version, each digestVersion and each digest together.
+      description: 'Versions and SHA-256 digests of the releases dev/actionlint.sh and dev/gitleaks.sh pin',
       customType: 'regex',
-      managerFilePatterns: ['/^Makefile$/'],
+      managerFilePatterns: ['/^dev/(?:actionlint|gitleaks)\\.sh$/'],
       matchStrings: [
-        '# renovate: datasource=(?<datasource>docker) depName=(?<depName>\\S+)\\s+[A-Z_]+\\s*:=\\s*[^\\s:]+:(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})',
+        '# renovate: datasource=(?<datasource>github-releases) depName=(?<depName>\\S+)\\s+[A-Za-z_][A-Za-z0-9_]*="(?<currentValue>[^"\\s]+)"',
+        '# renovate: datasource=(?<datasource>github-release-attachments) depName=(?<depName>\\S+) digestVersion=(?<currentValue>\\S+)\\s+[A-Za-z_][A-Za-z0-9_]*="(?<currentDigest>[a-f0-9]{64})"',
+      ],
+    },
+    {
+      // The container image pins of mk/shift2eu.mk, which the Makefile includes (docs/adr/0057; PRD #297
+      // milestone 2: make test-browser's headless Chromium, which CI's browser job runs through make, so this
+      // is its one copy; issue #848: make test-bash32's bash): "# renovate: datasource=docker
+      // depName=<image>" above "NAME := <image>:<tag>@sha256:<digest>", NAME upper case and digits
+      // (BASH32_IMAGE). Renovate updates the tag and the digest together.
+      description: 'Container images pinned by tag and digest in mk/shift2eu.mk',
+      customType: 'regex',
+      managerFilePatterns: ['/^mk/shift2eu\\.mk$/'],
+      matchStrings: [
+        '# renovate: datasource=(?<datasource>docker) depName=(?<depName>\\S+)\\s+[A-Z_][A-Z0-9_]*\\s*:=\\s*[^\\s:]+:(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})',
       ],
     },
     {
