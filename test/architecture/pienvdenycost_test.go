@@ -161,7 +161,7 @@ var piPatternShapeExceptions = []piPatternShapeException{
 		name: "patterns[43]",
 		rule: piPatternShapeAdjacent,
 		at:   "[A-Za-z]* ... t ... [A-Za-z]*",
-		why:  "the token flag's `-[A-Za-z]*t[A-Za-z]*`, a false positive of the rule for this pattern: the cluster is the pattern's last item, so the first `t` a split finds ends the attempt in a match, and a segment over 512 bytes matches the `{513}` branch instead of the cluster, so no split of the cluster is tried against the text after it. node measures the pattern at 3 times its 8 KiB cost on 32 KiB (0.01 ms against 0.02 ms on `gh auth status -` and a run of t's, a scratch probe). The reviewer's gh auth status pattern holds the same cluster with a terminator after it that every split must still match, and there node measures 16 times: that cluster's first run is the one issue #959 rewrites, where this one stays as it is, since no split of it costs anything",
+		why:  "the token flag's `-[A-Za-z]*t[A-Za-z]*`, a false positive of the rule for this pattern: the cluster is the pattern's last item, so the first `t` a split finds ends the attempt in a match, and a segment over 512 bytes matches the `{513}` branch instead of the cluster, so no split of the cluster is tried against the text after it. node measures the pattern at 3 times its 8 KiB cost on 32 KiB (0.01 ms against 0.02 ms on `gh auth status -` and a run of t's, a scratch probe). The reviewer's gh auth status pattern holds the same cluster with a terminator after it that every split must still match, and there node measures 16 times: that cluster's first run is the one issue #959 rewrote, where this one stays as it is, since no split of it costs anything",
 	},
 	{
 		name: "reviewerPatterns[0]",
