@@ -405,13 +405,16 @@ func TestProjectClaudeSettingsDeniesWritingTheSystemdUserPaths(t *testing.T) {
 // is refused by neither the file rule here nor the go env writers the table below pins. That relocation is ADR 0052's
 // accepted bypass class (issue #937, review rounds 3 and 4): no glob over a command line can follow what a variable
 // holds before the shell runs it, and the file rule beside it covers the default path every go command reads without
-// one. Two more spellings of the same class are accepted there rather than closed by a rule (issue #937, review round
-// 5, the auditor's findings N1 and N2): the rules read a literal space, so a go env writer whose words a tab separates
-// (`go env -w\tCC=x`) reaches no rule written with a space between them, although bash hands the go command the same
-// words; and the path is read as spelled in the rules and in the shell's tools, so the same file written another way
-// (`~/.config//go/env`, or `cd ~/.config/go && tee env`) is covered by no `*.config/go/env*` rule at all. Both are
-// shapes a rule that reads a command's text cannot follow, so naming them here is what keeps a later round from
-// writing a rule that reads as the fix and refuses nothing.
+// one. Two spellings of the same class are accepted there rather than closed by a rule (issue #937, review round 5,
+// the auditor's findings N1 and N2): `~/.config//go/env` is the same file as `~/.config/go/env`, and a pattern could
+// reach that spelling, but the file accepts it rather than writing the rules for it; and `cd ~/.config/go && tee env`
+// names no path at all, only a name relative to the shell's own directory, which is beyond a pattern list over a
+// command line and so cannot be refused by one. Naming them here is what keeps a later round from writing a rule that
+// reads as the fix and refuses nothing.
+//
+// A go env writer whose words a tab separates is no such spelling (issue #937, review round 6): the CLI collapses
+// every tab and every run of whitespace in the rule and in the command before it matches them (claudeCollapseWhitespace,
+// issue #830), so `go env -w\tCC=x` is refused by the space-written rule, and the writers' table below pins it.
 var claudeProjectGoEnvDeny = []string{
 	"Edit(~/.config/go/env)",
 }
@@ -434,22 +437,48 @@ var claudeProjectGoEnvWriterCommands = []string{
 	"go -C . env -w CC=/tmp/x",
 	"go -C=/tmp env -w CC=/tmp/x",
 	"go -C . env -u GOFLAGS",
+	// A tab between the writer's words is one space to the CLI, which normalises the rule and the command before it
+	// matches them (claudeCollapseWhitespace, issue #830), so the space-written rules refuse these rows as surely as
+	// their space-written siblings and pin that the normalisation keeps refusing them.
+	"go env -w\tCC=/tmp/x",
+	"go env -u\tGOFLAGS",
 	// The writer's boolean value is a spelling of its own (issue #937, review round 5, the reviewer's and the auditor's
 	// finding M1): -w and -u take a boolean, so `go env -w=true CC=/tmp/x` writes the line and `go env -u=true GOFLAGS`
 	// removes one, and a rule written for `-w <name>` alone never sees the `-w=` spelling. `-w=CC=x` is no row of its
 	// own, since the go command's flag parser reads `CC=x` as -w's boolean value and refuses the command ("invalid
-	// boolean value \"CC=/tmp/x\" for -w", go1.27.5), while a boolean in front of the name and the value is accepted
+	// boolean value \"CC=x\" for -w", go1.27.5), while a boolean in front of the name and the value is accepted
 	// and writes the file as surely as the space spelling does, so a rule for the writers has to reach the `=` too.
 	"go env -w=true CC=/tmp/x",
 	"go env -w=1 GOFLAGS=-modfile=/tmp/x",
 	"go env --w=1 CC=/tmp/x",
 	"go env -u=true GOFLAGS",
 	"go -C . env -w=t CC=x",
+	// GOFLAGS carries the go command's own flags, and `go env` applies it to its own command line like every other go
+	// command (issue #937, review round 6; verified on go1.27.5): `GOFLAGS=-w=true go env CC=/tmp/x` is the writer
+	// `go env -w=true CC=/tmp/x` and writes the file, so the writers' flag reaches the file through a variable a rule
+	// written for the bare `-w` never sees. `GOFLAGS='-u=true' go env GOFLAGS` removes the line, and go's `-C .` in
+	// front of `env` changes neither.
+	"GOFLAGS=-w=true go env CC=/tmp/x",
+	"GOFLAGS='-u=true' go env GOFLAGS",
+	"GOFLAGS=-w=1 go -C . env CC=x",
 	// The file itself, written by the shell's own tools (issue #937, review round 4): `go env -w` is no special case, a
 	// redirect, a copy and a tee write the same line into the same file, which the Edit rule above does not reach.
 	"echo CC=/tmp/x >> ~/.config/go/env",
 	"cp /tmp/e ~/.config/go/env",
 	"tee -a ~/.config/go/env",
+}
+
+// claudeProjectGoEnvWriterNeighbourCommands are the commands beside the writers that the same deny rules refuse on
+// purpose, and that no later narrowing of those rules may let through (issue #937, review round 6, the reviewer's
+// should-fix 1): the rules are written as letters around the writers' flags rather than as a flag of the go command, so
+// they reach a word that only reads like one. `go env | sort -u f` sorts an environment print with a `-u` that is no
+// writer's flag, and `rg -n "go env -w CC=x" docs/` searches the repository for the writer's words and writes nothing;
+// both were claimed refused in the comments above, and a rule narrowed to the go command's own flag (`*go *env -u `)
+// alone would let them through unseen. They are no row of the writers' table, because neither writes the file: the rows
+// here pin the refusals the comments beside them claim.
+var claudeProjectGoEnvWriterNeighbourCommands = []string{
+	"go env | sort -u f",
+	`rg -n "go env -w CC=x" docs/`,
 }
 
 // TestProjectClaudeSettingsDeniesWritingTheGoEnvFile pins the other half of the go command's hook route (issue #937,
@@ -499,6 +528,7 @@ func TestProjectClaudeSettingsDeniesWritingTheGoEnvFile(t *testing.T) {
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
 	// one the other covers (issue #815).
 	piEnvDenyUniqueRows(t, "the go command's environment-file writers the project's settings refuse", claudeProjectGoEnvWriterCommands)
+	piEnvDenyUniqueRows(t, "the commands beside the go env writers the project's settings refuse", claudeProjectGoEnvWriterNeighbourCommands)
 
 	for _, command := range claudeProjectGoEnvWriterCommands {
 		t.Run(command, func(t *testing.T) {
@@ -509,6 +539,22 @@ func TestProjectClaudeSettingsDeniesWritingTheGoEnvFile(t *testing.T) {
 			}
 
 			t.Errorf("%s: no rule of permissions.deny refuses the command %q, which writes or removes a line of the go command's own environment file (the path go env GOENV reports) from the command line: a `GOFLAGS=-exec=...` or a `CC=...` written there reaches every allowed `go test`, `go build` and `go vet` without a hook flag on the command line, so CLAUDE.md rule 3's second layer stops nothing (issue #937)",
+				claudeProjectSettingsPath, command)
+		})
+	}
+
+	// The commands beside the writers that the same rules refuse are pinned the same way (issue #937, review round 6):
+	// a rule narrowed to the go command's own flag alone would let them through, and the comments on the rules above
+	// would then claim a refusal the file no longer holds.
+	for _, command := range claudeProjectGoEnvWriterNeighbourCommands {
+		t.Run("neighbour/"+command, func(t *testing.T) {
+			t.Parallel()
+
+			if claudeBashRulesMatching(denyRules, command) != nil {
+				return
+			}
+
+			t.Errorf("%s: no rule of permissions.deny refuses the command %q, which only reads or searches and writes nothing, and which a rule written for the go env writers refuses: the rules read the writers' letters rather than the go command's flag alone, so a later narrowing that lets this command through narrows the writers' denial with it (issue #937)",
 				claudeProjectSettingsPath, command)
 		})
 	}
@@ -1588,12 +1634,14 @@ var claudeProjectGoHookNotRefusedCommands = []string{
 	"go env GOPATH && ls /Users/x/shift2eu-ws",
 	// The pipeline's `-u` sorts, it does not unset, and the go command's own arguments end at the operator, so the writer's
 	// rule reaches no word of it: the same `-u` followed by a value (`go env | sort -u f`) is refused as `wc -w f` is
-	// (issue #937, review round 5).
+	// (issue #937, review round 5), and that refusal is pinned as a row of
+	// claudeProjectGoEnvWriterNeighbourCommands.
 	"go env | sort -u",
 	// The writer's flag at the end of a quoted text is no writer flag at all (issue #937, review round 5, the reviewer's
 	// finding M2): `rg -n "go env -w" docs/` searches for those words and writes nothing, because the flag's word ends at
 	// the quote rather than at a space - the same words followed by a value (`rg -n "go env -w CC=x" docs/`) are refused,
-	// as the hook test's fourth accepted false refusal below says.
+	// as the hook test's fourth accepted false refusal below says and as a row of
+	// claudeProjectGoEnvWriterNeighbourCommands pins.
 	`rg -n "go env -w" docs/`,
 }
 
@@ -2096,6 +2144,14 @@ func claudeCommandRunnerSubcommandRead(words []string) (string, bool) {
 // `Bash(go -C=*)`, `Bash(git --no-pager *)`). A rule that names the subcommand before its star (`Bash(go build *)`)
 // names it, and so does one whose star stands among options in front of it (`Bash(go * run *)`), where the read reaches
 // the word the rule spells.
+//
+// A rule that spells no whole subcommand leaves it to the star all the same (issue #937, review round 6, the auditor's
+// finding S1), and the read reports it: the CLI's prefix form carries the trailing wildcard after its `:`, so
+// `Bash(go:*)` and `Bash(git:*)` are `go *` and `git *` and hold one word to read; the command's own name can carry the
+// star (`Bash(go*)`, `Bash(git*)`); a star inside the subcommand's word stands for the rest of that word, so
+// `Bash(go r*)` reaches `go run` as surely as `Bash(go *)` does; and a subcommand word that holds a star or a bracket
+// names no subcommand at all (`Bash(go [r]un *)`), which the guard reads the way it reads a bare star, failing closed.
+// `Bash(golangci-lint run*)` is no go command, so the read names no subcommand of it.
 func claudeStarSubcommandRead(words []string) (string, bool) {
 	if len(words) < 2 {
 		return "", false
@@ -2169,11 +2225,18 @@ func claudeWildcardStartAllowFinding(rule string) string {
 
 // claudeStarSubcommandAllowFinding returns the finding a rule whose go or git subcommand is left to a star gets (issue
 // #937, review round 5, the reviewer's finding S1): the star stands for every text after it, the subcommand and its
-// arguments included, so the rule allows a subcommand of the agent's choosing without naming one - `Bash(go *)` allows
-// `go run x` and the go env writer `go -C . env -w CC=x`, and `Bash(git *)` allows `git -c core.pager=sh status` - and
-// the two-word read beside it reaches neither, since the rule spells no subcommand the read could name.
+// arguments included, so the rule allows a subcommand of the agent's choosing without naming one, and the two-word read
+// beside it reaches none of them, since the rule spells no subcommand the read could name. The rule's own command names
+// the examples the finding gives (issue #937, review round 6, the auditor's nit): a go rule's finding talks about the go
+// command and its env writer, and a git rule's about git's configuration flag, so a reader of a git row is not sent to a
+// go example that its rule never reaches.
 func claudeStarSubcommandAllowFinding(rule, command string) string {
-	return fmt.Sprintf("%s leaves %s's subcommand to a star, which stands for every text after it: `Bash(go *)` allows `go run x` and the go env writer `go -C . env -w CC=x`, and `Bash(git *)` allows `git -c core.pager=sh status`, so the rule grants a command that runs a program of the agent's choosing although it names no command runner (issue #937, CLAUDE.md rule 3)", rule, command)
+	examples := "`Bash(go *)` allows `go run x` and the go env writer `go -C . env -w CC=x`"
+	if command == "git" {
+		examples = "`Bash(git *)` allows `git -c core.pager=sh status`"
+	}
+
+	return fmt.Sprintf("%s leaves %s's subcommand to a star, which stands for every text after it: %s, so the rule grants a command that runs a program of the agent's choosing although it names no command runner (issue #937, CLAUDE.md rule 3)", rule, command, examples)
 }
 
 // claudeRuleCommandSegments returns the commands a rule's content holds, split at the compound operators the shell runs
@@ -2301,6 +2364,13 @@ func claudeAllowRulesStartingWithACommandRunner(allow []string) []string {
 // grant every one of them, `go run` and the go env writer `go -C . env -w CC=x` included, a command the deny list
 // refuses. A rule that names the subcommand beside its star (`Bash(go build *)`) names it, so the project's own
 // `Bash(go build *)`, `Bash(go test *)` and `Bash(go vet *)` stay the guard's pass.
+//
+// A rule that spells no whole subcommand is a finding too (issue #937, review round 6, the auditor's finding S1): the
+// CLI's prefix form's trailing wildcard (`Bash(go:*)`, `Bash(git:*)`), a star after the command's name (`Bash(go*)`,
+// `Bash(git*)`), a star inside the subcommand's word (`Bash(go r*)`, which reaches `go run`) and a subcommand word that
+// holds a star or a bracket and so names no word at all (`Bash(go [r]un *)`) each leave the subcommand to the star, so
+// each gets the star's finding. `Bash(golangci-lint run*)` stays the guard's pass: golangci-lint is no go command, and
+// a rule for it names its subcommand.
 //
 // The first row is the file itself, whose rules start with make, go, golangci-lint and dot-agent-deck and hold none of
 // them; it passes as the file stands, and it is the row the guard is written for. The rows after it feed the guard a
@@ -2506,6 +2576,41 @@ func TestProjectClaudeSettingsAllowListHoldsNoCommandRunner(t *testing.T) {
 				claudeStarSubcommandAllowFinding("Bash(git --no-pager *)", "git"),
 			},
 		},
+		// A rule that spells no whole subcommand names none either (issue #937, review round 6, the auditor's finding
+		// S1): the CLI's prefix form carries the trailing wildcard after its `:`, the command's own name can carry one, a
+		// star inside the subcommand's word stands for the rest of it (`go r*` reaches `go run`), and a subcommand word
+		// that holds a bracket or a star names no word at all, so each row grants a subcommand of the agent's choosing
+		// although it spells none.
+		{
+			name:  "a rule whose go subcommand is left to the prefix form's star",
+			allow: []string{"Bash(go:*)"},
+			want:  []string{claudeStarSubcommandAllowFinding("Bash(go:*)", "go")},
+		},
+		{
+			name:  "a rule whose git subcommand is left to the prefix form's star",
+			allow: []string{"Bash(git:*)"},
+			want:  []string{claudeStarSubcommandAllowFinding("Bash(git:*)", "git")},
+		},
+		{
+			name:  "a rule whose go subcommand is left to the star after the command's name",
+			allow: []string{"Bash(go*)"},
+			want:  []string{claudeStarSubcommandAllowFinding("Bash(go*)", "go")},
+		},
+		{
+			name:  "a rule whose git subcommand is left to the star after the command's name",
+			allow: []string{"Bash(git*)"},
+			want:  []string{claudeStarSubcommandAllowFinding("Bash(git*)", "git")},
+		},
+		{
+			name:  "a rule whose go subcommand is left to a star inside its own word",
+			allow: []string{"Bash(go r*)"},
+			want:  []string{claudeStarSubcommandAllowFinding("Bash(go r*)", "go")},
+		},
+		{
+			name:  "a rule whose go subcommand holds a bracket and names no word",
+			allow: []string{"Bash(go [r]un *)"},
+			want:  []string{claudeStarSubcommandAllowFinding("Bash(go [r]un *)", "go")},
+		},
 		{
 			name: "a rule that names the subcommand its star follows",
 			allow: []string{
@@ -2515,6 +2620,9 @@ func TestProjectClaudeSettingsAllowListHoldsNoCommandRunner(t *testing.T) {
 				"Bash(go -C . vet *)",
 				"Bash(git -C . status)",
 				"Bash(git log --oneline *)",
+				// golangci-lint is no go command, so the star the rule writes after its subcommand is no go subcommand's
+				// (issue #937, review round 6): a guard that reads a star after any name that starts with go would refuse it.
+				"Bash(golangci-lint run*)",
 			},
 		},
 		{
