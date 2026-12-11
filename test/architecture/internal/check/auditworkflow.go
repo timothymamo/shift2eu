@@ -1772,14 +1772,13 @@ var auditJobs = []auditJob{
 				runs:  []auditCommand{latestTag, tagShape},
 				order: []auditCommand{latestTag, tagShape},
 			},
-			// downloads names the four tools the accepted fixture downloads in
-			// this step and later steps run from PATH (actionlint ran as go -C
-			// tools run under go.sum until issue #918 item 1 made it a downloaded
-			// release), so each one's curl and guard are held by name. Scorecard,
-			// cosign, trivy and age are pinned in the fixture without a download
-			// here, so their curls and guards are held by no rule yet: a
-			// follow-up to issue #918 will derive the list from every curl in the
-			// step.
+			// downloads names the four tools later steps run from PATH by the
+			// word the shell resolves (actionlint ran as go -C tools run under
+			// go.sum until issue #918 item 1 made it a downloaded release), so a
+			// step that drops one's curl altogether is refused by name. Every
+			// curl's guard, its file and its order, these four's and every other
+			// download's in every step, are held by curlDownloads, which derives
+			// the downloads from the curls themselves (issue #941).
 			{
 				name: "Download the pinned tools and verify their checksums", guardsChecksums: true,
 				runs:      []auditCommand{checksumCheck, govulncheckInstall, goRootRead, goRootGuard, goRootPath, goToolchainLocal},
@@ -3981,6 +3980,10 @@ func (a *auditReader) run(e yamlread.Entry, path string, want *auditStep, env []
 		}
 	}
 
+	// Every curl of every step is a download its guard must hold, whatever tool
+	// it fetches: the list comes from the curls themselves (issue #941).
+	a.curlDownloads(withoutComments(lines), path)
+
 	if want == nil {
 		return
 	}
@@ -5390,6 +5393,67 @@ func (a *auditReader) download(code, path, tool string) {
 	guard := mustCompile(`(?m)^[ \t]*if ! echo "\$\{` + pin + `\}  ` + file + `" \| sha256sum --check --strict -` + refusalBranch)
 	if !guard.MatchString(code) {
 		a.r.fail(`%s does not guard %s's download with its pin: want if ! echo "${%s}  <file>" | sha256sum --check --strict -; then, echo "::error ...", exit 1 and fi, each on a line of its own (issue #918, item 1)`, path, tool, pin)
+	}
+}
+
+// auditCurlOutput matches a curl that writes its download to a quoted file,
+// by -o, by a short-flag group that ends in o (-fsSLo) or by --output: the
+// file is the quoted text as the step writes it (issue #941).
+var auditCurlOutput = mustCompile(`(?:^|[\s;&|(])curl(?:\s[^\n]*?)?\s(?:-[A-Za-z]*o|--output)[ =]?"([^"\n]+)"`)
+
+// curlDownloads holds every curl of a step that writes a quoted file to a
+// checksum guard of that same file (issue #941): if ! echo "${<TOOL>_SHA256}
+// <file>" | sha256sum --check --strict -; then and its refusalBranch, after the
+// curl and before the first other line that names the file. No hand list
+// names the downloads, so a tool added later is held the day its curl is; and
+// a guard below the tar, dpkg or install that uses the file refuses nothing
+// that reached the runner. The pin's name is not derived from the file
+// (bubblewrap.deb is BUBBLEWRAP_DEB_SHA256): the guard names the file, and
+// pins() holds each pin to its tool.
+func (a *auditReader) curlDownloads(code, path string) {
+	lines := strings.Split(code, "\n")
+
+	for i, line := range lines {
+		m := auditCurlOutput.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+
+		file := m[1]
+		names := mustCompile(`(?:^|[^A-Za-z0-9_])` + regexp.QuoteMeta(file) + `(?:[^A-Za-z0-9._/-]|$)`)
+		guard := mustCompile(`(?m)\A[ \t]*if ! echo "\$\{[A-Z0-9_]+_SHA256\}  ` + regexp.QuoteMeta(file) + `" \| sha256sum --check --strict -` + refusalBranch)
+		guarded := func(j int) bool { return guard.MatchString(strings.Join(lines[j:], "\n")) }
+
+		// The first line after the curl that names the file must be its guard.
+		first := -1
+
+		for j := i + 1; j < len(lines); j++ {
+			if names.MatchString(lines[j]) {
+				first = j
+
+				break
+			}
+		}
+
+		if first >= 0 && guarded(first) {
+			continue
+		}
+
+		// A guard below the first use is a guard too late; none at all, or one
+		// naming another file, is no guard of this download.
+		late := false
+
+		for j := first + 1; first >= 0 && j < len(lines) && !late; j++ {
+			late = guarded(j)
+		}
+
+		if late {
+			a.r.fail(`%s checks the checksum of %s after the step uses it: want the guard right after the curl and before the tar, dpkg, install or any other line that names the file (issue #941)`, path, file)
+
+			continue
+		}
+
+		a.r.fail(`%s downloads %s and checks it against no pin: want if ! echo "${<TOOL>_SHA256}  %s" | sha256sum --check --strict -; then, echo "::error ...", exit 1 and fi, naming that same file, each on a line of its own (issue #941)`, path, file, file)
 	}
 }
 
