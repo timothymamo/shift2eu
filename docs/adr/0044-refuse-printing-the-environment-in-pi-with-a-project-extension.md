@@ -1879,7 +1879,8 @@ segment past the bound is refused whole, the convention the reviewer list's git 
   `TestPiGhAuthStatusTokenPatternIsLinear` are removed. The regression guard is now a pair of rows in
   `TestPiPatternSuperLinearShapes` (the pre-#880 pattern refused as unanchored, today's not), and patterns[43] does
   carry one shape exception, an adjacency finding in its token flag cluster that the rule reads but node measures
-  linear behind the pattern's own 512 cap: no longer "no exception".*
+  bounded, since the cluster is the pattern's last item and a segment over 512 bytes matches the `{513}` branch:
+  no longer "no exception".*
 - **Rows.** `TestPiEnvDenyListRefusesPrintingTheEnvironment` holds the bound's edges: the flag after a run of 512 (`-t`,
   `--show-token`, `-ht`) and of 513 (`-t`), and the bare segment of 513 and 600 characters. Three refused rows pin the
   first branch's own cap: `-t` after a run of 509 characters, `--show-token` after 499 and `-ht` after 508, each a
@@ -1964,19 +1965,25 @@ bound they cite stay as the record of what was measured; they no longer describe
   - *nested*: an unbounded repeat inside another one, `(a+)+`, or a variable-length part anywhere in an unbounded
     repeat's body (a bounded repeat of a variable count, `{1,8}`, or a `?` on a mandatory atom), `(a{1,8})+`,
     `(a(a{1,8}))+`, `(?:a?a)*`, unless a mandatory atom before or after that part is one its bytes cannot consume
-    (`(a{1,8}b)+` and `('a?')+` are accepted); a fixed count such as `{512}` is no variable length;
+    (`(a{1,8}b)+` and `('a?')+` are accepted): such a delimiter holds one variable part, delimited from the next
+    iteration, since every iteration then ends (or begins) at a byte the part cannot take; two variable parts of one
+    iteration that can split the same bytes are outside it (blind spot 2 below). A fixed count such as `{512}` is no
+    variable length;
   - *ambiguous*: an unbounded repeat of alternatives whose first bytes can be the same byte, `(a|a)*`, `(a|ab)*`,
     read from the pattern's source so the parser's merged form cannot hide a duplicate branch. The group read is
     the one a quantifier follows or any group an enclosing repeated group holds, so `((a|a))*` and `(x(a|a))*` are
     refused as `(a|a)*` is;
   - *adjacent*: two unbounded repeats the same text can be split between with no delimiter between them, read
-    through captures, concatenations and alternation branches. Only a mandatory literal on every path of the text
-    between the two repeats, one of whose bytes the second repeat cannot consume, is a delimiter: an alternation
-    needs it in each branch, and a nullable part holds none (`^[^\n]*x(ya|b)[^y]*z` is refused). A bounded repeat
-    with a maximum of two or more reads its body against itself, since its last iteration ends where the next
-    starts, so `(a+){8}` and `(?:a+){2}` are refused as `a*a*` is (`(?:'[^']*'){0,8}` and the lists' own `){0,8}`
-    groups pass). The text between the two repeats is part of the finding's key, so two pairs of the same two runs
-    are two findings;
+    through captures, concatenations and alternation branches, and not through a `?` or a bounded repeat, which the
+    rule takes as one atom (blind spot 3 below). Only a mandatory literal on every path of the text between the two
+    repeats, one of whose bytes the second repeat cannot consume, is a delimiter: an alternation needs it in each
+    branch, and a nullable part holds none (`^[^\n]*x(ya|b)[^y]*z` is refused). A bounded repeat with a maximum of
+    two or more reads its body against itself, since its last iteration ends where the next starts, so `(a+){8}`
+    and `(?:a+){2}` are refused as `a*a*` is (`(?:'[^']*'){0,8}` and the lists' own `){0,8}` groups pass); it reads
+    that body along one path, its last branch's repeat against its first branch's, so one branch's repeat is never
+    paired with another branch's (blind spot 4 below). The text between the two repeats is part of the finding's
+    key, so two pairs whose text between differs are two findings, while two identical pairs, the same two repeats
+    and the same text between them, are one (the limit below);
   - *unreadable*: a pattern the parser cannot read, refused rather than assumed cheap.
 
   `TestPiPatternSuperLinearShapes` pins each rule on both sides with patterns of its own, every refused row
@@ -2001,7 +2008,10 @@ bound they cite stay as the record of what was measured; they no longer describe
   5. `patterns[5]`, two findings in the compgen arm, unanchored at its `.*` and adjacent between its blanks and
      that `.*`: the `-A` literal the arm must find bounds each attempt.
   6. `patterns[9]`, unanchored, the `pro[^/\s]*` run of the `/proc` path.
-  7. `patterns[43]`, adjacent, the token flag's `t` cluster: bounded by the pattern's own 512 cap (issue #880).
+  7. `patterns[43]`, adjacent, the token flag's `t` cluster: the cluster is the pattern's last item, so the first
+     `t` a split finds ends the attempt in a match, and a segment over 512 bytes matches the `{513}` branch instead
+     of the cluster, so no split of the cluster is tried against the text after it (issue #880). The reviewer's gh
+     pattern holds the same cluster with a terminator after it that every split must still match (item 4).
      This replaces the 2026-12-05 amendment's "no exception" for the pattern.
   8. `reviewerPatterns[0]`, adjacent, the option cluster `-[A-Za-z]*[dDmMcCfut]\S*`.
   9. `reviewerPatterns[12]`, unanchored, the `[^\n\}]*` run inside a `${...}`.
@@ -2025,17 +2035,33 @@ bound they cite stay as the record of what was measured; they no longer describe
   and the rows of `TestPiPatternSuperLinearShapes` are the specification of what it decides; a pattern outside them
   can still be super-linear and pass. Within the shapes it reads it over-approximates: a finding says the cost can
   grow faster than the command, never that it does on every command, which is why the false positives above are
-  recorded rather than removed. The shapes known to be outside the rules, as the test file lists them:
-  - a variable length the parser leaves neither as a `?` nor as a bounded repeat of a variable count: an
-    alternation whose branches differ in length and in first byte, left out because its branches pin the
-    iteration's start byte, which makes the shape linear again (branches that can start with the same byte are the
-    ambiguous rule's);
-  - a bounded repeat of a large constant count over a body with variable parts, `((a|ab){100}){100}`: the rules
-    read the one split between two iterations of a bounded repeat, and no polynomial a constant count multiplies;
-  - cost that is linear and slow together: nothing here reads a time;
-  - every shape the rows of `TestPiPatternSuperLinearShapes` do not hold.
+  recorded rather than removed. The shapes known to be outside the rules, as the test file lists them, each with
+  its reason:
+  1. a variable length the parser leaves neither as a `?` nor as a bounded repeat of a variable count: an
+     alternation whose branches differ in length and in first byte does not appear so, because its branches pin
+     the iteration's start byte, which makes the shape linear again (an alternation whose branches can start with
+     the same byte is the ambiguous rule's);
+  2. two variable parts of one iteration of an unbounded repeat that can split the same bytes, `^(?:'a?a?')*$` and
+     `^(?:xa?[ab]?)*$`: the delimiter the nested rule reads ends the iteration and not the split inside it, so an
+     iteration with k>1 ways to split a run gives k^n paths over n iterations, exponential in node;
+  3. an unbounded repeat under a `?`, a `{0,1}` or a `{1}`, `^(a+)?a+!` and `^(a+)?(a+)$`: the adjacent rule reads
+     the group above the repeat as one atom, so it pairs no repeat inside it with the one beside it, and the split
+     between the two runs is free: quadratic in node;
+  4. an alternation body of a bounded repeat of two or more, `^(?:a+|b+){2}$`: the rule reads one path through that
+     body, its last branch's repeat against its first branch's, so one branch's repeat is never paired with another
+     branch's, though the split between them is as free: quadratic in node;
+  5. a bounded repeat of a large constant count over a body with variable parts, `((a|ab){100}){100}`: the rules
+     read the one split two iterations of a bounded repeat are between, and no polynomial a constant count
+     multiplies;
+  6. cost that is linear and slow together, the absolute budget of the measured check: nothing here reads a time;
+  7. every shape the rows of `TestPiPatternSuperLinearShapes` do not hold.
 
-  A shape found later outside them is a row and a rule to add, not a claim the check already made.
+  The report has one limit, and it is no exemption: two pairs that hold the same two repeats and the same text
+  between them are one finding, since the finding names the pair and not where in the pattern it stands
+  (`piPatternAdjacentAt`), so an extra identical pair is understated. An excepted pattern's pinned finding list
+  still changes when a second pair of a different text appears (`^[A-Za-z]*e[A-Za-z]*e[A-Za-z]*$` gives one
+  finding and `^[A-Za-z]*e[A-Za-z]*x[A-Za-z]*$` two), so no pattern is accepted because one of its pairs repeats
+  another. A shape found later outside the rules is a row and a rule to add, not a claim the check already made.
 - **What is lost.** The absolute cost bound of a whole list over one command (40 reference units, about a second),
   which bounded a list that is linear but slow; and the engine's own run of a shape the checker accepts: a shape it
   reads as linear is not measured in node.
