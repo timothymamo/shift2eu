@@ -346,9 +346,9 @@ var (
 	// The self-test (issue #944): the source scan's exact command, run once in
 	// the module-download step, so a govulncheck that cannot load the module
 	// with go.mod's Go fails the run with a message of its own.
-	selfTest = command(wholeLine(`GOFLAGS=-mod=readonly GOPROXY=off timeout 5m govulncheck -format json ./... > /dev/null 2> "${RUNNER_TEMP}/results/govulncheck/selftest.stderr" || rc=$?`),
-		`GOFLAGS=-mod=readonly GOPROXY=off timeout 5m govulncheck -format json ./... > /dev/null 2> "${RUNNER_TEMP}/results/govulncheck/selftest.stderr" || rc=$?, on a line of its own: `+
-			`the source scan's exact command, no -scan package or -scan module, its findings to /dev/null and its stderr in the results directory (issue #944)`)
+	selfTest = command(wholeLine(`GOFLAGS=-mod=readonly GOPROXY=off timeout 8m govulncheck -format json ./... > /dev/null 2> "${RUNNER_TEMP}/results/govulncheck/selftest.stderr" || rc=$?`),
+		`GOFLAGS=-mod=readonly GOPROXY=off timeout 8m govulncheck -format json ./... > /dev/null 2> "${RUNNER_TEMP}/results/govulncheck/selftest.stderr" || rc=$?, on a line of its own: `+
+			`the source scan's exact command and its own 8 minutes (row 3), no -scan package or -scan module, its findings to /dev/null and its stderr in the results directory (issue #944)`)
 	selfTestScan = command(`(?m)^[^\n#]*govulncheck [^\n]*-scan[ =]`,
 		`govulncheck with -scan in the module-download step: the self-test runs the source scan's exact command, which reads the module's symbols (issue #944)`)
 	selfTestBranch = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(`if [ "${rc}" -ne 0 ]`),
@@ -2369,9 +2369,25 @@ var auditToolchainSet = mustCompile(`GOTOOLCHAIN="?([^\s"';&|)]*)`)
 // go.mod's go line.
 var auditToolchains = []string{"local", "go${gomod_go}"}
 
+// auditToolchainEnvKey matches an env: entry that sets GOTOOLCHAIN, a step's
+// or a job's, and its value, quoted or not.
+var auditToolchainEnvKey = mustCompile(`^\s*["']?GOTOOLCHAIN["']?\s*:\s*["']?([^\s"'#]*)`)
+
 // checksToolchain refuses a GOTOOLCHAIN on a checks job line that is neither
-// of auditToolchains.
+// of auditToolchains, and an env: entry that sets GOTOOLCHAIN to anything but
+// local: the entry sets it for every go command of its step, and an env:
+// value is no shell, so go${gomod_go} there would be the literal text, never
+// go.mod's Go.
 func (a *auditReader) checksToolchain(num int, line, trimmed string) {
+	if m := auditToolchainEnvKey.FindStringSubmatch(line); m != nil {
+		if m[1] != "local" {
+			a.r.fail("line %d: the checks job's env: sets GOTOOLCHAIN: %s (%q), want local: one Go in the job, go.mod's, never auto, which lets go/packages' GO111MODULE=off probe read another Go, "+
+				"nor a version written out, which Renovate cannot move with go.mod's go line (issue #944)", num, m[1], trimmed)
+		}
+
+		return
+	}
+
 	for _, m := range auditToolchainSet.FindAllStringSubmatch(line, -1) {
 		if !slices.Contains(auditToolchains, m[1]) {
 			a.r.fail("line %d: the checks job sets GOTOOLCHAIN=%s (%q), want local or go${gomod_go}: one Go in the job, go.mod's, never auto, which lets go/packages' GO111MODULE=off probe read another Go, "+

@@ -15,7 +15,7 @@ import (
 
 // ErrStalenessInput is an input of the staleness check that cannot be read
 // as the check reads it: a file that is missing, over the cap or malformed, a
-// shallow clone. The check fails closed on it: a schedule of unknown age is
+// shallow-clone answer that is neither true nor false. The check fails closed on it: a schedule of unknown age is
 // never called alive.
 var ErrStalenessInput = errors.New("staleness input unreadable")
 
@@ -31,14 +31,17 @@ type StalenessFiles struct {
 	Workflow string
 	// State is the workflows API's state of that workflow: one word.
 	State string
-	// Runs is the workflow runs API's answer for that workflow.
+	// Runs is the workflow runs API's answer for that workflow's scheduled
+	// runs, newest first. The skills ask for one page of per_page=100 on
+	// purpose and follow no further page: only the newest counted run decides,
+	// and at one scheduled run a month a page holds years of them.
 	Runs string
 	// Added is git log --format=%cI's committer dates of the commits that
 	// added or removed the schedule: line, one per line, possibly none.
 	Added string
-	// Shallow is git rev-parse --is-shallow-repository's answer, which must
-	// be false: a shallow clone may not hold the commit that added the
-	// schedule.
+	// Shallow is git rev-parse --is-shallow-repository's answer, exactly true
+	// or false. A shallow clone may not hold the commit that added the
+	// schedule, which the core weighs only when no counted run dates it.
 	Shallow string
 }
 
@@ -53,8 +56,12 @@ func ReadStaleness(f StalenessFiles) (publish.StalenessInput, error) {
 		return in, err
 	}
 
-	if strings.TrimSpace(string(shallow)) != "false" {
-		return in, fmt.Errorf("staleness: the clone is shallow or its answer is not false, so the commit that added the schedule may be missing: %w", ErrStalenessInput)
+	switch strings.TrimSpace(string(shallow)) {
+	case "true":
+		in.Shallow = true
+	case "false":
+	default:
+		return in, fmt.Errorf("staleness: the shallow-clone answer is neither true nor false: %w", ErrStalenessInput)
 	}
 
 	workflow, err := readStalenessFile(f.Workflow, "the workflow file")

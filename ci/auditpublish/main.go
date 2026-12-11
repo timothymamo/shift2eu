@@ -73,25 +73,30 @@ type outcomeFunc func(error) (string, int)
 // one line goes; it returns the exit code. A test passes its own lookup and
 // clock. It reads exactly the variables the package's documentation names.
 //
-// It first asks for AUDIT_APP_PRIVATE_KEY, AUDIT_MODEL_PRIVATE_KEY,
-// AUDIT_PUBLISH_PRIVATE_KEY and CLAUDE_CODE_OAUTH_TOKEN, and refuses a run in
-// whose environment any is set at all (configuration invalid, exit 9) before
-// it reads anything else. Then it opens the step summary and runs the one
-// subcommand its first argument names: artifacts, image or publish. Its one
-// line goes to stdout and is appended to the step summary, whatever the
-// outcome (finish).
+// The staleness subcommand, the skills' check, runs first and alone: it reads
+// no variable, writes no step summary, prints its own one line to stdout and
+// exits 0 (alive), 1 (stale or unknown) or 9 (a command line it cannot use).
+//
+// Every other run first asks for AUDIT_APP_PRIVATE_KEY,
+// AUDIT_MODEL_PRIVATE_KEY, AUDIT_PUBLISH_PRIVATE_KEY and
+// CLAUDE_CODE_OAUTH_TOKEN, and refuses a run in whose environment any is set
+// at all (configuration invalid, exit 9) before it reads anything else. Then
+// it opens the step summary and runs the one subcommand its first argument
+// names: artifacts, image or publish. Its one line goes to stdout and is
+// appended to the step summary, whatever the outcome (finish).
 func run(ctx context.Context, args []string, lookup func(string) (string, bool), now func() time.Time, stdout, stderr io.Writer) int {
+	// The staleness check is the skills' (PRD #175 milestone 3), never a
+	// workflow step's: it holds no token and reads no variable, so it is
+	// dispatched before the secret-name refusal, which configures none of what
+	// it does.
+	if len(args) > 0 && args[0] == "staleness" {
+		return staleness(args[1:], now, stdout, stderr)
+	}
+
 	for _, name := range secretVariables {
 		if _, set := lookup(name); set {
 			return finish(stdout, openSummary(lookup), github.ArtifactsOutcome, configError(publish.CheckSecretSet))
 		}
-	}
-
-	// The staleness check is the skills' (PRD #175 milestone 3), never a
-	// workflow step's: it holds no token, writes no step summary and prints its
-	// own one line.
-	if len(args) > 0 && args[0] == "staleness" {
-		return staleness(args[1:], now, stdout, stderr)
 	}
 
 	summary := openSummary(lookup)

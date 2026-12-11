@@ -41,12 +41,12 @@ jobs:
     # recorded, and a newer image would change them unseen.
     runs-on: ubuntu-24.04
     # GitHub ends a job at 360 minutes. The job's own timeout is the ceiling the run's steps stay under:
-    # their timeout-minutes add up to 348, and with the job's 5 minutes of set-up and post steps they stay
-    # within its 355 (test/architecture holds the sum), so a step's own timeout always fires before the
+    # their timeout-minutes add up to 351, and with the job's 5 minutes of set-up and post steps they stay
+    # within its 358 (test/architecture holds the sum), so a step's own timeout always fires before the
     # job's. A step's timeout firing ends the job, and every later step of it is skipped, the encrypt
     # step included: that is why every step a check could hang runs that check under a timeout of its
     # own that records it "not run", and why no step lets its own timeouts reach its own timeout-minutes.
-    timeout-minutes: 355
+    timeout-minutes: 358
     if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == 1 && (github.event_name == 'schedule' || github.triggering_actor == github.repository_owner) }}
     # Every job runs in the environment whose deployment branch policy is main alone, which holds the
     # key pairs' public halves.
@@ -258,11 +258,11 @@ jobs:
           echo "${bin}" >> "${GITHUB_PATH}"
       # Every go command from here on is go.mod's Go, which the previous step fetched (checksum-verified),
       # put first on PATH and pinned with GOTOOLCHAIN=local (issue #944): no actions/setup-go, which would
-      # restore an Actions cache, and no toolchain switch. The step's 10 minutes hold the -version check's
-      # 1 minute and the self-test's 5, and leave 4 for go mod download and the probes, which read a module
-      # of a handful of requirements.
+      # restore an Actions cache, and no toolchain switch. The step's 13 minutes hold the -version check's
+      # 1 minute and the self-test's 8, the source scan's own timeout (row 3), and leave 4 for go mod
+      # download and the probes, which read a module of a handful of requirements.
       - name: Download the Go modules
-        timeout-minutes: 10
+        timeout-minutes: 13
         run: |
           set -euo pipefail
           # govulncheck reports standard-library vulnerabilities for the Go it runs with: go.mod's,
@@ -297,7 +297,7 @@ jobs:
           # directory, never the log.
           mkdir -p "${RUNNER_TEMP}/results/govulncheck"
           rc=0
-          GOFLAGS=-mod=readonly GOPROXY=off timeout 5m govulncheck -format json ./... > /dev/null 2> "${RUNNER_TEMP}/results/govulncheck/selftest.stderr" || rc=$?
+          GOFLAGS=-mod=readonly GOPROXY=off timeout 8m govulncheck -format json ./... > /dev/null 2> "${RUNNER_TEMP}/results/govulncheck/selftest.stderr" || rc=$?
           if [ "${rc}" -ne 0 ]; then
             echo "::error title=Audit checks::govulncheck could not load the checkout's packages with go.mod's Go: see runbook step 11"
             exit 1

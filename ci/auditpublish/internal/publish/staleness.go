@@ -20,6 +20,11 @@ const stalenessRunbook = "runbook step 9"
 // workflowActive is the workflows API's state of a workflow that runs.
 const workflowActive = "active"
 
+// clockSkew is the furthest a counted run's or the schedule commit's date may
+// sit past the time the check runs at: a clock skewed by up to a day is
+// accepted, and a date further ahead fails the check.
+const clockSkew = 24 * time.Hour
+
 // WorkflowRun is one run of scheduled-security-audit.yml, as the workflow runs
 // API lists it: the event that started it, its conclusion ("" while it is in
 // progress) and when it was created.
@@ -31,12 +36,16 @@ type WorkflowRun struct {
 
 // StalenessInput is what the staleness check decides from, all of it read by
 // the entry point: the workflow's state, whether its file on main holds a
-// schedule trigger, its runs, the committer dates of the commits that added
-// the schedule: line, and the time the check runs at. The core reads no
-// clock.
+// schedule trigger, whether the clone the commit dates come from is shallow,
+// its runs, the committer dates of the commits that added the schedule: line,
+// and the time the check runs at. The core reads no clock.
 type StalenessInput struct {
-	WorkflowState       string
-	HasScheduleTrigger  bool
+	WorkflowState      string
+	HasScheduleTrigger bool
+	// Shallow says the clone the schedule commit dates were read from is
+	// shallow, so the commit that added the schedule may be missing. It
+	// decides only when no counted run dates the schedule.
+	Shallow             bool
 	Runs                []WorkflowRun
 	ScheduleCommitDates []time.Time
 	Now                 time.Time
@@ -44,12 +53,19 @@ type StalenessInput struct {
 
 // CheckStaleness returns nil when the audit's schedule is alive, and an error
 // wrapping ErrStale that names runbook step 9 and the reason when it is not:
-// the workflow's state is not active, its file holds no schedule trigger, the
-// latest counted run is more than GapThresholdDays old, or, with no counted
-// run, the oldest commit that added the schedule is, or there is none. A
-// counted run is a schedule event whose conclusion is not cancelled: a failed
-// run and one in progress count, a workflow_dispatch never does.
+// the workflow's state is empty or not active, its file holds no schedule
+// trigger, the latest counted run is more than GapThresholdDays old, or, with
+// no counted run, the clone is shallow, or the oldest commit that added the
+// schedule is more than GapThresholdDays old, or there is none. A date more
+// than clockSkew past Now, a counted run's or that commit's, fails too: it
+// has not happened yet, so it dates nothing. A counted run is a schedule event
+// whose conclusion is not cancelled: a failed run and one in progress count, a
+// workflow_dispatch never does.
 func CheckStaleness(in StalenessInput) error {
+	if in.WorkflowState == "" {
+		return stale("the read of the workflow's state was empty")
+	}
+
 	if in.WorkflowState != workflowActive {
 		return stale("the workflow's state is %s, want %s", in.WorkflowState, workflowActive)
 	}
@@ -61,6 +77,10 @@ func CheckStaleness(in StalenessInput) error {
 	threshold := time.Duration(GapThresholdDays) * 24 * time.Hour
 
 	if latest, ok := latestCountedRun(in.Runs); ok {
+		if in.Now.Add(clockSkew).Before(latest) {
+			return stale("the latest scheduled run is dated %s, in the future", latest.Format(time.RFC3339))
+		}
+
 		if in.Now.Sub(latest) > threshold {
 			return stale("the latest scheduled run is more than %d days old", GapThresholdDays)
 		}
@@ -68,9 +88,17 @@ func CheckStaleness(in StalenessInput) error {
 		return nil
 	}
 
+	if in.Shallow {
+		return stale("no scheduled run, and the clone is shallow, so the commit that added the schedule may be missing")
+	}
+
 	oldest, ok := oldestTime(in.ScheduleCommitDates)
 	if !ok {
-		return stale("no scheduled run and no commit that added the schedule, so its age is unknown (a shallow clone fails closed)")
+		return stale("no scheduled run and no commit that added the schedule, so its age is unknown")
+	}
+
+	if in.Now.Add(clockSkew).Before(oldest) {
+		return stale("no scheduled run, and the commit that added the schedule is dated %s, in the future", oldest.Format(time.RFC3339))
 	}
 
 	if in.Now.Sub(oldest) > threshold {

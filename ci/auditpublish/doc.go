@@ -28,9 +28,10 @@
 //     standard output alone: "audit schedule alive" (exit 0), the core's
 //     reason, or "audit schedule unknown" and the input it could not read
 //     (exit 1); a bad command line is the configuration's line (exit 9). It
-//     reads no variable but the four secret names below, holds no token,
-//     starts no program and writes no step summary: the rest of this
-//     paragraph's contract is the workflow's three subcommands'.
+//     is dispatched first, before the secret-name refusal below, and reads no
+//     variable at all, holds no token, starts no program and writes no step
+//     summary: the rest of this paragraph's contract is the workflow's three
+//     subcommands'.
 //
 // It reads the step's environment through one os.LookupEnv, passed to run:
 // GH_TOKEN, which it hands to gh unread, GITHUB_SERVER_URL,
@@ -38,8 +39,9 @@
 // publish also GITHUB_SHA (40 lowercase hex), and for publish
 // AUDIT_FINGERPRINT_KEY (32 bytes or more), and nothing else. image and
 // publish refuse a GITHUB_SERVER_URL other than exactly https://github.com.
-// Before anything else it refuses to run when the App's private key, either
-// age private key or the Claude Code token is set in its environment at all.
+// Before anything else, the staleness check aside, it refuses to run when
+// the App's private key, either age private key or the Claude Code token is
+// set in its environment at all.
 //
 // It prints exactly one line, to standard output and appended to the step
 // summary, and exits with that line's code. A refusal's line is
