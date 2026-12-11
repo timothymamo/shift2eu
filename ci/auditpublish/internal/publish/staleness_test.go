@@ -30,6 +30,11 @@ func stalenessPastThreshold() time.Time {
 	return stalenessAtThreshold().Add(-time.Second)
 }
 
+// stalenessStateMarker is a state no workflows API answer holds: a case that
+// gives the core one pins that a state the API does not report is named as
+// unknown, and that the value itself reaches no line of the reason (rule 3).
+const stalenessStateMarker = "zzstatemarkerzz"
+
 // stalenessSkew is the furthest a run's or a schedule commit's date may sit
 // ahead of the time the check runs at: a clock skewed by up to a day is
 // accepted, and a date further ahead is one the check refuses.
@@ -135,6 +140,52 @@ func TestCheckStaleness(t *testing.T) {
 			state:   "disabled_manually",
 			runs:    []publish.WorkflowRun{{Event: "schedule", Conclusion: "success", CreatedAt: stalenessDaysAgo(1)}},
 			wantErr: []string{"runbook step 9", "disabled_manually"},
+		},
+		{
+			// A deleted workflow is one of the states the workflows API reports,
+			// so the reason names it as the API spells it, as a disabled one's.
+			name:    "a deleted workflow",
+			state:   "deleted",
+			runs:    []publish.WorkflowRun{{Event: "schedule", Conclusion: "success", CreatedAt: stalenessDaysAgo(1)}},
+			wantErr: []string{"runbook step 9", "deleted"},
+		},
+		{
+			name:    "a workflow disabled for a fork",
+			state:   "disabled_fork",
+			runs:    []publish.WorkflowRun{{Event: "schedule", Conclusion: "success", CreatedAt: stalenessDaysAgo(1)}},
+			wantErr: []string{"runbook step 9", "disabled_fork"},
+		},
+		{
+			// A state that is no state the workflows API reports is no state the
+			// reason can name: it is told as unknown, and the value - a read's
+			// leftovers, another program's output - reaches no line of the reason
+			// (rule 3).
+			name:    "a state word the workflows API does not know",
+			state:   stalenessStateMarker,
+			runs:    []publish.WorkflowRun{{Event: "schedule", Conclusion: "success", CreatedAt: stalenessDaysAgo(1)}},
+			wantErr: []string{"runbook step 9", "unknown state"},
+			wantNot: []string{stalenessStateMarker},
+		},
+		{
+			name:    "an upper-case state word the workflows API does not know",
+			state:   strings.ToUpper(stalenessStateMarker),
+			runs:    []publish.WorkflowRun{{Event: "schedule", Conclusion: "success", CreatedAt: stalenessDaysAgo(1)}},
+			wantErr: []string{"runbook step 9", "unknown state"},
+			wantNot: []string{strings.ToUpper(stalenessStateMarker)},
+		},
+		{
+			name:    "a state value with a space in it",
+			state:   stalenessStateMarker + " " + stalenessStateMarker,
+			runs:    []publish.WorkflowRun{{Event: "schedule", Conclusion: "success", CreatedAt: stalenessDaysAgo(1)}},
+			wantErr: []string{"runbook step 9", "unknown state"},
+			wantNot: []string{stalenessStateMarker},
+		},
+		{
+			name:    "a state value over two lines",
+			state:   stalenessStateMarker + "\n" + stalenessStateMarker,
+			runs:    []publish.WorkflowRun{{Event: "schedule", Conclusion: "success", CreatedAt: stalenessDaysAgo(1)}},
+			wantErr: []string{"runbook step 9", "unknown state"},
+			wantNot: []string{stalenessStateMarker},
 		},
 		{
 			// A read that gave nothing is no state: a run whose answer is an

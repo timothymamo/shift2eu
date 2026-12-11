@@ -1778,6 +1778,10 @@ type auditWorkflowCase struct {
 	// pass for another rule's refusal of the same line (issue #634's case
 	// variants, which the permission rule itself refuses).
 	wantAll []string
+	// wantNot are the words the message the case's wantAll names must not hold:
+	// a rule that names the place an entry stands may spell it two ways, and a
+	// case pins the one its line is in.
+	wantNot []string
 }
 
 // TestAuditWorkflowAcceptsTheAcceptedShape pins that the accepted fixture draws
@@ -1993,6 +1997,11 @@ func TestAuditWorkflow(t *testing.T) {
 	// that step an env: entry anchor on it, before its timeout-minutes: the
 	// reader takes a step's keys by name, in whatever order they stand.
 	const auditGoModulesStepHead = auditToolchainEnv + "      - name: Download the Go modules\n"
+
+	// auditChecksJobHead is the checks job's opening, its key and its name line:
+	// the case that gives the job an env: entry anchors on it, the job's env: at
+	// the indent of its keys and the entry one level deeper.
+	const auditChecksJobHead = "  checks:\n    name: Checks\n"
 
 	tests := []auditWorkflowCase{
 		// The accepted shape, and the reading that must not depend on the line
@@ -2964,6 +2973,17 @@ func TestAuditWorkflow(t *testing.T) {
 			// refusal.
 			name:     "GOTOOLCHAIN: local in a checks step's env:",
 			workflow: mutate(t, acceptedWorkflow, auditGoModulesStepHead, auditGoModulesStepHead+auditToolchainEnvEntry("local")),
+		},
+		{
+			// A job-level env: sets GOTOOLCHAIN for every step of the checks job, so
+			// auto there is the same second Go the step's env: and the shell assignment
+			// are refused for (issue #944). The refusal names the checks job's env:,
+			// never a step's: a maintainer reading it looks at the job the entry stands
+			// in.
+			name:     "GOTOOLCHAIN: auto in the checks job's env:",
+			workflow: mutate(t, acceptedWorkflow, auditChecksJobHead, auditChecksJobHead+"    env:\n      GOTOOLCHAIN: auto\n"),
+			wantAll:  []string{"GOTOOLCHAIN", "auto", "the checks job's env:"},
+			wantNot:  []string{"a checks step's env:"},
 		},
 		{
 			name: "a literal Go version as the toolchain the GOROOT is read with",
@@ -4961,6 +4981,7 @@ func TestAuditWorkflow(t *testing.T) {
 
 			if len(tc.wantAll) > 0 {
 				auditRequireNewRefusalOf(t, accepted, got, tc.wantAll, tc.name)
+				auditRequireNoWordOf(t, got, tc.wantAll, tc.wantNot, tc.name)
 
 				return
 			}
@@ -5084,6 +5105,41 @@ func auditRequireNewRefusalOf(t *testing.T, accepted, got, want []string, what s
 	}
 
 	t.Errorf("AuditWorkflow() = %q, want one message holding every one of %q: %s is no shape the audit's workflow takes (ADR 0040, issue #847)", fresh, want, what)
+}
+
+// auditRequireNoWordOf fails when a message that holds every word of want also
+// holds one of wantNot: the rule's message a case pins names one place, and a
+// second place's wording in it would tell the maintainer to look elsewhere.
+// Messages that hold no want are other rules' refusals of the case's line, and
+// say nothing of the place it pins.
+func auditRequireNoWordOf(t *testing.T, messages, want, wantNot []string, what string) {
+	t.Helper()
+
+	if len(wantNot) == 0 {
+		return
+	}
+
+	for _, m := range messages {
+		holds := true
+
+		for _, w := range want {
+			if !strings.Contains(m, w) {
+				holds = false
+
+				break
+			}
+		}
+
+		if !holds {
+			continue
+		}
+
+		for _, not := range wantNot {
+			if strings.Contains(m, not) {
+				t.Errorf("AuditWorkflow() = %q, want no %q in the message holding %q: %s names one place, and that is no other's (issue #944)", m, not, want, what)
+			}
+		}
+	}
 }
 
 // auditFreshNewMessages returns the messages got draws that accepted does not, compared without their line

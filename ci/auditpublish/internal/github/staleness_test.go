@@ -159,6 +159,7 @@ func TestReadStalenessRefusesWhatItCannotRead(t *testing.T) {
 		{"a trailing space", stateMarker + " \n"},
 		{"a key=value line", "state=" + stateMarker + "\n"},
 		{"a state word over forty characters", strings.Repeat(stateMarker, 4) + "\n"},
+		{"a state file over the sixty-four-byte cap", strings.Repeat(stateMarker, 5) + "\n"},
 		{"a second, empty line", stateMarker + "\n\n"},
 	} {
 		_, err := github.ReadStaleness(files(map[string]string{"state": tc.body}))
