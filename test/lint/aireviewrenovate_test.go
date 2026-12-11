@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -253,6 +254,12 @@ type renovateManager struct {
 	strategy string
 }
 
+// renovateStrategies are the matchStringsStrategy values Renovate reads: every
+// matchString on its own ("any", the default), their matches combined per line
+// ("combination"), and the later expressions over the earlier one's matches
+// ("recursive").
+var renovateStrategies = []string{"any", "combination", "recursive"}
+
 // renovateFiles lists the files of the repository at root that match the
 // slash-separated globs, as paths from the root, in the order filepath.Glob
 // reads them.
@@ -284,8 +291,10 @@ func renovateFiles(t *testing.T, root string, globs []string) []string {
 // slash-separated paths from it, in fs.WalkDir's lexical order: a
 // customManager's managerFilePatterns may be a regular expression, which no glob
 // lists the files for, so the files a manager reads are found by walking the tree
-// and asking it (renovateManagerScans). .git is no part of the tree a manager
-// reads.
+// and asking it (renovateManagerScans). The walk leaves out no part of the
+// repository, and no other tree's: .git, a worktree's gitlink file as well as its
+// directory, the other units' worktrees, the caches, the build output and the
+// scratch directories a manager reads nothing from.
 func renovateRepositoryFiles(t *testing.T, root string) []string {
 	t.Helper()
 
@@ -297,10 +306,16 @@ func renovateRepositoryFiles(t *testing.T, root string) []string {
 		}
 
 		if d.IsDir() {
-			if d.Name() == ".git" {
+			if renovatePrunedDir(d.Name()) {
 				return fs.SkipDir
 			}
 
+			return nil
+		}
+
+		// A worktree carries .git as a file naming the shared directory (a gitlink), which is no part of the
+		// repository's text either.
+		if d.Name() == ".git" {
 			return nil
 		}
 
@@ -318,6 +333,72 @@ func renovateRepositoryFiles(t *testing.T, root string) []string {
 	}
 
 	return files
+}
+
+// renovatePrunedDirs are the directories the tree walk leaves out by name: the
+// repository's git directory, the worktrees the deck's other units work in, the
+// caches the tool scripts keep under .cache/ (docs/adr/0057), the build output,
+// the scratch directories and the vendored dependencies. A manager reads no file
+// of them, and another unit's worktree holds that unit's copy of the repository,
+// not this one's.
+var renovatePrunedDirs = map[string]bool{
+	".git":            true,
+	".worktrees":      true,
+	".cache":          true,
+	"bin":             true,
+	".scratch":        true,
+	".dot-agent-deck": true,
+	"node_modules":    true,
+}
+
+// renovatePrunedDir reports whether the tree walk leaves out a directory by that name.
+func renovatePrunedDir(name string) bool {
+	return renovatePrunedDirs[name]
+}
+
+// TestTheRepositoryWalkListsOnlyTheRepositorysOwnFiles pins which directories the tree walk leaves out by name: .git,
+// the worktrees and caches other units of the workspace write, and the build output and scratch directories, so the
+// walk reads this repository's own files and no other tree's. A .git file, which a worktree carries as a gitlink
+// instead of a directory, is no part of it either; a directory is left out by name wherever it sits, a fixture's
+// build output as well as the root's.
+func TestTheRepositoryWalkListsOnlyTheRepositorysOwnFiles(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+
+	files := map[string]string{
+		"README.md":                     "# fixture\n",
+		"mk/shift2eu.mk":                "IMAGE := example.com/tool:v1.0.0\n",
+		".git":                          "gitdir: /elsewhere/.git/worktrees/fixture\n",
+		".github/workflows/ci.yml":      "name: fixture\n",
+		".worktrees/other/README.md":    "# another unit\n",
+		".cache/tool/README.md":         "# cached\n",
+		".scratch/notes.md":             "# scratch\n",
+		".dot-agent-deck/state.json":    "{}\n",
+		"bin/shift2eu":                  "binary\n",
+		"node_modules/tool/README.md":   "# a dependency\n",
+		"testdata/.cache/README.md":     "# a fixture's cache\n",
+		"testdata/bin/golden.txt":       "golden\n",
+		"testdata/node_modules/fixture": "fixture\n",
+	}
+
+	for rel, body := range files {
+		file := filepath.Join(root, filepath.FromSlash(rel))
+
+		if err := os.MkdirAll(filepath.Dir(file), 0o750); err != nil {
+			t.Fatalf("create the directory of %s: %v", rel, err)
+		}
+
+		if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+			t.Fatalf("write %s: %v", rel, err)
+		}
+	}
+
+	want := []string{".github/workflows/ci.yml", "README.md", "mk/shift2eu.mk"}
+
+	if got := renovateRepositoryFiles(t, root); !slices.Equal(got, want) {
+		t.Errorf("renovateRepositoryFiles listed %v, want %v: the walk reads the repository's own files, and a .git file, as a worktree carries one, is no part of them", got, want)
+	}
 }
 
 // renovateAnnotationColumn returns the column of the "#" that starts a
@@ -360,7 +441,7 @@ func renovateCustomManagers(t *testing.T, root string) []renovateManager {
 // shape it does not follow rather than guess at it: a document that is no object,
 // a customManagers that is no array of objects, and an entry whose description,
 // managerFilePatterns or matchStrings is missing or of another type, or whose
-// matchStringsStrategy is no string.
+// matchStringsStrategy is no string or names no strategy Renovate reads.
 func parseCustomManagers(doc string) ([]renovateManager, error) {
 	tokens, err := json5Tokens(doc)
 	if err != nil {
@@ -412,12 +493,110 @@ func parseCustomManagers(doc string) ([]renovateManager, error) {
 			if manager.strategy, ok = raw.(string); !ok {
 				return nil, fmt.Errorf("customManagers entry %d: matchStringsStrategy is no string", i+1)
 			}
+
+			// JSON5 writes a number as a bare token, which the tokenizer hands over as its text, so the reader
+			// refuses a strategy it does not know by name rather than counting matches under a rule it does not
+			// follow.
+			if !slices.Contains(renovateStrategies, manager.strategy) {
+				return nil, fmt.Errorf("customManagers entry %d: matchStringsStrategy %q is no strategy Renovate reads (%s)",
+					i+1, manager.strategy, strings.Join(renovateStrategies, ", "))
+			}
 		}
 
 		managers = append(managers, manager)
 	}
 
 	return managers, nil
+}
+
+// TestParseCustomManagersReadsMatchStringsStrategy pins how the reader reads an entry's matchStringsStrategy: the
+// strategy Renovate combines the matchStrings with, empty when the entry sets none (Renovate's default, "any"),
+// and an error for a strategy Renovate does not read, which the audit refuses rather than counting matches under a
+// rule it does not follow. JSON5 writes a number as a bare token, which the tokenizer hands over as the string
+// "1", so the reader refuses a strategy it does not know by name rather than trusting any string.
+func TestParseCustomManagersReadsMatchStringsStrategy(t *testing.T) {
+	t.Parallel()
+
+	// document wraps one customManagers entry, the shape the configuration holds, around the fields a case sets.
+	document := func(strategy string) string {
+		return `{
+	customManagers: [
+		{
+			description: 'fixture: one entry',
+			managerFilePatterns: ['/^dev/fixture\\.sh$/'],
+			matchStrings: ['(?<currentValue>\\S+)'],` + strategy + `
+		},
+	],
+}`
+	}
+
+	cases := []struct {
+		name     string
+		strategy string
+		want     string
+		wantErr  string
+	}{
+		{
+			name: "no strategy set",
+		},
+		{
+			name:     "any",
+			strategy: "\nmatchStringsStrategy: 'any',",
+			want:     "any",
+		},
+		{
+			name:     "recursive",
+			strategy: "\nmatchStringsStrategy: 'recursive',",
+			want:     "recursive",
+		},
+		{
+			name:     "combination",
+			strategy: "\nmatchStringsStrategy: 'combination',",
+			want:     "combination",
+		},
+		{
+			name:     "a number, which JSON5 writes as a bare token",
+			strategy: "\nmatchStringsStrategy: 1,",
+			wantErr:  "matchStringsStrategy",
+		},
+		{
+			name:     "a strategy Renovate does not read",
+			strategy: "\nmatchStringsStrategy: 'every',",
+			wantErr:  "matchStringsStrategy",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			managers, err := parseCustomManagers(document(tc.strategy))
+
+			if tc.wantErr != "" {
+				if err == nil {
+					t.Fatalf("parseCustomManagers read the entry's matchStringsStrategy %q with no error, want an error naming it: the audit counts matches under a strategy it has read, and a strategy no reader knows is refused rather than counted", strings.TrimSpace(tc.strategy))
+				}
+
+				if !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("parseCustomManagers failed with %v, want an error naming %q", err, tc.wantErr)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("parseCustomManagers: %v", err)
+			}
+
+			if len(managers) != 1 {
+				t.Fatalf("parseCustomManagers read %d managers, want one", len(managers))
+			}
+
+			if managers[0].strategy != tc.want {
+				t.Errorf("parseCustomManagers read the entry's matchStringsStrategy as %q, want %q", managers[0].strategy, tc.want)
+			}
+		})
+	}
 }
 
 // json5Strings reads a JSON5 value as the strings an array holds, and refuses
