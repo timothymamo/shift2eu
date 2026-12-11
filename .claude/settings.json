@@ -67,6 +67,18 @@
       "Bash(*GOFLAGS*-exec*)",
       "Bash(*GOFLAGS*-toolexec*)",
       "Bash(*GOFLAGS*-vettool*)",
+      "Bash(go *-'*)",
+      "Bash(go *-\"*)",
+      "Bash(go *''*)",
+      "Bash(go *\"\"*)",
+      "Bash(go *\\\\\\\\*)",
+      "Bash(*/go *-exec*)",
+      "Bash(*/go *-toolexec*)",
+      "Bash(*/go *-vettool*)",
+      "Bash(go *-extld*)",
+      "Bash(go *-extar*)",
+      "Bash(*GOFLAGS*-extld*)",
+      "Bash(*GOFLAGS*-extar*)",
       "Bash(ps e*)",
       "Bash(*daemon.env*)",
       "Bash(*.config/dot-agent-deck*)",
@@ -320,7 +332,8 @@
       "Edit(//run/user/**)",
       "Edit(//var/run/user/**)",
       "Edit(~/.config/environment.d/**)",
-      "Edit(~/.curlrc)"
+      "Edit(~/.curlrc)",
+      "Edit(~/.config/go/env)"
     ]
   }
 }

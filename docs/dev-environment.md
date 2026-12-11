@@ -1986,9 +1986,12 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   the check, and a deny rule refuses the action. The deny rules (`--no-verify`, force pushes,
   `git branch -D` and `--delete`, see CLAUDE.md rule 8; the commands that print the environment, `env`,
   `printenv`, bare `set` and `export`, `export -p`, `declare`/`typeset -p`/`-x`, `compgen -v`/`-e`/`-A`,
-  `ps e*`, `make -p`/`--print-data-base`, any command naming `daemon.env`, `.config/dot-agent-deck`, `telegram.env` or `shift2eu-notify` or expanding a `$..._API_KEY` or
+  `ps e*`, `make -p`/`--print-data-base`, the go command's hook flags `-exec`, `-toolexec` and `-vettool`
+  and the linker's `-extld` and `-extar` (on the command line, behind `GOFLAGS`, with go named by its path,
+  and in their cheap shell spellings: a quote hugging the dash, two empty quotes or one backslash inside the
+  flag; issue #937), any command naming `daemon.env`, `.config/dot-agent-deck`, `telegram.env` or `shift2eu-notify` or expanding a `$..._API_KEY` or
   `$..._TOKEN`, reading `/proc`, `~/.config/dot-agent-deck/` or `~/.config/shift2eu-notify/`, and editing or
-  writing `~/.config/shift2eu-notify/` or `~/.curlrc`; and, for the notifier's timer (issue #754),
+  writing `~/.config/shift2eu-notify/`, `~/.curlrc` or the go command's env file `~/.config/go/env`; and, for the notifier's timer (issue #754),
   `systemctl` `set-environment`, `unset-environment`, `import-environment`, `edit`, `daemon-reload` and
   `daemon-reexec` and the symlink-writing `link`, `enable`, `reenable`, `add-wants`, `add-requires`,
   `preset`, `preset-all` and `mask`, which write into `~/.config/systemd/user` and reload the manager
@@ -2001,7 +2004,12 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   CLAUDE.md rule 3 and
   [ADR 0044](adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)) and the allow rules that name no path (the fixed `make` targets, `go test/build/vet`,
   `golangci-lint run`, `dot-agent-deck work-done`, web search and the provider documentation sites)
-  live here, so every checkout has them, including the dispatch worktrees the deck creates.
+  live here, so every checkout has them, including the dispatch worktrees the deck creates. The go hook
+  denies are defence in depth, not a boundary: an allowed `go test` or `make test` still runs code the agent
+  writes, and a quote pair with a character inside the flag, `$'...'`, a variable or a command substitution
+  still reaches the flag, the bypass class ADR 0052 accepts. No allow rule may start with a command runner
+  (`xargs`, `sh`, `env`, `time`, ...) or be `go run` or `git -c`, which grant whatever runs behind them;
+  `test/architecture` holds both lists (issue #937).
 - **`.claude/worker-settings.json`, checked in.** Loaded by the workers only. It denies
   `AskUserQuestion`, `EnterPlanMode` and `ExitPlanMode`, the tools that stop a session until a human
   answers. Only the orchestrator talks to the user, so it keeps them.
