@@ -982,13 +982,13 @@ and the secrets (`AUDIT_APP_PRIVATE_KEY`, `AUDIT_MODEL_PRIVATE_KEY`, `AUDIT_PUBL
 `AUDIT_FINGERPRINT_KEY`, and `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`). Record the token's dates
 above. Delete the two private key files from the machine once stored, and keep no copy of the fingerprint
 key (replacing it only makes the next run file existing private findings as new drafts). The encryption
-tool is `age` (ADR 0040, The workflow): each private half is the `AGE-SECRET-KEY-1...` identity that
-`age-keygen` writes, each public half its `age1...` recipient. Pairs made with another tool before PR 5b
-are made again with `age-keygen` and stored as step 10 rotates them. From age v1.4.0, `age-keygen` writes a
-post-quantum hybrid pair by default, an `AGE-SECRET-KEY-PQ-1...` identity and an `age1pq1...` recipient
-(`age-keygen -pq=false` writes the legacy form); the publish scan refuses both forms of private half
-(ADR 0040, The secret and encoded-token scan, issue #947). Moving the audit's keys to post-quantum is
-issue #948.
+tool is `age` (ADR 0040, The workflow): each private half is a legacy `AGE-SECRET-KEY-1...` identity,
+each public half its `age1...` recipient. Pairs made with another tool before PR 5b are made again with
+`age-keygen` and stored as step 10 rotates them. From age v1.4.0, a bare `age-keygen` writes a post-quantum
+hybrid pair instead, an `AGE-SECRET-KEY-PQ-1...` identity and an `age1pq1...` recipient: until issue #948
+decides the move to post-quantum keys, every creation and rotation makes the legacy pair, with
+`age-keygen -pq=false` on age v1.4.0 or later. The publish scan refuses both forms of private half (ADR
+0040, The secret and encoded-token scan, issue #947).
 
 ```bash
 # Mac (admin), as yourself
