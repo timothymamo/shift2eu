@@ -1992,7 +1992,7 @@ bound they cite stay as the record of what was measured; they no longer describe
     where every byte it can consume is one the run before it can consume too; a literal the run before it cannot
     take, or a run whose class shares no byte with it, ends the sequence. A fixed count is no choice, so a product
     needs two variable runs. The limit, 4096, is 512 times 8: the widest run the lists write beside the widest group
-    repeat the other rules accept. The rule reads no run inside a group a bounded repeat repeats, `([^a]{0,512}){0,8}`
+    repeat the other rules accept. The rule reads no run inside a group a bounded repeat repeats, `([^a]{0,100}){0,8}`
     (a blind spot of its own), and it bounds the one way bounded runs grow faster than the command; a list that is
     linear and slow stays unbounded (blind spot 6).
 
@@ -2104,7 +2104,8 @@ answer the list gave it before the rewrite).
   of a git word, not a write of its own; the residue is accepted with this record.
 
 `piPatternShapeExceptions` holds seven findings of six patterns, all false positives: the six this rewrite leaves,
-and `patterns[37]`'s, which round 5 below accepts.
+and `patterns[37]`'s, which round 5 below accepts. *Eight findings of seven patterns since round 6 below, which adds
+`reviewerPatterns[22]`'s and records `reviewerPatterns[12]`'s as quadratic and accepted, not a false positive.*
 
 **Issue #957.** An allowed `go test`, `go build`, `go vet` or `go run` runs a program of the command's choosing
 when it carries `-exec`, `-toolexec`, `-vettool`, or the linker's `-extld` or `-extar` behind `-ldflags`, and the
@@ -2293,7 +2294,8 @@ AD), not chased spelling by spelling.
   `go env GOENV | xargs cp x` is refused. `go env GOENV`, `go env GOENV > /tmp/x`, `$(go env GOPATH)`,
   `$(go env GOMODCACHE)` and `go test $(go list ./... | head -3)` stay allowed. The arm cannot tell what reads the
   pipe, so a pipeline that only reads the path is refused too (`go env GOENV | wc -l`, round 5's review, finding
-  AN): an accepted false refusal, pinned as refused. *Rewritten by round 5 (finding AI) below for its cost.*
+  AN): an accepted false refusal, pinned as refused. *The pipe arm is rewritten by round 5 (finding AI) below for
+  its cost, the substitution arm by round 6 (finding BB).*
 - The dangling link (finding X). The extension's resolution follows a link whose target does not exist yet:
   `realpathSync` stops at the first component that does not exist, so a component that is missing but is a link
   (`lstat`) is replaced by its target (`readlink`, resolved against the link's directory) and the walk starts again.
@@ -2311,8 +2313,9 @@ AD), not chased spelling by spelling.
   self-referential link, a home directory that is itself a link and a read through a link to `~/.config/go` are
   pinned as they behave already.
 
-**Round 5 (the review's and the audit's findings AI to AP).** Each changed pattern passes the shape check with no new
-exception, Go and node give every row the same answer, and every allowed and `acceptedLimits` row stays allowed.
+**Round 5 (the review's and the audit's findings AI to AP).** The patterns it changed pass the shape check with no new
+exception; the round's one new exception is `patterns[37]`'s (below). Go and node give every row the same answer, and
+every allowed and `acceptedLimits` row stays allowed.
 
 - The pipe arm's cost (finding AI). Round 4's pipe arm held three `{0,512}` runs of one class in a row: before `env`,
   between `env` and `GOENV`, and between `GOENV` and the pipe. Each could consume the words the next looks for, so
@@ -2323,11 +2326,11 @@ exception, Go and node give every row the same answer, and every allowed and `ac
   rewritten: the options before `env` are read with `patterns[59]`'s shape instead of a free run; the text between
   `env` and `GOENV` is a chain of up to nine runs that hold no `G`, joined by up to eight `G`s, so the `G` of `GOENV`
   delimits it from the run after; and the run after `GOENV` is one run to the pipe, joined by up to eight
-  redirection pieces (`[<>]&[0-9-]?`, `&>>?`). A start position now tries at most nine `GOENV`s, each with one scan
-  to the pipe: the same inputs take 35 to 46 ms at 32 KiB, four times their 8 KiB cost. `go run env GOENV | x`, read
+  redirection pieces (`[<>]&[0-9-]?`, `&>>?`). A start position now makes up to nine scans to the pipe, one from
+  each `GOENV` it tries: the same inputs take 35 to 46 ms at 32 KiB, four times their 8 KiB cost. `go run env GOENV | x`, read
   before as a free run between `go` and `env`, is no longer refused, as `patterns[59]` does not refuse
-  `go run env -w`. The substitution arm, which ends at `GOENV` and has no run after it, measures linear (11 to 14 ms
-  at 32 KiB on `$(go env ` and `$(go go go ` repeated) and is kept as it is.
+  `go run env -w`. The substitution arm was kept as it was, read as linear from 11 to 14 ms at 32 KiB on `$(go env `
+  and `$(go go go ` repeated; that measurement missed its worst input, and round 6 (finding BB) below rewrites it.
 - The redirection before the pipe (finding AL). Those redirection pieces read `go env GOENV 2>&1 | xargs cp x` and
   `go env GOENV >&2 | xargs cp x`, which the run to the pipe stopped at, the `&` being a separator to it. The path
   kept elsewhere stays open (the list above).
@@ -2359,3 +2362,57 @@ exception, Go and node give every row the same answer, and every allowed and `ac
 - The rows (findings AM, AO and AP). The backslash-newline bullet above says that one right after the go word is
   read; a chain of 41 dangling links to `~/.config/go/env` is refused with the handler's failure reason (the 40-link
   cap); round 4's dangling-link bullet names the cap as the extension's own and no longer claims more than it closes.
+
+**Round 6 (the review's and the audit's findings BA to BF, L2).** The pattern it changed passes the shape check with no
+new exception. The shape check's new reading of `?` groups adds one exception, `reviewerPatterns[22]`'s (below), and
+`reviewerPatterns[12]`'s is kept with its record corrected: `piPatternShapeExceptions` holds eight findings of seven
+patterns. Go and node give every row the same answer, and every allowed and `acceptedLimits` row stays allowed.
+
+- The link target that climbs (finding BA, the audit's M1). Round 5 resolved a dangling link's target against the
+  real path of the link's directory with `resolve`, which normalises `..` by its text. The kernel follows each
+  component first: with `ln -s ~/.config/a /tmp/s/x` and a dangling `ln -s 'x/../go/env' /tmp/s/d`, a write of
+  `/tmp/s/d` was read as `/tmp/s/go/env` and allowed, while the kernel wrote `~/.config/go/env`; the same held for
+  `x/../systemd/user/u.service`, a link to a link and a link in a subdirectory. The extension now reads the target
+  component by component, as the kernel does: from the link's real directory (or the root, for an absolute target),
+  a `..` is the parent of the real directory reached so far, and a component that exists is resolved with
+  `realpathSync`, so a link among the components is followed. From the first component that does not exist the rest
+  is joined on as written and walked again, which follows a dangling link among them; a `..` after that component
+  refuses the call with the handler's failure reason, since the kernel cannot pass through a missing directory and
+  the check does not guess. A target that climbs into an ordinary directory (`../tmpfile`) stays allowed.
+- The substitution arm's cost (finding BB, the audit's L1). Round 5 kept the arm of `patterns[62]` that starts at
+  `$(`, a backtick or `<(`, measured as linear; its three `{0,512}` runs (before the go word, between `go` and `env`,
+  between `env` and `GOENV`) multiply on its worst input, `$(` and `go env ` repeated to about 1100 bytes, that block
+  repeated: 124 ms for the arm and 245 ms for the pattern at 32 KiB in node, four times their 8 KiB cost but a
+  product of runs per start. The shape check did not see it, the first two runs standing in `?` groups; it now reads a
+  `?` group's runs as runs of the sequence around it (the tester's side of this round). The arm is rewritten as the
+  pipe arm is: the options before `env` are read with `patterns[59]`'s shape, the text between `env` and `GOENV` is
+  the same `G`-delimited chain, and the text from the opener to the go word is a chain of up to nine runs that hold
+  no `)`, backtick or blank, joined by up to eight blanks, so each blank ends a run. The same input takes 0.23 ms for
+  the arm and 6 ms for the pattern at 32 KiB. What the arm no longer refuses, as the pipe arm does not:
+  `$(go run x env GOENV)` and `$(go test env GOENV)` (only `go env` prints the path), more than eight blanks between
+  the opener and the go word, and more than eight `G`s between `env` and `GOENV`.
+- The `hash -p` pattern (`reviewerPatterns[22]`). The new reading of `?` groups finds its `([^\n;&|]{0,512}[ \t])?`
+  run beside the option cluster `-[A-Za-z'"\\]{0,16}p`: 513 lengths times 17. No rewrite keeps every verdict: the
+  cluster's letters are bytes the run before it must take, and a delimited chain (on `-` or on blanks) stops reading
+  a `hash` whose `-p` follows more than eight of them. The pattern is unchanged and the finding recorded as an
+  exception, the eighth in `piPatternShapeExceptions`, citing #957: a false positive of the rule, since every split
+  but the run's own length needs a blank and a `-` right after it, so 513 times 17 is a small constant per start, and
+  only a `hash` word starts one. node measures it linear: `hash -` and a run of a's repeated, the worst input found,
+  takes 0.83 ms at 8 KiB and 3.0 ms at 32 KiB (best of three).
+- The `${` arm of `reviewerPatterns[12]` (finding BF, the audit's L3, from the PR #965 base). `\{[^}\n]*\}` scans to
+  the next `}` from every `${`, so `${` repeated with no `}` costs a scan per occurrence: the pattern is quadratic,
+  not linear as its exception said (that record measured `${a` repeated, which the `}` it must find bounds). node
+  measures `${` repeated at 18 ms at 8 KiB and 230 to 380 ms at 32 KiB. Neither rewrite keeps every verdict:
+  `\{[^{}\n]*\}` stops reading `${a{b}`, and a bound of 512 stops reading a longer expansion; Go's `regexp` has no
+  lookahead for an exact one. The pattern is unchanged and its exception kept, its record corrected to the measured
+  input, the measurement and the quadratic growth, and accepted for that: the extension refuses a command over
+  32 KiB unread, so the cost stays under half a second per command (issue #939, round 6 of issue #957). Item 9 of
+  the 2026-12-11 amendment's list (issue #939), which counts it among the linear false positives, is superseded
+  here.
+- The quoted separator beside `GOENV` (the audit's L2, accepted). A quoted or escaped `;`, `&`, `|`, `(` or `)`
+  before or after `GOENV` stops both arms of `patterns[62]` (`go env 'x;y' GOENV | xargs cp /tmp/e`,
+  `cp /tmp/e $(go env '(' GOENV)`): the same family as the path kept elsewhere (the list above), and widening the
+  pattern again adds cost for little. Both are rows of `acceptedLimits`.
+- The rows (findings BC and BD). The bounded-run rule unwraps a capture around a run's body; the rule's doc and blind
+  spot 7's example are corrected; `go run env GOENV | xargs cp /tmp/e` and `go test env GOENV | xargs cp /tmp/e` are
+  allowed rows.
