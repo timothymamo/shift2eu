@@ -1,8 +1,10 @@
 # PRD #730: The agent host's secrets in 1Password instead of the macOS Keychain
 
-**Status:** In progress: milestone 1 done (the token stays out of the VM, Lima and the refresher); milestone 2
-done (the docs, AC9, and the switch on the host, AC10, tested by the maintainer 2026-11-29 and 2026-11-30);
-milestone 3 open. All 10 decisions answered by the maintainer, 2026-11-28
+**Status:** Complete. Milestone 1 (the token stays out of the VM, Lima and the refresher, PR #741); milestone 2
+(the docs, AC9, and the switch on the host, AC10, tested by the maintainer 2026-11-29 and 2026-11-30, PR #774);
+milestone 3 by agents-host's migration, outside this repository (issue #956; see milestone 3 below). Left to the maintainer: deleting the old
+Keychain items after the rollback week, from 2026-12-17. All 10
+decisions answered by the maintainer, 2026-11-28
 **Issue:** #730
 
 ## Problem
@@ -320,7 +322,7 @@ it is ready. The maintainer's host steps are listed per milestone; agents never 
    `VM_SHELL_ENV` removes every `OP_` variable by prefix; `limactl start`
    and `limactl shell --start` without the `VM_ENV` credentials; the refresh and the plist without
    `OP_*`; the refusal hint; the deny entries in both agents; the `test/devenv` tests; one ADR (skill
-   `adr`, [ADR 0052](../docs/adr/0052-keep-the-host-secrets-for-one-command-and-the-1password-token-out-of-what-it-starts.md)) recording the decisions of this PRD: secrets for one command through a host-side switch,
+   `adr`, [ADR 0052](../../docs/adr/0052-keep-the-host-secrets-for-one-command-and-the-1password-token-out-of-what-it-starts.md)) recording the decisions of this PRD: secrets for one command through a host-side switch,
    shift2eu backend-neutral, the key a file with a backup outside the host's vault, the token kept out of
    everything the command starts. Behaviour change and security-sensitive: an orchestration (tester first).
    **Host steps:** after the merge, `make vm-pi-tester` from the host clone (or a VM rebuild), so the
@@ -354,12 +356,22 @@ it is ready. The maintainer's host steps are listed per milestone; agents never 
        whether `op run` stops before make and its exit status, and that the VM's `daemon.env` is unchanged.
        Check that the command's environment holds the token or not (`op run ... -- sh -c 'test -n "${OP_SERVICE_ACCOUNT_TOKEN-}" && echo present || echo absent'`), and that no output shows `<concealed by 1Password>`.
    11. Report 9 and 10 to the dispatcher in words (never a value), so M2's docs state them.
-3. [ ] **M3: the coming secrets, and the end of the soak.** The Honeycomb key's and the Telegram pair's
+3. [x] **M3: the coming secrets, and the end of the soak.** The Honeycomb key's and the Telegram pair's
    rows in the docs' table and env file (their PRD and issue then read them from the environment like
    `make vm-env`); the Keychain fallback as decision 6 settles it; what a new project needs, as the
    section above. Docs only, a single unit, after the soak time of decision 6. **Host steps:** add the
    items `honeycomb-ingest` and `telegram` to the vault when #646 and #644 reach their key step; after
    the soak, delete or keep the Keychain items as decided; revoke nothing that still serves.
+   *Done by agents-host's migration, not in this repository (issue #956).* The VM and its host tooling
+   moved to agents-host (issue #916, PR #917), and the VM switched to it on 2026-12-10. With that
+   migration the Telegram pair and the Honeycomb key went into the vault, as the items `telegram` (fields
+   `bot-token` and `chat-id`) and `honeycomb` (field `credential`). The names settled there differ from
+   this PRD's: the vault is `agents-host-shift2eu`, the service account `agents-host-crunch-1-shift2eu`,
+   and its token's saved copy the item `agents-host-crunch-1-shift2eu-token` in the vault
+   `agents-host-admin`. A new project's vault and service account are made by agents-host's
+   `project-vault` and `new-project`. The docs' rows: `docs/dev-environment.md`, Secrets from 1Password
+   (issue #956). The old Keychain items stay for the rollback week; the maintainer deletes them after it,
+   from 2026-12-17.
 
 PRD #646 and #644 then start with this PRD's M1 merged, and their docs point at *Secrets from 1Password*
 for where their keys live on the host.

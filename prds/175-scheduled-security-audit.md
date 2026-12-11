@@ -473,7 +473,10 @@ Time and failures:
   round F: every workflow step that can fail with one of these causes ends with an `::error` naming the
   kind and runbook step 10 or 11, the install step's included since round F, but an expired or revoked
   token and the usage limit still share the model step's one line, because the launcher prints one
-  constant class for a failed model run; ADR 0040, Review round F of PR 5c.)*
+  constant class for a failed model run; ADR 0040, Review round F of PR 5c.) *(2026-12-11, issue #956: still
+  open for that one point. Since PR #594 (issue #590) the sandbox preflight names a token that is not
+  logged in, invalid or expired apart from the usage limit, but the model step's launcher line still cannot
+  tell them apart, as runbook step 10 in `docs/dev-environment.md` says.)*
 - [x] The maintainer's runbook (below) is in `docs/dev-environment.md`, with a check after each step. It
   names no cadence and links to `docs/security/README.md` where it refers to it.
 
@@ -626,7 +629,7 @@ PoCs go only into the encrypted results or an advisory, never into `testdata/`.
    ADR (what is known before PRD #161 milestone 4), `SECURITY.md`, `docs/security/README.md`,
    `docs/security/audits/TEMPLATE.md`, the docs index, and `TestIndexListsEveryPage` accepting a
    sub-index, with its test. No workflow yet. Depends on nothing; can merge before PRD #161 milestone 4.
-2. [ ] **The workflow, its three jobs, the pinned tools and their checks.** `scheduled-security-audit.yml`
+2. [x] **The workflow, its three jobs, the pinned tools and their checks.** `scheduled-security-audit.yml`
    with `workflow_dispatch` only (no `schedule` yet), the Claude Code
    launcher, settings, hardening step, sandbox preflight (all six probes, on every run) and wrapper and
    their tests, the two encrypted hand-offs, the publish script and its fake-`gh` tests (keyed private
@@ -642,6 +645,13 @@ PoCs go only into the encrypted results or an advisory, never into `testdata/`.
    preliminaries (no workflow), 5b the workflow frame, the hand-offs, a minimal checks job and the model
    and publish jobs, 5c the rest of the checks job. Step 7 is the merge of PR 5c
    (`feat/175-m2-audit-checks-job`), which makes the audit live; step 8 comes after it.
+   *Done (issue #956): the required path check (PR #475), the launcher, wrapper and sandbox preflight (PR
+   #486), the publish core and program (PRs #491, #502, #518, #529), PR 5a (PR #539), PR 5b (PR #549) and
+   PR 5c (PR #565, merged 2026-11-25: runbook step 7, the audit live). The audit has run and published
+   twice by `workflow_dispatch`: run 45844850567, report
+   `docs/security/audits/2026-11-26-45844850567.md` (PR #657), and run 48635250486, report
+   `docs/security/audits/2026-12-10-48635250486.md` (PR #922). One criterion above stays open in part:
+   "A failed run is visible" (the model step's line cannot tell an expired token from the usage limit).*
 3. [ ] **First run, then the schedule.** One manual run against the latest release, its report PR merged
    by the maintainer, then a PR that adds the `schedule` trigger, the staleness check and the check of the
    gap threshold against the cron (and moves this PRD to `prds/done/`). Depends on 2 and runbook step 8.
