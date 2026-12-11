@@ -1,25 +1,32 @@
-// Pins issue #942: every SHA-256 the repository pins in its workflows and in dev/ is read by exactly one
-// Renovate customManager, beside the version it belongs to, so a digest that moves is a digest Renovate
+// Pins issue #942: every SHA-256 the repository pins in the files its Renovate customManagers read is read
+// by exactly one of them, beside the version it belongs to, so a digest that moves is a digest Renovate
 // moves with its version, and a digest no rule reads is caught here rather than going stale unnoticed.
 //
-// The pins are derived from the files, never from a list in this test: every run of 64 hexadecimal digits
-// in .github/workflows/*.y{a,}ml and dev/*.sh is classified by the form it has in the file, and a value
-// that falls in no class fails the test, naming file and line, rather than being skipped silently. The
-// three forms the repository pins (CLAUDE.md rule 7):
+// The files are derived, never listed by hand: .github/workflows/*.y{a,}ml and dev/*.sh, which pin their
+// digests by hand, together with every file of the repository that a customManager capturing a
+// currentDigest scans (renovateManagerScans), which adds infra/tofu.yaml's three OpenTofu release assets,
+// .github/claude-code.yaml, mk/shift2eu.mk's container images and infra/site/container.tf's Caddy image.
+// In those files every run of 64 hexadecimal digits is classified by the form it has in the file, and any
+// other run of hexadecimal digits — 64 or more, so a value glued to a name is found too — fails the test
+// naming file and line rather than being skipped silently. The three forms the repository pins (CLAUDE.md
+// rule 7):
 //
-//   - A GitHub release asset's digest: bare digits, on the line below a `# renovate: datasource=
+//   - A GitHub release asset's digest: bare digits, under a `# renovate: datasource=
 //     github-release-attachments depName=... digestVersion=...` comment, which names the version. The
-//     manager that reads the workflows' and infra/tofu.yaml's digests, and the one that reads dev/
-//     actionlint.sh's and dev/gitleaks.sh's second matchString, must capture it as currentDigest and the
-//     digestVersion as currentValue.
+//     annotation may sit above a prose comment line of its own, and it is the nearest `# renovate:` line of
+//     the comment block above the pin that classifies it. The manager that reads the workflows' and
+//     infra/tofu.yaml's digests, and the one that reads dev/actionlint.sh's and dev/gitleaks.sh's second
+//     matchString, must capture it as currentDigest and the digestVersion as currentValue.
 //   - A container image's digest: the digits written after the image's tag, as `@sha256:<them>`, under a
-//     `# renovate: datasource=docker ...` comment. The manager that reads annotated versions must capture
-//     the digest as currentDigest and the tag beside it as currentValue.
-//   - A .deb download's digest: bare digits assigned to a `*_DEB_SHA256` variable whose comment names the
-//     Packages index the .deb is in. It is no release asset, so Renovate cannot update it: no manager may
-//     capture it as currentDigest, and the deb manager (datasource deb) must instead capture the version
-//     beside it, the `*_VERSION` variable, as currentValue. The rule that replaces the digest by hand when
-//     the version moves is a packageRule's prBodyNotes in .github/renovate.json5.
+//     `# renovate: datasource=docker ...` comment (the comment block's nearest annotation, so a prose line
+//     between the two is read too). The manager that reads annotated versions must capture the digest as
+//     currentDigest and the tag beside it as currentValue.
+//   - A .deb download's digest: bare digits assigned to a `*_DEB_SHA256` variable whose comment block names
+//     both the .deb and the Packages index the download comes from, and names no other datasource: it is no
+//     release asset, so Renovate cannot update it. No manager may capture it as currentDigest, and the deb
+//     manager (datasource deb) must instead capture the version beside it, the `*_VERSION` assignment
+//     nearest above the digest, as currentValue. The rule that replaces the digest by hand when the version
+//     moves is a packageRule's prBodyNotes in .github/renovate.json5.
 //
 // Reading Renovate's regular expressions: a customManager's matchStrings are JavaScript regular
 // expressions, compiled here with Go's regexp without a rewrite. The one difference in spelling, the named
@@ -27,14 +34,17 @@
 // use nothing else RE2 lacks. A manager's managerFilePatterns are read as Renovate reads them: a pattern
 // wrapped in slashes is a regular expression against the slash-separated path from the repository root, and
 // any other is a glob (renovateManagerScans, aireviewrenovate_test.go). No customManager sets
-// matchStringsStrategy, so Renovate's default, "any", applies: every matchString is tried on its own and
-// each of its matches is a candidate update, which is what this test counts. The real-repository case fails
-// when a manager gains such a strategy instead of reading it.
+// matchStringsStrategy today, so Renovate's default, "any", applies: every matchString is tried on its own
+// and each of its matches is a candidate update, which is what this test counts. The real-repository case
+// fails when a manager gains such a strategy instead of reading it (parseCustomManagers reads it,
+// aireviewrenovate_test.go).
 //
-// A match captures a pin when it starts at the `# renovate:` comment the pin sits under and fills the group
-// as that pin's digest or version. The offset matters: the scheduled audit pins age's and gitleaks's digest
-// in two jobs, with the same digits, so each copy must have its own annotation and its own match, which a
-// count by value alone could not tell apart.
+// A match captures a pin when its currentDigest group starts at the pin's own byte offset, whatever offset
+// the match starts at, and its currentValue group holds the version beside it. The offset matters: the
+// scheduled audit pins age's digest in three jobs and gitleaks's in two, with the same digits each time, so
+// each copy must have its own annotation and its own match, which a count by value alone could not tell
+// apart; and a second match that starts earlier but captures the same digest at the same offset is a second
+// bump of one text, which a count by the match's own start would miss.
 //
 // The configuration is read through the JSON5 tokenizer, the value parser and the customManager helpers of
 // aireviewrenovate_test.go, as renovatecaddy_test.go, renovategotoolchain_test.go and
@@ -52,25 +62,21 @@ import (
 	"testing"
 )
 
-// digestPinGlobs are the files this test derives the pinned SHA-256s from: the workflows, where ci.yml's,
-// release.yml's and the scheduled audit's pins live, and the two dev/ scripts make lint-core runs
-// (docs/adr/0057). The container image pins of mk/shift2eu.mk and infra/site/container.tf have their own
-// tests (renovatemakedev_test.go, renovatecaddy_test.go): this one covers the files whose digests sit
-// beside a version of their own.
+// digestPinGlobs are the files whose digests this test derives by glob, whatever the configuration says: the
+// workflows, where ci.yml's, release.yml's and the scheduled audit's pins live, and the two dev/ scripts make
+// lint-core runs (docs/adr/0057). The rest of the file set is derived from the configuration itself: every
+// repository file a customManager capturing a currentDigest scans, which is how infra/tofu.yaml's release
+// assets, mk/shift2eu.mk's images and infra/site/container.tf's image join them (digestPinnedFiles).
 var digestPinGlobs = []string{
 	".github/workflows/*.yaml",
 	".github/workflows/*.yml",
 	"dev/*.sh",
 }
 
-// sha256Digest finds a SHA-256 written as 64 hexadecimal digits, the form every pin has. The word
-// boundaries keep a longer run of digits out (a SHA-512 is 128 of them), and either case is matched, so an
-// upper-case digest is classified and refused rather than skipped.
-var sha256Digest = regexp.MustCompile(`\b[0-9a-fA-F]{64}\b`)
-
 const (
-	// renovateComment starts an annotation: the comment a customManager's matchString begins at.
-	renovateComment = "# renovate:"
+	// digestLength is the number of hexadecimal digits a SHA-256 is written with. A run of digits of another
+	// length is a digest of another algorithm, or two values run together, and no pin.
+	digestLength = 64
 
 	// releaseAssetDatasource is the datasource the annotation above a GitHub release asset's digest names.
 	releaseAssetDatasource = "github-release-attachments"
@@ -78,8 +84,14 @@ const (
 	// dockerDatasource is the datasource the annotation above a container image's digest names.
 	dockerDatasource = "docker"
 
+	// debDatasource is the datasource the annotation above a .deb's version names.
+	debDatasource = "deb"
+
 	// dockerDigestPrefix precedes the digits of a container image's digest, after the image's tag.
 	dockerDigestPrefix = "sha256:"
+
+	// debFileSuffix is what a .deb comment names the download's file type by.
+	debFileSuffix = ".deb"
 
 	// debDigestSuffix ends the name of a variable holding the SHA-256 of a .deb download.
 	debDigestSuffix = "_DEB_SHA256"
@@ -90,6 +102,12 @@ const (
 	// debIndexComment is the word a .deb digest's comment names the index the download comes from.
 	debIndexComment = "Packages"
 )
+
+// sha256HexRun finds a run of 64 or more hexadecimal digits, whatever it is glued to: the run's boundary is
+// read by hexRuns, so an underscore before a digest, which a word boundary would read as part of a word,
+// does not hide it. Either case is matched, so an upper-case digest is classified and refused rather than
+// skipped. A 40-digit git SHA is shorter than the run, so it stays out.
+var sha256HexRun = regexp.MustCompile(`[0-9a-fA-F]{64,}`)
 
 // digestVersionAssignment reads the release an asset's digest belongs to from its annotation.
 var digestVersionAssignment = regexp.MustCompile(`\bdigestVersion=(\S+)`)
@@ -106,7 +124,7 @@ var digestAssignment = regexp.MustCompile(`^[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*
 type digestPinKind int
 
 const (
-	// digestPinReleaseAsset is a GitHub release asset's SHA-256, on the line below its annotation.
+	// digestPinReleaseAsset is a GitHub release asset's SHA-256, under its annotation.
 	digestPinReleaseAsset digestPinKind = iota
 
 	// digestPinDocker is a container image's digest, written after the image's tag.
@@ -152,27 +170,15 @@ func newDigestFile(rel, src string) digestFile {
 	return digestFile{rel: rel, src: src, lines: lines, start: start}
 }
 
-// annotationAt returns the byte offset of the "#" that starts line i's `# renovate:` comment, and -1 when
-// that line is no annotation. That offset is where a customManager's match starts to read the pin below it.
-func (f digestFile) annotationAt(i int) int {
-	if i < 0 || i >= len(f.lines) {
-		return -1
-	}
+// commentBlockAbove returns the text of the comment lines directly above line i, as written, the nearest
+// `# renovate:` annotation among them and the byte offset of its "#". The nearest annotation classifies the
+// pin below the block, not the line directly above it: a release asset's annotation may sit above a prose
+// line of its own, and a .deb digest's block names the .deb and the Packages index in prose. An empty text
+// and an offset of -1 say the block holds no annotation.
+func (f digestFile) commentBlockAbove(i int) (block, annotation string, annotationAt int) {
+	var lines []string
 
-	line := f.lines[i]
-
-	trimmed := strings.TrimLeft(line, " \t")
-	if !strings.HasPrefix(trimmed, renovateComment) {
-		return -1
-	}
-
-	return f.start[i] + len(line) - len(trimmed)
-}
-
-// commentAbove returns the comment lines directly above line i: how a .deb digest's line names the Packages
-// index its download is in.
-func (f digestFile) commentAbove(i int) string {
-	var block []string
+	annotationAt = -1
 
 	for j := i - 1; j >= 0; j-- {
 		line := strings.TrimSpace(f.lines[j])
@@ -180,21 +186,60 @@ func (f digestFile) commentAbove(i int) string {
 			break
 		}
 
-		block = append(block, line)
+		lines = append(lines, line)
+
+		// Walking up, the first annotation found is the one nearest the pin.
+		if col := renovateAnnotationColumn(f.lines[j]); col >= 0 && annotationAt < 0 {
+			annotation = line
+			annotationAt = f.start[j] + col
+		}
 	}
 
-	return strings.Join(block, "\n")
+	slices.Reverse(lines)
+
+	return strings.Join(lines, "\n"), annotation, annotationAt
 }
 
-// digestAssignmentAt returns the name and the value of a line's assignment, and false when the line holds
-// none.
-func digestAssignmentAt(line string) (name, value string, ok bool) {
-	match := digestAssignment.FindStringSubmatch(line)
-	if match == nil {
-		return "", "", false
+// hexRuns returns where each run of 64 or more hexadecimal digits starts and ends in line, leaving out the
+// runs an alphanumeric character hides: such a run is part of a longer word, no digest.
+func hexRuns(line string) [][2]int {
+	var runs [][2]int
+
+	for _, at := range sha256HexRun.FindAllStringIndex(line, -1) {
+		if at[0] > 0 && isAlphanumeric(line[at[0]-1]) {
+			continue
+		}
+
+		if at[1] < len(line) && isAlphanumeric(line[at[1]]) {
+			continue
+		}
+
+		runs = append(runs, [2]int{at[0], at[1]})
 	}
 
-	return match[1], strings.Trim(strings.TrimSpace(match[2]), `"'`), true
+	return runs
+}
+
+// isAlphanumeric reports whether b is one of the digits and letters a run of hexadecimal digits glued to it
+// would be part of a longer word with.
+func isAlphanumeric(b byte) bool {
+	return b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+}
+
+// digestAssignmentAt returns the name of a line's assignment, its value and the column the value's text
+// starts at — the quote of a quoted value skipped, as a manager's currentValue group skips it — and false
+// when the line holds no assignment.
+func digestAssignmentAt(line string) (name, value string, col int, ok bool) {
+	match := digestAssignment.FindStringSubmatchIndex(line)
+	if match == nil {
+		return "", "", 0, false
+	}
+
+	at := match[4]
+	raw := line[at:match[5]]
+	text := strings.TrimLeft(raw, " \t\"'")
+
+	return line[match[2]:match[3]], strings.Trim(strings.TrimSpace(text), `"'`), at + len(raw) - len(text), true
 }
 
 // annotationNamesDatasource reports whether an annotation names datasource=<name>, the datasource Renovate
@@ -209,35 +254,57 @@ func annotationNamesDatasource(annotation, name string) bool {
 	return false
 }
 
+// digestDigits trims the forms a match may capture a digest in — the `sha256:` prefix a container image's
+// digest carries and the quotes a YAML value is written with — so a comparison with the pin's own digits
+// fails closed: a capture that holds another value at the pin's offset is no reader of the pin.
+func digestDigits(text string) string {
+	return strings.Trim(strings.TrimPrefix(strings.Trim(text, `"'`), dockerDigestPrefix), `"'`)
+}
+
 // digestPin is one SHA-256 a file pins: the text a customManager match must capture as currentDigest, the
-// version beside it, and where the two sit.
+// version beside it, and where each sits in the file.
 type digestPin struct {
-	file    string
-	line    int // the line the digest is on, 1-based
-	kind    digestPinKind
-	digest  string // what a match captures as currentDigest: the 64 digits, or sha256:<them>
-	version string // the digestVersion the annotation names, the image's tag, or the .deb's version
-	at      int    // byte offset of the annotation the pin sits under, -1 when it has none
-	// annotation is the text of the comment the pin sits under, empty when it has none.
-	annotation string
-	// versionAt is the byte offset of the annotation above the version line beside a .deb digest, -1
-	// otherwise: the deb manager reads the version's update from there.
-	versionAt int
+	file   string
+	line   int // the line the digest is on, 1-based
+	kind   digestPinKind
+	digest string // the form the file writes: the 64 digits, or sha256:<them>
+	// digestAt is the byte offset the digest starts at in the file, which is where a match's currentDigest
+	// group must start to read this pin: for a container image, at the "sha256:" before the digits.
+	digestAt int
+	version  string // the digestVersion the annotation names, the image's tag, or the .deb's version
+	// annotation is the nearest `# renovate:` line of the comment block above the digest, empty when it has
+	// none, and annotationAt is the byte offset of its "#", -1 when it has none.
+	annotation   string
+	annotationAt int
+	// versionAt and versionLine are the byte offset of a .deb's version text and its line, 1-based, and are
+	// unset for the other two classes: the deb manager reads the version's update from there.
+	versionAt   int
+	versionLine int
+	// versionAnnotationAt is the byte offset of the nearest annotation above the .deb's version line, -1
+	// when it has none.
+	versionAnnotationAt int
 	// versionVar is the variable a .deb digest's version is read from, empty for the other two classes.
 	versionVar string
 }
 
-// digestPins returns every SHA-256 the file pins, classified, with a finding for each that falls in no class
-// or misses a text beside it: an annotation naming no digestVersion, a .deb digest whose version line is
-// missing.
+// digestPins returns every SHA-256 the file pins, classified, with a finding for each run of digits that is
+// no SHA-256, each that falls in no class and each that misses a text beside it: an annotation naming no
+// digestVersion, a .deb digest whose version line is missing or is not the nearest one above it.
 func (f digestFile) digestPins() ([]digestPin, []string) {
 	var pins []digestPin
 
 	var findings []string
 
 	for i, line := range f.lines {
-		for _, at := range sha256Digest.FindAllStringIndex(line, -1) {
-			pin, finding := f.classifyPin(i, line, at[0])
+		for _, run := range hexRuns(line) {
+			if length := run[1] - run[0]; length != digestLength {
+				findings = append(findings, fmt.Sprintf("%s:%d: %q is a run of %d hexadecimal characters, want the %d of a SHA-256: a run of another length is a digest of another algorithm, or two values run together, and no customManager reads it as this test does (CLAUDE.md rule 7, issue #942)",
+					f.rel, i+1, line[run[0]:run[1]], length, digestLength))
+
+				continue
+			}
+
+			pin, finding := f.classifyPin(i, line, run[0])
 			if finding != "" {
 				findings = append(findings, finding)
 
@@ -254,37 +321,29 @@ func (f digestFile) digestPins() ([]digestPin, []string) {
 // classifyPin classifies the SHA-256 that starts at column col of line i, and returns either the pin or the
 // finding that says why the value is no pin this test reads.
 func (f digestFile) classifyPin(i int, line string, col int) (digestPin, string) {
-	digits := line[col : col+64]
-	above := f.annotationAt(i - 1)
+	digits := line[col : col+digestLength]
+	block, annotation, annotationAt := f.commentBlockAbove(i)
 
-	annotation := ""
-	if above >= 0 {
-		annotation = f.lines[i-1]
+	pin := digestPin{
+		file:         f.rel,
+		line:         i + 1,
+		digest:       digits,
+		digestAt:     f.start[i] + col,
+		annotation:   annotation,
+		annotationAt: annotationAt,
 	}
 
 	// A container image's digest follows the image's tag: "@sha256:<digits>".
-	if col >= len("@"+dockerDigestPrefix) && line[col-len("@"+dockerDigestPrefix):col] == "@"+dockerDigestPrefix {
-		pin := digestPin{
-			file:       f.rel,
-			line:       i + 1,
-			kind:       digestPinDocker,
-			digest:     dockerDigestPrefix + digits,
-			at:         above,
-			annotation: annotation,
-		}
-
-		if tag := dockerTagBeforeDigest.FindStringSubmatch(line); tag != nil {
-			pin.version = tag[1]
-		}
-
-		return pin, ""
+	afterTag := col >= len(dockerDigestPrefix)+1 && line[col-len(dockerDigestPrefix)-1:col] == "@"+dockerDigestPrefix
+	if afterTag {
+		pin.digest = dockerDigestPrefix + digits
+		pin.digestAt = f.start[i] + col - len(dockerDigestPrefix)
 	}
 
-	name, _, _ := digestAssignmentAt(line)
-
+	switch {
 	// A GitHub release asset's digest sits under the annotation that names its release.
-	if above >= 0 && annotationNamesDatasource(annotation, releaseAssetDatasource) {
-		pin := digestPin{file: f.rel, line: i + 1, kind: digestPinReleaseAsset, digest: digits, at: above, annotation: annotation}
+	case annotationNamesDatasource(annotation, releaseAssetDatasource):
+		pin.kind = digestPinReleaseAsset
 
 		version := digestVersionAssignment.FindStringSubmatch(annotation)
 		if version == nil {
@@ -295,49 +354,79 @@ func (f digestFile) classifyPin(i int, line string, col int) (digestPin, string)
 		pin.version = version[1]
 
 		return pin, ""
-	}
 
-	// A .deb download's digest is no release asset: its name says so, and its comment names the index the
-	// download is in.
-	if strings.HasSuffix(name, debDigestSuffix) && strings.Contains(f.commentAbove(i), debIndexComment) {
-		return f.debPin(i, digits, name)
-	}
+	// A container image's digest: written after the image's tag, or under an annotation naming the docker
+	// datasource.
+	case annotationNamesDatasource(annotation, dockerDatasource), afterTag:
+		pin.kind = digestPinDocker
 
-	return digestPin{}, fmt.Sprintf("%s:%d: the SHA-256 %s is no pin this test reads: it is neither a GitHub release asset's (no %q annotation naming %s above it), nor a container image's (no %q before it), nor a .deb download's (no %s variable name under a comment naming a %s index); a pin with no class is one this test cannot check, so the class is either added here or the value is no pin (CLAUDE.md rule 7, issue #942)",
-		f.rel, i+1, digits, renovateComment, releaseAssetDatasource, "@"+dockerDigestPrefix, debDigestSuffix, debIndexComment)
-}
-
-// debPin reads the .deb digest on line i: the version variable beside it and the annotation the deb manager
-// reads that version's update from.
-func (f digestFile) debPin(i int, digits, name string) (digestPin, string) {
-	versionVar := strings.TrimSuffix(name, debDigestSuffix) + debVersionSuffix
-
-	pin := digestPin{file: f.rel, line: i + 1, kind: digestPinDeb, digest: digits, at: -1, versionVar: versionVar}
-
-	for j, line := range f.lines {
-		other, value, ok := digestAssignmentAt(line)
-		if !ok || other != versionVar {
-			continue
+		if tag := dockerTagBeforeDigest.FindStringSubmatch(line); tag != nil {
+			pin.version = tag[1]
 		}
-
-		pin.version = value
-		pin.versionAt = f.annotationAt(j - 1)
 
 		return pin, ""
 	}
 
-	return digestPin{}, fmt.Sprintf("%s:%d: the .deb digest %s belongs to %s, and the file holds no %s line to read the version beside it from: the digest is replaced by hand when that version moves, so without the version beside it nothing says when (CLAUDE.md rule 7, issue #942)",
-		f.rel, i+1, digits, name, versionVar)
+	name, _, _, _ := digestAssignmentAt(line)
+
+	// A .deb download's digest is no release asset: its name says so, its comment block names the .deb and
+	// the Packages index, and no annotation in that block gives it a datasource of its own — the annotation
+	// above the version beside it is the deb datasource's.
+	if (annotationAt < 0 || annotationNamesDatasource(annotation, debDatasource)) &&
+		strings.HasSuffix(name, debDigestSuffix) &&
+		strings.Contains(block, debFileSuffix) &&
+		strings.Contains(block, debIndexComment) {
+		return f.debPin(i, pin, name)
+	}
+
+	return digestPin{}, fmt.Sprintf("%s:%d: the SHA-256 %s is no pin this test reads: it is neither a GitHub release asset's (no %q annotation naming %s in the comment block above it), nor a container image's (no %q before it), nor a .deb download's (no %s variable name under a comment naming a %s and a %s index); a pin with no class is one this test cannot check, so the class is either added here or the value is no pin (CLAUDE.md rule 7, issue #942)",
+		f.rel, i+1, digits, renovateComment, releaseAssetDatasource, "@"+dockerDigestPrefix, debDigestSuffix, debFileSuffix, debIndexComment)
 }
 
-// digestCapture is one match of a customManager's matchString over a file: where it starts and what it
-// captures as the version and the digest.
+// debPin reads the .deb digest on line i: the version assignment nearest above it, within the same block of
+// the file, and the annotation that version line sits under, which is what the deb manager bumps.
+func (f digestFile) debPin(i int, pin digestPin, name string) (digestPin, string) {
+	versionVar := strings.TrimSuffix(name, debDigestSuffix) + debVersionSuffix
+
+	pin.kind = digestPinDeb
+	pin.versionVar = versionVar
+
+	for j := i - 1; j >= 0; j-- {
+		line := strings.TrimSpace(f.lines[j])
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+
+		other, value, col, _ := digestAssignmentAt(f.lines[j])
+		if other != versionVar {
+			return digestPin{}, fmt.Sprintf("%s:%d: the .deb digest %s of %s has no %s line above it in its block: the nearest line above is %q, and a version read from elsewhere in the file could belong to another digest, so nothing says which version this digest belongs to (CLAUDE.md rule 7, issue #942)",
+				f.rel, i+1, pin.digest, name, versionVar, line)
+		}
+
+		pin.version = value
+		pin.versionAt = f.start[j] + col
+		pin.versionLine = j + 1
+
+		_, _, pin.versionAnnotationAt = f.commentBlockAbove(j)
+
+		return pin, ""
+	}
+
+	return digestPin{}, fmt.Sprintf("%s:%d: the .deb digest %s of %s sits under no %s line, so nothing says which version it belongs to: the version line sits above the digest's comment block, with the annotation the deb manager bumps it through (CLAUDE.md rule 7, issue #942)",
+		f.rel, i+1, pin.digest, name, versionVar)
+}
+
+// digestCapture is one match of a customManager's matchString over a file: where it starts and where and
+// what it captures as the version and the digest.
 type digestCapture struct {
-	manager   string
-	start     int
-	version   string
-	digest    string
-	hasDigest bool
+	manager    string
+	start      int
+	version    string
+	versionAt  int
+	hasVersion bool
+	digest     string
+	digestAt   int
+	hasDigest  bool
 }
 
 // digestCaptures returns every match of every matchString of every customManager that scans the file.
@@ -363,12 +452,15 @@ func (f digestFile) digestCaptures(t *testing.T, managers []renovateManager) []d
 				if versionIndex >= 0 {
 					if at := 2 * versionIndex; at+1 < len(match) && match[at] >= 0 {
 						capture.version = f.src[match[at]:match[at+1]]
+						capture.versionAt = match[at]
+						capture.hasVersion = true
 					}
 				}
 
 				if digestIndex >= 0 {
 					if at := 2 * digestIndex; at+1 < len(match) && match[at] >= 0 {
 						capture.digest = f.src[match[at]:match[at+1]]
+						capture.digestAt = match[at]
 						capture.hasDigest = true
 					}
 				}
@@ -426,23 +518,17 @@ func (p digestPin) digestFindings(captures []digestCapture) []string {
 		return p.debFindings(captures)
 	}
 
-	if p.at < 0 {
-		return []string{fmt.Sprintf("%s:%d: the %s %s has no %q annotation on the line above it, so no customManager reads it and no bump of the version beside it moves the digest (CLAUDE.md rule 7, issue #942)",
+	if p.annotationAt < 0 {
+		return []string{fmt.Sprintf("%s:%d: the %s %s has no %q annotation in the comment block above it, so no customManager reads it and no bump of the version beside it moves the digest (CLAUDE.md rule 7, issue #942)",
 			p.file, p.line, p.kind, p.digest, renovateComment)}
 	}
 
 	if p.kind == digestPinDocker && !annotationNamesDatasource(p.annotation, dockerDatasource) {
-		return []string{fmt.Sprintf("%s:%d: the annotation above the container image's digest %s is %q, which names no %s: Renovate looks the image up in another datasource, so it proposes no tag that belongs to it (CLAUDE.md rule 7, issue #942)",
-			p.file, p.line, p.digest, strings.TrimSpace(p.annotation), dockerDatasource)}
+		return []string{fmt.Sprintf("%s:%d: the annotation in the comment block above the container image's digest %s is %q, which names no %s: Renovate looks the image up in another datasource, so it proposes no tag that belongs to it (CLAUDE.md rule 7, issue #942)",
+			p.file, p.line, p.digest, p.annotation, dockerDatasource)}
 	}
 
-	var readers []digestCapture
-
-	for _, capture := range captures {
-		if capture.hasDigest && capture.digest == p.digest && capture.start == p.at {
-			readers = append(readers, capture)
-		}
-	}
+	readers := p.digestReaders(captures)
 
 	switch len(readers) {
 	case 0:
@@ -461,13 +547,33 @@ func (p digestPin) digestFindings(captures []digestCapture) []string {
 	}
 }
 
+// digestReaders returns the matches that read this pin's own digest: the currentDigest group starting at the
+// pin's byte offset, whatever offset the match starts at, and holding the pin's digits. Counting by the
+// group's own offset tells the copies of one digest apart, and catches a match with a leading context that
+// captures the same digest, which the match's own offset would miss.
+func (p digestPin) digestReaders(captures []digestCapture) []digestCapture {
+	var readers []digestCapture
+
+	for _, capture := range captures {
+		if !capture.hasDigest || capture.digestAt != p.digestAt {
+			continue
+		}
+
+		if digestDigits(capture.digest) == digestDigits(p.digest) {
+			readers = append(readers, capture)
+		}
+	}
+
+	return readers
+}
+
 // debFindings returns what disagrees with a .deb digest's class: no manager may read the digest itself, and
 // the version beside it must be read exactly once.
 func (p digestPin) debFindings(captures []digestCapture) []string {
 	var findings []string
 
 	for _, capture := range captures {
-		if !capture.hasDigest || capture.digest != p.digest {
+		if !capture.hasDigest || capture.digestAt != p.digestAt {
 			continue
 		}
 
@@ -475,15 +581,15 @@ func (p digestPin) debFindings(captures []digestCapture) []string {
 			p.file, p.line, capture.manager, p.digest, renovateConfigPath))
 	}
 
-	if p.versionAt < 0 {
+	if p.versionAnnotationAt < 0 {
 		return append(findings, fmt.Sprintf("%s:%d: the %s line beside the .deb digest %s has no %q annotation above it, so no customManager bumps the version and the digest beside it goes stale without a sound (CLAUDE.md rule 7, issue #942)",
-			p.file, p.line, p.versionVar, p.digest, renovateComment))
+			p.file, p.versionLine, p.versionVar, p.digest, renovateComment))
 	}
 
 	var readers []digestCapture
 
 	for _, capture := range captures {
-		if capture.start == p.versionAt && capture.version == p.version {
+		if capture.hasVersion && capture.versionAt == p.versionAt {
 			readers = append(readers, capture)
 		}
 	}
@@ -512,78 +618,95 @@ func digestManagerNames(captures []digestCapture) string {
 	return strings.Join(names, ", ")
 }
 
-// digestPinnedFiles reads the files of digestPinGlobs, keyed by their slash-separated path from the root.
-func digestPinnedFiles(t *testing.T, root string) map[string]string {
-	t.Helper()
-
-	files := map[string]string{}
-
-	for _, pattern := range digestPinGlobs {
-		matches, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(pattern)))
-		if err != nil {
-			t.Fatalf("list %s: %v", pattern, err)
-		}
-
-		for _, match := range matches {
-			rel, err := filepath.Rel(root, match)
-			if err != nil {
-				t.Fatalf("relative path of %s: %v", match, err)
-			}
-
-			src, err := os.ReadFile(match)
-			if err != nil {
-				t.Fatalf("read %s: %v", match, err)
-			}
-
-			files[filepath.ToSlash(rel)] = string(src)
+// digestManagerCapturesDigest reports whether a customManager reads a digest at all: one of its matchStrings
+// holds the currentDigest group. A manager that holds none reads versions only, so no file it scans carries
+// a digest this test has to derive.
+func digestManagerCapturesDigest(m renovateManager) bool {
+	for _, expr := range m.matchStrings {
+		if strings.Contains(expr, "(?<currentDigest>") {
+			return true
 		}
 	}
 
+	return false
+}
+
+// digestPinnedFiles reads the file set this test derives pins from, keyed by slash-separated path from the
+// root: the globs above, and every repository file a customManager capturing a currentDigest scans.
+func digestPinnedFiles(t *testing.T, root string, managers []renovateManager) map[string]string {
+	t.Helper()
+
+	var digestManagers []renovateManager
+
+	for _, manager := range managers {
+		if digestManagerCapturesDigest(manager) {
+			digestManagers = append(digestManagers, manager)
+		}
+	}
+
+	if len(digestManagers) == 0 {
+		t.Fatalf("%s: no customManager captures a currentDigest, so no file holds a digest this test reads (CLAUDE.md rule 7, issue #942)", renovateConfigPath)
+	}
+
+	paths := map[string]bool{}
+
+	for _, rel := range renovateFiles(t, root, digestPinGlobs) {
+		paths[rel] = true
+	}
+
+	for _, rel := range renovateRepositoryFiles(t, root) {
+		for _, manager := range digestManagers {
+			if renovateManagerScans(t, manager, rel) {
+				paths[rel] = true
+
+				break
+			}
+		}
+	}
+
+	files := make(map[string]string, len(paths))
+
+	for rel := range paths {
+		src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatalf("read %s: %v; the digests this test classifies are the files' (CLAUDE.md rule 7, issue #942)", rel, err)
+		}
+
+		files[rel] = string(src)
+	}
+
 	if len(files) == 0 {
-		t.Fatalf("no file of %v holds a pin, so this test proves nothing: the workflows' and dev/'s SHA-256s are what it is about (CLAUDE.md rule 7, issue #942)", digestPinGlobs)
+		t.Fatalf("no file of %v, or of the files a customManager capturing a currentDigest scans, holds a pin, so this test proves nothing: the workflows', dev/'s and infra/tofu.yaml's SHA-256s are what it is about (CLAUDE.md rule 7, issue #942)", digestPinGlobs)
 	}
 
 	return files
 }
 
-// digestAssertAnyStrategy fails when a customManager sets matchStringsStrategy: Renovate's default, "any",
-// is what digestPinAudit counts, each matchString on its own, and a strategy of "combination" or
-// "recursive" makes a match mean something else.
-func digestAssertAnyStrategy(t *testing.T, root string) {
-	t.Helper()
-
-	entries, ok := renovateDocument(t, root)["customManagers"].([]any)
-	if !ok {
-		t.Fatalf("%s: customManagers is no array, so this test cannot read the managers whose matchStrings it counts (CLAUDE.md rule 7, issue #942)", renovateConfigPath)
-	}
-
-	for i, entry := range entries {
-		manager, ok := entry.(map[string]any)
-		if !ok {
-			t.Fatalf("%s: customManagers entry %d is no object", renovateConfigPath, i+1)
-		}
-
-		strategy, ok := manager["matchStringsStrategy"]
-		if !ok {
-			continue
-		}
-
-		t.Fatalf("%s: the customManager described %q sets matchStringsStrategy %v: this test reads every matchString on its own, which is Renovate's default \"any\", so the manager's strategy is read here before it is relied on (CLAUDE.md rule 7, issue #942)",
-			renovateConfigPath, manager["description"], strategy)
-	}
-}
-
 // TestEveryPinnedDigestIsReadByOneRenovateManager pins that the repository's own pins are read: it derives
-// every SHA-256 from the workflows and dev/, classifies each, and fails on one no manager captures, one two
-// managers capture, one whose match reads another version, or one that falls in no class at all.
+// every SHA-256 from the workflows, dev/ and every file a customManager capturing a digest scans, classifies
+// each, and fails on one no manager captures, one two managers capture, one whose match reads another
+// version, one whose form names another datasource, or one that falls in no class at all.
 func TestEveryPinnedDigestIsReadByOneRenovateManager(t *testing.T) {
 	t.Parallel()
 
 	root := moduleRoot(t)
 
-	digestAssertAnyStrategy(t, root)
+	managers := renovateCustomManagers(t, root)
 
-	pins, findings := digestPinAudit(t, renovateCustomManagers(t, root), digestPinnedFiles(t, root))
+	// Renovate's default, "any", is what digestPinAudit counts, each matchString on its own, and a strategy
+	// of "combination" or "recursive" makes a match mean something else.
+	for _, manager := range managers {
+		if manager.strategy != "" {
+			t.Errorf("%s: the customManager described %q sets matchStringsStrategy %q: this test reads every matchString on its own, which is Renovate's default \"any\", so the manager's strategy is read here before it is relied on (CLAUDE.md rule 7, issue #942)",
+				renovateConfigPath, manager.description, manager.strategy)
+		}
+	}
+
+	pins, findings := digestPinAudit(t, managers, digestPinnedFiles(t, root, managers))
+
+	for _, finding := range findings {
+		t.Error(finding)
+	}
 
 	found := map[digestPinKind]int{}
 	for _, pin := range pins {
@@ -592,12 +715,8 @@ func TestEveryPinnedDigestIsReadByOneRenovateManager(t *testing.T) {
 
 	for _, kind := range []digestPinKind{digestPinReleaseAsset, digestPinDocker, digestPinDeb} {
 		if found[kind] == 0 {
-			t.Fatalf("%v pins no %s, so this test checks nothing of that class: the workflows and dev/ pin every one of them (CLAUDE.md rule 7, issue #942)", digestPinGlobs, kind)
+			t.Errorf("the files this test derives pins from pin no %s, so it checks nothing of that class: the workflows, dev/ and infra/tofu.yaml pin every one of them (CLAUDE.md rule 7, issue #942)", kind)
 		}
-	}
-
-	for _, finding := range findings {
-		t.Error(finding)
 	}
 }
 
@@ -644,9 +763,11 @@ func digestFixtureDocument(release, docker, deb string) string {
 `, release, docker, deb)
 }
 
-// TestDigestPinAudit pins the audit's verdict on a file that is well formed and on the three ways it is not:
-// a pin no rule captures, a pin two rules capture, and a rule that reads the version but leaves the digest.
-// The cases hold their files and their managers in memory, so each verdict is the audit's alone.
+// TestDigestPinAudit pins the audit's verdict on a file that is well formed and on the ways it is not: a pin
+// no rule captures, a pin two rules capture, a rule that reads the version but leaves the digest, a value
+// that is no SHA-256 or falls in no class, and the forms that used to slip through — an annotation above a
+// prose line over a .deb digest, a second match with a leading context, a version read from elsewhere in the
+// file. The cases hold their files and their managers in memory, so each verdict is the audit's alone.
 func TestDigestPinAudit(t *testing.T) {
 	t.Parallel()
 
@@ -658,6 +779,12 @@ func TestDigestPinAudit(t *testing.T) {
 	document := digestFixtureDocument(release, docker, deb)
 	managers := digestFixtureManagers()
 
+	// fixtureManagers returns the fixture's managers with the case's own appended, so a case adds the rule it
+	// is about to a file whose three pins are all read.
+	fixtureManagers := func(extra ...renovateManager) []renovateManager {
+		return append(digestFixtureManagers(), extra...)
+	}
+
 	// A rule that reads the version annotation and stops there: the digest below it is no part of the
 	// match, which is how a matchString loses its currentDigest group.
 	versionOnly := digestFixtureManagers()
@@ -666,11 +793,55 @@ func TestDigestPinAudit(t *testing.T) {
 	}
 
 	// A second rule that reads the same pin: two customManagers that capture one digest.
-	doubled := append(digestFixtureManagers(), renovateManager{
+	doubled := fixtureManagers(renovateManager{
 		description:  "fixture: the same release asset's SHA-256, read again",
 		filePatterns: []string{`/^\.github/workflows/ci\.yml$/`},
 		matchStrings: digestFixtureManagers()[0].matchStrings,
 	})
+
+	// A second rule whose match starts at the top of the file, a leading context ahead of the annotation, but
+	// captures the same digest at the same offset: one text bumped twice all the same.
+	leadingContext := fixtureManagers(renovateManager{
+		description:  "fixture: the same release asset's SHA-256, from a match with a leading context",
+		filePatterns: []string{`/^\.github/workflows/ci\.yml$/`},
+		matchStrings: []string{
+			`(?s)\A.{0,400}?# renovate: datasource=(?<datasource>github-release-attachments) depName=(?<depName>\S+) digestVersion=(?<currentValue>\S+)\s+\S+:\s*"(?<currentDigest>[a-f0-9]{64})"`,
+		},
+	})
+
+	// A rule that reads the .deb download's SHA-256 as a digest, which no manager may do: the deb datasource
+	// bumps the version and the digest is replaced by hand.
+	debDigestReader := fixtureManagers(renovateManager{
+		description:  "fixture: the .deb download's SHA-256, read as a digest",
+		filePatterns: []string{`/^\.github/workflows/ci\.yml$/`},
+		matchStrings: []string{
+			`BUBBLEWRAP_DEB_SHA256:\s*"(?<currentDigest>[a-f0-9]{64})"`,
+		},
+	})
+
+	// A second rule that reads the .deb's version: the deb datasource bumps one version, not two.
+	debVersionTwice := fixtureManagers(renovateManager{
+		description:  "fixture: the .deb's version, read again",
+		filePatterns: []string{`/^\.github/workflows/ci\.yml$/`},
+		matchStrings: []string{
+			`# renovate: datasource=(?<datasource>deb) depName=(?<depName>\S+)\s+BUBBLEWRAP_VERSION:\s*(?<currentValue>\S+)`,
+		},
+	})
+
+	// The release asset's annotation above a prose line of its own, over a .deb digest: the nearest
+	// annotation is the release asset's, so the value is that class and one rule must read it, where the line
+	// directly above it used to make it a .deb's and let it through.
+	underAnnotation := document + "  # renovate: datasource=deb depName=example-tool\n" +
+		"  EXAMPLE_VERSION: 2.1.0-1\n" +
+		"  # renovate: datasource=github-release-attachments depName=example/tool digestVersion=v2.1.0\n" +
+		"  # SHA-256 of example-tool_<version>_amd64.deb in noble-updates' Packages index.\n" +
+		fmt.Sprintf("  EXAMPLE_DEB_SHA256: %q\n", strings.Repeat("e", 64))
+
+	// The .deb's version line is not the nearest assignment above the digest: the version of another
+	// variable sits in between, and the first BUBBLEWRAP_VERSION of the file says nothing about this digest.
+	nearerVersion := strings.Replace(document,
+		"  # SHA-256 of bubblewrap_<version>_amd64.deb",
+		"  OTHER_VERSION: 9.9.9\n  # SHA-256 of bubblewrap_<version>_amd64.deb", 1)
 
 	cases := []struct {
 		name     string
@@ -678,6 +849,9 @@ func TestDigestPinAudit(t *testing.T) {
 		document string
 		findings int
 		want     []string
+		// kinds are the classes the case's document pins, all three when it sets none: a case whose
+		// finding is that a pin cannot be read still holds every class the other cases read.
+		kinds []digestPinKind
 	}{
 		{
 			name:     "well formed",
@@ -699,6 +873,13 @@ func TestDigestPinAudit(t *testing.T) {
 			want:     []string{"2 customManager matches capture the GitHub release asset's digest", "\"fixture: the same release asset's SHA-256, read again\""},
 		},
 		{
+			name:     "two rules match one pin, the second from a match that starts earlier",
+			managers: leadingContext,
+			document: document,
+			findings: 1,
+			want:     []string{"2 customManager matches capture the GitHub release asset's digest", "\"fixture: the same release asset's SHA-256, from a match with a leading context\""},
+		},
+		{
 			name:     "a rule matches the version but not the digest",
 			managers: versionOnly,
 			document: document,
@@ -711,6 +892,67 @@ func TestDigestPinAudit(t *testing.T) {
 			document: document + "  # SHA-256 of something nothing pins.\n  MYSTERY_SHA256: \"" + strings.Repeat("d", 64) + "\"\n",
 			findings: 1,
 			want:     []string{".github/workflows/ci.yml:13: the SHA-256 " + strings.Repeat("d", 64) + " is no pin this test reads"},
+		},
+		{
+			name:     "a release-asset annotation above a prose line over a .deb digest",
+			managers: managers,
+			document: underAnnotation,
+			findings: 1,
+			want:     []string{"the GitHub release asset's digest " + strings.Repeat("e", 64), "no customManager that scans .github/workflows/ci.yml captures"},
+		},
+		{
+			name:     "a container image's digest under a github-releases annotation",
+			managers: managers,
+			document: document + "  # renovate: datasource=github-releases depName=moby/buildkit\n" +
+				"  OTHER_BUILDKIT: v0.99.0@" + dockerDigestPrefix + strings.Repeat("f", 64) + "\n",
+			findings: 1,
+			want:     []string{"which names no docker"},
+		},
+		{
+			name:     "a rule captures the .deb digest as a digest",
+			managers: debDigestReader,
+			document: document,
+			findings: 1,
+			want:     []string{`captures the .deb digest ` + deb + ` as currentDigest`, `"fixture: the .deb download's SHA-256, read as a digest"`},
+		},
+		{
+			name:     "the .deb's version read by two rules",
+			managers: debVersionTwice,
+			document: document,
+			findings: 1,
+			want:     []string{"2 customManager matches capture the version beside the .deb digest", `"fixture: the .deb's version, read again"`},
+		},
+		{
+			name:     "the .deb's version annotation removed",
+			managers: managers,
+			document: strings.Replace(document, "  # renovate: datasource=deb depName=bubblewrap\n", "", 1),
+			findings: 1,
+			want:     []string{"BUBBLEWRAP_VERSION line beside the .deb digest", "annotation above it"},
+		},
+		{
+			name:     "the .deb's version line is not the nearest above the digest",
+			managers: managers,
+			document: nearerVersion,
+			findings: 1,
+			want:     []string{"has no BUBBLEWRAP_VERSION line above it in its block", `"OTHER_VERSION: 9.9.9"`},
+			// The .deb digest whose version cannot be read is the finding, so it is no pin the audit
+			// returns; the other two classes are untouched.
+			kinds: []digestPinKind{digestPinReleaseAsset, digestPinDocker},
+		},
+		{
+			name:     "an upper-case release-asset digest",
+			managers: managers,
+			document: document + "  # renovate: datasource=github-release-attachments depName=example/tool digestVersion=v1.0.0\n" +
+				"  EXAMPLE_SHA256: \"" + strings.Repeat("ABCDEF01", 8) + "\"\n",
+			findings: 1,
+			want:     []string{"no customManager that scans .github/workflows/ci.yml captures the GitHub release asset's digest"},
+		},
+		{
+			name:     "a run of hexadecimal digits that is no SHA-256",
+			managers: managers,
+			document: document + "  MYSTERY_" + strings.Repeat("a1", 64) + "\n",
+			findings: 1,
+			want:     []string{"is a run of 128 hexadecimal characters, want the 64 of a SHA-256"},
 		},
 	}
 
@@ -725,13 +967,18 @@ func TestDigestPinAudit(t *testing.T) {
 				kinds = append(kinds, pin.kind)
 			}
 
-			wantKinds := []digestPinKind{digestPinReleaseAsset, digestPinDocker, digestPinDeb}
-			if !slices.Equal(kinds, wantKinds) {
-				t.Fatalf("digestPinAudit classified the fixture's pins as %v, want %v: every case reads all three classes", kinds, wantKinds)
+			for _, kind := range []digestPinKind{digestPinReleaseAsset, digestPinDocker, digestPinDeb} {
+				if tc.kinds != nil && !slices.Contains(tc.kinds, kind) {
+					continue
+				}
+
+				if !slices.Contains(kinds, kind) {
+					t.Errorf("digestPinAudit classified the fixture's pins as %v, which holds no %s: every case reads all three classes", kinds, kind)
+				}
 			}
 
 			if len(findings) != tc.findings {
-				t.Fatalf("digestPinAudit reported %d findings, want %d: %v", len(findings), tc.findings, findings)
+				t.Errorf("digestPinAudit reported %d findings, want %d: %v", len(findings), tc.findings, findings)
 			}
 
 			for _, want := range tc.want {

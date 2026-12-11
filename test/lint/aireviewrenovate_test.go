@@ -3,6 +3,7 @@ package lint_test
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -15,6 +16,10 @@ import (
 // 7): JSON5, whose customManagers decide which pinned version Renovate finds and
 // bumps.
 const renovateConfigPath = ".github/renovate.json5"
+
+// renovateComment starts an annotation: the comment a customManager's matchString
+// begins at to read the pin below it.
+const renovateComment = "# renovate:"
 
 // aiReviewGenericManager is the text of the description of the customManager that
 // reads an annotated version pin: the `# renovate: datasource=... depName=...`
@@ -237,11 +242,94 @@ func renovateManagerScans(t *testing.T, m renovateManager, rel string) bool {
 }
 
 // renovateManager is one entry of customManagers: what it is for, the files it
-// reads and the regular expressions it reads them with.
+// reads, the regular expressions it reads them with and the strategy that decides
+// how those expressions combine.
 type renovateManager struct {
 	description  string
 	filePatterns []string
 	matchStrings []string
+	// strategy is the entry's matchStringsStrategy, empty when it sets none:
+	// Renovate's default, "any", reads every matchString on its own.
+	strategy string
+}
+
+// renovateFiles lists the files of the repository at root that match the
+// slash-separated globs, as paths from the root, in the order filepath.Glob
+// reads them.
+func renovateFiles(t *testing.T, root string, globs []string) []string {
+	t.Helper()
+
+	var files []string
+
+	for _, pattern := range globs {
+		matches, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(pattern)))
+		if err != nil {
+			t.Fatalf("list %s: %v", pattern, err)
+		}
+
+		for _, match := range matches {
+			rel, err := filepath.Rel(root, match)
+			if err != nil {
+				t.Fatalf("relative path of %s: %v", match, err)
+			}
+
+			files = append(files, filepath.ToSlash(rel))
+		}
+	}
+
+	return files
+}
+
+// renovateRepositoryFiles lists every file of the repository tree at root, as
+// slash-separated paths from it, in fs.WalkDir's lexical order: a
+// customManager's managerFilePatterns may be a regular expression, which no glob
+// lists the files for, so the files a manager reads are found by walking the tree
+// and asking it (renovateManagerScans). .git is no part of the tree a manager
+// reads.
+func renovateRepositoryFiles(t *testing.T, root string) []string {
+	t.Helper()
+
+	var files []string
+
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+
+		if d.IsDir() {
+			if d.Name() == ".git" {
+				return fs.SkipDir
+			}
+
+			return nil
+		}
+
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+
+		files = append(files, filepath.ToSlash(rel))
+
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("list the files of %s: %v", root, err)
+	}
+
+	return files
+}
+
+// renovateAnnotationColumn returns the column of the "#" that starts a
+// `# renovate:` line: the offset a customManager's match starts at to read the
+// pin below it. It returns -1 when the line is no annotation.
+func renovateAnnotationColumn(line string) int {
+	trimmed := strings.TrimLeft(line, " \t")
+	if !strings.HasPrefix(trimmed, renovateComment) {
+		return -1
+	}
+
+	return len(line) - len(trimmed)
 }
 
 // renovateCustomManagers returns the entries of customManagers in the repository's
@@ -267,10 +355,12 @@ func renovateCustomManagers(t *testing.T, root string) []renovateManager {
 }
 
 // parseCustomManagers reads the customManagers array of a Renovate JSON5 document:
-// each entry's description, its managerFilePatterns and its matchStrings. It
-// refuses a shape it does not follow rather than guess at it: a document that is
-// no object, a customManagers that is no array of objects, and an entry whose
-// description, managerFilePatterns or matchStrings is missing or of another type.
+// each entry's description, its managerFilePatterns, its matchStrings and its
+// matchStringsStrategy, which stays empty when the entry sets none. It refuses a
+// shape it does not follow rather than guess at it: a document that is no object,
+// a customManagers that is no array of objects, and an entry whose description,
+// managerFilePatterns or matchStrings is missing or of another type, or whose
+// matchStringsStrategy is no string.
 func parseCustomManagers(doc string) ([]renovateManager, error) {
 	tokens, err := json5Tokens(doc)
 	if err != nil {
@@ -316,6 +406,12 @@ func parseCustomManagers(doc string) ([]renovateManager, error) {
 
 		if manager.matchStrings, err = json5Strings(fields["matchStrings"]); err != nil {
 			return nil, fmt.Errorf("customManagers entry %d: matchStrings: %w", i+1, err)
+		}
+
+		if raw, ok := fields["matchStringsStrategy"]; ok {
+			if manager.strategy, ok = raw.(string); !ok {
+				return nil, fmt.Errorf("customManagers entry %d: matchStringsStrategy is no string", i+1)
+			}
 		}
 
 		managers = append(managers, manager)
