@@ -189,7 +189,10 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 		t.Run(role.name, func(t *testing.T) {
 			t.Parallel()
 
-			var leftAlone []string
+			// Both lists start empty rather than nil: cmp.Diff tells a nil slice from the empty one it is compared
+			// with, so a nil list would report a diff for every role the moment the table above held, whether or not
+			// the role's list left a command alone.
+			leftAlone := make([]string, 0, len(refused))
 
 			for _, command := range refused {
 				if len(piEnvDenyMatches(role.patterns, command)) == 0 {
