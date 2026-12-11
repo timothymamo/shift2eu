@@ -323,6 +323,44 @@ var (
 		`elif [ "${rc}" -ne 0 ]; then, on a line of its own: govulncheck -format json exits 0 whatever it finds, so every non-zero exit is the tool that failed (PRD #175 milestone 2, ADR 0040)`)
 	govulncheckExcuse = command(`(?m)^[ \t]*elif \[ "\$\{rc\}" -ne 0 \] &&`,
 		`a govulncheck branch that excuses a non-zero exit: govulncheck -format json exits 0 whatever it finds (3 is its text mode's), so no exit but 0 is a finding (PRD #175 milestone 2, ADR 0040)`)
+
+	// Issue #944: govulncheck loads the module with go/packages, whose x/tools
+	// probes the go on PATH with a GO111MODULE=off go list that switches no
+	// toolchain, so the runner image's older Go answered and go.mod's standard
+	// library failed to type-check. The install step puts the toolchain go.mod's
+	// go line fetched first on PATH, after the govulncheck install (a go install
+	// pkg@version looks up its module's deprecation through the proxy), and
+	// every later go command of the job switches nothing.
+	govulncheckInstall = command(regexp.QuoteMeta(`go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"`),
+		`go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}": the pinned govulncheck, installed before the job's GOTOOLCHAIN=local and PATH hold (issue #944)`)
+	goRootRead = command(wholeLine(`goroot="$(GOTOOLCHAIN="go${gomod_go}" go env GOROOT)"`),
+		`goroot="$(GOTOOLCHAIN="go${gomod_go}" go env GOROOT)", on a line of its own: the GOROOT of go.mod's Go, never of the runner image's own Go nor of a version written out (issue #944)`)
+	goRootGuard = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(`if [ "$(GOTOOLCHAIN=local "${goroot}/bin/go" env GOVERSION)" != "go${gomod_go}" ]`),
+		`if [ "$(GOTOOLCHAIN=local "${goroot}/bin/go" env GOVERSION)" != "go${gomod_go}" ]`,
+		`::error title=Audit checks::the go on PATH is not go.mod's go${gomod_go}: see runbook step 11`)
+	goRootPath = command(wholeLine(`echo "${goroot}/bin" >> "${GITHUB_PATH}"`),
+		`echo "${goroot}/bin" >> "${GITHUB_PATH}", on a line of its own: go.mod's Go first on PATH for every later step, so go/packages' GO111MODULE=off probe reads it (issue #944)`)
+	goToolchainLocal = command(wholeLine(`echo "GOTOOLCHAIN=local" >> "${GITHUB_ENV}"`),
+		`echo "GOTOOLCHAIN=local" >> "${GITHUB_ENV}", on a line of its own: no later go command of the job switches to another Go (issue #944)`)
+
+	// The self-test (issue #944): the source scan's exact command, run once in
+	// the module-download step, so a govulncheck that cannot load the module
+	// with go.mod's Go fails the run with a message of its own.
+	selfTest = command(wholeLine(`GOFLAGS=-mod=readonly GOPROXY=off timeout 8m govulncheck -format json ./... > /dev/null 2> "${RUNNER_TEMP}/results/govulncheck/selftest.stderr" || rc=$?`),
+		`GOFLAGS=-mod=readonly GOPROXY=off timeout 8m govulncheck -format json ./... > /dev/null 2> "${RUNNER_TEMP}/results/govulncheck/selftest.stderr" || rc=$?, on a line of its own: `+
+			`the source scan's exact command and its own 8 minutes (row 3), no -scan package or -scan module, its findings to /dev/null and its stderr in the results directory (issue #944)`)
+	selfTestScan = command(`(?m)^[^\n#]*govulncheck [^\n]*-scan[ =]`,
+		`govulncheck with -scan in the module-download step: the self-test runs the source scan's exact command, which reads the module's symbols (issue #944)`)
+	selfTestBranch = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(`if [ "${rc}" -ne 0 ]`),
+		`if [ "${rc}" -ne 0 ]`,
+		`::error title=Audit checks::govulncheck could not load the checkout's packages with go.mod's Go: see runbook step 11`)
+	goModMinor = command(wholeLine(`gomod_minor="$(printf '%s\n' "${gomod_go}" | cut -d. -f1,2)"`),
+		`gomod_minor="$(printf '%s\n' "${gomod_go}" | cut -d. -f1,2)", on a line of its own: go.mod's language version, which the release tags end with (issue #944)`)
+	releaseTagsProbe = command(wholeLine(`tags="$(GO111MODULE=off go list -e -f '{{context.ReleaseTags}}' -- unsafe)"`),
+		`tags="$(GO111MODULE=off go list -e -f '{{context.ReleaseTags}}' -- unsafe)", on a line of its own: the probe go/packages makes, which switches no toolchain (issue #944)`)
+	releaseTagsGuard = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(`if [ "${tags##* }" != "go${gomod_minor}]" ]`),
+		`if [ "${tags##* }" != "go${gomod_minor}]" ]`,
+		`::error title=Audit checks::the GO111MODULE=off probe reports another Go than go.mod's go${gomod_minor}: see runbook step 11`)
 	// gitleaks exits 1 both on a leak and on an error unless told otherwise, so
 	// its run is told --exit-code 2 and only 2 is a finding.
 	gitleaksExitCode = command(`(?m)^[ \t]*timeout \S+ gitleaks git [^\n]* --exit-code 2 [^\n]*$`,
@@ -1743,12 +1781,18 @@ var auditJobs = []auditJob{
 			// follow-up to issue #918 will derive the list from every curl in the
 			// step.
 			{
-				name: "Download the pinned tools and verify their checksums", runs: []auditCommand{checksumCheck}, guardsChecksums: true,
+				name: "Download the pinned tools and verify their checksums", guardsChecksums: true,
+				runs:      []auditCommand{checksumCheck, govulncheckInstall, goRootRead, goRootGuard, goRootPath, goToolchainLocal},
+				order:     []auditCommand{govulncheckInstall, goRootRead, goRootGuard, goRootPath, goToolchainLocal},
 				downloads: []string{"gitleaks", "osv-scanner", "zizmor", "actionlint"},
 			},
+			// The module download, then the self-test of the source scan and
+			// the GO111MODULE=off probe, each held to go.mod's Go (issue #944).
 			{
-				name: "Download the Go modules",
-				runs: []auditCommand{modDownload},
+				name:    "Download the Go modules",
+				runs:    []auditCommand{modDownload, selfTest, selfTestBranch, goModMinor, releaseTagsProbe, releaseTagsGuard},
+				refuses: []auditCommand{selfTestScan},
+				order:   []auditCommand{modDownload, selfTest, selfTestBranch, goModMinor, releaseTagsProbe, releaseTagsGuard},
 			},
 			{
 				name:    "govulncheck",
@@ -2095,10 +2139,26 @@ var auditJobs = []auditJob{
 }
 
 // auditAppPermissionPrefix starts every permission-* input of
-// actions/create-github-app-token. The App token step holds none: the token
-// inherits exactly the App's installation permissions (ADR 0040, Decision 1;
-// issue #632).
+// actions/create-github-app-token, compared with the key lower-cased: GitHub
+// Actions reads an input's name without regard to case (issue #634).
 const auditAppPermissionPrefix = "permission-"
+
+// auditScheduleCron is the one cron of on: schedule: monthly, 04:17 UTC on the
+// 3rd (PRD #175 milestone 3, ADR 0040, "The cadence and the values derived from
+// it").
+const auditScheduleCron = "17 4 3 * *"
+
+// auditAppPermissions are the exact permission-* inputs the App token step
+// asks for, each write, and no other: the four the report needs, contents for
+// the report's branch, pull requests for its PR, issues for the tracking
+// issue, repository advisories for the draft advisory (issue #634; ADR 0040,
+// Decision 1). The App's own installation grants still bound the token.
+var auditAppPermissions = []string{
+	"permission-contents",
+	"permission-pull-requests",
+	"permission-issues",
+	"permission-repository-advisories",
+}
 
 // auditReadWhere says, for each credential and variable, where the workflow
 // reads it: the one place a message names.
@@ -2166,7 +2226,9 @@ var auditPin = mustCompile(`^([A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+)@([0-9a-f]{40})(?
 // AuditWorkflow returns a message for every way src, the scheduled security
 // audit's workflow, departs from the shape PRD #175 milestone 2 and ADR 0040
 // give it (test/architecture/internal/check/auditworkflow_test.go writes it
-// out): a workflow_dispatch with no inputs as its only trigger, the one guard
+// out): a workflow_dispatch with no inputs and the one schedule cron of PRD
+// #175 milestone 3 as its only triggers, the App token's four permission-*
+// inputs, each write (issue #634), the one guard
 // condition in every job and in the concurrency group, read-only scopes, three
 // jobs whose steps are a closed list in order, two ciphertexts and no other
 // hand-off, every secret and variable read in exactly one place, and every
@@ -2253,6 +2315,7 @@ type auditReader struct {
 // container is given (containerRules).
 func (a *auditReader) lineRules() {
 	model := a.jobLines("model")
+	checks := a.jobLines("checks")
 	fetch := a.stepLines("model", auditFetchStep)
 	inDocker := false
 
@@ -2274,6 +2337,10 @@ func (a *auditReader) lineRules() {
 			a.r.fail("line %d: %q traces its commands (set -x), which prints the values they expand to the public log", num, trimmed)
 		}
 
+		if checks[num] {
+			a.checksToolchain(num, line, trimmed)
+		}
+
 		if model[num] {
 			if m := auditModelTools.FindStringSubmatch(line); m != nil {
 				a.r.fail("line %d: the model job runs %s (%q): it runs no check, no container and no release code, which are the checks job's (ADR 0040)", num, m[1], trimmed)
@@ -2288,6 +2355,55 @@ func (a *auditReader) lineRules() {
 		}
 
 		inDocker = a.containerRules(num, line, inDocker)
+	}
+}
+
+// auditToolchainSet matches a GOTOOLCHAIN= assignment and its value, quoted
+// or not.
+var auditToolchainSet = mustCompile(`GOTOOLCHAIN="?([^\s"';&|)]*)`)
+
+// auditToolchains are the only GOTOOLCHAIN values of the checks job (issue
+// #944): local, which switches no toolchain, and go.mod's Go as the install
+// step read it, never auto, which lets go/packages' GO111MODULE=off probe read
+// another Go, nor a version written out, which Renovate cannot move with
+// go.mod's go line.
+var auditToolchains = []string{"local", "go${gomod_go}"}
+
+// auditToolchainEnvKey matches an env: entry that sets GOTOOLCHAIN, a step's
+// or a job's, and its value, quoted or not.
+var auditToolchainEnvKey = mustCompile(`^\s*["']?GOTOOLCHAIN["']?\s*:\s*["']?([^\s"'#]*)`)
+
+// auditJobEnvEntryDepth is the indent of a job-level env: entry (jobs:, the
+// job's key, env:, the entry, two spaces each); a step's env: entry sits
+// deeper.
+const auditJobEnvEntryDepth = 6
+
+// checksToolchain refuses a GOTOOLCHAIN on a checks job line that is neither
+// of auditToolchains, and an env: entry that sets GOTOOLCHAIN to anything but
+// local: the entry sets it for every go command of its step, and an env:
+// value is no shell, so go${gomod_go} there would be the literal text, never
+// go.mod's Go. The refusal names the env: the entry stands in: the job's, an
+// entry at auditJobEnvEntryDepth, or a step's, any entry deeper.
+func (a *auditReader) checksToolchain(num int, line, trimmed string) {
+	if m := auditToolchainEnvKey.FindStringSubmatch(line); m != nil {
+		if m[1] != "local" {
+			where := "the checks job's env:"
+			if len(line)-len(strings.TrimLeft(line, " ")) > auditJobEnvEntryDepth {
+				where = "a checks step's env:"
+			}
+
+			a.r.fail("line %d: %s sets GOTOOLCHAIN: %s (%q), want local: one Go in the job, go.mod's, never auto, which lets go/packages' GO111MODULE=off probe read another Go, "+
+				"nor a version written out, which Renovate cannot move with go.mod's go line (issue #944)", num, where, m[1], trimmed)
+		}
+
+		return
+	}
+
+	for _, m := range auditToolchainSet.FindAllStringSubmatch(line, -1) {
+		if !slices.Contains(auditToolchains, m[1]) {
+			a.r.fail("line %d: the checks job sets GOTOOLCHAIN=%s (%q), want local or go${gomod_go}: one Go in the job, go.mod's, never auto, which lets go/packages' GO111MODULE=off probe read another Go, "+
+				"nor a version written out, which Renovate cannot move with go.mod's go line (issue #944)", num, m[1], trimmed)
+		}
 	}
 }
 
@@ -3038,9 +3154,15 @@ func (a *auditReader) schema(lines []yamlread.Line) {
 	}
 }
 
-// triggers checks on:: workflow_dispatch alone, with nothing below it.
+// triggers checks on:: workflow_dispatch, with nothing below it, and the one
+// schedule entry (PRD #175 milestone 3, ADR 0040).
 func (a *auditReader) triggers(e yamlread.Entry) {
-	on := a.keys(a.r.block(e, "on"), "on", []string{"workflow_dispatch"}, []string{"workflow_dispatch"})
+	want := []string{"workflow_dispatch", "schedule"}
+	on := a.keys(a.r.block(e, "on"), "on", want, want)
+
+	if s, ok := on["schedule"]; ok {
+		a.schedule(s)
+	}
 
 	dispatch, ok := on["workflow_dispatch"]
 	if !ok {
@@ -3064,6 +3186,37 @@ func (a *auditReader) triggers(e yamlread.Entry) {
 
 	for _, d := range entries {
 		a.r.fail("line %d: on: workflow_dispatch holds %q, want nothing: the dispatch takes no inputs, so no caller chooses a value of the run", d.Num, d.Key)
+	}
+}
+
+// schedule checks on: schedule: exactly one entry, whose only key is cron and
+// whose value is auditScheduleCron: the one cadence the publish core's gap threshold
+// accounts for (PRD #175 milestone 3, ADR 0040; test/architecture's
+// TestAuditScheduleGapThreshold derives the threshold from it).
+func (a *auditReader) schedule(e yamlread.Entry) {
+	const path = "on: schedule"
+
+	block := a.r.block(e, path)
+	if block == nil {
+		return
+	}
+
+	items, err := yamlread.Sequence(block)
+	if err != nil {
+		a.r.fail("%s: %v", path, err)
+
+		return
+	}
+
+	if len(items) != 1 {
+		a.r.fail("line %d: %s holds %d cron entries, want exactly one, cron: '%s': the one cadence the gap threshold accounts for", e.Num, path, len(items), auditScheduleCron)
+
+		return
+	}
+
+	entry := a.r.exactKeys(items[0].Lines, path+": entry", "cron")
+	if c, ok := entry["cron"]; ok {
+		a.exact(c, path+": cron", auditScheduleCron, ": monthly, 04:17 UTC on the 3rd, the cadence the gap threshold accounts for")
 	}
 }
 
@@ -3677,8 +3830,8 @@ func (a *auditReader) upload(with yamlread.Entry, path, artifact string) {
 }
 
 // appToken checks the App token step's with:: the App's client ID and key, and
-// no permission-* input, so the token inherits exactly the App's installation
-// permissions (ADR 0040, Decision 1; issue #632).
+// exactly the four permission-* inputs of auditAppPermissions, each write
+// (ADR 0040, Decision 1; issue #634).
 func (a *auditReader) appToken(with yamlread.Entry, path string, want *auditStep) {
 	if want == nil {
 		return
@@ -3699,10 +3852,13 @@ func (a *auditReader) appToken(with yamlread.Entry, path string, want *auditStep
 	}
 }
 
-// appPermissions refuses every permission-* input of the App token step's
-// with:, each with its own reason, and returns their keys, so that withKeys
-// does not refuse them a second time as unknown keys. A with: that is missing
-// or no mapping is left to withKeys to report.
+// appPermissions checks every permission-* input of the App token step's
+// with:, the key lower-cased before the prefix check: one outside
+// auditAppPermissions as written (a case variant included) is refused, each
+// of the four must be there, and each must be write. It returns every
+// permission-* key it read, so that withKeys does not refuse one a second time
+// as an unknown key. A with: that is missing or no mapping is left to withKeys
+// to report.
 func (a *auditReader) appPermissions(with yamlread.Entry, path string) []string {
 	if with.Num == 0 {
 		return nil
@@ -3713,17 +3869,56 @@ func (a *auditReader) appPermissions(with yamlread.Entry, path string) []string 
 		return nil
 	}
 
-	entries, err := yamlread.Mapping(lines)
-	if err != nil {
+	if len(lines) == 0 {
 		return nil
+	}
+
+	// The keys are read off the block's own lines first, since the mapping
+	// reader refuses an upper-case key outright: a case variant must still be
+	// refused by this rule, by name (issue #634).
+	entries, mapErr := yamlread.Mapping(lines)
+	read := make(map[string]yamlread.Entry, len(entries))
+
+	for _, e := range entries {
+		read[e.Key] = e
 	}
 
 	var found []string
 
-	for _, e := range entries {
-		if strings.HasPrefix(e.Key, auditAppPermissionPrefix) {
-			found = append(found, e.Key)
-			a.r.fail("line %d: %s: with: holds %s: the step asks for no permission-* input, so the token inherits exactly the App's installation permissions; a permission the App does not hold fails the mint (run 45780739586), and the App's own setup bounds what the token can do (ADR 0040, Decision 1)", e.Num, path, e.Key)
+	want := strings.Join(auditAppPermissions, ", ")
+
+	for _, l := range lines {
+		if l.Indent != lines[0].Indent {
+			continue
+		}
+
+		key, _, ok := strings.Cut(l.Text, ":")
+		if !ok || !strings.HasPrefix(strings.ToLower(key), auditAppPermissionPrefix) {
+			continue
+		}
+
+		found = append(found, key)
+
+		if !slices.Contains(auditAppPermissions, key) {
+			a.r.fail("line %d: %s: with: holds %s: the step asks for exactly %s, each write, as written: GitHub Actions reads an input's name without regard to case, so another case is another way to ask (issue #634; ADR 0040, Decision 1)", l.Num, path, key, want)
+
+			continue
+		}
+
+		if e, ok := read[key]; ok {
+			a.exact(e, path+": with: "+key, "write", ": the report's writes need write and nothing else (issue #634)")
+		}
+	}
+
+	// A with: the mapping reader refuses is withKeys' to report, and so is
+	// every key it then cannot see.
+	if mapErr != nil {
+		return found
+	}
+
+	for _, key := range auditAppPermissions {
+		if !slices.Contains(found, key) {
+			a.r.fail("%s: with: holds no %s: the step asks for exactly %s, each write (issue #634; ADR 0040, Decision 1)", path, key, want)
 		}
 	}
 

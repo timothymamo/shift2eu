@@ -73,6 +73,14 @@
 // what the core built and returns errors of the core's classes, which never
 // carry an API response, a finding's text or a count of private findings.
 //
+// It reads the staleness check's inputs (ReadStaleness, PRD #175 milestone
+// 3): files the caller's own gh and git wrote, a process substitution's pipe
+// included, each capped; it runs nothing for them, and refuses an input it
+// cannot read, a shallow-clone answer other than exactly true or false and a
+// state that is no one state word of the workflows API included, with
+// ErrStalenessInput, so the check fails closed. A shallow clone itself it
+// hands to the core, which decides it.
+//
 // It reads no environment variable: what it needs of the step's environment,
 // gh's token included, reaches it in its Config from ci/auditpublish.
 package github

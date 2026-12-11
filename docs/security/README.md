@@ -1,7 +1,7 @@
 # Security
 
 How `shift2eu`'s security is checked beyond each change's review: a scheduled audit of the whole
-repository and of the latest published release ([not running yet](#the-scheduled-audit)), how its
+repository and of the latest published release ([monthly](#the-scheduled-audit)), how its
 findings are disclosed, how to verify a release yourself, and where the dated audit reports are. To
 report a vulnerability, follow the [security policy](../../SECURITY.md).
 
@@ -12,10 +12,10 @@ Every change is reviewed as a diff: each unit's security audit, the AI reviewer
 the maintainer's approval, and gosec, govulncheck and CodeQL in CI. The scheduled audit looks at what no
 diff shows: the whole tree on `main` and its git history, and the **latest published release** (the CLI's
 release archives, `checksums.txt`, its signed image, the image's attestations and SBOM), as an attacker
-would. It is planned in PRD #175 ([`prds/175-scheduled-security-audit.md`](../../prds/175-scheduled-security-audit.md))
+would. It is specified in PRD #175 ([`prds/175-scheduled-security-audit.md`](../../prds/175-scheduled-security-audit.md))
 and recorded in [ADR 0040](../adr/0040-audit-the-repository-and-the-latest-release-on-a-schedule.md).
 
-- **Cadence: monthly**, on the 3rd of each month at 04:17 UTC, once the schedule is enabled. The
+- **Cadence: monthly**, on the 3rd of each month at 04:17 UTC. The
   maintainer can also start a run by hand at any time, for example after a release. This page is the one
   user-facing page that states the cadence; every other document links here.
   [ADR 0040](../adr/0040-audit-the-repository-and-the-latest-release-on-a-schedule.md) records it, with
@@ -27,8 +27,9 @@ and recorded in [ADR 0040](../adr/0040-audit-the-repository-and-the-latest-relea
 - **A model triages, a script decides.** The checks run with no model. A model, Claude, triages their
   results in a sandbox with no network for its commands; a model-free script then decides what is public
   and makes every write.
-- **Not running yet.** The audit's workflow and its first run come in the PRD's later milestones. Until
-  the first run, no report exists.
+- **Running.** The maintainer started the first runs by hand; the monthly schedule was enabled after the
+  first report was reviewed and merged (PRD #175 milestone 3). A schedule that has gone quiet is reported
+  to the maintainer, who re-enables it.
 
 ## How findings are disclosed
 
@@ -65,8 +66,7 @@ Each run adds one report, in its own file, named `docs/security/audits/YYYY-MM-D
 UTC date, then the GitHub Actions run ID. A second run on the same day adds a file of its own. Names start
 with the date, so they sort by date, and the directory [`audits/`](audits/) lists every report in that
 order (on GitHub, the directory view lists them by name, oldest first): that listing is the index, so
-a new report needs no edit to this page, and two reports' pull requests never conflict. No report exists
-yet; the first comes with the audit's first run.
+a new report needs no edit to this page, and two reports' pull requests never conflict.
 
 Every report follows [the report template](audits/TEMPLATE.md): a summary; its scope (commit, release tag,
 tool versions, model); the public findings; whether private findings exist; the coverage of each check;

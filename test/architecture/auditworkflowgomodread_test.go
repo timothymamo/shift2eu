@@ -220,14 +220,18 @@ func auditPrintableASCIIProblemOf(subject, whole string) string {
 }
 
 // auditModulesLineShapes are the exact line shapes the checks job's "Download the
-// Go modules" step may hold (issue #713): the shell's strict-mode line, the guard
-// that fails the run when the value the install step checked never reached the
-// step, the line that takes that value, the module download (the tools module's
-// went with tools/go.mod, docs/adr/0057), and the three
-// checks that hold every Go command after them to it, with their ::error, exit 1
-// and fi lines. This file runs the whole step under make test, so every line of it
-// must match one of these in full, and nothing else: a list of words that fetch
-// cannot bound a script this test runs, as a curl line in the step proved.
+// Go modules" step may hold (issues #713 and #944): the shell's strict-mode line,
+// the guard that fails the run when the value the install step checked never
+// reached the step, the line that takes that value, the module download (the tools
+// module's went with tools/go.mod, docs/adr/0057), the three checks that hold every
+// Go command after them to it, the self-test that runs the source scan's command
+// with its findings thrown away and the check that fails the run when it cannot
+// load the checkout, and the GO111MODULE=off release-tags probe with the check
+// that fails the run when it reports another Go than go.mod's - each with its
+// ::error, exit 1 and fi lines. This file runs the whole step under make test, so
+// every line of it must match one of these in full, and nothing else: a list of
+// words that fetch cannot bound a script this test runs, as a curl line in the
+// step proved.
 var auditModulesLineShapes = []auditFragmentLineShape{
 	{
 		name:    "the shell's strict mode",
@@ -270,8 +274,32 @@ var auditModulesLineShapes = []auditFragmentLineShape{
 		pattern: regexp.MustCompile(`^if \[ "\$\{built##\* \}" != "\$\{want\}" \]; then$`),
 	},
 	{
+		name:    "the results directory the self-test writes its stderr to",
+		pattern: regexp.MustCompile(`^mkdir -p "\$\{RUNNER_TEMP\}/results/govulncheck"$`),
+	},
+	{
+		name:    "the self-test of the source scan",
+		pattern: regexp.MustCompile(`^GOFLAGS=-mod=readonly GOPROXY=off timeout 8m govulncheck -format json \./\.\.\. > /dev/null 2> "\$\{RUNNER_TEMP\}/results/govulncheck/selftest\.stderr" \|\| rc=\$\?$`),
+	},
+	{
+		name:    "the check that the self-test loaded the checkout's packages",
+		pattern: regexp.MustCompile(`^if \[ "\$\{rc\}" -ne 0 \]; then$`),
+	},
+	{
+		name:    "the read of go.mod's language version",
+		pattern: regexp.MustCompile(`^gomod_minor="\$\(printf '%s\\n' "\$\{gomod_go\}" \| cut -d\. -f1,2\)"$`),
+	},
+	{
+		name:    "the GO111MODULE=off release-tags probe",
+		pattern: regexp.MustCompile(`^tags="\$\(GO111MODULE=off go list -e -f '\{\{context\.ReleaseTags\}\}' -- unsafe\)"$`),
+	},
+	{
+		name:    "the check that the probe reports go.mod's Go",
+		pattern: regexp.MustCompile(`^if \[ "\$\{tags##\* \}" != "go\$\{gomod_minor\}\]" \]; then$`),
+	},
+	{
 		name:    "the ::error of a check",
-		pattern: regexp.MustCompile(`^echo "::error title=[A-Za-z0-9 ]+::([^"$\x60\\]|\$\{want\})*"$`),
+		pattern: regexp.MustCompile(`^echo "::error title=[A-Za-z0-9 ]+::([^"$\x60\\]|\$\{(want|gomod_minor)\})*"$`),
 	},
 	{
 		name:    "the exit 1 of a check",
@@ -282,6 +310,18 @@ var auditModulesLineShapes = []auditFragmentLineShape{
 		pattern: regexp.MustCompile(`^fi$`),
 	},
 }
+
+// auditReleaseTagsProbe matches the one go list the modules step may run (issue
+// #944): the probe go/packages makes of the go on PATH, run directly so that the
+// step fails when the probe reports another Go than go.mod's. Every other go list
+// there stays refused: go.mod's Go is read once, by the install step (issue #713).
+var auditReleaseTagsProbe = regexp.MustCompile(`^tags="\$\(GO111MODULE=off go list -e -f '\{\{context\.ReleaseTags\}\}' -- unsafe\)"$`)
+
+// auditReleaseTagsProbeArgs is that probe's argument list as the fake go command
+// of TestAuditGoModulesStepTakesTheInstallStepsCheckedValue records it. It reads
+// no go.mod, so it is the one go list the modules step may run (issues #713 and
+// #944).
+const auditReleaseTagsProbeArgs = "list -e -f {{context.ReleaseTags}} -- unsafe"
 
 // auditStepLineOf returns line trimmed of its leading and trailing ASCII spaces
 // and tabs, which is how bash reads a blank, and false for a line that holds a
@@ -366,7 +406,9 @@ var auditGoModulesValueAssignment = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*
 
 // auditGoListCommand matches a go list in a step's script: the command that reads
 // go.mod's go line, which only the install step runs, with GOWORK=off and its own
-// checks (issue #713).
+// checks (issue #713). The one go list any other step may hold is the
+// GO111MODULE=off release-tags probe, which reads no go.mod, and
+// auditReleaseTagsProbe matches that line exactly (issue #944).
 var auditGoListCommand = regexp.MustCompile(`\bgo list\b`)
 
 // auditGoModGoShapeCheck returns the if block between a step's read of go.mod's Go
@@ -497,9 +539,11 @@ func auditGoModulesStep(steps []auditJobStep) (auditJobStep, bool) {
 // Go from the install step's checked value (issue #713): the version reaches the
 // shell through the job's environment and no ${{ }} expression, the step runs no
 // go list of its own - which the install step alone runs, with GOWORK=off and the
-// checks that fail the run on what it read - and a guard above the first use fails
-// the run with its own ::error and exit 1 when the value is unset or empty, in the
-// ${gomod_go:-} form that set -u cannot end the step on first. No line above that
+// checks that fail the run on what it read, the GO111MODULE=off release-tags
+// probe it holds exactly being the one exception (issue #944) - and a guard above
+// the first use fails the run with its own ::error and exit 1 when the value is
+// unset or empty, in the ${gomod_go:-} form that set -u cannot end the step on
+// first. No line above that
 // guard reads the value, whichever form the read takes: a default of its own above
 // the guard is a read the guard has not checked yet, so the step holds no shape
 // for one.
@@ -517,8 +561,8 @@ func auditGoModulesStepFromEnv(t *testing.T, step auditJobStep) []string {
 			continue
 		}
 
-		if auditGoListCommand.MatchString(trimmed) {
-			problems = append(problems, fmt.Sprintf(`%s runs %q: go.mod's Go is read once, by the install step, which reads it with GOWORK=off and fails the run when the read gives nothing, more than one line or no Go version. A second go list here has no GOWORK=off and no check of its own, so a failed read ends this step with no message and an empty one fails the run with a misleading %q. Read ${gomod_go} from the job's environment instead (issue #713)`, where, trimmed, "the go command is not go.mod's"))
+		if auditGoListCommand.MatchString(trimmed) && !auditReleaseTagsProbe.MatchString(trimmed) {
+			problems = append(problems, fmt.Sprintf(`%s runs %q: go.mod's Go is read once, by the install step, which reads it with GOWORK=off and fails the run when the read gives nothing, more than one line or no Go version. A second go list here has no GOWORK=off and no check of its own, so a failed read ends this step with no message and an empty one fails the run with a misleading %q. The one go list the step may run is the GO111MODULE=off release-tags probe, tags="$(GO111MODULE=off go list -e -f '{{context.ReleaseTags}}' -- unsafe)", which reads no go.mod (issue #944). Read ${gomod_go} from the job's environment instead (issue #713)`, where, trimmed, "the go command is not go.mod's"))
 		}
 	}
 
@@ -1145,9 +1189,13 @@ func auditWriteFakeProgram(t *testing.T, dir, name, body string) {
 // install step, through the job's environment: a step that never received it -
 // unset or empty - fails the run with its own ::error and exit 1, and the value
 // the install step checked lets the step through past its guard, after which its
-// go commands run with no go list of their own. The step's lines are held to the
-// exact shapes the step uses before any of them runs, so this test runs nothing
-// the step does not do (issues #710 and #713).
+// go commands run with no go list of their own but the GO111MODULE=off
+// release-tags probe (issue #944). That probe answers with the go on PATH's
+// release tags: one that ends in another Go than go.mod's minor fails the run,
+// and so does a self-test whose govulncheck cannot load the checkout's packages.
+// The step's lines are held to the exact shapes the step uses before any of them
+// runs, so this test runs nothing the step does not do (issues #710, #713 and
+// #944).
 func TestAuditGoModulesStepTakesTheInstallStepsCheckedValue(t *testing.T) {
 	t.Parallel()
 
@@ -1169,9 +1217,12 @@ func TestAuditGoModulesStepTakesTheInstallStepsCheckedValue(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		value     string
-		unset     bool // the install step's write never happened, so the job's environment holds no gomod_go at all
+		unset     bool   // the install step's write never happened, so the job's environment holds no gomod_go at all
+		selfTest  bool   // the self-test's govulncheck cannot load the checkout's packages
+		tags      string // the release tags the GO111MODULE=off probe answers with, when the case answers with others than the matching ones
 		wantError bool
 		wantFail  bool
+		wantIn    string // the workflow command the run's log must hold
 	}{
 		{
 			name:      "a job that never set the value fails the run with its own ::error",
@@ -1183,6 +1234,22 @@ func TestAuditGoModulesStepTakesTheInstallStepsCheckedValue(t *testing.T) {
 			name:      "an empty value fails the run with its own ::error",
 			wantError: true,
 			wantFail:  true,
+		},
+		{
+			name:      "a self-test that cannot load the checkout's packages fails the run with its own ::error",
+			value:     "1.27.4",
+			selfTest:  true,
+			wantError: true,
+			wantFail:  true,
+			wantIn:    "::error title=Audit checks::govulncheck could not load the checkout's packages with go.mod's Go",
+		},
+		{
+			name:      "a GO111MODULE=off probe that reports another Go fails the run with its own ::error",
+			value:     "1.27.4",
+			tags:      "[go1.20 go1.21 go1.22]",
+			wantError: true,
+			wantFail:  true,
+			wantIn:    "::error title=Audit checks::the GO111MODULE=off probe reports another Go than go.mod's go1.27",
 		},
 		{
 			name:  "the value the install step checked lets the step through",
@@ -1197,8 +1264,13 @@ func TestAuditGoModulesStepTakesTheInstallStepsCheckedValue(t *testing.T) {
 
 			// A go command that downloads nothing: it records how it was
 			// called, answers the step's own questions with the Go the
-			// checks pass, and fails a go list, which the install step
-			// alone runs.
+			// checks pass, and answers the GO111MODULE=off release-tags
+			// probe with the case's tags (issues #713 and #944).
+			tags := tc.tags
+			if tags == "" {
+				tags = "[go1.20 go1.21 go1.27]"
+			}
+
 			auditWriteFakeProgram(t, dir, "go",
 				"printf '%s\\n' \"$*\" >> '"+calls+"'\n"+
 					"case \"$1\" in\n"+
@@ -1206,9 +1278,22 @@ func TestAuditGoModulesStepTakesTheInstallStepsCheckedValue(t *testing.T) {
 					"  -C) exit 0 ;;\n"+
 					"  env) printf '%s\\n' 'go1.27.4' ;;\n"+
 					"  version) printf '%s\\n' '/tmp/bin/govulncheck: go1.27.4' ;;\n"+
-					"  list) printf '%s\\n' '0.0.0'; exit 1 ;;\n"+
+					"  list) printf '%s\\n' '"+tags+"' ;;\n"+
 					"esac")
-			auditWriteFakeProgram(t, dir, "govulncheck", `printf '%s\n' 'Go: go1.27.4'`)
+
+			// A govulncheck that names go.mod's Go and, unless the case
+			// says otherwise, runs the self-test's scan over nothing, as
+			// the real tool runs it over the checkout (issue #944).
+			selfTest := ":"
+			if tc.selfTest {
+				selfTest = "exit 1"
+			}
+
+			auditWriteFakeProgram(t, dir, "govulncheck",
+				"case \"$1\" in\n"+
+					"  -format) "+selfTest+" ;;\n"+
+					"  *) printf '%s\\n' 'Go: go1.27.4' ;;\n"+
+					"esac")
 
 			env := []string{
 				"PATH=" + dir + ":/usr/bin:/bin",
@@ -1259,13 +1344,22 @@ func TestAuditGoModulesStepTakesTheInstallStepsCheckedValue(t *testing.T) {
 			}
 
 			for _, call := range strings.Split(strings.TrimSpace(string(recorded)), "\n") {
-				if strings.HasPrefix(call, "list") {
-					t.Errorf("the go command the step ran was called as %q: go.mod's Go is read once, by the install step, with GOWORK=off and the checks that fail the run on what it read, and this step takes that value from the job's environment (issue #713)", call)
+				if strings.HasPrefix(call, "list") && call != auditReleaseTagsProbeArgs {
+					t.Errorf("the go command the step ran was called as %q: go.mod's Go is read once, by the install step, with GOWORK=off and the checks that fail the run on what it read, and this step takes that value from the job's environment. The one go list the step may run is the GO111MODULE=off release-tags probe, %q, which reads no go.mod (issues #713 and #944)",
+						call, auditReleaseTagsProbeArgs)
 				}
 			}
 
+			if tc.wantIn != "" && !strings.Contains(stdout.String(), tc.wantIn) {
+				t.Errorf("the step printed %q, want it to hold %q: a step that fails must fail with the workflow command that names its cause, and the one this case breaks is the self-test's or the probe's own (issue #944)",
+					strings.TrimSpace(stdout.String()), tc.wantIn)
+			}
+
 			if tc.wantFail {
-				if strings.TrimSpace(string(recorded)) != "" {
+				// The guard is the step's first check, and the empty value
+				// is what fails it: no go command of the step has run yet
+				// (issue #713).
+				if tc.value == "" && strings.TrimSpace(string(recorded)) != "" {
 					t.Errorf("the fake go command was called as %q with gomod_go %q (%s): the guard that the install step's checked value reached this step comes before the module downloads, so a step that never received it runs no go command at all (issue #713)",
 						strings.TrimSpace(string(recorded)), tc.value, tc.name)
 				}
@@ -1459,7 +1553,10 @@ func auditGoModGoSteps(install, modules []string) []auditJobStep {
 // is a case here. The modules step is held to one rule too: every line above its
 // guard that reads gomod_go is refused, whichever form the read takes, and a line
 // is a comment only where bash reads one, so a line led by a byte that is no blank
-// to bash reads the value the guard has not checked yet.
+// to bash reads the value the guard has not checked yet. A go list there is a
+// second read of go.mod's Go, refused as that: the GO111MODULE=off release-tags
+// probe the step holds since issue #944 is the one exception, and a probe that
+// differs from it in a word is no probe and stays refused.
 func TestAuditGoModGoOncePerJobRejectsALoosenedShapeOrWrite(t *testing.T) {
 	t.Parallel()
 
@@ -1522,6 +1619,32 @@ func TestAuditGoModGoOncePerJobRejectsALoosenedShapeOrWrite(t *testing.T) {
 				auditGoModulesStepLines[:1],
 				[]string{"\u00a0# ${gomod_go}"},
 				auditGoModulesStepLines[1:],
+			),
+			want: 1,
+		},
+		{
+			name:    "a second read of go.mod's Go in the modules step",
+			install: auditGoModGoShapeCheckLines,
+			modules: slices.Concat(
+				auditGoModulesStepLines,
+				[]string{`gomod_minor="$(GOWORK=off go list -m -f '{{.GoVersion}}')"`},
+			),
+			want: 1,
+		},
+		{
+			name:    "the GO111MODULE=off release-tags probe, which reads no go.mod",
+			install: auditGoModGoShapeCheckLines,
+			modules: slices.Concat(
+				auditGoModulesStepLines,
+				[]string{`tags="$(GO111MODULE=off go list -e -f '{{context.ReleaseTags}}' -- unsafe)"`},
+			),
+		},
+		{
+			name:    "a go list that only looks like the release-tags probe, in its module mode",
+			install: auditGoModGoShapeCheckLines,
+			modules: slices.Concat(
+				auditGoModulesStepLines,
+				[]string{`tags="$(GO111MODULE=on go list -e -f '{{context.ReleaseTags}}' -- unsafe)"`},
 			),
 			want: 1,
 		},

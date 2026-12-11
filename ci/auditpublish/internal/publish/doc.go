@@ -20,7 +20,13 @@
 // RenderAdvisory: the only text that holds a finding's evidence) and reads
 // and sets the status line an advisory tracks its finding by
 // (ParseAdvisoryStatus, SetAdvisoryStatus, AdvisoryFingerprint),
-// flags a gap in the schedule against GapThresholdDays, scans every text it
+// flags a gap in the schedule against GapThresholdDays, decides whether the
+// schedule is stale against the same threshold (CheckStaleness: the
+// workflow's state, its schedule trigger, its latest counted run or, without
+// one, the clone's depth and the commit that added the schedule, each date
+// within a day's clock skew ahead, at a time its caller passes; it names a
+// state only when it is one the workflows API reports, and tells any other as
+// an unknown state, never its value; PRD #175 milestone 3), scans every text it
 // would publish for tokens, keys and encoded runs, and maps each outcome to an
 // exit code and one summary line that holds no finding's text: the class's
 // words and the failed check's, from the fixed list of checks (FailedCheck,

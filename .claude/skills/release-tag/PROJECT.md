@@ -76,6 +76,28 @@ the GoReleaser release run, the signed image and the site's deploy.
      would reach every workflow.
    On a mismatch, report it and stop. A 403 on any of these reads is a maintainer check you could not
    make: say so in the report and go on.
+   **The audit schedule's staleness check** (PRD #175 milestone 3, ADR 0040). GitHub disables a public
+   repository's scheduled workflows after 60 days without activity, and a skipped schedule fails nothing,
+   so every release checks that the monthly audit still runs. Run it read-only from your worktree:
+   ```bash
+   git fetch origin main
+   F=.github/workflows/scheduled-security-audit.yml
+   R=repos/timothymamo/shift2eu/actions/workflows/scheduled-security-audit.yml
+   go run ./ci/auditpublish staleness \
+     -workflow <(git show origin/main:$F) \
+     -state <(gh api $R --jq .state) \
+     -runs <(gh api "$R/runs?event=schedule&per_page=100") \
+     -added <(git log --format=%cI -S'schedule:' origin/main -- $F) \
+     -shallow <(git rev-parse --is-shallow-repository)
+   ```
+   The staleness check fails (exit 1) when the workflow is not active, main's file has no schedule trigger, the latest scheduled run that was not cancelled is more than 38 days old, or, with no such run, the commit that added the schedule is.
+   It also fails on a run or commit date more than a day in the future, on a shallow clone with no such
+   run, and on an empty read of the workflow's state (named as an empty read), and fails closed
+   (`audit schedule unknown`) on an input it cannot read: one gh or git could not write, or a state that
+   is no single API word. A command line it cannot use exits 9; that is the command's mistake, not the
+   schedule's: fix the command and run it again, and notify no one. A failure does not stop the release: report its one line to the maintainer as something to act
+   on, with runbook step 9 in `docs/dev-environment.md` ("9. Keep the schedule alive"), whose re-enable
+   and run are the maintainer's alone. Never enable, disable or start the workflow yourself.
    **The gate check** (PRD #161) is `make gate-check` (`mk/gate-check.mk`), which runs agents-host's
    `protect-main-check.sh` rendered for shift2eu; until issue #918 this repository held that check as
    `dev/protect-main-check.sh`, which an agent could run with the App's token. Ask the maintainer to
