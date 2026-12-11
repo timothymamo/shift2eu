@@ -1,0 +1,119 @@
+name: Cosign pin
+
+# verify-cosign-pin (issue #943, ADR 0040): the scheduled audit downloads cosign-linux-amd64 at COSIGN_VERSION
+# and refuses it unless its SHA-256 is COSIGN_SHA256 (.github/workflows/scheduled-security-audit.yml). That pin
+# is what makes the audit's cosign authentic, and cosign is the tool that verifies the release's signatures, so
+# this job checks the pin itself against what sigstore/cosign signed, reading both values from the audit
+# workflow (no second copy of the pin):
+#   1. The release's cosign_checksums.txt is verified with its Sigstore bundle (cosign_checksums.txt.sigstore.json)
+#      against the identity sigstore/cosign's own installation documentation names: the keyless signing account
+#      keyless@projectsigstore.iam.gserviceaccount.com, issuer https://accounts.google.com (cosign's releases are
+#      signed from Google Cloud Build, not from a GitHub workflow, so no tag is in the certificate). The cosign
+#      that checks it comes from sigstore/cosign-installer, pinned by digest, which verifies the cosign it
+#      installs: never the binary under test.
+#   2. Because the certificate names no tag, the signed file must hold the line for this version's
+#      cosign-linux-amd64_<version>_linux_amd64.sbom.json, so a checksums file of another release cannot vouch
+#      for the pin; its one line for exactly cosign-linux-amd64 must equal COSIGN_SHA256.
+#   3. The asset is downloaded from the tag and its SHA-256 must equal the pin, and gh release verify-asset
+#      checks GitHub's signed release attestation that this digest is an asset of the release at that tag.
+# It runs on every pull request, so the maintainer can make it a required status check without leaving other
+# PRs waiting for it (a path-filtered workflow never reports on PRs outside its paths, so it could not be
+# required); the weekly run catches an asset replaced under a tag already pinned, which Renovate reports only
+# as a digest PR.
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/scheduled-security-audit.yml
+      - .github/workflows/cosign-pin.yml
+  pull_request:
+  schedule:
+    - cron: "0 6 * * 1" # Mondays, with the Security workflow
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-cosign-pin:
+    name: Verify the cosign pin
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Verify COSIGN_SHA256 against cosign's signed release
+        env:
+          # gh release verify-asset reads the release and its attestation through the API (public data).
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          wf=.github/workflows/scheduled-security-audit.yml
+          audit="$(cat "${wf}")"
+          # Sets REPLY to the value of <key> in the audit workflow, which must be set on exactly one line
+          # ("<key>: <value>", the value optionally in double quotes) and match <regex>. Not called in
+          # $(...), so the error reaches the log and exit stops the step.
+          pin() { # <key> <regex> <what it should be>
+            local lines
+            lines="$(printf '%s\n' "${audit}" | grep -E "^[[:space:]]*${1}:" || true)"
+            if [ -z "${lines}" ] || [ "$(printf '%s\n' "${lines}" | wc -l)" -ne 1 ]; then
+              echo "::error file=${wf}::${1} is missing or set more than once"
+              exit 1
+            fi
+            REPLY="$(printf '%s\n' "${lines}" | sed -E "s/^[[:space:]]*${1}:[[:space:]]*//; s/^\"(.*)\"[[:space:]]*\$/\\1/; s/[[:space:]]+\$//")"
+            if ! [[ "${REPLY}" =~ $2 ]]; then
+              # The value itself is not printed: it could hold a newline and a workflow command.
+              echo "::error file=${wf}::${1} is not ${3}"
+              exit 1
+            fi
+          }
+          pin COSIGN_VERSION '^v[0-9]+\.[0-9]+\.[0-9]+$' "a release tag like v1.2.3"
+          version="${REPLY}"
+          pin COSIGN_SHA256 '^[0-9a-f]{64}$' "a SHA-256 in lowercase hex"
+          digest="${REPLY}"
+          cosign version
+          gh --version
+          dir="${RUNNER_TEMP}/cosign-pin"
+          mkdir -p "${dir}"
+          base="https://github.com/sigstore/cosign/releases/download/${version}"
+          sums=cosign_checksums.txt
+          asset=cosign-linux-amd64
+          # Worst case 3 downloads x (120 + 60) s = 540 s, below the job's 10 minutes (issue #795).
+          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 20 --max-time 120 --retry-max-time 60 -o "${dir}/${sums}" "${base}/${sums}"
+          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 20 --max-time 120 --retry-max-time 60 -o "${dir}/${sums}.sigstore.json" "${base}/${sums}.sigstore.json"
+          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 20 --max-time 120 --retry-max-time 60 -o "${dir}/${asset}" "${base}/${asset}"
+          if ! cosign verify-blob --bundle "${dir}/${sums}.sigstore.json" \
+            --certificate-identity keyless@projectsigstore.iam.gserviceaccount.com \
+            --certificate-oidc-issuer https://accounts.google.com "${dir}/${sums}"; then
+            echo "::error file=${wf}::cosign ${version}: ${sums} is not signed by sigstore/cosign's release signing identity"
+            exit 1
+          fi
+          sbom="${asset}_${version#v}_linux_amd64.sbom.json"
+          if [ "$(awk -v f="${sbom}" '$2 == f' "${dir}/${sums}" | wc -l)" -ne 1 ]; then
+            echo "::error file=${wf}::the signed ${sums} names no ${sbom}: it is not the checksums file of cosign ${version}"
+            exit 1
+          fi
+          want="$(awk -v f="${asset}" '$2 == f { print $1 }' "${dir}/${sums}")"
+          if ! [[ "${want}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error file=${wf}::the signed ${sums} has no single SHA-256 line for ${asset}"
+            exit 1
+          fi
+          if [ "${digest}" != "${want}" ]; then
+            echo "::error file=${wf}::COSIGN_SHA256 is ${digest}, but the signed ${sums} of cosign ${version} gives ${asset} the SHA-256 ${want}"
+            exit 1
+          fi
+          echo "${asset}: COSIGN_SHA256 matches the signed ${sums} of cosign ${version}"
+          if ! echo "${digest}  ${dir}/${asset}" | sha256sum --check --strict -; then
+            echo "::error file=${wf}::the ${asset} asset of cosign ${version} does not have the SHA-256 COSIGN_SHA256 pins"
+            exit 1
+          fi
+          if ! gh release verify-asset "${version}" "${dir}/${asset}" -R sigstore/cosign; then
+            echo "::error file=${wf}::GitHub's release attestation does not vouch for ${asset} in cosign ${version}"
+            exit 1
+          fi

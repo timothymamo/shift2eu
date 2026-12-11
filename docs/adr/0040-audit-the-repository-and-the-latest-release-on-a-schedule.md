@@ -5303,7 +5303,9 @@ reads or names it any more (`vm-tools.yml`, the VM's own check, aside):
   counterpart any more. Its authenticity now rests on the asset hash Renovate takes from the release
   and on the review of the PR that moves it, whose note asks to compare it with the digest GitHub
   lists for the `cosign-linux-amd64` asset. `COSIGN_VERSION` is held equal to `release.yml`'s
-  `cosign-release` by a test in `test/architecture`.
+  `cosign-release` by a test in `test/architecture`. *Amended 2026-12-11 (issue #943):* it is signature-verified
+  again, by `.github/workflows/cosign-pin.yml`; see "Amendment: COSIGN_SHA256 is checked against cosign's signed
+  release".
 - **Supply-chain reads.** The `git diff` of the dependency files no longer lists `dev/lima.yaml`: it
   covers `go.mod`, `go.sum`, `tools/`, `Dockerfile`, the workflows, the Claude Code pin and
   `infra/tofu.yaml`.
@@ -5483,3 +5485,52 @@ reviewer, the audit is now their one user: `claude-code-launcher-importers` name
 launcher's forbidigo groups are renamed `claude-code-launcher-env` and `claude-code-launcher-one-process`, and
 `claude-code-pin.yml` no longer watches `ai-review.yml` and now watches the scheduled audit's workflow, which reads
 the pin and runs the installer. agent-ci pins its own CLI. The decision stands.
+
+## Amendment: COSIGN_SHA256 is checked against cosign's signed release (issue #943, 2026-12-11)
+
+*Context.* Since issue #916, `COSIGN_SHA256` in the scheduled audit rested only on the hash Renovate takes from
+the release and on the review of the PR that moves it ("cosign's digest is no longer signature-verified"
+above). cosign is the tool the audit verifies the release's signatures with, so a wrong binary would weaken
+every later check of the run.
+
+*Decision.* A workflow of its own, `.github/workflows/cosign-pin.yml` ("Cosign pin", job "Verify the cosign
+pin"), checks the pin. It reads `COSIGN_VERSION` and `COSIGN_SHA256` from the audit's workflow, never from a
+second copy, and refuses a key that is missing, set on more than one line, or not a tag like `v1.2.3` and a
+lowercase 64-digit hex digest. Then:
+
+1. It downloads the release's `cosign_checksums.txt` and its Sigstore bundle,
+   `cosign_checksums.txt.sigstore.json`, and verifies them with `cosign verify-blob --bundle` against the
+   identity sigstore/cosign's installation documentation names: `keyless@projectsigstore.iam.gserviceaccount.com`,
+   issuer `https://accounts.google.com`. cosign's releases are signed from Google Cloud Build, not from a GitHub
+   workflow (the v3.1.6 bundle's certificate holds that address and issuer and no repository or tag), so the
+   GitHub-workflow identity the task first suggested does not exist. The cosign that verifies comes from
+   `sigstore/cosign-installer`, pinned by digest as `infra-tools.yml` and `release.yml` pin it, which checks the
+   cosign it installs: never the binary under test.
+2. Because the certificate names no tag, the signed file must hold exactly one line for
+   `cosign-linux-amd64_<version>_linux_amd64.sbom.json`, so the signed checksums file of another release cannot
+   vouch for the pin, and its one line for exactly `cosign-linux-amd64` must equal `COSIGN_SHA256`.
+3. It downloads the asset from the tag, requires its SHA-256 to equal the pin, and runs
+   `gh release verify-asset <version> <asset> -R sigstore/cosign`: GitHub's signed release attestation that a
+   file of this digest is an asset of the release at that tag (sigstore/cosign publishes one; it is a release
+   attestation, not build provenance, so `gh attestation verify` with a signer workflow does not apply).
+
+Every download is `curl -fsSL --proto '=https' --tlsv1.2` with timeouts and retries into a fresh directory under
+`RUNNER_TEMP`, and the job holds `contents: read` alone under a workflow-level `permissions: {}`.
+
+*Triggers.* The job runs on every pull request, not only on those that change the pin, on a push to `main` that
+changes either workflow, and weekly (Mondays 06:00 UTC, with the Security workflow). A `paths:`-filtered
+`pull_request` trigger reports nothing on the PRs outside its paths, and a required check that never reports
+blocks them, so only an unfiltered trigger lets the maintainer make "Verify the cosign pin" a required status
+check, as `infra-tools.yml` did for OpenTofu's pins (issue #422). It takes well under a minute. The weekly run
+catches an asset replaced under a tag already pinned. Whether to require the check is the maintainer's decision;
+until then, a Renovate PR that moves cosign fails a visible check when the new digest is not the one cosign signed.
+
+*Proof.* The step's script was run outside Actions against the real v3.1.6 release: it passes for the current
+pin, and fails with a wrong digest (another asset's, from the same signed file), with `COSIGN_VERSION` set to
+v3.1.5 while the digest stays v3.1.6's, with a malformed version, with an uppercase digest, and with the key set
+twice.
+
+*Consequences.* A PR that moves `COSIGN_SHA256` to a digest the release did not sign fails "Verify the cosign
+pin". The check trusts sigstore's Google signing identity and GitHub's release attestations; if a later cosign
+release stops publishing the bundle, the versioned SBOM line or the release attestation, the job fails closed and
+this amendment is revisited. The decision stands.
