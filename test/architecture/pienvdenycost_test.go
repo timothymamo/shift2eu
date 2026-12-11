@@ -129,19 +129,22 @@ type piPatternShapeException struct {
 	name string // the entry of the file the exception is for, as piEnvDenyEntries names it: patterns[5], reviewerPatterns[0]
 	rule string // the rule piPatternSuperLinearShapes refuses the entry by
 	at   string // the sub-expression the finding prints, as piPatternShape.at holds it: the finding accepted, not its rule
-	why  string // why the entry is accepted today: why the rule's finding is a false positive for that pattern
+	why  string // why the entry is accepted today: why the rule's finding is a false positive for that pattern, or, where node measures it slow, the measurement and the reason it is accepted anyway
 }
 
-// piPatternShapeExceptions are the findings the two lists are accepted with today (issue #939): seven findings of six
-// patterns, each of them found while the shape check replaced the measured one, and each a false positive of a rule for
-// the pattern that holds it rather than a cost node measures: the two compgen-arm findings of patterns[5], the `/proc`
-// run of patterns[9], the `systemctl ... show ... otelcol` pair of patterns[37], the bounded `t` cluster of
-// patterns[43], the option cluster of reviewerPatterns[0], and the `${...}` run of reviewerPatterns[12]. Each says why
-// it is a false positive, with the pair the probe measured (a node run under .scratch/, never a committed test: no
-// default test reads a clock); patterns[37]'s says too why the rewrite the rule asks for costs a verdict, an exact one
-// needing a word-level complement the lists' bounds cannot hold.
+// piPatternShapeExceptions are the findings the two lists are accepted with today (issue #939): eight findings of seven
+// patterns, each of them found while the shape check replaced the measured one, and each accepted with the reason its
+// pattern keeps it: the two compgen-arm findings of patterns[5], the `/proc` run of patterns[9], the
+// `systemctl ... show ... otelcol` pair of patterns[37], the bounded `t` cluster of patterns[43], the option cluster of
+// reviewerPatterns[0], the `${...}` run of reviewerPatterns[12] and the option run of the `hash ... -p` pattern,
+// reviewerPatterns[22]. Most are false positives of a rule for the pattern that holds it rather than a cost node
+// measures; reviewerPatterns[12]'s is not, and says so, with the reason it is accepted anyway (round 6 of issue #957).
+// Each says why with the node measurement behind it (a node run under .scratch/, never a committed test: no default test
+// reads a clock); patterns[37]'s and reviewerPatterns[22]'s say too why the rewrite the rule asks for costs a verdict,
+// an exact one needing a word-level complement or a byte-level one that the lists' bounds cannot hold.
 //
-// The four findings node measured super-linearly are not recorded here: the `[A-Za-z]*e[A-Za-z]*` flag cluster of
+// The four findings node measured super-linearly and issue #959 rewrites are not recorded here: the `[A-Za-z]*e[A-Za-z]*`
+// flag cluster of
 // patterns[6] and the same cluster in reviewerPatterns[0]'s config arm, the `[A-Za-z]*t[A-Za-z]*` cluster of
 // reviewerPatterns[24]'s status arm, and the run after reviewerPatterns[9]'s options. Issue #959 rewrites those four
 // patterns so that their cost over the commands the 32 KiB cases pin grows at most linearly, and
@@ -187,7 +190,13 @@ var piPatternShapeExceptions = []piPatternShapeException{
 		name: "reviewerPatterns[12]",
 		rule: piPatternShapeUnanchored,
 		at:   "[^\\n\\}]*",
-		why:  "the `\\$\\{` arm's `[^\\n\\}]*` inside a `${...}`: the run can consume the `{` the start is pinned to, so the rule reads every expansion of a command of `${a`s as one scanning to the next `}`. node measures the pattern linear there, 0.24 ms at 8 KiB against 0.93 ms at 32 KiB of `${a` repeated (a scratch probe), the `${...}` it must find bounding each scan: a false positive of the rule",
+		why:  "the `\\$\\{` arm's `[^\\n\\}]` run inside a `${...}`: the run can consume the `{` the start is pinned to, so the rule reads every expansion of a command of `${`s as one scanning to the next `}`. This one is not a false positive: node measures the pattern quadratic there, 18 ms at 8 KiB against 230 to 380 ms at 32 KiB of `${` repeated (round 6's audit of issue #957, a scratch probe), and the growth is the square of the command's length. It is accepted with that measured, and not as linear: the extension refuses a command over 32 KiB unread, which bounds the input, and the measured cost there stays under half a second per command; and no verdict-preserving rewrite exists in Go's `regexp`, which has no lookahead: `\\{[^{}\\n]*\\}` stops refusing `${a{b}`, and a `{0,512}` bound around the run stops refusing a longer expansion, both commands the arm must still read. The finding is accepted with this record and the pattern is not rewritten (issue #939, round 6 of issue #957)",
+	},
+	{
+		name: "reviewerPatterns[22]",
+		rule: piPatternShapeMultipliedRuns,
+		at:   "[^\\n&;\\|]{0,512} ... [\\t ] ... [\"'\\\\]* ... - ... [\"'A-Z\\\\a-z]{0,16}",
+		why:  "the `hash ... -p` pattern's optional 512-byte run before the quoted `-` cluster, a false positive of the rule (round 6 of issue #957): the run holds every byte the cluster's `[\"'A-Z\\\\a-z]{0,16}` can take, so the rule counts the 513 splits of the run times the 17 lengths of the cluster, while every split but the run's own length needs a `[\\t ]` and a `-` right after it and ends the attempt where it finds none. node measures the pattern linear over the command of that shape, `hash -` and a run of a's repeated: best of three, 0.83 ms at 8 KiB against 3.0 ms at 32 KiB, the worst input found, about four times the 8 KiB cost. An exact linear rewrite does not fit the lists' bounds either: every byte of the `-` cluster's text is a byte the 512-byte run takes, so no delimiter can stand between them, and a delimited chain of at most eight levels stops refusing a `-p` after more than eight dashes or words, a command the pattern must still read. The finding is accepted with this record and the pattern is not rewritten (issue #957)",
 	},
 }
 
@@ -230,9 +239,9 @@ func TestPiPatternShapeExceptionsAreRecorded(t *testing.T) {
 		entries[entry.name] = entry.pattern
 	}
 
-	// The count is the decision this test records: six patterns of the two lists hold seven findings today, and a new one is
+	// The count is the decision this test records: seven patterns of the two lists hold eight findings today, and a new one is
 	// a shape to fix in .pi/deny-env-printing.json rather than a line to add here.
-	if want := 7; len(piPatternShapeExceptions) != want {
+	if want := 8; len(piPatternShapeExceptions) != want {
 		t.Errorf("piPatternShapeExceptions holds %d entries, and the two lists hold %d findings today: a new exception is a decision to record in this test and an issue to fix the pattern, and an entry that is gone has to leave the list (issue #939)",
 			len(piPatternShapeExceptions), want)
 	}

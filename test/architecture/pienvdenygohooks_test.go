@@ -416,6 +416,11 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 		// subcommand would refuse them in a task.
 		"go run env GOENV | xargs cp /tmp/e",
 		"go test env GOENV | xargs cp /tmp/e",
+		// The same two words in a substitution (round 6 of issue #957): `go run x env GOENV` runs the package x with
+		// `env` and `GOENV` as its own arguments, so the substitution reports what x prints and the copy writes no env
+		// file - only `go env` prints the path - and the command stays allowed, while the substitution's go word with
+		// `env` right after it is refused above.
+		"cp /tmp/e $(go run x env GOENV)",
 	}
 
 	// The one answer the list gives that is not a judgment on the command but the bound every pattern of a linear shape
@@ -487,6 +492,14 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 		// table with the ADR's list amended.
 		"go env 'x;y' GOENV | xargs cp /tmp/e",
 		"cp /tmp/e $(go env '(' GOENV)",
+		// The substitution arm's word budget (round 6 of issue #957; ADR 0044's "stays open" list, which names it):
+		// the arm reads up to eight words between the `$(` and the go word, so a substitution that puts more than
+		// eight before it - here ten, where any one of them could be a package or a value - hides the `go env GOENV`
+		// it holds from every pattern of a linear shape, while bash runs the go command and hands the copy the path it
+		// prints. The budget is the bound of a shape the check accepts, so this row stays allowed and pins it as
+		// finding E's 600 bytes do: a later rewrite that does refuse the command moves its row to the refused table
+		// consciously, with ADR 0044's list amended, rather than by a pattern widening under this test.
+		"cp /tmp/e $(a b c d e f g h i j go env GOENV)",
 	}
 
 	piEnvDenyUniqueRows(t, "the commands both of pi's roles refuse for the go command's hooks (issue #957)", refused)
