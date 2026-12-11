@@ -940,6 +940,62 @@ func TestDigestPinAudit(t *testing.T) {
 		digestFixtureManagers()[1],
 	}
 
+	// A rule whose container image's version group starts at the value's quote, `"[^"@]+` over
+	// `BUILDKIT_VERSION: "v0.35.1@sha256:<digits>"`: Renovate's currentValue is then the tag with the value's
+	// opening quote, no tag of the image, so it finds no version to bump and the digest beside it goes stale.
+	// The other two pins stay read, by a rule that reads the .deb's version on its own.
+	dockerVersionQuoted := []renovateManager{
+		digestFixtureManagers()[0],
+		{
+			description:  "fixture: the container image's value, its version captured with the value's quote",
+			filePatterns: []string{`/^\.github/workflows/ci\.yml$/`},
+			matchStrings: []string{
+				`# renovate: datasource=docker depName=(?<depName>\S+)\s+BUILDKIT_VERSION:\s*(?<currentValue>"[^"@]+)@(?<currentDigest>sha256:[a-f0-9]{64})`,
+			},
+		},
+		{
+			description:  "fixture: the .deb's version",
+			filePatterns: []string{`/^\.github/workflows/ci\.yml$/`},
+			matchStrings: []string{
+				`# renovate: datasource=deb depName=(?<depName>\S+)\s+BUBBLEWRAP_VERSION:\s*(?<currentValue>\S+)`,
+			},
+		},
+	}
+
+	// A rule whose .deb version group starts at the value's quote, `"[^"]+"` over
+	// `BUBBLEWRAP_VERSION: "0.9.0-1ubuntu0.3"`: Renovate's currentValue is then the version with its quotes,
+	// no version the download can be checked against, so the digest beside it is never replaced. The other two
+	// pins stay read, by a rule that reads the container image's annotated value on its own.
+	debVersionQuoted := []renovateManager{
+		digestFixtureManagers()[0],
+		{
+			description:  "fixture: the container image's annotated value",
+			filePatterns: []string{`/^\.github/workflows/ci\.yml$/`},
+			matchStrings: []string{
+				`# renovate: datasource=docker depName=(?<depName>\S+)\s+BUILDKIT_VERSION:\s*"?(?<currentValue>[^"\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})`,
+			},
+		},
+		{
+			description:  "fixture: the .deb's version, its group starting at the value's quote",
+			filePatterns: []string{`/^\.github/workflows/ci\.yml$/`},
+			matchStrings: []string{
+				`# renovate: datasource=deb depName=bubblewrap\s+BUBBLEWRAP_VERSION:\s*(?<currentValue>"[^"]+")`,
+			},
+		},
+	}
+
+	// The document's container image value written with a quote around it, the form a quoted YAML value takes:
+	// the pin is the same tag and digest, now where a rule's currentValue group can capture the quote too.
+	quotedImage := strings.Replace(document,
+		"  BUILDKIT_VERSION: v0.35.1@"+docker+"\n",
+		"  BUILDKIT_VERSION: \"v0.35.1@"+docker+"\"\n", 1)
+
+	// The document's .deb version written with a quote around it, as the quoted YAML value above the digest's
+	// comment block: the pin is the same version, now where a rule's currentValue group can capture the quote.
+	quotedDebVersion := strings.Replace(document,
+		"  BUBBLEWRAP_VERSION: 0.9.0-1ubuntu0.3\n",
+		"  BUBBLEWRAP_VERSION: \"0.9.0-1ubuntu0.3\"\n", 1)
+
 	// The release asset's annotation above a prose line of its own, over a .deb digest: the nearest
 	// annotation is the release asset's, so the value is that class and one rule must read it, where the line
 	// directly above it used to make it a .deb's and let it through.
@@ -1067,6 +1123,20 @@ func TestDigestPinAudit(t *testing.T) {
 			document: document,
 			findings: 1,
 			want:     []string{"reads the version beside it as \"v0.12\", want \"v0.12.0\""},
+		},
+		{
+			name:     "a rule captures the container image's version with the value's quote",
+			managers: dockerVersionQuoted,
+			document: quotedImage,
+			findings: 1,
+			want:     []string{`reads the version beside it as "\"v0.35.1", want "v0.35.1"`},
+		},
+		{
+			name:     "a rule captures the .deb's version with its quotes",
+			managers: debVersionQuoted,
+			document: quotedDebVersion,
+			findings: 1,
+			want:     []string{"no customManager captures the version beside the .deb digest"},
 		},
 		{
 			name:     "the .deb's version annotation removed",
