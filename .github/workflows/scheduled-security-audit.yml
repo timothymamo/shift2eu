@@ -6,16 +6,23 @@ name: Scheduled security audit
 # job, whose committed, model-free program alone holds the audit App's token and files the report.
 # Nothing else crosses between the jobs: no job output, no cache, no other artifact.
 #
-# Only the maintainer starts a run, by hand, on main, on a run's first attempt: the guard condition in
-# every job's if: and in the concurrency group. The schedule is milestone 3's: this file has none
-# (test/architecture/auditgap_test.go holds that), and test/architecture's TestScheduledSecurityAuditWorkflow
-# holds the rest of it to check.AuditWorkflow, step by step. Do not start it before PR 5c merges (runbook
-# step 7 in docs/dev-environment.md). The checks job runs rows 1 to 11 and 13 to 16 of ADR 0040's table;
+# A run starts on the monthly schedule or by the maintainer's hand, on main, on a run's first attempt:
+# the guard condition in every job's if: and in the concurrency group. The schedule is milestone 3's,
+# enabled after the first report (ADR 0040): test/architecture/auditgap_test.go holds its cron to the
+# publish core's gap threshold, and test/architecture's TestScheduledSecurityAuditWorkflow holds the
+# rest of this file to check.AuditWorkflow, step by step. The release-tag and dispatch skills' staleness
+# check (go run ./ci/auditpublish staleness) fails when the schedule has gone quiet (runbook step 9 in
+# docs/dev-environment.md). The checks job runs rows 1 to 11 and 13 to 16 of ADR 0040's table;
 # a row that cannot run names itself in its results' not-run.txt, and a check that times out in
 # limits.txt, so the result reports it "not run", never "clean".
 on:
   # No inputs: a dispatch is the maintainer's, with nothing to fill in.
   workflow_dispatch:
+  # Monthly, 04:17 UTC on the 3rd: the only place the cadence is set and the
+  # only trigger that is no dispatch (PRD #175 milestone 3, ADR 0040, "The
+  # cadence and the values derived from it").
+  schedule:
+    - cron: '17 4 3 * *'
 
 # Nothing through GITHUB_TOKEN writes: the audit App's token files the report.
 permissions: {}
@@ -2441,9 +2448,12 @@ jobs:
             exit 1
           fi
       # The audit App's token, minted here alone, for this repository alone (no
-      # owner: or repositories: input). It asks for no permission-* input: the
-      # token inherits exactly the App's installation permissions, which the
-      # App's own setup bounds (ADR 0040, Decision 1; issue #632).
+      # owner: or repositories: input). It asks for exactly the four permissions
+      # the report needs, each write, and no other, so the token holds no more
+      # than the report's writes even if the App is granted more (ADR 0040,
+      # Decision 1; issue #634). If GitHub's token API refuses one of them, the
+      # fallback is ADR 0040's one documented revert: drop the four
+      # permission-* lines here and in check.AuditWorkflow's allow list.
       - name: Mint the audit App's token
         timeout-minutes: 5
         id: app
@@ -2451,6 +2461,10 @@ jobs:
         with:
           client-id: ${{ vars.AUDIT_APP_CLIENT_ID }}
           private-key: ${{ secrets.AUDIT_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+          permission-repository-advisories: write
       - name: Publish the report
         timeout-minutes: 20
         env:

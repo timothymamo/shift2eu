@@ -196,8 +196,10 @@ Arrows are imports. They point inwards only:
   standard packages, no `os` or `net`, and no package of the product). Its entry point
   `ci/auditpublish` (ADR 0040, "The publish program's GitHub side") reads its inputs through one
   `os.LookupEnv` and prints one line; its subcommands are `artifacts`, the run's artifact check,
-  `image`, the release and image-digest check on a read-only client, and `publish`, which files the
-  report's pull request and the issues of the previous report's findings. Its GitHub side, the library `ci/auditpublish/internal/github`, runs `gh` and gitleaks by
+  `image`, the release and image-digest check on a read-only client, `publish`, which files the
+  report's pull request and the issues of the previous report's findings, and `staleness`, the
+  release-tag and dispatch skills' check that the monthly schedule still runs, which reads files the
+  caller's own `gh` and `git` wrote and holds no token (PRD #175 milestone 3). Its GitHub side, the library `ci/auditpublish/internal/github`, runs `gh` and gitleaks by
   absolute path with environments of its own, and sends every GitHub call through one function that
   checks it against a fixed table of endpoints and request bodies before `gh` runs (every advisory
   `state` `draft`; no merge, review, CVE, tag, release or other branch). The entry point is held to named

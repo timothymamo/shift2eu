@@ -31,6 +31,6 @@ enough.
 
 ## Audit reports
 
-Besides each change's review, the repository and its latest release will be audited on a schedule once
-the audit is enabled; it is not running yet. Its state, how it will work and disclose its findings, and,
-once it runs, its dated reports are in [Security](docs/security/README.md).
+Besides each change's review, the repository and its latest release are audited on a schedule. Its
+cadence, how it works and discloses its findings, and its dated reports are in
+[Security](docs/security/README.md).

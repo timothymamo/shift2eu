@@ -1,6 +1,7 @@
 // Command auditpublish is the scheduled security audit's publish program
 // (PRD #175 milestone 2, ADR 0040, "The publish program's GitHub side"), run
-// by the audit workflow's model and publish jobs. It has three subcommands:
+// by the audit workflow's model and publish jobs. It has four subcommands,
+// the workflow's three and the skills' staleness check:
 //
 //   - artifacts -job model|publish -gh <path> -tmp <dir>: lists the run's
 //     artifacts and fails unless they are exactly the ones the job expects;
@@ -19,6 +20,17 @@
 //     as the run's first advisory write publishes the report as not filed
 //     and ends with outcome 5; one refused after an earlier advisory write
 //     ends with outcome 8, before the report.
+//   - staleness -workflow <path> -state <path> -runs <path> -added <path>
+//     -shallow <path>: the release-tag and dispatch skills' check that the
+//     audit's schedule still runs (PRD #175 milestone 3, ADR 0040). It reads
+//     the five files the caller's own gh and git wrote, asks the core
+//     (publish.CheckStaleness) at the current time, and prints one line to
+//     standard output alone: "audit schedule alive" (exit 0), the core's
+//     reason, or "audit schedule unknown" and the input it could not read
+//     (exit 1); a bad command line is the configuration's line (exit 9). It
+//     reads no variable but the four secret names below, holds no token,
+//     starts no program and writes no step summary: the rest of this
+//     paragraph's contract is the workflow's three subcommands'.
 //
 // It reads the step's environment through one os.LookupEnv, passed to run:
 // GH_TOKEN, which it hands to gh unread, GITHUB_SERVER_URL,

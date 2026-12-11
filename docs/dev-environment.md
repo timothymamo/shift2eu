@@ -938,12 +938,13 @@ Fill both in when you make or renew it.
 **1. Create the audit App** `shift2eu-audit`. *Done 2026-11-22.* Install it on this repository only, with
 the permissions Decision 1 settled (Contents, Pull requests, Issues and Repository security advisories
 write, nothing else: no Actions, Attestations, Workflows or Administration), no webhook, and no other
-repository. Make its private key on the App's page and keep it for step 2. These grants are the whole
-bound of the publish job's token: the workflow's mint step asks for no `permission-*` input, so the token
-inherits exactly the installation's permissions (contents, pull_requests, issues, repository_advisories
-write, metadata read), for this repository alone (issue #632, ADR 0040's Decision 1). Grant the App
-nothing more than the check below names; step 9 re-checks the grants and the installation's scope on
-every run.
+repository. Make its private key on the App's page and keep it for step 2. These grants are the outer
+bound of the publish job's token: since milestone 3 the workflow's mint step also asks for exactly
+`permission-contents`, `permission-pull-requests`, `permission-issues` and
+`permission-repository-advisories`, each `write` (issue #634, ADR 0040's Decision 1, amendment
+2026-12-11), so the token holds those four (and metadata read) for this repository alone, even if the App
+is later granted more. A grant the App lacks fails the mint. Grant the App nothing more than the check
+below names; step 9 re-checks the grants and the installation's scope on every run.
 
 ```bash
 # GitHub, the installation's settings page: by hand
@@ -1260,9 +1261,29 @@ gh run list --repo timothymamo/shift2eu --workflow scheduled-security-audit.yml 
 # PASS: 0 (no run in progress); FAIL: wait for it to finish
 ```
 
-**9. Keep the schedule alive** (from milestone 3). If the staleness check fails, look at the workflow's
-state and runs; if GitHub disabled the schedule after 60 days without repository activity, re-enable it
-and start one `workflow_dispatch` run.
+**9. Keep the schedule alive** (from milestone 3). The `release-tag` and `dispatch` skills run the
+staleness check, `go run ./ci/auditpublish staleness` (ADR 0040, amendment 2026-12-11), and send you its
+one line when it fails: the workflow is not active, main's file has no schedule trigger, the latest
+scheduled run that was not cancelled is more than 38 days old (with none, the commit that added the
+schedule is), or an input could not be read (`audit schedule unknown`). Run it yourself the same way,
+read-only, from a full clone on `main`:
+
+```bash
+# Mac (admin) or the VM, read-only
+git fetch origin main
+F=.github/workflows/scheduled-security-audit.yml
+R=repos/timothymamo/shift2eu/actions/workflows/scheduled-security-audit.yml
+go run ./ci/auditpublish staleness \
+  -workflow <(git show origin/main:$F) \
+  -state <(gh api $R --jq .state) \
+  -runs <(gh api "$R/runs?event=schedule&per_page=100") \
+  -added <(git log --format=%cI -S'schedule:' origin/main -- $F) \
+  -shallow <(git rev-parse --is-shallow-repository)
+# PASS: audit schedule alive (exit 0); FAIL: any other line (exit 1)
+```
+
+When it fails, look at the workflow's state and runs; if GitHub disabled the schedule after 60 days
+without repository activity, re-enable it and start one `workflow_dispatch` run.
 
 ```bash
 # Mac (admin), as yourself: the action, only when the check below shows the workflow disabled
@@ -1277,10 +1298,10 @@ gh api repos/timothymamo/shift2eu/actions/workflows/scheduled-security-audit.yml
 # PASS, later: the next scheduled run appears at the next date the cron names (ADR 0040 records it)
 ```
 
-On every run, also re-check the audit App's bound: the publish job's token asks for no permission of its
-own and inherits the App's installation grants (issue #632, ADR 0040's Decision 1), so a grant or a
-repository added to the App later reaches the token at once. Step 1 checked them once; these lines check
-them each time. A FAIL is a finding: stop the schedule (`gh workflow disable`) until the App is back to
+On every run, also re-check the audit App's bound: the publish job's token asks for exactly the four
+permissions the report needs (issue #634, ADR 0040's Decision 1), but the installation's grants still
+bound what the mint can hand out, and a repository added to the App later is within its reach. Step 1
+checked them once; these lines check them each time. A FAIL is a finding: stop the schedule (`gh workflow disable`) until the App is back to
 step 1's settings (`gh workflow disable scheduled-security-audit.yml --repo timothymamo/shift2eu`).
 The installation line compares the installation's permissions with the expected five, which are exactly
 what the token inherits, so no check of the App itself is needed; there is none here because

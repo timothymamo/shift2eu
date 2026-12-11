@@ -2095,10 +2095,26 @@ var auditJobs = []auditJob{
 }
 
 // auditAppPermissionPrefix starts every permission-* input of
-// actions/create-github-app-token. The App token step holds none: the token
-// inherits exactly the App's installation permissions (ADR 0040, Decision 1;
-// issue #632).
+// actions/create-github-app-token, compared with the key lower-cased: GitHub
+// Actions reads an input's name without regard to case (issue #634).
 const auditAppPermissionPrefix = "permission-"
+
+// auditScheduleCron is the one cron of on: schedule: monthly, 04:17 UTC on the
+// 3rd (PRD #175 milestone 3, ADR 0040, "The cadence and the values derived from
+// it").
+const auditScheduleCron = "17 4 3 * *"
+
+// auditAppPermissions are the exact permission-* inputs the App token step
+// asks for, each write, and no other: the four the report needs, contents for
+// the report's branch, pull requests for its PR, issues for the tracking
+// issue, repository advisories for the draft advisory (issue #634; ADR 0040,
+// Decision 1). The App's own installation grants still bound the token.
+var auditAppPermissions = []string{
+	"permission-contents",
+	"permission-pull-requests",
+	"permission-issues",
+	"permission-repository-advisories",
+}
 
 // auditReadWhere says, for each credential and variable, where the workflow
 // reads it: the one place a message names.
@@ -2166,7 +2182,9 @@ var auditPin = mustCompile(`^([A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+)@([0-9a-f]{40})(?
 // AuditWorkflow returns a message for every way src, the scheduled security
 // audit's workflow, departs from the shape PRD #175 milestone 2 and ADR 0040
 // give it (test/architecture/internal/check/auditworkflow_test.go writes it
-// out): a workflow_dispatch with no inputs as its only trigger, the one guard
+// out): a workflow_dispatch with no inputs and the one schedule cron of PRD
+// #175 milestone 3 as its only triggers, the App token's four permission-*
+// inputs, each write (issue #634), the one guard
 // condition in every job and in the concurrency group, read-only scopes, three
 // jobs whose steps are a closed list in order, two ciphertexts and no other
 // hand-off, every secret and variable read in exactly one place, and every
@@ -3038,9 +3056,15 @@ func (a *auditReader) schema(lines []yamlread.Line) {
 	}
 }
 
-// triggers checks on:: workflow_dispatch alone, with nothing below it.
+// triggers checks on:: workflow_dispatch, with nothing below it, and the one
+// schedule entry (PRD #175 milestone 3, ADR 0040).
 func (a *auditReader) triggers(e yamlread.Entry) {
-	on := a.keys(a.r.block(e, "on"), "on", []string{"workflow_dispatch"}, []string{"workflow_dispatch"})
+	want := []string{"workflow_dispatch", "schedule"}
+	on := a.keys(a.r.block(e, "on"), "on", want, want)
+
+	if s, ok := on["schedule"]; ok {
+		a.schedule(s)
+	}
 
 	dispatch, ok := on["workflow_dispatch"]
 	if !ok {
@@ -3064,6 +3088,37 @@ func (a *auditReader) triggers(e yamlread.Entry) {
 
 	for _, d := range entries {
 		a.r.fail("line %d: on: workflow_dispatch holds %q, want nothing: the dispatch takes no inputs, so no caller chooses a value of the run", d.Num, d.Key)
+	}
+}
+
+// schedule checks on: schedule: exactly one entry, whose only key is cron and
+// whose value is auditScheduleCron: the one cadence the publish core's gap threshold
+// accounts for (PRD #175 milestone 3, ADR 0040; test/architecture's
+// TestAuditScheduleGapThreshold derives the threshold from it).
+func (a *auditReader) schedule(e yamlread.Entry) {
+	const path = "on: schedule"
+
+	block := a.r.block(e, path)
+	if block == nil {
+		return
+	}
+
+	items, err := yamlread.Sequence(block)
+	if err != nil {
+		a.r.fail("%s: %v", path, err)
+
+		return
+	}
+
+	if len(items) != 1 {
+		a.r.fail("line %d: %s holds %d cron entries, want exactly one, cron: '%s': the one cadence the gap threshold accounts for", e.Num, path, len(items), auditScheduleCron)
+
+		return
+	}
+
+	entry := a.r.exactKeys(items[0].Lines, path+": entry", "cron")
+	if c, ok := entry["cron"]; ok {
+		a.exact(c, path+": cron", auditScheduleCron, ": monthly, 04:17 UTC on the 3rd, the cadence the gap threshold accounts for")
 	}
 }
 
@@ -3677,8 +3732,8 @@ func (a *auditReader) upload(with yamlread.Entry, path, artifact string) {
 }
 
 // appToken checks the App token step's with:: the App's client ID and key, and
-// no permission-* input, so the token inherits exactly the App's installation
-// permissions (ADR 0040, Decision 1; issue #632).
+// exactly the four permission-* inputs of auditAppPermissions, each write
+// (ADR 0040, Decision 1; issue #634).
 func (a *auditReader) appToken(with yamlread.Entry, path string, want *auditStep) {
 	if want == nil {
 		return
@@ -3699,10 +3754,13 @@ func (a *auditReader) appToken(with yamlread.Entry, path string, want *auditStep
 	}
 }
 
-// appPermissions refuses every permission-* input of the App token step's
-// with:, each with its own reason, and returns their keys, so that withKeys
-// does not refuse them a second time as unknown keys. A with: that is missing
-// or no mapping is left to withKeys to report.
+// appPermissions checks every permission-* input of the App token step's
+// with:, the key lower-cased before the prefix check: one outside
+// auditAppPermissions as written (a case variant included) is refused, each
+// of the four must be there, and each must be write. It returns every
+// permission-* key it read, so that withKeys does not refuse one a second time
+// as an unknown key. A with: that is missing or no mapping is left to withKeys
+// to report.
 func (a *auditReader) appPermissions(with yamlread.Entry, path string) []string {
 	if with.Num == 0 {
 		return nil
@@ -3713,17 +3771,56 @@ func (a *auditReader) appPermissions(with yamlread.Entry, path string) []string 
 		return nil
 	}
 
-	entries, err := yamlread.Mapping(lines)
-	if err != nil {
+	if len(lines) == 0 {
 		return nil
+	}
+
+	// The keys are read off the block's own lines first, since the mapping
+	// reader refuses an upper-case key outright: a case variant must still be
+	// refused by this rule, by name (issue #634).
+	entries, mapErr := yamlread.Mapping(lines)
+	read := make(map[string]yamlread.Entry, len(entries))
+
+	for _, e := range entries {
+		read[e.Key] = e
 	}
 
 	var found []string
 
-	for _, e := range entries {
-		if strings.HasPrefix(e.Key, auditAppPermissionPrefix) {
-			found = append(found, e.Key)
-			a.r.fail("line %d: %s: with: holds %s: the step asks for no permission-* input, so the token inherits exactly the App's installation permissions; a permission the App does not hold fails the mint (run 45780739586), and the App's own setup bounds what the token can do (ADR 0040, Decision 1)", e.Num, path, e.Key)
+	want := strings.Join(auditAppPermissions, ", ")
+
+	for _, l := range lines {
+		if l.Indent != lines[0].Indent {
+			continue
+		}
+
+		key, _, ok := strings.Cut(l.Text, ":")
+		if !ok || !strings.HasPrefix(strings.ToLower(key), auditAppPermissionPrefix) {
+			continue
+		}
+
+		found = append(found, key)
+
+		if !slices.Contains(auditAppPermissions, key) {
+			a.r.fail("line %d: %s: with: holds %s: the step asks for exactly %s, each write, as written: GitHub Actions reads an input's name without regard to case, so another case is another way to ask (issue #634; ADR 0040, Decision 1)", l.Num, path, key, want)
+
+			continue
+		}
+
+		if e, ok := read[key]; ok {
+			a.exact(e, path+": with: "+key, "write", ": the report's writes need write and nothing else (issue #634)")
+		}
+	}
+
+	// A with: the mapping reader refuses is withKeys' to report, and so is
+	// every key it then cannot see.
+	if mapErr != nil {
+		return found
+	}
+
+	for _, key := range auditAppPermissions {
+		if !slices.Contains(found, key) {
+			a.r.fail("%s: with: holds no %s: the step asks for exactly %s, each write (issue #634; ADR 0040, Decision 1)", path, key, want)
 		}
 	}
 
