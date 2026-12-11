@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/timothymamo/shift2eu/ci/auditpublish/internal/github"
@@ -121,6 +122,54 @@ func TestReadStalenessRefusesWhatItCannotRead(t *testing.T) {
 	} {
 		if _, err := github.ReadStaleness(files(over)); !errors.Is(err, github.ErrStalenessInput) {
 			t.Errorf("ReadStaleness(%s) = %v, want ErrStalenessInput", name, err)
+		}
+	}
+
+	// The state is one word of the workflows API's shape, and nothing else:
+	// the core names a disabled state as the API spells it, so the file is read
+	// as that one word, never passed through. An empty file is the empty read
+	// the core names, and every other shape is refused, its content never
+	// echoed.
+	stateMarker := "zzstatemarkerzz"
+
+	for _, tc := range []struct{ name, body, want string }{
+		{"a state word with its newline", "active\n", "active"},
+		{"a state word without a newline", "active", "active"},
+		{"a disabled state word", "disabled_manually\n", "disabled_manually"},
+		{"a state of a deleted workflow", "deleted\n", "deleted"},
+		{"a state file a failed gh left empty", "", ""},
+	} {
+		in, err := github.ReadStaleness(files(map[string]string{"state": tc.body}))
+		if err != nil {
+			t.Errorf("ReadStaleness(a state file of %s) = %v, want nil: it is one state word", tc.name, err)
+
+			continue
+		}
+
+		if in.WorkflowState != tc.want {
+			t.Errorf("ReadStaleness(a state file of %s) = %+v, want WorkflowState %q", tc.name, in, tc.want)
+		}
+	}
+
+	for _, tc := range []struct{ name, body string }{
+		{"two lines", "active\n" + stateMarker + "\n"},
+		{"an upper-case letter", stateMarker + "Upper\n"},
+		{"a space inside the word", stateMarker + " " + stateMarker + "\n"},
+		{"a leading space", " " + stateMarker + "\n"},
+		{"a trailing space", stateMarker + " \n"},
+		{"a key=value line", "state=" + stateMarker + "\n"},
+		{"a state word over forty characters", strings.Repeat(stateMarker, 4) + "\n"},
+		{"a second, empty line", stateMarker + "\n\n"},
+	} {
+		_, err := github.ReadStaleness(files(map[string]string{"state": tc.body}))
+		if !errors.Is(err, github.ErrStalenessInput) {
+			t.Errorf("ReadStaleness(a state file of %s) = %v, want ErrStalenessInput: it is no state word", tc.name, err)
+
+			continue
+		}
+
+		if strings.Contains(err.Error(), stateMarker) {
+			t.Errorf("ReadStaleness(a state file of %s) = %v, want none of the file's content in it: the state is another program's output and reaches no line", tc.name, err)
 		}
 	}
 

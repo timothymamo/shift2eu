@@ -109,12 +109,14 @@ func TestCheckStaleness(t *testing.T) {
 		},
 		{
 			// A run dated more than a day ahead has not happened yet: the
-			// check names the date and fails closed rather than call the
-			// schedule alive on a date it cannot trust.
+			// check names the date, and the time the check read it against,
+			// and fails closed rather than call the schedule alive on a date
+			// it cannot trust.
 			name: "a scheduled run dated past the clock-skew bound ahead",
 			runs: []publish.WorkflowRun{{Event: "schedule", Conclusion: "success", CreatedAt: stalenessSkewBound()}},
 			wantErr: []string{
 				"runbook step 9", "future", stalenessSkewBound().Format(time.RFC3339),
+				stalenessNow.Format(time.RFC3339),
 			},
 		},
 		{
@@ -212,10 +214,13 @@ func TestCheckStaleness(t *testing.T) {
 			commits: []time.Time{stalenessAhead(stalenessSkew)},
 		},
 		{
+			// The reason names the commit's date and the time the check read,
+			// as the run's does.
 			name:    "no counted run, the schedule commit dated past the clock-skew bound ahead",
 			commits: []time.Time{stalenessSkewBound()},
 			wantErr: []string{
 				"runbook step 9", "future", stalenessSkewBound().Format(time.RFC3339),
+				stalenessNow.Format(time.RFC3339),
 			},
 		},
 		{

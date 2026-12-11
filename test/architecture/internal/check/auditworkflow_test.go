@@ -2934,15 +2934,29 @@ func TestAuditWorkflow(t *testing.T) {
 		{
 			// The one Go of the checks job holds a step's env: as it holds a shell assignment: an env: entry
 			// sets GOTOOLCHAIN for every go command of the step, so auto there is the same second Go the
-			// assignment form is refused for (issue #944).
+			// assignment form is refused for (issue #944). The refusal names the step's env:, never the job's:
+			// a maintainer reading it looks at the step the entry stands in.
 			name:     "GOTOOLCHAIN: auto in a checks step's env:",
 			workflow: mutate(t, acceptedWorkflow, auditGoModulesStepHead, auditGoModulesStepHead+auditToolchainEnvEntry("auto")),
-			wantAll:  []string{"GOTOOLCHAIN", "auto"},
+			wantAll:  []string{"GOTOOLCHAIN", "auto", "step"},
 		},
 		{
 			name:     "a literal Go version in a checks step's env: GOTOOLCHAIN",
 			workflow: mutate(t, acceptedWorkflow, auditGoModulesStepHead, auditGoModulesStepHead+auditToolchainEnvEntry("go1.27.5")),
-			wantAll:  []string{"GOTOOLCHAIN", "go1.27.5"},
+			wantAll:  []string{"GOTOOLCHAIN", "go1.27.5", "step"},
+		},
+		{
+			// A flow mapping sets the same variable for the step, in the one line an env: entry's block form
+			// spells over two: it is no shape that sets a toolchain the check accepts, so it is refused (issue
+			// #944).
+			name:     "GOTOOLCHAIN: auto in a checks step's env: flow mapping",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesStepHead, auditGoModulesStepHead+"        env: { GOTOOLCHAIN: auto }\n"),
+			wantAll:  []string{"GOTOOLCHAIN", "auto"},
+		},
+		{
+			name:     "GOTOOLCHAIN: auto beside another variable in a checks step's env: flow mapping",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesStepHead, auditGoModulesStepHead+"        env: {GOFLAGS: x, GOTOOLCHAIN: auto}\n"),
+			wantAll:  []string{"GOTOOLCHAIN", "auto"},
 		},
 		{
 			// local is the value the install step writes to GITHUB_ENV and every later step runs under: a

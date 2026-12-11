@@ -58,6 +58,9 @@ func TestRunStaleness(t *testing.T) {
 		args     []string
 		wantCode int
 		wantOut  string
+		// wantNot is text the one line must not hold: input the check read
+		// and another program wrote, which the line never echoes.
+		wantNot string
 	}{
 		{
 			name:     "a recent scheduled run",
@@ -112,6 +115,16 @@ func TestRunStaleness(t *testing.T) {
 			wantOut:  stalenessUnknown,
 		},
 		{
+			// The state file is the API's answer, written by the caller's own
+			// gh: a file holding more than the one state word is refused as an
+			// unreadable input, and the marker it holds reaches no line.
+			name:     "a state file holding more than one state word",
+			args:     stalenessFiles(t, stalenessWorkflow, "active\nzzstatemarkerzz\n", recentRun, "", "false\n"),
+			wantCode: 1,
+			wantOut:  stalenessUnknown,
+			wantNot:  "zzstatemarkerzz",
+		},
+		{
 			name:     "an empty runs answer, as a failed gh leaves it",
 			args:     stalenessFiles(t, stalenessWorkflow, "active\n", "", "", "false\n"),
 			wantCode: 1,
@@ -137,6 +150,10 @@ func TestRunStaleness(t *testing.T) {
 
 			if strings.Count(got.stdout, "\n") != 1 || !strings.Contains(got.stdout, tc.wantOut) {
 				t.Errorf("run() stdout = %q, want one line holding %q", got.stdout, tc.wantOut)
+			}
+
+			if tc.wantNot != "" && strings.Contains(got.stdout, tc.wantNot) {
+				t.Errorf("run() stdout = %q, want no %q in it: the line names the input, never what the file holds", got.stdout, tc.wantNot)
 			}
 
 			if len(got.asked) != 0 {
