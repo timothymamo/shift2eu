@@ -2046,9 +2046,9 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   `-extld` also refuses `-extldflags`, on purpose: that flag can choose the linker too. No allow rule may
   start with a command runner (`xargs`, `sh`, `env`, `time`, ...) or a `VAR=value` assignment, be `go run`,
   `git -c`, `git --config-env` or `git --exec-path`, or leave go's or git's subcommand to a star
-  (`Bash(go *)`, `Bash(git *)`, the prefix forms `Bash(go:*)`, `Bash(git:*)`, `Bash(go*)`, `Bash(git*)`, and
-  the rules that spell no whole subcommand, `Bash(go r*)`, `Bash(go [r]un *)`): each grants whatever runs
-  behind it; `test/architecture` holds these lists (issue #937).
+  (`Bash(go *)`, `Bash(git *)`, the prefix forms `Bash(go:*)`, `Bash(git:*)`, `Bash(go*)`, `Bash(git*)`,
+  `Bash(go :*)`, `Bash(go -C:*)`, and the rules that spell no whole subcommand, `Bash(go r*)`, `Bash(go [r]un *)`):
+  each grants whatever runs behind it; `test/architecture` holds these lists (issue #937).
 - **`.claude/worker-settings.json`, checked in.** Loaded by the workers only. It denies
   `AskUserQuestion`, `EnterPlanMode` and `ExitPlanMode`, the tools that stop a session until a human
   answers. Only the orchestrator talks to the user, so it keeps them.
