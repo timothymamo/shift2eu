@@ -28,23 +28,7 @@ func TestEveryAnnotatedMakeAndDevPinIsRead(t *testing.T) {
 	root := moduleRoot(t)
 	managers := renovateCustomManagers(t, root)
 
-	var files []string
-
-	for _, pattern := range []string{"Makefile", "mk/*.mk", "dev/*.sh"} {
-		matches, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(pattern)))
-		if err != nil {
-			t.Fatalf("list %s: %v", pattern, err)
-		}
-
-		for _, match := range matches {
-			rel, err := filepath.Rel(root, match)
-			if err != nil {
-				t.Fatalf("relative path of %s: %v", match, err)
-			}
-
-			files = append(files, filepath.ToSlash(rel))
-		}
-	}
+	files := renovateFiles(t, root, []string{"Makefile", "mk/*.mk", "dev/*.sh"})
 
 	annotated := 0
 
@@ -81,7 +65,7 @@ func TestEveryAnnotatedMakeAndDevPinIsRead(t *testing.T) {
 			annotated++
 
 			line := string(src[comment[0]:comment[1]])
-			at := comment[0] + len(line) - len(strings.TrimLeft(line, " \t"))
+			at := comment[0] + renovateAnnotationColumn(line)
 
 			if !starts[at] {
 				t.Errorf("%s: %s holds the pin %q, which no customManager that scans the file reads: Renovate would never bump it, and nothing says so (CLAUDE.md rule 7, docs/adr/0057)",
