@@ -804,8 +804,10 @@ func publicOwner(owner string) bool {
 // maskAzureNamespaces returns text with every Azure Resource Manager provider
 // namespace that starts a resource type overwritten by "x", so the host name
 // rule never sees it, and every offset and line stays where it was. It mirrors
-// the AI reviewer's scan exactly (ci/aireview/internal/review/scan.go,
-// hasHostname and isAzureNamespace, PRD #552), which test/examples cannot
+// the AI reviewer's scan exactly (agent-ci's, timothymamo/agent-ci's
+// ci/aireview/internal/review/scan.go at the commit
+// .github/workflows/ai-review.yml pins, issue #949; hasHostname and
+// isAzureNamespace, PRD #552), which test/examples cannot
 // import: a maximal run of ASCII letters, digits, "." and "-" that neither
 // starts nor ends with "." or "-", is exactly microsoft.<label> in any case
 // (two labels, the second not empty) and has "/" directly after it, as in
@@ -851,7 +853,7 @@ func maskAzureNamespaces(text string) string {
 
 // namespaceMayFollow reports whether before, the text before an Azure provider
 // namespace, lets it be one, mirroring the AI reviewer's namespaceMayFollow
-// (ci/aireview/internal/review/scan.go) for a whole text rather than a line:
+// (agent-ci's ci/aireview/internal/review/scan.go) for a whole text rather than a line:
 // the namespace may start the text or a line ("\n" right before it), or follow
 // a delimiter it is written after in code, JSON, YAML and Markdown: a quote (",
 // ', `), a space or a tab, "=" (a flag or a key), "|" (a table cell), "(" or
@@ -864,13 +866,15 @@ func maskAzureNamespaces(text string) string {
 // mistyped authority, \\Microsoft.corp/share) and "@" (a URL's userinfo,
 // https://svc-user@microsoft.corp/share).
 //
-// This is a second, hand-written copy of the reviewer's rule
-// (ci/aireview/internal/review/scan.go), since this package cannot import the
+// This is a second, hand-written copy of the reviewer's rule (agent-ci's
+// ci/aireview/internal/review/scan.go), since this package cannot import the
 // reviewer's library: the two must accept the same delimiters, this copy also
-// "\n" (issue #630). The shared case list
-// test/examples/testdata/namespace_may_follow_delimiters.txt guards both: a
+// "\n" (issue #630). The case list
+// test/examples/testdata/namespace_may_follow_delimiters.txt guards this copy,
+// and agent-ci's own copy of the list guards the reviewer's (at the pinned
+// commit de248708, issue #949): a
 // delimiter added to or dropped from one copy must be added to or dropped
-// from that list and the other copy too.
+// from both lists and the other copy too.
 //
 // The "/" branch is kept to stay in step with the scan, although
 // hostnameProblems (insidePath) already skips a name right after a single

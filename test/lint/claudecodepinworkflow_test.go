@@ -29,16 +29,18 @@ const (
 const claudeCodePinCancel = "${{ github.event_name == 'pull_request' }}"
 
 // claudeCodePinPaths are the paths the pin check watches: the one pin file, the
-// reviewer's workflow, which still installs the CLI from that file, the
-// installer that consumes the pin, the workflow that runs it, the check's own
-// workflow, the check's code and go.mod, whose go line names the toolchain the
-// check is built with. A push to main filters on them; a pull request runs the
-// job on every change, and the changes step decides whether the pin's paths are
-// among them (issue #452, ADR 0040's model-job amendment, issue #277).
+// installer that consumes the pin, the scheduled audit's workflow, the one
+// workflow that reads the pin and runs the installer, the check's own workflow,
+// the check's code and go.mod, whose go line names the toolchain the check is
+// built with. The AI review's workflow was one too until it moved to agent-ci,
+// which installs a CLI of its own pin (issue #949). A push to main filters on
+// them; a pull request runs the job on every change, and the changes step
+// decides whether the pin's paths are among them (issue #452, ADR 0040's
+// model-job amendment, issue #277).
 var claudeCodePinPaths = []string{
 	claudeCodePinFile,
-	aiReviewWorkflowPath,
 	".github/scripts/install-claude-code.sh",
+	".github/workflows/scheduled-security-audit.yml",
 	claudeCodePinWorkflowPath,
 	"ci/claudecodepin/**",
 	"go.mod",
@@ -406,11 +408,12 @@ const (
 
 // claudeCodePinBase is the tree the pull request's branch starts from: the pin's
 // paths, which every case leaves alone but the ones that change or rename one,
-// and a file no case touches.
+// a file no case touches, and the AI review's caller, a pin path no more (issue
+// #949).
 var claudeCodePinBase = []string{
 	"README.md",
 	claudeCodePinFile,
-	".github/workflows/ai-review.yml",
+	aiReviewWorkflowPath,
 	".github/scripts/install-claude-code.sh",
 	claudeCodePinWorkflowPath,
 	"ci/claudecodepin/main.go",
@@ -576,15 +579,29 @@ func TestClaudeCodePinChangesStepDecides(t *testing.T) {
 			decision: claudeCodePinSkipped,
 		},
 		{
-			name:     "a pull request that changes the reviewer's workflow runs the check",
+			// The AI review's caller installs no CLI since it calls agent-ci
+			// (issue #949): changing it is no change of the pin.
+			name:     "a pull request that changes only the AI review's caller skips the check",
 			event:    claudeCodePinPullRequest,
-			changed:  []string{".github/workflows/ai-review.yml"},
+			changed:  []string{aiReviewWorkflowPath},
+			decision: claudeCodePinSkipped,
+		},
+		{
+			name:     "a pull request that changes the pin file runs the check",
+			event:    claudeCodePinPullRequest,
+			changed:  []string{claudeCodePinFile},
 			decision: claudeCodePinRuns,
 		},
 		{
 			name:     "a pull request that changes the install script runs the check",
 			event:    claudeCodePinPullRequest,
 			changed:  []string{".github/scripts/install-claude-code.sh"},
+			decision: claudeCodePinRuns,
+		},
+		{
+			name:     "a pull request that changes the audit's workflow runs the check",
+			event:    claudeCodePinPullRequest,
+			changed:  []string{".github/workflows/scheduled-security-audit.yml"},
 			decision: claudeCodePinRuns,
 		},
 		{
@@ -606,15 +623,15 @@ func TestClaudeCodePinChangesStepDecides(t *testing.T) {
 			decision: claudeCodePinRuns,
 		},
 		{
-			name:     "a pull request that renames the reviewer's workflow runs the check",
+			name:     "a pull request that renames the install script runs the check",
 			event:    claudeCodePinPullRequest,
-			renamed:  [2]string{".github/workflows/ai-review.yml", ".github/workflows/review.yml"},
+			renamed:  [2]string{".github/scripts/install-claude-code.sh", ".github/scripts/install.sh"},
 			decision: claudeCodePinRuns,
 		},
 		{
 			name:     "a path that only starts like a pin path is no pin path",
 			event:    claudeCodePinPullRequest,
-			changed:  []string{"ci/claudecodepinx/a", "go.mod.bak", ".github/workflows/ai-review.yml.bak"},
+			changed:  []string{"ci/claudecodepinx/a", "go.mod.bak", ".github/claude-code.yaml.bak"},
 			decision: claudeCodePinSkipped,
 		},
 		{
@@ -631,12 +648,12 @@ func TestClaudeCodePinChangesStepDecides(t *testing.T) {
 		},
 		{
 			// The parents the other way round: HEAD^1 is the pull request's tip,
-			// so HEAD^1's diff names what main added, never the ai-review.yml
+			// so HEAD^1's diff names what main added, never the pin file
 			// this pull request changes. Only the head sha the event file holds
 			// tells the step which parent is the pull request's.
 			name:                "a merge whose first parent is the pull request's tip does not skip the check",
 			event:               claudeCodePinPullRequest,
-			changed:             []string{aiReviewWorkflowPath},
+			changed:             []string{claudeCodePinFile},
 			mainChanged:         []string{"README.md"},
 			mergeMainIntoBranch: true,
 			decision:            claudeCodePinNeverSkipped,
@@ -1173,8 +1190,6 @@ func claudeCodePinNoSameNamedJob(t *testing.T, root, path string) {
 //   - .github/claude-code.yaml, the one pin file, where the version under its #
 //     renovate: comment and the integrity beside it live (ADR 0040's
 //     model-job amendment, issue #277).
-//   - .github/workflows/ai-review.yml, the reviewer's workflow, which installs
-//     the CLI from that file: it names the installer, never a pin of its own.
 //   - .github/scripts/install-claude-code.sh, the installer itself: its header
 //     names its own file and the values the caller gives it.
 //   - .github/workflows/claude-code-pin.yml, the check's workflow, which names
@@ -1186,10 +1201,11 @@ func claudeCodePinNoSameNamedJob(t *testing.T, root, path string) {
 // workflow, whose model job installs the same CLI from the same file (PRD #175
 // milestone 2, ADR 0040), is no entry of this list: it may name the pin only
 // where a value of it reaches it from the step that reads the pin file, which
-// claudeCodePinAuditWorkflowProblems reads line by line.
+// claudeCodePinAuditWorkflowProblems reads line by line. The AI review's caller,
+// .github/workflows/ai-review.yml, was an entry until it moved to agent-ci (issue
+// #949): it installs no CLI now, so it may name the pin no more than any other.
 var claudeCodePinPinNamingFiles = []string{
 	claudeCodePinFile,
-	aiReviewWorkflowPath,
 	aiReviewInstallScript,
 	claudeCodePinWorkflowPath,
 }
@@ -1215,8 +1231,8 @@ var claudeCodePinSearchedDirs = []string{".github/workflows", ".github/scripts",
 // TestClaudeCodePinLivesOnlyInThePinFile pins that the Claude Code CLI is
 // installed from one pin, .github/claude-code.yaml: no workflow, script or
 // action of .github mentions one of the pin's env: names or
-// install-claude-code.sh but the reviewer's workflow, the installer itself, the
-// pin file and the check's workflow. ci/claudecodepin reads the version and the
+// install-claude-code.sh but the installer itself, the pin file and the check's
+// workflow. ci/claudecodepin reads the version and the
 // integrity out of that one file alone, so a second install with a pin of its
 // own would be checked by nothing, and would run whatever its pin says (issue
 // #452, ADR 0040's model-job amendment, issue #277). The audit's workflow names

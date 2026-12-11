@@ -1209,67 +1209,15 @@ var pinnedDepguardRules = []check.DepguardRule{
 		Deny:  []string{"os"},
 	},
 	{
-		// The AI reviewer's entry point (PRD #161 milestone 4, ADR 0033): a main
-		// package no root can import, held to the standard packages it imports and
-		// its own library, each exact. os is for main's instruction files, os.Exit
-		// and the one os.LookupEnv the forbidigo group ai-reviewer-env allows; io
-		// is for the io.Writer reportSkipped writes to (issue #389).
-		Name:     "ai-reviewer-main",
-		ListMode: "strict",
-		Files: []string{
-			"**/ci/aireview/**",
-			"!**/ci/aireview/internal/**",
-			"!$test",
-		},
-		Allow: []string{
-			"context$",
-			"fmt$",
-			"io$",
-			"os$",
-			"os/signal$",
-			"time$",
-			"github.com/timothymamo/shift2eu/ci/aireview/internal/review$",
-		},
-		Deny: []string{"os/exec"},
-	},
-	{
-		// The AI reviewer's library (ADR 0033): named standard packages only, no
-		// os, os/exec, syscall or unsafe and no package of the product. It asks
-		// the model through the shared Claude Code launcher (issue #277), the
-		// one package of the module it imports, so the library itself starts no
-		// process and opens no file. net/http reads and posts through GitHub.
-		// Go's internal rule keeps it out of reach of cmd/ and internal/.
-		Name:     "ai-reviewer-is-standard-library",
-		ListMode: "strict",
-		Files: []string{
-			"**/ci/aireview/internal/**",
-			"!$test",
-		},
-		Allow: []string{
-			"bytes$",
-			"context$",
-			"encoding/json$",
-			"errors$",
-			"fmt$",
-			"io$",
-			"net/http$",
-			"net/url$",
-			"slices$",
-			"strconv$",
-			"strings$",
-			"time$",
-			"github.com/timothymamo/shift2eu/ci/internal/claudecode$",
-		},
-	},
-	{
-		// The Claude Code CLI launcher the AI reviewer shares with the scheduled
-		// audit (issue #277, ADR 0040's model-job amendment): named standard packages only,
-		// no syscall or unsafe and no package of the module. os and os/exec are
-		// its one CLI run: the system prompt file, the run's temporary
-		// directories and `claude -p` with an environment of its own. The
-		// forbidigo groups ai-reviewer-env and ai-reviewer-one-process hold here
-		// as in the reviewer's library. io is the Transcript writer a caller
-		// hands it (ADR 0040's model-job amendment).
+		// The Claude Code CLI launcher of the scheduled audit (issue #277, ADR
+		// 0040's model-job amendment; the AI reviewer that shared it is agent-ci's
+		// since issue #949): named standard packages only, no syscall or unsafe
+		// and no package of the module. os and os/exec are its one CLI run: the
+		// system prompt file, the run's temporary directories and `claude -p`
+		// with an environment of its own. The forbidigo groups
+		// claude-code-launcher-env and claude-code-launcher-one-process hold here.
+		// io is the Transcript writer a caller hands it (ADR 0040's model-job
+		// amendment).
 		Name:     "claude-code-launcher",
 		ListMode: "strict",
 		Files: []string{
@@ -1290,14 +1238,13 @@ var pinnedDepguardRules = []check.DepguardRule{
 		},
 	},
 	{
-		// Who may import the shared launcher (issue #277): the AI reviewer's
-		// library, the scheduled audit's library and the launcher's own tests
-		// (ADR 0040's model-job amendment).
+		// Who may import the launcher (issue #277): the scheduled audit's library
+		// and the launcher's own tests (ADR 0040's model-job amendment); the AI
+		// reviewer's library went with ci/aireview (issue #949).
 		Name:     "claude-code-launcher-importers",
 		ListMode: "lax",
 		Files: []string{
 			"$all",
-			"!**/ci/aireview/internal/review/**",
 			"!**/ci/internal/audit/**",
 			"!**/ci/internal/claudecode/**",
 		},

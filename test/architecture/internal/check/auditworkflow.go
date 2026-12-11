@@ -954,7 +954,7 @@ var (
 		"::error title=Audit publish::the run's artifacts are unexpected: see runbook step 11")
 	publishError = failureBranch(`(?m)^[ \t]*if ! (?:ci/|"\$\{RUNNER_TEMP\}/bin/)auditpublish"? publish [^\n]*`, `if ! <auditpublish> publish ...`,
 		"::error title=Audit publish::the publish was refused: see runbook step 11")
-	// The install script is shared with the AI reviewer and its own two ::error
+	// The install script is generic (the AI reviewer's too until issue #949) and its own two ::error
 	// lines name no runbook step (round F of PR 5c), so the model job's call of it
 	// is held whole under a guard that names the step: a pin the pin check holds to
 	// the registry's integrity, or a managed policy on the runner image.

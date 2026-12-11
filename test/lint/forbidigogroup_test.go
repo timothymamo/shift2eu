@@ -9,9 +9,9 @@ import (
 // This file holds the per-entry checks the forbidigo environment and no-exec
 // groups share, and it is no pin of its own: the tables live with each group's
 // test. checkForbidigoGroupPatterns serves the groups whose exception entry a
-// linters.exclusions.rules rule narrows on (aireviewenv_test.go,
-// auditexecenv_test.go, auditpublishgithubenv_test.go,
-// auditpublishmainenv_test.go, auditrunenv_test.go), and
+// linters.exclusions.rules rule narrows on (auditexecenv_test.go,
+// auditpublishgithubenv_test.go, auditpublishmainenv_test.go,
+// auditrunenv_test.go) and claudecodelauncher_test.go's group with none, and
 // checkForbidigoGroupEntries the groups whose name sets pin each entry by hand
 // (compositionrootenv_test.go, compositionrootnoexec_test.go,
 // sitecheckenv_test.go, sitedeployenv_test.go), naming each entry by its msg and

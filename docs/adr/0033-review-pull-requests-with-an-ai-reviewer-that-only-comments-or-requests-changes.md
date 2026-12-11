@@ -9,7 +9,9 @@
   issue #452 (the Claude Code pin check runs on every pull request, so it can be required), 2026-11-21.
   Amended by issue #779 (the model is Claude Sonnet 5.5, see *The model*), 2026-11-30. Amended by
   issue #918 (the trusted instructions also include `.claude/skills/review-change/PROJECT.md` and
-  `.claude/skills/security-audit/PROJECT.md`, read from main's checkout like the skills), 2026-12-10
+  `.claude/skills/security-audit/PROJECT.md`, read from main's checkout like the skills), 2026-12-10.
+  Amended by issue #949 (the reviewer is agent-ci's reusable workflow, `timothymamo/agent-ci`, at a pinned
+  commit; `ci/aireview` is removed; the check is `review / AI review`), 2026-12-11
 - Date: 2026-11-18
 
 ## Context
@@ -202,8 +204,9 @@ claude -p --model claude-sonnet-5-5 --output-format json --safe-mode --tools ""
 - **The program, not the model, decides the event**, from the findings: `REQUEST_CHANGES` when a finding
   is blocking and the switch is on; `COMMENT` otherwise. The switch is the variable
   `AI_REVIEW_REQUEST_CHANGES` of the `ai-review` environment: `true` turns it on; unset, empty or `false`
-  keeps it off, the default; any other value fails the run, so a typo is seen, not read as either. With
-  the switch off a blocking finding is still marked **blocking** in the review, and the summary says the
+  keeps it off, the default; any other value fails the run, so a typo is seen, not read as either
+  (superseded by the 2026-12-11 amendment: a repository variable; `true` in any letter case turns it
+  on, and no value fails the run). With the switch off a blocking finding is still marked **blocking** in the review, and the summary says the
   review would have requested changes.
 - **Blocking** means a finding of severity `blocker` (the review skill's word; the prompt keeps it for a
   correctness problem, a broken architecture rule or a security issue of severity high or critical), or
@@ -392,11 +395,12 @@ the trigger option below are the levers.
   | `AI_REVIEWER_APP_CLIENT_ID` | secret | `ai-review` environment | the reviewer App's client ID, passed as `client-id` (`app-id` is deprecated, ADR 0021, issue #159) |
   | `AI_REVIEWER_APP_PRIVATE_KEY` | secret | `ai-review` environment | the reviewer App's private key |
   | `CLAUDE_CODE_OAUTH_TOKEN` | secret | `ai-review` environment | the maintainer's Claude subscription token, from `claude setup-token` |
-  | `AI_REVIEW_REQUEST_CHANGES` | variable | `ai-review` environment | `true` lets the reviewer request changes; default off |
+  | `AI_REVIEW_REQUEST_CHANGES` | variable | `ai-review` environment (superseded by the 2026-12-11 amendment: repository) | `true` lets the reviewer request changes; default off |
 
-  No repository-level secret or variable holds any of them. The PRD says the App's ID is a secret: its
-  client ID is not sensitive, but it is kept a secret of the environment so that everything the reviewer
-  needs is in one place no other workflow reads.
+  No repository-level secret or variable holds any of them (superseded by the 2026-12-11 amendment:
+  `AI_REVIEW_REQUEST_CHANGES` is a repository variable; the three secrets stay the environment's). The
+  PRD says the App's ID is a secret: its client ID is not sensitive, but it is kept a secret of the
+  environment so that everything the reviewer needs is in one place no other workflow reads.
 - **The program's environment**, set by the workflow on the one step that runs it:
 
   | Variable | From |
@@ -406,7 +410,7 @@ the trigger option below are the levers.
   | `AI_REVIEWER_APP_SLUG` | the token step's `app-slug` output; the reviewer's login is `<slug>[bot]` |
   | `AI_REVIEWER_TOKEN` | the token step's `token` output |
   | `CLAUDE_CODE_OAUTH_TOKEN` | the environment's secret |
-  | `AI_REVIEW_REQUEST_CHANGES` | the environment's variable |
+  | `AI_REVIEW_REQUEST_CHANGES` | the environment's variable (superseded by the 2026-12-11 amendment: the repository's) |
 
   `ANTHROPIC_API_KEY` must stay unset (above); the program refuses to run beside one. GitHub's base URL
   is a constant in `main` (`https://api.github.com`), never read from the environment, so no variable
@@ -817,6 +821,65 @@ as with the check of issue #276. The re-check on the push to `main` does not cat
 merged copy of the workflow, which is the edited one. The security boundary for the CLI tarball stays
 `install-claude-code.sh`'s integrity check, which the AI review runs from `main`'s copy under
 `pull_request_target`, and the maintainer's approval is the human gate.
+
+### Amended by issue #949: the reviewer is agent-ci's (2026-12-11)
+
+**Problem.** The reviewer moved to `timothymamo/agent-ci`, agents-host's companion repository, whose
+reusable workflow every project calls. Keeping a copy here (`ci/aireview`, its lint and architecture
+rules, its own install of the Claude Code CLI) meant two copies of one program drifting apart.
+
+**Decision.** `.github/workflows/ai-review.yml` keeps its path (the repository's `pull_request_target`
+policy names it) and becomes agent-ci's caller: on `pull_request_target` into `main`, with
+`permissions: {}` at the workflow level and `contents: read` and `pull-requests: read` on its one job,
+`review`, it calls `timothymamo/agent-ci/.github/workflows/ai-review.yml` at a commit, with the release
+that commit is beside it as a comment (`@de248708cef1ed173915f18b86238474eff805fe # v0.2.0` at the
+change, the commit of tag `v0.2.0`). It sets two inputs, `request-changes` from the
+`AI_REVIEW_REQUEST_CHANGES` variable and `own-hosts: shift2eu.com www.shift2eu.com`, and passes three
+secrets by name, `AI_REVIEWER_APP_CLIENT_ID`, `AI_REVIEWER_APP_PRIVATE_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`,
+never `secrets: inherit` and never an `ANTHROPIC_API_KEY`. `AI_REVIEW_REQUEST_CHANGES` is a **repository
+variable** since this amendment, no longer the `ai-review` environment's: an environment's variables reach
+`vars` only in a job that names the environment, and a job that calls a reusable workflow cannot name one,
+so the caller's `${{ vars.AI_REVIEW_REQUEST_CHANGES == 'true' }}` would read the environment's variable as
+unset and stay off for good. A variable is no secret, so repository level costs nothing. Only `true`, in
+any letter case (GitHub's `==` compares strings case-insensitively), turns change requests on; any
+other value, or none, posts `COMMENT` without failing the run (the caller hands agent-ci a boolean, so
+the earlier refusal of a mistyped value is gone). The `ai-review` environment, the guard that skips
+drafts, forks and pull requests into any branch but the default one, the concurrency that cancels a
+review in progress, and the CLI's pin and install are the called job's, so the caller sets none of them.
+GitHub names the check after the caller's job and the called one: **`review / AI review`**. It stays
+advice and never a required check. `test/lint/aireviewworkflow_test.go` pins the caller's shape.
+
+The reviewer is agent-ci's, built from the pinned commit: the called job checks out agent-ci at the
+commit the caller named and builds `ci/aireview` from it. What it reads from `main` is unchanged:
+`CLAUDE.md`, `.claude/skills/review-change/SKILL.md` and `PROJECT.md`, and
+`.claude/skills/security-audit/SKILL.md` and `PROJECT.md`. Read at `de248708`: agent-ci's
+`ci/aireview/main.go` reads exactly those five constant paths with `os.ReadFile`, relative to its
+working directory, and the called workflow runs it with `working-directory: project`, a checkout with no
+`ref:` (so `main` under `pull_request_target`, never the pull request's head); `CLAUDE.md` and the two
+`SKILL.md` must be there, a `PROJECT.md` is optional (the issue #918 amendment had all five required), and
+`ci/aireview/internal/review/prompt.go` puts each into the system prompt as a labelled section. The model
+is agent-ci's default, `claude-sonnet-5-5`, as *The model* says.
+
+Renovate's github-actions manager moves the commit and the release comment together, in a pull request of
+its own: a packageRule names `timothymamo/agent-ci` and sets no `groupName`, and the rule that batches
+GitHub Actions updates excludes it (`test/lint/agentcirenovate_test.go`). Like any change of this
+workflow, a bump's own review runs `main`'s caller: the new release first reviews the pull request after
+the merge.
+
+Removed with `ci/aireview`: its depguard rules `ai-reviewer-main` and `ai-reviewer-is-standard-library`,
+its tests and testdata, and its exclusions. Kept, because the scheduled audit still installs and launches
+the Claude Code CLI from them (ADR 0040): `ci/internal/claudecode`, whose importer rule now names the
+audit's library alone and whose forbidigo groups are renamed `claude-code-launcher-env` and
+`claude-code-launcher-one-process`; `ci/claudecodepin`, `.github/claude-code.yaml`,
+`.github/scripts/install-claude-code.sh` and `claude-code-pin.yml`, whose pin paths no longer include
+`ai-review.yml` and now include the scheduled audit's workflow, which reads the pin and runs the installer.
+
+**Consequences.** The *Runner*, *Trigger and secrets*, *Prompt injection* and *The review* sections above
+describe the program as agent-ci now runs it; where agent-ci's copy changes, its release notes and the
+Renovate pull request that moves the pin say so, not this ADR. The residual risks are unchanged, plus one:
+the review runs code from another repository, pinned by commit, so a change there reaches this repository
+only through a reviewed pin bump. If Settings → Actions → General restricts which actions and reusable
+workflows may run, `timothymamo/agent-ci` and the actions its called job uses must be allowed.
 
 ## Alternatives considered
 

@@ -3,13 +3,13 @@
 // reads and no workflow holds a copy of (ADR 0040's model-job amendment, issue
 // #277, PRD #175 milestone 2).
 //
-// Two workflows install the CLI from one pin: the AI reviewer's, and the
-// scheduled security audit's model job, whose workflow PRD #175 milestone 2 adds
-// in a later pull request. Both run the same CLI on the same subscription, so a
-// bump is reviewed once; two pins could drift apart with no check comparing
-// them. The pin check (ci/claudecodepin, issue #276) reads that one file, and a
-// workflow that carried its own version and integrity would install a CLI no
-// check holds to the registry.
+// One workflow installs the CLI from that pin: the scheduled security audit's
+// model job (PRD #175 milestone 2, ADR 0040). The AI reviewer's workflow did too
+// until the review moved to timothymamo/agent-ci, whose called workflow installs
+// a CLI of its own pin (issue #949, ADR 0033's amendment); the caller left here
+// installs nothing. The pin check (ci/claudecodepin, issue #276) reads that one
+// file, and a workflow that carried its own version and integrity would install
+// a CLI no check holds to the registry.
 package lint_test
 
 import (
@@ -25,20 +25,19 @@ import (
 )
 
 const (
-	// claudeCodeInstallScript is the one installer both workflows run, with the
-	// directory the CLI is extracted into, its platform package at the pinned
-	// version and the pinned integrity (ADR 0033).
+	// claudeCodeInstallScript is the one installer, which the audit's workflow
+	// runs with the directory the CLI is extracted into, its platform package at
+	// the pinned version and the pinned integrity (ADR 0040).
 	claudeCodeInstallScript = ".github/scripts/install-claude-code.sh"
 
 	// claudeCodeAuditWorkflowPath is the scheduled audit's workflow, whose model
-	// job installs the same CLI (PRD #175 milestone 2, ADR 0040). A later pull
-	// request of that milestone adds it; until then only the reviewer installs
-	// the CLI.
+	// job installs the CLI (PRD #175 milestone 2, ADR 0040): the one workflow
+	// that does since the AI review moved to agent-ci (issue #949).
 	claudeCodeAuditWorkflowPath = ".github/workflows/scheduled-security-audit.yml"
 
 	// claudeCodePinFile is the one committed file the Claude Code pin lives in:
 	// the version under its # renovate: comment and the integrity beside it,
-	// which both workflows' install steps read and ci/claudecodepin checks
+	// which the audit's install step reads and ci/claudecodepin checks
 	// against the npm registry (ADR 0040's model-job amendment, issue #277).
 	claudeCodePinFile = ".github/claude-code.yaml"
 
@@ -105,12 +104,12 @@ type claudeCodeWorkflowJob struct {
 	steps []yamlread.Item
 }
 
-// TestEveryWorkflowThatInstallsTheCLIReadsTheOnePinFile pins the two workflows
-// that install the Claude Code CLI: each reads .github/claude-code.yaml before
-// its install step, so the version and the integrity it passes are the file's,
-// and neither pins a version or an integrity of its own. The reviewer's
-// workflow is required; the audit's, which PRD #175 milestone 2 adds in a later
-// pull request, is checked once it is there.
+// TestEveryWorkflowThatInstallsTheCLIReadsTheOnePinFile pins every workflow that
+// installs the Claude Code CLI: each reads .github/claude-code.yaml before its
+// install step, so the version and the integrity it passes are the file's, and
+// none pins a version or an integrity of its own. The audit's workflow is the
+// one that must install it; the AI review's caller must not, since agent-ci's
+// called workflow installs its own (issue #949).
 func TestEveryWorkflowThatInstallsTheCLIReadsTheOnePinFile(t *testing.T) {
 	t.Parallel()
 
@@ -158,23 +157,17 @@ func TestEveryWorkflowThatInstallsTheCLIReadsTheOnePinFile(t *testing.T) {
 			case claudeCodeWorkflowIntegrityLit.MatchString(word):
 				t.Errorf("%s: line %d: the install step passes %q, an integrity written into the workflow; the integrity reaches it from %s, so Renovate's bump of the version and the integrity it needs stay in the one file (ADR 0033, CLAUDE.md rule 7, issue #277)", install.workflow, install.num, word, claudeCodePinFile)
 			case !strings.Contains(word, "$") && claudeCodeWorkflowVersionLit.MatchString(word):
-				t.Errorf("%s: line %d: the install step passes %q, a version written into the workflow; the version reaches it from %s, so Renovate bumps the one text both workflows read (CLAUDE.md rule 7, issue #277)", install.workflow, install.num, word, claudeCodePinFile)
+				t.Errorf("%s: line %d: the install step passes %q, a version written into the workflow; the version reaches it from %s, so Renovate bumps the one text every install reads (CLAUDE.md rule 7, issue #277)", install.workflow, install.num, word, claudeCodePinFile)
 			}
 		}
 	}
 
-	if !saw[aiReviewWorkflowPath] {
-		t.Errorf("no step of %s runs %s, so the reviewer installs no CLI at all (ADR 0033)", aiReviewWorkflowPath, claudeCodeInstallScript)
-	}
-
-	if _, err := os.Stat(filepath.Join(moduleRoot(t), claudeCodeAuditWorkflowPath)); err != nil {
-		t.Logf("%s is not in this tree yet: PRD #175 milestone 2 adds the audit's model job, and this test holds it to the one pin once it is there", claudeCodeAuditWorkflowPath)
-
-		return
+	if saw[aiReviewWorkflowPath] {
+		t.Errorf("a step of %s runs %s; the AI review's caller installs nothing, since agent-ci's called workflow installs a CLI of its own pin (issue #949, ADR 0033)", aiReviewWorkflowPath, claudeCodeInstallScript)
 	}
 
 	if !saw[claudeCodeAuditWorkflowPath] {
-		t.Errorf("no step of %s runs %s, so the audit installs no CLI: its model job runs the same pinned CLI as the reviewer (ADR 0040)", claudeCodeAuditWorkflowPath, claudeCodeInstallScript)
+		t.Errorf("no step of %s runs %s, so the audit installs no CLI: its model job runs the pinned CLI (ADR 0040)", claudeCodeAuditWorkflowPath, claudeCodeInstallScript)
 	}
 }
 
@@ -193,9 +186,10 @@ func TestClaudeCodeReadsThePinOnTheLineThatNamesIt(t *testing.T) {
 		want bool
 	}{
 		{
-			// The reviewer's own step: the pin's path is a variable the step
-			// assigns, and each grep reads the file through it.
-			name: "the reviewer's step",
+			// The pin step's shape (the AI reviewer's workflow wrote it until
+			// issue #949): the pin's path is a variable the step assigns, and
+			// each grep reads the file through it.
+			name: "a step that reads the pin through a variable",
 			run: strings.Join([]string{
 				`pin=` + claudeCodePinFile,
 				`version="$(grep -E '^version: [0-9]+\.[0-9]+\.[0-9]+$' "${pin}" || true)"`,
@@ -281,9 +275,9 @@ func TestClaudeCodeWritesEachOutputWhereItsRedirectIs(t *testing.T) {
 		want   bool
 	}{
 		{
-			// The reviewer's own step: one block whose closing line carries
-			// both outputs' redirect.
-			name: "the reviewer's block",
+			// One block whose closing line carries both outputs' redirect (the
+			// AI reviewer's workflow wrote it until issue #949).
+			name: "one block with one redirect",
 			run: strings.Join([]string{
 				`version="$(grep -E '^version: [0-9]+\.[0-9]+\.[0-9]+$' "${pin}" || true)"`,
 				`integrity="$(grep -E '^integrity: sha512-[A-Za-z0-9+/]{86}==$' "${pin}" || true)"`,
@@ -358,7 +352,7 @@ func TestClaudeCodeRunsInstallerSeesEveryForm(t *testing.T) {
 		want bool
 	}{
 		{
-			name: "the reviewer's own line",
+			name: "the installer on one line",
 			run:  claudeCodeInstallScript + ` "${RUNNER_TEMP}/claude-code" "@anthropic-ai/claude-code-linux-x64@${CLAUDE_CODE_PIN_VERSION}" "${CLAUDE_CODE_PIN_INTEGRITY}"`,
 			want: true,
 		},
@@ -443,7 +437,7 @@ func TestClaudeCodeRunsInstallerSeesEveryForm(t *testing.T) {
 			name: "the pin workflow's pattern list over two lines",
 			run: strings.Join([]string{
 				`case "$path" in`,
-				`  .github/claude-code.yaml | .github/workflows/ai-review.yml | ` + claudeCodeInstallScript + ` | \`,
+				`  .github/claude-code.yaml | ` + claudeCodeInstallScript + ` | \`,
 				`    .github/workflows/claude-code-pin.yml | go.mod | ci/claudecodepin/*)`,
 				`    echo "This pull request changes a path of the Claude Code pin: checking the pin."`,
 				`    ;;`,

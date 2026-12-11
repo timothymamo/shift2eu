@@ -1,17 +1,16 @@
 # The bytes namespaceMayFollow accepts right before an Azure Resource Manager
-# provider namespace (issue #610): one case per delimiter, shared by the two
-# hand-written copies of the rule, so a copy that drops one fails a test of its
-# own (issue #630).
+# provider namespace (issue #610): one case per delimiter, so a copy of the
+# rule that drops one fails a test of its own (issue #630).
 #
-# The rule is written twice: in the AI reviewer's host scan
-# (ci/aireview/internal/review/scan.go) and in the fixture check
-# (test/examples/fixtures_check_test.go), which cannot import the reviewer's
-# library. Each copy's tests read this one list: scan_test.go by
-# ../../../../test/examples/testdata/namespace_may_follow_delimiters.txt, and
-# fixtures_hostrule_test.go by testdata/namespace_may_follow_delimiters.txt,
-# both through their check, and fixtures_hostrule_test.go's
+# The rule is written twice: in the AI reviewer's host scan, agent-ci's since
+# issue #949 (timothymamo/agent-ci's ci/aireview/internal/review/scan.go, whose
+# scan_test.go reads agent-ci's own copy of this list at the pinned commit
+# de248708), and in the fixture
+# check (test/examples/fixtures_check_test.go), which cannot import the
+# reviewer's library. fixtures_hostrule_test.go reads this list by
+# testdata/namespace_may_follow_delimiters.txt through the check, and its
 # TestNamespaceMayFollow also calls the fixture copy directly. A delimiter
-# added to or dropped from one copy must be added to or dropped from this list
+# added to or dropped from one copy must be added to or dropped from both lists
 # and the other copy too.
 #
 # A record is a case name, ": " and the text the case runs. Every text holds a

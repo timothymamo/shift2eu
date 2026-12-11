@@ -19,12 +19,14 @@ const renovateConfigPath = ".github/renovate.json5"
 // aiReviewGenericManager is the text of the description of the customManager that
 // reads an annotated version pin: the `# renovate: datasource=... depName=...`
 // comment and the `KEY: value` line directly below it. It is the manager that must
-// find the Claude Code CLI's pin in the AI reviewer's workflow.
+// find the Claude Code CLI's pin in .github/claude-code.yaml, the pin the AI
+// reviewer's workflow first held (ADR 0033) and the scheduled audit alone reads
+// since the AI review moved to agent-ci (issue #949).
 const aiReviewGenericManager = "Versions annotated with"
 
-// aiReviewCLIPackage is the npm package both workflows install the Claude Code
-// CLI from: the linux-x64 platform package, whose one binary
-// .github/scripts/install-claude-code.sh extracts (ADR 0033).
+// aiReviewCLIPackage is the npm package the audit's workflow installs the Claude
+// Code CLI from: the linux-x64 platform package, whose one binary
+// .github/scripts/install-claude-code.sh extracts (ADR 0040).
 const aiReviewCLIPackage = "@anthropic-ai/claude-code-linux-x64"
 
 // claudeCodePinVersion captures the version the pin file blocks, as the version
@@ -36,10 +38,11 @@ var claudeCodePinVersion = regexp.MustCompile(`(?m)^version:\s*(\d+\.\d+\.\d+)\s
 // pin is one committed file, .github/claude-code.yaml, and the generic manager
 // that reads a `# renovate:` comment and the `KEY: value` line below it matches
 // that file exactly once, naming the CLI's npm package and the version the file
-// pins. No other customManager reads the pin file, and no manager reads the AI
-// reviewer's workflow any more: the version and the integrity moved out of it,
-// so a bump moves one file and both workflows' install steps read that file
-// (ADR 0040's model-job amendment, issue #277).
+// pins. No other customManager reads the pin file, and no custom manager reads
+// the AI review's workflow: the version and the integrity moved out of it (ADR
+// 0040's model-job amendment, issue #277), and since issue #949 it only calls
+// agent-ci, whose commit the github-actions manager bumps. A bump moves one file,
+// which the audit's install step reads.
 func TestClaudeCodePinIsFoundOnce(t *testing.T) {
 	t.Parallel()
 
@@ -47,7 +50,7 @@ func TestClaudeCodePinIsFoundOnce(t *testing.T) {
 
 	src, err := os.ReadFile(filepath.Join(root, claudeCodePinFile))
 	if err != nil {
-		t.Fatalf("read %s: %v; ADR 0040 moves the Claude Code pin into that one file, which Renovate bumps and both workflows read", claudeCodePinFile, err)
+		t.Fatalf("read %s: %v; ADR 0040 moves the Claude Code pin into that one file, which Renovate bumps and the audit's workflow reads", claudeCodePinFile, err)
 	}
 
 	version := claudeCodePinnedVersion(t, src)
