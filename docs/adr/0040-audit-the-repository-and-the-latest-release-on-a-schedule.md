@@ -5498,14 +5498,19 @@ and pass the check.
 
 - **Every curl the check reads is a download.** A curl that writes a double-quoted file (`-o`, a short-flag group
   ending in `o`, or `--output`) is one the check can read; the file is read only up to the curl's own command's
-  end, the next unquoted `;`, `&&`, `||`, `|`, `(` or `)`, so a later command's `-o` (`tar -o`) is not the curl's.
-  A download it cannot read is refused: a curl with no double-quoted output flag of its own (an unquoted or
-  single-quoted target, a redirect, a pipe), `-O`, `--remote-name`, `--remote-name-all`, `--next` or `-:` with or
-  without `-o`, two downloads on one logical line, a line holding a backtick or an ANSI-C quote `$'`, or `wget`.
-  A command chained after the curl on its own line that names the file uses it before the next line's guard, and
-  is refused as a guard after the step uses the file.
-- **Limits.** The rule reads curl and wget spelt as a command word, bare or by absolute path (`/usr/bin/curl`),
-  outside quoted text. `$CURL`, `bash -c "curl ..."`, `gh release download`, `python3 -c` with urllib and similar
+  end, the next unquoted `;`, `&`, `|`, `(` or `)` outside a `$( )` (a `$( )` whose `$` is unquoted or inside
+  double quotes is a command of the curl's own: the scan passes it, nested parentheses included, and goes on
+  after its `)`), so a later command's `-o` (`tar -o`) is not the curl's, while a `-o` or `-O` after a
+  `"$(...)"` is. A download it cannot read is refused: a curl with no double-quoted output flag of its own (an
+  unquoted or single-quoted target, a redirect, a pipe), a second output flag in the same command, `-O`, `-:`,
+  `--remote-name`, `--remote-name-all`, `--next` or `--output-dir`, whole or abbreviated (curl takes any
+  unambiguous prefix of a long option; the check refuses every prefix of one of those names at least as long as
+  `--rem`, `--nex` or `--output-`, which also refuses spellings curl itself finds ambiguous), with or without
+  `-o`, two downloads on one logical line, a line holding a backtick or an ANSI-C quote `$'`, or `wget`. Any
+  command chained after the curl on its own logical line runs before the next line's guard, whatever it names,
+  and is refused as a guard after the step uses the file, or as no guard at all when none follows.
+- **Limits.** The rule reads curl and wget spelt as a command word, bare, escaped (`\curl`) or by absolute path
+  (`/usr/bin/curl`), outside quoted text. `$CURL`, `bash -c "curl ..."`, `gh release download`, `python3 -c` with urllib and similar
   deliberate spellings are not seen. That is accepted: the rule holds honest edits of one reviewed workflow, and
   the maintainer's review of the PR covers the rest.
 - **A `\` continuation is read as one command**, so flags split over lines are still seen.
@@ -5513,8 +5518,8 @@ and pass the check.
   `if ! echo "${<TOOL>_SHA256}  <file>" | sha256sum --check --strict -; then`, with its `::error`, `exit 1` and
   `fi`. Neither a guard further down, after a use of the file, nor one in an enclosing block slips past: the
   first is refused as a guard after the step uses the file, the second as a guard in another block (one at any
-  other indentation than the curl's). The file is the double-quoted value of the last output flag that is no
-  part of a quoted value (`-H "X-y: -o"` holds none), and curl or wget counts only as a command word outside
+  other indentation than the curl's). The file is the double-quoted value of the one output flag that is no
+  part of a quoted value nor of a `$( )` (`-H "X-y: -o"` holds none), and curl or wget counts only as a command word outside
   quoted text, so an `echo "::error ..."` that names curl is no download, while a curl inside `"$( )"` is one.
 - **The messages name the step**, so a red check says where the unguarded download is.
 
@@ -5571,7 +5576,10 @@ check when the new digest is not the one cosign signed.
 that edits the check could make it pass (the same limit as the Claude Code pin check, ADR 0033 as amended by
 issue #452). `test/architecture`'s `TestCosignPinWorkflow` holds the workflow's invariants on its text with
 comments stripped: one `run:` step under `set -euo pipefail`, every check tied to its own `exit 1` branch, the
-`verify-blob` flags (bundle, identity, issuer) inside that one command, no `if:` and no `continue-on-error`,
+`verify-blob` command equal to its exact text (bundle, identity, issuer and file, so a chained `|| true`, an added
+flag such as `--insecure-ignore-tlog` or another argument is refused), no `exit 0` and no unquoted `|| true` or
+`|| :` anywhere in the script (the one `|| true` inside the `"$(...)"` that reads a pin's lines is allowed,
+because the guard right after it reads that result), no `if:` and no `continue-on-error`,
 every checkout without persisted credentials, the schedule trigger, and the installer pinned by commit SHA with
 no `cosign-release` override. It also refuses copies of the file weakened in each of those ways, so an edit that
 breaks one fails `make check` unless the test changes too, which shows in the PR's diff; the maintainer's review

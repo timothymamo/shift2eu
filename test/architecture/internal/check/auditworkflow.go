@@ -5403,18 +5403,63 @@ func (a *auditReader) download(code, path, tool string) {
 }
 
 // auditDownloadWord matches a download tool, curl or wget, as a word a command
-// can start with, bare or by an absolute path (/usr/bin/curl): at the line's
-// start or after a space, ;, &, |, ( or a backtick, so curl inside another word
-// (libcurl) is none. Its first group is the tool's name. downloadFile also skips
-// a match that sits inside a quoted value, such as the text of an echo (issue
-// #941).
-var auditDownloadWord = mustCompile("(?:^|[\\s;&|(`])(?:/[\\w./-]*/)?(curl|wget)(?:\\s|$)")
+// can start with, bare, escaped (\curl, which the shell runs as curl) or by an
+// absolute path (/usr/bin/curl): at the line's start or after a space, ;, &, |,
+// (, a backtick or a backslash, so curl inside another word (libcurl) is none.
+// Its first group is the tool's name. downloadFile also skips a match that sits
+// inside a quoted value, such as the text of an echo (issue #941).
+var auditDownloadWord = mustCompile("(?:^|[\\s;&|(`\\\\])(?:/[\\w./-]*/)?(curl|wget)(?:\\s|$)")
 
-// auditOtherTransfer matches, at the start of a word, a curl flag that writes
-// a file the output flag does not name or starts another transfer: -O or -: in
-// a short-flag group, --remote-name, --remote-name-all or --next (review round
-// 3 of issue #941).
-var auditOtherTransfer = mustCompile(`\A(?:-[A-Za-z]*[O:]|--remote-name(?:-all)?(?:[\s=]|\z)|--next(?:\s|\z))`)
+// auditShortOtherTransfer matches, at the start of a word, a short-flag group
+// that holds -O or -:, which write a file the output flag does not name or
+// start another transfer (review round 3 of issue #941).
+var auditShortOtherTransfer = mustCompile(`\A-[A-Za-z]*[O:]`)
+
+// auditLongOtherTransfers are the long curl options that write a file the
+// output flag does not name, start another transfer or move where -o writes,
+// each with the shortest prefix downloadFile refuses for it: curl accepts any
+// unambiguous prefix of a long option, so a word that is a prefix of the name
+// at least that long is refused. Three letters is shorter than curl needs to
+// tell these from its other options (--rem is also --remote-time's), which
+// refuses an ambiguous spelling curl would refuse too; --output-dir starts
+// past --output, which is the output flag itself (review round 4 of issue
+// #941).
+var auditLongOtherTransfers = []struct {
+	name string
+	min  int
+}{
+	{"remote-name", len("rem")},
+	{"remote-name-all", len("rem")},
+	{"next", len("nex")},
+	{"output-dir", len("output-")},
+}
+
+// otherTransfer reports whether word, a curl argument that starts with -,
+// writes a file the output flag does not name or starts another transfer: -O
+// or -: in a short-flag group, or a long option of auditLongOtherTransfers,
+// whole or abbreviated, with or without =<value>.
+func otherTransfer(word string) bool {
+	if auditShortOtherTransfer.MatchString(word) {
+		return true
+	}
+
+	opt, ok := strings.CutPrefix(word, "--")
+	if !ok {
+		return false
+	}
+
+	if i := strings.IndexAny(opt, " \t="); i >= 0 {
+		opt = opt[:i]
+	}
+
+	for _, o := range auditLongOtherTransfers {
+		if len(opt) >= o.min && strings.HasPrefix(o.name, opt) {
+			return true
+		}
+	}
+
+	return false
+}
 
 // auditOutputFlag matches curl's output flag at the start of a word: -o, a
 // short-flag group that ends in o (-fsSLo) or --output. Its first group is the
@@ -5424,14 +5469,15 @@ var auditOtherTransfer = mustCompile(`\A(?:-[A-Za-z]*[O:]|--remote-name(?:-all)?
 var auditOutputFlag = mustCompile(`\A(?:-[A-Za-z]*o|--output)(?:(?:=|[ \t]*)"([^"\n]+)"|[\s='"]|\z)`)
 
 // shellQuoted reports, byte by byte, whether line's byte sits inside a quoted
-// value: a single- or double-quoted string, the quotes included. A $( ) inside
-// double quotes is a command again, so a curl there is not hidden by them. It
-// does not model an ANSI-C quote, $'...', nor a locale quote, $"...", nor
-// backticks: a byte wrongly marked quoted is the fail-open direction, a curl
-// the check would not see, which is why downloadFile refuses a line that holds
-// $' or a backtick and names curl or wget at all.
-func shellQuoted(line string) []bool {
-	quoted := make([]bool, len(line))
+// value and which: 's' a single-quoted string, 'd' a double-quoted one, the
+// quotes included, 0 none. A $( ) inside double quotes is a command again, so
+// a curl there is not hidden by them. It does not model an ANSI-C quote,
+// $'...', nor a locale quote, $"...", nor backticks: a byte wrongly marked
+// quoted is the fail-open direction, a curl the check would not see, which is
+// why downloadFile refuses a line that holds $' or a backtick and names curl or
+// wget at all.
+func shellQuoted(line string) []byte {
+	quoted := make([]byte, len(line))
 
 	var stack []byte // 's' single quotes, 'd' double quotes, 'c' a $( ) or a ( inside one
 
@@ -5442,7 +5488,9 @@ func shellQuoted(line string) []bool {
 		}
 
 		c := line[k]
-		quoted[k] = top == 's' || top == 'd'
+		if top == 's' || top == 'd' {
+			quoted[k] = top
+		}
 
 		switch top {
 		case 's':
@@ -5453,7 +5501,7 @@ func shellQuoted(line string) []bool {
 			switch {
 			case c == '\\' && k+1 < len(line):
 				k++
-				quoted[k] = true
+				quoted[k] = 'd'
 			case c == '"':
 				stack = stack[:len(stack)-1]
 			case c == '$' && k+1 < len(line) && line[k+1] == '(':
@@ -5466,10 +5514,10 @@ func shellQuoted(line string) []bool {
 				k++
 			case '\'':
 				stack = append(stack, 's')
-				quoted[k] = true
+				quoted[k] = 's'
 			case '"':
 				stack = append(stack, 'd')
-				quoted[k] = true
+				quoted[k] = 'd'
 			case '(':
 				if top == 'c' {
 					stack = append(stack, 'c')
@@ -5486,16 +5534,18 @@ func shellQuoted(line string) []bool {
 }
 
 // downloadFile reads one logical line of a step: download is whether the line
-// runs curl or wget as a command, file the double-quoted value of the last
+// runs curl or wget as a command, file the double-quoted value of the one
 // output flag of that curl's own command that is no part of a quoted value
-// (-H "X-y: -o" holds none), and rest the line after the curl's command, from
-// the first unquoted ;, &, |, ( or ) after curl's word: a later command's -o
-// (tar -o) is not the curl's, and a use of the file in rest is a use before the
-// next line's guard. file is empty for a download the check cannot read: wget;
-// two downloads on one line; a line that holds a backtick or $', which
-// shellQuoted does not model; or a curl with no output flag, an output flag
-// whose value is not double-quoted, -O, -:, --remote-name, --remote-name-all or
-// --next (issue #941 and its review round 3).
+// (-H "X-y: -o" holds none) nor of a $( ) of the curl's own, and rest the line
+// after the curl's command, from the first unquoted ;, &, |, ( or ) after
+// curl's word that is outside a $( ): a later command's -o (tar -o) is not the
+// curl's, and any command in rest runs before the next line's guard. file is
+// empty for a download the check cannot read: wget; two downloads on one line;
+// a line that holds a backtick or $', which shellQuoted does not model; or a
+// curl with no output flag, more than one, an output flag whose value is not
+// double-quoted, -O, -:, --remote-name, --remote-name-all, --next or
+// --output-dir, whole or abbreviated (issue #941 and its review rounds 3 and
+// 4).
 func downloadFile(line string) (file, rest string, download bool) {
 	matches := auditDownloadWord.FindAllStringSubmatchIndex(line, -1)
 	if len(matches) == 0 {
@@ -5511,7 +5561,7 @@ func downloadFile(line string) (file, rest string, download bool) {
 	start, words := -1, 0
 
 	for _, m := range matches {
-		if !quoted[m[2]] {
+		if quoted[m[2]] == 0 {
 			words++
 
 			if start < 0 {
@@ -5527,31 +5577,73 @@ func downloadFile(line string) (file, rest string, download bool) {
 		return "", "", true
 	}
 
-	end := len(line)
+	end, sub := substitutionEnd(line, start+len("curl"), quoted)
 
-	for k := start + len("curl"); k < len(line); k++ {
-		if !quoted[k] && strings.IndexByte(";&|()", line[k]) >= 0 {
-			end = k
-
-			break
-		}
-	}
+	outputs := 0
 
 	for k := start + len("curl"); k < end; k++ {
-		if line[k] != '-' || quoted[k] || (line[k-1] != ' ' && line[k-1] != '\t') || quoted[k-1] {
+		if line[k] != '-' || quoted[k] != 0 || sub[k] || (line[k-1] != ' ' && line[k-1] != '\t') || quoted[k-1] != 0 {
 			continue
 		}
 
-		if auditOtherTransfer.MatchString(line[k:end]) {
+		if otherTransfer(line[k:end]) {
 			return "", "", true
 		}
 
 		if m := auditOutputFlag.FindStringSubmatch(line[k:end]); m != nil {
+			outputs++
 			file = m[1]
 		}
 	}
 
+	if outputs > 1 {
+		return "", "", true
+	}
+
 	return file, line[end:], true
+}
+
+// substitutionEnd returns where the command that starts before from ends: the
+// first ;, &, |, ( or ) at or after from that is neither quoted nor inside a
+// $( ), or len(line). sub marks the bytes of each $( ) it passes, its $( and
+// ) included: a $( opens wherever its $ is unquoted or inside double quotes,
+// a ( inside one nests and the matching ) closes it, so the command goes on
+// after it (review round 4 of issue #941).
+func substitutionEnd(line string, from int, quoted []byte) (end int, sub []bool) {
+	sub = make([]bool, len(line))
+	depth := 0
+
+	for k := from; k < len(line); k++ {
+		c := line[k]
+
+		switch {
+		case c == '$' && quoted[k] != 's' && k+1 < len(line) && line[k+1] == '(':
+			depth++
+			sub[k], sub[k+1] = true, true
+			k++
+
+			continue
+		case depth > 0 && quoted[k] == 0 && c == '(':
+			depth++
+		case depth > 0 && quoted[k] == 0 && c == ')':
+			depth--
+			sub[k] = true
+
+			continue
+		}
+
+		if depth > 0 {
+			sub[k] = true
+
+			continue
+		}
+
+		if quoted[k] == 0 && strings.IndexByte(";&|()", c) >= 0 {
+			return k, sub
+		}
+	}
+
+	return len(line), sub
 }
 
 // curlDownloads holds every download of a step to a checksum guard of the
@@ -5600,9 +5692,9 @@ func (a *auditReader) curlDownloads(code, path string) {
 			next++
 		}
 
-		// A command chained after the curl on its own line that names the file
-		// uses it before the next line's guard runs, so that guard is late too.
-		usedOnLine := strings.Contains(rest, file)
+		// Any command chained after the curl on its own line runs before the
+		// next line's guard, whatever it spells, so that guard is late too.
+		usedOnLine := strings.TrimSpace(rest) != ""
 
 		if next < len(lines) && !usedOnLine {
 			if at, ok := guardAt(next); ok && at == indent {

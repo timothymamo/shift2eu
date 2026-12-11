@@ -168,13 +168,17 @@
 // a curl and guarded by its pin (issue #918 item 1). Every curl or wget the
 // check reads is a download, with no hand list of tools, read with its \
 // continuations as one command. Refused as unreadable: a curl with no
-// double-quoted output flag of its own (-o or --output, read up to the curl's
-// command's end), -O, --remote-name or --next with -o, two downloads on one
+// double-quoted output flag of its own (-o, a short-flag group ending in o or
+// --output, read up to the curl's command's end, past any $( ) of its own), a
+// second output flag, -O, -:, --remote-name, --remote-name-all, --next or
+// --output-dir, whole or abbreviated (any prefix of one of those names of at
+// least --rem, --nex or --output-), with or without -o, two downloads on one
 // line, a backtick or $' on the line, and wget. For the rest a guard comparing
 // that same file with its pin must be the next command line after the curl,
-// at the curl's own indentation, with no use of the file chained after the
-// curl on its line (issue #941). Limits: the rule reads curl and wget spelt as
-// a command word, bare or by absolute path, outside quoted text; $CURL, bash
+// at the curl's own indentation; any command chained after the curl on its
+// line, whatever it names, is a use before that guard (issue #941). Limits:
+// the rule reads curl and wget spelt as a command word, bare, escaped (\curl)
+// or by absolute path, outside quoted text; $CURL, bash
 // -c "curl ...", gh release download, python3 -c with urllib and similar
 // deliberate spellings are not seen, which is accepted because the rule holds
 // honest edits of one reviewed workflow and the maintainer's review covers the
