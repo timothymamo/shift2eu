@@ -646,7 +646,10 @@ entry point; the core adds:
   API keys), `-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----` (the App's PEM key and any other),
   `gh[pousr]_[A-Za-z0-9]{36,}` and `github_pat_[A-Za-z0-9_]{22,}` (GitHub tokens; no `\b`, so a letter
   written before the prefix, `Xghp_…`, hides nothing),
-  `(?i)AGE-SECRET-KEY-1[0-9A-Z]{58}` (the model and publish keys' private halves), the fingerprint key's
+  `(?i)AGE-SECRET-KEY-(?:PQ-)?1[0-9A-Z]{58}` (the model and publish keys' private halves, in both forms
+  age writes: the legacy X25519 `AGE-SECRET-KEY-1...` identity and the post-quantum hybrid
+  `AGE-SECRET-KEY-PQ-1...` identity that `age-keygen` makes by default from age v1.4.0, whose data part is
+  as long; issue #947), the fingerprint key's
   own bytes, and, over decoded bytes only, a DER private key's start, `\x30(\x82..|\x81.|[\x00-\x7f])\x02\x01[\x00\x01]`.
 - **The encoded-token check**, over the whole text: every maximal run of at least 16 base64 or base64url
   characters (`=` padding included, `/` included) is decoded with the standard and the URL alphabet,
