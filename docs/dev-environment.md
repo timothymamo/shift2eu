@@ -2116,7 +2116,7 @@ a brace expansion or written with ANSI-C or locale quoting (`{env,}`, `$'en'v`, 
 a go command's hook flags (`-exec`, `-toolexec`, `-vettool`, the linker's `-extld` and `-extar`), carried by GOFLAGS
 too, behind an escaped separator such as `\|` too, and the writers of its environment file (`go env -w`,
 `go env -u`, its directory `~/.config/go` named on a command line, a read included, `$(go env GOENV)` with the go
-command behind up to eight other words too, `go env GOENV` piped on, behind a redirection such as `2>&1` too, an assignment to
+command behind up to eight blanks of other words too (a doubled blank counts twice), `go env GOENV` piped on, behind a redirection such as `2>&1` too, an assignment to
 `GOENV` or `XDG_CONFIG_HOME`, its text in a search too; issue #957; a path bash assembles at run time, by a `cd`, a
 glob, a link, an archive or a hard link, or holds elsewhere, in a file or a filtered `go env` listing, stays open,
 and the fix for that class is a root-owned env file from agents-host), a write or edit tool call under

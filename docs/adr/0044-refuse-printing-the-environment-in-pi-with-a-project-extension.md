@@ -344,9 +344,10 @@ Consequences of the amendment:
   itself, since nothing but those patterns protects it. Separating them needs a separate uid or the egress
   stage.
 - The patterns are lexical, and a single bash command can still get past them: by quoting or globbing a
-  folder name the patterns do not foresee (`~/.conf''ig/shi*`), or through a symlink, since the file tools'
-  checks resolve `~`, `..` and the working directory but not symlinks (no `realpath`, round 3's audit,
-  finding N-2; left as is, a second layer). A login shell with a fresh environment drops the marker without
+  folder name the patterns do not foresee (`~/.conf''ig/shi*`), or through a symlink, since the read, grep and
+  find tools' checks resolve `~`, `..` and the working directory but not symlinks (no `realpath`, round 3's
+  audit, finding N-2; left as is, a second layer). The write and edit tools do resolve links for
+  `~/.config/go` and the systemd user directories (issue #957, rounds 3 and 6 below). A login shell with a fresh environment drops the marker without
   naming it (`exec -c bash -l`, `sudo -i`, `su -l`, `ssh localhost`): the common spellings are refused,
   others are not: `ssh localhost`, `sudo -u <the same user> bash -l`, a GNU long-option abbreviation
   (`env --ignore`, `su --log`), an option after the operand (`su x -l`) or after an option with a value
@@ -2228,7 +2229,13 @@ What a regex cannot reach, and stays open:
   `cp /tmp/e "$(go env -json | jq -r .GOENV)"`), and handed on through a process substitution
   (`go env GOENV > >(xargs cp /tmp/e)`); each is pinned as allowed in `acceptedLimits`. The pipe arm's own bounds
   stay open too: a `GOENV` behind more than eight `G`s after `env`, or a pipe behind more than eight redirections
-  after it, is not read;
+  after it, is not read. So do the go command's own options in both arms of `patterns[62]` (round 6's closing
+  review and audit): `patterns[59]`'s option reading, which both arms use, takes up to four options, each with at
+  most one unquoted value, so an option value with a quoted blank (`go -C "/a b" env GOENV`) and more than four
+  options before `env` (`go -C a -C b -C c -C d -C e env GOENV`), piped on or in a substitution, are not read; the
+  four-option form stays refused. All four are pinned as allowed in `acceptedLimits`, the four-option forms as
+  refused rows beside them. They are the same class as the path held elsewhere: the root-owned env file from
+  agents-host is the real fix;
 - a race between the extension's check and the write (round 4's audit, finding AD): a background bash loop that
   swaps a link between the realpath and the write tool's open lands the write where the check did not look. It is
   not closed, and bash reaches the file directly anyway (the run-time paths above);
@@ -2329,7 +2336,10 @@ every allowed and `acceptedLimits` row stays allowed.
   redirection pieces (`[<>]&[0-9-]?`, `&>>?`). A start position now makes up to nine scans to the pipe, one from
   each `GOENV` it tries: the same inputs take 35 to 46 ms at 32 KiB, four times their 8 KiB cost. `go run env GOENV | x`, read
   before as a free run between `go` and `env`, is no longer refused, as `patterns[59]` does not refuse
-  `go run env -w`. The substitution arm was kept as it was, read as linear from 11 to 14 ms at 32 KiB on `$(go env `
+  `go run env -w`; nor, since `patterns[59]`'s option reading bounds the options, are an option value with a quoted
+  blank (`go -C "/a b" env GOENV | xargs cp /tmp/e`) or more than four options before `env`
+  (`go -C a -C b -C c -C d -C e env GOENV | xargs cp /tmp/e`), while the four-option form stays refused; both are
+  rows of `acceptedLimits` and named in the list above (recorded by round 6's closing review). The substitution arm was kept as it was, read as linear from 11 to 14 ms at 32 KiB on `$(go env `
   and `$(go go go ` repeated; that measurement missed its worst input, and round 6 (finding BB) below rewrites it.
 - The redirection before the pipe (finding AL). Those redirection pieces read `go env GOENV 2>&1 | xargs cp x` and
   `go env GOENV >&2 | xargs cp x`, which the run to the pipe stopped at, the `&` being a separator to it. The path
@@ -2387,10 +2397,17 @@ patterns. Go and node give every row the same answer, and every allowed and `acc
   `?` group's runs as runs of the sequence around it (the tester's side of this round). The arm is rewritten as the
   pipe arm is: the options before `env` are read with `patterns[59]`'s shape, the text between `env` and `GOENV` is
   the same `G`-delimited chain, and the text from the opener to the go word is a chain of up to nine runs that hold
-  no `)`, backtick or blank, joined by up to eight blanks, so each blank ends a run. The same input takes 0.23 ms for
-  the arm and 6 ms for the pattern at 32 KiB. What the arm no longer refuses, as the pipe arm does not:
-  `$(go run x env GOENV)` and `$(go test env GOENV)` (only `go env` prints the path), more than eight blanks between
-  the opener and the go word, and more than eight `G`s between `env` and `GOENV`.
+  no `)`, backtick or blank, joined by up to eight blanks, so each blank ends a run. The arm counts blanks, not
+  words: nine words before the go word are read, a tenth is not, and a doubled blank counts twice. The same input
+  now takes well under a millisecond for the arm and a few to fifteen milliseconds for the whole pattern at 32 KiB,
+  depending on the machine; the worst input the audit found for the rewritten pattern, `$(` repeated, takes 35 ms.
+  What the arm no longer refuses, as the pipe arm does not: `$(go run x env GOENV)` and `$(go test env GOENV)` (only
+  `go env` prints the path), more than eight blanks between the opener and the go word, more than eight `G`s
+  between `env` and `GOENV`, and, since `patterns[59]`'s option reading bounds the options, an option value with a
+  quoted blank (`$(go -C "/a b" env GOENV)`) or more than four options before `env`
+  (`$(go -C a -C b -C c -C d -C e env GOENV)`); the four-option form stays refused. These are rows of
+  `acceptedLimits` (round 6's closing review and audit), the same class as the path held elsewhere (the list
+  above), which the root-owned env file from agents-host closes.
 - The `hash -p` pattern (`reviewerPatterns[22]`). The new reading of `?` groups finds its `([^\n;&|]{0,512}[ \t])?`
   run beside the option cluster `-[A-Za-z'"\\]{0,16}p`: 513 lengths times 17. No rewrite keeps every verdict: the
   cluster's letters are bytes the run before it must take, and a delimited chain (on `-` or on blanks) stops reading
@@ -2402,11 +2419,13 @@ patterns. Go and node give every row the same answer, and every allowed and `acc
 - The `${` arm of `reviewerPatterns[12]` (finding BF, the audit's L3, from the PR #965 base). `\{[^}\n]*\}` scans to
   the next `}` from every `${`, so `${` repeated with no `}` costs a scan per occurrence: the pattern is quadratic,
   not linear as its exception said (that record measured `${a` repeated, which the `}` it must find bounds). node
-  measures `${` repeated at 18 ms at 8 KiB and 230 to 380 ms at 32 KiB. Neither rewrite keeps every verdict:
+  measures `${` repeated at 18 ms at 8 KiB and, at 32 KiB, about half a second to a second depending on the machine
+  (230 to 380 ms and 518 to 1044 ms in two rounds' runs). Neither rewrite keeps every verdict:
   `\{[^{}\n]*\}` stops reading `${a{b}`, and a bound of 512 stops reading a longer expansion; Go's `regexp` has no
   lookahead for an exact one. The pattern is unchanged and its exception kept, its record corrected to the measured
   input, the measurement and the quadratic growth, and accepted for that: the extension refuses a command over
-  32 KiB unread, so the cost stays under half a second per command (issue #939, round 6 of issue #957). Item 9 of
+  32 KiB unread, so the cost stays at about half a second to a second per command, bounded by that 32 KiB cap
+  (issue #939, round 6 of issue #957). Item 9 of
   the 2026-12-11 amendment's list (issue #939), which counts it among the linear false positives, is superseded
   here.
 - The quoted separator beside `GOENV` (the audit's L2, accepted). A quoted or escaped `;`, `&`, `|`, `(` or `)`
