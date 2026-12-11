@@ -932,6 +932,23 @@ var claudeProjectAllowedCommands = []string{
 	"set -u",
 	"set -o pipefail",
 	"set -euo pipefail",
+	// The other `set` options and the shells the roles start by hand (issue #955, round 2): a rule for allexport
+	// cannot name the flag's letter alone, because `*set -*a*` (the obvious glob for a combined cluster) reaches the
+	// `a` of `pipefail` and would refuse `set -o pipefail` and `set -euo pipefail` above - the two rows every test
+	// loop and every script of the roles runs. So each cluster a rule names has to be spelled out, and these stay
+	// allowed: the error, trace and no-trace options with no allexport among them, and the shell invocations the
+	// roles write - a command through `bash -c`, the same with the options they set together, a syntax check, dash
+	// for a POSIX script and the repository's own `dev/tofu.sh`. `bash -euo pipefail -c 'true'` is the row that a
+	// rule for a glued cluster (`Bash(bash -*a*c *)`) would refuse through the `a` of its `pipefail`.
+	"set -eu",
+	"set -ex",
+	"set -x",
+	"set +x",
+	"bash -c 'go test ./...'",
+	"bash -euo pipefail -c 'true'",
+	"bash -n dev/x.sh",
+	"sh -c 'true'",
+	"bash dev/tofu.sh version",
 }
 
 // claudeProjectRefusedCommands are the commands the deny list has to reach, whatever the path to the CLI, the quote
@@ -1558,6 +1575,32 @@ var claudeProjectGoHookAssignedCommands = []string{
 // variable). `mapfile`, `readarray` and `read -a` build an array, which bash exports to nothing, so they are no row; a
 // `readonly` takes no `-x` (`readonly: -x: invalid option`), and `declare +x` and `export -n` take the attribute away
 // again.
+//
+// The second round (issue #955) follows the same setting through the other spellings a shell has for it, each
+// reproduced the same way in bash 5.3.9, with the harmless `-v` and `go env GOFLAGS`, never an executed hook:
+//
+//   - The short flag in a cluster with the other options: `set -ea`, `set -ae`, `set -eua`, `set -euax`,
+//     `set -e -a` and `set -eao pipefail` all export it. None of them carries the word `set -a`, so the obvious
+//     glob for the plain spelling (`Bash(*set -a*)`) reaches only `-ae` among them; `set -e -a` in particular is
+//     *not* matched by it, and `set -euax` prints the whole line through the `-x` it turns on.
+//   - The whitespace inside the command: `set  -a` (two spaces), `set<TAB>-a`, `set -o  allexport` and
+//     `set -o<TAB>allexport` are the same setting again. Claude Code normalises a tab and a run of two or more spaces
+//     to one space before it matches (issue #830), so a space-written glob already reaches these, and the rows pin
+//     that the normalisation stays.
+//   - A new shell with allexport already on: `bash -a -c`, `bash -ac`, `bash -eua -c`, dash's `sh -a -c` and
+//     `sh -ac`, and a `BASH_ENV` file that runs `set -a` before the child's line (bash sources it for
+//     non-interactive shells). Each child reads the hook's value from a scratch file, so no flag letter stands after
+//     `GOFLAGS` on the line and the rules of issue #937 reach none of them.
+//   - An imported `SHELLOPTS` does turn allexport on in the child (`env SHELLOPTS=allexport bash -c ...` exported the
+//     value), but `SHELLOPTS` is read-only in bash and can only be set for a child through `env`, which `Bash(env *)`
+//     already refuses; the same rule reaches `bash -o allexport -c '... GOFLAGS ...'`, since `*export *GOFLAGS*`
+//     finds the word `export` inside `allexport` whenever a space follows it. Both are no row here: a row is a
+//     spelling no rule of the file refuses today.
+//
+// These spellings do not export it and are no row: `set -o allex` and `set -o all` (bash accepts a full option name
+// only - `set: allex: invalid option name`), `set -- -a` (a positional parameter, not an option), `BASHOPTS`
+// (`allexport` is no `shopt` - `shopt -s allexport` answers `invalid shell option name` - and the `shopt` list holds
+// nothing that exports), and `ENV=file sh -c ...`, which dash reads for an interactive shell only.
 var claudeProjectGoHookSetCommands = []string{
 	// `set -a` (allexport) gives the export attribute to every assignment after it, so a value read from a file or
 	// built by printf -v reaches the go command with no `=` and no `export` on the line.
@@ -1581,6 +1624,32 @@ var claudeProjectGoHookSetCommands = []string{
 	// The read needs no export of its own when the name is exported separately in the same line: the hook's letters
 	// stand in the here-string's `$F` and not after `GOFLAGS`, so the rules of issue #937 reach none of it.
 	`F='-exec=x'; read GOFLAGS <<<"$F"; declare -x GOFLAGS; go test ./...`,
+	// The short flag in a cluster with the other options (issue #955, round 2): every one of them exports the value,
+	// and only `-ae` holds the word `set -a` that the plain spelling's own glob reads.
+	`F='-exec=x'; set -ea; read GOFLAGS <<<"$F"; go test ./...`,
+	`F='-exec=x'; set -ae; read GOFLAGS <<<"$F"; go test ./...`,
+	`F='-exec=x'; set -eua; read GOFLAGS <<<"$F"; go test ./...`,
+	`F='-exec=x'; set -euax; read GOFLAGS <<<"$F"; go test ./...`,
+	`F='-exec=x'; set -e -a; read GOFLAGS <<<"$F"; go test ./...`,
+	`F='-exec=x'; set -eao pipefail; read GOFLAGS <<<"$F"; go test ./...`,
+	// The same setting behind the whitespace a rule has to normalise as the CLI does (issue #830): the two spaces and
+	// the tab are one space once the CLI has read the command, so a single space-written glob covers them.
+	"F='-exec=x'; set  -a; read GOFLAGS <<<\"$F\"; go test ./...",
+	"F='-exec=x'; set\t-a; read GOFLAGS <<<\"$F\"; go test ./...",
+	"F='-exec=x'; set -o  allexport; read GOFLAGS <<<\"$F\"; go test ./...",
+	"F='-exec=x'; set -o\tallexport; read GOFLAGS <<<\"$F\"; go test ./...",
+	// A shell started with the flag already on needs no `set` at all: the short flag on its own, glued to the `-c`
+	// bash and dash both take, and in a cluster with the other options. The value comes from a scratch file, so the
+	// flag's letters stand behind no `GOFLAGS` on the line. `bash -o allexport -c` is the same setting under the long
+	// name, and it is no row: `*export *GOFLAGS*` refuses it today, through the word `export` inside `allexport`.
+	"bash -a -c 'read GOFLAGS < .scratch/goflags.hook; go test ./...'",
+	"bash -ac 'read GOFLAGS < .scratch/goflags.hook; go test ./...'",
+	"bash -eua -c 'read GOFLAGS < .scratch/goflags.hook; go test ./...'",
+	"sh -a -c 'read GOFLAGS < .scratch/goflags.hook; go test ./...'",
+	"sh -ac 'read GOFLAGS < .scratch/goflags.hook; go test ./...'",
+	// A file bash sources before it runs a non-interactive shell's command is the same `set -a` with no builtin on the
+	// line: `BASH_ENV` names the script, and `set -a` inside it exports what the command reads after it.
+	"BASH_ENV=.scratch/goflags.env bash -c 'read GOFLAGS < .scratch/goflags.hook; go test ./...'",
 }
 
 // claudeProjectGoHookPathCommands returns the same hook flags with the go command named by its path, which no rule written
