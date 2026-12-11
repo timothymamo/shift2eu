@@ -30,8 +30,9 @@ jobs:
     # own (.github/renovate.json5, CLAUDE.md rule 7).
     uses: timothymamo/agent-ci/.github/workflows/ai-review.yml@de248708cef1ed173915f18b86238474eff805fe # v0.2.0
     # AI_REVIEW_REQUEST_CHANGES is a repository variable: a job that calls a reusable workflow cannot name
-    # the ai-review environment, so an environment variable of it never reaches this vars. Only true turns
-    # change requests on; any other value, or none, posts COMMENT.
+    # the ai-review environment, so the environment's variable never reaches this job's vars. Only true, in
+    # any letter case (== compares strings case-insensitively), turns change requests on; any other value,
+    # or none, posts COMMENT.
     with:
       request-changes: ${{ vars.AI_REVIEW_REQUEST_CHANGES == 'true' }}
       own-hosts: shift2eu.com www.shift2eu.com

@@ -585,7 +585,8 @@ personal token limited to this repository, and put it back into the VM's `daemon
 
 **7. Add the AI reviewer** (milestone 4): create the reviewer App, the `ai-review` environment, its three
 secrets (the App's client ID and key, and your Claude subscription token from `claude setup-token`, made
-on your own machine, never in the VM) and its variable as [The AI reviewer](#the-ai-reviewer) says, with
+on your own machine, never in the VM) and, at repository level, its variable, as
+[The AI reviewer](#the-ai-reviewer) says, with
 the check after each of its steps, then approve and merge milestone 4.
 
 ```bash
@@ -644,7 +645,8 @@ a stale integrity would show only at the next audit after the merge. The **Claud
 `go run ./ci/claudecodepin`) does. It runs on every pull request into `main` (issue #452): a first step
 diffs the pull request's merge commit against its first parent (`git diff --no-renames --name-only -z
 HEAD^1 HEAD`, from a checkout two commits deep) and, when none of `.github/claude-code.yaml`,
-`.github/scripts/install-claude-code.sh`, the check, its workflow or `go.mod` (whose go line picks the Go
+`.github/scripts/install-claude-code.sh`, the scheduled audit's workflow (which reads the pin and runs the
+installer), the check, its workflow or `go.mod` (whose go line picks the Go
 that builds the check) changed, passes without contacting the registry, printing that the pin's paths are
 unchanged. It fails closed: any other case (another event, no merge commit, a failing `git diff`) runs the
 check or fails the job, and so does a merge commit whose second parent is not the pull request's head as
@@ -834,11 +836,13 @@ gh api repos/timothymamo/shift2eu/environments/ai-review/secrets --jq '.secrets[
 gh api repos/timothymamo/shift2eu/actions/secrets --jq '.secrets[].name'
 # PASS: none of the three secrets' names and no ANTHROPIC_API_KEY (the release-tag skill checks the same before every release)
 gh api repos/timothymamo/shift2eu/actions/variables --jq '.variables[].name'
-# PASS: AI_REVIEW_REQUEST_CHANGES among them, and none of the three secrets' names and no ANTHROPIC_API_KEY
+# PASS: AI_REVIEW_REQUEST_CHANGES set to false or true, or not set (unset means comments only); none of the three secrets' names and no ANTHROPIC_API_KEY
 ```
 
 Set up before issue #949, the variable is the environment's. Move it once, after the merge of issue
-#949's pull request, with the `gh variable set` line above (`--body` its old value) and then:
+#949's pull request, with the `gh variable set` line above (`--body` its old value) and then delete the
+environment's copy. Until the move, the reviewer posts `COMMENT` whatever the environment's old value was,
+and a leftover environment copy is ignored (the caller reads only the repository variable):
 
 ```bash
 # your own machine, never the VM, once
@@ -883,7 +887,7 @@ annotation (`AI review failed`).
 From the next run, a blocking finding (severity `blocker`, or any `prompt-injection` finding) makes the
 review `REQUEST_CHANGES`; a later push whose review finds nothing blocking dismisses the reviewer's own
 earlier change request, never anyone else's. You can always dismiss its change request yourself. Set the
-variable back to `false` to go back to comments. Only `true` turns it on; any other value or an unset
+variable back to `false` to go back to comments. Only `true`, in any letter case, turns it on; any other value or an unset
 variable posts COMMENT, with no failing run.
 
 **Rolling back.** Disable the workflow (Actions → AI review → Disable workflow, or

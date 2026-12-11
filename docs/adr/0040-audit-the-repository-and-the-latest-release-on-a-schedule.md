@@ -5285,4 +5285,5 @@ The AI reviewer moved to agent-ci (`timothymamo/agent-ci`, ADR 0033's amendment)
 so where this ADR says the pinned CLI, `install-claude-code.sh` or `ci/internal/claudecode` is shared with the AI
 reviewer, the audit is now their one user: `claude-code-launcher-importers` names the audit's library alone, the
 launcher's forbidigo groups are renamed `claude-code-launcher-env` and `claude-code-launcher-one-process`, and
-`claude-code-pin.yml` no longer watches `ai-review.yml`. agent-ci pins its own CLI. The decision stands.
+`claude-code-pin.yml` no longer watches `ai-review.yml` and now watches the scheduled audit's workflow, which reads
+the pin and runs the installer. agent-ci pins its own CLI. The decision stands.

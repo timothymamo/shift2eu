@@ -204,7 +204,8 @@ claude -p --model claude-sonnet-5-5 --output-format json --safe-mode --tools ""
 - **The program, not the model, decides the event**, from the findings: `REQUEST_CHANGES` when a finding
   is blocking and the switch is on; `COMMENT` otherwise. The switch is the variable
   `AI_REVIEW_REQUEST_CHANGES` of the `ai-review` environment: `true` turns it on; unset, empty or `false`
-  keeps it off, the default; any other value fails the run, so a typo is seen, not read as either. With
+  keeps it off, the default; any other value fails the run, so a typo is seen, not read as either
+  (superseded by the 2026-12-11 amendment: a repository variable, and only `true` turns it on). With
   the switch off a blocking finding is still marked **blocking** in the review, and the summary says the
   review would have requested changes.
 - **Blocking** means a finding of severity `blocker` (the review skill's word; the prompt keeps it for a
@@ -394,9 +395,10 @@ the trigger option below are the levers.
   | `AI_REVIEWER_APP_CLIENT_ID` | secret | `ai-review` environment | the reviewer App's client ID, passed as `client-id` (`app-id` is deprecated, ADR 0021, issue #159) |
   | `AI_REVIEWER_APP_PRIVATE_KEY` | secret | `ai-review` environment | the reviewer App's private key |
   | `CLAUDE_CODE_OAUTH_TOKEN` | secret | `ai-review` environment | the maintainer's Claude subscription token, from `claude setup-token` |
-  | `AI_REVIEW_REQUEST_CHANGES` | variable | `ai-review` environment | `true` lets the reviewer request changes; default off |
+  | `AI_REVIEW_REQUEST_CHANGES` | variable | `ai-review` environment (superseded by the 2026-12-11 amendment: repository) | `true` lets the reviewer request changes; default off |
 
-  No repository-level secret or variable holds any of them. The PRD says the App's ID is a secret: its
+  No repository-level secret or variable holds any of them (superseded by the 2026-12-11 amendment:
+  `AI_REVIEW_REQUEST_CHANGES` is a repository variable; the three secrets stay the environment's). The PRD says the App's ID is a secret: its
   client ID is not sensitive, but it is kept a secret of the environment so that everything the reviewer
   needs is in one place no other workflow reads.
 - **The program's environment**, set by the workflow on the one step that runs it:
@@ -408,7 +410,7 @@ the trigger option below are the levers.
   | `AI_REVIEWER_APP_SLUG` | the token step's `app-slug` output; the reviewer's login is `<slug>[bot]` |
   | `AI_REVIEWER_TOKEN` | the token step's `token` output |
   | `CLAUDE_CODE_OAUTH_TOKEN` | the environment's secret |
-  | `AI_REVIEW_REQUEST_CHANGES` | the environment's variable |
+  | `AI_REVIEW_REQUEST_CHANGES` | the environment's variable (superseded by the 2026-12-11 amendment: the repository's) |
 
   `ANTHROPIC_API_KEY` must stay unset (above); the program refuses to run beside one. GitHub's base URL
   is a constant in `main` (`https://api.github.com`), never read from the environment, so no variable
@@ -838,8 +840,8 @@ never `secrets: inherit` and never an `ANTHROPIC_API_KEY`. `AI_REVIEW_REQUEST_CH
 variable** since this amendment, no longer the `ai-review` environment's: an environment's variables reach
 `vars` only in a job that names the environment, and a job that calls a reusable workflow cannot name one,
 so the caller's `${{ vars.AI_REVIEW_REQUEST_CHANGES == 'true' }}` would read the environment's variable as
-unset and stay off for good. A variable is no secret, so repository level costs nothing. Only `true` turns
-change requests on; any other value, or none, posts `COMMENT` without failing the run (the caller hands
+unset and stay off for good. A variable is no secret, so repository level costs nothing. Only `true`, in
+any letter case (GitHub's `==` compares strings case-insensitively), turns change requests on; any other value, or none, posts `COMMENT` without failing the run (the caller hands
 agent-ci a boolean, so the earlier refusal of a mistyped value is gone). The `ai-review` environment, the guard that
 skips drafts, forks and pull requests into any branch but the default one, the concurrency that cancels a
 review in progress, and the CLI's pin and install are the called job's, so the caller sets none of them.
@@ -869,7 +871,7 @@ the Claude Code CLI from them (ADR 0040): `ci/internal/claudecode`, whose import
 audit's library alone and whose forbidigo groups are renamed `claude-code-launcher-env` and
 `claude-code-launcher-one-process`; `ci/claudecodepin`, `.github/claude-code.yaml`,
 `.github/scripts/install-claude-code.sh` and `claude-code-pin.yml`, whose pin paths no longer include
-`ai-review.yml`.
+`ai-review.yml` and now include the scheduled audit's workflow, which reads the pin and runs the installer.
 
 **Consequences.** The *Runner*, *Trigger and secrets*, *Prompt injection* and *The review* sections above
 describe the program as agent-ci now runs it; where agent-ci's copy changes, its release notes and the
