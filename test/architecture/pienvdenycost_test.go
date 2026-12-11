@@ -383,6 +383,9 @@ func (s piPatternStarts) past(sub *syntax.Regexp) piPatternStarts {
 		}
 
 		return result
+	default:
+		// Every other op is no anchor and no group: the code after the switch decides it by whether it can match
+		// nothing.
 	}
 
 	if piPatternNullable(sub) {
@@ -435,6 +438,8 @@ func (c *piPatternShapeChecker) walk(re *syntax.Regexp, starts piPatternStarts, 
 		c.walk(re.Sub[0], at, enclosing)
 	case syntax.OpQuest:
 		c.walk(re.Sub[0], starts, enclosing)
+	default:
+		// An atom, an anchor or an empty match: it holds no sub-expression to walk.
 	}
 }
 
@@ -532,6 +537,8 @@ func piPatternHoldsAmbiguousAlternation(re *syntax.Regexp) bool {
 		return slices.ContainsFunc(re.Sub, piPatternNullable)
 	case syntax.OpCapture, syntax.OpConcat, syntax.OpStar, syntax.OpPlus, syntax.OpQuest, syntax.OpRepeat:
 		return slices.ContainsFunc(re.Sub, piPatternHoldsAmbiguousAlternation)
+	default:
+		// An atom, an anchor or an empty match: it holds no alternation and no sub-expression.
 	}
 
 	return false
@@ -754,6 +761,8 @@ func piPatternPrefixBytes(re, inner *syntax.Regexp) ([]piPatternBytes, bool) {
 		// repeat the walk is deciding on is the one that has to be delimited, and a delimiter inside the enclosing
 		// body before it is what this reads.
 		return piPatternPrefixBytes(re.Sub[0], inner)
+	default:
+		// An atom, an anchor or an empty match: it is no concat, group or repeat, so it reaches nothing that follows it.
 	}
 
 	return nil, false
@@ -775,6 +784,8 @@ func piPatternUnbounded(re *syntax.Regexp) bool {
 		return true
 	case syntax.OpRepeat:
 		return re.Max < 0
+	default:
+		// An empty match, a single atom, an anchor, a group or an alternation: its repetition, if any, is bounded.
 	}
 
 	return false
@@ -799,6 +810,9 @@ func piPatternNullable(re *syntax.Regexp) bool {
 		return slices.ContainsFunc(re.Sub, piPatternNullable)
 	case syntax.OpCapture:
 		return piPatternNullable(re.Sub[0])
+	default:
+		// An atom, the dot or an anchor: a literal and a class consume a byte, the empty match matches nothing and the
+		// anchors are zero-width, which the cases above already answer.
 	}
 
 	return false
@@ -904,6 +918,8 @@ func piPatternBytesOf(re *syntax.Regexp) piPatternBytes {
 		for _, sub := range re.Sub {
 			set = set.union(piPatternBytesOf(sub))
 		}
+	default:
+		// An anchor, an empty match or an op the parser leaves of nothing: it consumes no byte.
 	}
 
 	return set
