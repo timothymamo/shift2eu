@@ -211,8 +211,8 @@ suspicion: **Rotate Token** on the service account gives a new token with the sa
 permissions, and you choose when the old one stops; **Revoke Token** stops it at once; **View Item Usage
 Report** shows which items it read and when: read it at every rotation
 ([manage service accounts](https://www.1password.dev/service-accounts/manage-service-accounts/)). Save the new
-token in the item `agents-host-crunch-1-shift2eu-token` of `agents-host-admin`, replace the host's token file (mode 0600, never on a
-command line), and check it:
+token in the item `agents-host-crunch-1-shift2eu-token` of `agents-host-admin`, replace the host's token file
+(mode 0600, never on a command line), and check it:
 
 ```bash
 # Mac, host clone
@@ -249,9 +249,10 @@ OP_SERVICE_ACCOUNT_TOKEN="$(cat <the token file>)" op service-account ratelimit
 holding only that project's items and a read-only service account on that vault alone, named like shift2eu's
 above; agents-host's `project-vault` and `new-project` make both
 ([get started](https://www.1password.dev/service-accounts/get-started/): a service account's vault access
-cannot change, and its token is shown once). It also needs the token in a mode 0600 file in the host's config directory for that
-repository; an env file of the project's references in the host-config repository; and the items themselves (a
-Claude token from `claude setup-token` for that project, a DeepSeek key of its own). Up to 100 service
+cannot change, and its token is shown once). It also needs the token in a mode 0600 file in the host's
+config directory for that repository; an env file of the project's references in the host-config repository;
+and the items themselves (a Claude token from `claude setup-token` for that project, a DeepSeek key of its
+own). Up to 100 service
 accounts are allowed ([service accounts](https://www.1password.dev/service-accounts/)), and a second host gets
 its own, revoked on its own.
 
