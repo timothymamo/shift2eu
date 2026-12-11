@@ -85,7 +85,10 @@ type plan struct {
 	investigation  []tableRow
 	changeLines    []string
 	falsePositives []falsePositive
-	coverage       []string
+	// carried holds the fingerprints of the public rows carried open from
+	// the previous report for a finding this run places private.
+	carried  map[Fingerprint]bool
+	coverage []string
 	// total counts the kept findings placed public or needing
 	// investigation; bySeverity counts them per severity.
 	total      int
@@ -116,7 +119,7 @@ func newPlan(in ReportInput) (plan, error) {
 
 	runDate, _ := parseDate(in.Run.Date)
 
-	p := plan{run: in.Run, result: in.Result, previous: in.Previous, bySeverity: map[string]int{}}
+	p := plan{run: in.Run, result: in.Result, previous: in.Previous, bySeverity: map[string]int{}, carried: map[Fingerprint]bool{}}
 
 	if p.previous != nil {
 		if !p.previous.parsed {
@@ -162,9 +165,9 @@ func newPlan(in ReportInput) (plan, error) {
 
 	p.privateLine = line
 
-	carried := p.rows(kept, found, private)
+	carriedChecks := p.rows(kept, found, private)
 	p.falsePositiveRows(kept)
-	p.coverageRows(kept, carried)
+	p.coverageRows(kept, carriedChecks)
 
 	return p, nil
 }
@@ -225,7 +228,7 @@ func keep(findings []Finding, previous *Previous) ([]keptFinding, map[Fingerprin
 // nothing of this run's private placement. Every other previous row this run
 // did not find becomes a fixed row.
 func (p *plan) rows(kept []keptFinding, found map[Fingerprint]bool, private map[Fingerprint]string) map[string]bool {
-	carried := map[string]bool{}
+	carriedChecks := map[string]bool{}
 	for _, k := range kept {
 		status, change := p.status(k)
 
@@ -256,7 +259,7 @@ func (p *plan) rows(kept []keptFinding, found map[Fingerprint]bool, private map[
 	}
 
 	if p.previous == nil {
-		return carried
+		return carriedChecks
 	}
 
 	for _, prev := range p.previous.findings {
@@ -273,7 +276,8 @@ func (p *plan) rows(kept []keptFinding, found map[Fingerprint]bool, private map[
 			p.changeLines = append(p.changeLines, "- "+string(prev.fingerprint)+": still open")
 			p.total++
 			p.bySeverity[prev.severity]++
-			carried[check] = true
+			p.carried[prev.fingerprint] = true
+			carriedChecks[check] = true
 
 			continue
 		}
@@ -299,7 +303,35 @@ func (p *plan) rows(kept []keptFinding, found map[Fingerprint]bool, private map[
 	})
 	slices.Sort(p.changeLines)
 
-	return carried
+	return carriedChecks
+}
+
+// heldOpen returns the fingerprints the report holds open: every row of the
+// findings or the needs-investigation table whose status is new or open and
+// that no False positives row lists, and every carried row, whatever the False
+// positives (ADR 0040, "The carried row": the report keeps the previous public
+// row open and adds no False positives row for a finding it does not keep). A
+// kept finding with a dismissal has its False positives row, so its row is not
+// held open; a fixed row never is.
+func (p *plan) heldOpen() map[Fingerprint]bool {
+	listed := make(map[Fingerprint]bool, len(p.falsePositives))
+	for _, fp := range p.falsePositives {
+		listed[fp.fingerprint] = true
+	}
+
+	open := map[Fingerprint]bool{}
+
+	for _, rows := range [][]tableRow{p.public, p.investigation} {
+		for _, row := range rows {
+			switch {
+			case row.status == statusFixed:
+			case p.carried[row.fingerprint], !listed[row.fingerprint]:
+				open[row.fingerprint] = true
+			}
+		}
+	}
+
+	return open
 }
 
 // tableOrder is the findings tables' order: most severe first, then by
@@ -370,9 +402,9 @@ func (p *plan) falsePositiveRows(kept []keptFinding) {
 // when it ran and a kept or a carried finding is its, run when it ran
 // otherwise (its only findings private included), and not run (<why>) when it
 // did not.
-func (p *plan) coverageRows(kept []keptFinding, carried map[string]bool) {
+func (p *plan) coverageRows(kept []keptFinding, carriedChecks map[string]bool) {
 	withFindings := map[string]bool{}
-	for check := range carried {
+	for check := range carriedChecks {
 		withFindings[check] = true
 	}
 

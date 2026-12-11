@@ -9,6 +9,7 @@ package publish_test
 import (
 	"errors"
 	"path"
+	"slices"
 	"strings"
 	"testing"
 
@@ -257,8 +258,8 @@ func TestPublicFindingsReadsTheNoneCellAsEmpty(t *testing.T) {
 	}
 }
 
-// TestStillOpen pins the one question the issue plan asks of the previous
-// report and this run's result: does the run still hold the previous finding
+// TestOpenFindings pins the one question the issue plan asks of the plan that
+// renders this run's report: does the report still hold the previous finding
 // open? A finding the result reports with no dismissal is open, one it reports
 // with a dismissal (placed public, so the report writes a False positives row)
 // is not, and a fingerprint the previous report itself lists under False
@@ -267,8 +268,9 @@ func TestPublicFindingsReadsTheNoneCellAsEmpty(t *testing.T) {
 // open and adds no False positives row of its own, so a dismissal would suppress
 // the issue with no trace of it in the report (ADR 0040, "The carried row";
 // issue #945). A Previous that was never parsed is no previous report, so
-// every one of its rows is closed.
-func TestStillOpen(t *testing.T) {
+// every one of its rows is closed: the plan refuses it, as RenderReport does
+// (issue #952).
+func TestOpenFindings(t *testing.T) {
 	t.Parallel()
 
 	// The finding the previous report lists, and the fingerprints the plan
@@ -333,6 +335,9 @@ func TestStillOpen(t *testing.T) {
 		previous *publish.Previous
 		result   publish.Result
 		want     bool
+		// unparsed marks the Previous that was never parsed, which the plan
+		// refuses.
+		unparsed bool
 	}{
 		{
 			name:   "no previous report",
@@ -403,13 +408,42 @@ func TestStillOpen(t *testing.T) {
 			name:     "a previous report that was never parsed",
 			previous: &publish.Previous{},
 			result:   fixtureResult(held),
+			unparsed: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			if got := tc.previous.StillOpen(fp, tc.result); got != tc.want {
-				t.Errorf("StillOpen(%q) = %t, want %t", fp, got, tc.want)
+			// The private state the result's placements set: it changes no
+			// row the plan holds open.
+			state := publish.PrivateNone
+
+			for _, f := range tc.result.Findings {
+				if publish.Place(f).Private() {
+					state = publish.PrivateHandled
+				}
+			}
+
+			open, err := publish.OpenFindings(publish.ReportInput{
+				Result:   tc.result,
+				Run:      testRun(t, "2026-12-02", "2"),
+				Private:  state,
+				Previous: tc.previous,
+			})
+
+			// A Previous that was never parsed is refused, so the plan holds
+			// none of its rows open.
+			if tc.unparsed {
+				if err == nil {
+					t.Fatalf("OpenFindings on an unparsed previous report = %+v, want a refusal", open)
+				}
+			} else if err != nil {
+				t.Fatalf("OpenFindings: %v", err)
+			}
+
+			got := slices.ContainsFunc(open, func(f publish.PreviousFinding) bool { return f.Fingerprint == fp })
+			if got != tc.want {
+				t.Errorf("OpenFindings holds %q open = %t, want %t", fp, got, tc.want)
 			}
 		})
 	}

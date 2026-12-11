@@ -45,10 +45,12 @@ type scanned struct {
 	check publish.FailedCheck
 }
 
-// rendering is the report and the templates of one private state.
+// rendering is the report, the templates and the issues to file of one
+// private state.
 type rendering struct {
 	report    publish.Rendered
 	templates publish.Templates
+	issues    []publish.IssueText
 }
 
 // Publish runs the publish subcommand in this order:
@@ -64,16 +66,18 @@ type rendering struct {
 //     private finding, otherwise publish.PrivateNone. Render
 //     publish.RenderReport and publish.RenderTemplates under it, and, when it
 //     is PrivateHandled, under publish.PrivateNotFiled too: the fallback a
-//     refused creation publishes. PlanIssues.
+//     refused creation publishes. Each variant carries its own issue plan:
+//     PlanIssues from that variant's input.
 //  5. Scan every text before the first write: publish.ScanPublic over each
-//     variant's report (with its model fields), pull request title and body
-//     and commit message and over each issue (with its model fields);
+//     variant's report (with its model fields), pull request title and body,
+//     commit message and issues (with their model fields);
 //     publish.ScanAdvisory over every advisory write's summary and
 //     description; gitleaks over each of those texts; CheckCommitRuns over
 //     the report's and the issues' model fields. A hit is
 //     publish.ErrScanRefused and no write is made.
 //  6. Write: FileAdvisories, then PublishReport, then CreateIssue for each
-//     planned issue, in the plan's order; the first failure stops the run.
+//     issue of the published variant, in its plan's order; the
+//     first failure stops the run.
 //     A creation GitHub refuses as the run's first advisory write
 //     (publish.ErrPrivateNotFiled) makes no further advisory call: nothing
 //     was filed, so the run publishes the PrivateNotFiled report and
@@ -138,7 +142,13 @@ func Publish(ctx context.Context, cfg PublishConfig) (Published, error) {
 
 	in := publish.ReportInput{Result: result, Run: cfg.Run, Private: state, Previous: previous}
 
-	primary, err := render(in)
+	// Each variant carries its own issue plan, planned from its own input, so
+	// the issues published are always the published variant's, and the scan
+	// covers them as it covers the variant's report. The two private states
+	// render the same issue rows, so both variants' issue plans agree today;
+	// each is still planned from its own input, so a state that changed a row
+	// could not publish an issue the scan had not covered.
+	primary, err := render(in, existing)
 	if err != nil {
 		return Published{}, err
 	}
@@ -147,21 +157,17 @@ func Publish(ctx context.Context, cfg PublishConfig) (Published, error) {
 	fallback := primary
 
 	if state == publish.PrivateHandled {
-		in.Private = publish.PrivateNotFiled
+		fallbackIn := in
+		fallbackIn.Private = publish.PrivateNotFiled
 
-		if fallback, err = render(in); err != nil {
+		if fallback, err = render(fallbackIn, existing); err != nil {
 			return Published{}, err
 		}
 
 		variants = append(variants, fallback)
 	}
 
-	issues, err := PlanIssues(previous, result, existing, cfg.Run)
-	if err != nil {
-		return Published{}, err
-	}
-
-	if err := scanAll(ctx, cfg, variants, issues, plan); err != nil {
+	if err := scanAll(ctx, cfg, variants, plan); err != nil {
 		return Published{}, err
 	}
 
@@ -179,7 +185,7 @@ func Publish(ctx context.Context, cfg PublishConfig) (Published, error) {
 		return Published{}, err
 	}
 
-	for _, issue := range issues {
+	for _, issue := range chosen.issues {
 		if err := CreateIssue(ctx, c, issue); err != nil {
 			return Published{}, err
 		}
@@ -188,8 +194,9 @@ func Publish(ctx context.Context, cfg PublishConfig) (Published, error) {
 	return Published{Public: chosen.report.PublicTotal, Private: state}, nil
 }
 
-// render renders the report and the templates of one private state.
-func render(in publish.ReportInput) (rendering, error) {
+// render renders the report and the templates of one private state and plans
+// the issues from the same input, against the run's existing issues.
+func render(in publish.ReportInput, existing []Issue) (rendering, error) {
 	report, err := publish.RenderReport(in)
 	if err != nil {
 		return rendering{}, err
@@ -200,7 +207,12 @@ func render(in publish.ReportInput) (rendering, error) {
 		return rendering{}, err
 	}
 
-	return rendering{report: report, templates: templates}, nil
+	issues, err := PlanIssues(in, existing)
+	if err != nil {
+		return rendering{}, err
+	}
+
+	return rendering{report: report, templates: templates, issues: issues}, nil
 }
 
 // scanAll scans every text a run would publish, before the first write: the
@@ -209,8 +221,14 @@ func render(in publish.ReportInput) (rendering, error) {
 // commit-run check over every public model field. An advisory text gets no
 // encoded-run refusal and no commit-run check: it legitimately holds PoCs,
 // crash inputs and hex.
-func scanAll(ctx context.Context, cfg PublishConfig, variants []rendering, issues []publish.IssueText, plan AdvisoryPlan) error {
+func scanAll(ctx context.Context, cfg PublishConfig, variants []rendering, plan AdvisoryPlan) error {
 	var texts []scanned
+
+	// Both variants render the same report model fields, so the first one's
+	// stand for every variant's; each variant's issues add their own model
+	// fields, so a private run repeats them, and CheckCommitRuns keeps
+	// distinct runs only.
+	fields := append([]string(nil), variants[0].report.ModelFields...)
 
 	for _, v := range variants {
 		texts = append(texts,
@@ -219,18 +237,14 @@ func scanAll(ctx context.Context, cfg PublishConfig, variants []rendering, issue
 			scanned{text: v.templates.PRBody, check: publish.CheckScanReport},
 			scanned{text: v.templates.CommitMessage, check: publish.CheckScanReport},
 		)
-	}
 
-	// Both variants render the same model fields, so the first one's stand
-	// for every variant's.
-	fields := append([]string(nil), variants[0].report.ModelFields...)
-
-	for _, issue := range issues {
-		texts = append(texts,
-			scanned{text: issue.Title, check: publish.CheckScanIssue},
-			scanned{text: issue.Body, fields: issue.ModelFields, check: publish.CheckScanIssue},
-		)
-		fields = append(fields, issue.ModelFields...)
+		for _, issue := range v.issues {
+			texts = append(texts,
+				scanned{text: issue.Title, check: publish.CheckScanIssue},
+				scanned{text: issue.Body, fields: issue.ModelFields, check: publish.CheckScanIssue},
+			)
+			fields = append(fields, issue.ModelFields...)
+		}
 	}
 
 	for _, s := range texts {
