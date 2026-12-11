@@ -3689,8 +3689,10 @@ builds of `ci/auditexec`, `ci/auditrun` and `ci/auditpublish` included, runs wit
 GOPROXY=off`, and govulncheck with the same. The checks job then checks that `go env GOVERSION` is
 go.mod's.
 
-**The encryption tool is `age`** (v1.3.2, pinned by version and the SHA-256 of
-`age-<version>-linux-amd64.tar.gz` in each job). The public halves are the variables
+**The encryption tool is `age`** (v1.4.0, pinned by version and the SHA-256 of
+`age-<version>-linux-amd64.tar.gz` in each job). The two key pairs are X25519 keys: since v1.4.0 `age`
+prints one warning line on stderr for each encryption to, or decryption from, such a key, and still
+exits 0, since no step sets `AGE_PQC_REQUIRED`; no step reads `age`'s stderr. The public halves are the variables
 `AUDIT_MODEL_PUBLIC_KEY` and `AUDIT_PUBLISH_PUBLIC_KEY`, read only in the step that encrypts to them. Each
 private half reaches `age --decrypt --identity -` on stdin, from that one step's `env:`, and is never
 written to a file. A ciphertext that does not decrypt fails the step, and `age` writes no output.
