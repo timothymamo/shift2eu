@@ -6,12 +6,17 @@ name: Scheduled security audit
 # encrypted results to the model job, which runs the audit in Claude Code's
 # sandbox, whose own encrypted result the publish job files. Only the maintainer
 # starts a run by hand, on main, on a run's first attempt (the guard condition
-# below). The schedule trigger is milestone 3's: this file has none, and
-# test/architecture/auditgap_test.go holds that until then. This fixture is the
+# below). The schedule trigger is milestone 3's, and test/architecture/auditgap_test.go
+# holds its cron to the publish core's gap threshold. This fixture is the
 # accepted shape: every case of TestAuditWorkflow is a mutation of it.
 on:
   # No inputs: a dispatch is the maintainer's, with nothing to fill in.
   workflow_dispatch:
+  # Monthly, 04:17 UTC on the 3rd: the only place the cadence is set and the
+  # only trigger that is no dispatch (PRD #175 milestone 3, ADR 0040, "The
+  # cadence and the values derived from it").
+  schedule:
+    - cron: '17 4 3 * *'
 
 # Nothing through GITHUB_TOKEN writes: the audit App's token files the report.
 permissions: {}
@@ -2105,10 +2110,15 @@ jobs:
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.AUDIT_APP_CLIENT_ID }}
-          # The App's key, read from the environment alone. The step asks for no
-          # permission-* input: the token inherits exactly the App's installation
-          # permissions, which the App's own setup pins (issue #632).
+          # The App's key, read from the environment alone. The step asks for
+          # exactly the four permissions the report needs, each write, and no
+          # other: the token can do no more than the App's own installation
+          # grants allow (issue #634).
           private-key: ${{ secrets.AUDIT_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+          permission-repository-advisories: write
       - name: Publish the report
         timeout-minutes: 20
         env:

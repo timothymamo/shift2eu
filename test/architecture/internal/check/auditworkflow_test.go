@@ -25,9 +25,10 @@ import (
 // and check.ReleaseWorkflow do, and refuses what it does not follow rather than
 // guess at it. What it must hold:
 //
-//   - on: is a plain block whose only trigger is workflow_dispatch:, with no
-//     inputs:. No schedule (milestone 3 adds it), no push, pull_request,
-//     pull_request_target, workflow_run or issue_comment.
+//   - on: is a plain block whose triggers are workflow_dispatch:, with no
+//     inputs:, and one schedule entry, the cron 17 4 3 * *: no other trigger,
+//     so no push, pull_request, pull_request_target, workflow_run or
+//     issue_comment (PRD #175 milestone 3, ADR 0040).
 //   - The one guard condition, textually identical in every job's if: and in
 //     the concurrency group:
 //     github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
@@ -100,10 +101,12 @@ import (
 //   - Every Go command after the step that runs go mod download carries
 //     GOFLAGS=-mod=readonly GOPROXY=off.
 //   - The generate GitHub App token step is in the publish job alone, pinned to
-//     a commit, with no permission-* input at all: the installation token
-//     inherits exactly the App's installation permissions, which the App's own
-//     setup pins, and a permission the App does not hold fails the mint (issue
-//     #632). It runs after the checks job and before the publish step.
+//     a commit, and asks for exactly the four permissions the report needs, each
+//     write: contents, pull requests, issues and repository advisories. No other
+//     permission-* input, and no other value, is accepted, and the key is
+//     lower-cased before the permission- prefix check, so a case variant is
+//     refused by that rule itself (issue #634). A missing one is refused too.
+//     It runs after the checks job and before the publish step.
 //   - The publish job verifies the image's provenance attestation with
 //     gh attestation verify, its --signer-workflow release.yml and its
 //     --source-ref refs/tags/<tag>, before the step that trusts the digest, and
@@ -291,14 +294,23 @@ const (
 	auditConcurrencyGroup = "  group: ${{ " + auditGuard + " && 'scheduled-security-audit' || format('skipped-{0}', github.run_id) }}\n"
 	auditCancelProgress   = "  cancel-in-progress: false\n"
 	auditDispatchTrigger  = "  workflow_dispatch:\n"
-	auditCheckoutPin      = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1"
-	auditCheckoutUses     = "        uses: " + auditCheckoutPin + "\n"
-	auditCheckoutRef      = "          ref: ${{ github.sha }}\n"
-	auditNoCredentials    = "          persist-credentials: false\n"
-	auditArtifactUpload   = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2"
-	auditChecksIf         = "    timeout-minutes: 355\n    if: ${{ " + auditGuard + " }}\n"
-	auditModelIf          = "    timeout-minutes: 210\n    if: ${{ " + auditGuard + " }}\n"
-	auditPublishIf        = "    timeout-minutes: 90\n    if: ${{ " + auditGuard + " }}\n"
+	// auditScheduleTrigger is the one schedule trigger, its comment above it, and
+	// auditCron is its one entry: the check holds the cron to that one value, so
+	// a case that removes, doubles or changes it is a case of its own.
+	auditScheduleTrigger = "  # Monthly, 04:17 UTC on the 3rd: the only place the cadence is set and the\n" +
+		"  # only trigger that is no dispatch (PRD #175 milestone 3, ADR 0040, \"The\n" +
+		"  # cadence and the values derived from it\").\n" +
+		"  schedule:\n" +
+		auditCron
+	auditCron           = "    - cron: '17 4 3 * *'\n"
+	auditCheckoutPin    = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1"
+	auditCheckoutUses   = "        uses: " + auditCheckoutPin + "\n"
+	auditCheckoutRef    = "          ref: ${{ github.sha }}\n"
+	auditNoCredentials  = "          persist-credentials: false\n"
+	auditArtifactUpload = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2"
+	auditChecksIf       = "    timeout-minutes: 355\n    if: ${{ " + auditGuard + " }}\n"
+	auditModelIf        = "    timeout-minutes: 210\n    if: ${{ " + auditGuard + " }}\n"
+	auditPublishIf      = "    timeout-minutes: 90\n    if: ${{ " + auditGuard + " }}\n"
 	// auditChecksPermissions is the checks job's permissions block, whose comment
 	// no other job shares: the five read scopes rows 6 to 15 read GitHub with
 	// (PR 5c, issue #660). No packages scope, because the image is pulled
@@ -670,9 +682,15 @@ const (
 		"            --source-ref \"refs/tags/${tag}\" \\\n" +
 		"            --deny-self-hosted-runners\n"
 	// auditAppPrivateKey is the App token step's private-key input line, the line
-	// the cases that give the step a permission-* input append to: the step asks
-	// for none of its own (issue #632).
+	// the cases that add a permission-* input append to: the step asks for exactly
+	// the four permissions the report needs, each write (issue #634).
 	auditAppPrivateKey = "          private-key: ${{ secrets.AUDIT_APP_PRIVATE_KEY }}\n"
+	// auditAppPermission* are those four permission-* inputs, each write, the
+	// exact set the publish job's token asks for (issue #634).
+	auditAppPermissionContents   = "          permission-contents: write\n"
+	auditAppPermissionPullReqs   = "          permission-pull-requests: write\n"
+	auditAppPermissionIssues     = "          permission-issues: write\n"
+	auditAppPermissionAdvisories = "          permission-repository-advisories: write\n"
 	// auditAppTokenStep is the publish job's App token step.
 	auditAppTokenStep = "      - name: Mint the audit App's token\n" +
 		"        timeout-minutes: 5\n" +
@@ -680,10 +698,15 @@ const (
 		"        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0\n" +
 		"        with:\n" +
 		"          client-id: ${{ vars.AUDIT_APP_CLIENT_ID }}\n" +
-		"          # The App's key, read from the environment alone. The step asks for no\n" +
-		"          # permission-* input: the token inherits exactly the App's installation\n" +
-		"          # permissions, which the App's own setup pins (issue #632).\n" +
-		auditAppPrivateKey
+		"          # The App's key, read from the environment alone. The step asks for\n" +
+		"          # exactly the four permissions the report needs, each write, and no\n" +
+		"          # other: the token can do no more than the App's own installation\n" +
+		"          # grants allow (issue #634).\n" +
+		auditAppPrivateKey +
+		auditAppPermissionContents +
+		auditAppPermissionPullReqs +
+		auditAppPermissionIssues +
+		auditAppPermissionAdvisories
 	// auditGitleaksStdin is the publish job's second guard: gitleaks over the text
 	// it is about to send, through the stdin subcommand.
 	auditGitleaksStdin = "          gitleaks stdin --ignore-gitleaks-allow --redact --no-banner < \"${RUNNER_TEMP}/result.json\"\n"
@@ -1681,6 +1704,11 @@ type auditWorkflowCase struct {
 	// wantIn is a part of a message the check must return for the case, and
 	// the accepted shape does not draw; "" means no message at all.
 	wantIn string
+	// wantAll is every part of one message the check must draw for the case and
+	// the accepted shape does not, all in that one message, so that a case cannot
+	// pass for another rule's refusal of the same line (issue #634's case
+	// variants, which the permission rule itself refuses).
+	wantAll []string
 }
 
 // TestAuditWorkflowAcceptsTheAcceptedShape pins that the accepted fixture draws
@@ -1917,11 +1945,24 @@ func TestAuditWorkflow(t *testing.T) {
 			wantIn:   "issue_comment",
 		},
 		{
-			// The schedule is milestone 3's: until then a cron trigger runs the
-			// audit before the checks job is complete, and nothing reports that.
-			name:     "a schedule trigger",
-			workflow: mutate(t, acceptedWorkflow, auditDispatchTrigger, auditDispatchTrigger+"  schedule:\n    - cron: \"0 3 * * 1\"\n"),
+			// The schedule is the second and last trigger (PRD #175 milestone 3):
+			// without it the audit runs only when the maintainer starts it by
+			// hand, and a dead schedule passes unseen.
+			name:     "no schedule trigger",
+			workflow: mutate(t, acceptedWorkflow, auditScheduleTrigger, ""),
 			wantIn:   "schedule",
+		},
+		{
+			// The schedule holds exactly one entry: a second date the cron names
+			// is no cadence the gap threshold accounts for.
+			name:     "a second cron",
+			workflow: mutate(t, acceptedWorkflow, auditCron, auditCron+auditCron),
+			wantIn:   "cron",
+		},
+		{
+			name:     "another cron value",
+			workflow: mutate(t, acceptedWorkflow, auditCron, "    - cron: '0 3 * * 1'\n"),
+			wantIn:   "cron",
 		},
 		{
 			name: "inputs on the dispatch",
@@ -2216,10 +2257,11 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 
 		// The App's token is minted in the publish job alone, from its own client
-		// ID and key, and asks for no permission-* input at all: the installation
-		// token inherits exactly the App's installation permissions, which the
-		// App's own setup pins. A permission the App does not hold fails the mint
-		// (run 45780739586), so no permission is asked for here (issue #632).
+		// ID and key, and asks for exactly the four permissions the report needs,
+		// each write: contents, pull requests, issues and repository advisories
+		// (issue #634). A missing one, one more, another value or another case is
+		// refused: GitHub Actions reads an input's name without regard to case,
+		// so the key is lower-cased before the permission- prefix check.
 		{
 			name:     "no App token step",
 			workflow: withoutStep(auditAppTokenStep),
@@ -2231,52 +2273,58 @@ func TestAuditWorkflow(t *testing.T) {
 			wantIn:   "create-github-app-token@v3.4.0",
 		},
 		{
-			name:     "a security-events permission on the App token",
-			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          permission-security-events: write\n"),
-			wantIn:   "permission-security-events",
-		},
-		{
-			// Any value: the permission is refused for being asked for, not for
-			// how much of it the step asks.
-			name:     "a read security-events permission on the App token",
-			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          permission-security-events: read\n"),
-			wantIn:   "permission-security-events",
-		},
-		{
-			name:     "a repository-advisories permission on the App token",
-			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          permission-repository-advisories: write\n"),
-			wantIn:   "permission-repository-advisories",
-		},
-		{
-			name:     "a contents permission on the App token",
-			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          permission-contents: write\n"),
+			name:     "no contents permission on the App token",
+			workflow: mutate(t, acceptedWorkflow, auditAppPermissionContents, ""),
 			wantIn:   "permission-contents",
 		},
 		{
-			name:     "a pull-requests permission on the App token",
-			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          permission-pull-requests: write\n"),
+			name:     "no pull-requests permission on the App token",
+			workflow: mutate(t, acceptedWorkflow, auditAppPermissionPullReqs, ""),
 			wantIn:   "permission-pull-requests",
 		},
 		{
-			name:     "an issues permission on the App token",
-			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          permission-issues: write\n"),
+			name:     "no issues permission on the App token",
+			workflow: mutate(t, acceptedWorkflow, auditAppPermissionIssues, ""),
 			wantIn:   "permission-issues",
+		},
+		{
+			name:     "no repository-advisories permission on the App token",
+			workflow: mutate(t, acceptedWorkflow, auditAppPermissionAdvisories, ""),
+			wantIn:   "permission-repository-advisories",
+		},
+		{
+			name:     "a security-events permission on the App token",
+			workflow: mutate(t, acceptedWorkflow, auditAppPermissionContents, auditAppPermissionContents+"          permission-security-events: write\n"),
+			wantIn:   "permission-security-events",
+		},
+		{
+			// A permission is write and nothing else: read and admin are no
+			// shape of it, whatever the App's own grants allow.
+			name:     "a read contents permission on the App token",
+			workflow: mutate(t, acceptedWorkflow, auditAppPermissionContents, "          permission-contents: read\n"),
+			wantIn:   "permission-contents",
+		},
+		{
+			name:     "an admin contents permission on the App token",
+			workflow: mutate(t, acceptedWorkflow, auditAppPermissionContents, "          permission-contents: admin\n"),
+			wantIn:   "permission-contents",
 		},
 		{
 			// GitHub Actions reads an input's name without regard to case, and the
 			// action upper-cases it into INPUT_PERMISSION-CONTENTS, so this key asks
-			// for the permission just as permission-contents does: it must stay
-			// refused even if yamlread ever takes an upper-case key as written.
+			// for the permission just as permission-contents does. The check
+			// lower-cases the key before its permission- prefix check, so the
+			// permission rule itself refuses it (issue #634).
 			name:     "an upper-case contents permission on the App token",
-			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          PERMISSION-CONTENTS: write\n"),
-			wantIn:   "PERMISSION-CONTENTS",
+			workflow: mutate(t, acceptedWorkflow, auditAppPermissionContents, "          PERMISSION-CONTENTS: write\n"),
+			wantAll:  []string{"PERMISSION-CONTENTS", "permission-"},
 		},
 		{
 			// The same input in another case: the name is read without regard to
-			// case, so Permission-contents asks for the permission too.
+			// case, so Permission-Contents asks for the permission too.
 			name:     "a mixed-case contents permission on the App token",
-			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          Permission-contents: write\n"),
-			wantIn:   "Permission-contents",
+			workflow: mutate(t, acceptedWorkflow, auditAppPermissionContents, "          Permission-Contents: write\n"),
+			wantAll:  []string{"Permission-Contents", "permission-"},
 		},
 		{
 			name:     "the App token step in the model job",
@@ -4661,6 +4709,12 @@ func TestAuditWorkflow(t *testing.T) {
 			t.Parallel()
 
 			got := check.AuditWorkflow([]byte(tc.workflow))
+
+			if len(tc.wantAll) > 0 {
+				auditRequireNewRefusalOf(t, accepted, got, tc.wantAll, tc.name)
+
+				return
+			}
 
 			if tc.wantIn == "" {
 				if len(got) != 0 {
