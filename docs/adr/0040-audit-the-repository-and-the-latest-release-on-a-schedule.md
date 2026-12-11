@@ -3690,9 +3690,7 @@ GOPROXY=off`, and govulncheck with the same. The checks job then checks that `go
 go.mod's.
 
 **The encryption tool is `age`** (v1.4.0, pinned by version and the SHA-256 of
-`age-<version>-linux-amd64.tar.gz` in each job). The two key pairs are X25519 keys: since v1.4.0 `age`
-prints one warning line on stderr for each encryption to, or decryption from, such a key, and still
-exits 0, since no step sets `AGE_PQC_REQUIRED`; no step reads `age`'s stderr. The public halves are the variables
+`age-<version>-linux-amd64.tar.gz` in each job). The public halves are the variables
 `AUDIT_MODEL_PUBLIC_KEY` and `AUDIT_PUBLISH_PUBLIC_KEY`, read only in the step that encrypts to them. Each
 private half reaches `age --decrypt --identity -` on stdin, from that one step's `env:`, and is never
 written to a file. A ciphertext that does not decrypt fails the step, and `age` writes no output.
@@ -3748,6 +3746,14 @@ job's absolute decrypt. *Amended 2026-12-01 (issue #627):* the model job's check
 the audited commit", a `run:` step of `/usr/bin/git` that keeps the root-only `PATH`, and no action but
 `actions/upload-artifact` runs in the job; the lines that name `/srv/audit/tools` are an allow list, not
 a list of the verbs that write (see "The model job's fetch and probe 5", below).
+*Amended 2026-12-11 (Renovate PR #840, `age` v1.3.2 to v1.4.0):* when a recipient or identity is a
+legacy X25519 key (`age1...`, not `age1pq1...`), `age` v1.4.0 prints a warning on stderr for the
+operation, an encrypt or a decrypt, and still exits 0: `AGE_PQC_REQUIRED` defaults to
+`ALLOW_INSECURE` and no step sets it, and `AGE_PQC_WARNINGS` is unset. No step reads or captures
+`age`'s stderr, so the four `age` steps work as before. Legacy keys are acceptable for now: both
+ciphertexts are transport-only Actions artifacts with `retention-days: 1`, never archived, so no
+ciphertext made to a legacy key outlives the run. Moving the two key pairs to post-quantum keys is a
+decision left to the maintainer, for a follow-up.
 
 **The artifact hand-off.** Each downloading job first runs `auditpublish artifacts -job model|publish`,
 which fails closed on an extra, a duplicate, a missing or an expired artifact, and writes the artifact
