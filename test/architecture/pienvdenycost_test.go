@@ -65,8 +65,8 @@ type piCostCase struct {
 //
 // An exception is one finding and not one pattern or one rule: piPatternShapeExceptions names the entry of the file, the
 // rule, and the sub-expression the finding prints, so a new super-linear shape in a pattern that already holds an
-// exception fails here instead of riding on the recorded one. Each reason says whether node measures that shape growing
-// with the command's square or the rule is a false positive for that pattern, and
+// exception fails here instead of riding on the recorded one. Each recorded reason says why the rule's finding is a
+// false positive for that pattern, with the node measurement behind it, and
 // TestPiPatternShapeExceptionsAreRecorded pins the whole finding list of every excepted pattern. Until issue #939 a
 // pattern was exempted from the measured check whole, by an entry of piPatternCostExceptions with a ceiling of its own;
 // that escape hatch is gone.
@@ -120,22 +120,24 @@ func TestPiEnvDenyPatternsHaveNoSuperLinearShape(t *testing.T) {
 // the command's length and which a 32 KiB command can still reach, and the fix is the one the patterns' own rows of issue
 // #815 wrote: a bounded run, a bounded group repeat, or a mandatory delimiter between the two repeats.
 type piPatternShapeException struct {
-	name string // the entry of the file the exception is for, as piEnvDenyEntries names it: patterns[6], reviewerPatterns[0]
+	name string // the entry of the file the exception is for, as piEnvDenyEntries names it: patterns[5], reviewerPatterns[0]
 	rule string // the rule piPatternSuperLinearShapes refuses the entry by
 	at   string // the sub-expression the finding prints, as piPatternShape.at holds it: the finding accepted, not its rule
-	why  string // why the entry is accepted today, and whether node measures its shape growing with the command's square
+	why  string // why the entry is accepted today: why the rule's finding is a false positive for that pattern
 }
 
-// piPatternShapeExceptions are the findings the two lists are accepted with today (issue #939): ten findings of eight
-// patterns, each of them found while the shape check replaced the measured one, and each left in the list because the fix
-// is a change to .pi/deny-env-printing.json, which this issue does not make. Four of them node measures super-linearly:
-// the `[A-Za-z]*e[A-Za-z]*` flag cluster of patterns[6] and the same cluster in reviewerPatterns[0]'s config arm, the
-// `[A-Za-z]*t[A-Za-z]*` cluster of reviewerPatterns[24]'s status arm, and the run after reviewerPatterns[9]'s options,
-// each named with the pair the probe measured (they are the findings issue #959 tracks, the fourth included). The other six
-// are false positives of a rule for that pattern, and each says why: the two compgen-arm findings of patterns[5], the
-// `/proc` run of patterns[9], the bounded `t` cluster of patterns[43], the option cluster of reviewerPatterns[0], and the
-// `${...}` run of reviewerPatterns[12]. Every reason carries the pair the probe measured (a node run under .scratch/,
-// never a committed test: no default test reads a clock).
+// piPatternShapeExceptions are the findings the two lists are accepted with today (issue #939): six findings of five
+// patterns, each of them found while the shape check replaced the measured one, and each a false positive of a rule for
+// the pattern that holds it rather than a cost node measures: the two compgen-arm findings of patterns[5], the `/proc`
+// run of patterns[9], the bounded `t` cluster of patterns[43], the option cluster of reviewerPatterns[0], and the
+// `${...}` run of reviewerPatterns[12]. Each says why it is a false positive, with the pair the probe measured (a node
+// run under .scratch/, never a committed test: no default test reads a clock).
+//
+// The four findings node measured super-linearly are not recorded here: the `[A-Za-z]*e[A-Za-z]*` flag cluster of
+// patterns[6] and the same cluster in reviewerPatterns[0]'s config arm, the `[A-Za-z]*t[A-Za-z]*` cluster of
+// reviewerPatterns[24]'s status arm, and the run after reviewerPatterns[9]'s options. Issue #959 rewrites those four
+// patterns so that their cost over the commands the 32 KiB cases pin grows at most linearly, and
+// TestPiEnvDenyPatternsHaveNoSuperLinearShape refuses the list again if one of the four shapes comes back.
 var piPatternShapeExceptions = []piPatternShapeException{
 	{
 		name: "patterns[5]",
@@ -150,12 +152,6 @@ var piPatternShapeExceptions = []piPatternShapeException{
 		why:  "the same compgen arm, `compgen[ \\t]+.*[ \\t]-A`: the blanks and the dot star are two unbounded repeats with nothing between them, so the rule reads the star as one the blanks can split. node measures the pattern linear over the command of that shape, 0.01 ms at 8 KiB against 0.05 ms at 32 KiB of `compgen ` and a run of a's, 0.01 ms against 0.05 ms of `compgen ` and a run of a's and `-A` (a scratch probe): the `-A` literal the arm must find bounds each attempt, so this is a false positive of the rule, not a slow pattern",
 	},
 	{
-		name: "patterns[6]",
-		rule: piPatternShapeAdjacent,
-		at:   "[A-Za-z]* ... e ... [A-Za-z]*",
-		why:  "the `ps` flag run `[A-Za-z]*e[A-Za-z]*`, whose `e` the first run can consume: a command of e's gives every split of that run a second run that scans to the end before the terminator refuses it, and node measures the pattern at 16 times its 8 KiB cost on 32 KiB (34.5 ms against 559 ms, a scratch probe). Write the first run so that it cannot consume the letter, `[A-DF-Za-df-z]*e[A-Za-z]*`, and the finding is gone (issue #959)",
-	},
-	{
 		name: "patterns[9]",
 		rule: piPatternShapeUnanchored,
 		at:   "[^\\t\\n\\f\\r /]*",
@@ -165,7 +161,7 @@ var piPatternShapeExceptions = []piPatternShapeException{
 		name: "patterns[43]",
 		rule: piPatternShapeAdjacent,
 		at:   "[A-Za-z]* ... t ... [A-Za-z]*",
-		why:  "the token flag's `-[A-Za-z]*t[A-Za-z]*`, a false positive of the rule for this pattern: the cluster is the pattern's last item, so the first `t` a split finds ends the attempt in a match, and a segment over 512 bytes matches the `{513}` branch instead of the cluster, so no split of the cluster is tried against the text after it. node measures the pattern at 3 times its 8 KiB cost on 32 KiB (0.01 ms against 0.02 ms on `gh auth status -` and a run of t's, a scratch probe). The reviewer's gh pattern holds the same cluster with a terminator after it that every split must still match, and there node measures 16 times (issue #959)",
+		why:  "the token flag's `-[A-Za-z]*t[A-Za-z]*`, a false positive of the rule for this pattern: the cluster is the pattern's last item, so the first `t` a split finds ends the attempt in a match, and a segment over 512 bytes matches the `{513}` branch instead of the cluster, so no split of the cluster is tried against the text after it. node measures the pattern at 3 times its 8 KiB cost on 32 KiB (0.01 ms against 0.02 ms on `gh auth status -` and a run of t's, a scratch probe). The reviewer's gh auth status pattern holds the same cluster with a terminator after it that every split must still match, and there node measures 16 times: that pattern's first run is the one issue #959 rewrites, where this one stays as it is, since no split of it costs anything",
 	},
 	{
 		name: "reviewerPatterns[0]",
@@ -174,28 +170,10 @@ var piPatternShapeExceptions = []piPatternShapeException{
 		why:  "the option cluster `-[A-Za-z]*[dDmMcCfut]\\S*`, a false positive of the rule: the class letter the two runs split is not the text the second run then scans, `\\S*` being every non-blank byte, so a command that repeats the cluster costs one scan per occurrence, and node measures the pattern at 4 times its 8 KiB cost on 32 KiB (0.12 ms against 0.49 ms on `-ad` repeated, 0.17 against 0.66 ms on `-aC` repeated, a scratch probe)",
 	},
 	{
-		name: "reviewerPatterns[0]",
-		rule: piPatternShapeAdjacent,
-		at:   "[A-Za-z]* ... e ... [A-Za-z]*",
-		why:  "the config arm's `-[A-Za-z]*e[A-Za-z]*`, the same e cluster as patterns[6]: a command of e's after `git config -` gives every split of the first run a second run that scans to the end, and node measures the pattern at 16 times its 8 KiB cost on 32 KiB (37.1 ms against 597 ms, a scratch probe). Write the first run so that it cannot consume the e (issue #959)",
-	},
-	{
-		name: "reviewerPatterns[9]",
-		rule: piPatternShapeUnanchored,
-		at:   "[^\\t\\n\\f\\r \"&-\\);<>\\\\`\\|]*",
-		why:  "the run after the pattern's command word and its options, `git['\"\\\\]*(-|...)` then `[^-\\s;&|()<>`'\"\\\\]*`: the guard is one separator byte and the `git` word and the `-` after it are bytes the run can consume, so a command of `$git-` repeated gives every `$` a scan to the end of a segment that holds no quote or brace. node measures the pattern quadratic there, 10.7 ms at 8 KiB, 44.1 ms at 16 KiB, 176 ms at 32 KiB and 746 ms at 64 KiB (a scratch probe): a shape the merged pins of the guard's other paths hid until the rule read them per path, and one the pattern's rewrite has to close as the three above (issue #959)",
-	},
-	{
 		name: "reviewerPatterns[12]",
 		rule: piPatternShapeUnanchored,
 		at:   "[^\\n\\}]*",
 		why:  "the `\\$\\{` arm's `[^\\n\\}]*` inside a `${...}`: the run can consume the `{` the start is pinned to, so the rule reads every expansion of a command of `${a`s as one scanning to the next `}`. node measures the pattern linear there, 0.24 ms at 8 KiB against 0.93 ms at 32 KiB of `${a` repeated (a scratch probe), the `${...}` it must find bounding each scan: a false positive of the rule",
-	},
-	{
-		name: "reviewerPatterns[24]",
-		rule: piPatternShapeAdjacent,
-		at:   "[A-Za-z]* ... t ... [A-Za-z]*",
-		why:  "the status arm's `-[A-Za-z]*t[A-Za-z]*`, the same cluster in the reviewer's gh auth status pattern: a command of t's after `gh auth status -` gives every split of the first run a second run that scans to the end before `($|[^A-Za-z0-9_-])` refuses it, and node measures the pattern at 16 times its 8 KiB cost on 32 KiB (36.4 ms against 590 ms, a scratch probe). Write the first run so that it cannot consume the t (issue #959)",
 	},
 }
 
@@ -221,7 +199,7 @@ func piPatternShapeExceptionFor(name, rule, at string) (piPatternShapeException,
 // bound it is not.
 //
 // The rows pin each excepted pattern's whole finding list, not only the one entry of it, with cmp.Diff: an exception is
-// one finding, so a shape added beside a recorded one - a second adjacent pair in patterns[6], say - has to be recorded
+// one finding, so a shape added beside a recorded one - a second adjacent pair in patterns[5], say - has to be recorded
 // too, and a shape the entry's pattern no longer makes has to leave the list (issue #939).
 func TestPiPatternShapeExceptionsAreRecorded(t *testing.T) {
 	t.Parallel()
@@ -238,9 +216,9 @@ func TestPiPatternShapeExceptionsAreRecorded(t *testing.T) {
 		entries[entry.name] = entry.pattern
 	}
 
-	// The count is the decision this test records: eight patterns of the two lists hold ten findings today, and a new one is
+	// The count is the decision this test records: five patterns of the two lists hold six findings today, and a new one is
 	// a shape to fix in .pi/deny-env-printing.json rather than a line to add here.
-	if want := 10; len(piPatternShapeExceptions) != want {
+	if want := 6; len(piPatternShapeExceptions) != want {
 		t.Errorf("piPatternShapeExceptions holds %d entries, and the two lists hold %d findings today: a new exception is a decision to record in this test and an issue to fix the pattern, and an entry that is gone has to leave the list (issue #939)",
 			len(piPatternShapeExceptions), want)
 	}
