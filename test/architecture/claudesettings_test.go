@@ -1658,8 +1658,8 @@ var claudeProjectGoHookAssignedCommands = []string{
 //     ls testdata; go test ./...` while both run nothing of the kind; the two rows of claudeProjectAllowedCommands pin
 //     that they stay allowed. It closed the spellings whose allexport flag stands before a `;` (`set -ua; . file`,
 //     `set -e -a; . file`) and nothing else; the clusters the block cares about join the line with `&&`, where the rule
-//     read no semicolon. The spellings it closed stay accepted on purpose with the clusters that export the value
-//     without the plain `set -a` spelling (ADR 0052, "The bypasses it accepts"): `set -eau; ...`, `set -eua ; ...`,
+//     read no semicolon. The spellings it closed, and the clusters that export the value without the plain `set -a`
+//     spelling, stay accepted on purpose (ADR 0052, "The bypasses it accepts"): `set -eau; ...`, `set -eua ; ...`,
 //     `set +e -a; ...`, `set -e -a; ...`, `set -u -a; ...`, `set -x -a; ...`, `set -euo -a; ...` and `set -ua && ...`.
 //     The row `set -ua; . ./.scratch/goflags.env; go test ./...` left the table with the rule: no other rule refused it.
 //   - The quoted option is the same setting: `set '-a'` and `set "-a"` export what follows as `set -a` does, and
