@@ -57,13 +57,16 @@ func (p *Previous) PublicFindings() []PreviousFinding {
 }
 
 // StillOpen reports whether result, the run's own, still holds the previous
-// report's finding fp open: one of its findings has the plain fingerprint fp
-// and no dismissal, and fp is no row of the previous report's False positives
-// section. A finding the run places private counts, as the report carries the
-// previous public row open (ADR 0040, "The carried row"); a finding the result
-// lacks is the report's fixed row. It returns false for a nil Previous. The
-// issue plan reads it, so a run files no issue for a finding its own report
-// marks fixed or a false positive (issue #945).
+// report's finding fp open: fp is no row of the previous report's False
+// positives section and one of its findings has the plain fingerprint fp and
+// either no dismissal or a private placement. A finding the run places private
+// counts whatever its dismissal, as the report carries the previous public row
+// open and writes no False positives row for it (ADR 0040, "The carried row");
+// a dismissal suppresses only a finding the run keeps public, which the report
+// lists under False positives; a finding the result lacks is the report's
+// fixed row. It returns false for a nil Previous. The issue plan reads it, so
+// a run files no issue for a finding its own report marks fixed or a false
+// positive (issue #945).
 func (p *Previous) StillOpen(fp Fingerprint, result Result) bool {
 	if p == nil || p.isFalsePositive(fp) {
 		return false
@@ -71,7 +74,7 @@ func (p *Previous) StillOpen(fp Fingerprint, result Result) bool {
 
 	for _, f := range result.Findings {
 		if PlainFingerprint(f.Rule, f.File, f.Sink) == fp {
-			return f.Dismissal == ""
+			return f.Dismissal == "" || Place(f).Private()
 		}
 	}
 

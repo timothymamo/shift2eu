@@ -1220,15 +1220,24 @@ table's order; the first refused issue stops the run with the report already pub
   while its own report, `2026-12-10-48635250486.md`, marked all thirteen fixed, and the maintainer
   closed each by hand. *Decision.* `PlanIssues` also takes the run's own result: a previous `new` or
   `open` finding gets an issue only if the result still holds it open (`publish.(*Previous).StillOpen`):
-  the result has a finding with that plain fingerprint, that finding has no dismissal, and the previous
-  report does not list the fingerprint under False positives; the bot-issue match above is unchanged.
-  A finding the result lacks is the report's `fixed` row, and a dismissed or listed one is its false
-  positive, so the issues agree with the report's statuses. A previous public row the run places private
-  is still filed, as the report carries it open ("The carried row"). An issue already open for a
-  finding the run reports fixed or a false positive is left for the maintainer to close: closing it
-  would be a new write, needing a new row of the endpoint table and a decision of its own, not taken.
-  *What remains.* The scheduled audit runs in no pull-request check, so a manual run of the workflow
-  is the end-to-end proof.
+  the previous report does not list the fingerprint under False positives, and the result has a finding
+  with that plain fingerprint that has no dismissal or that the run places private; the bot-issue match
+  above is unchanged. For a previous `new` or `open` row the outcomes are exactly these: the run's
+  report marks it `fixed` (the result lacks it): no issue; the run lists it under False positives (kept
+  public with a dismissal), or the previous report does: no issue; the run carries it open (placed
+  private, with or without a dismissal, "The carried row": no False positives row is written for it):
+  an issue; the run still reports it public, or places it under needs investigation, without a
+  dismissal: an issue. Two behaviours are older than this amendment and unchanged: a
+  needs-investigation placement still files the issue, and a regressed finding (a previous `fixed` row
+  reported again) is filed one report later, by the next run, since only previous `new` and `open` rows
+  are filed. An issue already open for a finding the run reports fixed or a false positive is left for
+  the maintainer to close: closing it would be a new write, needing a new row of the endpoint table and
+  a decision of its own, not taken. *Trust.* The run's own model result, not only the merged previous
+  report, now withholds an issue, at publish time, before its report's pull request is merged. The
+  withholding is always visible in the report the run opens, as a `fixed` row or a False positives row,
+  which the maintainer reviews; an outsider still cannot suppress an issue, as the bot-issue match is
+  unchanged. *What remains.* The scheduled audit runs in no pull-request check, so a manual run of the
+  workflow is the end-to-end proof.
 
 **Every scan before the first write.** `Publish` renders every text first and scans each with the
 core's `ScanPublic` and gitleaks: the report (with its model fields), the pull request's title and body,
