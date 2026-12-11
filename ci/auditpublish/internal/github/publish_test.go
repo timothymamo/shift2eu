@@ -326,6 +326,141 @@ func TestPublishFilesAPrivateFindingAsADraft(t *testing.T) {
 	}
 }
 
+// TestPublishFilesAPrivateRegressionAsANewDraft pins issue #951's pre-existing
+// behaviour - a characterisation test of it, not a fix: a finding that was
+// public, whose previous merged report's row says fixed, and that this run
+// finds again but places private (a regression of a medium severity) gets no
+// public row, no Changes line and no issue. Its one surface is the private
+// channel: a new draft advisory of its keyed fingerprint, as for any other
+// private finding. ADR 0040 records that surfacing.
+func TestPublishFilesAPrivateRegressionAsANewDraft(t *testing.T) {
+	t.Parallel()
+
+	// The finding was public and low in the earlier report, and the report this
+	// run reads, from a run that no longer found it, holds it fixed.
+	public := fixtureFinding("G304", "low", "hardening")
+
+	first, _ := fixturePreviousReport(t, fixtureResult(t, public), publish.PrivateNone, nil, "2026-11-01", "1")
+	second, previousReport := fixturePreviousReport(t, fixtureResult(t), publish.PrivateNone, first, "2026-12-01", "2")
+
+	fp := publish.PlainFingerprint(public["rule"].(string), public["file"].(string), public["sink"].(string))
+
+	// The guard: without a fixed row of the plain fingerprint the run's own
+	// finding would be a first finding or a still-open one, not a regression.
+	fixed := false
+
+	for _, row := range second.PublicFindings() {
+		if row.Fingerprint == fp {
+			fixed = row.Status == "fixed"
+		}
+	}
+
+	if !fixed {
+		t.Fatalf("the previous report holds no fixed row of %q, want one:\n%s", fp, previousReport.Body)
+	}
+
+	// Only that report is the checkout's: the run reads it as its previous one.
+	dir := fixtureReportsDir(t)
+	writeFixtureReport(t, dir, previousReport)
+
+	// The run's own finding is the same rule, file and sink - so the same plain
+	// fingerprint - placed private by its medium severity, its scenario a marker
+	// no public text may hold.
+	regression := fixtureFinding("G304", "medium", "hardening")
+	regression["scenario"] = privateScenarioMarker
+
+	keyed := fixtureFingerprint(t, regression)
+
+	fake := newFakeGH(t, publishRoutesWithAdvisories(nil, []Route{advisoryCreateRoute(201)})...)
+	client := newFixtureClient(t, fake.Path)
+	cfg := publishConfig(t, client, newFixtureGitleaks(t, newFakeGitleaks(t)), fixtureResultFile(t, regression), dir)
+
+	published, err := github.Publish(t.Context(), cfg)
+	if err != nil {
+		t.Fatalf("Publish = %v, want no error: the regression is filed as a draft", err)
+	}
+
+	if diff := cmp.Diff(github.Published{Public: 0, Private: publish.PrivateHandled}, published); diff != "" {
+		t.Errorf("the run's counts (-want +got):\n%s", diff)
+	}
+
+	calls := fake.Calls(t)
+
+	// The listing, then the regression's one draft, and no other advisory call.
+	wantAdvisory := []string{
+		"GET " + fixtureAdvisoriesEndpoint,
+		"POST " + fixtureRepoPrefix + "/security-advisories",
+	}
+
+	if diff := cmp.Diff(wantAdvisory, advisoryEndpoints(calls)); diff != "" {
+		t.Errorf("the run's advisory calls (-want +got):\n%s", diff)
+	}
+
+	// The draft is the regression's own, by its keyed fingerprint: the plain
+	// one stays out of the repository.
+	created := advisoryCreates(t, calls)
+	if len(created) != 1 {
+		t.Fatalf("the run created %d draft(s), want 1", len(created))
+	}
+
+	wantSummary := "Audit finding " + string(keyed) + " (medium, hardening)"
+	if summary, _ := created[0]["summary"].(string); summary != wantSummary {
+		t.Errorf("the draft's summary is %q, want %q", summary, wantSummary)
+	}
+
+	if description, _ := created[0]["description"].(string); !strings.Contains(description, "Audit status: new\nRun: "+fixtureRun(t).URL()) {
+		t.Errorf("the draft's description does not end with the new status and the run's URL:\n%s", description)
+	}
+
+	blobs := recordedBodies[recordedBlob](t, calls, "POST", fixtureBlobsEndpoint)
+	if len(blobs) != 1 {
+		t.Fatalf("the run made %d blob(s), want 1: the report is published", len(blobs))
+	}
+
+	report := blobs[0].Content
+
+	if !strings.Contains(report, "private findings: handled privately") {
+		t.Errorf("the report holds no handled-privately line:\n%s", report)
+	}
+
+	// The regression gets no public row and no Changes line: the plain
+	// fingerprint reaches no public text.
+	if strings.Contains(report, "| "+string(fp)+" |") {
+		t.Errorf("the report holds a findings row of %q, want none: the regression is private:\n%s", fp, report)
+	}
+
+	if strings.Contains(report, "- "+string(fp)+": ") {
+		t.Errorf("the report holds a Changes line of %q, want none: the regression is private:\n%s", fp, report)
+	}
+
+	if !strings.Contains(report, "No public finding changed its status.") {
+		t.Errorf("the report states a public change, want none, since the only change is the private regression:\n%s", report)
+	}
+
+	pulls := recordedBodies[recordedPull](t, calls, "POST", fixturePullsEndpoint)
+	commits := recordedBodies[recordedCommit](t, calls, "POST", fixtureCommitsEndpoint)
+
+	if len(pulls) != 1 || len(commits) != 1 {
+		t.Fatalf("the run wrote %d pull(s) and %d commit(s), want 1 and 1", len(pulls), len(commits))
+	}
+
+	for _, text := range []string{report, pulls[0].Title, pulls[0].Body, commits[0].Message} {
+		for _, secret := range []string{privateScenarioMarker, "medium"} {
+			if strings.Contains(text, secret) {
+				t.Errorf("a public text holds %q, want it in the draft advisory only:\n%s", secret, text)
+			}
+		}
+	}
+
+	// The report's fixed row is the previous report's business alone: the run
+	// files no issue, and its own public finding count is 0.
+	for _, c := range calls {
+		if c.Method == "POST" && c.Endpoint == fixtureIssuesEndpoint {
+			t.Errorf("the run filed an issue %s, want none: the regression is private and the previous row is fixed", c.Body)
+		}
+	}
+}
+
 // TestPublishRefusesAReleaseThatIsNoRelease pins the release check's outcome: a
 // tag that names no release refuses the result, and nothing is written.
 func TestPublishRefusesAReleaseThatIsNoRelease(t *testing.T) {
