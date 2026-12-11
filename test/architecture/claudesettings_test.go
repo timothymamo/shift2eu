@@ -949,6 +949,22 @@ var claudeProjectAllowedCommands = []string{
 	"bash -n dev/x.sh",
 	"sh -c 'true'",
 	"bash dev/tofu.sh version",
+	// The commands the roles run beside the ones above, and the edges the third round's rows (issue #955) must leave
+	// alone: `set -euo pipefail` in front of a go command and the same options on a child shell (both rows every test
+	// loop and every script writes, and the `euo pipefail` cluster that a rule for the allexport flag must not read
+	// as one), the harmless read of the variable, a GOFLAGS written on the command line it applies to, a `printf -v` of
+	// another variable, a read loop, and the two reads an agent runs while it works (`git stash list`,
+	// `ssh-keygen -l -f x.pub`). A rule widened to a builtin's own name or to the letters `set -` reaches one of them
+	// and fails here; `go env GOFLAGS` is also a row of claudeProjectGoHookNotRefusedCommands, which pins it against
+	// the go command's own rules where this table pins it against every rule of the file.
+	"set -euo pipefail; go test ./...",
+	"bash -euo pipefail -c 'go test ./...'",
+	"go env GOFLAGS",
+	"GOFLAGS=-mod=mod go vet ./...",
+	"printf -v out '%s' \"$x\"",
+	"while IFS= read -r line; do echo \"$line\"; done < go.mod",
+	"git stash list",
+	"ssh-keygen -l -f x.pub",
 }
 
 // claudeProjectRefusedCommands are the commands the deny list has to reach, whatever the path to the CLI, the quote
@@ -1601,6 +1617,30 @@ var claudeProjectGoHookAssignedCommands = []string{
 // only - `set: allex: invalid option name`), `set -- -a` (a positional parameter, not an option), `BASHOPTS`
 // (`allexport` is no `shopt` - `shopt -s allexport` answers `invalid shell option name` - and the `shopt` list holds
 // nothing that exports), and `ENV=file sh -c ...`, which dash reads for an interactive shell only.
+//
+// The third round (issue #955) gives each rule of the block a row only it refuses, because a rule no row refuses alone
+// can be dropped from the file without a test noticing: the block would then read as closed while the spelling its own
+// rule covers stays open. Every row below is refused by one rule of the block and by no other rule of the file as it
+// stands, checked with this test's own matcher by removing one rule at a time from a scratch copy of the file, never
+// from the committed one. Each spelling was reproduced in this worktree's shell (bash 5.3.9) with the harmless `-v`
+// and `go env GOFLAGS`, never an executed hook, and printed `-v`:
+//
+//   - `set -ua` sets allexport exactly as `set -a` does, and only a semicolon after it is what the `*set -*a;*` rule
+//     reads, so the carrier's value behind a cluster joined with `&&` - `set -ua && GOFLAGS=$F`, the same with
+//     `"$F"`, with a backtick substitution and with one inside a double quote - is refused by its carrier rule alone.
+//   - `set -a && . file` is the plain spelling's rule alone and `set -ua; . file` the cluster's rule alone: one
+//     setting behind two rules, and a row refused by both pins neither.
+//   - `bash -o allexport -c '. file; go test'` is the long name as the shell's own option, on a line that names no
+//     `GOFLAGS`, so `*export *GOFLAGS*` reaches nothing of it and the long name's rule alone refuses it.
+//   - `printf -v GOFLAGS`, `declare -gx GOFLAGS` and `typeset -gx GOFLAGS` with the value left to a sourced file, a
+//     `local -x GOFLAGS` inside a function, and `eval "GOFLAGS='$F'"`: each sets the variable with no `GOFLAGS=` on
+//     the line, so the carrier rules reach none of them, and the allexport that exports what they set is the cluster
+//     joined with `&&` above.
+//   - `sh -a .scratch/goflags.sh` is the short flag on its own for a script, `bash -xac '. file; go test'` the same
+//     glued to `-c` and `bash -e -a -c '. file; go test'` it in a cluster: one row for each rule of the family, since
+//     a `-c` row carries both the `-a` rule and the `-c` one.
+//   - `BASH_ENV=.scratch/bash-env.sh bash dev/x.sh` runs a script under a `BASH_ENV` file that turns allexport on, with
+//     no `GOFLAGS` and no `read` on the line, so the rule for `BASH_ENV` is the only one that refuses it.
 var claudeProjectGoHookSetCommands = []string{
 	// `set -a` (allexport) gives the export attribute to every assignment after it, so a value read from a file or
 	// built by printf -v reaches the go command with no `=` and no `export` on the line.
@@ -1650,6 +1690,34 @@ var claudeProjectGoHookSetCommands = []string{
 	// A file bash sources before it runs a non-interactive shell's command is the same `set -a` with no builtin on the
 	// line: `BASH_ENV` names the script, and `set -a` inside it exports what the command reads after it.
 	"BASH_ENV=.scratch/goflags.env bash -c 'read GOFLAGS < .scratch/goflags.hook; go test ./...'",
+	// The carriers with no `export` on the line (issue #955, third round): the allexport comes from a cluster whose
+	// `&&` the `*set -*a;*` rule does not read, and the value from the variable or the substitution after `=`.
+	"set -ua && GOFLAGS=$F && go test ./...",
+	`set -ua && GOFLAGS="$F" go test ./...`,
+	"set -ua && GOFLAGS=`cat f` go test ./...",
+	"set -ua && GOFLAGS=\"`cat f`\" go test ./...",
+	// One setting behind two rules: the plain `set -a` spelling and the cluster are refused by a rule each, so a row
+	// refused by both pins neither.
+	"set -a && . ./.scratch/goflags.env && go test ./...",
+	"set -ua; . ./.scratch/goflags.env; go test ./...",
+	// The long name as the shell's own option, on a line that names no `GOFLAGS`: the export rule beside the long
+	// name's own reaches no word of it.
+	"bash -o allexport -c '. ./.scratch/goflags.env; go test ./...'",
+	// The builtins that set a variable, and `eval`, each with the value left to the line or to a sourced file, so no
+	// `GOFLAGS=` stands on the line and the carrier rules reach none of them.
+	"set -ua && printf -v GOFLAGS -- \"$F\" && go test ./...",
+	"declare -gx GOFLAGS && . ./.scratch/goflags.env && go test ./...",
+	"typeset -gx GOFLAGS && . ./.scratch/goflags.env && go test ./...",
+	"f(){ local -x GOFLAGS && . ./.scratch/goflags.env && go test ./...; }; f",
+	"set -ua && eval \"GOFLAGS='$F'\" && go test ./...",
+	// The three rules of the shell-flag family, one row each: the short flag on its own for a script, the same glued
+	// to `-c`, and it in a cluster - a `-c` row alone is refused by the `-a` rule as well, so it pins neither of the
+	// two.
+	"sh -a .scratch/goflags.sh",
+	"bash -xac '. ./.scratch/goflags.env; go test ./...'",
+	"bash -e -a -c '. ./.scratch/goflags.env; go test ./...'",
+	// A script run under a `BASH_ENV` file that turns allexport on, with no `GOFLAGS` and no `read` on the line.
+	"BASH_ENV=.scratch/bash-env.sh bash dev/x.sh",
 }
 
 // claudeProjectGoHookPathCommands returns the same hook flags with the go command named by its path, which no rule written
