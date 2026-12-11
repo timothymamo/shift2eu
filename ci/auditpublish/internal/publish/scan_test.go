@@ -121,8 +121,9 @@ func TestScanRefusesTokenPatterns(t *testing.T) {
 	t.Run("the post-quantum fixtures' data part is the encoded length", func(t *testing.T) {
 		t.Parallel()
 
-		// A row whose body is a character short or over would pin a pattern
-		// that refuses what age never writes.
+		// The row one character short, below, is this body cut by one, so the
+		// guard keeps that row exactly one short of what age writes: 52
+		// characters of data part plus the 6 of the Bech32 checksum.
 		if len(pqBody) != 58 {
 			t.Fatalf("the invented post-quantum body is %d characters, want the 52 of a 32-byte seed plus the 6 of the checksum", len(pqBody))
 		}
@@ -136,6 +137,14 @@ func TestScanRefusesTokenPatterns(t *testing.T) {
 		// key, so the pattern reads the full data part, not the prefix.
 		wantAllowed(t, publish.ScanAdvisory("the key starts AGE-SECRET-KEY-PQ-1", key))
 		wantAllowed(t, publish.ScanAdvisory("the key starts AGE-SECRET-KEY-PQ-1"+strings.Repeat("Q9ZR", 4), key))
+
+		// One character short of the data part is no key either, and it is
+		// what pins the pattern's length: a quantifier of {10,} or {17,} would
+		// refuse it, and the rows above stay green under either.
+		shortBody := "the key starts AGE-SECRET-KEY-PQ-1" + pqBody[:57]
+
+		wantAllowed(t, publish.ScanAdvisory(shortBody, key))
+		wantAllowed(t, publish.ScanPublic(shortBody, nil, key))
 	})
 }
 
