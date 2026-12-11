@@ -649,10 +649,11 @@ entry point; the core adds:
   `(?i)AGE-SECRET-KEY-(?:PQ-)?1[0-9A-Z]{58}` (the model and publish keys' private halves, in both forms
   age writes: the legacy X25519 `AGE-SECRET-KEY-1...` identity and the post-quantum hybrid
   `AGE-SECRET-KEY-PQ-1...` identity that `age-keygen` makes by default from age v1.4.0, whose data part is
-  the same 58 characters; issue #947; gitleaks' bundled `age-secret-key` rule, in gitleaks v8.30.1, the
-  version the audit pins, reads only the legacy form, `AGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}`,
-  and the publish step runs gitleaks with no `--config`, so this pattern is the publish step's only gate
-  for the post-quantum form), the fingerprint key's own bytes, and, over decoded bytes only, a DER private key's start, `\x30(\x82..|\x81.|[\x00-\x7f])\x02\x01[\x00\x01]`.
+  the same 58 characters; issue #947), the fingerprint key's own bytes, and, over decoded bytes only, a DER private key's start, `\x30(\x82..|\x81.|[\x00-\x7f])\x02\x01[\x00\x01]`.
+  At this writing, gitleaks v8.30.1, the version the audit pins: its bundled `age-secret-key` rule reads
+  only the legacy form, `AGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}`, and the publish step
+  runs gitleaks with no `--config`, so the age pattern above is the publish step's only gate for the
+  post-quantum form; check it on every bump of the pin.
 - **The encoded-token check**, over the whole text: every maximal run of at least 16 base64 or base64url
   characters (`=` padding included, `/` included) is decoded with the standard and the URL alphabet,
   padded and raw, dropping one trailing character when the length leaves 1 over 4; every maximal run of
