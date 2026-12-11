@@ -264,7 +264,7 @@ func TestPublicFindingsReadsTheNoneCellAsEmpty(t *testing.T) {
 // is not, and a fingerprint the previous report itself lists under False
 // positives stays closed (maintainer-merged). A finding the run places private
 // is open whatever its dismissal: the report carries the previous public row
-// open and writes no False positives row for it, so a dismissal would suppress
+// open and adds no False positives row of its own, so a dismissal would suppress
 // the issue with no trace of it in the report (ADR 0040, "The carried row";
 // issue #945). A Previous that was never parsed is no previous report, so
 // every one of its rows is closed.

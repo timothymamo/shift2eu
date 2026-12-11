@@ -616,7 +616,7 @@ func TestPlanIssuesFilesNothingForAFindingTheRunDismisses(t *testing.T) {
 // pins the rule's one exception to the previous False positives list: a
 // finding the run places private keeps its issue even though the previous
 // report lists it under false positives, because the report carries that
-// public row open and writes no False positives row for it (ADR 0040, "The
+// public row open and adds no False positives row of its own (ADR 0040, "The
 // carried row"; issue #945).
 func TestPlanIssuesFilesTheFindingTheRunPlacesPrivateWhateverTheFalsePositives(t *testing.T) {
 	t.Parallel()
@@ -626,12 +626,13 @@ func TestPlanIssuesFilesTheFindingTheRunPlacesPrivateWhateverTheFalsePositives(t
 	// The previous run dismissed the finding, so its report lists it as a
 	// public new row and as a false positive at once, as the real reports do:
 	// the False positives row every row below must not let close the finding.
-	// TestStillOpen (issue_test.go) asserts that a real report writes it, in
-	// its listed report's precondition check, so this fixture's row is the
-	// same one it reads there.
-	previous := fixturePrevious(t,
+	previous, rendered := fixturePreviousReport(t,
 		fixtureResult(t, planFindingOf("G406", "low", "hardening", "the scenario reads as intended")),
 		publish.PrivateNone, nil, "2026-12-01", "1")
+
+	if text := sectionText(t, rendered.Body, "False positives"); !strings.Contains(text, string(planFingerprint(listed))) {
+		t.Fatalf("the previous report lists no false positive %q:\n%s", planFingerprint(listed), text)
+	}
 
 	for _, tc := range []struct {
 		name   string
