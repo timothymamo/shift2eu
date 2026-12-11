@@ -196,8 +196,9 @@ The daemon, and through it every agent, gets only the endpoint `http://127.0.0.1
   (which can resolve the key into its output) and `systemctl show ... otelcol`, refused as a precaution: it
   prints only `EnvironmentFiles=<path>`, not the values. Commands that only name the path, such as
   the tests, `grep -n otelcol.env dev/lima.yaml` and `journalctl -u otelcol`, stay allowed. CLAUDE.md rule 3
-  names the file beside `daemon.env`. The pi extension's installed copy changes, so the maintainer runs
-  `make vm-pi-tester` after the merge (CLAUDE.md, Multi-agent workflow).
+  names the file beside `daemon.env`. The pi extension's installed copy changes, so after the merge the maintainer
+  carries the merged files into agents-host's copies and runs `make vm-pi-tester` in the project's host folder,
+  `~/agents/shift2eu/host` (CLAUDE.md, Multi-agent workflow).
 
 **What this boundary is.** The agents run as the VM user, who has passwordless sudo (ADR 0031): the key is
 outside the agents' files and their processes' environment, which keeps an agent from it by rule and by

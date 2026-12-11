@@ -231,22 +231,21 @@ template tells the agent to read when it exists: those `SKILL.md` files stay the
 hunks shift2eu does not take (its own ADR numbers, check names and a few corrections), so a newer copy is
 taken as a diff that keeps those hunks. `add-cloud-provider` and `security-audit-run` are shift2eu's own
 skills: each `SKILL.md` holds all its rules, with no `PROJECT.md`.
-Rule 3 has a second layer in both agents: the deny rules of
-`.claude/settings.json`, and in pi the installed copy of `.pi/extensions/deny-env-printing.ts`, which
-refuses the commands `.pi/deny-env-printing.json` lists (ADR 0044). The tester and the reviewer start through
-`/usr/local/lib/shift2eu/pi-tester/pi-tester.sh` with their role word first (`tester` or `reviewer`; any other
-word stops it, issue #779), one root-owned copy of the wrapper and of the
-refusal's two files that the VM's template in `~/agents-host` installs (issues #692 and #916), which does not use the unit folder's copies
-for its checks or for `--extension` and names them in one line. The wrapper starts pi with `--no-approve
---no-extensions` (issue #702), so pi applies no trust-gated project setting (it still reads
-`.pi/settings.json` as data before trust) and discovers no extension, and loads only the installed refusal
-and the deck's extension by `--extension`; it drops an `--approve` or `-a` with one line, keeps the other
-agents' keys out of pi's environment (and, with its marker, out of login shells) and refuses to start pi
-unless node loads the installed extension (issue #662). After a merge that changes
-either refusal file the maintainer carries the merged files into agents-host's copies and reinstalls them in the VM
-(or rebuilds the VM); a merge alone reaches no VM, and agents never do either step. Both
-roles still run as the same user, so the keys file and the App token file stay readable to them, guarded only by
-the deny patterns.
+Rule 3 has a second layer in both agents: the deny rules of `.claude/settings.json`, and in pi the installed
+copy of `.pi/extensions/deny-env-printing.ts`, which refuses the commands `.pi/deny-env-printing.json` lists
+(ADR 0044). The tester and the reviewer start through `/usr/local/lib/shift2eu/pi-tester/pi-tester.sh` with
+their role word first (`tester` or `reviewer`; any other word stops it, issue #779), one root-owned copy of the
+wrapper and of the refusal's two files that the VM's template in `~/agents-host` installs (issues #692 and #916),
+which does not use the unit folder's copies for its checks or for `--extension` and names them in one
+line. The wrapper starts pi with `--no-approve --no-extensions` (issue #702), so pi applies no trust-gated
+project setting (it still reads `.pi/settings.json` as data before trust) and discovers no extension, and loads
+only the installed refusal and the deck's extension by `--extension`; it drops an `--approve` or `-a` with one
+line, keeps the other agents' keys out of pi's environment (and, with its marker, out of login shells) and
+refuses to start pi unless node loads the installed extension (issue #662). After a merge that changes either
+refusal file the maintainer carries the merged files into agents-host's copies and runs `make vm-pi-tester` in
+the project's host folder, `~/agents/shift2eu/host` (or rebuilds the VM); a merge alone reaches no VM, and agents
+never do either step. Both roles still run as the same user, so the keys file and the App token file stay
+readable to them, guarded only by the deny patterns.
 
 Workers start with no memory of earlier tasks: everything needed is in the task text, the PRD, this file
 and the skills. The first line of every task, `Worktree: <path>`, names the worktree to work in. Workers report only to their orchestrator via `dot-agent-deck work-done`; units report
