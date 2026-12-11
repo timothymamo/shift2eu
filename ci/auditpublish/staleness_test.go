@@ -15,6 +15,10 @@ import (
 // stalenessWorkflow is a workflow file whose on: block holds the schedule.
 const stalenessWorkflow = "name: Scheduled security audit\non:\n  workflow_dispatch:\n  schedule:\n    - cron: '17 4 3 * *'\njobs: {}\n"
 
+// stalenessRecentRun is a runs answer whose one counted run is 2026-12-03, the
+// day runProgram's clock reads: the schedule is alive.
+const stalenessRecentRun = `{"total_count":1,"workflow_runs":[{"event":"schedule","conclusion":"success","created_at":"2026-12-03T04:17:00Z"}]}`
+
 // stalenessFiles writes the five inputs into a test directory and returns the
 // subcommand's command line.
 func stalenessFiles(t *testing.T, workflow, state, runs, added, shallow string) []string {
@@ -45,7 +49,7 @@ func TestRunStaleness(t *testing.T) {
 	t.Parallel()
 
 	// fixedClock is 2026-12-03T09:00Z.
-	recentRun := `{"total_count":1,"workflow_runs":[{"event":"schedule","conclusion":"success","created_at":"2026-12-03T04:17:00Z"}]}`
+	recentRun := stalenessRecentRun
 	oldRun := `{"total_count":1,"workflow_runs":[{"event":"schedule","conclusion":"success","created_at":"2026-09-01T04:17:00Z"}]}`
 	noRuns := `{"total_count":0,"workflow_runs":[]}`
 
@@ -86,8 +90,24 @@ func TestRunStaleness(t *testing.T) {
 			wantOut:  "schedule",
 		},
 		{
-			name:     "a shallow clone",
+			// A shallow clone is no failure by itself: the counted run dates
+			// the schedule, and the core decides on it.
+			name:     "a shallow clone with a recent scheduled run",
 			args:     stalenessFiles(t, stalenessWorkflow, "active\n", recentRun, "", "true\n"),
+			wantCode: 0,
+			wantOut:  stalenessAlive,
+		},
+		{
+			// Without a counted run, a shallow clone may hold no commit that
+			// added the schedule: the core fails closed on the clone alone.
+			name:     "a shallow clone with no counted run",
+			args:     stalenessFiles(t, stalenessWorkflow, "active\n", noRuns, "", "true\n"),
+			wantCode: 1,
+			wantOut:  "shallow",
+		},
+		{
+			name:     "a shallow answer that is neither true nor false",
+			args:     stalenessFiles(t, stalenessWorkflow, "active\n", recentRun, "", "yes\n"),
 			wantCode: 1,
 			wantOut:  stalenessUnknown,
 		},
@@ -119,8 +139,41 @@ func TestRunStaleness(t *testing.T) {
 				t.Errorf("run() stdout = %q, want one line holding %q", got.stdout, tc.wantOut)
 			}
 
-			if len(got.asked) != len(secretVariables) {
-				t.Errorf("run() asked for %q, want the secret names alone: the staleness check reads no other variable", got.asked)
+			if len(got.asked) != 0 {
+				t.Errorf("run() asked for %q, want none: the staleness check is dispatched before the secret-name refusal and reads no environment", got.asked)
+			}
+		})
+	}
+}
+
+// TestRunStalenessComesBeforeTheSecretRefusal pins that the staleness subcommand
+// is dispatched before the run's refusal of an environment that holds one of the
+// four secret names (PRD #175 milestone 3, ADR 0040): the check is the skills',
+// holds no token and writes no step summary, so a secret name set in its
+// environment is no configuration of a run it refuses, and the maintainer's
+// check still answers. The other subcommands still refuse, which
+// TestEntryPointRefusalNamesTheFailedCheck pins for each of the four names.
+func TestRunStalenessComesBeforeTheSecretRefusal(t *testing.T) {
+	t.Parallel()
+
+	args := stalenessFiles(t, stalenessWorkflow, "active\n", stalenessRecentRun, "", "false\n")
+
+	for _, name := range secretVariables {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got := runProgram(t, args, map[string]string{name: "invented-value-never-a-key"})
+
+			if got.code != 0 {
+				t.Errorf("run(staleness, %s set) = %d, want 0 (stdout %q, stderr %q)", name, got.code, got.stdout, got.stderr)
+			}
+
+			if got.stdout != stalenessAlive+"\n" {
+				t.Errorf("run(staleness, %s set) stdout = %q, want %q: the staleness check is no step of the workflow, so the secret-name refusal does not reach it", name, got.stdout, stalenessAlive)
+			}
+
+			if len(got.asked) != 0 {
+				t.Errorf("run(staleness, %s set) asked for %q, want none: the staleness check reads no environment", name, got.asked)
 			}
 		})
 	}
