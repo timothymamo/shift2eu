@@ -373,7 +373,8 @@ func TestPlanIssuesWithoutAPreviousReportFilesNothing(t *testing.T) {
 // pinnedFixedReport is the merged report whose thirteen public findings the
 // next real run's report marks every one of fixed: a byte-for-byte copy of
 // docs/security/audits/2026-11-26-45844850567.md, which is committed and
-// public (issue #945).
+// public (issue #945). The copy is a point in time: it is not kept in step
+// with that report, whose later edits this fixture does not follow.
 const pinnedFixedReport = "2026-11-26-45844850567.md"
 
 // pinnedFixedFingerprints are the report's thirteen public findings, in its
@@ -462,7 +463,10 @@ func TestPlanIssuesFilesNothingForTheFindingsTheRunReportsFixed(t *testing.T) {
 // reports, and does not dismiss, keeps its issue in the table's order, unless
 // one of the audit App's issues carries its fingerprint already. A finding the
 // run places private is still the previous report's public row, so it keeps
-// its issue too, as before.
+// its issue too, whatever the run dismisses: the report carries that row open
+// and writes no False positives row for it, so a dismissal would suppress the
+// issue with no trace of it in the report (ADR 0040, "The carried row";
+// issue #945).
 func TestPlanIssuesFilesTheFindingsTheRunStillReports(t *testing.T) {
 	t.Parallel()
 
@@ -530,6 +534,12 @@ func TestPlanIssuesFilesTheFindingsTheRunStillReports(t *testing.T) {
 			name:   "the run places the open finding private",
 			result: fixtureResult(t, stillNew, planPrivate(stillOpen)),
 			want:   both,
+		},
+		{
+			name: "the run places the open finding private and dismisses it",
+			result: fixtureResult(t, stillNew, planPrivate(planFindingOf(
+				"G402", "informational", "configuration", "the scenario reads as intended"))),
+			want: both,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
