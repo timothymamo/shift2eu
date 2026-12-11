@@ -13,8 +13,9 @@
 // derives the per-check coverage from a fixed vocabulary,
 // escapes every model-written text into a code span or a fenced code block,
 // renders the report and the fixed branch, pull request and commit templates,
-// reads the previous report's findings table back (PublicFindings) and renders
-// the security issue of a merged public finding (RenderIssue),
+// reads the previous report's findings table back (PublicFindings), tells
+// whether the run's result still holds one of its findings open (StillOpen)
+// and renders the security issue of a merged public finding (RenderIssue),
 // renders a private finding's draft advisory (PrivateFindings,
 // RenderAdvisory: the only text that holds a finding's evidence) and reads
 // and sets the status line an advisory tracks its finding by
