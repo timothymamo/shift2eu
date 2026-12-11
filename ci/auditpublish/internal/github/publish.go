@@ -144,7 +144,10 @@ func Publish(ctx context.Context, cfg PublishConfig) (Published, error) {
 
 	// Each variant carries its own issue plan, planned from its own input, so
 	// the issues published are always the published variant's, and the scan
-	// covers them as it covers the variant's report.
+	// covers them as it covers the variant's report. The two private states
+	// render the same issue rows, so both variants' issue plans agree today;
+	// each is still planned from its own input, so a state that changed a row
+	// could not publish an issue the scan had not covered.
 	primary, err := render(in, existing)
 	if err != nil {
 		return Published{}, err
@@ -222,7 +225,9 @@ func scanAll(ctx context.Context, cfg PublishConfig, variants []rendering, plan 
 	var texts []scanned
 
 	// Both variants render the same report model fields, so the first one's
-	// stand for every variant's; each variant's issues add their own.
+	// stand for every variant's; each variant's issues add their own model
+	// fields, so a private run repeats them, and CheckCommitRuns keeps
+	// distinct runs only.
 	fields := append([]string(nil), variants[0].report.ModelFields...)
 
 	for _, v := range variants {
