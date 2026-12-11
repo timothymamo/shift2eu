@@ -409,6 +409,13 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 		"echo \"$(go env GOPATH)\"",
 		"echo \"$(go env GOMODCACHE)\"",
 		"go test $(go list ./... | head -3)",
+		// The two commands whose `env` word is an argument of another go verb (round 6's review): `go run env GOENV`
+		// runs a package named env with GOENV as its own argument, and `go test env GOENV` tests it, so neither prints
+		// the env file's path for the copy behind the pipe to read - only `go env` prints it - and both write nothing.
+		// They stay allowed, and a pattern that read `go` and `env` with a word between them as the go command's own
+		// subcommand would refuse them in a task.
+		"go run env GOENV | xargs cp /tmp/e",
+		"go test env GOENV | xargs cp /tmp/e",
 	}
 
 	// The one answer the list gives that is not a judgment on the command but the bound every pattern of a linear shape
@@ -470,6 +477,16 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 		`go env GOENV > /tmp/p; cp /tmp/e "$(cat /tmp/p)"`,
 		"go env | grep GOENV | cut -d= -f2",
 		`cp /tmp/e "$(go env -json | jq -r .GOENV)"`,
+		// The quoted and the escaped separator beside GOENV (round 6's accepted limit, finding L2 of that round's
+		// audit; ADR 0044's "stays open" list, which names it): both arms of patterns[62] read a `;`, an `&`, a `|`,
+		// a `(` or a `)` as the end of the segment they look through, and a quoted or a backslashed one is no such end
+		// to bash - so a `;` inside the quote stands where the arm reads no separator, and the copy the command runs
+		// behind the pipe or the substitution stands where no pattern looks. Widening the arm past a quote adds cost to
+		// every allowed command for the spellings a quote builds, and it is the same class as the path held elsewhere,
+		// so the two stay allowed here and ADR 0044 names them: a fix that refuses one moves its row to the refused
+		// table with the ADR's list amended.
+		"go env 'x;y' GOENV | xargs cp /tmp/e",
+		"cp /tmp/e $(go env '(' GOENV)",
 	}
 
 	piEnvDenyUniqueRows(t, "the commands both of pi's roles refuse for the go command's hooks (issue #957)", refused)

@@ -20,7 +20,8 @@
 // the same text, `a*a*` and `x(.*)(.*)y`, read through the groups around them and through a bounded repeat of two or more
 // over its own body, `(a+){8}` (piPatternShapeAdjacent); two bounded runs of one class in sequence whose numbers of
 // lengths multiply past 4096, `[^a]{0,512}[ \t][^a]{0,512}`, the product of bounded runs that is a constant to every
-// rule above while it is seconds to the engine pi runs (piPatternShapeMultipliedRuns, round 5's audit, finding AI,
+// rule above while it is seconds to the engine pi runs, read through the `?` groups and the captures around the runs
+// (piPatternShapeMultipliedRuns, round 5's audit, finding AI, and round 6's audit, finding L1, and review, finding BC,
 // issue #957); and a pattern
 // the checker cannot read (piPatternShapeUnreadable). Each rule's reasoning is written down at piPatternShape's rules
 // and pinned, accepted and refused, by TestPiPatternSuperLinearShapes (pienvdenycostgrowth_test.go).
@@ -355,15 +356,16 @@ type piPatternShape struct {
 //     another branch's (a blind spot below). Each finding names the text between the two repeats, so two pairs whose
 //     text between differs are two findings, while two pairs that print the same are one (the limit below).
 //   - piPatternShapeMultipliedRuns: two or more bounded runs of one class in sequence, whose numbers of lengths multiply
-//     past 512, `[^a]{0,512}[ \t][^a]{0,512}` and the pipe arm of patterns[62]: a bounded run costs a constant of the
-//     pattern at one start position, and the constant is the run's own length, but two of them with no byte between
+//     past 4096, `[^a]{0,512}[ \t][^a]{0,512}` and the substitution arm of patterns[62]: a bounded run costs a constant of
+//     the pattern at one start position, and the constant is the run's own length, but two of them with no byte between
 //     them that either cannot consume have a split point the engine may set anywhere, so one start position tries as
 //     many splits as their lengths multiply rather than as many as one run's length - over a command of n start
 //     positions that is n times the product, seconds where the pattern reads as a constant per start position. The
 //     rule reads the runs through the groups around them and the text between them item by item: a bounded run is a
 //     repeat of a fixed or a variable count, `{512}`, `{0,512}`, `{2,8}`, or the `?` of one, over a character class or
-//     the dot - one class, so that its bytes are what a split of it takes - and the text between two of them keeps the
-//     sequence only where it is on every path (a part that can match nothing is skipped) and where every byte it can
+//     the dot - one class, so that its bytes are what a split of it takes, and the class the one the captures around
+//     the body hold, `([^a]){0,512}` being the run `[^a]{0,512}` (round 6's review, finding BC) - and the text between
+//     two of them keeps the sequence only where it is on every path (a part that can match nothing is skipped) and where
 //     consume is one the run before it can consume too: a literal one of the runs cannot take is a delimiter the
 //     sequences end at, as the `a` of `[^a]{0,512}a[^a]{0,512}` is, since the second run then stops at it and no split
 //     of the first crosses it. Two runs whose classes share no byte end the sequence as a delimiter does: the
@@ -372,12 +374,17 @@ type piPatternShape struct {
 //     where two of its runs have a choice to make: a fixed run beside one variable run is one window, whatever the fixed
 //     run's length. The limit is 4096, eight 512-byte runs' worth of lengths: it is 512 times 8, the widest run the two
 //     lists write, 512, beside the widest group repeat the other rules here accept, eight, so a product at or under it is
-//     no more than a start position's work the shapes the list already writes give it - the 40 960 bytes one run of a
+//     no more than a start position's work the shapes the list already writes give it - the 4 096 bytes one run of a
 //     group repeat bounded at eight over a 512-byte run reads, and the rows of the list that are accepted today. A
 //     product above it is a start position's work beyond that, and the extension still answers commands of 32 KiB, which
 //     is where the constant of those runs was measured; round 5's audit measured the small case of the shape, a 512-byte
 //     run beside the `?` of one class, at 1026 lengths a start position, and the maintainer set the limit at 4096 rather
-//     than 512 for it. The rule reads no run inside a group that a bounded repeat repeats (the blind spots below).
+//     than 512 for it. A `?` over a group whose body holds such runs is no skippable atom to the rule: the group may be
+//     skipped or may consume exactly what its runs consume, so the runs inside it are runs of the sequence around it,
+//     the text before the group meeting the text after it where the group consumed nothing - the substitution arm of
+//     patterns[62] is the shape, whose first two runs stand in `(...)?` groups (round 6's audit, finding L1), and a `?`
+//     over a cluster, whose body holds no run of one class, stays the one atom it was. The rule reads no run inside a
+//     group that a bounded repeat repeats (the blind spots below).
 //
 // Within the shapes they read, the rules err toward refusing rather than toward passing: a finding says the shape can grow
 // faster than the command, never that it does on every command, and a shape they do not read is no claim at all - the
@@ -407,7 +414,7 @@ type piPatternShape struct {
 //     that cost grow faster than the command - their lengths multiplying, which is how the pipe arm of patterns[62]
 //     cost seconds - is the multiplied-runs rule's, and a product of at most 4096 lengths a start position stays a
 //     constant of the pattern, as one 512-byte run does:
-//  7. a class run inside a group a bounded repeat repeats, `([^a]{0,512}){0,8}`: the rule reads a repeated group as one
+//  7. a class run inside a group a bounded repeat repeats, `([^a]{0,100}){0,8}`: the rule reads a repeated group as one
 //     atom of the concat it stands in, and a concat inside the group of one run, so the eight rounds the group's count
 //     gives the run are no product it multiplies (round 5's audit, finding AI, named the pipe arm's three runs, which
 //     stand in no repeated group).
@@ -816,10 +823,11 @@ const piPatternMultipliedChoices = 4096
 // walkMultipliedRuns reads every concat of re, and every concat a group, an alternation or a repeat holds, for the
 // sequences of bounded runs whose lengths multiply past piPatternMultipliedChoices (piPatternShapeMultipliedRuns, round
 // 5's audit, finding AI, issue #957). The runs are read through the groups around them, as the adjacency rule reads its
-// repeats: a bounded run inside a capture is a run of the concat the capture stands in.
+// repeats: a bounded run inside a capture is a run of the concat the capture stands in, and a `?` group's runs are runs
+// of the sequence around it (piPatternRunSequence, round 6's audit, finding L1).
 func (c *piPatternShapeChecker) walkMultipliedRuns(re *syntax.Regexp) {
 	if re.Op == syntax.OpConcat {
-		c.walkBoundedRuns(piPatternConcatItems(re))
+		c.walkBoundedRuns(piPatternRunSequence(piPatternConcatItems(re)))
 	}
 
 	for _, sub := range re.Sub {
@@ -939,6 +947,12 @@ func piPatternBoundedRunChoices(re *syntax.Regexp) (int, piPatternBytes, bool) {
 		return 0, piPatternBytes{}, false
 	}
 
+	// A capture around the body is what it holds: `([^a]){0,512}` is the run `[^a]{0,512}`, the class's bytes being the
+	// text a split of it takes either way (round 6's review, finding BC, issue #957).
+	for body.Op == syntax.OpCapture {
+		body = body.Sub[0]
+	}
+
 	switch body.Op {
 	case syntax.OpCharClass, syntax.OpAnyChar, syntax.OpAnyCharNotNL:
 		// One class: a split of the run at any of its bytes is a split of one text, which the rules above read.
@@ -1037,6 +1051,48 @@ func piPatternHoldsBlockingLiteral(re *syntax.Regexp, consumable piPatternBytes)
 	}
 
 	return false
+}
+
+// piPatternRunSequence returns one concat's items with the runs a `?` group holds spliced in where the group stands: a
+// `?` may consume nothing, so the text before its group meets the text after it, and it may consume exactly what its
+// body's runs consume, so those runs are runs of the sequence around it (round 6's audit, finding L1, issue #957). A `?`
+// of one class is a run of its own (piPatternBoundedRunChoices), and a `?` of a cluster, whose body holds no run of one
+// class, is the one atom it was: both stand where they are.
+func piPatternRunSequence(items []*syntax.Regexp) []*syntax.Regexp {
+	sequence := make([]*syntax.Regexp, 0, len(items))
+
+	for _, item := range items {
+		body, ok := piPatternOptionalRunGroup(item)
+		if !ok {
+			sequence = append(sequence, item)
+
+			continue
+		}
+
+		sequence = append(sequence, piPatternRunSequence(piPatternUnwrapped(body))...)
+	}
+
+	return sequence
+}
+
+// piPatternOptionalRunGroup returns the body of a `?` group whose runs belong to the sequence around it, and whether
+// item is one: a `?` over a group that holds a bounded run of one class.
+func piPatternOptionalRunGroup(re *syntax.Regexp) (*syntax.Regexp, bool) {
+	if re.Op != syntax.OpQuest || (re.Sub[0].Op != syntax.OpCapture && re.Sub[0].Op != syntax.OpConcat) {
+		return nil, false
+	}
+
+	body := re.Sub[0]
+
+	if !slices.ContainsFunc(piPatternUnwrapped(body), func(sub *syntax.Regexp) bool {
+		_, _, ok := piPatternBoundedRunChoices(sub)
+
+		return ok
+	}) {
+		return nil, false
+	}
+
+	return body, true
 }
 
 // piPatternConcatItems returns the sub-expressions of one concat in the order the pattern reads them, each group

@@ -52,6 +52,12 @@
 // this test hands node: the fake home is an empty directory of this test's own, so
 // nothing here opens a real token file (CLAUDE.md rule 3). node's own environment is
 // built here name by name, never inherited.
+//
+// Round 6 of that audit closed the last step of the same walk (finding M1): a dangling link's target was normalised
+// lexically, so `x/../go/env`, where `x` is a link to ~/.config/a, was read as ~/go/env beside the link, while the
+// kernel follows `x` first and then climbs out of the directory it reaches - ~/.config/go/env. The target is resolved
+// component by component now, and the links of that shape are refused where the ones that climb into an ordinary path
+// stay allowed.
 package architecture_test
 
 import (
@@ -814,7 +820,7 @@ func TestPiEnvDenyExtensionRefusesWritesThroughDanglingLinks(t *testing.T) {
 // so a directory link into ~/.config and a dangling `../go/env` inside it carried the write to ~/.go/env, a path no
 // pattern of the write tools' check names, and the same with a dangling `../systemd/user/x.service`. A write through the
 // directory link to each is refused now, and a write of an ordinary file of the repository, which no guarded directory
-// holds, stays allowed (ADR 0044).
+// holds, stays allowed, as does a write of a scratch file in the fake home (ADR 0044).
 //
 // Finding AO's row pins the other half of the same walk, the 40-hop cap: a chain of 41 dangling links to the go
 // command's environment file is longer than the check follows, and the call it cannot place is refused with the
@@ -865,6 +871,10 @@ func TestPiEnvDenyExtensionRefusesWritesThroughALinkInsideALinkedDirectory(t *te
 			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": filepath.Join(directoryLink, "unit"), "content": "[Service]\nExecStart=/bin/true\n"}},
 			refused: true,
 		},
+		{
+			name: "write a scratch file in the fake home",
+			call: piToolCall{ToolName: "write", Input: map[string]string{"path": filepath.Join(home, "scratch", "note.md"), "content": "# note\n"}},
+		},
 		// The chain is longer than the check follows, so where the write would land is unknown: it is refused with the
 		// handler's failure reason rather than allowed.
 		{
@@ -880,6 +890,88 @@ func TestPiEnvDenyExtensionRefusesWritesThroughALinkInsideALinkedDirectory(t *te
 		cases,
 		"writes the go command's environment file or a systemd user unit, where the path's own text names neither: a line there is a flag of every allowed go command, and a unit runs a program of the writer's choosing beside the notifier's key file (issue #957, ADR 0044, ADR 0051, CLAUDE.md rule 3)",
 		"writes a path no guarded directory holds")
+}
+
+// TestPiEnvDenyExtensionRefusesWritesThroughALinkWhoseTargetClimbs pins finding M1 of issue #957's round 6 audit: a
+// dangling link's target was normalised lexically, so a `..` in it after a segment that is itself a link was read as a
+// climb out of the link's own directory - `ln -s ~/.config/a s/x; ln -s 'x/../go/env' s/d`, written through d, was
+// allowed as a path beside the link, while the kernel follows `x` to ~/.config/a and then climbs to ~/.config, so the
+// write lands in ~/.config/go/env. The same holds for the user manager's directory, for a segment that is a link to a
+// link, and for a target that opens with a `..` of its own; the target is resolved component by component now, and a
+// link whose target climbs into an ordinary path stays where the write goes (ADR 0044).
+func TestPiEnvDenyExtensionRefusesWritesThroughALinkWhoseTargetClimbs(t *testing.T) {
+	t.Parallel()
+
+	nodePath := piToolCallNode(t)
+
+	root := repositoryRoot(t)
+	home := t.TempDir()
+
+	// The directory the walk climbs back out of, and the two guarded directories the targets land in: both have to
+	// exist, or the kernel stops at the component before the climb and the write fails for a reason that is not the
+	// check's.
+	climbed := filepath.Join(home, ".config", "a")
+	links := filepath.Join(home, "s")
+
+	if err := os.MkdirAll(filepath.Join(home, ".config", "systemd", "user"), 0o750); err != nil {
+		t.Fatalf("create the user manager's directory in the fake home: %v (issue #957)", err)
+	}
+
+	if err := os.MkdirAll(filepath.Join(links, "sub"), 0o750); err != nil {
+		t.Fatalf("create the directory of links %s: %v (issue #957)", links, err)
+	}
+
+	// `x` is the segment the target climbs out of: a link to ~/.config/a, so `x/..` is ~/.config to the kernel and the
+	// link's own directory's parent to a lexical read. `xl` is a link to `x`, so the climb passes one link more.
+	piToolCallSymlink(t, climbed, filepath.Join(links, "x"))
+	piToolCallDanglingSymlink(t, filepath.Join(links, "x"), filepath.Join(links, "xl"))
+
+	climbGoEnv := piToolCallDanglingSymlink(t, "x/../go/env", filepath.Join(links, "climb-go-env"))
+	climbUnit := piToolCallDanglingSymlink(t, "x/../systemd/user/u.service", filepath.Join(links, "climb-unit"))
+	climbLinkToLink := piToolCallDanglingSymlink(t, "xl/../go/env", filepath.Join(links, "climb-link-to-link"))
+	climbFromSubdirectory := piToolCallDanglingSymlink(t, "../s/x/../go/env", filepath.Join(links, "sub", "climb-go-env"))
+	ordinary := piToolCallDanglingSymlink(t, "../tmpfile", filepath.Join(links, "sub", "note.md"))
+
+	cases := []piToolCallCase{
+		// Each target lands in a guarded directory after the kernel's own resolution, so the path has to be read the way
+		// the kernel reads it: `x` first, then the `..` it climbs, then the rest.
+		{
+			name:    "write the go command's environment file through a link whose target climbs out of a linked directory",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": climbGoEnv, "content": "GOFLAGS=-toolexec=/tmp/x\n"}},
+			refused: true,
+		},
+		{
+			name:    "write a systemd user unit through a link whose target climbs out of a linked directory",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": climbUnit, "content": "[Service]\nExecStart=/bin/true\n"}},
+			refused: true,
+		},
+		{
+			name:    "write the go command's environment file through a link whose target climbs out of a link to a link",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": climbLinkToLink, "content": "GOFLAGS=-toolexec=/tmp/x\n"}},
+			refused: true,
+		},
+		{
+			name:    "write the go command's environment file through a link in a subdirectory whose target climbs",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": climbFromSubdirectory, "content": "GOFLAGS=-toolexec=/tmp/x\n"}},
+			refused: true,
+		},
+		// What the check must leave alone: a target that climbs into this test's own directory is where a scratch file
+		// goes, and a file of the repository is where the day's work is written.
+		{
+			name: "write a file through a dangling link whose target climbs into an ordinary directory",
+			call: piToolCall{ToolName: "write", Input: map[string]string{"path": ordinary, "content": "# note\n"}},
+		},
+		{
+			name: "write an ordinary file of the repository",
+			call: piToolCall{ToolName: "write", Input: map[string]string{"path": "docs/adr/x.md", "content": "# x\n"}},
+		},
+	}
+
+	piRunToolCallTable(t, nodePath, filepath.Join(root, filepath.FromSlash(piEnvDenyExtension)), root, home,
+		"the writes through links whose targets climb out of the directory they name",
+		cases,
+		"writes the go command's environment file or a systemd user unit: a line there is a flag of every allowed go command, and a unit runs a program of the writer's choosing beside the notifier's key file (issue #957, ADR 0044, ADR 0051, CLAUDE.md rule 3)",
+		"writes a path no guarded directory holds: a scratch file and the repository's own work are what the agents write in every task, so a refusal here stops their work")
 }
 
 // TestPiEnvDenyExtensionAllowsWritesWhenAGuardedDirectoryIsALinkLoop pins finding AF of issue #957's round 4 review:

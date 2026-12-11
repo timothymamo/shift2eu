@@ -21,7 +21,7 @@
 // Round 5's audit named the shape no rule read: two bounded runs in sequence, each a constant of the pattern on its own,
 // whose lengths multiply into a start position's cost past one 512-byte window - the pipe arm of patterns[62], which cost
 // 2.5 to 4 seconds over a command of `go env GOENV ` repeated to the 32 KiB bound (a scratch probe). The rows pin the
-// rule at both ends of its limit, 4096 lengths a start position, 512 times 8: the pipe arm as the list writes it today,
+// rule at both ends of its limit, 4096 lengths a start position, 512 times 8: the pipe arm as round 4 wrote it,
 // two runs of one class in sequence, a bounded run beside a bounded repeat just over the limit, and a run beside the `?`
 // of one class are refused, while the option reading of patterns[59] followed by one run, one run alone, two runs
 // separated by a literal neither can consume, a fixed run beside one variable run and a bounded run beside a bounded
@@ -428,9 +428,21 @@ func TestPiPatternSuperLinearShapes(t *testing.T) {
 			why:     "512 lengths beside 8 is exactly 4096, the limit itself: the rule refuses a product past 4096 and not one at it, so a start position's work is held to the 4096 lengths the widest run of the list and its group repeat, 512 times 8, already give it",
 		},
 		{
+			name:    "the substitution arm of the list's go env GOENV pattern",
+			pattern: "(\\$\\(|`|<\\()([^)`]{0,512}[\\s/;&|(])?['\"\\\\]*g['\"\\\\]*o[$'\"\\\\]*[ \\t]([^\\n;&|()`]{0,512}[ \\t])?['\"\\\\]*e[$'\"\\\\]*n[$'\"\\\\]*v[$'\"\\\\]*[ \\t][^\\n;&|()`]{0,512}G[$'\"\\\\]*O[$'\"\\\\]*E[$'\"\\\\]*N[$'\"\\\\]*V\\b",
+			why:     "patterns[62]'s substitution arm as round 6 found it: its first two 512-byte runs stand in `(...)?` groups, which the rule read as atoms it could skip, while the arm may consume exactly what they hold - so the three runs of one class are one sequence, 513 lengths three times over, over a hundred million ways for one start position to split the text, and node measured the arm at 139 ms and the whole entry at 265 ms over `$(go env ` repeated to 32 KiB (round 6's audit, finding L1). The arm is refused here and the row stays after the rewrite, as the pipe arm's does: a run that comes back into a `?` group fails here rather than in a command the agent waits on",
+			want:    []string{piPatternShapeMultipliedRuns},
+		},
+		{
+			name:    "a bounded run whose class is one capture deep",
+			pattern: `^[^a]{0,512}([^a]){0,512}$`,
+			why:     "the second run's class sits in a capture, `([^a]){0,512}`, which is the run `[^a]{0,512}`: a rule that read only a repeat whose body is the class itself saw a repeat of a group there and no run at all, while node splits the text between the two runs as freely as it does between two bare ones - 21 s at 32 KiB with no capture in the way of the second run (round 6's review, finding BC). The row holds the capture's own bytes as the split's text, and the first run's class takes every one of them",
+			want:    []string{piPatternShapeMultipliedRuns},
+		},
+		{
 			name:    "the pipe arm of the list's go env GOENV pattern",
 			pattern: "(^|[\\s;&|()`{=/])['\"\\\\]*g['\"\\\\]*o[$'\"\\\\]*[ \\t]([^\\n;&|()`]{0,512}[ \\t])?['\"\\\\]*e[$'\"\\\\]*n[$'\"\\\\]*v[$'\"\\\\]*[ \\t][^\\n;&|()`]{0,512}G[$'\"\\\\]*O[$'\"\\\\]*E[$'\"\\\\]*N[$'\"\\\\]*V\\b[^\\n;&|()`]{0,512}\\|",
-			why:     "patterns[62]'s pipe arm as the list writes it today: the two 512-byte runs after the words the arm looks for can each consume `GOENV` and the blanks around it, and the run before `env` reads them too, so a command of `go env GOENV ` repeated to 32 KiB cost the pattern 2 473 to 4 074 ms in node (round 5's audit, finding AI) while every rule above read the arm as a constant per start position. The row is the arm and not the whole entry: a rewrite of the substitution arm leaves it as it is, and the entry's own shape is pinned here once",
+			why:     "patterns[62]'s pipe arm as round 4 wrote it: the two 512-byte runs after the words the arm looks for can each consume `GOENV` and the blanks around it, and the run before `env` reads them too, so a command of `go env GOENV ` repeated to 32 KiB cost the pattern 2 473 to 4 074 ms in node (round 5's audit, finding AI) while every rule above read the arm as a constant per start position. The row is the arm and not the whole entry: a rewrite of the substitution arm leaves it as it is, and the entry's own shape is pinned here once",
 			want:    []string{piPatternShapeMultipliedRuns},
 		},
 		{
