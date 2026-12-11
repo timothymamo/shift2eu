@@ -5403,10 +5403,18 @@ func (a *auditReader) download(code, path, tool string) {
 }
 
 // auditDownloadWord matches a download tool, curl or wget, as a word a command
-// can start with: at the line's start or after a space, ;, &, | or (, so curl
-// inside another word (libcurl) is none. downloadFile also skips a match that
-// sits inside a quoted value, such as the text of an echo (issue #941).
-var auditDownloadWord = mustCompile(`(?:^|[\s;&|(])(curl|wget)(?:\s|$)`)
+// can start with, bare or by an absolute path (/usr/bin/curl): at the line's
+// start or after a space, ;, &, |, ( or a backtick, so curl inside another word
+// (libcurl) is none. Its first group is the tool's name. downloadFile also skips
+// a match that sits inside a quoted value, such as the text of an echo (issue
+// #941).
+var auditDownloadWord = mustCompile("(?:^|[\\s;&|(`])(?:/[\\w./-]*/)?(curl|wget)(?:\\s|$)")
+
+// auditOtherTransfer matches, at the start of a word, a curl flag that writes
+// a file the output flag does not name or starts another transfer: -O or -: in
+// a short-flag group, --remote-name, --remote-name-all or --next (review round
+// 3 of issue #941).
+var auditOtherTransfer = mustCompile(`\A(?:-[A-Za-z]*[O:]|--remote-name(?:-all)?(?:[\s=]|\z)|--next(?:\s|\z))`)
 
 // auditOutputFlag matches curl's output flag at the start of a word: -o, a
 // short-flag group that ends in o (-fsSLo) or --output. Its first group is the
@@ -5417,7 +5425,11 @@ var auditOutputFlag = mustCompile(`\A(?:-[A-Za-z]*o|--output)(?:(?:=|[ \t]*)"([^
 
 // shellQuoted reports, byte by byte, whether line's byte sits inside a quoted
 // value: a single- or double-quoted string, the quotes included. A $( ) inside
-// double quotes is a command again, so a curl there is not hidden by them.
+// double quotes is a command again, so a curl there is not hidden by them. It
+// does not model an ANSI-C quote, $'...', nor a locale quote, $"...", nor
+// backticks: a byte wrongly marked quoted is the fail-open direction, a curl
+// the check would not see, which is why downloadFile refuses a line that holds
+// $' or a backtick and names curl or wget at all.
 func shellQuoted(line string) []bool {
 	quoted := make([]bool, len(line))
 
@@ -5474,43 +5486,72 @@ func shellQuoted(line string) []bool {
 }
 
 // downloadFile reads one logical line of a step: download is whether the line
-// runs curl or wget as a command, and file the double-quoted value of the last
-// output flag after curl's word that is no part of a quoted value (-H "X-y: -o"
-// holds none). file is empty for a download the check cannot read: wget, or a
-// curl with no output flag, an output flag whose value is not double-quoted, a
-// redirect, a pipe, -O or --remote-name (issue #941).
-func downloadFile(line string) (file string, download bool) {
+// runs curl or wget as a command, file the double-quoted value of the last
+// output flag of that curl's own command that is no part of a quoted value
+// (-H "X-y: -o" holds none), and rest the line after the curl's command, from
+// the first unquoted ;, &, |, ( or ) after curl's word: a later command's -o
+// (tar -o) is not the curl's, and a use of the file in rest is a use before the
+// next line's guard. file is empty for a download the check cannot read: wget;
+// two downloads on one line; a line that holds a backtick or $', which
+// shellQuoted does not model; or a curl with no output flag, an output flag
+// whose value is not double-quoted, -O, -:, --remote-name, --remote-name-all or
+// --next (issue #941 and its review round 3).
+func downloadFile(line string) (file, rest string, download bool) {
+	matches := auditDownloadWord.FindAllStringSubmatchIndex(line, -1)
+	if len(matches) == 0 {
+		return "", "", false
+	}
+
+	if strings.Contains(line, "`") || strings.Contains(line, "$'") {
+		return "", "", true
+	}
+
 	quoted := shellQuoted(line)
 
-	start := -1
+	start, words := -1, 0
 
-	for _, m := range auditDownloadWord.FindAllStringSubmatchIndex(line, -1) {
+	for _, m := range matches {
 		if !quoted[m[2]] {
-			start = m[2]
+			words++
 
-			if line[m[2]:m[3]] == "wget" {
-				return "", true
+			if start < 0 {
+				start = m[2]
 			}
+		}
+	}
+
+	switch {
+	case words == 0:
+		return "", "", false
+	case words > 1 || line[start:start+len("wget")] == "wget":
+		return "", "", true
+	}
+
+	end := len(line)
+
+	for k := start + len("curl"); k < len(line); k++ {
+		if !quoted[k] && strings.IndexByte(";&|()", line[k]) >= 0 {
+			end = k
 
 			break
 		}
 	}
 
-	if start < 0 {
-		return "", false
-	}
-
-	for k := start + len("curl"); k < len(line); k++ {
+	for k := start + len("curl"); k < end; k++ {
 		if line[k] != '-' || quoted[k] || (line[k-1] != ' ' && line[k-1] != '\t') || quoted[k-1] {
 			continue
 		}
 
-		if m := auditOutputFlag.FindStringSubmatch(line[k:]); m != nil {
+		if auditOtherTransfer.MatchString(line[k:end]) {
+			return "", "", true
+		}
+
+		if m := auditOutputFlag.FindStringSubmatch(line[k:end]); m != nil {
 			file = m[1]
 		}
 	}
 
-	return file, true
+	return file, line[end:], true
 }
 
 // curlDownloads holds every download of a step to a checksum guard of the
@@ -5528,7 +5569,7 @@ func (a *auditReader) curlDownloads(code, path string) {
 	lines := logicalLines(code)
 
 	for i, line := range lines {
-		file, download := downloadFile(line)
+		file, rest, download := downloadFile(line)
 		if !download {
 			continue
 		}
@@ -5559,13 +5600,18 @@ func (a *auditReader) curlDownloads(code, path string) {
 			next++
 		}
 
-		if next < len(lines) {
+		// A command chained after the curl on its own line that names the file
+		// uses it before the next line's guard runs, so that guard is late too.
+		usedOnLine := strings.Contains(rest, file)
+
+		if next < len(lines) && !usedOnLine {
 			if at, ok := guardAt(next); ok && at == indent {
 				continue
 			}
 		}
 
-		// A guard at the curl's indentation further down is a guard too late;
+		// A guard at the curl's indentation further down, or on the next line
+		// after a use on the curl's own, is a guard too late;
 		// one at another indentation is in another block, which the curl's own
 		// lines need not reach; none at all, or one naming another file, is no
 		// guard of this download.

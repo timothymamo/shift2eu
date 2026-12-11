@@ -1839,7 +1839,8 @@ in one PR, CLAUDE.md rule 7), then start the new run.
 because its SHA-256 is `COSIGN_SHA256`, so `.github/workflows/cosign-pin.yml` (job **Verify the cosign
 pin**) checks that pin, on every pull request, on a push to `main` that changes it, and weekly. It reads
 `COSIGN_VERSION` and `COSIGN_SHA256` from the audit's workflow, verifies the release's
-`cosign_checksums.txt` with its Sigstore bundle against cosign's signing identity, requires that file's
+`cosign_checksums.txt` with its Sigstore bundle against cosign's signing identity (with the installer's
+default cosign, v3.1.5 at installer v4.1.4, never the binary under test), requires that file's
 line for `cosign-linux-amd64` to equal the pin, downloads the asset and checks its digest and GitHub's
 release attestation (`gh release verify-asset`). A red run means the pin is not what cosign signed: compare
 `COSIGN_SHA256` with the `cosign-linux-amd64` line of the signed `cosign_checksums.txt` of

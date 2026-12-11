@@ -10,8 +10,8 @@ name: Cosign pin
 #      keyless@projectsigstore.iam.gserviceaccount.com, issuer https://accounts.google.com (cosign's releases are
 #      signed from Google Cloud Build, not from a GitHub workflow, so no tag is in the certificate). The cosign
 #      that checks it comes from sigstore/cosign-installer, pinned by digest, which verifies the cosign it
-#      installs: never the binary under test (v4.1.4 installs cosign v3.1.5 by default, which only authenticates
-#      the bundle).
+#      installs: never the binary under test. The verifier is the installer's default cosign (v3.1.5 at
+#      installer v4.1.4), which only authenticates the bundle.
 #   2. Because the certificate names no tag, the signed file must hold the line for this version's
 #      cosign-linux-amd64_<version>_linux_amd64.sbom.json, so a checksums file of another release cannot vouch
 #      for the pin; its one line for exactly cosign-linux-amd64 must equal COSIGN_SHA256.

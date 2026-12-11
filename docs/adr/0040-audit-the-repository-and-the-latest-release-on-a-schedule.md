@@ -5496,9 +5496,18 @@ and pass the check.
 
 *Decision.* The check derives the downloads from the workflow itself:
 
-- **Every curl of every step is a download.** A curl that writes a double-quoted file (`-o`, a short-flag group
-  ending in `o`, or `--output`) is one the check can read. A download it cannot read is refused: an unquoted or
-  single-quoted target, a redirect of curl's output, a pipe, `-O`/`--remote-name`, or `wget`.
+- **Every curl the check reads is a download.** A curl that writes a double-quoted file (`-o`, a short-flag group
+  ending in `o`, or `--output`) is one the check can read; the file is read only up to the curl's own command's
+  end, the next unquoted `;`, `&&`, `||`, `|`, `(` or `)`, so a later command's `-o` (`tar -o`) is not the curl's.
+  A download it cannot read is refused: a curl with no double-quoted output flag of its own (an unquoted or
+  single-quoted target, a redirect, a pipe), `-O`, `--remote-name`, `--remote-name-all`, `--next` or `-:` with or
+  without `-o`, two downloads on one logical line, a line holding a backtick or an ANSI-C quote `$'`, or `wget`.
+  A command chained after the curl on its own line that names the file uses it before the next line's guard, and
+  is refused as a guard after the step uses the file.
+- **Limits.** The rule reads curl and wget spelt as a command word, bare or by absolute path (`/usr/bin/curl`),
+  outside quoted text. `$CURL`, `bash -c "curl ..."`, `gh release download`, `python3 -c` with urllib and similar
+  deliberate spellings are not seen. That is accepted: the rule holds honest edits of one reviewed workflow, and
+  the maintainer's review of the PR covers the rest.
 - **A `\` continuation is read as one command**, so flags split over lines are still seen.
 - **The guard is the next command line after the curl**, at the curl's indentation, and names the same file:
   `if ! echo "${<TOOL>_SHA256}  <file>" | sha256sum --check --strict -; then`, with its `::error`, `exit 1` and
@@ -5534,9 +5543,9 @@ lowercase 64-digit hex digest. Then:
    workflow (the v3.1.6 bundle's certificate holds that address and issuer and no repository or tag), so the
    GitHub-workflow identity the task first suggested does not exist. The cosign that verifies comes from
    `sigstore/cosign-installer`, pinned by digest as `infra-tools.yml` and `release.yml` pin it, which checks the
-   cosign it installs: never the binary under test. `sigstore/cosign-installer` v4.1.4 (commit
-   `881c63bd87e38389154debd8331404ce7ca8a3ab`) installs cosign v3.1.5 by default (its `action.yml`'s
-   `cosign-release` default, read at that commit), a release other than the one under test; it only
+   cosign it installs: never the binary under test. The verifier is the installer's default cosign (v3.1.5 at
+   installer v4.1.4, commit `881c63bd87e38389154debd8331404ce7ca8a3ab`, its `action.yml`'s `cosign-release`
+   default read at that commit); a Renovate bump of the installer moves that default with it. It only
    authenticates the bundle.
 2. Because the certificate names no tag, the signed file must hold exactly one line for
    `cosign-linux-amd64_<version>_linux_amd64.sbom.json`, so the signed checksums file of another release cannot
@@ -5560,7 +5569,11 @@ check when the new digest is not the one cosign signed.
 
 *Limit: a pull request runs its own copy.* On `pull_request` GitHub runs the PR's own `cosign-pin.yml`, so a PR
 that edits the check could make it pass (the same limit as the Claude Code pin check, ADR 0033 as amended by
-issue #452). `test/architecture`'s `TestCosignPinWorkflow` holds the workflow's invariants, so an edit that
+issue #452). `test/architecture`'s `TestCosignPinWorkflow` holds the workflow's invariants on its text with
+comments stripped: one `run:` step under `set -euo pipefail`, every check tied to its own `exit 1` branch, the
+`verify-blob` flags (bundle, identity, issuer) inside that one command, no `if:` and no `continue-on-error`,
+every checkout without persisted credentials, the schedule trigger, and the installer pinned by commit SHA with
+no `cosign-release` override. It also refuses copies of the file weakened in each of those ways, so an edit that
 breaks one fails `make check` unless the test changes too, which shows in the PR's diff; the maintainer's review
 of the PR covers the rest.
 
