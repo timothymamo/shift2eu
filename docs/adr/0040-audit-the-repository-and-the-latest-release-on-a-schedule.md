@@ -104,7 +104,9 @@ UTC), enabled only after the first manual run's report is merged (milestone 3). 
 place the schedule is set, and no name carries the cadence: no file, job, step, skill, secret, label or
 branch name. A cadence change edits exactly these values and renames nothing:
 
-- the cron;
+- the cron, and its copies that pin it: `auditScheduleCron` in
+  `test/architecture/internal/check/auditworkflow.go` and the cron of the checker's fixture
+  `test/architecture/internal/check/testdata/auditworkflow/valid.yml`;
 - the **38-day gap threshold** (the longest month, 31 days, plus 7 days of slack), in the staleness check
   of the `release-tag` and `dispatch` skills and in the publish script's gap flag;
 - Decision 7's delay before a merged report's public findings become issues (up to one cadence);
@@ -3877,7 +3879,7 @@ last; since 2026-12-11, issue #634, it asks for `contents`, `pull-requests`, `is
 `repository-advisories`, each `write`: the amendment at the end of this record); the publish step alone
 holds the App's token and `AUDIT_FINGERPRINT_KEY`.
 
-**Time budget:** checks 180 minutes (340 since review round D of PR 5c, 355 since round E, below), model 210 (120 until issue #836, 198 until issue #847, 205 until issue #863; its model step 90, around the preflight's 10-minute and
+**Time budget:** checks 180 minutes (340 since review round D of PR 5c, 355 since round E, below, 358 since issue #944's self-test took the scan's 8 minutes), model 210 (120 until issue #836, 198 until issue #847, 205 until issue #863; its model step 90, around the preflight's 10-minute and
 the audit's 40-minute deadlines), publish 90 (30 until issue #847); every step has its own `timeout-minutes`. *Amended
 2026-12-02 (issue #836):* the model job's steps' own timeouts add up to 193 minutes, past its 120, so
 the job's limit, not a step's, could end a step still within its own and skip every later step, the
@@ -3983,7 +3985,9 @@ started after its 25-minute budget, and the 5-minute pull), the supply-chain rea
 12-minute function budget plus one read's 2 minutes; the reads it did not reach go to
 `read-skipped.txt`). Rounds I and J give each step's bound in seconds (below). The job's steps add up to
 348 minutes, which with 5 minutes for the job's set-up and post steps stays within its 355
-(`test/architecture` holds that sum), and GitHub's own limit is 360.
+(`test/architecture` holds that sum), and GitHub's own limit is 360. *Amended by issue #944:* the Go
+modules step grows from 10 to 13 minutes for its self-test's 8, so the steps add up to 351 within the
+job's 358.
 
 **Pins.** scorecard v5.6.0 (`scorecard_<version>_linux_amd64.tar.gz`), cosign v3.1.5
 (`cosign-linux-amd64`, the version and digest `release.yml` and `dev/lima.yaml` pin, so Renovate's
@@ -5330,18 +5334,25 @@ activity, and a skipped schedule fails nothing, so the `release-tag` skill's che
 skill's flow run a staleness check, which names runbook step 9 (`docs/dev-environment.md`, "9. Keep the
 schedule alive"). Its decision is the publish core's `CheckStaleness`
 (`ci/auditpublish/internal/publish/staleness.go`, no I/O, no clock): the schedule is stale when the
-workflow's state is not `active`, when main's workflow file holds no `schedule` trigger, when the latest
-counted run (a `schedule` run whose conclusion is not `cancelled`: a failed run and one in progress count,
-a `workflow_dispatch` never does) is more than `GapThresholdDays` old, or, with no counted run, when the
-oldest commit that added the `schedule:` line is, or there is no such commit. It runs as a fourth
+workflow's state read was empty or is not `active`, when main's workflow file holds no `schedule`
+trigger, when the latest counted run (a `schedule` run whose conclusion is not `cancelled`: a failed run
+and one in progress count, a `workflow_dispatch` never does) is more than `GapThresholdDays` old, or,
+with no counted run, when the clone is shallow (the commit that added the schedule may be missing), when
+the oldest commit that added the `schedule:` line is more than `GapThresholdDays` old, or there is no
+such commit. A counted run's or that commit's date more than 24 hours past the time the check runs at
+fails too, naming the date as in the future: clock skew up to a day is accepted. A shallow clone with a
+counted run is no failure: the run dates the schedule. It runs as a fourth
 subcommand of the publish program, `go run ./ci/auditpublish staleness -workflow -state -runs -added
 -shallow`, each flag a file the caller's own `gh` and `git` write through a process substitution:
 main's workflow file (`git show origin/main:...`), the workflows API's state, the runs API's answer for
 `event=schedule`, `git log --format=%cI -S'schedule:' origin/main -- <file>`, and `git rev-parse
---is-shallow-repository`, which must say `false`. Its reader, `github.ReadStaleness`, refuses an input it
-cannot read (missing, over 8 MiB, malformed JSON, a run it cannot date, a shallow clone) with
-`ErrStalenessInput`, and the subcommand then fails closed with `audit schedule unknown`. It prints one
-line, `audit schedule alive` (exit 0) or the reason (exit 1), and never writes a step summary.
+--is-shallow-repository`, which must say exactly `true` or `false`. The runs answer is one page,
+`per_page=100`, newest first, on purpose: only the newest counted run decides. Its reader,
+`github.ReadStaleness`, refuses an input it cannot read (missing, over 8 MiB, malformed JSON, a run it
+cannot date, a shallow answer other than `true` or `false`) with `ErrStalenessInput`, and the subcommand
+then fails closed with `audit schedule unknown`. It prints one line, `audit schedule alive` (exit 0) or
+the reason (exit 1), a command line it cannot use exits 9, and it never writes a step summary. It is
+dispatched before the publish program's refusal of the four secret names: it reads no variable at all.
 
 *Why this shape and not the proposed GitHub-side client.* The publish program's GitHub side runs `gh`
 with a token its caller passes in `GH_TOKEN` and a fresh configuration directory, and its scope needs a
@@ -5350,8 +5361,8 @@ through its own configuration, and `.claude/settings.json` denies `gh auth token
 needs `GH_TOKEN` could not run where the skills run, and handing it one would be an agent handling a
 credential (CLAUDE.md, rule 3). Reading files the caller's `gh` and `git` wrote keeps the subcommand
 token-free, process-free and network-free: `ci/auditpublish`'s depguard and forbidigo rules stay as they
-are (it starts no program and reads no new variable: the staleness subcommand asks only for the four
-secret names every subcommand refuses), no endpoint is added to the publish table, and a `gh` or `git`
+are (it starts no program and reads no variable: the staleness subcommand runs before the four secret
+names' refusal and asks for none), no endpoint is added to the publish table, and a `gh` or `git`
 that fails leaves an empty file, which fails closed. The cost: the commands are the skill's, so the
 skills and runbook step 9 must state them alike; all three do.
 
@@ -5416,12 +5427,17 @@ GOTOOLCHAIN=local` already agreed.
 
 **The self-test and the probe.** The "Download the Go modules" step, after `go mod download` and
 #658's two guards, runs the source scan's exact command once, `GOFLAGS=-mod=readonly GOPROXY=off
-timeout 5m govulncheck -format json ./...`, its findings to `/dev/null` and its stderr to
-`${RUNNER_TEMP}/results/govulncheck/selftest.stderr` (never the log); a non-zero exit fails the run with
-its own `::error` instead of a row 3 with no verdict. It then runs go/packages' probe itself and fails
-the run with an `::error` unless the last release tag is go.mod's language version (`go1.<minor>`). The
-step keeps 10 minutes: 1 for the `-version` check, 5 for the self-test and 4 for the module download and
-the probes. Runbook step 11 says what each of the three new errors means and what to do.
+timeout 8m govulncheck -format json ./...`, its timeout the scan's own 8 minutes (row 3), its findings
+to `/dev/null` and its stderr to `${RUNNER_TEMP}/results/govulncheck/selftest.stderr`, which stays on the
+runner: a non-zero exit fails the run with its own `::error` instead of a row 3 with no verdict, and the
+job stops there, so the encrypt and upload steps are skipped and no checks result exists. That
+`::error` line is the whole report; the maintainer reproduces the failure with the same command locally
+on main, fixes it and starts a new `workflow_dispatch` run. It then runs go/packages' probe itself and
+fails the run with an `::error` unless the last release tag is go.mod's language version
+(`go1.<minor>`). The step's timeout is 13 minutes: 1 + 8 + 4, 1 for the `-version` check, 8 for the
+self-test and 4 for the module download and the probes; the checks job's steps then add up to 351, and
+its timeout is 358 (5 minutes of set-up and post steps, 2 to spare below GitHub's 360). Runbook step 11
+says what each of the three new errors means and what to do.
 
 **What holds it.** `check.AuditWorkflow` (`test/architecture/internal/check`) requires, in row 2's
 download step and in that order, the govulncheck go install, the GOROOT read, its guard, the `PATH` line
@@ -5429,7 +5445,8 @@ and the `GOTOOLCHAIN=local` line; in the modules step, in order, `go mod downloa
 whole line, its failure branch, the minor-version read, the probe and its guard, and it refuses a
 govulncheck with `-scan` there; and in every line of the checks job it refuses a `GOTOOLCHAIN` value
 other than `local` or `go${gomod_go}` (`auto` would let the probe read another Go again, a written-out
-version would not move with go.mod's go line). `TestAuditWorkflow` and its fixture
+version would not move with go.mod's go line), and an `env:` entry `GOTOOLCHAIN:` other than `local`,
+since an `env:` value is no shell and sets the toolchain for every go command of its step. `TestAuditWorkflow` and its fixture
 `testdata/auditworkflow/valid.yml` pin those rules. In `test/architecture`,
 `TestAuditGoModulesStepAllowsOnlyTheShapesTheStepUses` and
 `TestAuditGoModulesStepTakesTheInstallStepsCheckedValue` hold the modules step to its exact line shapes

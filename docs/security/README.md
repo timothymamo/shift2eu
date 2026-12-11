@@ -12,7 +12,7 @@ Every change is reviewed as a diff: each unit's security audit, the AI reviewer
 the maintainer's approval, and gosec, govulncheck and CodeQL in CI. The scheduled audit looks at what no
 diff shows: the whole tree on `main` and its git history, and the **latest published release** (the CLI's
 release archives, `checksums.txt`, its signed image, the image's attestations and SBOM), as an attacker
-would. It is planned in PRD #175 ([`prds/175-scheduled-security-audit.md`](../../prds/175-scheduled-security-audit.md))
+would. It is specified in PRD #175 ([`prds/175-scheduled-security-audit.md`](../../prds/175-scheduled-security-audit.md))
 and recorded in [ADR 0040](../adr/0040-audit-the-repository-and-the-latest-release-on-a-schedule.md).
 
 - **Cadence: monthly**, on the 3rd of each month at 04:17 UTC. The

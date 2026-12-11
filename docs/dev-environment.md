@@ -1265,7 +1265,8 @@ gh run list --repo timothymamo/shift2eu --workflow scheduled-security-audit.yml 
 staleness check, `go run ./ci/auditpublish staleness` (ADR 0040, amendment 2026-12-11), and send you its
 one line when it fails: the workflow is not active, main's file has no schedule trigger, the latest
 scheduled run that was not cancelled is more than 38 days old (with none, the commit that added the
-schedule is), or an input could not be read (`audit schedule unknown`). Run it yourself the same way,
+schedule is, and a shallow clone fails), such a date is more than a day in the future, or an input
+could not be read (`audit schedule unknown`). Run it yourself the same way,
 read-only, from a full clone on `main`:
 
 ```bash
@@ -1303,8 +1304,8 @@ permissions the report needs (issue #634, ADR 0040's Decision 1), but the instal
 bound what the mint can hand out, and a repository added to the App later is within its reach. Step 1
 checked them once; these lines check them each time. A FAIL is a finding: stop the schedule (`gh workflow disable`) until the App is back to
 step 1's settings (`gh workflow disable scheduled-security-audit.yml --repo timothymamo/shift2eu`).
-The installation line compares the installation's permissions with the expected five, which are exactly
-what the token inherits, so no check of the App itself is needed; there is none here because
+The installation line compares the installation's permissions with the expected five, which bound what
+the mint can hand out, whatever the step asks for, so no check of the App itself is needed; there is none here because
 `gh api /apps/shift2eu-audit` answers 404 for this private App to your own login (issue #636, as the
 `release-tag` skill records for the two release Apps).
 
@@ -1761,9 +1762,13 @@ gh api repos/timothymamo/shift2eu/rulesets/<audit branches id> --jq '[.bypass_ac
 
 If the publish job failed at `Mint the audit App's token` with `The permissions requested are not granted
 to this installation` (run 45780739586, 2026-11-26, issue #632), the step asked for a permission the App
-does not hold. The step asks for none since issue #632: the token inherits exactly the App's grants
-(contents, pull_requests, issues, repository_advisories write, metadata read; step 1's check), and
-`test/architecture` refuses any `permission-*` input on it. Check step 1's grants, then start the new run.
+does not hold. Since issue #634 the step asks for exactly four, `permission-contents`,
+`permission-pull-requests`, `permission-issues` and `permission-repository-advisories`, all write, and
+`test/architecture` holds it to exactly those four inputs. If the refused permission is
+`repository_advisories`, GitHub's token API does not take it: follow ADR 0040's one documented revert
+(its issue #634 amendment) through a pull request; for any other, the
+App's grants no longer match step 1's (contents, pull_requests, issues, repository_advisories write,
+metadata read): restore them as step 1 says, then start the new run.
 A run that fails there with another error, such as a wrong client ID or key, is step 10's key rotation.
 
 If the publish job failed because it found two App-authored draft advisories with one fingerprint (its
@@ -1832,11 +1837,14 @@ row 3 would have written no verdict:
   release that does not exist is fixed through a pull request.
 - `govulncheck could not load the checkout's packages with go.mod's Go: see runbook step 11` (the
   module-download step's self-test, the source scan's own command run once before row 3): govulncheck
-  failed to load or type-check the module. Its stderr is in the run's results artifact,
-  `govulncheck/selftest.stderr`, never in the log. Errors naming the standard library (`undefined:`,
-  `requires go1.<n>`) mean govulncheck loaded it with an older Go than go.mod's: check that no step
-  before this one changes `PATH` or `GOTOOLCHAIN`. Any other error is the module's own (a build error
-  on main, a module missing from the download): fix it through a pull request, then start the new run.
+  failed to load or type-check the module. The job stops at this step, so the encrypt and upload steps
+  are skipped and no checks result exists: this `::error` line is the whole report, and govulncheck's
+  stderr stays on the runner, never in the log or an artifact. Reproduce it on your machine with the
+  same command on main, `GOFLAGS=-mod=readonly GOPROXY=off govulncheck -format json ./... > /dev/null`,
+  with go.mod's Go. Errors naming the standard library (`undefined:`, `requires go1.<n>`) mean
+  govulncheck loaded it with an older Go than go.mod's: check that no step before this one changes
+  `PATH` or `GOTOOLCHAIN`. Any other error is the module's own (a build error on main, a module missing
+  from the download): fix it through a pull request, then start a new `workflow_dispatch` run.
 - `the GO111MODULE=off probe reports another Go than go.mod's go1.<minor>: see runbook step 11` (same
   step): the step runs the probe go/packages (x/tools, which govulncheck loads the module with) makes, a
   `go list` with `GO111MODULE=off`, which switches no toolchain, and its release tags do not end with

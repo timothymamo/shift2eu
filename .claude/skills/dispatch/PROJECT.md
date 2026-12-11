@@ -31,7 +31,8 @@ go run ./ci/auditpublish staleness \
 ```
 
 - The staleness check passes (exit 0, `audit schedule alive`) or fails (exit 1) when the workflow is not active, main's file has no schedule trigger, the latest scheduled run that was not cancelled is more than 38 days old, or, with no such run, the commit that added the schedule is.
-- It also fails closed (`audit schedule unknown`) on a shallow clone or an input gh or git could not write.
+- It also fails on a run or commit date more than a day in the future, and on a shallow clone with no such
+  run, and fails closed (`audit schedule unknown`) on an input gh or git could not write.
 - On a failure, notify the maintainer at once (`blocker`) with its one line, and point them at runbook step 9
   in `docs/dev-environment.md` ("9. Keep the schedule alive"): re-enabling the workflow and starting a run
   are theirs alone. Never enable, disable or start the workflow yourself.
