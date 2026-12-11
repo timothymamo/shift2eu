@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/timothymamo/shift2eu/ci/auditpublish/internal/publish"
 )
@@ -64,16 +65,18 @@ type rendering struct {
 //     private finding, otherwise publish.PrivateNone. Render
 //     publish.RenderReport and publish.RenderTemplates under it, and, when it
 //     is PrivateHandled, under publish.PrivateNotFiled too: the fallback a
-//     refused creation publishes. PlanIssues.
+//     refused creation publishes. PlanIssues from each variant's input.
 //  5. Scan every text before the first write: publish.ScanPublic over each
 //     variant's report (with its model fields), pull request title and body
-//     and commit message and over each issue (with its model fields);
+//     and commit message and over each distinct issue of the two plans
+//     (with its model fields);
 //     publish.ScanAdvisory over every advisory write's summary and
 //     description; gitleaks over each of those texts; CheckCommitRuns over
 //     the report's and the issues' model fields. A hit is
 //     publish.ErrScanRefused and no write is made.
 //  6. Write: FileAdvisories, then PublishReport, then CreateIssue for each
-//     planned issue, in the plan's order; the first failure stops the run.
+//     issue the published variant's input planned, in the plan's order; the
+//     first failure stops the run.
 //     A creation GitHub refuses as the run's first advisory write
 //     (publish.ErrPrivateNotFiled) makes no further advisory call: nothing
 //     was filed, so the run publishes the PrivateNotFiled report and
@@ -145,36 +148,48 @@ func Publish(ctx context.Context, cfg PublishConfig) (Published, error) {
 
 	variants := []rendering{primary}
 	fallback := primary
+	fallbackIn := in
 
 	if state == publish.PrivateHandled {
-		in.Private = publish.PrivateNotFiled
+		fallbackIn.Private = publish.PrivateNotFiled
 
-		if fallback, err = render(in); err != nil {
+		if fallback, err = render(fallbackIn); err != nil {
 			return Published{}, err
 		}
 
 		variants = append(variants, fallback)
 	}
 
-	// Either variant's input holds the same rows open: the private state
-	// changes only the private-findings line.
-	issues, err := PlanIssues(in, existing)
+	// Each variant files the issues planned from its own input, so the
+	// issues published are always the published variant's. The scan covers
+	// every distinct issue text of both plans before the first write.
+	primaryIssues, err := PlanIssues(in, existing)
 	if err != nil {
 		return Published{}, err
 	}
 
-	if err := scanAll(ctx, cfg, variants, issues, plan); err != nil {
+	fallbackIssues, err := PlanIssues(fallbackIn, existing)
+	if err != nil {
 		return Published{}, err
 	}
 
-	chosen := primary
+	scannedIssues := primaryIssues
+	if !slices.EqualFunc(primaryIssues, fallbackIssues, sameIssue) {
+		scannedIssues = append(slices.Clone(primaryIssues), fallbackIssues...)
+	}
+
+	if err := scanAll(ctx, cfg, variants, scannedIssues, plan); err != nil {
+		return Published{}, err
+	}
+
+	chosen, issues := primary, primaryIssues
 
 	if err := FileAdvisories(ctx, c, plan); err != nil {
 		if !errors.Is(err, publish.ErrPrivateNotFiled) {
 			return Published{}, err
 		}
 
-		chosen, state = fallback, publish.PrivateNotFiled
+		chosen, issues, state = fallback, fallbackIssues, publish.PrivateNotFiled
 	}
 
 	if err := PublishReport(ctx, c, ReportPlan{Report: chosen.report, Templates: chosen.templates}); err != nil {
@@ -188,6 +203,12 @@ func Publish(ctx context.Context, cfg PublishConfig) (Published, error) {
 	}
 
 	return Published{Public: chosen.report.PublicTotal, Private: state}, nil
+}
+
+// sameIssue reports whether two issue texts are the same, field by field.
+func sameIssue(a, b publish.IssueText) bool {
+	return a.Fingerprint == b.Fingerprint && a.Title == b.Title && a.Body == b.Body &&
+		slices.Equal(a.ModelFields, b.ModelFields)
 }
 
 // render renders the report and the templates of one private state.

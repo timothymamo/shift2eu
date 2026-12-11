@@ -165,9 +165,9 @@ func newPlan(in ReportInput) (plan, error) {
 
 	p.privateLine = line
 
-	carried := p.rows(kept, found, private)
+	carriedChecks := p.rows(kept, found, private)
 	p.falsePositiveRows(kept)
-	p.coverageRows(kept, carried)
+	p.coverageRows(kept, carriedChecks)
 
 	return p, nil
 }
@@ -228,7 +228,7 @@ func keep(findings []Finding, previous *Previous) ([]keptFinding, map[Fingerprin
 // nothing of this run's private placement. Every other previous row this run
 // did not find becomes a fixed row.
 func (p *plan) rows(kept []keptFinding, found map[Fingerprint]bool, private map[Fingerprint]string) map[string]bool {
-	carried := map[string]bool{}
+	carriedChecks := map[string]bool{}
 	for _, k := range kept {
 		status, change := p.status(k)
 
@@ -259,7 +259,7 @@ func (p *plan) rows(kept []keptFinding, found map[Fingerprint]bool, private map[
 	}
 
 	if p.previous == nil {
-		return carried
+		return carriedChecks
 	}
 
 	for _, prev := range p.previous.findings {
@@ -277,7 +277,7 @@ func (p *plan) rows(kept []keptFinding, found map[Fingerprint]bool, private map[
 			p.total++
 			p.bySeverity[prev.severity]++
 			p.carried[prev.fingerprint] = true
-			carried[check] = true
+			carriedChecks[check] = true
 
 			continue
 		}
@@ -303,7 +303,7 @@ func (p *plan) rows(kept []keptFinding, found map[Fingerprint]bool, private map[
 	})
 	slices.Sort(p.changeLines)
 
-	return carried
+	return carriedChecks
 }
 
 // heldOpen returns the fingerprints the report holds open: every row of the
@@ -402,9 +402,9 @@ func (p *plan) falsePositiveRows(kept []keptFinding) {
 // when it ran and a kept or a carried finding is its, run when it ran
 // otherwise (its only findings private included), and not run (<why>) when it
 // did not.
-func (p *plan) coverageRows(kept []keptFinding, carried map[string]bool) {
+func (p *plan) coverageRows(kept []keptFinding, carriedChecks map[string]bool) {
 	withFindings := map[string]bool{}
-	for check := range carried {
+	for check := range carriedChecks {
 		withFindings[check] = true
 	}
 
