@@ -506,8 +506,10 @@ Time and failures:
   the ADR records. The cron is the only place the schedule is set, and no name carries the cadence: no
   file, job, step, skill, secret, label or branch name. A later cadence change renames nothing and edits
   the **values derived from the cadence**, all listed here: the cron, and its copies in the checker
-  (`auditScheduleCron` in `test/architecture/internal/check/auditworkflow.go`) and its fixture
-  (`test/architecture/internal/check/testdata/auditworkflow/valid.yml`); the 38-day gap threshold, in the
+  (`auditScheduleCron` in `test/architecture/internal/check/auditworkflow.go`), its fixture
+  (`test/architecture/internal/check/testdata/auditworkflow/valid.yml`) and its tests' accepted
+  workflow (`auditScheduleTrigger` and `auditCron` in `auditworkflow_test.go`), and the comment above
+  `GapThresholdDays` in `ci/auditpublish/internal/publish/vocabulary.go`; the 38-day gap threshold, in the
   staleness check and in the publish script's gap flag; Decision 7's delay; the ADR; and the cadence text
   in `docs/security/README.md`, the one user-facing text that states it (`SECURITY.md`, the skill, the
   report template and the runbook link to it, milestones 1 and 2). The second scheduled run's report

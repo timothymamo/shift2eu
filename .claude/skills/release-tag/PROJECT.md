@@ -91,8 +91,10 @@ the GoReleaser release run, the signed image and the site's deploy.
      -shallow <(git rev-parse --is-shallow-repository)
    ```
    The staleness check fails (exit 1) when the workflow is not active, main's file has no schedule trigger, the latest scheduled run that was not cancelled is more than 38 days old, or, with no such run, the commit that added the schedule is.
-   It also fails on a run or commit date more than a day in the future, and on a shallow clone with no
-   such run, and fails closed (`audit schedule unknown`) on an input gh or git could not write. A failure does not stop the release: report its one line to the maintainer as something to act
+   It also fails on a run or commit date more than a day in the future, on a shallow clone with no such
+   run, and on an empty read of the workflow's state (named as an empty read), and fails closed
+   (`audit schedule unknown`) on an input it cannot read: one gh or git could not write, or a state that
+   is no single API word. A failure does not stop the release: report its one line to the maintainer as something to act
    on, with runbook step 9 in `docs/dev-environment.md` ("9. Keep the schedule alive"), whose re-enable
    and run are the maintainer's alone. Never enable, disable or start the workflow yourself.
    **The gate check** (PRD #161) is `make gate-check` (`mk/gate-check.mk`), which runs agents-host's

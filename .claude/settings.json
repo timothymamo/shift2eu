@@ -20,7 +20,6 @@
       "Bash(go build *)",
       "Bash(go test *)",
       "Bash(go vet *)",
-      "Bash(go run ./ci/auditpublish staleness *)",
       "Bash(golangci-lint run*)"
     ],
     "deny": [

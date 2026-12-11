@@ -1263,10 +1263,12 @@ gh run list --repo timothymamo/shift2eu --workflow scheduled-security-audit.yml 
 
 **9. Keep the schedule alive** (from milestone 3). The `release-tag` and `dispatch` skills run the
 staleness check, `go run ./ci/auditpublish staleness` (ADR 0040, amendment 2026-12-11), and send you its
-one line when it fails: the workflow is not active, main's file has no schedule trigger, the latest
-scheduled run that was not cancelled is more than 38 days old (with none, the commit that added the
-schedule is, and a shallow clone fails), such a date is more than a day in the future, or an input
-could not be read (`audit schedule unknown`). Run it yourself the same way,
+one line when it fails: the workflow is not active, the read of its state was empty (named as an empty
+read), main's file has no schedule trigger, the latest scheduled run that was not cancelled is more than
+38 days old (with none, the commit that added the schedule is, and a shallow clone fails), such a date
+is more than a day in the future (named beside the time the check ran at), or an input could not be read
+(`audit schedule unknown`): one gh or git could not write, or a state that is no single API word. Run it
+yourself the same way,
 read-only, from a full clone on `main`:
 
 ```bash
@@ -1280,7 +1282,7 @@ go run ./ci/auditpublish staleness \
   -runs <(gh api "$R/runs?event=schedule&per_page=100") \
   -added <(git log --format=%cI -S'schedule:' origin/main -- $F) \
   -shallow <(git rev-parse --is-shallow-repository)
-# PASS: audit schedule alive (exit 0); FAIL: any other line (exit 1)
+# PASS: audit schedule alive (exit 0); FAIL: any other line (exit 1); a command line the program cannot use exits 9
 ```
 
 When it fails, look at the workflow's state and runs; if GitHub disabled the schedule after 60 days
