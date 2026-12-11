@@ -624,7 +624,11 @@ func TestPlanIssuesFilesTheFindingTheRunPlacesPrivateWhateverTheFalsePositives(t
 	listed := fixtureFinding("G406", "low", "hardening")
 
 	// The previous run dismissed the finding, so its report lists it as a
-	// public new row and as a false positive at once, as the real reports do.
+	// public new row and as a false positive at once, as the real reports do:
+	// the False positives row every row below must not let close the finding.
+	// TestStillOpen (issue_test.go) asserts that a real report writes it, in
+	// its listed report's precondition check, so this fixture's row is the
+	// same one it reads there.
 	previous := fixturePrevious(t,
 		fixtureResult(t, planFindingOf("G406", "low", "hardening", "the scenario reads as intended")),
 		publish.PrivateNone, nil, "2026-12-01", "1")
@@ -638,6 +642,12 @@ func TestPlanIssuesFilesTheFindingTheRunPlacesPrivateWhateverTheFalsePositives(t
 			name:   "the run places the finding private",
 			result: fixtureResult(t, planPrivate(listed)),
 			want:   []publish.Fingerprint{planFingerprint(listed)},
+		},
+		{
+			name: "the run places the finding private and dismisses it",
+			result: fixtureResult(t, planPrivate(planFindingOf(
+				"G406", "low", "hardening", "the scenario reads as intended"))),
+			want: []publish.Fingerprint{planFingerprint(listed)},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

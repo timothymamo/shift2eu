@@ -292,9 +292,10 @@ func TestStillOpen(t *testing.T) {
 	privateDismissed.Dismissal = "the scenario reads as intended"
 
 	// The run places it under needs investigation (an unconfirmed low finding
-	// of a public category): the report lists it there, no issue, and the
-	// previous public row of it becomes fixed unless the run dismisses it,
-	// which leaves the previous row open.
+	// of a public category): the report lists it there and, without a
+	// dismissal, keeps the previous row open (an issue); a dismissal adds a
+	// False positives row and closes it (no issue). No fixed row is written,
+	// as the run found the fingerprint.
 	investigation := held
 	investigation.Confirmed = false
 
@@ -386,6 +387,17 @@ func TestStillOpen(t *testing.T) {
 			name:     "held under needs investigation and dismissed",
 			previous: previous,
 			result:   fixtureResult(investigationDismissed),
+		},
+		{
+			name:     "held privately and dismissed, where the previous report lists it under false positives",
+			previous: &listed,
+			result:   fixtureResult(privateDismissed),
+			want:     true,
+		},
+		{
+			name:     "held under needs investigation, where the previous report lists it under false positives",
+			previous: &listed,
+			result:   fixtureResult(investigation),
 		},
 		{
 			name:     "a previous report that was never parsed",
