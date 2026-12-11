@@ -61,7 +61,9 @@ The agents run inside a [Lima](https://lima-vm.io) VM that can see this reposito
 directory you clone it into, which holds only the repository and the worktrees dot-agent-deck's
 dispatcher creates beside it) and nothing else on your Mac. The VM, the deck and the tooling that
 creates, provisions and starts them live in agents-host, a repository of their own, since issue #916:
-set them up from agents-host's documentation. Claude Code runs on your Claude
+`~/agents-host` builds the VM, holds the host-side commands (`make vm-up`, `make deck`, the credentials,
+run from the project's host folder `~/agents/shift2eu/host`) and its runbooks say how to set a project up;
+this repository holds none of it. Claude Code runs on your Claude
 subscription, through a token from `claude setup-token`.
 The agents' GitHub credential is the agents App's installation token, which a job on the Mac mints and
 writes into the VM (PRD #161, ADR 0031).

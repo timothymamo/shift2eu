@@ -5,6 +5,7 @@ Where everything lives in the repository: the two composition roots, the hexagon
 agents' environment. [Architecture](../architecture.md) explains why it is laid out this way.
 
 ```
+go.mod, go.sum                The Go module; go.mod's go line pins the toolchain (mk/lang.mk)
 cmd/shift2eu/                 CLI entry point and composition root
 cmd/shift2eu-web/             The site's WebAssembly module and composition root
 internal/
@@ -37,12 +38,23 @@ examples/                     Dummy sample inventories, one per source, to try s
 docs/                         User and contributor guides, architecture, ADRs (index: docs/README.md)
 prds/                         Product requirements, one per feature
 Dockerfile, .dockerignore     The container image (make image)
+.golangci.yml                 golangci-lint's linters, formatters and depguard rules (make lint, make fmt)
+mk/                           The make targets the Makefile includes: the Go pack (lang.mk), the gate
+                              check (gate-check.mk) and the product's own (shift2eu.mk)
 dev/worktree.sh               Creates the worktree for a branch (make worktree)
+dev/shellcheck.sh             shellcheck on every tracked shell script (make lint-core)
+dev/actionlint.sh             The pinned actionlint, on .github/workflows (make lint-core)
+dev/gitleaks.sh               The pinned gitleaks, on the git history (make lint-core)
+.cache/                       The pinned tools' downloads (git-ignored)
 .githooks/                    Refuse commits and pushes to main (make git-hooks)
 .worktrees/                   One git worktree per pull request (git-ignored)
 .dot-agent-deck.toml          Multi-agent orchestration
 .claude/skills/               Skills used by the agents (Claude Code and pi)
+.claude/settings.json         Claude Code's allow and deny rules
 .pi/settings.json             Points pi at .claude/skills
 .pi/extensions/               pi's project extension refusing env-printing commands (ADR 0044)
 .pi/deny-env-printing.json    The patterns that extension refuses
 ```
+
+The Lima VM the agents run in, and every command that runs on the Mac with the maintainer's credentials,
+are not in this repository: they are in `~/agents-host` ([Development environment](../dev-environment.md)).

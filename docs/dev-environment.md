@@ -61,6 +61,21 @@ troubleshooting are all in agents-host and its documentation. What this reposito
   `.githooks/`, so the protection of `main` on GitHub stays the real gate ([The gate](#the-gate)).
 - **The VM's size** must let all six roles run `make check` at once.
 
+The maintainer runs the VM's commands from the project's host folder, `~/agents/shift2eu/host`, which stays
+outside the workspace and the VM:
+
+```bash
+cd ~/agents/shift2eu/host
+make vm-create    # create the VM and do the once-only setup
+make deck         # open the deck; detach and the agents keep running in the VM
+make vm-shell     # a shell in the VM
+```
+
+`make help` there lists the rest. Agents never run them: they run inside the VM and report a missing tool
+(CLAUDE.md, rule 11). `~/agents-host`'s runbooks are the steps for everything that changes the environment:
+setting up a new project, adding a tool to the VM, toggling Telegram or Honeycomb, rotating secrets, and
+moving or retiring a project. Its README lists them.
+
 ## Dispatcher mode
 
 A [dispatcher pane](https://agent-deck.devopstoolkit.ai/docs/dispatcher-mode.md) starts orchestrations
@@ -2150,8 +2165,8 @@ by any process of the same uid, so a write there runs at the next tester start; 
 in `.dot-agent-deck.toml` controls pi's later arguments, pinned word for word by
 `TestPiTesterCommandRunsTheLaunchWrapper`.
 After merging a change to `.pi/extensions/deny-env-printing.ts` or `.pi/deny-env-printing.json`, the
-maintainer carries the merged files into agents-host's copies and reinstalls them in the VM (or rebuilds the
-VM) so the tester starts with them; the merge alone reaches no VM, and until then it starts with the copy
+maintainer carries the merged files into agents-host's copies and runs `make vm-pi-tester` in the project's
+host folder, `~/agents/shift2eu/host` (or rebuilds the VM), so the tester starts with them; the merge alone reaches no VM, and until then it starts with the copy
 installed before. Agents never do. Like the gh wrapper, this guards against a branch silently changing what
 the tester starts with; it is no boundary against the VM user, who has sudo.
 The wrapper:

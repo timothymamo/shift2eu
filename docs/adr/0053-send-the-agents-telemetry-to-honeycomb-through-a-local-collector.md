@@ -195,7 +195,7 @@ The daemon, and through it every agent, gets only the endpoint `http://127.0.0.1
   refused are the `$HONEYCOMB*` and `${HONEYCOMB*` expansions, the Collector's `print-config`
   (which can resolve the key into its output) and `systemctl show ... otelcol`, refused as a precaution: it
   prints only `EnvironmentFiles=<path>`, not the values. Commands that only name the path, such as
-  the tests, `grep -n otelcol.env dev/lima.yaml` and `journalctl -u otelcol`, stay allowed. CLAUDE.md rule 3
+  the tests, `grep -n otelcol.env CLAUDE.md` and `journalctl -u otelcol`, stay allowed. CLAUDE.md rule 3
   names the file beside `daemon.env`. The pi extension's installed copy changes, so after the merge the maintainer
   carries the merged files into agents-host's copies and runs `make vm-pi-tester` in the project's host folder,
   `~/agents/shift2eu/host` (CLAUDE.md, Multi-agent workflow).
