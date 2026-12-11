@@ -41,6 +41,13 @@
 // resolved is read by that text alone, and a link that cannot be followed at all is
 // refused with the handler's failure reason rather than allowed.
 //
+// Round 5 of that audit followed the same walk one level further (finding AJ): a dangling link's relative target was
+// resolved against the link's own directory, which may itself be reached through a link, while the kernel resolves it
+// against the directory the link really sits in - so a directory link into ~/.config and a dangling `../go/env` inside
+// it carried the write to a path no guarded spelling names. The relative target is resolved against the resolved
+// directory now, and a chain of 41 dangling links - one more than the check follows - is refused with the handler's
+// failure reason (finding AO, ADR 0044).
+//
 // The extension reads the home directory with node's homedir(), which is the HOME
 // this test hands node: the fake home is an empty directory of this test's own, so
 // nothing here opens a real token file (CLAUDE.md rule 3). node's own environment is
@@ -799,6 +806,80 @@ func TestPiEnvDenyExtensionRefusesWritesThroughDanglingLinks(t *testing.T) {
 		cases,
 		"writes the go command's environment file or a systemd user unit: a line there is a flag of every allowed go command, and a unit runs a program of the writer's choosing beside the notifier's key file (issue #957, ADR 0044, ADR 0051, CLAUDE.md rule 3)",
 		"writes a path no guarded directory holds: a scratch file and the repository's own work are what the agents write in every task, so a refusal here stops their work")
+}
+
+// TestPiEnvDenyExtensionRefusesWritesThroughALinkInsideALinkedDirectory pins finding AJ of issue #957's round 5 audit:
+// the check followed a dangling link's relative target with path.resolve against the link's own directory, which may
+// itself be reached through a link, while the kernel resolves the target against the directory the link really sits in -
+// so a directory link into ~/.config and a dangling `../go/env` inside it carried the write to ~/.go/env, a path no
+// pattern of the write tools' check names, and the same with a dangling `../systemd/user/x.service`. A write through the
+// directory link to each is refused now, and a write of an ordinary file of the repository, which no guarded directory
+// holds, stays allowed (ADR 0044).
+//
+// Finding AO's row pins the other half of the same walk, the 40-hop cap: a chain of 41 dangling links to the go
+// command's environment file is longer than the check follows, and the call it cannot place is refused with the
+// handler's own reason, as a link that points at itself is (ADR 0044).
+func TestPiEnvDenyExtensionRefusesWritesThroughALinkInsideALinkedDirectory(t *testing.T) {
+	t.Parallel()
+
+	nodePath := piToolCallNode(t)
+
+	root := repositoryRoot(t)
+	home := t.TempDir()
+
+	// The two directories the dangling links below resolve through have to exist, or the kernel stops at the link's own
+	// directory and every write below fails for a reason that is not the check's: ~/.config/a holds the dangling links,
+	// and ~/.config/systemd/user is where one of them points.
+	linkedDirectory := filepath.Join(home, ".config", "a")
+
+	if err := os.MkdirAll(filepath.Join(home, ".config", "systemd", "user"), 0o750); err != nil {
+		t.Fatalf("create the user manager's directory in the fake home: %v (issue #957)", err)
+	}
+
+	// A directory link to ~/.config/a, and inside that directory the two dangling relative links the round 5 audit
+	// found: the write goes through the link and the relative target, which only the directory the link really reaches
+	// makes the guarded file.
+	directoryLink := piToolCallSymlink(t, linkedDirectory, filepath.Join(home, "a-link"))
+
+	piToolCallDanglingSymlink(t, "../go/env", filepath.Join(linkedDirectory, "go-env"))
+	piToolCallDanglingSymlink(t, "../systemd/user/x.service", filepath.Join(linkedDirectory, "unit"))
+
+	// The 41 links of finding AO: each points at the one before it, the first at the go command's environment file, and
+	// the last is the path the write is handed. Every one of them dangles, so the check has to follow them one by one.
+	chain := []string{piToolCallDanglingSymlink(t, filepath.Join(home, ".config", "go", "env"), filepath.Join(home, "chain-1"))}
+
+	for hop := 2; hop <= 41; hop++ {
+		chain = append(chain, piToolCallDanglingSymlink(t, chain[len(chain)-1], filepath.Join(home, "chain-"+strconv.Itoa(hop))))
+	}
+
+	cases := []piToolCallCase{
+		// The write lands in ~/.config/go/env and in ~/.config/systemd/user/x.service, the two files the check refuses by
+		// their plain paths, so the path has to be resolved through both links to be refused as it is.
+		{
+			name:    "write the go command's environment file through a directory link and a dangling relative link",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": filepath.Join(directoryLink, "go-env"), "content": "GOFLAGS=-toolexec=/tmp/x\n"}},
+			refused: true,
+		},
+		{
+			name:    "write a systemd user unit through a directory link and a dangling relative link",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": filepath.Join(directoryLink, "unit"), "content": "[Service]\nExecStart=/bin/true\n"}},
+			refused: true,
+		},
+		// The chain is longer than the check follows, so where the write would land is unknown: it is refused with the
+		// handler's failure reason rather than allowed.
+		{
+			name:    "write a file through a chain of 41 dangling links",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": chain[len(chain)-1], "content": "GOFLAGS=-toolexec=/tmp/x\n"}},
+			refused: true,
+			reason:  "could not check this call",
+		},
+	}
+
+	piRunToolCallTable(t, nodePath, filepath.Join(root, filepath.FromSlash(piEnvDenyExtension)), root, home,
+		"the writes through a linked directory with a dangling target and through a chain of 41 dangling links",
+		cases,
+		"writes the go command's environment file or a systemd user unit, where the path's own text names neither: a line there is a flag of every allowed go command, and a unit runs a program of the writer's choosing beside the notifier's key file (issue #957, ADR 0044, ADR 0051, CLAUDE.md rule 3)",
+		"writes a path no guarded directory holds")
 }
 
 // TestPiEnvDenyExtensionAllowsWritesWhenAGuardedDirectoryIsALinkLoop pins finding AF of issue #957's round 4 review:

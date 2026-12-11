@@ -31,7 +31,10 @@
 // measurement behind its reason (a scratch probe, never a test: no default test reads a clock, CLAUDE.md's Testing).
 // The growth commands the timing check ran are still pinned, as the answer the lists give them at their full 32 KiB
 // length (TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes, pienvdenyreviewer_test.go), so a pattern rewritten
-// into another shape that refuses or allows another command still fails a test.
+// into another shape that refuses or allows another command still fails a test. The one cost measured on a default run
+// is the pipe arm's, over the commands it reads at the bound: TestPiEnvDenyPatternsCostAtMostTheBudgetOverThePipeArmCommands
+// reads a clock around one node run, because a product of bounded runs is a constant to every rule here while it is
+// seconds to the engine pi runs (round 5's audit, finding AI).
 //
 // This is no decision procedure for node's backtracking, and it does not claim to be one. Each rule reads the shapes its
 // own doc and the rows of TestPiPatternSuperLinearShapes name, and it says nothing about a shape those rows do not hold:
@@ -43,11 +46,17 @@
 package architecture_test
 
 import (
+	"context"
 	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp/syntax"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 )
@@ -106,6 +115,222 @@ func TestPiEnvDenyPatternsHaveNoSuperLinearShape(t *testing.T) {
 				piEnvDenyListPath, entry.name, entry.pattern, shape.rule, shape.at)
 		}
 	}
+}
+
+// piEnvDenyPatternCostBudget is the most one pattern of the two lists may cost over one 32 KiB command, in
+// milliseconds: the unit the measured check of issue #866 read, kept as an absolute budget here (round 5's audit,
+// finding AI). Every pattern of both lists but the pipe arm's costs under 20 ms over the commands below, and the pipe
+// arm costs 2 500 to 4 000 ms on the developer's machine, so a budget of 250 ms is one order of magnitude above the
+// rest of the list and one below the shape it refuses: a linear pattern has room for a machine several times slower
+// under load, and a quadratic one fails whatever the machine's speed.
+const piEnvDenyPatternCostBudget = 250.0
+
+// TestPiEnvDenyPatternsCostAtMostTheBudgetOverThePipeArmCommands holds every pattern of both lists of
+// .pi/deny-env-printing.json to an absolute time budget over the commands patterns[62]'s pipe arm reads at the 32 KiB
+// bound (round 5's audit, finding AI, issue #957).
+//
+// The shape check next to this test cannot see this cost, and that is why a clock is read here. The pipe arm reads a
+// bounded run before `env`, a bounded run after it and a bounded run after GOENV, each written `{0,512}`: every one of
+// them is bounded, so piPatternShapeRules' unanchored rule passes them (a 512-byte scan a start position is a constant
+// of the pattern), and the arm's cost is the product of the two runs a start position can try - about 512^2 steps - for
+// every `go` of a 32 KiB command. A command of `go env GOENV ` repeated to the bound therefore costs seconds, while the
+// shape check reads it as linear and the answer cases of TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes read
+// its answer and no time at all. The measured check of issue #866 timed every pattern over the growth commands and
+// would have caught it, which is the mechanism kept here: the same node run, the same 32 KiB commands, one absolute
+// budget instead of a growth ratio, so that a list that is slow and linear together fails a test rather than only a
+// maintainer's probe (the shape check's own list of shapes it does not read, item 6, says the measured check's budget
+// was what bounded this cost).
+//
+// Each pattern is timed alone, as the measured check timed it, so a pattern whose cost pi would reach only after an
+// earlier pattern stops matching is bounded too: patterns[47] refuses `go env GOENV ` repeated first, and the
+// extension's `.some` then stops before patterns[62] - but a rewrite of patterns[47], or a command that spells `env`
+// the way the arm reads it and patterns[47] does not (`go \env GOENV `, which is allowed and reaches the arm today),
+// puts the arm's cost back on the agent's call. The rows pin both what the two lists answer each command and what each
+// pattern costs over it. node's RegExp is the engine pi compiles the list with, so the budget is read on the engine the
+// agent waits on; the process is the node the extension's other cases run on, and a machine without one skips this
+// test as it skips them.
+func TestPiEnvDenyPatternsCostAtMostTheBudgetOverThePipeArmCommands(t *testing.T) {
+	t.Parallel()
+
+	data := readRepositoryFile(t, piEnvDenyListPath)
+
+	var list piEnvDenyList
+	if err := json.Unmarshal(data, &list); err != nil {
+		t.Fatalf("%s: %v", piEnvDenyListPath, err)
+	}
+
+	if len(list.Patterns) == 0 || len(list.ReviewerPatterns) == 0 {
+		t.Fatalf("%s: patterns holds %d entries and reviewerPatterns %d, so the cost of one of the two lists the extension runs is never measured (issue #784, issue #939, issue #957)",
+			piEnvDenyListPath, len(list.Patterns), len(list.ReviewerPatterns))
+	}
+
+	cases := []struct {
+		name    string
+		command string
+		// refused is the answer the two lists give the command: whether any pattern of either matches it.
+		refused bool
+		// why says what the spelling is and whether pi reaches the arm with it, so a row that stops reaching it is
+		// read as the change it is.
+		why string
+	}{
+		{
+			name:    "go env GOENV repeated",
+			command: piCommandAtTheLimit("go env GOENV "),
+			refused: true,
+			why:     "the auditor's first input: the arm's three runs can each consume the words between them, and the four `go`'s of the command are four start positions per unit. The two lists refuse it through patterns[47]'s 512-byte prefix before the extension reaches the arm, so the cost below is the arm's alone",
+		},
+		{
+			name:    "go env GOENV repeated with tabs",
+			command: piCommandAtTheLimit("go\tenv\tGOENV\t"),
+			refused: true,
+			why:     "the same words separated by tabs, which the arm's `[ \\t]` reads as blanks: a command a minified file or an instruction fills with tabs costs the arm the same",
+		},
+		{
+			name:    "go go env GOENV repeated",
+			command: piCommandAtTheLimit("go go env GOENV "),
+			refused: true,
+			why:     "the `go` the arm steps over before `env`: the run before `env` can consume it, so a command of `go go` gives the arm two starts per unit",
+		},
+		{
+			name:    "go env x GOENV repeated",
+			command: piCommandAtTheLimit("go env x GOENV "),
+			refused: true,
+			why:     "an ordinary word between `env` and GOENV, which the arm's run after `env` has to scan past: the split of that run at every `x` is free",
+		},
+		{
+			name:    "an escaped env word and GOENV repeated",
+			command: piCommandAtTheLimit(`go \env GOENV `),
+			refused: false,
+			why:     "the same command with the arm's own quote class before `env`, which patterns[47] does not read: the two lists allow it, and it reaches the arm, so this is the row that pins the cost pi pays today with no earlier pattern to stop it",
+		},
+		{
+			name:    "an escaped env word and GOENV repeated with tabs",
+			command: piCommandAtTheLimit("go \\env\tGOENV\t"),
+			refused: false,
+			why:     "the tab spelling of the row above: allowed and reaching the arm, so the budget is read on both blank classes the arm takes",
+		},
+	}
+
+	commands := make([]string, 0, len(cases))
+
+	for _, tc := range cases {
+		commands = append(commands, tc.command)
+	}
+
+	answers, costs := piEnvDenyNodeCosts(t, piNodePathThatRunsTheCases(t), slices.Concat(list.Patterns, list.ReviewerPatterns), commands)
+
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if answers[i] != tc.refused {
+				t.Errorf("the two lists of %s answer %t for the %d-character command the row %q pins, want %t: %s (issue #939, issue #957)",
+					piEnvDenyListPath, answers[i], len(tc.command), tc.name, tc.refused, tc.why)
+			}
+
+			for j, milliseconds := range costs[i] {
+				if milliseconds <= piEnvDenyPatternCostBudget {
+					continue
+				}
+
+				t.Errorf("%s of %s costs %.0f ms over the %d-character command the row %q pins, over the budget of %.0f ms: %s. The budget is what the measured check of issue #866 read, and a pattern over it is one whose cost over a 32 KiB command grows faster than the command - or one that is linear and slow together, which the shape check's list of shapes it does not read names as its own gap (issue #939) - so the agent's call waits on it instead of being refused or allowed. Rewrite the runs the finding names into the arm's own shape, a bounded run before the words it looks for and a single run after them, so that the pattern reads the command in a constant number of passes (issue #777's audit, issue #939, issue #957, ADR 0044)",
+					piEnvDenyPatternName(list, j), piEnvDenyListPath, milliseconds, len(tc.command), tc.name, piEnvDenyPatternCostBudget, tc.why)
+			}
+		})
+	}
+}
+
+// piEnvDenyPatternName names a pattern of the two lists as the shape check's exceptions name one, patterns[62] or
+// reviewerPatterns[3], so a failure of the budget test points at the entry to rewrite rather than at its source alone.
+func piEnvDenyPatternName(list piEnvDenyList, index int) string {
+	if index < len(list.Patterns) {
+		return "patterns[" + strconv.Itoa(index) + "]"
+	}
+
+	return "reviewerPatterns[" + strconv.Itoa(index-len(list.Patterns)) + "]"
+}
+
+// piEnvDenyNodeCostsScript is the program node runs for the budget test: it compiles each pattern as the extension does,
+// times every pattern over every command with the clock the machine has, and writes, per command, the answer the list
+// gives it and the milliseconds each pattern took. Its one argument is the path of a JSON file holding the patterns and
+// the commands, so no pattern or command is part of the program's text and no shell runs (issue #939, issue #957).
+const piEnvDenyNodeCostsScript = `
+const { readFileSync } = await import("node:fs");
+
+const doc = JSON.parse(readFileSync(process.argv[1], "utf8"));
+const patterns = doc.patterns.map((source) => new RegExp(source));
+const answers = [];
+const costs = [];
+for (const command of doc.commands) {
+	let matched = false;
+	costs.push(patterns.map((pattern) => {
+		const started = performance.now();
+		matched = pattern.test(command) || matched;
+		return performance.now() - started;
+	}));
+	answers.push(matched);
+}
+process.stdout.write(JSON.stringify({ answers, costs }));
+`
+
+// piEnvDenyNodeCosts returns, per command, whether any pattern matches it and how many milliseconds each pattern took
+// over it, measured by the node that runs the extension's own cases (issue #957).
+func piEnvDenyNodeCosts(t *testing.T, nodePath string, patterns, commands []string) ([]bool, [][]float64) {
+	t.Helper()
+
+	document, err := json.Marshal(struct {
+		Patterns []string `json:"patterns"`
+		Commands []string `json:"commands"`
+	}{Patterns: patterns, Commands: commands})
+	if err != nil {
+		t.Fatalf("build the document node reads: %v (issue #957)", err)
+	}
+
+	path := filepath.Join(t.TempDir(), "costs.json")
+	if err := os.WriteFile(path, document, 0o600); err != nil {
+		t.Fatalf("write the document node reads: %v (issue #957)", err)
+	}
+
+	// The budget the test reads is per pattern and small; this is the run's own ceiling, wide enough for the list as it
+	// stands today (four seconds a command for the pipe arm alone) and for a machine several times slower.
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, nodePath, "--input-type=module", "-e", piEnvDenyNodeCostsScript, path)
+	cmd.Dir = repositoryRoot(t)
+	cmd.Env = piNodeEnv()
+
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		t.Fatalf("node did not finish timing the two lists over the %d commands before the timeout: %v\n%s (issue #957)", len(commands), ctx.Err(), out)
+	}
+
+	if err != nil {
+		t.Fatalf("node could not time the two lists over the %d commands, which is a broken node rather than a broken list: %v\n%s (issue #957)", len(commands), err, out)
+	}
+
+	var timed struct {
+		Answers []bool      `json:"answers"`
+		Costs   [][]float64 `json:"costs"`
+	}
+
+	if err := json.Unmarshal(out, &timed); err != nil {
+		t.Fatalf("node answered %q, which is no JSON document of answers and costs: %v (issue #957)", out, err)
+	}
+
+	if len(timed.Answers) != len(commands) || len(timed.Costs) != len(commands) {
+		t.Fatalf("node answered %d answers and %d costs for the %d commands: a row without an answer or a cost pins nothing (issue #957)",
+			len(timed.Answers), len(timed.Costs), len(commands))
+	}
+
+	for i := range timed.Costs {
+		if len(timed.Costs[i]) != len(patterns) {
+			t.Fatalf("node timed %d patterns over command %d of %d commands, want %d: a pattern left untimed is one the budget never read (issue #957)",
+				len(timed.Costs[i]), i, len(commands), len(patterns))
+		}
+	}
+
+	return timed.Answers, timed.Costs
 }
 
 // piPatternShapeException records one finding of the shape check that the list of .pi/deny-env-printing.json is accepted
@@ -364,7 +589,9 @@ type piPatternShape struct {
 //     branch's, though the split between them is as free: quadratic in node.
 //  5. a bounded repeat of a large constant count over a body with variable parts, `((a|ab){100}){100}`: the rules read
 //     the one split two iterations of a bounded repeat are between, and no polynomial a constant count multiplies.
-//  6. cost that is linear and slow together, the absolute budget of the measured check: nothing here reads a time.
+//  6. cost that is linear and slow together, the absolute budget of the measured check: nothing of the shape check reads
+//     a time, and the one test that does is TestPiEnvDenyPatternsCostAtMostTheBudgetOverThePipeArmCommands, which keeps
+//     that budget over the commands patterns[62]'s pipe arm reads (round 5's audit, finding AI).
 //  7. every shape the rows of TestPiPatternSuperLinearShapes do not hold.
 //
 // The report's one limit, and no exemption: two pairs that hold the same two repeats and the same text between them are

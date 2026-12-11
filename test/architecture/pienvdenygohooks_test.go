@@ -43,6 +43,13 @@
 // tools walked past, and findings AF and AH the link loops and linked home directories they resolved too strictly or
 // not at all.
 //
+// Round 5 of that review and audit read the separators the segment rule still missed: an escaped `|`, `;` or `&`, which
+// bash removes the backslash from before it splits the words (finding AK), and the pipe arm's two redirections, whose
+// `&` ended the segment before the copy behind the pipe (finding AL). Finding AN pins the read-only pipeline that arm
+// refuses as an accepted false refusal, finding AL's four open spellings pin the ways to the env file no linear pattern
+// reads as accepted limits, and findings AJ and AO's cases in pienvdenytoolcall_test.go pin the linked directory with a
+// dangling target and the 40-hop cap.
+//
 // A row is no spelling a linear pattern cannot read: pi matches with JavaScript's backtracking engine and the list is
 // held to a shape whose cost grows at most linearly with the command's length (issue #939), so a row whose refusal would
 // need a lookaround or a backreference is no row of this test. The patterns this table demands are held by
@@ -290,6 +297,32 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 		"cp /tmp/e \"$(\n go env GOENV)\"",
 		"go env GOENV | xargs cp /tmp/e",
 		"go env GOENV | xargs -I{} cp /tmp/e {}",
+		// The pipe arm's two redirections (round 5's audit, finding AL): `2>&1` and `>&2` are one redirection each,
+		// and the pipe arm's run between GOENV and the `|` stopped at the redirection's `&` as the segment rule does,
+		// so the copy behind the pipe stood where no pattern looked - while bash reads the path `go env GOENV`
+		// printed and hands it to the copy as plainly as the bare spelling above does. The run after GOENV takes the
+		// redirection's pieces, so each of these is the write the rows above refuse.
+		"go env GOENV 2>&1 | xargs cp /tmp/e",
+		"go env GOENV >&2 | xargs cp /tmp/e",
+		// A read-only pipeline of the path, refused by the same arm (round 5's review, finding AN):
+		// `go env GOENV | wc -l` prints the file's path and counts the lines, so nothing is written - but the arm
+		// reads a `|` after the path as the pipe into the copy the rows above are written for, and a pattern that
+		// read the copy's own words instead would leave the two rows above open again. It is an accepted false
+		// refusal of the pattern's shape, stated in ADR 0044 (the pipe arm's read-only pipeline), and this row pins
+		// it as refused: a later rewrite that allows it moves the row with the ADR's list amended.
+		"go env GOENV | wc -l",
+		// The escaped separator inside a segment (round 5's audit, finding AK): a backslash ends the segment a
+		// pattern reads, where bash removes it before it splits the words, so the hook flag behind `\|`, `\;` or
+		// `\&` stood where no pattern looked - while the go command reads the escaped separator and the flag after
+		// it as plainly as the unescaped spelling above. A package list or a link flag behind the same escape is no
+		// row of the allowed table: `go test -run A\|B ./...` names a test's subtests and stays allowed below.
+		`go test -run A\|B -exec /tmp/x ./...`,
+		`go test a\;b -exec /tmp/x ./...`,
+		`go test \& -exec /tmp/x ./...`,
+		`go test >\|/tmp/o -exec /tmp/x ./...`,
+		`go vet x\;y -vettool=/tmp/x ./...`,
+		`go build a\|b -ldflags=-extld=/tmp/x ./...`,
+		`GOFLAGS=a\;b\ -toolexec=/tmp/x go test ./...`,
 		// The assignment's name quoted, backslashed or split by empty quotes (round 2's audit, finding G): bash
 		// removes the quotes and the backslash before it reads the name, so each of these is the GOFLAGS value the
 		// rows above refuse, behind a name no pattern written for the plain letters reaches.
@@ -347,6 +380,10 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 		// written too wide refuses one of these in every task.
 		"go test -run 'A|B' ./...",
 		"go test -run 'TestA|TestB' -v ./...",
+		// The same subtest names with the separator escaped rather than quoted (round 5's audit, finding AK): bash
+		// removes the backslash before it splits the words, so the go command reads `-run A|B` - the subtests, with
+		// no hook flag after them - and a rule that refused every escaped separator would stop the rows above it.
+		`go test -run A\|B ./...`,
 		"go build -ldflags='-s -w' ./...",
 		"go doc os/exec",
 		"cat docs/adr/x.md",
@@ -422,6 +459,17 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 		// the flag as its own. The budget is the bound the shape check allows, so this row stays allowed and pins it
 		// as consciously as finding E's 600 bytes do.
 		"go test 2>&1 >&2 <&0 >&- 2>&- 1>&2 3>&1 4>&2 5>&1 -exec /tmp/x ./...",
+		// The pipe arm's three open spellings (round 5's audit, finding AL; ADR 0044's "stays open" list, which
+		// names each of them): a process substitution the redirect writes into, a path the file's own output hands
+		// over through a temporary file, a grep of `go env`'s output that holds no GOENV word for the arm to read,
+		// and the file's path taken from `go env -json` by jq. Each writes or reads the env file with no `go env
+		// GOENV` in the segment the pattern reads, so no pattern of a linear shape reaches it, and each stays allowed
+		// until the root-owned env file closes the class (ADR 0044). A fix that refuses one moves its row to the
+		// refused table with the ADR's list amended, rather than by a pattern widening under this test.
+		"go env GOENV > >(xargs cp /tmp/e)",
+		`go env GOENV > /tmp/p; cp /tmp/e "$(cat /tmp/p)"`,
+		"go env | grep GOENV | cut -d= -f2",
+		`cp /tmp/e "$(go env -json | jq -r .GOENV)"`,
 	}
 
 	piEnvDenyUniqueRows(t, "the commands both of pi's roles refuse for the go command's hooks (issue #957)", refused)
