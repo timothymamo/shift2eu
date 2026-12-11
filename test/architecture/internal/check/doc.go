@@ -170,9 +170,10 @@
 // continuations as one command. Refused as unreadable: a curl with no
 // double-quoted output flag of its own (-o, a short-flag group ending in o or
 // --output, read up to the curl's command's end, past any $( ) of its own; a
-// \ that is not single-quoted escapes the byte after it, so a \$( opens no
-// $( )), a second output flag, -O, -:, -K, --remote-name, --remote-name-all,
-// --next, --output-dir or --config, whole or abbreviated (any prefix of one of
+// \ that is not single-quoted escapes the byte after it, outside quotes, and in
+// double quotes too, so a \$( opens no $( ) span), a second output flag, -O,
+// -:, -K (also in a short-flag group, past -0 to -4 or -#), --remote-name,
+// --remote-name-all, --next, --output-dir or --config, whole or abbreviated (any prefix of one of
 // those names of at least --rem, --nex, --output- or --con), any --expand-
 // option (--expand-output and the rest, down to --expa), with or without -o, a
 // $( that never closes on the line, two downloads on one line, a backtick or
@@ -182,7 +183,8 @@
 // names, is a use before that guard (issue #941). Limits: the rule reads curl
 // and wget spelt as a command word, bare, escaped (\curl) or by absolute path,
 // outside quoted text; $CURL, bash -c "curl ...", gh release download, python3
-// -c with urllib and similar deliberate spellings are not seen, which is
+// -c with urllib, a flag written escaped or quoted (\-O, "-O"), which is not
+// read as a flag, and similar deliberate spellings are not seen, which is
 // accepted because the rule holds honest edits of one reviewed workflow and the
 // maintainer's review covers the rest. Some shapes fail closed: a trailing
 // comment or a trailing ; or ; then on the curl's line is read as a chained use

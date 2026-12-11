@@ -5413,8 +5413,9 @@ var auditDownloadWord = mustCompile("(?:^|[\\s;&|(`\\\\])(?:/[\\w./-]*/)?(curl|w
 // auditShortOtherTransfer matches, at the start of a word, a short-flag group
 // that holds -O or -:, which write a file the output flag does not name or
 // start another transfer, or -K, which reads more options from a file the
-// check cannot see (review rounds 3 and 5 of issue #941).
-var auditShortOtherTransfer = mustCompile(`\A-[A-Za-z]*[O:K]`)
+// check cannot see (review rounds 3 and 5 of issue #941). curl also bundles
+// -0 to -4 and -# into a short-flag group, so -0O or -#K is one too.
+var auditShortOtherTransfer = mustCompile(`\A-[A-Za-z0-9#]*[O:K]`)
 
 // auditLongOtherTransfers are the long curl options that write a file the
 // output flag does not name, start another transfer or move where -o writes,
@@ -5425,10 +5426,8 @@ var auditShortOtherTransfer = mustCompile(`\A-[A-Za-z]*[O:K]`)
 // refuses an ambiguous spelling curl would refuse too; --output-dir starts
 // past --output, which is the output flag itself (review round 4 of issue
 // #941). --config reads more options from a file the check cannot see, and
-// --con is as short as it gets refused; every --expand- option (--expand-output
-// writes a second file) takes its value from curl's variables, so the expand-
-// prefix is refused whole or abbreviated to --expa, whatever option follows it
-// (review round 5).
+// --con is as short as it gets refused. The --expand- options are
+// auditExpandPrefix's, not this list's.
 var auditLongOtherTransfers = []struct {
 	name string
 	min  int
@@ -5438,8 +5437,17 @@ var auditLongOtherTransfers = []struct {
 	{"next", len("nex")},
 	{"output-dir", len("output-")},
 	{"config", len("con")},
-	{"expand-", len("expa")},
 }
+
+// auditExpandPrefix and auditExpandMin are the --expand- rule: every --expand-
+// option (--expand-output writes a second file) takes its value from curl's
+// variables, so a long option is refused when it starts with the prefix,
+// whatever option follows it, or is the prefix abbreviated to at least
+// auditExpandMin letters, down to --expa (review rounds 5 and 6 of issue #941).
+const (
+	auditExpandPrefix = "expand-"
+	auditExpandMin    = len("expa")
+)
 
 // otherTransfer reports whether word, a curl argument that starts with -,
 // writes a file the output flag does not name, starts another transfer or
@@ -5460,7 +5468,8 @@ func otherTransfer(word string) bool {
 		opt = opt[:i]
 	}
 
-	if strings.HasPrefix(opt, "expand-") {
+	if strings.HasPrefix(opt, auditExpandPrefix) ||
+		(len(opt) >= auditExpandMin && strings.HasPrefix(auditExpandPrefix, opt)) {
 		return true
 	}
 
