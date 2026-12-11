@@ -156,7 +156,7 @@ func Publish(ctx context.Context, cfg PublishConfig) (Published, error) {
 		variants = append(variants, fallback)
 	}
 
-	issues, err := PlanIssues(previous, existing, cfg.Run)
+	issues, err := PlanIssues(previous, result, existing, cfg.Run)
 	if err != nil {
 		return Published{}, err
 	}

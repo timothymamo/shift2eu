@@ -908,13 +908,16 @@ func TestGitHubRefusalNamesTheFailedCheck(t *testing.T) {
 			drive: func(t *testing.T) error {
 				t.Helper()
 
+				// The previous report's row holds the token; the run's own row of
+				// the same fingerprint does not, so only the issue's text inherits
+				// it.
 				finding := fixtureFinding("G301", "low", "hardening")
 				finding["scenario"] = "a scenario holding " + modelToken()
 
 				dir := fixtureReportsDir(t)
 				writeFixtureReport(t, dir, renderFixtureReport(t, fixtureResult(t, finding), publish.PrivateNone, nil, "2026-12-01", "1"))
 
-				_, err := runPublish(t, fixtureResultFile(t), dir)
+				_, err := runPublish(t, fixtureResultFile(t, fixtureFinding("G301", "low", "hardening")), dir)
 
 				return err
 			},
