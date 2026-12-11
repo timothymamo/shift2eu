@@ -112,12 +112,12 @@ func TestReadStalenessRefusesWhatItCannotRead(t *testing.T) {
 
 	for name, over := range map[string]map[string]string{
 		"a shallow answer that is neither true nor false": {"shallow": "yes\n"},
-		"no shallow answer":                              {"shallow": ""},
-		"runs that are no JSON":                          {"runs": "not json"},
-		"no workflow_runs":                               {"runs": `{"total_count":0}`},
-		"a run without its time":                         {"runs": `{"workflow_runs":[{"event":"schedule"}]}`},
-		"a run time not RFC 3339":                        {"runs": `{"workflow_runs":[{"event":"schedule","created_at":"yesterday"}]}`},
-		"a commit date not git %cI":                      {"added": "Fri Dec 11 2026\n"},
+		"no shallow answer":         {"shallow": ""},
+		"runs that are no JSON":     {"runs": "not json"},
+		"no workflow_runs":          {"runs": `{"total_count":0}`},
+		"a run without its time":    {"runs": `{"workflow_runs":[{"event":"schedule"}]}`},
+		"a run time not RFC 3339":   {"runs": `{"workflow_runs":[{"event":"schedule","created_at":"yesterday"}]}`},
+		"a commit date not git %cI": {"added": "Fri Dec 11 2026\n"},
 	} {
 		if _, err := github.ReadStaleness(files(over)); !errors.Is(err, github.ErrStalenessInput) {
 			t.Errorf("ReadStaleness(%s) = %v, want ErrStalenessInput", name, err)
