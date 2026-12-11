@@ -6,25 +6,31 @@
 // pattern quadratic when its time over the 32 KiB command grew more than eight times over the time over the command cut
 // at 8 KiB. That measurement was a timing test on a default test run, which CLAUDE.md's Testing section forbids, and it
 // failed under load with no pattern changed twice before (issues #866 and #893), each time widening a bound of a check
-// that gates unrelated merges. What is left here reads each pattern's shape and nothing of the machine: the shapes that
-// can cost more than a linear pass over the command are refused whatever the machine, and a pattern the checker cannot
-// read at all is refused rather than assumed cheap.
+// that gates unrelated merges. What is left here reads each pattern's shape and nothing of the machine, and a pattern
+// the checker cannot read at all is refused rather than assumed cheap.
 //
-// What the static check holds: an unbounded repeat over bytes a match can start with (the unanchored `'*z` whose every
-// start position scans the rest of a command of quotes), an unbounded repeat of an expression that can match nothing, an
-// unbounded repeat inside another unbounded repeat that no mandatory delimiter stands before, an unbounded repeat of
-// alternatives that can match the same text, two unbounded repeats that can split the same text, and a pattern the
-// checker cannot read. Each is a shape whose backtracking fan-out grows with the command's length faster than the
-// command does, and each rule's reasoning is written down at piPatternShape's rules and pinned, accepted and refused,
-// by TestPiPatternSuperLinearShapes (pienvdenycostgrowth_test.go).
+// What the static check holds, one rule each, all of them a backtracking fan-out that grows with the command's length
+// faster than the command does: an unbounded repeat whose bytes a match attempt can start with, `'*z`, or one that can
+// consume the bytes of the mandatory atom that pinned the attempt, `x[^y]*z` and `git.*token`
+// (piPatternShapeUnanchored); an unbounded repeat of an expression that can match nothing, `(a?)*`
+// (piPatternShapeNullable); an unbounded repeat inside another unbounded repeat that no mandatory delimiter stands
+// before, `(a+)+`, or a variable-length repeat inside one, `(a{1,8})+` (piPatternShapeNested); an unbounded repeat of
+// alternatives that can match the same text, `(a|a)*` and `(a|b|ab)*`, read from the pattern's source so that the form
+// the parser merges the branches into cannot hide it (piPatternShapeAmbiguous); two unbounded repeats that can split
+// the same text, `a*a*` and `x(.*)(.*)y`, read through the groups around them (piPatternShapeAdjacent); and a pattern
+// the checker cannot read (piPatternShapeUnreadable). Each rule's reasoning is written down at piPatternShape's rules
+// and pinned, accepted and refused, by TestPiPatternSuperLinearShapes (pienvdenycostgrowth_test.go).
 //
 // What the static check does not hold, and the timing check did: the absolute cost of the list over one command (the
 // 40-reference-unit sum, about a second on the VM, that bounded an agent's wait on a list that is linear and slow
-// together), and the engine's own behaviour on a shape the checker accepts (a measurement saw node's irregexp run the
-// list linearly; a shape rule says the same of every engine that backtracks without a memo across start positions). The
-// growth commands the timing check ran are still pinned, as the answer the lists give them at their full 32 KiB length
-// (TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes, pienvdenyreviewer_test.go), so a pattern rewritten into
-// another shape that refuses or allows another command still fails a test.
+// together), and the engine's own behaviour on any one command (a shape rule says the same of every engine that
+// backtracks without a memo across start positions, and nothing of the constant an attempt costs). A shape the check
+// refuses is therefore not always a slower command: it is a shape whose cost can grow faster than the command's length,
+// and piPatternShapeExceptions records the findings the two lists are accepted with today, each with the node
+// measurement behind its reason (a scratch probe, never a test: no default test reads a clock, CLAUDE.md's Testing).
+// The growth commands the timing check ran are still pinned, as the answer the lists give them at their full 32 KiB
+// length (TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes, pienvdenyreviewer_test.go), so a pattern rewritten
+// into another shape that refuses or allows another command still fails a test.
 package architecture_test
 
 import (
@@ -33,6 +39,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 )
 
 // piCostCase is one command a deny-list test reads: the command, and its name for the subtest and the report.
@@ -46,10 +54,13 @@ type piCostCase struct {
 // ones the extension runs before it allows a command, so a shape one of them can backtrack super-linearly over is the
 // agent's call waiting on a command an instruction, or a minified JSON file, fills with one character.
 //
-// There is no exception list: until issue #939 a pattern could be exempted from the measured growth check by an entry
-// of piPatternCostExceptions, with a ceiling of its own, and the test that pinned that list held it empty since issue
-// #880. The static check has no escape hatch, so no pattern of either list is exempt from it: a pattern whose shape
-// this test refuses has to be rewritten, and the refusal names the rule and the sub-expression that broke it.
+// An exception is one finding and not one pattern or one rule: piPatternShapeExceptions names the entry of the file, the
+// rule, and the sub-expression the finding prints, so a new super-linear shape in a pattern that already holds an
+// exception fails here instead of riding on the recorded one. Each reason says whether node measures that shape growing
+// with the command's square or the rule is a false positive for that pattern, and
+// TestPiPatternShapeExceptionsAreRecorded pins the whole finding list of every excepted pattern. Until issue #939 a
+// pattern was exempted from the measured check whole, by an entry of piPatternCostExceptions with a ceiling of its own;
+// that escape hatch is gone.
 func TestPiEnvDenyPatternsHaveNoSuperLinearShape(t *testing.T) {
 	t.Parallel()
 
@@ -75,7 +86,7 @@ func TestPiEnvDenyPatternsHaveNoSuperLinearShape(t *testing.T) {
 
 	for _, entry := range entries {
 		for _, shape := range piPatternSuperLinearShapes(entry.pattern) {
-			if excused, ok := piPatternShapeExceptionFor(entry.name, shape.rule); ok {
+			if excused, ok := piPatternShapeExceptionFor(entry.name, shape.rule, shape.at); ok {
 				t.Logf("%s: %s is refused by %q at %q, and the exception recorded for it accepts it: %s (issue #939)",
 					piEnvDenyListPath, entry.name, shape.rule, shape.at, excused.why)
 
@@ -89,71 +100,95 @@ func TestPiEnvDenyPatternsHaveNoSuperLinearShape(t *testing.T) {
 }
 
 // piPatternShapeException records one finding of the shape check that the list of .pi/deny-env-printing.json is accepted
-// with today (issue #939): the entry of the file, the rule its shape is refused by, and why it is accepted anyway.
+// with today (issue #939): the entry of the file, the rule its shape is refused by, the sub-expression the finding prints,
+// and why it is accepted anyway.
 //
 // It is a record and not a permission. TestPiPatternShapeExceptionsAreRecorded holds every entry to a pattern the file
-// holds and a finding the check makes, so an entry that no longer covers one, a pattern the list moved and a source the
-// check accepts again all fail that test, and the list test refuses every finding no entry covers, so a new shape fails
-// there. Widening the list is a decision for the maintainer, not a line to add: each entry is a shape whose cost can grow
-// with the square of the command's length and which a 32 KiB command can still reach, and the fix is the one the
-// patterns' own rows of issue #815 wrote: a bounded run, a bounded group repeat, or a mandatory delimiter between the two
-// repeats.
+// holds and a finding the check makes, and pins the whole finding list of every pattern an entry names, so an entry that
+// no longer covers one, a pattern the list moved, a source the check accepts again and a finding added beside a recorded
+// one all fail that test. The list test refuses every finding no entry covers, so a new shape fails there. Widening the
+// list is a decision for the maintainer, not a line to add: each entry is a shape whose cost can grow with the square of
+// the command's length and which a 32 KiB command can still reach, and the fix is the one the patterns' own rows of issue
+// #815 wrote: a bounded run, a bounded group repeat, or a mandatory delimiter between the two repeats.
 type piPatternShapeException struct {
 	name string // the entry of the file the exception is for, as piEnvDenyEntries names it: patterns[6], reviewerPatterns[0]
 	rule string // the rule piPatternSuperLinearShapes refuses the entry by
-	why  string // why the entry is accepted today, and what removing it takes
+	at   string // the sub-expression the finding prints, as piPatternShape.at holds it: the finding accepted, not its rule
+	why  string // why the entry is accepted today, and whether node measures its shape growing with the command's square
 }
 
-// piPatternShapeExceptions are the findings the two lists are accepted with today (issue #939): seven patterns whose two
-// unbounded repeats can split the same run, each of them found while the shape check replaced the measured one, and each
-// left in the list because the fix is a change to .pi/deny-env-printing.json, which this issue does not make. The pairs
-// are the `[^\n;&|]*` and the `/+` of the /etc/shift2eu paths, the `[\t ]+` after a run of the same command, four pairs
-// of `[A-Za-z]*` in the shared prefix and the reviewer's git and gh patterns, whose quote and option runs repeat the
-// same text in two unbounded repeats. Each one costs the command's square in the worst case - a 32 KiB run of the second
-// repeat's bytes, after a guard the first repeat can cross - and none of them was caught by the measured check, whose
-// growth commands held no such run.
+// piPatternShapeExceptions are the findings the two lists are accepted with today (issue #939): nine findings of seven
+// patterns, each of them found while the shape check replaced the measured one, and each left in the list because the fix
+// is a change to .pi/deny-env-printing.json, which this issue does not make. Two of them are the `[A-Za-z]*e[A-Za-z]*`
+// and `[A-Za-z]*t[A-Za-z]*` flag clusters, which node measures quadratic; two are the option cluster
+// `-[A-Za-z]*[dDmMcCfut]\S*` and the `gh auth status` token cluster, which it measures linear where they are bounded or
+// where the run's stop byte is the one the next atom needs; and three are runs the rule reads as a start position's scan
+// that the engine refuses by the literal the pattern must find, so that the whole pattern is linear. Each reason says
+// which, with the pair the probe measured (a node run under .scratch/, never a committed test: no default test reads a
+// clock).
 var piPatternShapeExceptions = []piPatternShapeException{
+	{
+		name: "patterns[5]",
+		rule: piPatternShapeUnanchored,
+		at:   "(?-s:.*)",
+		why:  "the compgen arm's `.*[ \t]-A`: the dot can consume the `compgen` word and the blanks after it, so the rule reads every start position's attempt as one scanning to the end. node measures the pattern linear over the command of that shape, 0.01 ms at 8 KiB against 0.05 ms at 32 KiB of `compgen ` and a run of a's (a scratch probe), since the engine refuses the shape by the `-A` literal it must find: a false positive of the rule, not a slow pattern",
+	},
+	{
+		name: "patterns[5]",
+		rule: piPatternShapeAdjacent,
+		at:   "[\\t ]+ ... (?-s:.*)",
+		why:  "the same compgen arm, `compgen[ \\t]+.*[ \\t]-A`: the blanks and the dot star are two unbounded repeats with nothing between them, so the rule reads the star as one the blanks can split. node measures the pattern linear over the command of that shape, 0.01 ms at 8 KiB against 0.05 ms at 32 KiB of `compgen ` and a run of a's, 0.01 ms against 0.05 ms of `compgen ` and a run of a's and `-A` (a scratch probe): the `-A` literal the arm must find bounds each attempt, so this is a false positive of the rule, not a slow pattern",
+	},
 	{
 		name: "patterns[6]",
 		rule: piPatternShapeAdjacent,
-		why:  "four pairs of `[A-Za-z]*` in the shared prefix, the option and word runs of a wrapper command: write them as one run, or split them with a byte neither can consume, as the patterns' other runs are",
+		at:   "[A-Za-z]* ... [A-Za-z]*",
+		why:  "the `ps` flag run `[A-Za-z]*e[A-Za-z]*`, whose `e` the first run can consume: a command of e's gives every split of that run a second run that scans to the end before the terminator refuses it, and node measures the pattern at 16 times its 8 KiB cost on 32 KiB (34.5 ms against 559 ms, a scratch probe). Write the first run so that it cannot consume the letter, `[A-DF-Za-df-z]*e[A-Za-z]*`, and the finding is gone",
 	},
 	{
-		name: "patterns[17]",
-		rule: piPatternShapeAdjacent,
-		why:  "the `[^\n;&|]*` before the `/etc/+shift2eu/+otelcol\\.env` path and the `/+` after it: the run can consume the slashes the path's own run consumes, so the two split a run of slashes between them; the path's runs want a byte the first run cannot consume before them, as the pattern's 512-character run has",
+		name: "patterns[9]",
+		rule: piPatternShapeUnanchored,
+		at:   "[^\\t\\n\\f\\r /]*",
+		why:  "the `pro[^/\\s]*` run before the `/+` of the `/proc` path: the run can consume the `pro` the start is pinned to, so the rule reads every start position of a command of `pro`s as one scanning to the end. node measures the pattern linear there, 0.012 ms at 8 KiB against 0.048 ms at 32 KiB (a scratch probe), since the engine refuses the shape by the `/environ` literal it must find: a false positive of the rule",
 	},
 	{
 		name: "patterns[43]",
 		rule: piPatternShapeAdjacent,
-		why:  "the `[A-Za-z]*` runs of the gh auth status token flag and the whitespace runs around them: the flag's run and the run after it can split the same letters",
-	},
-	{
-		name: "patterns[45]",
-		rule: piPatternShapeAdjacent,
-		why:  "the `[^\n;&|]*` before `[ \\t]credential[ \\t]+fill` and the whitespace run after it: the run can consume the blank the second one scans, so a command of blanks after a separator costs the command's square",
-	},
-	{
-		name: "patterns[49]",
-		rule: piPatternShapeAdjacent,
-		why:  "the `[^\n]*` before the `find -exec` wrapper and the `[ \\t]+` run after it: the two split a run of blanks, the shape issue #815's rows write as a bounded run",
+		at:   "[A-Za-z]* ... [A-Za-z]*",
+		why:  "the token flag's `-[A-Za-z]*t[A-Za-z]*`, a false positive of the rule for this pattern: the flag sits behind the pattern's own `[^\\n;&|]{0,512}` run and its `{513}` refusal branch, so an attempt reads at most 512 bytes of the cluster before the segment is refused whole, and node measures the pattern at 3 times its 8 KiB cost on 32 KiB (0.01 ms against 0.02 ms on `gh auth status -` and a run of t's, a scratch probe). The reviewer's gh pattern holds the same cluster without that bound, and there node measures 16 times",
 	},
 	{
 		name: "reviewerPatterns[0]",
 		rule: piPatternShapeAdjacent,
-		why:  "the reviewer's git pattern, whose `['\"\\\\]*` runs and `[ \\t]+-\\S*` runs can split the same quotes and blanks: the pattern is held by issue #815's rows and its options are bounded at eight, and the split needs a delimiter between the quote run and the option run",
+		at:   "[A-Za-z]* ... [^\\t\\n\\f\\r ]*",
+		why:  "the option cluster `-[A-Za-z]*[dDmMcCfut]\\S*`, a false positive of the rule: the class letter the two runs split is not the text the second run then scans, `\\S*` being every non-blank byte, so a command that repeats the cluster costs one scan per occurrence, and node measures the pattern at 4 times its 8 KiB cost on 32 KiB (0.12 ms against 0.49 ms on `-ad` repeated, 0.17 against 0.66 ms on `-aC` repeated, a scratch probe)",
+	},
+	{
+		name: "reviewerPatterns[0]",
+		rule: piPatternShapeAdjacent,
+		at:   "[A-Za-z]* ... [A-Za-z]*",
+		why:  "the config arm's `-[A-Za-z]*e[A-Za-z]*`, the same e cluster as patterns[6]: a command of e's after `git config -` gives every split of the first run a second run that scans to the end, and node measures the pattern at 16 times its 8 KiB cost on 32 KiB (37.1 ms against 597 ms, a scratch probe). Write the first run so that it cannot consume the e",
+	},
+	{
+		name: "reviewerPatterns[12]",
+		rule: piPatternShapeUnanchored,
+		at:   "[^\\n\\}]*",
+		why:  "the `\\$\\{` arm's `[^\\n\\}]*` inside a `${...}`: the run can consume the `{` the start is pinned to, so the rule reads every expansion of a command of `${a`s as one scanning to the next `}`. node measures the pattern linear there, 0.24 ms at 8 KiB against 0.93 ms at 32 KiB of `${a` repeated (a scratch probe), the `${...}` it must find bounding each scan: a false positive of the rule",
 	},
 	{
 		name: "reviewerPatterns[24]",
 		rule: piPatternShapeAdjacent,
-		why:  "the reviewer's gh auth pattern, the same quote and option runs as the git pattern before it",
+		at:   "[A-Za-z]* ... [A-Za-z]*",
+		why:  "the status arm's `-[A-Za-z]*t[A-Za-z]*`, the same cluster in the reviewer's gh auth status pattern: a command of t's after `gh auth status -` gives every split of the first run a second run that scans to the end before `($|[^A-Za-z0-9_-])` refuses it, and node measures the pattern at 16 times its 8 KiB cost on 32 KiB (36.4 ms against 590 ms, a scratch probe). Write the first run so that it cannot consume the t",
 	},
 }
 
-// piPatternShapeExceptionFor returns the exception recorded for one entry and rule, and whether the list holds one.
-func piPatternShapeExceptionFor(name, rule string) (piPatternShapeException, bool) {
+// piPatternShapeExceptionFor returns the exception recorded for one finding, and whether the list holds one: the entry
+// of the file, the rule and the sub-expression together, so an exception accepts the finding it names and no other one of
+// that rule in that pattern.
+func piPatternShapeExceptionFor(name, rule, at string) (piPatternShapeException, bool) {
 	for _, exception := range piPatternShapeExceptions {
-		if exception.name == name && exception.rule == rule {
+		if exception.name == name && exception.rule == rule && exception.at == at {
 			return exception, true
 		}
 	}
@@ -162,11 +197,16 @@ func piPatternShapeExceptionFor(name, rule string) (piPatternShapeException, boo
 }
 
 // TestPiPatternShapeExceptionsAreRecorded holds piPatternShapeExceptions to the list it exempts findings of: every entry
-// names a pattern of .pi/deny-env-printing.json, carries a rule the checker decides by, and is a finding that pattern's
-// shape really makes, with the reason it is accepted written down (issue #939). An entry the file no longer holds, a rule
-// the checker does not have, an entry whose shape is now clean and an entry with no reason all fail here: the list is a
-// record of the super-linear shapes the two lists hold today, and a record that stopped matching is one the maintainer
-// would read as a bound it is not.
+// names a pattern of .pi/deny-env-printing.json, carries a rule the checker decides by, is the finding that pattern's
+// shape really makes at the sub-expression the entry names, and holds the reason it is accepted written down (issue
+// #939). An entry the file no longer holds, a rule the checker does not have, an entry whose shape is now clean, an entry
+// with no reason and a finding the entry's pattern makes that no entry names all fail here: the list is a record of the
+// super-linear shapes the two lists hold today, and a record that stopped matching is one the maintainer would read as a
+// bound it is not.
+//
+// The rows pin each excepted pattern's whole finding list, not only the one entry of it, with cmp.Diff: an exception is
+// one finding, so a shape added beside a recorded one - a second adjacent pair in patterns[6], say - has to be recorded
+// too, and a shape the entry's pattern no longer makes has to leave the list (issue #939).
 func TestPiPatternShapeExceptionsAreRecorded(t *testing.T) {
 	t.Parallel()
 
@@ -182,13 +222,16 @@ func TestPiPatternShapeExceptionsAreRecorded(t *testing.T) {
 		entries[entry.name] = entry.pattern
 	}
 
-	// The count is the decision this test records: seven patterns of the two lists hold a pair of unbounded repeats
-	// that can split the same run today, and a new one is a shape to fix in .pi/deny-env-printing.json rather than a
-	// line to add here.
-	if want := 7; len(piPatternShapeExceptions) != want {
-		t.Errorf("piPatternShapeExceptions holds %d entries, and the two lists hold %d super-linear shapes today: a new exception is a decision to record in this test and an issue to fix the pattern, and an entry that is gone has to leave the list (issue #939)",
+	// The count is the decision this test records: seven patterns of the two lists hold nine findings today, and a new
+	// one is a shape to fix in .pi/deny-env-printing.json rather than a line to add here.
+	if want := 9; len(piPatternShapeExceptions) != want {
+		t.Errorf("piPatternShapeExceptions holds %d entries, and the two lists hold %d findings today: a new exception is a decision to record in this test and an issue to fix the pattern, and an entry that is gone has to leave the list (issue #939)",
 			len(piPatternShapeExceptions), want)
 	}
+
+	// want is the finding list each excepted pattern has to make: the entries as the file writes them, which is the
+	// rules' order, each spelled by piPatternShapeLine.
+	want := make(map[string][]string, len(piPatternShapeExceptions))
 
 	for _, exception := range piPatternShapeExceptions {
 		pattern, ok := entries[exception.name]
@@ -206,16 +249,48 @@ func TestPiPatternShapeExceptionsAreRecorded(t *testing.T) {
 			continue
 		}
 
+		if exception.at == "" {
+			t.Errorf("piPatternShapeExceptions holds %q with the rule %q and no sub-expression: an exception accepts one finding, so it names the sub-expression the failure prints, or it exempts every finding of that rule in that pattern (issue #939)",
+				exception.name, exception.rule)
+		}
+
 		if exception.why == "" {
-			t.Errorf("piPatternShapeExceptions holds %q with no reason: every entry is a super-linear shape the list keeps today, so it says why and what removing it takes, or nobody can tell a recorded decision from a line that was added to pass (issue #939)",
+			t.Errorf("piPatternShapeExceptions holds %q with no reason: every entry is a finding the list keeps today, so it says why and whether node measures it slow, or nobody can tell a recorded decision from a line that was added to pass (issue #939)",
 				exception.name)
 		}
 
-		if !slices.ContainsFunc(piPatternSuperLinearShapes(pattern), func(shape piPatternShape) bool { return shape.rule == exception.rule }) {
-			t.Errorf("piPatternShapeExceptions holds %q with the rule %q, and the shape check accepts that pattern: the entry is no exception the check needs, and the list reads as a bound on shapes the check no longer refuses - drop the entry (issue #939)",
-				exception.name, exception.rule)
+		finding := piPatternShape{rule: exception.rule, at: exception.at}
+		if !slices.Contains(piPatternSuperLinearShapes(pattern), finding) {
+			t.Errorf("piPatternShapeExceptions holds %q with the rule %q at %q, and the shape check makes no such finding for that pattern: the entry is no exception the check needs, and the list reads as a bound on shapes the check no longer refuses - drop the entry (issue #939)",
+				exception.name, exception.rule, exception.at)
+		}
+
+		want[exception.name] = append(want[exception.name], piPatternShapeLine(finding))
+	}
+
+	for name, findings := range want {
+		if diff := cmp.Diff(findings, piPatternShapeLines(piPatternSuperLinearShapes(entries[name]))); diff != "" {
+			t.Errorf("%s makes the findings below, and piPatternShapeExceptions records the ones the first list of this diff names (-recorded +made):\n%s\nAn exception accepts one finding: record the one that is new, with why node measures it slow or why the rule is a false positive for this pattern, or drop the entry of the finding the pattern no longer makes (issue #939)",
+				name, diff)
 		}
 	}
+}
+
+// piPatternShapeLine spells one finding as one line, so a test can compare two findings with cmp.Diff: piPatternShape
+// holds unexported fields, and the diff it prints is the rule and the sub-expression, which is what the lines hold.
+func piPatternShapeLine(shape piPatternShape) string {
+	return shape.rule + ": " + shape.at
+}
+
+// piPatternShapeLines spells the findings as the lines piPatternShapeLine writes, in their order.
+func piPatternShapeLines(shapes []piPatternShape) []string {
+	lines := make([]string, 0, len(shapes))
+
+	for _, shape := range shapes {
+		lines = append(lines, piPatternShapeLine(shape))
+	}
+
+	return lines
 }
 
 // piPatternShape is one way piPatternSuperLinearShapes reports a pattern: the rule that refused it and the
@@ -232,20 +307,33 @@ type piPatternShape struct {
 //     read is one no other check of this package read either, and assuming it cheap is exactly what this check exists
 //     not to do.
 //   - piPatternShapeUnanchored: an unbounded repeat reached from a match position without a mandatory delimiter before
-//     it, so an unbounded repeat over bytes a match can start with: `'*z` over a command of single quotes scans the rest
-//     of the command from every start position, and the scan of a command of n bytes costs n^2/2 steps. The rule's
-//     premise is the one a guard closes: an attempt begins only where the bytes before the repeat matched, so a repeat
-//     whose own bytes the command had to consume before it - `(^|[\n;&|])[^\n;&|]*`, the guard of the shared prefix
-//     patterns - scans a run that stops at the next guard byte, and the runs of two start positions are disjoint.
+//     it, so an unbounded repeat over bytes a match can start with, or one every mandatory atom since the start can be
+//     consumed into: `'*z` over a command of single quotes scans the rest of the command from every start position, and
+//     the scan of a command of n bytes costs n^2/2 steps, and so does `git.*token` over a command of git's, whose dot
+//     can take the whole `git` the attempt began at and the run's own text with it, so that the split between the word
+//     and the run is free. The rule's premise is the one a guard closes: an attempt begins only where the bytes before
+//     the repeat matched, so a repeat whose own bytes the command had to consume before it - `(^|([\n;&|]))[^\n;&|]*`,
+//     the guard of the shared prefix patterns - scans a run that stops at the next guard byte, and the runs of two start
+//     positions are disjoint. One atom the run cannot consume is such a guard, `^` or a byte its class refuses; a
+//     mandatory atom the start was pinned to but the run can take whole is none.
 //   - piPatternShapeNullable: an unbounded repeat of an expression that can match nothing, `(a?)*`: every iteration may
 //     consume nothing, so the engine's paths through the repeat are unbounded twice over rather than once.
-//   - piPatternShapeNested: an unbounded repeat inside another unbounded repeat, `(a+)+`, with no mandatory atom before
-//     it whose bytes it cannot consume (a delimiter, as the quote before the run in `'[^']*` is): each iteration splits
-//     the same run of a's in more than one way, and the splits of the rounds multiply.
+//   - piPatternShapeNested: an unbounded repeat inside another unbounded repeat, `(a+)+`, or a repeat of a variable
+//     length inside one, `(a{1,8})+`, with no mandatory atom before it whose bytes it cannot consume (a delimiter, as the
+//     quote before the run in `'[^']*` is): each iteration splits the same run of a's in more than one way, and the
+//     splits of the rounds multiply. A variable repeat is one whose count can differ between iterations, `{1,8}`, since
+//     a fixed count and a body of one length split the run nowhere. A `?` body is no row of this rule: it can match
+//     nothing, and the nullable rule refuses it as the heavier finding of the same shape.
 //   - piPatternShapeAmbiguous: an unbounded repeat of alternatives that can match the same text, `(a|a)*` or
-//     `(a|ab)*`: every iteration has more than one way to consume the same run.
+//     `(a|ab)*`: every iteration has more than one way to consume the same run. The rule reads the branches of every
+//     repeated group from the pattern's source, since the parser merges `(a|[a])` and `(a|\x61)` into one class and a
+//     duplicate branch into one branch, and refuses a group whose branches' first bytes can be the same byte.
 //   - piPatternShapeAdjacent: two unbounded repeats the same command text can be split between, `a*a*`, or `.*b.*`
-//     whose `b` the first dot can consume: the split point is free, and the engine tries each one.
+//     whose `b` the first dot can consume: the split point is free, and the engine tries each one. The rule reads the
+//     repeats through the groups around them, so `x(.*)(.*)y` and `^(a*)(a*)$` are refused as `a*a*` is, and it reads a
+//     mandatory literal between the repeats as a delimiter where a byte of that literal is one the second repeat cannot
+//     consume: the second run then stops before each occurrence of the literal, so the expensive splits of the first run
+//     cannot share a byte of the command.
 const (
 	piPatternShapeUnreadable = "a pattern the shape check cannot read"
 	piPatternShapeUnanchored = "an unbounded repeat over bytes a match can start with"
@@ -289,9 +377,9 @@ func piPatternSuperLinearShapes(pattern string) []piPatternShape {
 	// consumes narrows that to the bytes it consumed, and a ^ anchor to the command's own start.
 	checker.walk(re, piPatternStarts{any: true}, nil)
 
-	// The one ambiguous shape the parser erases: a group whose branches are the same text, inside a repeat that can run
-	// without an upper bound.
-	for _, group := range piPatternDuplicateAlternatives(pattern) {
+	// The ambiguous shapes the parser erases: a group whose branches can consume the same first byte, inside a repeat
+	// that can run without an upper bound.
+	for _, group := range piPatternAmbiguousAlternatives(pattern) {
 		checker.addAt(piPatternShapeAmbiguous, group)
 	}
 
@@ -339,7 +427,7 @@ func (c *piPatternShapeChecker) add(rule string, at *syntax.Regexp) {
 }
 
 // addAt records one finding about a sub-expression given as the pattern spells it, which is how the one rule the
-// parser cannot see (piPatternDuplicateAlternatives) reports.
+// parser cannot see (piPatternAmbiguousAlternatives) reports.
 func (c *piPatternShapeChecker) addAt(rule, at string) {
 	finding := piPatternShape{rule: rule, at: at}
 	if slices.Contains(c.findings, finding) {
@@ -350,33 +438,46 @@ func (c *piPatternShapeChecker) addAt(rule, at string) {
 }
 
 // piPatternStarts is what a walk knows about the positions a match attempt that reaches a node began at, which the
-// unanchored rule needs: a scan of an unbounded repeat costs the command's square only when attempts begin at many
-// bytes the repeat can consume itself, and that is the shape of a repeat the pattern reaches while it has consumed
-// nothing, `'*z` or `.*b.*c`.
+// unanchored rule needs: a scan of an unbounded repeat costs the command's square only when attempts begin at many bytes
+// the repeat can consume itself, and that is the shape of a repeat the pattern reaches while it has consumed nothing,
+// `'*z` or `.*b.*c`, or of one that can consume the bytes of the atom that pinned the attempt, `x[^y]*z`.
 //
 // any means some path to the node consumed nothing mandatory, so an attempt can begin at any byte of the command. Every
 // path that consumed a mandatory sub-expression, or began at the ^ anchor, clears it: the attempts of what follows are
 // then pinned to where that sub-expression matched, and a repeat of it is read by the rules about what it repeats (the
-// nested, ambiguous and adjacent shapes) rather than by the rule about where the match can begin.
+// nested, ambiguous and adjacent shapes) as well as by the rule about where the match can begin.
 type piPatternStarts struct {
 	any bool
+	// anchored says every path to the node began at the ^ anchor and nothing has widened it since: one match attempt
+	// reaches the node, so a repeat there scans the command once whatever its bytes, `^a*b*c$`'s second star included.
+	anchored bool
+	// pinned is what the attempt positions are pinned to when they are not anchored: every mandatory atom the pattern
+	// consumed since the start, `git` and its `[ \t]+` in `git[ \t]+.*token`. A repeat whose body can consume all of
+	// them shares its text with the atoms that pinned it - the split between their matches and the repeat's run is free,
+	// and the attempt's start positions are not disjoint - while one atom whose bytes the run cannot consume, the `'` of
+	// `'[^']*` or the `[ \t]+` before `\S*`, holds the run before every one of its occurrences.
+	pinned []*syntax.Regexp
 }
 
 // past returns the state after the walk consumed sub: an anchor or a mandatory sub-expression clears any, and a
 // sub-expression that can match nothing leaves the state as it was. An alternation merges what each of its branches
 // leaves, so a branch that can match nothing leaves any set for what follows it.
+//
+// A mandatory sub-expression is appended to what pinned the attempts, and a repeat of a bounded count is no new pin: it
+// moves the position by a bounded number of bytes, so the atoms before it are still the ones a run after it shares its
+// text with, and the body of that bounded repeat is read against them rather than against itself.
 func (s piPatternStarts) past(sub *syntax.Regexp) piPatternStarts {
 	switch sub.Op {
 	case syntax.OpBeginLine, syntax.OpBeginText:
 		// ^ alone: a match attempt of what follows begins at the command's start, and nowhere else.
-		return piPatternStarts{}
+		return piPatternStarts{anchored: true}
 	case syntax.OpCapture:
 		// A group is what it holds: the alternation the guard of the shared prefix patterns wraps is `(^|[\n;&|])`,
 		// and reading it as a sub-expression that can match nothing would leave the attempts where the pattern before
 		// it left them.
 		return s.past(sub.Sub[0])
 	case syntax.OpAlternate:
-		var result piPatternStarts
+		result := piPatternStarts{anchored: true}
 
 		for _, branch := range sub.Sub {
 			result = result.merge(s.past(branch))
@@ -392,12 +493,65 @@ func (s piPatternStarts) past(sub *syntax.Regexp) piPatternStarts {
 		return s
 	}
 
-	return piPatternStarts{}
+	if s.any {
+		return piPatternStarts{pinned: []*syntax.Regexp{sub}}
+	}
+
+	if s.anchored {
+		return s
+	}
+
+	if sub.Op == syntax.OpRepeat && sub.Max >= 0 {
+		return s
+	}
+
+	return piPatternStarts{pinned: append(slices.Clone(s.pinned), sub)}
 }
 
 // merge returns the state of the union of two paths: an attempt may reach the node the way either of them did.
 func (s piPatternStarts) merge(other piPatternStarts) piPatternStarts {
-	return piPatternStarts{any: s.any || other.any}
+	return piPatternStarts{
+		any:      s.any || other.any,
+		anchored: s.anchored && other.anchored,
+		pinned:   slices.Concat(s.pinned, other.pinned),
+	}
+}
+
+// pinnedByConsumableGuard reports whether every atom that pinned the attempts can be consumed whole by a run of set's
+// bytes, which is what makes the splits at the run's start free: `x[^y]*z`'s guard is one byte the run can take,
+// `git.*token`'s word is three the dot takes, and the `gh`, `auth` and `status` of the #866 pattern are letters and
+// blanks its class takes too. One atom the run cannot consume closes the shape, `.config` before `[/.]*`, the `[ \t]+`
+// before `\S*`, or `'` before `[^']*`.
+func (s piPatternStarts) pinnedByConsumableGuard(set piPatternBytes) bool {
+	return !slices.ContainsFunc(s.pinned, func(atom *syntax.Regexp) bool { return !piPatternConsumedBy(atom, set) })
+}
+
+// piPatternConsumedBy reports whether a run of set's bytes can consume some text re matches without leaving it: every
+// byte of a literal, one of a class's bytes, and every part of a group, a concat or a repeat of one. An expression that
+// can match nothing is consumed by nothing.
+func piPatternConsumedBy(re *syntax.Regexp, set piPatternBytes) bool {
+	switch re.Op {
+	case syntax.OpLiteral:
+		return len(re.Rune) > 0 && !slices.ContainsFunc(re.Rune, func(r rune) bool { return !set.holds(r) })
+	case syntax.OpCharClass, syntax.OpAnyChar, syntax.OpAnyCharNotNL:
+		return piPatternBytesOf(re).intersects(set)
+	case syntax.OpEmptyMatch, syntax.OpBeginLine, syntax.OpEndLine, syntax.OpBeginText, syntax.OpEndText,
+		syntax.OpWordBoundary, syntax.OpNoWordBoundary:
+		return false
+	default:
+		// A capture, a concat, an alternation or a repeat holds what it can be made of: every part of it is consumed,
+		// and an alternation's one branch suffices, since one branch's text is enough to build the command.
+	}
+
+	if re.Op == syntax.OpStar || re.Op == syntax.OpQuest || (re.Op == syntax.OpRepeat && re.Min == 0) {
+		return false
+	}
+
+	if re.Op == syntax.OpAlternate {
+		return slices.ContainsFunc(re.Sub, func(sub *syntax.Regexp) bool { return piPatternConsumedBy(sub, set) })
+	}
+
+	return !slices.ContainsFunc(re.Sub, func(sub *syntax.Regexp) bool { return !piPatternConsumedBy(sub, set) })
 }
 
 // walk reports the findings of re, walked from the attempt positions starts, with enclosing the body of the nearest
@@ -445,26 +599,35 @@ func (c *piPatternShapeChecker) walk(re *syntax.Regexp, starts piPatternStarts, 
 
 // walkConcat reads one concat and the pairs of unbounded repeats that share its text: two of them in the same run of a
 // pattern can split the same bytes between them (piPatternShapeAdjacent), which a walk of each one on its own cannot
-// see.
+// see. It reads the repeats through the groups around them (piPatternConcatItems): a repeat the pattern holds in a
+// group, `x(.*)(.*)y` or `^(a*)(a*)$`, is as adjacent to the next one as `x.*.*y`'s is, and the walk of one concat's
+// direct children never saw the pair.
 func (c *piPatternShapeChecker) walkConcat(re *syntax.Regexp) {
-	for i, first := range re.Sub {
-		if !piPatternUnbounded(first) {
+	items := piPatternConcatItems(re)
+
+	for i, first := range items {
+		firstRepeat, ok := piPatternTrailingRepeat(first)
+		if !ok {
 			continue
 		}
 
-		firstBytes := piPatternBytesOf(piPatternRepeatBody(first))
+		firstBytes := piPatternBytesOf(piPatternRepeatBody(firstRepeat))
 
 		// The bytes between the two repeats: the pair is ambiguous when the first repeat can consume all of them, so
 		// that the text it stops at is the second repeat's to choose. A mandatory byte it cannot consume ends the scan:
-		// that byte is a delimiter, and no split of the text between the two repeats is free.
+		// that byte is a delimiter, and no split of the text between the two repeats is free. So does a multi-byte
+		// literal one of whose bytes the second repeat cannot consume: the second run stops before every occurrence of
+		// that literal, so the splits of the first run that are expensive cannot share a byte of the command.
 		var between piPatternBytes
 
-		for _, second := range re.Sub[i+1:] {
-			if piPatternUnbounded(second) {
-				secondBytes := piPatternBytesOf(piPatternRepeatBody(second))
+		for j := i + 1; j < len(items); j++ {
+			second := items[j]
+
+			if secondRepeat, ok := piPatternLeadingRepeat(second); ok {
+				secondBytes := piPatternBytesOf(piPatternRepeatBody(secondRepeat))
 
 				if between.subsetOf(firstBytes) && secondBytes.intersects(firstBytes) {
-					c.addAt(piPatternShapeAdjacent, first.String()+" ... "+second.String())
+					c.addAt(piPatternShapeAdjacent, firstRepeat.String()+" ... "+secondRepeat.String())
 				}
 
 				// The second repeat is a delimiter for the ones after it like any other mandatory sub-expression: two repeats
@@ -474,6 +637,10 @@ func (c *piPatternShapeChecker) walkConcat(re *syntax.Regexp) {
 				}
 
 				between = between.union(secondBytes)
+
+				if !piPatternUnbounded(second) {
+					break
+				}
 
 				continue
 			}
@@ -486,21 +653,159 @@ func (c *piPatternShapeChecker) walkConcat(re *syntax.Regexp) {
 				break
 			}
 
+			if repeatBytes, ok := piPatternNextRepeatBytes(items, j+1); ok && piPatternHoldsBlockingLiteral(second, repeatBytes) {
+				break
+			}
+
 			between = between.union(piPatternBytesOf(second))
 		}
 	}
+}
+
+// piPatternNextRepeatBytes returns the bytes of the body of the first unbounded repeat items[from:] leads with, and
+// whether there is one: the second repeat of the pair a delimiter between the two is read for.
+func piPatternNextRepeatBytes(items []*syntax.Regexp, from int) (piPatternBytes, bool) {
+	for ; from < len(items); from++ {
+		if repeat, ok := piPatternLeadingRepeat(items[from]); ok {
+			return piPatternBytesOf(piPatternRepeatBody(repeat)), true
+		}
+	}
+
+	return piPatternBytes{}, false
+}
+
+// piPatternHoldsBlockingLiteral reports whether re holds a literal byte that consumable does not: a mandatory literal
+// between two unbounded repeats, one of whose bytes the second run cannot consume, is a delimiter for the pair, since
+// the second run stops before each occurrence of that literal, so no two splits of the first run that cost more than a
+// constant share a byte of the command. A class is no literal: the pattern chooses no one byte there, and a run that
+// can cross it has no delimiter.
+func piPatternHoldsBlockingLiteral(re *syntax.Regexp, consumable piPatternBytes) bool {
+	switch re.Op {
+	case syntax.OpLiteral:
+		for _, r := range re.Rune {
+			if !consumable.holds(r) {
+				return true
+			}
+		}
+
+		return false
+	case syntax.OpCharClass, syntax.OpAnyChar, syntax.OpAnyCharNotNL:
+		return false
+	default:
+		// An empty match or an anchor holds no byte, and every other op holds what its sub-expressions hold.
+	}
+
+	return slices.ContainsFunc(re.Sub, func(sub *syntax.Regexp) bool { return piPatternHoldsBlockingLiteral(sub, consumable) })
+}
+
+// piPatternConcatItems returns the sub-expressions of one concat in the order the pattern reads them, each group
+// replaced by what it holds: a capture is its body, and a concat inside one is spliced where the group stands.
+func piPatternConcatItems(re *syntax.Regexp) []*syntax.Regexp {
+	var items []*syntax.Regexp
+
+	for _, sub := range re.Sub {
+		items = append(items, piPatternUnwrapped(sub)...)
+	}
+
+	return items
+}
+
+// piPatternUnwrapped returns the sub-expressions re stands for once the groups around them are read: what a capture
+// holds, and the children of a concat inside one, spliced in its place.
+func piPatternUnwrapped(re *syntax.Regexp) []*syntax.Regexp {
+	switch re.Op {
+	case syntax.OpCapture:
+		return piPatternUnwrapped(re.Sub[0])
+	case syntax.OpConcat:
+		return piPatternConcatItems(re)
+	default:
+		// Every other op stands for itself: a repeat, an alternation and an atom are read where they stand.
+	}
+
+	return []*syntax.Regexp{re}
+}
+
+// piPatternLeadingRepeat returns the first unbounded repeat re reads, which is the repeat a split at re's start is
+// between: re itself, the body a group holds, a branch of an alternation that opens with one, or the first repeat of a
+// concat after the atoms before it that can match nothing. An alternation that opens with a repeat is read as one of
+// its branches, which refuses `x((a*)|b)(a*)y` as `x(.*)(.*)y` is refused.
+func piPatternLeadingRepeat(re *syntax.Regexp) (*syntax.Regexp, bool) {
+	if piPatternUnbounded(re) {
+		return re, true
+	}
+
+	switch re.Op {
+	case syntax.OpCapture, syntax.OpAlternate:
+		for _, sub := range re.Sub {
+			if repeat, ok := piPatternLeadingRepeat(sub); ok {
+				return repeat, true
+			}
+		}
+	case syntax.OpConcat:
+		for _, sub := range re.Sub {
+			if repeat, ok := piPatternLeadingRepeat(sub); ok {
+				return repeat, true
+			}
+
+			if !piPatternNullable(sub) {
+				break
+			}
+		}
+	default:
+		// An atom, an anchor or an empty match: it holds no repeat and no sub-expression.
+	}
+
+	return nil, false
+}
+
+// piPatternTrailingRepeat returns the last unbounded repeat re reads, which is the repeat a split at re's end is
+// between: re itself, the body a group holds, a branch of an alternation that ends with one, or the last repeat of a
+// concat before the atoms after it that can match nothing.
+func piPatternTrailingRepeat(re *syntax.Regexp) (*syntax.Regexp, bool) {
+	if piPatternUnbounded(re) {
+		return re, true
+	}
+
+	switch re.Op {
+	case syntax.OpCapture, syntax.OpAlternate:
+		for i := len(re.Sub) - 1; i >= 0; i-- {
+			if repeat, ok := piPatternTrailingRepeat(re.Sub[i]); ok {
+				return repeat, true
+			}
+		}
+	case syntax.OpConcat:
+		for i := len(re.Sub) - 1; i >= 0; i-- {
+			if repeat, ok := piPatternTrailingRepeat(re.Sub[i]); ok {
+				return repeat, true
+			}
+
+			if !piPatternNullable(re.Sub[i]) {
+				break
+			}
+		}
+	default:
+		// An atom, an anchor or an empty match: it holds no repeat and no sub-expression.
+	}
+
+	return nil, false
 }
 
 // walkRepeat reads one unbounded repeat: the rules about what it repeats, whether a mandatory delimiter stands before
 // it inside the enclosing repeat, and then its body, walked as the next iteration of the repeat.
 func (c *piPatternShapeChecker) walkRepeat(re *syntax.Regexp, starts piPatternStarts, enclosing *syntax.Regexp) {
 	body := piPatternRepeatBody(re)
+	bodyBytes := piPatternBytesOf(body)
 
 	// An unbounded repeat the pattern can reach without consuming a mandatory byte: every match attempt scans the rest
 	// of the command before it fails, and the number of attempts is the command's length. This is the rule the measured
 	// check's quadratic row (`'*z`) broke, and the one every pattern of both lists closes with a guard whose bytes its
 	// runs cannot consume (`(^|[\n;&|])[^\n;&|]*`) or with a mandatory word before the run.
-	if starts.any {
+	//
+	// The same holds for a repeat reached after a mandatory atom whose bytes it can consume: `x[^y]*z`'s run can take
+	// the x the guard matched, so a command of x's gives every start position a scan to the end, and `git.*token`'s dot
+	// does the same with the git word. A guard whose bytes the run cannot consume - `'` before `[^']*`, or a separator
+	// the run's class refuses - is the one that closes the shape: the runs of two start positions are disjoint.
+	if starts.any || (!starts.anchored && starts.pinnedByConsumableGuard(bodyBytes)) {
 		c.add(piPatternShapeUnanchored, re)
 	}
 
@@ -512,9 +817,8 @@ func (c *piPatternShapeChecker) walkRepeat(re *syntax.Regexp, starts piPatternSt
 
 	// A repeat of alternatives whose iterations can consume the same bytes: the parser factors an alternation down to
 	// the point where its branches differ, so the shape it leaves is a branch that can match nothing - `(a|ab)*` is
-	// `a(|b)`, and an iteration may stop inside the run the next one consumes. The duplicate branch the parser erases -
-	// `(a|a)` is `a` to Go and two branches to node - is read from the pattern's source, at
-	// piPatternDuplicateAlternatives.
+	// `a(|b)`, and an iteration may stop inside the run the next one consumes. The branches the parser merges or erases -
+	// `(a|[a])`, `(a|\x61)` and `(a|a)` - are read from the pattern's source, at piPatternAmbiguousAlternatives.
 	if piPatternHoldsAmbiguousAlternation(body) {
 		c.add(piPatternShapeAmbiguous, re)
 	}
@@ -525,7 +829,31 @@ func (c *piPatternShapeChecker) walkRepeat(re *syntax.Regexp, starts piPatternSt
 		c.add(piPatternShapeNested, re)
 	}
 
+	// A body that is itself a repeat of a variable count, `(a{1,8})+`: each iteration of the outer repeat chooses how
+	// many of the run's bytes its inner one takes, so the splits of the run multiply with the rounds, while a body of a
+	// fixed count, `(a{512})+`, has one length and splits the run nowhere. A body of one variable count is refused as
+	// the repeat inside a repeat is, at the inner repeat's own sub-expression. A `?` body is not read here: it can
+	// match nothing, which the nullable rule above refuses as the heavier finding of the same shape.
+	if variable, ok := piPatternVariableRepeat(body); ok && !piPatternDelimitedBefore(re, variable) {
+		c.add(piPatternShapeNested, variable)
+	}
+
 	c.walk(body, starts.past(body), body)
+}
+
+// piPatternVariableRepeat returns the repeat re holds at its own start, through the groups around it, when its count can
+// differ between the iterations of the repeat around it: `a{1,8}` in `(a{1,8})+`, but not `a{512}`, whose every
+// iteration has one length.
+func piPatternVariableRepeat(re *syntax.Regexp) (*syntax.Regexp, bool) {
+	for re.Op == syntax.OpCapture {
+		re = re.Sub[0]
+	}
+
+	if re.Op == syntax.OpRepeat && re.Max > re.Min {
+		return re, true
+	}
+
+	return nil, false
 }
 
 // piPatternHoldsAmbiguousAlternation reports whether re holds an alternation one of whose branches can match nothing:
@@ -544,22 +872,27 @@ func piPatternHoldsAmbiguousAlternation(re *syntax.Regexp) bool {
 	return false
 }
 
-// piPatternDuplicateAlternatives returns the groups of pattern whose top-level branches are the same text written twice,
-// each inside a repeat that can run without an upper bound: the one ambiguous shape the parser erases before the walk
-// can see it. Go reads `(a|a)` as `a`, so the tree holds no alternation left to compare, while node compiles both
-// branches and backtracks over each of them at every iteration (issue #939).
+// piPatternAmbiguousAlternatives returns the groups of pattern whose top-level branches can start with the same byte,
+// each inside a repeat that can run without an upper bound: the ambiguous shape the parser merges or erases before the
+// walk can see it. Go reads `(a|a)` as `a`, `(a|[a])` as `[a]` and `(a|\x61)` as `a`, so the tree holds no alternation
+// left to compare, while node compiles every branch and backtracks over each of them at every iteration (issue #939).
 //
 // The scan reads the pattern's source, not its tree: escapes, character classes and nested groups are skipped so that a
-// `|` inside one of them is no branch of the group being read, and the group counts as repeated when it, or an enclosing
-// group, is followed by *, + or {n,} without an upper bound. A duplicate branch inside a repeat bounded at eight is not
-// reported: the repeat's paths are at most 2^8, a constant of the pattern like any other bounded repeat's.
-func piPatternDuplicateAlternatives(pattern string) []string {
+// `|` inside one of them is no branch of the group being read, the group's own flags (`?:`, `?P<name>`) are stripped from
+// its first branch before that branch is parsed, and the group counts as repeated when it, or an enclosing group, is
+// followed by *, + or {n,} without an upper bound. A branch inside a repeat bounded at eight is not reported: the
+// repeat's paths are at most 2^8, a constant of the pattern like any other bounded repeat's.
+func piPatternAmbiguousAlternatives(pattern string) []string {
 	groups := piPatternGroups(pattern)
 
 	var found []string
 
 	for i, group := range groups {
-		if !piPatternHoldsDuplicateBranch(pattern, group.start, group.end) {
+		if len(piPatternBranches(pattern, group.start, group.end)) < 2 {
+			continue
+		}
+
+		if !piPatternHoldsAmbiguousBranch(pattern, group.start, group.end) {
 			continue
 		}
 
@@ -626,18 +959,99 @@ func piPatternGroups(pattern string) []piPatternGroup {
 	return groups
 }
 
-// piPatternHoldsDuplicateBranch reports whether the group between start and end, the index of its `(`, holds the same
-// top-level branch twice, comparing the branches without the whitespace around them.
-func piPatternHoldsDuplicateBranch(pattern string, start, end int) bool {
+// piPatternHoldsAmbiguousBranch reports whether two of the group's top-level branches, between start and end (the index
+// of its `(`), can begin with the same byte, or whether one of them can match nothing: a reader that compiles both
+// branches has more than one way to consume the same run from the first iteration on, while the parser factors such a
+// pair into a branch that can match nothing or merges it whole.
+func piPatternHoldsAmbiguousBranch(pattern string, start, end int) bool {
 	branches := piPatternBranches(pattern, start, end)
+	firsts := make([]piPatternBytes, len(branches))
 
 	for i, branch := range branches {
-		if slices.Contains(branches[i+1:], branch) {
+		if i == 0 {
+			branch = piPatternStripGroupFlags(branch)
+		}
+
+		re, err := syntax.Parse(branch, syntax.Perl)
+		if err != nil {
+			// A branch the parser refuses is no branch this scan can read: the walk reports the pattern as unreadable.
+			return false
+		}
+
+		if piPatternNullable(re) {
 			return true
+		}
+
+		firsts[i] = piPatternFirstBytes(re)
+	}
+
+	for i, first := range firsts {
+		for _, other := range firsts[i+1:] {
+			if first.intersects(other) {
+				return true
+			}
 		}
 	}
 
 	return false
+}
+
+// piPatternFirstBytes returns the set of bytes re can start with: the bytes of the first atom of a concat that is not
+// nullable, every branch's first bytes of an alternation, and the body's when the group opens with a repeat or an
+// optional expression.
+func piPatternFirstBytes(re *syntax.Regexp) piPatternBytes {
+	switch re.Op {
+	case syntax.OpCapture, syntax.OpStar, syntax.OpPlus, syntax.OpQuest, syntax.OpRepeat:
+		return piPatternFirstBytes(re.Sub[0])
+	case syntax.OpConcat:
+		var set piPatternBytes
+
+		for _, sub := range re.Sub {
+			set = set.union(piPatternFirstBytes(sub))
+
+			if !piPatternNullable(sub) {
+				break
+			}
+		}
+
+		return set
+	case syntax.OpAlternate:
+		var set piPatternBytes
+
+		for _, sub := range re.Sub {
+			set = set.union(piPatternFirstBytes(sub))
+		}
+
+		return set
+	default:
+		// An atom, the dot or an anchor: what it can consume is what it can start with, and an anchor consumes nothing.
+	}
+
+	return piPatternBytesOf(re)
+}
+
+// piPatternStripGroupFlags returns the branch without the group flags it starts with: the `?:` of a non-capturing group
+// and the `?P<name>`, `?<name>` or `?'name'` of a named one, which belong to the group and not to its first branch.
+func piPatternStripGroupFlags(branch string) string {
+	if strings.HasPrefix(branch, "?:") {
+		return branch[2:]
+	}
+
+	if !strings.HasPrefix(branch, "?") {
+		return branch
+	}
+
+	if at := strings.Index(branch, ">"); at >= 0 && (strings.HasPrefix(branch, "?P<") || strings.HasPrefix(branch, "?<")) {
+		return branch[at+1:]
+	}
+
+	if strings.HasPrefix(branch, "?'") {
+		if at := strings.Index(branch[2:], "'"); at >= 0 {
+			return branch[2+at+1:]
+		}
+	}
+
+	return branch
 }
 
 // piPatternBranches returns the top-level branches of the group between start and end, the index of its `(`, trimmed:
@@ -709,7 +1123,8 @@ func piPatternQuantifierAfter(pattern string, end int) bool {
 	return false
 }
 
-// before inner whose bytes inner cannot consume: the quote before the run in `'[^']*`, which holds the run between one
+// piPatternDelimitedBefore reports whether body holds a mandatory atom before inner whose bytes inner cannot consume:
+// the quote before the run in `'[^']*`, which holds the run between one
 // quote and the next so that each iteration of a repeat around the pair has one way to consume the pair. `(a+)+` has no
 // such atom, its every split of a run of a's being another path.
 func piPatternDelimitedBefore(body, inner *syntax.Regexp) bool {
@@ -873,6 +1288,15 @@ func (s piPatternBytes) subsetOf(other piPatternBytes) bool {
 	}
 
 	return true
+}
+
+// holds reports whether r is one of the bytes the set names.
+func (s piPatternBytes) holds(r rune) bool {
+	if r < 256 {
+		return s.bytes[r]
+	}
+
+	return s.any
 }
 
 // piPatternBytesOf returns the set of bytes re can consume, every sub-expression's bytes unioned: an over-estimate of

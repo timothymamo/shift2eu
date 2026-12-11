@@ -21,13 +21,16 @@
 package architecture_test
 
 import (
+	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // piRoleMarker is the variable the wrapper sets for the role it was started with (issue #784):
@@ -1778,6 +1781,14 @@ func TestPiEnvDenyExtensionFailsClosedWithoutTheReviewersList(t *testing.T) {
 // failed under load with no pattern changed (issues #866, #893). The shape of the patterns is now read instead
 // (TestPiEnvDenyPatternsHaveNoSuperLinearShape, pienvdenycost_test.go), and no clock is read here: the answer a regular
 // expression gives a command is a property of the pattern and the command alone.
+//
+// Each answer is read twice, by the two engines that matter: Go's RE2, which the tables of this file read the list with,
+// and node's RegExp, which is the engine pi compiles the list with (deny-env-printing.ts, `new RegExp(p)`). The two agree
+// on the list's syntax (TestPiEnvDenyListPatternsUseTheNarrowestSyntax) and on these commands, and the node run is what
+// says so for these 32 KiB inputs rather than assuming it: a later pattern or case where they differ fails here instead
+// of pinning Go's answer as pi's. node answers with `RegExp.test` and nothing else - no clock is read there either - and
+// it is the node the extension's own cases run on (piNodePathThatRunsTheCases), which skips or fails as the other node
+// checks do where the machine has none.
 func TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 	t.Parallel()
 
@@ -1932,9 +1943,10 @@ func TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 
 	// refused are the cases of the table below the lists refuse, by name: the answer the extension gives that command,
 	// which is what a caller sees. An entry that is no case's name fails the check below it, so a name this list spells
-	// another way is caught rather than silently pinning nothing. The answers are the ones the measured check of issue
-	// #866 read before issue #939 replaced it with the shape check, kept as behaviour: the rows of issue #815 each wrote
-	// an input a pattern reads, and the ones a pattern refuses are the inputs those patterns are written for.
+	// another way is caught rather than silently pinning nothing. The answers were recorded from today's lists at issue
+	// #939, which replaced the measured check of issue #866 with the shape check, and kept as behaviour: the rows of
+	// issue #815 each wrote an input a pattern reads, and the ones a pattern refuses are the inputs those patterns are
+	// written for.
 	refused := []string{
 		"a BASH_ALIASES subscript",
 		"a BASH_CMDS assignment",
@@ -1998,8 +2010,16 @@ func TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 		"systemctl with an unterminated expansion repeated",
 	}
 
+	names := make([]string, 0, len(cases))
+	for _, tc := range cases {
+		names = append(names, tc.name)
+	}
+
+	piEnvDenyUniqueRows(t, "TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes' cases", names)
+	piEnvDenyUniqueRows(t, "TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes' refused", refused)
+
 	for _, name := range refused {
-		if !slices.ContainsFunc(cases, func(tc piCostCase) bool { return tc.name == name }) {
+		if !slices.Contains(names, name) {
 			t.Fatalf("the refused list names the case %q, and the table holds no such case: a name one character off the row's pins nothing of the command it was written for (issue #939)", name)
 		}
 	}
@@ -2022,11 +2042,92 @@ func TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 
 			matched := piEnvDenyMatches(patterns, tc.command)
 			if got, want := len(matched) > 0, slices.Contains(refused, tc.name); got != want {
-				t.Errorf("the two lists of %s refuse %t the %d-character command %s, want %t: the extension runs every pattern of both lists before it allows a command, and this case is the input one of the patterns reads, so an answer that moved is a pattern that stopped reading - or started reading - the shape the row of issue #815 wrote it for (issue #777, issue #939). The patterns that match it are: %v",
+				t.Errorf("the two lists of %s refuse %t the %d-character command %q, want %t: the extension runs every pattern of both lists before it allows a command, and this case is the input one of the patterns reads, so an answer that moved is a pattern that stopped reading - or started reading - the shape the row of issue #815 wrote it for (issue #777, issue #939). The lists holding a matching pattern are: %v",
 					piEnvDenyListPath, got, len(tc.command), tc.name, want, piPatternListsOf(list, matched))
 			}
 		})
 	}
+
+	// node compiles the list with JavaScript's RegExp and pi runs it, so the answers Go read above are held to node's over
+	// the same commands: the same match or no match for every case, and the answer the refused list pins (issue #939). A
+	// subtest of its own is what a machine without node skips, so the answers Go read are still checked there.
+	t.Run("node answers the cases as Go does", func(t *testing.T) {
+		commands := make([]string, 0, len(cases))
+
+		for _, tc := range cases {
+			commands = append(commands, tc.command)
+		}
+
+		answers := piEnvDenyNodeAnswers(t, piNodePathThatRunsTheCases(t), slices.Concat(list.Patterns, list.ReviewerPatterns), commands)
+
+		for i, tc := range cases {
+			want := slices.Contains(refused, tc.name)
+			if answers[i] != want {
+				t.Errorf("node's RegExp, which pi compiles the two lists of %s with, answers %t for the %d-character command %q, want %t: this command's answer is pinned from the lists the extension runs, so a case the two engines read differently is a case whose answer this file cannot pin - narrow the pattern to the syntax both read the same way (TestPiEnvDenyListPatternsUseTheNarrowestSyntax) or drop the case (issue #939)",
+					piEnvDenyListPath, answers[i], len(tc.command), tc.name, want)
+			}
+		}
+	})
+}
+
+// piEnvDenyNodeAnswersScript is the program node runs for the 32 KiB answers: it compiles each pattern of the list as the
+// extension does, `new RegExp(source)`, and answers, per command, whether any pattern matches it. It reads its input and
+// writes its answer as JSON, both as arguments on the command line, and reads no clock: the answer is a property of the
+// pattern and the command alone (issue #939).
+const piEnvDenyNodeAnswersScript = `
+const { readFileSync } = await import("node:fs");
+
+const doc = JSON.parse(readFileSync(process.argv[1], "utf8"));
+const patterns = doc.patterns.map((source) => new RegExp(source));
+const answers = doc.commands.map((command) => patterns.some((pattern) => pattern.test(command)));
+process.stdout.write(JSON.stringify(answers));
+`
+
+// piEnvDenyNodeAnswers returns, for each command, whether any pattern matches it according to node's RegExp: the answer
+// the extension gives the command, which is what a caller sees (issue #939). Everything is an argument of the program,
+// so no shell runs and no pattern or command is built into its text.
+func piEnvDenyNodeAnswers(t *testing.T, nodePath string, patterns, commands []string) []bool {
+	t.Helper()
+
+	document, err := json.Marshal(struct {
+		Patterns []string `json:"patterns"`
+		Commands []string `json:"commands"`
+	}{Patterns: patterns, Commands: commands})
+	if err != nil {
+		t.Fatalf("build the document node reads: %v (issue #939)", err)
+	}
+
+	path := filepath.Join(t.TempDir(), "answers.json")
+	if err := os.WriteFile(path, document, 0o600); err != nil {
+		t.Fatalf("write the document node reads: %v (issue #939)", err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, nodePath, "--input-type=module", "-e", piEnvDenyNodeAnswersScript, path)
+	cmd.Dir = repositoryRoot(t)
+	cmd.Env = piNodeEnv()
+
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		t.Fatalf("node did not answer the %d commands before the timeout: %v\n%s (issue #939)", len(commands), ctx.Err(), out)
+	}
+
+	if err != nil {
+		t.Fatalf("node could not answer the %d commands, which is a broken node rather than a broken list: %v\n%s (issue #939)", len(commands), err, out)
+	}
+
+	var answers []bool
+	if err := json.Unmarshal(out, &answers); err != nil {
+		t.Fatalf("node answered %q, which is no JSON array of answers: %v (issue #939)", out, err)
+	}
+
+	if len(answers) != len(commands) {
+		t.Fatalf("node answered %d of the %d commands: an answer for a command it did not read, or none for one it did, pins nothing (issue #939)", len(answers), len(commands))
+	}
+
+	return answers
 }
 
 // piPatternListOf names the list of .pi/deny-env-printing.json a pattern of the cost test came from, so a failure

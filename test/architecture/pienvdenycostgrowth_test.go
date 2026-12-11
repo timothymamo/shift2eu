@@ -4,12 +4,14 @@
 //
 // The rows are the shapes the timing check of issue #866 caught and the ones it could not: `'*z`, the quadratic row of
 // TestPiQuadraticPatternCheckRefusesAQuadraticPattern before this test replaced it, `.*b.*c`, `(a+)+` and `(a|a)*`, whose
-// cost grows with the square of the command's length; and the shapes the two lists of .pi/deny-env-printing.json are
-// written in, each of which the check has to accept: a guard whose bytes a run cannot consume, a run bounded at 512
-// characters or a group repeat bounded at eight, two stars separated by a mandatory byte neither can consume, and a
-// pattern anchored at the text's start. The check reads no clock: the verdict is a property of the pattern alone, so
-// the same table decides the same way on any machine and under any load, which the measured check could not
-// (CLAUDE.md, Testing; issues #866, #893 and #939).
+// cost grows with the square of the command's length; the runs that can consume the atom that pinned their start,
+// `x[^y]*z` and `git.*token`, the shape issue #866's `gh auth status` pattern was (the row of the pattern as it stood
+// before issue #880 bound it); the repeats a group or an alternation hides, `x(.*)(.*)y` and `^(a|b|ab)*$`; and the shapes
+// the two lists of .pi/deny-env-printing.json are written in, each of which the check has to accept: a guard whose bytes
+// a run cannot consume, a run bounded at 512 characters or a group repeat bounded at eight, two stars separated by a
+// mandatory byte neither can consume, and a pattern anchored at the text's start. The check reads no clock: the verdict
+// is a property of the pattern alone, so the same table decides the same way on any machine and under any load, which
+// the measured check could not (CLAUDE.md, Testing; issues #866, #893 and #939).
 package architecture_test
 
 import (
@@ -94,6 +96,113 @@ func TestPiPatternSuperLinearShapes(t *testing.T) {
 			pattern: `^(a|ab)*$`,
 			why:     "the branches can both match an a, so the boundary between one iteration and the next is free wherever an a stands; a repeat of a group whose branches' bytes overlap is refused, the branches' text being equal or not",
 			want:    []string{piPatternShapeAmbiguous},
+		},
+		{
+			name:    "a star of three alternatives the parser cannot factor",
+			pattern: `^(a|b|ab)*$`,
+			why:     "two branches can both match an a, and with a third branch the parser factors nothing, so the tree holds no nullable branch to report: the rule reads the group's source, where the branches' first bytes `a`, `b` and `a` are the ones the repeat can split",
+			want:    []string{piPatternShapeAmbiguous},
+		},
+		{
+			name:    "a star of the same three alternatives in the other order",
+			pattern: `^(ab|a|b)*$`,
+			why:     "the order of the branches decides nothing: `ab` and `a` can both begin an iteration, so a boundary inside an a is free wherever one stands",
+			want:    []string{piPatternShapeAmbiguous},
+		},
+		{
+			name:    "a star of a group the parser merges into a class",
+			pattern: `(a|[a])*`,
+			why:     "Go reads `(a|[a])` as `[a]`, one class with one way to consume a byte, while node compiles both branches and backtracks over each of them at every iteration: the rule parses the group's branches from the pattern's source, where both start with an a",
+			want:    []string{piPatternShapeUnanchored, piPatternShapeAmbiguous},
+		},
+		{
+			name:    "a star of a group whose branches differ only in the escape that spells the same byte",
+			pattern: `(a|\x61)*`,
+			why:     "`\x61` is an a, so the two branches match the same text and the parser merges them the way it merges `(a|[a])`: a rule that compared the source's branches as text would read two different branches",
+			want:    []string{piPatternShapeUnanchored, piPatternShapeAmbiguous},
+		},
+		{
+			name:    "a star of a class and a byte of it",
+			pattern: `([ab]|b)*`,
+			why:     "the first branch's bytes hold the second branch's, so an iteration may take the b either way and the boundary between iterations is free",
+			want:    []string{piPatternShapeUnanchored, piPatternShapeAmbiguous},
+		},
+		{
+			name:    "a star of a class and the class of two of its bytes",
+			pattern: `(\s|[ \t])*`,
+			why:     "`[ \t]` is part of `\\s`, so the branches' first bytes overlap and a blank's iteration has two ways to consume it",
+			want:    []string{piPatternShapeUnanchored, piPatternShapeAmbiguous},
+		},
+		{
+			name:    "a star of a branch in a group and the same byte beside it",
+			pattern: `((a)|a)*`,
+			why:     "a capture around one branch is no second branch to the parser alone: the rule unwraps the branch's group, so the two a's are two branches of the repeat",
+			want:    []string{piPatternShapeUnanchored, piPatternShapeAmbiguous},
+		},
+		{
+			name:    "a star of a non-capturing group's identical alternatives",
+			pattern: `(?:a|a)*`,
+			why:     "the `?:` belongs to the group and not to its first branch: a rule comparing the branches as text would read `?:a` and `a` as different branches, so the scan strips the group's flags before it compares them",
+			want:    []string{piPatternShapeUnanchored, piPatternShapeAmbiguous},
+		},
+		{
+			name:    "a run of a class the letter before it can be consumed into",
+			pattern: `x[^y]*z`,
+			why:     "the guard `x` is a byte the run `[^y]*` can consume, so a command of x's gives every x a scan of the rest of the command for the z: the attempt positions are not disjoint, and the cost is the command's square, which is what the rule's premise about a guard that closes the run is checked for now",
+			want:    []string{piPatternShapeUnanchored},
+		},
+		{
+			name:    "a dot star behind the word it can consume",
+			pattern: `git.*token`,
+			why:     "the dot can consume the `git` the attempt started at, so a command of git's gives every attempt a scan to the end: the shape the timing check's growth command over `git` repeated read, and the one the static check must refuse without reading the time",
+			want:    []string{piPatternShapeUnanchored},
+		},
+		{
+			name:    "the gh auth status token flag without its 512-character bound",
+			pattern: `\bgh['"\\]*[ \t]+auth[ \t]+(token|status[^\n;&|]*[ \t](-[A-Za-z]*t[A-Za-z]*|--show-token))`,
+			why:     "the pattern of issue #866, before issue #880 bounded the run after `status`: the run's class can consume the `gh`, `auth` and `status` the attempt started at, so a command of `gh auth status ` repeated scans the rest of the line at every word, and the list paid about 2.6 ms at 8 KiB and 40 to 54 ms at 32 KiB for it. This row is the guard issue #880's change needs: the bounded pattern below is refused by nothing of this rule, and this one has to be refused by it, so a later edit that unbounds the run fails here rather than in a timing test on a loaded machine",
+			want:    []string{piPatternShapeUnanchored, piPatternShapeAdjacent},
+		},
+		{
+			name:    "the gh auth status token flag as issue #880 bounded it",
+			pattern: `\bgh['"\\]*[ \t]+auth[ \t]+(token|status([^\n;&|]{0,512}[ \t](-[A-Za-z]*t[A-Za-z]*|--show-token)|[^\n;&|]{513}))`,
+			why:     "the pattern the list holds since issue #880: the run after `status` is bounded at 512 characters and a longer segment is refused whole, so the scans of two start positions are a constant's length and the unanchored rule is cleared - the flag cluster's own two runs are the finding TestPiPatternShapeExceptionsAreRecorded records",
+			want:    []string{piPatternShapeAdjacent},
+		},
+		{
+			name:    "two dot stars in groups of their own",
+			pattern: `x(.*)(.*)y`,
+			why:     "a group is what it holds: the pair `.*` and `.*` is the `.*b.*` split of the same run, and a walk of the concat's direct children sees two groups there and no repeat at all. The dot star after `x` is also one every start position scans, since its bytes can consume the x",
+			want:    []string{piPatternShapeUnanchored, piPatternShapeAdjacent},
+		},
+		{
+			name:    "two class stars in groups of their own",
+			pattern: `x([^a]*)([^a]*)y`,
+			why:     "the same pair written with a class instead of the dot, inside two groups: the split of a run of non-a bytes between the two stars is free wherever the run stands",
+			want:    []string{piPatternShapeUnanchored, piPatternShapeAdjacent},
+		},
+		{
+			name:    "two stars in groups, anchored",
+			pattern: `^(a*)(a*)$`,
+			why:     "the shape `^a*a*$` written through two groups: anchoring holds the attempt count at one, and the split of a run of a's between the two stars is free, so the adjacency rule is the one that has to refuse it",
+			want:    []string{piPatternShapeAdjacent},
+		},
+		{
+			name:    "a repeat whose branch of a group is a star, before another star",
+			pattern: `x((a*)|b)(a*)y`,
+			why:     "the group's first branch opens with a star, so an attempt may reach the next star with the first one's run split free between them: a rule that read only a whole-group repeat as the first of a pair would see an atom there",
+			want:    []string{piPatternShapeAdjacent},
+		},
+		{
+			name:    "a bounded repeat of a variable count inside an unbounded one",
+			pattern: `^(a{1,8})+$`,
+			why:     "each iteration of the outer plus chooses how many bytes its `a{1,8}` takes, so a run of a's is split into rounds in as many ways as there are lengths: the paths multiply with the rounds, and a rule that read only an unbounded repeat inside an unbounded one would accept it",
+			want:    []string{piPatternShapeNested},
+		},
+		{
+			name:    "a bounded repeat of a fixed count inside an unbounded one",
+			pattern: `^(a{512})+$`,
+			why:     "every iteration consumes exactly 512 bytes, so the split of a run of a's is fixed at every 512th byte and the count of paths is one: a fixed-width body is no variable length to split, and the row is what keeps the nested rule from refusing every bounded repeat inside an unbounded one",
 		},
 		{
 			name:    "a pattern the checker cannot parse",

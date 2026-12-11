@@ -105,33 +105,13 @@ const (
 func TestPiEnvDenyExtensionLoads(t *testing.T) {
 	t.Parallel()
 
-	pinned := piPinnedNodeVersion(t)
-
 	// node is the one program this check needs, and the release ci.yml's Test job
 	// pins is the one CI installs for it. It also has to strip TypeScript types,
 	// which only a recent one does: an old node would fail the import with
 	// ERR_UNKNOWN_FILE_EXTENSION, and a check that reported that as a broken
 	// extension would send its reader after the wrong file. piNodeDecision draws
 	// the line between the two.
-	nodePath, err := exec.LookPath("node")
-
-	state := piNodeState{
-		found:    err == nil,
-		pinned:   pinned,
-		required: os.Getenv("SHIFT2EU_REQUIRE_NODE") == "1",
-	}
-
-	if state.found {
-		state.version, state.strips = piProbeNode(t, nodePath)
-	}
-
-	switch verdict, reason := piNodeDecision(state); verdict {
-	case piNodeRun:
-	case piNodeSkip:
-		t.Skip(reason)
-	case piNodeFail:
-		t.Fatal(reason)
-	}
+	nodePath := piNodePathThatRunsTheCases(t)
 
 	extension := readRepositoryFile(t, piEnvDenyExtension)
 
@@ -217,6 +197,37 @@ func TestPiEnvDenyExtensionLoads(t *testing.T) {
 			}
 		})
 	}
+}
+
+// piNodePathThatRunsTheCases returns the node the extension's cases run on, and skips or fails as the environment asks
+// when this machine's node cannot run them: the node ci.yml's Test job pins, which strips TypeScript types, runs them,
+// and one that cannot is a wrong node rather than a broken extension (piNodeDecision, issue #548).
+func piNodePathThatRunsTheCases(t *testing.T) string {
+	t.Helper()
+
+	nodePath, err := exec.LookPath("node")
+
+	state := piNodeState{
+		found:    err == nil,
+		pinned:   piPinnedNodeVersion(t),
+		required: os.Getenv("SHIFT2EU_REQUIRE_NODE") == "1",
+	}
+
+	if state.found {
+		state.version, state.strips = piProbeNode(t, nodePath)
+	}
+
+	switch verdict, reason := piNodeDecision(state); verdict {
+	case piNodeRun:
+		return nodePath
+	case piNodeSkip:
+		t.Skip(reason)
+	case piNodeFail:
+		t.Fatal(reason)
+	}
+
+	// piNodeDecision answers one of the three, and the two that do not run never return here.
+	return ""
 }
 
 // TestPiNodeDecisionSkipsOrFailsWhatItCannotLoad pins which node the load cases

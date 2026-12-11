@@ -54,11 +54,11 @@ const auditAnnotationLegacyCommandMark = "##["
 // auditAnnotationCommandMarks are the two ways a workflow command starts, each followed by a letter.
 var auditAnnotationCommandMarks = []string{auditAnnotationCommandMark, auditAnnotationLegacyCommandMark}
 
-// auditAnnotationScanWork is the work one scan of a step's bytes takes: every byte comparison a helper makes, counted so
-// that the tests pin the helpers' cost by what they do and not by a clock (issue #940).
-type auditAnnotationScanWork struct {
-	Scans int // every byte the helper compared, of a line's, a word's or a mark's
-}
+// auditAnnotationScans is the work one scan of a step's bytes takes: every byte comparison a helper makes, counted so
+// that the tests pin the helpers' cost by what they do and not by a clock (issue #940). The three Work functions call no
+// strings or bytes search: every comparison they make is one of the loops that count here, so the count is the whole of
+// their work, and a later edit that searched a line with a library call would do work these tests cannot see.
+type auditAnnotationScans int
 
 // auditAnnotationCommandWord reports whether word, the first word of the text after echo, starts a workflow
 // command: :: or ##[, and then a letter, in either case.
@@ -70,7 +70,7 @@ func auditAnnotationCommandWord(word string) bool {
 
 // auditAnnotationCommandWordWork is auditAnnotationCommandWord and the scans it took, so the work of the answer is
 // counted rather than timed (issue #940).
-func auditAnnotationCommandWordWork(word string) (starts bool, work auditAnnotationScanWork) {
+func auditAnnotationCommandWordWork(word string) (starts bool, work auditAnnotationScans) {
 	for _, mark := range auditAnnotationCommandMarks {
 		if len(word) < len(mark) {
 			continue
@@ -79,7 +79,7 @@ func auditAnnotationCommandWordWork(word string) (starts bool, work auditAnnotat
 		matched := true
 
 		for i := range len(mark) {
-			work.Scans++
+			work++
 
 			if word[i] != mark[i] {
 				matched = false
@@ -92,7 +92,7 @@ func auditAnnotationCommandWordWork(word string) (starts bool, work auditAnnotat
 			continue
 		}
 
-		work.Scans++
+		work++
 
 		if auditAnnotationLetter(word[len(mark)]) {
 			return true, work
@@ -117,11 +117,11 @@ func auditAnnotationHoldsACommand(text string) bool {
 
 // auditAnnotationHoldsACommandWork is auditAnnotationHoldsACommand and the scans both marks' reads took, so the work of
 // the answer is counted rather than timed (issue #940).
-func auditAnnotationHoldsACommandWork(text string) (held bool, work auditAnnotationScanWork) {
+func auditAnnotationHoldsACommandWork(text string) (held bool, work auditAnnotationScans) {
 	for _, mark := range auditAnnotationCommandMarks {
 		found, reads := auditAnnotationHoldsMarkWork(text, mark)
 
-		work.Scans += reads.Scans
+		work += reads
 		if found {
 			return true, work
 		}
@@ -142,7 +142,7 @@ func auditAnnotationHoldsMark(text, mark string) bool {
 // comparison is one scan. A mark's read costs the line's length times the mark's at most, which is linear in the line for
 // a mark of a fixed length; a reader that searched the line again from every start position would count the line's square
 // and fail TestAuditAnnotationHelperScansStayLinear.
-func auditAnnotationHoldsMarkWork(text, mark string) (held bool, work auditAnnotationScanWork) {
+func auditAnnotationHoldsMarkWork(text, mark string) (held bool, work auditAnnotationScans) {
 	for from := 0; ; {
 		at := -1
 
@@ -150,7 +150,7 @@ func auditAnnotationHoldsMarkWork(text, mark string) (held bool, work auditAnnot
 			matched := true
 
 			for k := range len(mark) {
-				work.Scans++
+				work++
 
 				if text[i+k] != mark[k] {
 					matched = false
@@ -172,7 +172,7 @@ func auditAnnotationHoldsMarkWork(text, mark string) (held bool, work auditAnnot
 
 		from = at + len(mark)
 		if from < len(text) {
-			work.Scans++
+			work++
 
 			if auditAnnotationLetter(text[from]) {
 				return true, work
@@ -1935,6 +1935,12 @@ func TestAuditAnnotationMarkReaderWorkStaysLinear(t *testing.T) {
 // The counts are also held positive at the shortest length: a helper that walked nothing is not read as cheap, and a
 // helper's scans are its own, not a clock's and not another helper's (CLAUDE.md, Testing: default tests never depend on
 // time or map order).
+//
+// Every row reads its helper twice, once through the shipped function the rule calls and once through the Work variant the
+// count comes from, and holds the two answers equal: the shipped function is what the rule refuses a line with, so a
+// later edit that stopped delegating to the counted loop would leave the suite green with the counted work no longer the
+// helper's work. Two rows are mark-dense - a line of `::` and one of `##` with no `[` after it - where a reader that
+// restarted its scan one byte past a match, or re-read the line per match, would show (issue #940).
 func TestAuditAnnotationHelperScansStayLinear(t *testing.T) {
 	t.Parallel()
 
@@ -1944,39 +1950,62 @@ func TestAuditAnnotationHelperScansStayLinear(t *testing.T) {
 
 	tests := []struct {
 		name string
-		unit string           // the line is this repeated to the row's length
-		work func(string) int // the helper's byte scans over that line
+		unit string // the line is this repeated to the row's length
+		// held is the shipped helper, whose answer the counted read has to be.
+		held func(string) bool
+		// read reads the same line through the helper's Work variant: its answer, and the scans it counted.
+		read func(string) (bool, auditAnnotationScans)
 		// why says what the helper scans and why the bound follows, carried by every failure of the row.
 		why string
 	}{
 		{
 			name: "auditAnnotationHoldsMark over a line with no mark",
 			unit: "a",
-			work: func(line string) int {
-				_, work := auditAnnotationHoldsMarkWork(line, auditAnnotationCommandMark)
-				return work.Scans
+			held: func(line string) bool { return auditAnnotationHoldsMark(line, auditAnnotationCommandMark) },
+			read: func(line string) (bool, auditAnnotationScans) {
+				return auditAnnotationHoldsMarkWork(line, auditAnnotationCommandMark)
 			},
 			why: "the :: mark is two bytes the line never holds, so the helper reads every start byte and one of the two the mark has; a helper that still called strings.Index once per start position would scan the line once per position, and the doubling would quadruple its count",
 		},
 		{
 			name: "auditAnnotationHoldsMark over a line with no legacy mark",
 			unit: "a",
-			work: func(line string) int {
-				_, work := auditAnnotationHoldsMarkWork(line, auditAnnotationLegacyCommandMark)
-				return work.Scans
+			held: func(line string) bool { return auditAnnotationHoldsMark(line, auditAnnotationLegacyCommandMark) },
+			read: func(line string) (bool, auditAnnotationScans) {
+				return auditAnnotationHoldsMarkWork(line, auditAnnotationLegacyCommandMark)
 			},
 			why: "the ##[ mark is three bytes and the line holds no #, so every start position is compared against the mark's first byte and no more; the count is one pass over the line",
 		},
 		{
+			name: "auditAnnotationHoldsMark over a line of the :: mark repeated",
+			unit: "::",
+			held: func(line string) bool { return auditAnnotationHoldsMark(line, auditAnnotationCommandMark) },
+			read: func(line string) (bool, auditAnnotationScans) {
+				return auditAnnotationHoldsMarkWork(line, auditAnnotationCommandMark)
+			},
+			why: "the line holds the mark at every other byte, so the reader finds a match at each one and continues after it: a reader that restarted one byte past the match instead would read each byte twice, and one that read the whole line again per match would count its square",
+		},
+		{
+			name: "auditAnnotationHoldsMark over a line of ## with no [ after it",
+			unit: "##",
+			held: func(line string) bool { return auditAnnotationHoldsMark(line, auditAnnotationLegacyCommandMark) },
+			read: func(line string) (bool, auditAnnotationScans) {
+				return auditAnnotationHoldsMarkWork(line, auditAnnotationLegacyCommandMark)
+			},
+			why: "every start position holds the mark's first two bytes and refuses its third, so the count is three comparisons a position: a reader that rescanned from each position for the whole mark would count more than the three bytes the mark has, and the doubling would show it",
+		},
+		{
 			name: "auditAnnotationHoldsACommand over a line with no mark",
 			unit: "a",
-			work: func(line string) int { _, work := auditAnnotationHoldsACommandWork(line); return work.Scans },
+			held: auditAnnotationHoldsACommand,
+			read: auditAnnotationHoldsACommandWork,
 			why:  "both marks are read over the whole line, so the count is the two helpers' counts added together, and it stays one pass over the line",
 		},
 		{
 			name: "auditAnnotationCommandWord over a word that starts the :: mark",
 			unit: ":",
-			work: func(line string) int { _, work := auditAnnotationCommandWordWork(line); return work.Scans },
+			held: auditAnnotationCommandWord,
+			read: auditAnnotationCommandWordWork,
 			why:  "the helper reads the mark's two bytes and the letter after them, so its count is a constant of the marks and does not grow with the word: a row whose word is all colons reads the mark and fails on the third byte, and one long enough to hold a letter after it reads the same two bytes and the letter",
 		},
 	}
@@ -1989,29 +2018,35 @@ func TestAuditAnnotationHelperScansStayLinear(t *testing.T) {
 
 			for i, length := range lengths {
 				line := strings.Repeat(tc.unit, length/len(tc.unit)+1)[:length]
-				work := tc.work(line)
+
+				counted, work := tc.read(line)
+				if held := tc.held(line); held != counted {
+					t.Fatalf("%s reads the %d-byte line of %q as held=%t, where the Work variant whose scans this row counts reads it as held=%t: the shipped helper has to be the one whose work is counted, or the row pins the cost of a function the rule no longer calls (issue #940); %s",
+						tc.name, length, tc.unit, held, counted, tc.why)
+				}
 
 				if work <= 0 {
 					t.Fatalf("%s counted %d byte scans over a %d-byte line, want more than none: a helper that walked no byte of the line says nothing of the work of walking it, and the bound below would pass it (issue #940); %s",
 						tc.name, work, length, tc.why)
 				}
 
-				if i > 0 && !auditAnnotationWorkGrowsAtMostLinearly(previous, work) {
+				if i > 0 && !auditAnnotationWorkGrowsAtMostLinearly(previous, int(work)) {
 					t.Fatalf("%s counted %d byte scans over a %d-byte line where the %d-byte line took %d, which is not a growth at most linear in the line: doubling the line has to at most double the scans, plus the constant %d of the line's own edges, and %d over %d is a factor of %.1f. A helper that scans the line once per start position, or once per pair of them, is the quadratic walk this bound exists to refuse (issue #940); %s",
 						tc.name, work, length, length/2, previous, auditAnnotationScanLeeway, work, previous, float64(work)/float64(previous), tc.why)
 				}
 
-				previous = work
+				previous = int(work)
 			}
 		})
 	}
 }
 
 // auditAnnotationScanLeeway is the few scans a doubling of the input may add over twice the shorter line's count: a walk
-// that compares every start byte of a line of n bytes makes n-1 or n comparisons, and the one or two of the line's last
-// start byte are what twice the shorter line's count alone does not hold. It is a constant of the marks the helpers read,
+// that compares every start byte of a line of n bytes makes n-1 or n comparisons, and the mark's own length decides how
+// many start positions its last match loses, so the longest mark the helpers read - the three bytes of ##[ - leaves six
+// comparisons of the line's edge that twice the shorter line's count alone does not hold. It is a constant of the marks,
 // not of the line: a count that quadruples with the input passes it only by being linear (issue #940).
-const auditAnnotationScanLeeway = 4
+const auditAnnotationScanLeeway = 8
 
 // auditAnnotationWorkGrowsAtMostLinearly reports whether work, the byte scans of an input twice the length of the one
 // that took previous, grows at most linearly: at most twice the scans of the shorter input, plus the constant
@@ -2043,11 +2078,11 @@ func TestAuditAnnotationScanBoundRefusesAQuadraticGrowth(t *testing.T) {
 			why:      "one scan per byte of the line is the linear pass the helpers take, and doubling the line doubles it",
 		},
 		{
-			name:     "a count that doubles with the input and a little more",
+			name:     "a count just past twice the input, within the leeway",
 			previous: 1000,
-			work:     2000,
+			work:     2003,
 			want:     true,
-			why:      "the bound is two exactly, so a count on it is one the check accepts",
+			why:      "the bound is twice the shorter input plus the constant the mark's own edges make, so a count a few scans over the double is the walk the helpers take and not a quadratic one",
 		},
 		{
 			name:     "a count that doubles with the input and the line's last start byte",
