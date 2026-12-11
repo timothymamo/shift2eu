@@ -2020,7 +2020,9 @@ bound they cite stay as the record of what was measured; they no longer describe
   the keys. The four quadratic findings were not caught by the measured check either; follow-up issue #959 tracks
   them. The three clusters are fixed by writing the first run so that it cannot consume the letter
   (`[A-DF-Za-df-z]*e[A-Za-z]*`), and `reviewerPatterns[9]`'s run needs a guard its bytes cannot consume; each is a
-  change to `.pi/`, which this issue does not make. A new exception is a decision to record here.
+  change to `.pi/`, which this issue does not make. A new exception is a decision to record here. *Superseded for
+  items 1 to 4 by the 2026-12-11 amendment (issues #959 and #957) below: the four patterns are rewritten linearly,
+  and the list holds the six false positives only.*
 - **The answers at 32 KB.** The growth commands stay as match and no-match cases in
   `TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes` (renamed from
   `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes`), each answered at its full length by Go's `regexp` and by
@@ -2067,3 +2069,69 @@ bound they cite stay as the record of what was measured; they no longer describe
 - **What is lost.** The absolute cost bound of a whole list over one command (40 reference units, about a second),
   which bounded a list that is linear but slow; and the engine's own run of a shape the checker accepts: a shape it
   reads as linear is not measured in node.
+
+## Amendment (2026-12-11, issues #959 and #957): the four quadratic shapes are rewritten, and the go command's hooks are refused
+
+**Issue #959.** The four findings the 2026-12-11 amendment (issue #939) recorded as measured super-linear are
+gone: each pattern is rewritten so that the shape check accepts it with no exception, and every verdict the lists
+gave before stays (the row tables of `test/architecture/pienvdeny*_test.go` and four new 32 KiB cases, `ps ` and a
+run of e's, `git config -` and a run of e's, `gh auth status -` and a run of t's, `$git-` repeated, each with the
+answer the list gave it before the rewrite).
+
+- `patterns[6]`, the `ps` flag run: `[A-Za-z]*e[A-Za-z]*` becomes `[A-DF-Za-df-z]*e[A-Za-z]*`. The first run can no
+  longer consume the `e` it looks for, so the split is the first `e` and nothing else; the language is the same.
+- `reviewerPatterns[0]`, the config arm: `-[A-Za-z]*e[A-Za-z]*` becomes `-[A-DF-Za-df-z]*e[A-Za-z]*`, the same
+  rewrite. The option cluster's finding of the same pattern stays an exception (a false positive).
+- `reviewerPatterns[24]`, the gh auth status arm: `-[A-Za-z]*t[A-Za-z]*` becomes `-[A-Za-su-z]*t[A-Za-z]*`.
+- `reviewerPatterns[9]`, the run after the git word and its `(-|options)` group: `[^-\s;&|()<>`'"\\]*` becomes
+  `[^-\s;&|()<>`'"\\]{0,512}`. The run must still cross a `$` (`git comm$'it'` stays refused), so excluding the
+  bytes a match can start with would lose rows; bounding it caps each start's scan at 512 bytes, which the 512-byte
+  segment bound of the git patterns already makes the longest word worth reading.
+
+`piPatternShapeExceptions` holds six findings of five patterns, all false positives.
+
+**Issue #957.** An allowed `go test`, `go build`, `go vet` or `go run` runs a program of the command's choosing
+when it carries `-exec`, `-toolexec`, `-vettool`, or the linker's `-extld` or `-extar` behind `-ldflags`, and the
+go command's environment file (`go env -w`, `go env -u`, `~/.config/go/env` by default) carries such a flag to every
+later go command through a `GOFLAGS` line: the same route issue #937 closed in Claude Code's rules (PR #954). Both
+roles run go commands, so four patterns join `patterns`, which the tester and the reviewer both apply (the reviewer
+adds `reviewerPatterns`):
+
+- `patterns[57]`, the hook flags on a go command: the word `go` after a command boundary, a `=` (an assignment's
+  value) or a `/` (the go command by its path: `/usr/local/go/bin/go`), quotes or a backslash around its letters
+  allowed, then within the 512-byte segment a blank, `=` or quote before one or two dashes and the flag's letters,
+  with quotes or backslashes allowed between them (`-'exec'`, `-"exec"`, `-e''xec`, `-\exec`, `--exec`). `X=1 go
+  test -exec x` matches at the `go`. `-extld` and `-extar` are read after `=`, a blank or a quote, so
+  `-ldflags=-extld=x`, `-ldflags '-extar=x'` and `-ldflags='-linkmode=external -extld=./x'` are refused; the
+  prefix match refuses `-extldflags` too, an accepted false refusal.
+- `patterns[58]`, a `GOFLAGS` value: `GOFLAGS=` (`+=` and quotes too) followed, within the segment, by one of the
+  same flags or by `-w` or `-u` standing alone, the boolean the go command's flag package sets from `GOFLAGS`, so
+  `GOFLAGS=-w go env CC=x` is `go env -w=true CC=x`. `export GOFLAGS=-vettool=x` and `GOFLAGS=-toolexec=x make test`
+  are refused as plainly.
+- `patterns[59]`, the writers: the go command as above, up to four of its own options (`-C dir`, `-C=dir`), the
+  word `env`, then a `-w` or `-u` (one or two dashes, quotes allowed) followed by a blank, `=` or the end:
+  `go env -w CC=x`, `go env -u GOFLAGS`, `go env -w=true CC=x`, `go -C . env -w CC=x`.
+- `patterns[60]`, the file: `\.config[/.]*/go[/.]*/env\b`, so a tee, a redirect or a cp into `~/.config/go/env` or
+  `$HOME/.config/go/env` is refused, and a read of it too, an accepted false refusal.
+
+What stays allowed, pinned by the allowed table of `pienvdenygohooks_test.go`: `go test ./...`, `go test -run 'X'
+./pkg`, `go build ./...`, `go vet ./...`, `go env GOPATH`, `go env GOFLAGS`, `go env -json`, `go version`, `make
+test`, `make check`, `GOFLAGS=-mod=mod go test ./...`, `go test -count=1 -race ./...`, `go test -json ./...`, `go
+build -trimpath -ldflags=-s ./...`, `golangci-lint run ./...`, and a test name or package path that holds a hook's
+letters, `go test -run 'TestX/no-exec' ./...` and `go test ./foo-exec/...`: the flag is read with its dash after a
+blank, `=` or quote, never as letters inside a word, and the writers' rule reads `-w` and `-u` after `go env` in
+one segment, so `go env GOMODCACHE && wc -w f` is two segments and allowed. Every new pattern passes the shape check
+with no exception.
+
+What a regex cannot reach, and stays open:
+
+- a `GOFLAGS` set without an assignment the pattern reads, through `read`, `printf -v`, `declare` with a built name
+  or a value assembled from variables (issue #955);
+- a relocation of the environment file: `GOENV=/tmp/x go env -w ...` is refused by the writers' rule, but a
+  `GOENV` or `XDG_CONFIG_HOME` pointing the go command at a file the roles wrote with the edit or write tool is not
+  a bash command any pattern reads, and neither is a write to `~/.config/go/env` through the edit or write tool,
+  which these bash patterns do not guard;
+- a go command whose word is built by a variable or a substitution (`$g test -exec x`), refused for git and gh by
+  the reviewer's word rules but not by these patterns, and a flag assembled from expansions (`-${x}exec`);
+- `go generate` and `go run`, which run code of the repository's own by design: they are the roles' work, and the
+  refusal reads flags, not what a package does.
