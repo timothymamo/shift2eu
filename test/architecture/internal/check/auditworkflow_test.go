@@ -1602,29 +1602,53 @@ func auditWithoutFinding(branch string) string {
 }
 
 // auditChecksum is one tool download of a download step: the job it runs in,
-// the name its error gives it, the env: variable that holds its pin and the file
-// the step writes the download to, which is the file it checksums.
+// the name its error gives it, the env: variable that holds its pin, the shell
+// variable the step writes it under and the file the step writes the download
+// to, which is the file it checksums.
 type auditChecksum struct {
-	job, tool, variable, file string
+	job, tool, variable, dir, file string
 }
 
 // auditChecksums are the accepted fixture's tool downloads, in the order the
-// steps run them: the checks job's five, the model job's three and the publish
-// job's one. Each download is one guard of its own, so a case per download is
+// steps run them: the checks job's eight, the model job's three and the publish
+// job's two. Each download is one guard of its own, so a case per download is
 // what holds every one of them: a step whose guard is required once would still
 // accept a download left bare. The two artifacts' zips are no tool pin: their
 // digest comes from artifact.json, the check's own output, and zipDigest holds
-// that check.
+// that check. The list is no hand list the check itself reads (issue #941): it is
+// what the cases below mutate, one download at a time.
 var auditChecksums = []auditChecksum{
-	{"checks", "gitleaks", "GITLEAKS_SHA256", "gitleaks.tar.gz"},
-	{"checks", "osv-scanner", "OSV_SCANNER_SHA256", "osv-scanner"},
-	{"checks", "zizmor", "ZIZMOR_SHA256", "zizmor.tar.gz"},
-	{"checks", "actionlint", "ACTIONLINT_SHA256", "actionlint.tar.gz"},
-	{"checks", "age", "AGE_SHA256", "age.tar.gz"},
-	{"model", "bubblewrap", "BUBBLEWRAP_DEB_SHA256", "bubblewrap.deb"},
-	{"model", "socat", "SOCAT_DEB_SHA256", "socat.deb"},
-	{"model", "age", "AGE_SHA256", "age.tar.gz"},
-	{"publish", "gitleaks", "GITLEAKS_SHA256", "gitleaks.tar.gz"},
+	auditDownloadGitleaks, auditDownloadOsvScanner, auditDownloadZizmor, auditDownloadActionlint,
+	auditDownloadChecksAge, auditDownloadScorecard, auditDownloadCosign, auditDownloadTrivy,
+	auditDownloadBubblewrap, auditDownloadSocat, auditDownloadModelAge,
+	auditDownloadPublishGitleaks, auditDownloadPublishAge,
+}
+
+// The accepted fixture's downloads, one per curl in its steps: each one's file,
+// the env: variable that holds its pin and the shell variable the step writes it
+// under. The publish job's age is the one download under a variable of its own,
+// ${dl}: a download's file is named the way its step names it, and a guard
+// naming another file is no guard of it (issue #941).
+var (
+	auditDownloadGitleaks        = auditChecksum{"checks", "gitleaks", "GITLEAKS_SHA256", "${RUNNER_TEMP}", "gitleaks.tar.gz"}
+	auditDownloadOsvScanner      = auditChecksum{"checks", "osv-scanner", "OSV_SCANNER_SHA256", "${RUNNER_TEMP}", "osv-scanner"}
+	auditDownloadZizmor          = auditChecksum{"checks", "zizmor", "ZIZMOR_SHA256", "${RUNNER_TEMP}", "zizmor.tar.gz"}
+	auditDownloadActionlint      = auditChecksum{"checks", "actionlint", "ACTIONLINT_SHA256", "${RUNNER_TEMP}", "actionlint.tar.gz"}
+	auditDownloadChecksAge       = auditChecksum{"checks", "age", "AGE_SHA256", "${RUNNER_TEMP}", "age.tar.gz"}
+	auditDownloadScorecard       = auditChecksum{"checks", "scorecard", "SCORECARD_SHA256", "${RUNNER_TEMP}", "scorecard.tar.gz"}
+	auditDownloadCosign          = auditChecksum{"checks", "cosign", "COSIGN_SHA256", "${RUNNER_TEMP}", "cosign"}
+	auditDownloadTrivy           = auditChecksum{"checks", "trivy", "TRIVY_SHA256", "${RUNNER_TEMP}", "trivy.tar.gz"}
+	auditDownloadBubblewrap      = auditChecksum{"model", "bubblewrap", "BUBBLEWRAP_DEB_SHA256", "${RUNNER_TEMP}", "bubblewrap.deb"}
+	auditDownloadSocat           = auditChecksum{"model", "socat", "SOCAT_DEB_SHA256", "${RUNNER_TEMP}", "socat.deb"}
+	auditDownloadModelAge        = auditChecksum{"model", "age", "AGE_SHA256", "${RUNNER_TEMP}", "age.tar.gz"}
+	auditDownloadPublishGitleaks = auditChecksum{"publish", "gitleaks", "GITLEAKS_SHA256", "${RUNNER_TEMP}", "gitleaks.tar.gz"}
+	auditDownloadPublishAge      = auditChecksum{"publish", "age", "AGE_SHA256", "${dl}", "age.tar.gz"}
+)
+
+// auditChecksumFile returns the file download d writes and checks, as the step
+// names it: the message a case expects names that same text.
+func auditChecksumFile(d auditChecksum) string {
+	return d.dir + "/" + d.file
 }
 
 // auditChecksumGuard returns download d's checksum check as the accepted fixture
@@ -1648,7 +1672,7 @@ func auditChecksumBare(d auditChecksum) string {
 // auditChecksumCheck is the comparison both forms are built from: the pin the
 // step's env: holds, the file the step downloaded, and sha256sum --check.
 func auditChecksumCheck(d auditChecksum) string {
-	return "echo \"${" + d.variable + "}  ${RUNNER_TEMP}/" + d.file + "\" | sha256sum --check --strict -"
+	return "echo \"${" + d.variable + "}  " + auditChecksumFile(d) + "\" | sha256sum --check --strict -"
 }
 
 // checksumsOf returns the downloads of the job's steps, in the order the steps
@@ -1694,6 +1718,61 @@ var auditChecksumBreakages = []struct {
 	{"run together onto the echo's line", func(d auditChecksum) string {
 		return joinedBranch(auditChecksumGuard(d))
 	}},
+}
+
+// auditDownloadUses are the accepted shape's downloads whose line that uses the
+// file a guard checks is a line of its own in one place, with that line: the tar
+// that unpacks the download, the dpkg that installs the deb and the install that
+// puts the binary on PATH (issue #941). A guard moved below its own use refuses
+// nothing the step then unpacks, installs or runs, so the file reaches the
+// runner's PATH whether or not it matches its pin. The two gitleaks downloads are
+// no row here: the checks and publish jobs' tar lines are one text.
+var auditDownloadUses = []struct {
+	download auditChecksum
+	use      string
+}{
+	{auditDownloadOsvScanner, `install -m 0755 "${RUNNER_TEMP}/osv-scanner" "${bin}/osv-scanner"`},
+	{auditDownloadZizmor, `tar -C "${bin}" -xzf "${RUNNER_TEMP}/zizmor.tar.gz" zizmor`},
+	{auditDownloadActionlint, `tar -C "${bin}" -xzf "${RUNNER_TEMP}/actionlint.tar.gz" actionlint`},
+	{auditDownloadChecksAge, `tar -C "${RUNNER_TEMP}" -xzf "${RUNNER_TEMP}/age.tar.gz"`},
+	{auditDownloadScorecard, `tar -C "${bin}" -xzf "${RUNNER_TEMP}/scorecard.tar.gz" scorecard`},
+	{auditDownloadCosign, `install -m 0755 "${RUNNER_TEMP}/cosign" "${bin}/cosign"`},
+	{auditDownloadTrivy, `tar -C "${bin}" -xzf "${RUNNER_TEMP}/trivy.tar.gz" trivy`},
+	{auditDownloadBubblewrap, `sudo dpkg -i "${RUNNER_TEMP}/bubblewrap.deb"`},
+	{auditDownloadSocat, `sudo dpkg -i "${RUNNER_TEMP}/socat.deb"`},
+	{auditDownloadModelAge, `tar -C "${RUNNER_TEMP}/downloads" -xzf "${RUNNER_TEMP}/age.tar.gz" age/age`},
+	{auditDownloadPublishAge, `tar -C "${dl}" -xzf "${dl}/age.tar.gz" age/age`},
+}
+
+// auditDownloadWrongFiles are the guards that name another file than the curl
+// they follow wrote: the copy of a neighbour's check in a download's place, and a
+// file no curl of the step writes at all. Neither is a guard of the download,
+// whatever pin it compares (issue #941).
+var auditDownloadWrongFiles = []struct {
+	name     string
+	download auditChecksum
+	check    string
+}{
+	{
+		name:     "the checks job's scorecard guard naming trivy's file and pin",
+		download: auditDownloadScorecard,
+		check:    auditChecksumCheck(auditDownloadTrivy),
+	},
+	{
+		name:     "the checks job's cosign guard naming a file no curl of the step writes",
+		download: auditDownloadCosign,
+		check:    "echo \"${COSIGN_SHA256}  ${RUNNER_TEMP}/cosign-linux-amd64\" | sha256sum --check --strict -",
+	},
+}
+
+// auditGuardAfterUse returns doc with download d's guard taken out of its place
+// and put back below use, the line that uses the file the guard checks.
+func auditGuardAfterUse(t *testing.T, doc string, d auditChecksum, use string) string {
+	t.Helper()
+
+	doc = mutate(t, doc, auditChecksumGuard(d), "")
+
+	return mutate(t, doc, use+"\n", use+"\n"+auditChecksumGuard(d))
 }
 
 // Issue #944's anchors: the checks job reads go.mod's Go once, puts the toolchain
@@ -4970,6 +5049,37 @@ func TestAuditWorkflow(t *testing.T) {
 			name:     "the " + download.job + " job's " + download.tool + " download without its checksum guard",
 			workflow: breakChecksums(t, acceptedWorkflow, []auditChecksum{download}, auditChecksumBare),
 			wantIn:   "sha256sum",
+		})
+	}
+
+	// Every curl in a step is a guarded download, whatever tool it fetches
+	// (issue #941): the check derives the workflow's downloads from the curls
+	// themselves, so no hand list of tool names leaves a later one's guard held by
+	// no rule. A download the step then unpacks, installs or runs is the release
+	// its pin covers only while the guard sits between the curl and the file's
+	// first use, and names that same file. Each case changes one download of the
+	// accepted shape and must draw a message naming the file the curl wrote.
+	for _, download := range auditChecksums {
+		tests = append(tests, auditWorkflowCase{
+			name:     "the " + download.job + " job's " + download.tool + " download with no checksum guard at all",
+			workflow: mutate(t, acceptedWorkflow, auditChecksumGuard(download), ""),
+			wantIn:   "downloads " + auditChecksumFile(download) + " and checks it against no pin",
+		})
+	}
+
+	for _, use := range auditDownloadUses {
+		tests = append(tests, auditWorkflowCase{
+			name:     "the " + use.download.job + " job's " + use.download.tool + " guard moved below the line that uses the file",
+			workflow: auditGuardAfterUse(t, acceptedWorkflow, use.download, use.use),
+			wantIn:   "checks the checksum of " + auditChecksumFile(use.download) + " after the step uses it",
+		})
+	}
+
+	for _, wrong := range auditDownloadWrongFiles {
+		tests = append(tests, auditWorkflowCase{
+			name:     wrong.name,
+			workflow: mutate(t, acceptedWorkflow, auditChecksumCheck(wrong.download), wrong.check),
+			wantIn:   "downloads " + auditChecksumFile(wrong.download) + " and checks it against no pin",
 		})
 	}
 

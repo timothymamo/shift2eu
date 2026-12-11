@@ -161,6 +161,24 @@ jobs:
           fi
           tar -C "${RUNNER_TEMP}" -xzf "${RUNNER_TEMP}/age.tar.gz"
           install -m 0755 "${RUNNER_TEMP}/age/age" "${bin}/age"
+          curl -fsSLo "${RUNNER_TEMP}/scorecard.tar.gz" "https://github.com/ossf/scorecard/releases/download/${SCORECARD_VERSION}/scorecard_${SCORECARD_VERSION#v}_linux_amd64.tar.gz"
+          if ! echo "${SCORECARD_SHA256}  ${RUNNER_TEMP}/scorecard.tar.gz" | sha256sum --check --strict -; then
+            echo "::error title=Audit checks::scorecard's checksum differs from its pin: see runbook step 11"
+            exit 1
+          fi
+          tar -C "${bin}" -xzf "${RUNNER_TEMP}/scorecard.tar.gz" scorecard
+          curl -fsSLo "${RUNNER_TEMP}/cosign" "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-amd64"
+          if ! echo "${COSIGN_SHA256}  ${RUNNER_TEMP}/cosign" | sha256sum --check --strict -; then
+            echo "::error title=Audit checks::cosign's checksum differs from its pin: see runbook step 11"
+            exit 1
+          fi
+          install -m 0755 "${RUNNER_TEMP}/cosign" "${bin}/cosign"
+          curl -fsSLo "${RUNNER_TEMP}/trivy.tar.gz" "https://github.com/aquasecurity/trivy/releases/download/${TRIVY_VERSION}/trivy_${TRIVY_VERSION#v}_Linux-64bit.tar.gz"
+          if ! echo "${TRIVY_SHA256}  ${RUNNER_TEMP}/trivy.tar.gz" | sha256sum --check --strict -; then
+            echo "::error title=Audit checks::trivy's checksum differs from its pin: see runbook step 11"
+            exit 1
+          fi
+          tar -C "${bin}" -xzf "${RUNNER_TEMP}/trivy.tar.gz" trivy
           # go.mod's go line, read in the checkout at run time (issues #687 and #713): the workflow names no Go
           # version of its own, and every later scan of the module is held to this one.
           gomod_go="$(GOWORK=off go list -m -f '{{.GoVersion}}')"
@@ -2041,6 +2059,10 @@ jobs:
       - name: Download the pinned tools and verify their checksums
         timeout-minutes: 10
         env:
+          # renovate: datasource=github-releases depName=FiloSottile/age
+          AGE_VERSION: v1.3.1
+          # renovate: datasource=github-release-attachments depName=FiloSottile/age digestVersion=v1.3.1
+          AGE_SHA256: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
           # renovate: datasource=github-releases depName=gitleaks/gitleaks
           GITLEAKS_VERSION: v8.30.0
           # renovate: datasource=github-release-attachments depName=gitleaks/gitleaks digestVersion=v8.30.0
@@ -2048,7 +2070,8 @@ jobs:
         run: |
           set -euo pipefail
           bin="${RUNNER_TEMP}/bin"
-          mkdir -p "${bin}"
+          dl="${RUNNER_TEMP}/downloads"
+          mkdir -p "${bin}" "${dl}"
           echo "${bin}" >> "${GITHUB_PATH}"
           curl -fsSLo "${RUNNER_TEMP}/gitleaks.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION#v}_linux_x64.tar.gz"
           if ! echo "${GITLEAKS_SHA256}  ${RUNNER_TEMP}/gitleaks.tar.gz" | sha256sum --check --strict -; then
@@ -2056,6 +2079,13 @@ jobs:
             exit 1
           fi
           tar -C "${bin}" -xzf "${RUNNER_TEMP}/gitleaks.tar.gz" gitleaks
+          curl -fsSLo "${dl}/age.tar.gz" "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION#v}-linux-amd64.tar.gz"
+          if ! echo "${AGE_SHA256}  ${dl}/age.tar.gz" | sha256sum --check --strict -; then
+            echo "::error title=Audit publish::age's checksum differs from its pin: see runbook step 11"
+            exit 1
+          fi
+          tar -C "${dl}" -xzf "${dl}/age.tar.gz" age/age
+          install -m 0755 "${dl}/age/age" "${bin}/age"
       - name: List the run's artifacts and download the model's ciphertext
         timeout-minutes: 5
         env:
