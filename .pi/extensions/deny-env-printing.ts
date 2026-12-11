@@ -29,8 +29,10 @@
  *   which set what the user manager runs, the notifier's timer among them (issue #754, ADR 0051); a read of
  *   them stays allowed, and the same for ~/.config/go, the go command's environment directory (issue #957). For
  *   these write checks the path is read twice, as written and with the links of its deepest existing ancestor
- *   resolved, so a link made earlier to one of the directories is the directory (finding Q); a path whose ancestor
- *   cannot be resolved for a reason other than its absence is refused. The other checks are lexical.
+ *   resolved, so a link made earlier to one of the directories is the directory (finding Q), a dangling link
+ *   followed to its target (finding X, at most 40 links); a path whose ancestor cannot be resolved for a reason
+ *   other than its absence is refused, while a guarded directory that cannot be resolved is read as written
+ *   (finding AF). The other checks are lexical.
  *
  * The patterns are data, pinned by test/architecture/pienvdeny_test.go, and are written to the syntax Go's
  * RE2 and JavaScript share (no lookaround, no backreference, no inline flag).
@@ -45,7 +47,7 @@
  * at run time on the module whose behaviour it guards.
  */
 
-import { readFileSync, realpathSync } from "node:fs";
+import { lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -207,23 +209,70 @@ function resolvePath(path: string, cwd: string): string {
 // realPath resolves the symlinks of a write tool's path (issue #957, round 3's audit, finding Q): the deepest
 // ancestor that exists is resolved with realpathSync and the part below it, which does not exist yet, is joined
 // back on, so a link made earlier to a guarded directory (`ln -s ~/.config/go /tmp/l`, then a write of /tmp/l/env)
-// is read as the directory it points to. Only ENOENT walks up one level; any other failure (ELOOP, EACCES, ENOTDIR)
-// throws, and the handler refuses the call rather than guess where the write would land.
+// is read as the directory it points to. A component that does not exist but is a link (a dangling link, round 4's
+// audit, finding X: `ln -s ~/.config/go/env /tmp/d`, then a write of /tmp/d) is replaced by its target, read with
+// readlinkSync and resolved against the link's directory, and the walk starts again from there: the write lands where
+// the link points, which realpathSync alone never reports for a target that does not exist yet. At most maxLinkHops
+// links are followed so, as the kernel's own limit does, and the call is refused past them. Only ENOENT walks up one
+// level; any other failure (ELOOP, EACCES, ENOTDIR) throws, and the handler refuses the call rather than guess where
+// the write would land.
+const maxLinkHops = 40;
+
+function errorCode(error: unknown): unknown {
+	return (error as { code?: unknown } | undefined)?.code;
+}
+
 function realPath(absolute: string): string {
 	const missing: string[] = [];
 	let current = absolute;
+	let hops = 0;
 	for (;;) {
 		try {
 			return join(realpathSync(current), ...missing.reverse());
 		} catch (error) {
+			if (errorCode(error) !== "ENOENT") {
+				throw error;
+			}
+
+			let link = false;
+			try {
+				link = lstatSync(current).isSymbolicLink();
+			} catch (lstatError) {
+				if (errorCode(lstatError) !== "ENOENT") {
+					throw lstatError;
+				}
+			}
+
+			if (link) {
+				hops++;
+				if (hops > maxLinkHops) {
+					throw new Error(`more than ${maxLinkHops} links to follow from ${absolute}`);
+				}
+
+				current = resolve(dirname(current), readlinkSync(current));
+				continue;
+			}
+
 			const parent = dirname(current);
-			if ((error as { code?: unknown } | undefined)?.code !== "ENOENT" || parent === current) {
+			if (parent === current) {
 				throw error;
 			}
 
 			missing.push(basename(current));
 			current = parent;
 		}
+	}
+}
+
+// safeRealPath resolves a guarded directory's spelling as realPath does, and falls back to the spelling as written when
+// it cannot be resolved (round 4's review, finding AF): a link loop or an unreadable directory at ~/.config would
+// otherwise throw for every write and edit of the session, which the handler refuses, while a write under the
+// directory is still refused by the path's own text and by the target's strict resolution.
+function safeRealPath(directory: string): string {
+	try {
+		return realPath(directory);
+	} catch {
+		return directory;
 	}
 }
 
@@ -369,22 +418,28 @@ export default function (pi: ExtensionAPI) {
 						if (writeTools.has(event.toolName)) {
 							// Both the path as written and the path its links resolve to, against both spellings of each
 							// guarded directory: a link to the directory is the directory (finding Q), and the home
-							// directory may itself sit behind a link (/tmp on macOS is /private/tmp).
-							const targets = [absolute, realPath(absolute)];
-							const guarded = (directory: string) => {
-								const spellings = [directory, realPath(directory)];
-								return targets.some((target) => spellings.some((spelling) => under(target, spelling)));
+							// directory may itself sit behind a link (/tmp on macOS is /private/tmp). A guarded spelling that
+							// cannot be resolved is read as written (finding AF), and the path as written is checked before
+							// its resolution, which throws on a link it cannot follow and so refuses the call (finding X).
+							const guardedReason = (targets: string[]) => {
+								const guarded = (directory: string) => {
+									const spellings = [directory, safeRealPath(directory)];
+									return targets.some((target) => spellings.some((spelling) => under(target, spelling)));
+								};
+
+								if (
+									systemdUserRuntimeDirectories.some(guarded) ||
+									systemdUserHomeDirectories.some((directory) => guarded(join(homedir(), directory)))
+								) {
+									return systemdUserReason;
+								}
+
+								return guarded(join(homedir(), goEnvHomeDirectory)) ? goEnvReason : undefined;
 							};
 
-							if (
-								systemdUserRuntimeDirectories.some(guarded) ||
-								systemdUserHomeDirectories.some((directory) => guarded(join(homedir(), directory)))
-							) {
-								return { block: true, reason: systemdUserReason };
-							}
-
-							if (guarded(join(homedir(), goEnvHomeDirectory))) {
-								return { block: true, reason: goEnvReason };
+							const writeReason = guardedReason([absolute]) ?? guardedReason([realPath(absolute)]);
+							if (writeReason !== undefined) {
+								return { block: true, reason: writeReason };
 							}
 						}
 
