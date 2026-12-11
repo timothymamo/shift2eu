@@ -82,7 +82,10 @@ type cosignPinMutation struct {
 // out, a refusal branch that no longer refuses, a flag moved out of the command
 // that needs it, a job or a step that may not fail, a second checkout that keeps
 // its credentials, a trigger weakened, a shell without its options and an
-// installer that installs another cosign.
+// installer that installs another cosign. Review round 4's copies add the two
+// ways a check still runs and still refuses nothing: a verify-blob command that
+// is no longer the command the workflow writes, and a script that ends green or
+// carries on from a command that failed (review round 4, B).
 func cosignPinMutations(t *testing.T, doc string) []cosignPinMutation {
 	t.Helper()
 
@@ -152,6 +155,40 @@ func cosignPinMutations(t *testing.T, doc string) []cosignPinMutation {
 			name: "a cosign-release override on the installer",
 			doc:  cosignPinReplaced(t, doc, installer, installer+"        with:\n          cosign-release: v3.1.5\n"),
 			want: "cosign-release",
+		},
+		// The verify-blob command is pinned whole: a command chained after it, a
+		// flag added to it or another positional argument makes it a check of
+		// another command than the one the workflow writes, whatever text of the
+		// original it still holds (review round 4, B1).
+		{
+			name: "a || true appended to the verify-blob command",
+			doc:  cosignPinReplaced(t, doc, `"${dir}/${sums}"; then`, `"${dir}/${sums}" || true; then`),
+			want: "want exactly",
+		},
+		{
+			name: "an --insecure-ignore-tlog flag added to the verify-blob command",
+			doc:  cosignPinReplaced(t, doc, cosignPinIdentityFlag+"\\\n", cosignPinIdentityFlag+"\\\n            --insecure-ignore-tlog \\\n"),
+			want: "--insecure-ignore-tlog",
+		},
+		{
+			name: "a second positional argument on the verify-blob command",
+			doc:  cosignPinReplaced(t, doc, `"${dir}/${sums}"; then`, `"${dir}/${sums}" extra; then`),
+			want: "want exactly",
+		},
+		// A step that ends green, or that carries on from a command that failed,
+		// refuses nothing: no exit 0 and no || true and no || : belongs anywhere in
+		// the script (review round 4, B2).
+		{
+			name: "an exit 0 before the first guard",
+			doc:  cosignPinReplaced(t, doc, cosignPinGuards[0].first, "          exit 0\n          "+cosignPinGuards[0].first),
+			want: "ends the step green",
+		},
+		{
+			name: "a || true appended to the asset's checksum check",
+			doc: cosignPinReplaced(t, doc,
+				`${dir}/${asset}" | sha256sum --check --strict -; then`,
+				`${dir}/${asset}" | sha256sum --check --strict - || true; then`),
+			want: "carries on from a command that failed",
 		},
 	}
 }
@@ -480,6 +517,27 @@ func cosignPinRefusals(raw []byte) []string {
 		fail("%s's script starts %q, want set -euo pipefail: an unset variable or a failing command before the last guard would carry on into the next check (ADR 0040, issue #943)", cosignPinWorkflow, first)
 	}
 
+	// A script that can carry on from a command that failed verifies nothing: an
+	// exit 0 anywhere ends the step green, and a || true or || : anywhere
+	// swallows the failure of the command before it, so a guard that found the
+	// worst still reports a pass (review round 4, B2). Both are read outside
+	// quotes: the accepted script's assignment on the line that reads the pin
+	// holds a || true of its own inside "$(...)", whose failure the guard below
+	// it reads, so that one carries nothing on.
+	for _, line := range commands {
+		run := cosignPinUnquoted(line)
+
+		if strings.Contains(run, "exit 0") {
+			fail("%s's run: script holds %q: an exit 0 ends the step green, so a check that found the worst reports a pass (ADR 0040, issue #943)",
+				cosignPinWorkflow, strings.TrimSpace(line))
+		}
+
+		if cosignPinCarryOn.MatchString(run) {
+			fail("%s's run: script holds %q: a || true or || : carries on from a command that failed, so the check that failed still passes the step (ADR 0040, issue #943)",
+				cosignPinWorkflow, strings.TrimSpace(line))
+		}
+	}
+
 	for _, want := range []struct {
 		name string
 		text string
@@ -503,13 +561,33 @@ func cosignPinRefusals(raw []byte) []string {
 }
 
 // cosignPinGuard is one check of the script: name says what it checks, first is
-// the head of the line its if stands on, and holds are the words the command
-// itself must carry (review round 3, A2 and A3).
+// the head of the line its if stands on, and want is the whole command the guard
+// runs, whole, when its \ continuations make the command more than one line. A
+// guard of one line is its own line and sets no want: the command it must run is
+// that line, whole (review round 3, A2 and A3; review round 4, B1).
 type cosignPinGuard struct {
 	name  string
 	first string
-	holds []string
+	want  string
 }
+
+// command returns the whole command guard must run.
+func (g cosignPinGuard) command() string {
+	if g.want != "" {
+		return g.want
+	}
+
+	return g.first
+}
+
+// cosignPinVerifyBlobCommand is the verify-blob command as cosign-pin.yml joins
+// it over its \ continuations: pinned whole, so a flag added to it, one moved
+// out of it, another positional argument or a command chained after it is
+// another command than the one the workflow writes, whatever text of it a
+// looser check would still find (review round 4, B1).
+const cosignPinVerifyBlobCommand = `if ! cosign verify-blob --bundle "${dir}/${sums}.sigstore.json" ` +
+	`--certificate-identity keyless@projectsigstore.iam.gserviceaccount.com ` +
+	`--certificate-oidc-issuer https://accounts.google.com "${dir}/${sums}"; then`
 
 // cosignPinGuards are the script's checks, each held together with the branch
 // that refuses what it finds: the if ...; then line, the echo "::error ..." line
@@ -529,11 +607,7 @@ var cosignPinGuards = []cosignPinGuard{
 	{
 		name:  "the checksums file is verified with its Sigstore bundle",
 		first: "if ! cosign verify-blob",
-		holds: []string{
-			`--bundle "${dir}/${sums}.sigstore.json"`,
-			"--certificate-identity keyless@projectsigstore.iam.gserviceaccount.com",
-			"--certificate-oidc-issuer https://accounts.google.com",
-		},
+		want:  cosignPinVerifyBlobCommand,
 	},
 	{
 		name:  "the signed file holds this version's sbom line",
@@ -559,9 +633,11 @@ var cosignPinGuards = []cosignPinGuard{
 
 // cosignPinCheckGuard holds one guard of the script, read from code, to its
 // command and to the refusal branch right after it. The command is the if's own
-// line and every line its \ continuations carry, joined: a flag on one of those
-// lines is a flag of the command, and one anywhere else in the step is not
-// (review round 3, A2 and A3).
+// line and every line its \ continuations carry, joined, and it must be the
+// whole command the guard is written as: a flag on one of those lines is a flag
+// of the command, one anywhere else in the step is not, and one that is no part
+// of the command the workflow writes is another check (review round 3, A2 and
+// A3; review round 4, B1).
 func cosignPinCheckGuard(fail func(string, ...any), code string, guard cosignPinGuard) {
 	command, after, found := cosignPinCommand(code, guard.first)
 	if !found {
@@ -570,16 +646,9 @@ func cosignPinCheckGuard(fail func(string, ...any), code string, guard cosignPin
 		return
 	}
 
-	if !strings.HasSuffix(command, "; then") {
-		fail("%s's guard %q ends %q, want one if ...; then command: %s (ADR 0040, issue #943)", cosignPinWorkflow, guard.first, command, guard.name)
-
-		return
-	}
-
-	for _, holds := range guard.holds {
-		if !strings.Contains(command, holds) {
-			fail("%s's guard %q does not hold %q inside the command it runs: %s (ADR 0040, issue #943)", cosignPinWorkflow, guard.first, holds, guard.name)
-		}
+	if want := guard.command(); command != want {
+		fail("%s's guard %q runs %q, want exactly %q: the command is the check the workflow runs, so a flag added to it, one moved out of it, another positional argument or a command chained after it makes it another check (ADR 0040, issue #943)",
+			cosignPinWorkflow, guard.first, command, want)
 	}
 
 	if !cosignPinBranchHolds(after) {
@@ -641,6 +710,38 @@ func cosignPinBranchHolds(after []string) bool {
 	default:
 		return kept[2] == "fi"
 	}
+}
+
+// cosignPinCarryOn matches a || that swallows the failure of the command before
+// it: || true and || : (review round 4, B2).
+var cosignPinCarryOn = regexp.MustCompile(`\|\|[ \t]*(?:true|:)(?:\z|[^A-Za-z0-9_])`)
+
+// cosignPinUnquoted returns line with every single- and double-quoted span taken
+// out, so a scan of what it returns reads the words the shell runs and no text
+// of a message: the accepted script's "$(...)" on the line that reads the pin
+// holds a || true whose failure the guard below reads, and an error message
+// names words that must not be refused as code (review round 4, B2).
+func cosignPinUnquoted(line string) string {
+	var kept strings.Builder
+
+	var quote byte
+
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+
+		switch {
+		case quote == 0 && (c == '\'' || c == '"'):
+			quote = c
+		case quote != 0 && c == '\\' && quote == '"':
+			i++ // the escaped byte is no quote and no code of its own
+		case quote != 0 && c == quote:
+			quote = 0
+		case quote == 0:
+			kept.WriteByte(c)
+		}
+	}
+
+	return kept.String()
 }
 
 // cosignPinCode returns the script's code, every whole comment line dropped: a
