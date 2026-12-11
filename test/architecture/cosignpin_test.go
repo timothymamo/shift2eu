@@ -773,8 +773,12 @@ var cosignPinCarryOn = regexp.MustCompile(`\|\|[ \t]*(?:true|:)(?:\z|[^A-Za-z0-9
 
 // cosignPinSetPlus matches a set +... as a command of its own: set +e, set +o
 // errexit and set +o pipefail each turn one of set -euo pipefail's options back
-// off, wherever in the script they stand (review round 5, B2).
-var cosignPinSetPlus = regexp.MustCompile(`(?:^|[\s;&|(])set[ \t]+\+`)
+// off, wherever in the script they stand (review round 5, B2). A + flag needs no
+// word of its own either: set -u +e and set -o nounset +o errexit turn an option
+// on and another off in one command, so the scan reads past the - flags before
+// the + word (issue #943's last audit finding, as shellOptionOff in
+// test/architecture/internal/check/auditworkflow.go reads it).
+var cosignPinSetPlus = regexp.MustCompile(`(?:^|[\s;&|(])set[ \t]+(?:[^\n;&|#]*[ \t])?\+[A-Za-z]`)
 
 // cosignPinUnquoted returns line with every single- and double-quoted span taken
 // out, so a scan of what it returns reads the words the shell runs and no text
