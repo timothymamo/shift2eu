@@ -2115,8 +2115,9 @@ bytes that hold no newline, separator or quote, then up to eight pieces, each a 
 quoted `|`, `;` or `&` inside it included, `go test -run 'A|B' -exec x`) or a backslash-newline, followed by up to
 512 more such bytes, then optionally the start of a quoted string read up to 512 bytes inside it (the flag inside a
 quoted value: `-ldflags='-linkmode=external -extld=./x'`, `GOFLAGS='-mod=mod -toolexec=x'`). The pieces nest as
-optional groups, `(piece(piece(...)?)?)?`, rather than repeat: each piece starts with the quote or backslash the
-bytes before it cannot hold, so the engine has one way through a command, and no group repeat exceeds the bound of
+optional groups, `(piece(piece(...)?)?)?`, rather than repeat: each piece starts with a quote the bytes before it
+cannot hold (a backslash-newline is pinned by the newline, which they cannot hold either), and every repeat is
+bounded, so each start position reads at most a fixed number of bytes, and no group repeat exceeds the bound of
 eight that `TestPiEnvDenyListPatternsCannotBacktrackWithoutBound` holds (Go's own parser also refuses a nested
 repeat count over 1000, so a `{0,8}` around a `{0,512}` is no regular expression there). An unquoted separator still
 ends the segment, so `go env GOMODCACHE && wc -w f` and `go build ./... && find . -exec grep x {} +` stay allowed.
@@ -2175,11 +2176,56 @@ What a regex cannot reach, and stays open:
   to the refused table and amends this list;
 - a `GOFLAGS` set without an assignment the pattern reads, through `read`, `printf -v`, `declare` with a built name
   or a value assembled from variables (issue #955), and likewise a `GOENV` or `XDG_CONFIG_HOME` set that way;
-- the env file by a path no pattern spells: a glob (`~/.config/go/en?`, `~/.config/go/e*`, `~/.config/g?/env`), a
-  `cd ~/.config/go && printf x > env`, or more than eight path segments between `.config` and `go`;
+- the env file by a path no pattern spells: the `g?` glob in the directory's own name
+  (`printf x > ~/.config/g?/env`), more than eight path segments between `.config` and `go`, and an archive whose
+  member path is the file, unpacked with `-C` above it (`tar -C ~/.config -xf /tmp/go.tar`), which names no path
+  of the file on the command line; the first and the last are pinned as allowed in `acceptedLimits`. The
+  `~/.config/go/en?` and `~/.config/go/e*` globs and a `cd ~/.config/go && printf x > env`, which an earlier
+  version of this list named here as beyond any linear pattern, are refused since round 3: `patterns[60]` reads
+  the directory itself;
 - a hook flag fed through `xargs` or standard input (`printf -- -exec=/tmp/x | xargs go test ./...`), where the
   flag is no word of the command line, and a glob that matches a file named `-exec` (`go test -exe? ...`);
 - a go command whose word is built by a variable or a substitution (`$g test -exec x`), refused for git and gh by
   the reviewer's word rules but not by these patterns, and a flag assembled from expansions (`-${x}exec`);
 - `go generate` and `go run`, which run code of the repository's own by design: they are the roles' work, and the
   refusal reads flags, not what a package does.
+
+**Round 3 (the review's and the audit's findings N to S).** Each change passes the shape check with no exception,
+and Go and node give every row the same answer.
+
+- The directory (finding N). `patterns[60]` reads `~/.config/go` itself, the scope the extension refuses, instead
+  of `~/.config/go/env`: after `.config` and up to eight segments, the word `go` (quotes, backslashes and `$` between
+  its letters) followed by `/`, or by an optional `.` and the end, a blank, a separator, `(`, `)`, `<`, `>`, a
+  backtick, `,` or `}`. So a copy, move, install, link or `rsync` into the directory (`cp x ~/.config/go/`,
+  `mv x ~/.config/go`, `cp -t ~/.config/go x`, `ln -s x ~/.config/go/`, `cp x ~/.config/go/.`), a
+  `cd ~/.config/go && printf x > env` and a glob after it (`~/.config/go/e*`) are refused, while a directory whose
+  name only begins with `go` (`~/.config/gopls`, `~/.config/go-1.2/x`) is not, and `go env GOENV` names no path.
+  Accepted false refusals: every read of the directory or the file on a command line, `ls ~/.config/go` and
+  `cat ~/.config/go/env` included, since the pattern cannot tell a read from a write; the read tool reads it.
+- The computed path (finding O). A new `patterns[62]`: a `$(` or a backtick, then `go env` (options and quotes as in
+  `patterns[59]`) and `GOENV` within 512 bytes of the same substitution, so `cp x "$(go env GOENV)"`,
+  ``cp x "`go env GOENV`"``, `cat x >> $(go env GOENV)` and `g=$(go env GOENV); cp x $g` are refused. The plain
+  `go env GOENV` stays allowed: only a substitution around it hands the path to another command.
+- The redirection (finding P). The piece alternation of `patterns[57]`, `[58]` and `[59]` takes a redirection's
+  `&` too, `[<>]&[0-9-]?` (`2>&1`, `>&2`, `<&-`) or `&>>?`, so the segment no longer ends at it and a hook flag or a
+  writer behind it is read (`go test 2>&1 -exec x`, `go env 2>&1 -w CC=x`, `go test &>/dev/null -exec x`); each
+  redirection counts as one of the eight pieces. The writers' end class in `[58]` and `[59]` adds `<` and `>`, so
+  `go env -w>/dev/null CC=x` and `GOFLAGS=-w>/dev/null go env CC=x` are refused. The redirections the roles run stay
+  allowed: `go test ./... 2>&1`, `go build ./... >/dev/null 2>&1`, `go test ./... 2>&1 | tee /tmp/log`,
+  `make test 2>&1`.
+- The link (finding Q). The extension's write and edit check reads a path twice: as written, and with the links of
+  its deepest existing ancestor resolved by `realpathSync` (the part that does not exist yet joined back on), and
+  compares both with both spellings of each guarded directory, `~/.config/go` and the systemd user directories. So a
+  write of `/tmp/l/env` after `ln -s ~/.config/go /tmp/l`, of `/tmp/c/go/env` after `ln -s ~/.config /tmp/c`, or of
+  a unit through a link to `~/.config/systemd/user` is refused. A path whose ancestor cannot be resolved for a reason
+  other than its absence (a loop, a denied directory) is refused rather than guessed at. The bash list cannot follow
+  a link: `ln -s ~/.config /tmp/c` stays allowed in bash, which is why the check sits in the file tools; a bash
+  write through such a link (`printf x > /tmp/c/go/env`) is refused by `patterns[60]` only where the command still
+  spells `.config` and `go`.
+- The bounds pinned (finding R). Beside the 600-byte unquoted `-run` value, `acceptedLimits` pins ten quoted pieces
+  before the hook flag (two more than the eight the alternation counts) and a 600-byte quoted `-run` value, and the
+  two forms above that stay open, `printf x > ~/.config/g?/env` and `tar -C ~/.config -xf /tmp/go.tar`, all allowed.
+- The assignment's text (finding S). `patterns[61]` is kept as it is: it refuses any text that spells `GOENV=` or
+  `XDG_CONFIG_HOME=`, a search for it included (`rg -n 'GOENV=' docs/`, a commit message naming one), an accepted
+  false refusal. Anchoring it at a command's start would let `env 'GOENV=...'` and its kin through; the list's reason
+  says to search with the grep tool.
