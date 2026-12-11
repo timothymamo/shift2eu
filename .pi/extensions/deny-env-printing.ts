@@ -224,6 +224,45 @@ function errorCode(error: unknown): unknown {
 	return (error as { code?: unknown } | undefined)?.code;
 }
 
+// followLink reads a dangling link's target as the kernel does: component by component, from the directory the link
+// really lives in (round 5's audit, finding AJ: that directory may itself be reached through a link), or from the root
+// for an absolute target. A `..` is the parent of the real directory reached so far, never a lexical step back over
+// the text before it (round 6's audit, finding M1: in `x/../go/env`, with x a link to ~/.config/a, the kernel climbs
+// out of ~/.config/a into ~/.config, where a lexical reading stays beside the link). A component that exists is
+// resolved with realpathSync, so a link among the target's components is followed too. From the first component that
+// does not exist the rest is joined on as written and handed back to realPath's walk, which follows a dangling link
+// among them; a `..` after that component throws, and the handler refuses the call: the kernel cannot pass through a
+// directory that does not exist, so no such write lands, and guessing where it would is not the check's to do.
+function followLink(link: string): string {
+	const target = readlinkSync(link);
+	let base = target.startsWith("/") ? "/" : realpathSync(dirname(link));
+	const parts = target.split("/").filter((part) => part !== "" && part !== ".");
+	for (let i = 0; i < parts.length; i++) {
+		const part = parts[i];
+		if (part === "..") {
+			base = dirname(base);
+			continue;
+		}
+
+		try {
+			base = realpathSync(join(base, part));
+		} catch (error) {
+			if (errorCode(error) !== "ENOENT") {
+				throw error;
+			}
+
+			const rest = parts.slice(i);
+			if (rest.includes("..")) {
+				throw new Error(`the target of ${link} climbs out of ${join(base, part)}, which does not exist`);
+			}
+
+			return join(base, ...rest);
+		}
+	}
+
+	return base;
+}
+
 function realPath(absolute: string): string {
 	const missing: string[] = [];
 	let current = absolute;
@@ -251,9 +290,7 @@ function realPath(absolute: string): string {
 					throw new Error(`more than ${maxLinkHops} links to follow from ${absolute}`);
 				}
 
-				// The link's own directory may pass through a link too: the kernel reads a relative target against the
-				// directory the link really lives in, so it is resolved first (round 5's audit, finding AJ).
-				current = resolve(realpathSync(dirname(current)), readlinkSync(current));
+				current = followLink(current);
 				continue;
 			}
 
