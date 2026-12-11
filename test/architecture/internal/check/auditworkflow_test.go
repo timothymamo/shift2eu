@@ -1,6 +1,7 @@
 package check_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -5183,9 +5184,18 @@ func auditRequireNewRefusal(t *testing.T, accepted, got, wantAny []string, what 
 // auditRequireNewRefusalOf fails unless got draws a message accepted does not that holds every string of
 // want in one message: the case's rule and the step and line it names, so a case cannot pass for another
 // rule's refusal of the same line, nor for two refusals of which one names the step and the other the line
-// (issue #847, item 2 and its review findings).
-func auditRequireNewRefusalOf(t *testing.T, accepted, got, want []string, what string) {
+// (issue #847, item 2 and its review findings). A want that names nothing decides nothing, so a case whose
+// want is empty fails too: every message holds the empty string, and such a case would pass for any new
+// refusal at all (issue #941). It takes a testing.TB rather than a *testing.T so that
+// TestAuditRequireNewRefusalOfGuardsItsWant can hold both of its guards with a fake.
+func auditRequireNewRefusalOf(t testing.TB, accepted, got, want []string, what string) {
 	t.Helper()
+
+	if len(want) == 0 {
+		t.Fatalf("%s: want holds no string, so the case cannot fail: name the want text the rule states (issue #941)", what)
+
+		return
+	}
 
 	// Every message holds the empty string, so a want text that is empty passes for any new refusal at all:
 	// the case cannot fail, which is no case. A mistyped RecordAndVerifyStepWants key reads "" (issue
@@ -5215,6 +5225,69 @@ func auditRequireNewRefusalOf(t *testing.T, accepted, got, want []string, what s
 	}
 
 	t.Errorf("AuditWorkflow() = %q, want one message holding every one of %q: %s is no shape the audit's workflow takes (ADR 0040, issue #847)", fresh, want, what)
+}
+
+// auditRecordingTB is a testing.TB that records the first failure a helper draws
+// instead of failing the test: the helper under test takes a testing.TB, so a
+// test can hold the case it must refuse without failing itself. The embedded
+// interface supplies the methods the helpers do not call; a nil one panics if
+// something calls them, which is what wants fixing then.
+type auditRecordingTB struct {
+	testing.TB
+	failed  bool
+	message string
+}
+
+// Helper does nothing: a fake is no test frame.
+func (r *auditRecordingTB) Helper() {}
+
+// Fatalf records the message the helper refused the case with.
+func (r *auditRecordingTB) Fatalf(format string, args ...any) {
+	r.failed = true
+	r.message = fmt.Sprintf(format, args...)
+}
+
+// Errorf records the message, as Fatalf does: a helper that reports an
+// expectation it did not meet is no acceptance of it.
+func (r *auditRecordingTB) Errorf(format string, args ...any) {
+	r.failed = true
+	r.message = fmt.Sprintf(format, args...)
+}
+
+// TestAuditRequireNewRefusalOfGuardsItsWant pins the helper's own guard (issue
+// #941): a case that names no refusal it expects passes for any new refusal at
+// all, since every message holds the empty string, so the helper must refuse it.
+// The messages it is handed are one the accepted shape draws and one it does
+// not, so a helper with no empty-want guard accepts the case and records no
+// failure: the test fails, and the guard is what it is about.
+func TestAuditRequireNewRefusalOfGuardsItsWant(t *testing.T) {
+	t.Parallel()
+
+	const what = "a case that names no refusal it expects"
+
+	accepted := []string{"jobs: checks: step \"gitleaks\" (line 7) runs no sha256sum --check --strict"}
+	got := append(slices.Clone(accepted), "jobs: model: step \"Install the pinned tools\" (line 9) downloads ${RUNNER_TEMP}/socat.deb and checks it against no pin")
+
+	for _, want := range [][]string{nil, {}} {
+		r := &auditRecordingTB{}
+
+		auditRequireNewRefusalOf(r, accepted, got, want, what)
+
+		if !r.failed {
+			t.Errorf("auditRequireNewRefusalOf(want: %q) drew no failure: a case whose want holds no string passes for any new refusal at all, which is no case (issue #941)", want)
+		}
+	}
+
+	// The guard is the empty want alone: a want that names a message the got
+	// holds is still accepted, and one got does not hold is still refused, so the
+	// cases above are no narrowing of the helper.
+	r := &auditRecordingTB{}
+
+	auditRequireNewRefusalOf(r, accepted, got, []string{"checks it against no pin"}, what)
+
+	if r.failed {
+		t.Errorf("auditRequireNewRefusalOf(want: [\"checks it against no pin\"]) drew %q, want no failure: the message got draws holds it (issue #941)", r.message)
+	}
 }
 
 // auditRequireNoWordOf fails when a message that holds every word of want also
@@ -5255,7 +5328,7 @@ func auditRequireNoWordOf(t *testing.T, messages, want, wantNot []string, what s
 // auditFreshNewMessages returns the messages got draws that accepted does not, compared without their line
 // numbers, and fails when got draws none: the comparison auditRequireNewRefusal and
 // auditRequireNewRefusalOf share, with the sentence each of them names the case in.
-func auditFreshNewMessages(t *testing.T, accepted, got, wantAny []string, what string) []string {
+func auditFreshNewMessages(t testing.TB, accepted, got, wantAny []string, what string) []string {
 	t.Helper()
 
 	seen := make(map[string]bool, len(accepted))
