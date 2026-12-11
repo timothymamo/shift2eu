@@ -246,6 +246,22 @@ func TestPiPatternSuperLinearShapes(t *testing.T) {
 			wantFindings: 6,
 		},
 		{
+			name:    "two splits of one run at the same letter",
+			pattern: `^[A-Za-z]*e[A-Za-z]*e[A-Za-z]*$`,
+			why:     "three runs of letters split at the two e's, and the two splits that are one occurrence apart hold the same two repeats with the same text between them: the finding names the pair and not where in the pattern it stands, so those two pairs are one finding and the pair across both e's is the second. The counts of this row and the next pin the limit the shape check's documentation states: an extra identical pair is understated, and a pair of a different text is not",
+			want:    []string{piPatternShapeAdjacent},
+			// Three runs make three pairs, and two of them print the same two repeats and the same text between them.
+			wantFindings: 2,
+		},
+		{
+			name:    "two splits of one run at different letters",
+			pattern: `^[A-Za-z]*e[A-Za-z]*x[A-Za-z]*$`,
+			why:     "the same three runs split at the `e` and the `x`, and no two of the three pairs hold the same text between them: three findings against the two of the row above it, which is the count the documentation has to give",
+			want:    []string{piPatternShapeAdjacent},
+			// Three runs make three pairs, and each prints a text between the repeats the others do not.
+			wantFindings: 3,
+		},
+		{
 			name:    "two stars in groups, anchored",
 			pattern: `^(a*)(a*)$`,
 			why:     "the shape `^a*a*$` written through two groups: anchoring holds the attempt count at one, and the split of a run of a's between the two stars is free, so the adjacency rule is the one that has to refuse it",
