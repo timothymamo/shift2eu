@@ -915,6 +915,23 @@ var claudeProjectAllowedCommands = []string{
 	"systemctl --user status && git commit -F .scratch/reenable-msg",
 	"systemctl --user status && git commit -F .scratch/add-wants-msg",
 	"systemctl --user status && git commit -F .scratch/add-requires-msg",
+	// The ordinary shell commands the rules for a GOFLAGS set without an assignment or an export must leave alone (issue
+	// #955): the read loops, the printf -v of another variable and the `set` options the roles run, none of which
+	// assigns GOFLAGS. A rule written for such a spelling names `GOFLAGS` or the allexport flag itself, so a rule
+	// widened to a builtin's own name (`Bash(*read *)`, `Bash(*printf *-v *)`, `Bash(*set -*)`) fails here instead of
+	// stopping the agents' loops - and so does one that reaches `set -avx` by name with the other `set` options behind
+	// it: `set -e`, `set -u`, `set -o pipefail` and `set -euo pipefail` stay allowed, and so does a `set -o` of another
+	// setting. `go env GOFLAGS` is the harmless read of the variable, and the rows that print the go command's own
+	// paths are the ones claudeProjectGoHookNotRefusedCommands pins beside the writers' rules.
+	"while read -r line; do printf '%s\\n' \"$line\"; done < go.mod",
+	"while IFS= read -r f; do go build -o bin/x ./cmd/\"$f\"; done < <(git ls-files 'cmd/*.go')",
+	"git log --format='%h %s' -n 5 | while read -r c; do echo \"$c\"; done",
+	"printf -v msg '%s' x",
+	"printf -v other -- '-v'",
+	"set -e",
+	"set -u",
+	"set -o pipefail",
+	"set -euo pipefail",
 }
 
 // claudeProjectRefusedCommands are the commands the deny list has to reach, whatever the path to the CLI, the quote
@@ -1522,6 +1539,50 @@ var claudeProjectGoHookAssignedCommands = []string{
 	"X=1 go build -toolexec=x ./...",
 }
 
+// claudeProjectGoHookSetCommands are the same hook flags behind a GOFLAGS that a shell sets and exports without an
+// assignment and without an `export` (issue #955, the auditor's low finding on PR #954): `read GOFLAGS`,
+// `printf -v GOFLAGS`, `declare`/`typeset`/`local` with `-x`, and a plain `declare GOFLAGS=...` or any other
+// assignment after `set -a` (allexport) all give the variable the export attribute, so a later `go test`, `go build`
+// or `go vet` reads it exactly as it reads `GOFLAGS=-exec=x go test ./...`. The deny rules of issue #937 read the flag's
+// letters after the word `GOFLAGS` (`Bash(*GOFLAGS*-exec*)`, `Bash(*GOFLAGS*-toolexec*)`, `Bash(*GOFLAGS*-vettool*)`),
+// which refuses every one of these spellings that carries the flag's letters on the same line after the variable - so
+// the rows here carry the flag through a variable (`F='-exec=x'`) or a scratch file instead, the ways a role reaches
+// them with no hook letter standing behind `GOFLAGS` at all. Each row is a line a shell would run and no test ever
+// runs: the strings are matched against the deny globs, and the hooks they name are text only.
+//
+// Every row's export was reproduced in this worktree's shell (bash 5.3.9) before it was written down (issue #955):
+// `read GOFLAGS` alone, `printf -v GOFLAGS` alone and `eval 'GOFLAGS=...'` alone leave the variable unexported and no go
+// command sees it (`go env GOFLAGS` printed nothing, and `go test` printed no `=== RUN` line), while `set -a`, `set -o allexport`,
+// `declare -x`, `declare -gx`, `typeset -x`, `local -x` and a `read` of an already exported name do export it (`go env
+// GOFLAGS` printed the value, and `go test ./internal/domain/text/` printed 96 `=== RUN` lines with `-v` in the
+// variable). `mapfile`, `readarray` and `read -a` build an array, which bash exports to nothing, so they are no row; a
+// `readonly` takes no `-x` (`readonly: -x: invalid option`), and `declare +x` and `export -n` take the attribute away
+// again.
+var claudeProjectGoHookSetCommands = []string{
+	// `set -a` (allexport) gives the export attribute to every assignment after it, so a value read from a file or
+	// built by printf -v reaches the go command with no `=` and no `export` on the line.
+	"set -a; read GOFLAGS <.scratch/goflags; go test ./...",
+	`F='-exec=x'; set -a; read GOFLAGS <<<"$F"; go test ./...`,
+	`F='-exec=x'; set -a; printf -v GOFLAGS -- "$F"; go test ./...`,
+	`F='-exec=x'; set -a; declare GOFLAGS="$F"; go test ./...`,
+	`F='-vettool=x'; set -a; typeset GOFLAGS="$F"; go vet ./...`,
+	`F='-exec=x'; set -a; eval "GOFLAGS=$F"; go test ./...`,
+	// `set -o allexport` is the same setting under its long name, so a rule written for `set -a` alone reaches neither.
+	`F='-toolexec=x'; set -o allexport; read GOFLAGS <<<"$F"; go build ./...`,
+	// A sourced file is the same assignment, and `set -a` exports what it sets; no rule can read the file, so the
+	// sourcing's own spelling is what a rule has to reach.
+	"set -a; . ./.scratch/goflags.env; go test ./...",
+	"set -o allexport; . ./.scratch/goflags.env; go test ./...",
+	// The `-x` spellings export without `set -a`: `declare -gx` at the top level, and `local -x`/`declare -x` inside a
+	// function, where the variable is local and the go command in the same body still inherits it.
+	`F='-exec=x'; declare -gx GOFLAGS="$F"; go test ./...`,
+	`F='-toolexec=x'; f(){ local -x GOFLAGS="$F"; go build ./...; }; f`,
+	`F='-exec=x'; f(){ declare -x GOFLAGS="$F"; go test ./...; }; f`,
+	// The read needs no export of its own when the name is exported separately in the same line: the hook's letters
+	// stand in the here-string's `$F` and not after `GOFLAGS`, so the rules of issue #937 reach none of it.
+	`F='-exec=x'; read GOFLAGS <<<"$F"; declare -x GOFLAGS; go test ./...`,
+}
+
 // claudeProjectGoHookPathCommands returns the same hook flags with the go command named by its path, which no rule written
 // as `go *-exec*` reaches: a rule for a deny list that names the bare go command matches a command that starts with it,
 // and `/usr/local/go/bin/go test -exec x`, `/usr/bin/go build -toolexec=x` and `./go vet -vettool=x` start with the
@@ -1586,8 +1647,8 @@ var claudeProjectGoHookLinkerCommands = []string{
 
 // claudeProjectGoHookRefusedCommands returns every command the deny list has to refuse for the go command's hooks: each
 // go command and hook flag of the table above in every spelling claudeGoHookSpellings writes, then the GOFLAGS rows, the
-// rows that name the go command by its path, the rows that put an assignment in front of it and the linker's own
-// external tools.
+// rows that name the go command by its path, the rows that put an assignment in front of it, the rows that set GOFLAGS
+// without an assignment or an export (issue #955) and the linker's own external tools.
 func claudeProjectGoHookRefusedCommands(t *testing.T) []string {
 	t.Helper()
 
@@ -1601,6 +1662,7 @@ func claudeProjectGoHookRefusedCommands(t *testing.T) []string {
 
 	commands = append(commands, claudeProjectGoHookGoflagsCommands...)
 	commands = append(commands, claudeProjectGoHookAssignedCommands...)
+	commands = append(commands, claudeProjectGoHookSetCommands...)
 	commands = append(commands, claudeProjectGoHookPathCommands(t)...)
 
 	return append(commands, claudeProjectGoHookLinkerCommands...)
@@ -1746,6 +1808,14 @@ var claudeProjectGoHookNotRefusedCommands = []string{
 // The second table is the other side: a deny rule written for the hooks names the flag, so the ordinary go commands the
 // agents run stay allowed by their allow rule and refused by no deny rule. The third table is the reads beside them,
 // which no allow rule names and no deny rule may reach.
+//
+// The last table of claudeProjectGoHookRefusedCommands is the route issue #955 found beside these flags: a GOFLAGS set
+// and exported by a shell builtin rather than by `GOFLAGS=...` or an `export` (`read`, `printf -v`, `declare -gx`,
+// `typeset -x`, `local -x`, a plain assignment after `set -a`). The flag's letters stand behind a variable or in a
+// scratch file in those rows, so no rule written for the letters after the word `GOFLAGS` refuses them, and the go
+// command that follows reads the same hook from its environment. A role that needs a GOFLAGS for one command writes it
+// on that command's line (`GOFLAGS=-mod=mod go test ./...`, which stays allowed), never in a variable or a sourced
+// file.
 //
 // A command is refused here when some rule of permissions.deny matches it, and allowed when some rule of
 // permissions.allow matches it and no rule of permissions.deny does, both read with claudeBashRuleMatches as Claude Code
