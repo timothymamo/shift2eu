@@ -83,6 +83,8 @@
       "Bash(*GOFLAGS*-extar*)",
       "Bash(*go *env *-w *)",
       "Bash(*go *env *-u *)",
+      "Bash(*go *env *-w=*)",
+      "Bash(*go *env *-u=*)",
       "Bash(*.config/go/env*)",
       "Bash(ps e*)",
       "Bash(*daemon.env*)",
