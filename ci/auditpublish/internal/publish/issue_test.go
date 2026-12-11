@@ -266,7 +266,8 @@ func TestPublicFindingsReadsTheNoneCellAsEmpty(t *testing.T) {
 // is open whatever its dismissal: the report carries the previous public row
 // open and writes no False positives row for it, so a dismissal would suppress
 // the issue with no trace of it in the report (ADR 0040, "The carried row";
-// issue #945).
+// issue #945). A Previous that was never parsed is no previous report, so
+// every one of its rows is closed.
 func TestStillOpen(t *testing.T) {
 	t.Parallel()
 
@@ -289,6 +290,16 @@ func TestStillOpen(t *testing.T) {
 
 	privateDismissed := private
 	privateDismissed.Dismissal = "the scenario reads as intended"
+
+	// The run places it under needs investigation (an unconfirmed low finding
+	// of a public category): the report lists it there, no issue, and the
+	// previous public row of it becomes fixed unless the run dismisses it,
+	// which leaves the previous row open.
+	investigation := held
+	investigation.Confirmed = false
+
+	investigationDismissed := investigation
+	investigationDismissed.Dismissal = "the scenario reads as intended"
 
 	// The previous report whose findings table holds the finding's own new
 	// row, as the run before it read: no false positive of it.
@@ -363,6 +374,23 @@ func TestStillOpen(t *testing.T) {
 			name:     "held privately, where the previous report lists it under false positives",
 			previous: &listed,
 			result:   fixtureResult(private),
+			want:     true,
+		},
+		{
+			name:     "held under needs investigation",
+			previous: previous,
+			result:   fixtureResult(investigation),
+			want:     true,
+		},
+		{
+			name:     "held under needs investigation and dismissed",
+			previous: previous,
+			result:   fixtureResult(investigationDismissed),
+		},
+		{
+			name:     "a previous report that was never parsed",
+			previous: &publish.Previous{},
+			result:   fixtureResult(held),
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
