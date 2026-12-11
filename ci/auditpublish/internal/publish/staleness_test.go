@@ -30,6 +30,18 @@ func stalenessPastThreshold() time.Time {
 	return stalenessAtThreshold().Add(-time.Second)
 }
 
+// stalenessSkew is the furthest a run's or a schedule commit's date may sit
+// ahead of the time the check runs at: a clock skewed by up to a day is
+// accepted, and a date further ahead is one the check refuses.
+const stalenessSkew = 24 * time.Hour
+
+// stalenessAhead returns the same time of day, d forward of stalenessNow.
+func stalenessAhead(d time.Duration) time.Time { return stalenessNow.Add(d) }
+
+// stalenessSkewBound returns the first date past the clock-skew bound: one
+// second more than stalenessSkew ahead of stalenessNow.
+func stalenessSkewBound() time.Time { return stalenessAhead(stalenessSkew + time.Second) }
+
 // TestCheckStaleness pins the staleness decision the release-tag and dispatch
 // skills state (PRD #175 milestone 3, ADR 0040): GitHub disables a public
 // repository's scheduled workflows after 60 days without activity and a skipped
@@ -49,6 +61,10 @@ func TestCheckStaleness(t *testing.T) {
 		// state is the workflows API's state of scheduled-security-audit.yml;
 		// "" is active.
 		state string
+		// emptyState says the workflows API's answer held no state at all, as
+		// a read that gave nothing leaves it: the check must name that, not
+		// read the nothing as a state.
+		emptyState bool
 		// noScheduleTrigger says the workflow file on main has no schedule
 		// trigger at all: the check then fails closed.
 		noScheduleTrigger bool
@@ -61,6 +77,9 @@ func TestCheckStaleness(t *testing.T) {
 		// wantErr are the phrases the error must hold; nil when the schedule is
 		// alive.
 		wantErr []string
+		// wantNot are the phrases the error must not hold: the words of a
+		// refusal the case exists to replace.
+		wantNot []string
 	}{
 		{
 			name: "an active workflow with a run from a week ago",
@@ -74,6 +93,23 @@ func TestCheckStaleness(t *testing.T) {
 			name:    "an active workflow whose latest run is past the threshold",
 			runs:    []publish.WorkflowRun{{Event: "schedule", Conclusion: "success", CreatedAt: stalenessPastThreshold()}},
 			wantErr: []string{"runbook step 9"},
+		},
+		{
+			// A clock skewed by up to a day is no failure: the run still dates
+			// the schedule, and refusing it would fail a check the maintainer
+			// cannot fix. The bound itself is accepted.
+			name: "a scheduled run dated exactly the clock-skew bound ahead",
+			runs: []publish.WorkflowRun{{Event: "schedule", Conclusion: "success", CreatedAt: stalenessAhead(stalenessSkew)}},
+		},
+		{
+			// A run dated more than a day ahead has not happened yet: the
+			// check names the date and fails closed rather than call the
+			// schedule alive on a date it cannot trust.
+			name: "a scheduled run dated past the clock-skew bound ahead",
+			runs: []publish.WorkflowRun{{Event: "schedule", Conclusion: "success", CreatedAt: stalenessSkewBound()}},
+			wantErr: []string{
+				"runbook step 9", "future", stalenessSkewBound().Format(time.RFC3339),
+			},
 		},
 		{
 			name:    "an active workflow whose latest run is a month past the threshold",
@@ -91,6 +127,16 @@ func TestCheckStaleness(t *testing.T) {
 			state:   "disabled_manually",
 			runs:    []publish.WorkflowRun{{Event: "schedule", Conclusion: "success", CreatedAt: stalenessDaysAgo(1)}},
 			wantErr: []string{"runbook step 9", "disabled_manually"},
+		},
+		{
+			// A read that gave nothing is no state: a run whose answer is an
+			// empty file must be told so, not be told the state it read is no
+			// active state.
+			name:       "a state read that gave nothing",
+			emptyState: true,
+			runs:       []publish.WorkflowRun{{Event: "schedule", Conclusion: "success", CreatedAt: stalenessDaysAgo(1)}},
+			wantErr:    []string{"runbook step 9", "empty"},
+			wantNot:    []string{"want active"},
 		},
 		{
 			// Closed on the workflow file alone: a schedule trigger the check
@@ -154,6 +200,19 @@ func TestCheckStaleness(t *testing.T) {
 			wantErr: []string{"runbook step 9"},
 		},
 		{
+			// The same clock-skew bound holds a schedule commit: one within a
+			// day ahead dates the schedule, one further ahead fails closed.
+			name:    "no counted run, the schedule commit dated exactly the clock-skew bound ahead",
+			commits: []time.Time{stalenessAhead(stalenessSkew)},
+		},
+		{
+			name:    "no counted run, the schedule commit dated past the clock-skew bound ahead",
+			commits: []time.Time{stalenessSkewBound()},
+			wantErr: []string{
+				"runbook step 9", "future", stalenessSkewBound().Format(time.RFC3339),
+			},
+		},
+		{
 			// The oldest commit is the one that added the trigger: a later
 			// commit that touched the line does not make the schedule younger,
 			// in whatever order the dates arrive.
@@ -198,7 +257,10 @@ func TestCheckStaleness(t *testing.T) {
 			t.Parallel()
 
 			state := tc.state
-			if state == "" {
+			switch {
+			case tc.emptyState:
+				state = ""
+			case state == "":
 				state = "active"
 			}
 
@@ -225,6 +287,12 @@ func TestCheckStaleness(t *testing.T) {
 			for _, want := range tc.wantErr {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("CheckStaleness() = %v, want an error holding %q", err, want)
+				}
+			}
+
+			for _, not := range tc.wantNot {
+				if strings.Contains(err.Error(), not) {
+					t.Errorf("CheckStaleness() = %v, want no %q in it", err, not)
 				}
 			}
 		})
