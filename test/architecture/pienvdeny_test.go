@@ -881,6 +881,13 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		"ps eww $$",
 		"ps auxeww",
 		"ps e",
+		// An uppercase E in the flag run (issue #957's review round 2, finding A): the run in front of the letter the
+		// pattern looks for is there to leave that letter out of it, and the letter is the lowercase e - a class that
+		// left uppercase E out too refuses none of these, which this list refused before issue #959 rewrote the shape.
+		"ps Ee",
+		"ps Eae",
+		"ps auxEe",
+		"ps auxEae",
 		"make -p",
 		"make -pn",
 		"make --print-data-base",

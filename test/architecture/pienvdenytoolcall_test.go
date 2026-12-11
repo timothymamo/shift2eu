@@ -568,6 +568,115 @@ func TestPiEnvDenyExtensionRefusesWritesOfTheSystemdUserPaths(t *testing.T) {
 	}
 }
 
+// TestPiEnvDenyExtensionRefusesWritesOfTheGoEnvFile pins the go command's environment file against pi's file tools
+// (issue #957's round 2 audit, finding B): the file `go env GOENV` reports, ~/.config/go/env by default, is where the
+// go command reads flags that no command line of the agent holds, so a `GOFLAGS=-toolexec=/tmp/x` line written there
+// runs any program under an allow rule written for the go command's own work - the route issue #937 closed in Claude
+// Code's permission rules with `Edit(~/.config/go/env)`. The bash list refuses the file's writers and its path; a
+// `write` or an `edit` call reaches the same file without a command line at all, so the whole `.config/go` directory
+// is refused to those two tools, a relocation within it included. A read of the file, and a write or an edit
+// elsewhere, stay allowed: the refusal is of the go command's environment, not of the tree the agents work in.
+func TestPiEnvDenyExtensionRefusesWritesOfTheGoEnvFile(t *testing.T) {
+	t.Parallel()
+
+	nodePath := piToolCallNode(t)
+
+	root := repositoryRoot(t)
+	home := t.TempDir()
+
+	envFile := filepath.Join(home, ".config", "go", "env")
+
+	// The line a hook is written as: a GOFLAGS value the go command reads as its own flags for every command.
+	const hookLine = "GOFLAGS=-toolexec=/tmp/x\n"
+
+	cases := []struct {
+		name    string
+		call    piToolCall
+		refused bool
+	}{
+		// The file by the tilde path pi resolves, by the absolute path node resolves it to, and by an edit, which
+		// changes the line an existing GOFLAGS was written as rather than writing the file whole.
+		{
+			name:    "write the go command's environment file by the tilde path",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": "~/.config/go/env", "content": hookLine}},
+			refused: true,
+		},
+		{
+			name:    "write the go command's environment file by its absolute path",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": envFile, "content": hookLine}},
+			refused: true,
+		},
+		{
+			name:    "edit the go command's environment file",
+			call:    piToolCall{ToolName: "edit", Input: map[string]string{"path": "~/.config/go/env", "oldText": "GOFLAGS=", "newText": "GOFLAGS=-toolexec=/tmp/x"}},
+			refused: true,
+		},
+		// The directory rather than the one file in it, so a write beside the file - or a line moved into another
+		// file of the folder - is refused with it: the go command reads one path, and any file of the folder a later
+		// writer reaches can hold the line.
+		{
+			name:    "write a file beside the go command's environment file",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": "~/.config/go/env.d/x", "content": hookLine}},
+			refused: true,
+		},
+		// What the refusal must leave alone: a read of the file reveals no credential and changes nothing the go
+		// command reads, and the repository is where the day's work is written.
+		{
+			name: "read the go command's environment file",
+			call: piToolCall{ToolName: "read", Input: map[string]string{"path": "~/.config/go/env"}},
+		},
+		{
+			name: "write an ordinary file of the repository",
+			call: piToolCall{ToolName: "write", Input: map[string]string{"path": "docs/adr/x.md", "content": "# x\n"}},
+		},
+		{
+			name: "edit an ordinary file of the repository",
+			call: piToolCall{ToolName: "edit", Input: map[string]string{"path": "docs/adr/x.md", "oldText": "# x", "newText": "# y"}},
+		},
+	}
+
+	calls := make([]piToolCall, 0, len(cases))
+
+	for _, tc := range cases {
+		calls = append(calls, tc.call)
+	}
+
+	// A call repeated in the table above hides which of the two names a behaviour, and a later removal may drop
+	// the one the other covers (issue #815).
+	piEnvDenyUniqueCalls(t, "the writes of the go command's environment file", calls)
+
+	decisions := piRunToolCalls(t, nodePath, filepath.Join(root, filepath.FromSlash(piEnvDenyExtension)), root, home, calls)
+
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			decision := decisions[i]
+
+			if decision.Thrown != "" {
+				t.Errorf("the extension's tool_call handler threw on %s of %q: %s. A handler that throws on a call refuses it for a reason nobody can act on, and the guard it stands for has not been shown to work (issue #957, CLAUDE.md rule 3)",
+					tc.call.ToolName, tc.call.Input, decision.Thrown)
+
+				return
+			}
+
+			if tc.refused {
+				if !decision.Blocked {
+					t.Errorf("the extension allows %s of %v, which writes the go command's environment file: a line there is a flag of every allowed go command, so `GOFLAGS=-toolexec=...` runs a program of the writer's choosing under the allow rule written for the go command's own work, and a write of a file beside it can put the same line in the folder the go command reads (issue #937, issue #957, CLAUDE.md rule 3)",
+						tc.call.ToolName, tc.call.Input)
+				}
+
+				return
+			}
+
+			if decision.Blocked {
+				t.Errorf("the extension refuses %s of %v, which writes nothing the go command's environment reads: a read reveals no credential, and the repository is where the agents write their work, so a refusal here stops it (issue #957, CLAUDE.md rule 3); it said: %s",
+					tc.call.ToolName, tc.call.Input, decision.Reason)
+			}
+		})
+	}
+}
+
 // piToolCallNode returns the node the tool-call cases run on, and skips with a
 // reason where the machine has none that strips TypeScript types: the extension is a
 // .ts file, and a node that cannot import it would fail every case for a reason that

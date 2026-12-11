@@ -475,6 +475,13 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		"git config --rename-section x y",
 		"git config --edit",
 		"git config -e",
+		// An uppercase E in the option cluster (issue #957's review round 2, finding A): the run in front of the
+		// letter the arm looks for is there to leave that letter out of it, and the letter is the lowercase e - a
+		// class that left uppercase E out too refuses none of these, which the reviewer's list refused before issue
+		// #959 rewrote the shape.
+		"git config -Ee",
+		"git config -Ee x",
+		"git config -REe",
 		"git config --global --unset user.name",
 		"git config --local --unset user.name",
 		"git config -f file --unset user.name",

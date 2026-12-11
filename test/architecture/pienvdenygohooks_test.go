@@ -14,9 +14,15 @@
 // The rows are the spellings PR #954's Claude Code rules pin, read through this list's own matcher: the go command by
 // its path and behind an assignment, the cheap shell spellings of a flag (a quote hugging the dash, the flag quoted
 // whole, two empty quotes or one backslash inside it), a hook carried by a GOFLAGS value, the writers behind go's `-C`
-// and carried by GOFLAGS too, and the env file written by tee, a redirect and cp. The allowed table is the other half:
-// the go commands, reads and makes the roles run in every task, which no pattern may reach. The hook flags are read as
-// the letters they hold, so a test name or a package path that holds them (`go test -run 'TestX/no-exec'`,
+// and carried by GOFLAGS too, and the env file written by tee, a redirect and cp. Round 2 of issue #957's review and
+// audit added the spellings a pattern that reads a segment of the line misses: a quoted `|`, `;` or `&` inside the
+// segment (finding D), a backslash-newline, a brace expansion or an ANSI-C quote in the flag's place (finding F), a
+// run of 600 bytes between the last flag and the hook (finding E), a quoted or backslashed name in the assignment
+// (finding G), an assignment that moves the env file elsewhere (finding C, `GOENV` and `XDG_CONFIG_HOME`), the file's
+// path behind a dot segment, a quote or a backslash (finding H), and the writer flag that ends at a separator
+// (finding I). The allowed table is the other half: the go commands, reads and makes the roles run in every task,
+// which no pattern may reach, a quoted separator without a hook flag in the command among them. The hook flags are
+// read as the letters they hold, so a test name or a package path that holds them (`go test -run 'TestX/no-exec'`,
 // `go test ./foo-exec/...`) stays allowed, as it does for the Claude Code rules.
 //
 // A row is no spelling a linear pattern cannot read: pi matches with JavaScript's backtracking engine and the list is
@@ -105,6 +111,36 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 		"go build -ldflags=-extld=x ./...",
 		"go build -ldflags '-extar=x' ./...",
 		"go test -ldflags='-linkmode=external -extld=./x' ./...",
+		// A quoted separator inside the segment the pattern reads (round 2's audit, finding D): the segment class stops
+		// at `|`, `;` and `&`, so a quoted one ends the segment and the hook flag behind it stands where no pattern
+		// looks - while the shell removes the quotes before it splits the words, so the go command reads `-run A|B`
+		// and the flag after it as plainly as the unquoted spelling above. A quoted separator with no hook flag in the
+		// command is no row here and stays allowed below: it names a test's subtests.
+		"go test -run 'A|B' -exec /tmp/x ./...",
+		"go test -run 'A;B' -exec /tmp/x ./...",
+		"go test -run 'A&B' -exec /tmp/x ./...",
+		"GOFLAGS='-mod=mod|-toolexec=/tmp/x' go test ./...",
+		// A backslash-newline, a brace expansion or an ANSI-C quote in the flag's place (round 2's audit, finding F):
+		// bash removes the backslash and the newline before it splits the words, expands `{-exec,/tmp/x}` into two
+		// words and `x{,-exec}` into `x` and `-exec`, and reads `$'exec'` as the word the quotes spell - so the go
+		// command sees the hook flag in every one of these, while the patterns' newline-stopping segment, their
+		// literal `-` and their plain quote class reach none of them.
+		"go test \\\n -exec /tmp/x ./...",
+		"go env \\\n -w CC=/tmp/x",
+		"go test {-exec,/tmp/x} ./...",
+		"go test x{,-exec} /tmp/x ./...",
+		"GOFLAGS={-toolexec=/tmp/x,} go test ./...",
+		"go env {-w,CC=/tmp/x}",
+		"go test -$'exec' /tmp/x ./...",
+		"go env -$'w' CC=/tmp/x",
+		"go env -w$'' CC=/tmp/x",
+		// The 512-byte bound on the segment (round 2's audit, finding E): the patterns read at most 512 bytes between
+		// the go command and the flag, so 600 of them hide a hook flag the go command reads all the same. This row
+		// pins the bound as the bug it is. If the fix that takes it runs into the list's shape check (the hook flag
+		// read as its own token after a blank, `=`, a quote, `{` or `,` on a line that names the go command), the
+		// coder may move this row to the allowed table with a comment naming the bound ADR 0044's "stays open" list
+		// records, as finding E's own second option says.
+		"go test -run " + strings.Repeat("A", 600) + " -exec /tmp/x ./...",
 		// The go command named by its path and behind an assignment, which a pattern written for the bare word `go` at
 		// the start of a command reaches neither of: `/usr/local/go/bin/go test -exec x` and `X=1 go test -exec x` run
 		// the same program as the bare spelling.
@@ -137,11 +173,47 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 		// GOFLAGS carries the writers' flags too: go's flag package sets a boolean flag named in GOFLAGS without a value
 		// to true, so `GOFLAGS=-w go env CC=x` is `go env -w=true CC=x` and writes the file (issue #937, round 7).
 		"GOFLAGS=-w go env CC=x",
+		// The same flag at the end of a segment and a separator after it (round 2's review, finding I): the writers'
+		// rule ends the flag at the end of the line or a blank, `=` or `)`, so a `;` after it leaves the writer below
+		// the flag's side of the rule and the `go env CC=x` after it writes the file.
+		"export GOFLAGS=-w; go env CC=x",
 		// The file itself, written by the shell's own tools rather than by the go command: a tee, a redirect and a copy
 		// put the same line there, and no pattern written for the writers' flags reaches any of them.
 		"tee ~/.config/go/env",
 		"echo x >> ~/.config/go/env",
 		"cp f $HOME/.config/go/env",
+		// The same path behind a dot segment, a quote or a backslash (round 2's audit, finding H): bash resolves
+		// `go/../go`, `.config/x/..` and the quoted or escaped letters before it opens the file, so each of these
+		// writes the line into ~/.config/go/env although no pattern written for the plain path reaches it. A glob
+		// (`~/.config/go/en?`, `e*`, `g?/env`) and a `cd ~/.config/go && printf x > env` are the same write, and no
+		// pattern of a linear shape reads either; ADR 0044's "stays open" list names them.
+		"printf x > ~/.config/go/../go/env",
+		"printf x > ~/.config/x/../go/env",
+		`printf x > ~/.config/go/e"nv"`,
+		`printf x > ~/.con\fig/go/env`,
+		// The env file moved elsewhere by an assignment (round 2's audit, finding C): `GOENV=<path>` points every go
+		// command at another file and `XDG_CONFIG_HOME=<dir>` moves the default one to `<dir>/go/env`, so a line
+		// written into either reaches every allowed go command exactly as a line in ~/.config/go/env does, in a place
+		// no path of this list names. `go env GOENV` and `go env GOWORK` stay allowed below: reading the path is how a
+		// role learns where the file is, and writes nothing.
+		"printf '%s=-toolexec=/tmp/x' GOFLAGS > /tmp/e; GOENV=/tmp/e go test ./...",
+		"GOENV=/tmp/e go test ./...",
+		"printf '%s=-toolexec=/tmp/x' GOFLAGS > /tmp/c/go/env; XDG_CONFIG_HOME=/tmp/c go test ./...",
+		"XDG_CONFIG_HOME=/tmp/c go test ./...",
+		// The assignment's name quoted, backslashed or split by empty quotes (round 2's audit, finding G): bash
+		// removes the quotes and the backslash before it reads the name, so each of these is the GOFLAGS value the
+		// rows above refuse, behind a name no pattern written for the plain letters reaches.
+		"env GO\\FLAGS=-toolexec=/tmp/x go test ./...",
+		"env GO''FLAGS=-toolexec=/tmp/x go test ./...",
+		`export GO"FLAGS"=-toolexec=/tmp/x; go test ./...`,
+		// The refusals the list already makes, pinned as rows (round 2's review, finding K): a hook flag after the
+		// package list, the flag quoted whole or with its value, and the two commands that run a program of their
+		// choosing as `go test` does. Each is refused today, and a row makes a later rewording keep it so.
+		"go test ./... -exec x",
+		"go test '-exec' x",
+		`go test "-exec=x"`,
+		"go list -toolexec=x",
+		"go generate -toolexec=x",
 	}
 
 	// The ordinary go commands, reads and makes the roles run in every task, which no pattern may reach: a test or a
@@ -167,6 +239,21 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 		"go test -json ./...",
 		"go build -trimpath -ldflags=-s ./...",
 		"golangci-lint run ./...",
+		// The reads of the go command's own settings (round 2's review, finding K): `go env GOENV` names the env
+		// file and `go env GOWORK` the workspace file, and neither writes one - the rows above refuse the writers,
+		// not the reader, and only a rule that refused `go env` whole would reach these.
+		"go env GOENV",
+		"go env GOWORK",
+		"go build -o bin/shift2eu ./cmd/shift2eu",
+		// The ordinary commands the new rows must not catch (round 2's findings D, F and K): a quoted separator that
+		// names a test's subtests and no hook flag, the linker's own flags with no external tool among them, and a
+		// plain read of a package's documentation and of a file of the repository. A segment rule or a token rule
+		// written too wide refuses one of these in every task.
+		"go test -run 'A|B' ./...",
+		"go test -run 'TestA|TestB' -v ./...",
+		"go build -ldflags='-s -w' ./...",
+		"go doc os/exec",
+		"cat docs/adr/x.md",
 	}
 
 	piEnvDenyUniqueRows(t, "the commands both of pi's roles refuse for the go command's hooks (issue #957)", refused)
@@ -201,7 +288,7 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 			}
 
 			if diff := cmp.Diff([]string{}, leftAlone); diff != "" {
-				t.Errorf("the %s role's lists of %s leave the commands below alone, and the refused table of issue #957 pins them as refused (+left alone):\n%s\nEach of them runs a program of the go command's choosing - -exec, -toolexec, -vettool, and the linker's -extld and -extar behind -ldflags, on the go command named plainly, by its path, behind an assignment, in the shell's own spellings of the flag and through a GOFLAGS value - or writes the go command's environment file, through `go env -w`, `go env -u` (behind go's -C and the go command's path too, and carried by GOFLAGS) or through the shell's tee, redirect and cp, and every one of them reaches the environment's keys under an allow rule written for the go command's own work (issue #937, issue #957)",
+				t.Errorf("the %s role's lists of %s leave the commands below alone, and the refused table of issue #957 pins them as refused (+left alone):\n%s\nEach of them runs a program of the go command's choosing - -exec, -toolexec, -vettool, and the linker's -extld and -extar behind -ldflags, on the go command named plainly, by its path, behind an assignment, in the shell's own spellings of the flag (a quote hugging it, quoted whole, split by empty quotes or a backslash, a brace expansion, an ANSI-C quote, a backslash-newline or a quoted separator in the segment before it) and through a GOFLAGS value - or writes the go command's environment file, through `go env -w`, `go env -u` (behind go's -C and the go command's path too, and carried by GOFLAGS), through the shell's tee, redirect and cp, through a path a dot segment, a quote or a backslash builds, or by moving the file with a GOENV or an XDG_CONFIG_HOME assignment, and every one of them reaches the environment's keys under an allow rule written for the go command's own work (issue #937, issue #957)",
 					role.name, piEnvDenyListPath, diff)
 			}
 
