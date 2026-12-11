@@ -2071,9 +2071,9 @@ func TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 }
 
 // piEnvDenyNodeAnswersScript is the program node runs for the 32 KiB answers: it compiles each pattern of the list as the
-// extension does, `new RegExp(source)`, and answers, per command, whether any pattern matches it. It reads its input and
-// writes its answer as JSON, both as arguments on the command line, and reads no clock: the answer is a property of the
-// pattern and the command alone (issue #939).
+// extension does, `new RegExp(source)`, and answers, per command, whether any pattern matches it. Its one argument is the
+// path of a JSON file holding the patterns and the commands, and it writes its answer as a JSON array of booleans on
+// stdout. It reads no clock: the answer is a property of the pattern and the command alone (issue #939).
 const piEnvDenyNodeAnswersScript = `
 const { readFileSync } = await import("node:fs");
 

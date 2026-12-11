@@ -9,9 +9,14 @@
 // before issue #880 bound it); the repeats a group or an alternation hides, `x(.*)(.*)y` and `^(a|b|ab)*$`; and the shapes
 // the two lists of .pi/deny-env-printing.json are written in, each of which the check has to accept: a guard whose bytes
 // a run cannot consume, a run bounded at 512 characters or a group repeat bounded at eight, two stars separated by a
-// mandatory byte neither can consume, and a pattern anchored at the text's start. The check reads no clock: the verdict
-// is a property of the pattern alone, so the same table decides the same way on any machine and under any load, which
-// the measured check could not (CLAUDE.md, Testing; issues #866, #893 and #939).
+// mandatory byte neither can consume, and a pattern anchored at the text's start. The rows of issue #939's review hold
+// the shapes those rules read once they read them per path, per body item and per iteration: a duplicate branch in a group
+// inside the repeated group, `((a|a))*`; a run behind an alternation one of whose paths' pins it can take whole,
+// `(zy|xq)[^x]*w`; a variable length after or inside the body, `(a{1,8}a)+` and `(?:a?a)*`; a bounded repeat of two or more
+// over a run of its own, `(a+){8}`; a literal that is in only one path of the text between two runs, `x(ya|b)`; and the
+// three shapes those rules have to keep accepting, `(a{1,8}b)+`, `(?:'a?')*` and `(?:'[^']*'){0,8}`. The check reads no
+// clock: the verdict is a property of the pattern alone, so the same table decides the same way on any machine and under
+// any load, which the measured check could not (CLAUDE.md, Testing; issues #866, #893 and #939).
 package architecture_test
 
 import (
@@ -33,6 +38,9 @@ func TestPiPatternSuperLinearShapes(t *testing.T) {
 		// want is the rules the checker has to answer with, in piPatternShapeRules' order: nil for a pattern the check
 		// holds linear, which is the verdict every pattern of both lists gets.
 		want []string
+		// wantFindings is the count of findings the checker has to answer with, for the rows whose point is that two
+		// shapes in one pattern are two findings: 0 leaves the count to the rules the row names.
+		wantFindings int
 		// why says what the shape costs and why the verdict follows from it: the failure message carries it, so a
 		// verdict that moves says what the shape is, not only which rule name differed.
 		why string
@@ -89,6 +97,30 @@ func TestPiPatternSuperLinearShapes(t *testing.T) {
 			name:    "a star of identical alternatives",
 			pattern: `^(a|a)*$`,
 			why:     "the repeat of a group whose branches match the same text: each iteration chooses a branch that consumes the same byte, and the choices multiply over the run",
+			want:    []string{piPatternShapeAmbiguous},
+		},
+		{
+			name:    "a star of identical alternatives in a group of their own",
+			pattern: `^((a|a))*$`,
+			why:     "the duplicate branch sits in a group inside the repeated group, and the group around it is the one the star repeats: a scan that read only the repeated group's own branches would read one branch there, while node compiles both and backtracks over each at every iteration (measured exponential: 11.7 ms at 20 a's, 151 ms at 24 and 715 ms at 26, a scratch probe)",
+			want:    []string{piPatternShapeAmbiguous},
+		},
+		{
+			name:    "a star of identical alternatives in a non-capturing group of their own",
+			pattern: `^((?:a|a))*$`,
+			why:     "the same shape written with `?:`: the enclosing group is the repeat's body, and the duplicate branch inside it is what the parser erases and node compiles (measured exponential: 0.1 ms at 14 a's against 345 ms at 26, a scratch probe)",
+			want:    []string{piPatternShapeAmbiguous},
+		},
+		{
+			name:    "a star of a group of identical alternatives followed by a letter",
+			pattern: `^((a|a)x)*$`,
+			why:     "the enclosing group holds the duplicate branch and a letter after it, so the branch is no repeat of its own: the group around it is repeated, and every iteration splits the same letter two ways (measured exponential: 0.04 ms at 24 characters against 8.8 ms at 40, a scratch probe)",
+			want:    []string{piPatternShapeAmbiguous},
+		},
+		{
+			name:    "a star of a letter and a group of identical alternatives",
+			pattern: `^(x(a|a))*$`,
+			why:     "the duplicate branch stands after the letter of the repeated group: the group it sits in is the one the star repeats, and node's two ways of consuming its a multiply with the iterations (measured exponential: 0.04 ms at 24 characters against 8.9 ms at 40, a scratch probe)",
 			want:    []string{piPatternShapeAmbiguous},
 		},
 		{
@@ -152,6 +184,29 @@ func TestPiPatternSuperLinearShapes(t *testing.T) {
 			want:    []string{piPatternShapeUnanchored},
 		},
 		{
+			name:    "a run of a class behind an alternation one of whose branches the class can consume",
+			pattern: `(zy|xq)[^x]*w`,
+			why:     "the attempts are pinned to `zy` or to `xq`, and the run can consume the whole `zy` of one path while it stops at the `x` of the other: a command of `zy`s gives every `zy` a scan of the rest of the command, so the paths' pins have to be read one by one, and the branch whose run cannot take the pin masks nothing (a scratch probe measured 12.7 ms at 8 KiB, 42.7 times its 1 KiB cost)",
+			want:    []string{piPatternShapeUnanchored},
+		},
+		{
+			name:    "a run of a class behind an alternation of two words the class can consume",
+			pattern: `(?:yy|xx)[^y]*z`,
+			why:     "the `yy` path's pin is consumable and the `xx` path's is a guard: the rule refuses the pattern for the path whose attempt positions are not disjoint, as the auditor's probe measured it quadratic over a command of x's (26 ms at 8 KiB against 460 ms at 32 KiB)",
+			want:    []string{piPatternShapeUnanchored},
+		},
+		{
+			name:    "a run of a class behind an alternation of a separator and a word the class can consume",
+			pattern: `(?:;|git)[^;]*token`,
+			why:     "the `;` path's pin is a byte the run cannot consume, and the `git` path's three are ones it can: the run shares its text with the `git` an attempt began at, and a command of `git`s scans the rest of the command from every one of them (measured quadratic: 8.5 ms at 8 KiB, 46.6 times the 1 KiB cost, a scratch probe)",
+			want:    []string{piPatternShapeUnanchored},
+		},
+		{
+			name:    "a run of a class behind an alternation the pattern is anchored at",
+			pattern: `^(zy|xq)[^x]*w`,
+			why:     "the same alternation behind the `^` anchor: one match attempt reaches the run whatever its bytes, so the pins of its paths are no start positions to share and the rule about them does not fire - the row is what keeps the alternation's per-path pins from refusing every anchored pattern that holds one",
+		},
+		{
 			name:    "a dot star behind the word it can consume",
 			pattern: `git.*token`,
 			why:     "the dot can consume the `git` the attempt started at, so a command of git's gives every attempt a scan to the end: the shape the timing check's growth command over `git` repeated read, and the one the static check must refuse without reading the time",
@@ -182,6 +237,15 @@ func TestPiPatternSuperLinearShapes(t *testing.T) {
 			want:    []string{piPatternShapeUnanchored, piPatternShapeAdjacent},
 		},
 		{
+			name:    "two pairs of the same two class stars, split at different letters",
+			pattern: `^[A-Za-z]*e[A-Za-z]*x[A-Za-z]*t[A-Za-z]*$`,
+			why:     "three runs of letters split at the `e`, the `x` and the `t`, and each pair of them is a split of the same text: the pairs' reviews print the same two runs, so a finding keyed by the two of them alone records the second and the third split as the first one's. Each split of the command's letters is a scan of the rest of the run, and node measures 2.7 ms at 1 KiB against 79 ms at 8 KiB over a command of e's (a scratch probe)",
+			want:    []string{piPatternShapeAdjacent},
+			// Three runs make three pairs of neighbours and three pairs with one run between them: the point of the row is
+			// that they are six findings and not one, since the text between the two repeats is part of the finding.
+			wantFindings: 6,
+		},
+		{
 			name:    "two stars in groups, anchored",
 			pattern: `^(a*)(a*)$`,
 			why:     "the shape `^a*a*$` written through two groups: anchoring holds the attempt count at one, and the split of a run of a's between the two stars is free, so the adjacency rule is the one that has to refuse it",
@@ -194,10 +258,91 @@ func TestPiPatternSuperLinearShapes(t *testing.T) {
 			want:    []string{piPatternShapeAdjacent},
 		},
 		{
+			name:    "a literal in one branch of the text between two runs",
+			pattern: `^[^\n]*x(ya|b)[^y]*z`,
+			why:     "the `y` of the `ya` branch is no delimiter between the two runs: the `b` branch is free of it, and the second run then takes the rest of the command. A literal has to be on every path through the text between the runs to hold them, and node measures the shape quadratic over a command of `xb`s (15.4 ms at 8 KiB, 50 times the 1 KiB cost, a scratch probe)",
+			want:    []string{piPatternShapeAdjacent},
+		},
+		{
+			name:    "a literal in the nullable branch of the text between two runs",
+			pattern: `^[^\n]*x(y|)q[^y]*z`,
+			why:     "the parser reads `(y|)` as an optional `y`, and a part that can match nothing holds no delimiter: the branch beside it consumes no byte, so the second run again takes the rest of the command (measured quadratic: 12.3 ms at 8 KiB, 42 times the 1 KiB cost, a scratch probe)",
+			want:    []string{piPatternShapeAdjacent},
+		},
+		{
+			name:    "a literal in one branch of an alternation between two runs",
+			pattern: `^[abX]*(?:Xb|a)a*!`,
+			why:     "the `X` sits only in the `Xb` branch, so the `a` branch leaves the two runs `[abX]*` and `a*` to split the run of a's between them: node measures 2.1 ms at 1 KiB against 43 ms at 8 KiB over a command of a's (a scratch probe)",
+			want:    []string{piPatternShapeAdjacent},
+		},
+		{
+			name:    "a literal in the optional part of the text between two runs",
+			pattern: `^[aX]*(?:X?a)a*!`,
+			why:     "the `?` around the `X` makes it a literal the text between the runs may skip, so it holds nothing: the split of a run of a's between the two runs is free, and node measures 0.7 ms at 1 KiB against 43 ms at 8 KiB (a scratch probe)",
+			want:    []string{piPatternShapeAdjacent},
+		},
+		{
 			name:    "a bounded repeat of a variable count inside an unbounded one",
 			pattern: `^(a{1,8})+$`,
 			why:     "each iteration of the outer plus chooses how many bytes its `a{1,8}` takes, so a run of a's is split into rounds in as many ways as there are lengths: the paths multiply with the rounds, and a rule that read only an unbounded repeat inside an unbounded one would accept it",
 			want:    []string{piPatternShapeNested},
+		},
+		{
+			name:    "a bounded repeat of a variable count after a letter of the body",
+			pattern: `^(a{1,8}a)+$`,
+			why:     "the variable count stands after the body's first letter rather than at its start, and the `a` after it is one it can consume: nothing holds the split of the run, so each iteration chooses its length and the paths multiply (measured exponential: 0.15 ms at 22 a's against 2.4 ms at 28, a scratch probe)",
+			want:    []string{piPatternShapeNested},
+		},
+		{
+			name:    "a bounded repeat of a variable count inside a group of the body",
+			pattern: `^(a(a{1,8}))+$`,
+			why:     "the variable count is one group deep and its body's letter before it is the one it can consume: a rule that read the body's own first item would see a letter there and no variable length at all (measured exponential: 0.11 ms at 22 a's against 1.8 ms at 28, a scratch probe)",
+			want:    []string{piPatternShapeNested},
+		},
+		{
+			name:    "two bounded repeats of a variable count in one body",
+			pattern: `^(a{1,8}a{1,8})+$`,
+			why:     "neither of the body's two variable counts is held by a mandatory atom the other cannot consume, so each iteration chooses two lengths and the paths multiply: the auditor measured 0.87 s at 24 characters and 3.8 s at 30, exponential on a command of a's",
+			want:    []string{piPatternShapeNested},
+		},
+		{
+			name:    "an unbounded repeat of a body with an optional letter",
+			pattern: `^(?:a?a)*$`,
+			why:     "the body's `?` makes each iteration consume one or two bytes, so a run of a's is split into rounds in as many ways as there are lengths - the textbook exponential shape - and no mandatory atom holds the optional letter (measured exponential: 0.19 ms at 22 a's against 3.4 ms at 28, a scratch probe)",
+			want:    []string{piPatternShapeNested},
+		},
+		{
+			name:    "an unbounded repeat of a body with an optional letter before a variable repeat",
+			pattern: `^(?:b?a{1,2})*$`,
+			why:     "the optional letter is held by the `a` after it, and the variable repeat after that is held by nothing: one variable length the body cannot pin is enough (measured exponential: 0.16 ms at 22 a's against 3.0 ms at 28, a scratch probe)",
+			want:    []string{piPatternShapeNested},
+		},
+		{
+			name:    "a bounded repeat of a variable count held by a letter after it",
+			pattern: `^(a{1,8}b)+$`,
+			why:     "every iteration's run of a's has to end at a `b`, a byte the run cannot consume, so the run's splits are the positions of the b's and the paths are one: the row is what keeps the rule from refusing every variable repeat inside an unbounded one",
+		},
+		{
+			name:    "an unbounded repeat of an optional letter between two quotes",
+			pattern: `^(?:'a?')*$`,
+			why:     "the quotes before and after the optional letter are bytes it cannot consume, so each iteration's quote holds where it starts and where it ends, and the run of a's is split once: the second row the variable-length rule has to accept",
+		},
+		{
+			name:    "a bounded repeat of two or more over a run of a's",
+			pattern: `^(a+){8}$`,
+			why:     "the body's one run of a's is divided into eight rounds, so a command of a's that no round count consumes is split eight ways, a polynomial of the command's length with degree eight: the auditor measured 4.3 ms at 20 a's and 455 ms at 40, and a fixed count is no constant of the body's split",
+			want:    []string{piPatternShapeAdjacent},
+		},
+		{
+			name:    "a bounded repeat of two over a run of a's",
+			pattern: `^(?:a+){2}$`,
+			why:     "the same shape at the smallest count that repeats the body twice, and the split of the run between the two rounds is free wherever it stands: the auditor's probe measured 3.3 ms at 1 KiB and 3 s at 64 KiB, a quadratic where one pass is linear",
+			want:    []string{piPatternShapeAdjacent},
+		},
+		{
+			name:    "a bounded repeat of a run between quotes",
+			pattern: `^(?:'[^']*'){0,8}$`,
+			why:     "the quotes around the run hold every iteration between one quote and the next, so the split between two rounds is no split of the same text: the shared prefix patterns of both lists repeat a body in this shape, and the row is what keeps the bounded repeat's own pair from refusing them",
 		},
 		{
 			name:    "a bounded repeat of a fixed count inside an unbounded one",
@@ -256,6 +401,11 @@ func TestPiPatternSuperLinearShapes(t *testing.T) {
 			if diff := cmp.Diff(tc.want, piPatternShapeRuleNames(shapes)); diff != "" {
 				t.Errorf("piPatternSuperLinearShapes(%q) answered the rules below, want the ones the row names (-want +got):\n%s\n%s",
 					tc.pattern, diff, tc.why)
+			}
+
+			if tc.wantFindings != 0 && len(shapes) != tc.wantFindings {
+				t.Errorf("piPatternSuperLinearShapes(%q) answered %d findings (%q), want %d: a finding names the pair of repeats and the text between them, so two pairs of the same two runs are two findings and not one\n%s",
+					tc.pattern, len(shapes), piPatternShapeLines(shapes), tc.wantFindings, tc.why)
 			}
 
 			for _, shape := range shapes {
