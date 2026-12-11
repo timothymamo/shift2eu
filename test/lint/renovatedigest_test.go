@@ -46,7 +46,11 @@
 // A match captures a pin when its currentDigest group's byte range overlaps the pin's own — the group that
 // starts at the value's first digit and the one that starts at the quote before it read the same text — and
 // both hold the same digits, whatever offset the match itself starts at; its currentValue group must then
-// hold the version beside the pin. Counting by the group's range rather than by its start offset matters: the
+// hold the version beside the pin, exactly as the file writes it. The quotation marks are part of that text:
+// Renovate uses the captured text verbatim, so a group that starts at the value's quote hands it an invalid
+// value, which it skips (skipReason invalid-value) rather than bumping, and the pin goes stale without a
+// finding — which is what this test exists to catch. Counting by the group's range rather than by its start
+// offset matters: the
 // scheduled audit pins age's digest in three jobs and gitleaks's in two, with the same digits each time, so
 // each copy needs its own annotation and its own match, which a count by value alone could not tell apart,
 // and copies in different jobs keep disjoint ranges, so they are no second reader of one another.
@@ -557,7 +561,9 @@ func (p digestPin) digestFindings(captures []digestCapture) []string {
 		return []string{fmt.Sprintf("%s:%d: no customManager that scans %s captures the %s %s under its annotation as currentDigest, so Renovate never bumps it: a matchString that reads the %s annotation above it must capture the digest as currentDigest and the version beside it as currentValue (CLAUDE.md rule 7, issue #942)",
 			p.file, p.line, p.file, p.kind, p.digest, p.annotation)}
 	case 1:
-		if versionText(readers[0].version) == p.version {
+		// The text the group captures is the text Renovate uses: a rule that captures the version with its
+		// quotes hands it an invalid value, which it skips (skipReason invalid-value) instead of bumping.
+		if readers[0].version == p.version {
 			return nil
 		}
 
@@ -651,24 +657,19 @@ func (p digestPin) debFindings(captures []digestCapture) []string {
 }
 
 // captureReadsVersion reports whether a capture's currentValue group reads this .deb's version: its group's
-// byte range overlaps the version's own and the text it holds is that version. Both are needed. A group that
-// captures a prefix of the value — `[0-9.]+` over `0.9.0-1ubuntu0.3` — covers part of its range, but Renovate
-// would bump the prefix alone and leave the rest behind, so it reads no version the digest belongs to; a group
-// that holds the same text at another offset reads another variable's version. The comparison is on the text,
-// with the quotes a match may capture it with trimmed, so a reader is the version and not merely a value.
+// byte range overlaps the version's own and the text it holds is that version, exactly as the file writes it.
+// Both are needed. A group that captures a prefix of the value — `[0-9.]+` over `0.9.0-1ubuntu0.3` — covers part
+// of its range, but Renovate would bump the prefix alone and leave the rest behind, so it reads no version the
+// digest belongs to; a group that holds the same text at another offset reads another variable's version. The
+// comparison is on the exact text, because that is what Renovate uses: a group that starts at the value's quote
+// captures it too — `"[^"]+"` over `"0.9.0-1ubuntu0.3"` — and Renovate skips the invalid value rather than
+// bumping the version, so such a group reads no version either.
 func (p digestPin) captureReadsVersion(capture digestCapture) bool {
 	if !capture.hasVersion || !rangesOverlap(capture.versionAt, len(capture.version), p.versionAt, len(p.version)) {
 		return false
 	}
 
-	return versionText(capture.version) == p.version
-}
-
-// versionText trims the quotes and spacing a match may capture a version's value with, so a comparison with
-// the pin's own version compares texts and not their spelling: a group that starts at the value's quote and
-// one that starts at its first character hold the same version.
-func versionText(text string) string {
-	return strings.Trim(strings.TrimSpace(text), `"'`)
+	return capture.version == p.version
 }
 
 // digestManagerNames lists the customManagers that matched, so a finding names the rules a reader finds in
