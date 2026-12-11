@@ -27,8 +27,10 @@
  * - an edit or write call whose resolved path lies under ~/.config/systemd, ~/.local/share/systemd,
  *   /run/user (or /var/run/user, the same directory through the /var/run symlink) or ~/.config/environment.d,
  *   which set what the user manager runs, the notifier's timer among them (issue #754, ADR 0051); a read of
- *   them stays allowed. The check is lexical, as every path check here is: a symlink made earlier under a name
- *   the list misses is not followed, which is why /var/run/user is named beside /run/user.
+ *   them stays allowed, and the same for ~/.config/go, the go command's environment directory (issue #957). For
+ *   these write checks the path is read twice, as written and with the links of its deepest existing ancestor
+ *   resolved, so a link made earlier to one of the directories is the directory (finding Q); a path whose ancestor
+ *   cannot be resolved for a reason other than its absence is refused. The other checks are lexical.
  *
  * The patterns are data, pinned by test/architecture/pienvdeny_test.go, and are written to the syntax Go's
  * RE2 and JavaScript share (no lookaround, no backreference, no inline flag).
@@ -43,9 +45,9 @@
  * at run time on the module whose behaviour it guards.
  */
 
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
@@ -202,6 +204,29 @@ function resolvePath(path: string, cwd: string): string {
 	return resolve(cwd, expanded);
 }
 
+// realPath resolves the symlinks of a write tool's path (issue #957, round 3's audit, finding Q): the deepest
+// ancestor that exists is resolved with realpathSync and the part below it, which does not exist yet, is joined
+// back on, so a link made earlier to a guarded directory (`ln -s ~/.config/go /tmp/l`, then a write of /tmp/l/env)
+// is read as the directory it points to. Only ENOENT walks up one level; any other failure (ELOOP, EACCES, ENOTDIR)
+// throws, and the handler refuses the call rather than guess where the write would land.
+function realPath(absolute: string): string {
+	const missing: string[] = [];
+	let current = absolute;
+	for (;;) {
+		try {
+			return join(realpathSync(current), ...missing.reverse());
+		} catch (error) {
+			const parent = dirname(current);
+			if ((error as { code?: unknown } | undefined)?.code !== "ENOENT" || parent === current) {
+				throw error;
+			}
+
+			missing.push(basename(current));
+			current = parent;
+		}
+	}
+}
+
 // under tells whether absolute is directory or below it. A directory that already ends in `/` (the root,
 // `/`) is its own prefix: appending another `/` would ask for `//`, which no resolved path starts with.
 function under(absolute: string, directory: string): boolean {
@@ -341,16 +366,26 @@ export default function (pi: ExtensionAPI) {
 							return { block: true, reason: collectorKeyReason };
 						}
 
-						if (
-							writeTools.has(event.toolName) &&
-							(systemdUserRuntimeDirectories.some((directory) => under(absolute, directory)) ||
-								systemdUserHomeDirectories.some((directory) => under(absolute, join(homedir(), directory))))
-						) {
-							return { block: true, reason: systemdUserReason };
-						}
+						if (writeTools.has(event.toolName)) {
+							// Both the path as written and the path its links resolve to, against both spellings of each
+							// guarded directory: a link to the directory is the directory (finding Q), and the home
+							// directory may itself sit behind a link (/tmp on macOS is /private/tmp).
+							const targets = [absolute, realPath(absolute)];
+							const guarded = (directory: string) => {
+								const spellings = [directory, realPath(directory)];
+								return targets.some((target) => spellings.some((spelling) => under(target, spelling)));
+							};
 
-						if (writeTools.has(event.toolName) && under(absolute, join(homedir(), goEnvHomeDirectory))) {
-							return { block: true, reason: goEnvReason };
+							if (
+								systemdUserRuntimeDirectories.some(guarded) ||
+								systemdUserHomeDirectories.some((directory) => guarded(join(homedir(), directory)))
+							) {
+								return { block: true, reason: systemdUserReason };
+							}
+
+							if (guarded(join(homedir(), goEnvHomeDirectory))) {
+								return { block: true, reason: goEnvReason };
+							}
 						}
 
 						// A grep or find rooted at an ancestor walks into the refused directory.
