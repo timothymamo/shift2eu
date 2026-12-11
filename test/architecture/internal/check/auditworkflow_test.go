@@ -1847,6 +1847,13 @@ func auditFresh(t *testing.T, accepted, got []string) []string {
 	return out
 }
 
+// auditToolchainEnvEntry returns the step-level env: entry, the key line and its
+// value's line, that sets GOTOOLCHAIN to value: the env: form of the shell
+// assignment the toolchain rule already reads.
+func auditToolchainEnvEntry(value string) string {
+	return "        env:\n          GOTOOLCHAIN: " + value + "\n"
+}
+
 // TestAuditWorkflowWhyIDsMatchThePublishCore pins the checks job's closed list of
 // why ids (round K's B2): every not-run.txt line the checks job writes ends in a
 // why id that ci/auditpublish/internal/publish/vocabulary.go's whyNotRun holds,
@@ -1976,6 +1983,14 @@ func TestAuditWorkflow(t *testing.T) {
 	// The model job's upload step, whose head the cases that add a step to the
 	// model job anchor on.
 	const auditModelUpload = "      - name: Upload the model's ciphertext\n"
+
+	// auditGoModulesStepHead is the checks job's "Download the Go modules" step
+	// as far as its name: the step before it ends with the install step's one
+	// GOTOOLCHAIN write, and the model job's step of the same name follows another
+	// step, so the two lines name the checks job's step alone. The cases that give
+	// that step an env: entry anchor on it, before its timeout-minutes: the
+	// reader takes a step's keys by name, in whatever order they stand.
+	const auditGoModulesStepHead = auditToolchainEnv + "      - name: Download the Go modules\n"
 
 	tests := []auditWorkflowCase{
 		// The accepted shape, and the reading that must not depend on the line
@@ -2913,6 +2928,26 @@ func TestAuditWorkflow(t *testing.T) {
 			name:     "a literal Go version in GOTOOLCHAIN",
 			workflow: mutate(t, acceptedWorkflow, auditSelfTestMkdir, auditSelfTestMkdir+"          GOTOOLCHAIN=go1.27.5 go env GOVERSION\n"),
 			wantAll:  []string{"GOTOOLCHAIN", "go1.27.5"},
+		},
+		{
+			// The one Go of the checks job holds a step's env: as it holds a shell assignment: an env: entry
+			// sets GOTOOLCHAIN for every go command of the step, so auto there is the same second Go the
+			// assignment form is refused for (issue #944).
+			name:     "GOTOOLCHAIN: auto in a checks step's env:",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesStepHead, auditGoModulesStepHead+auditToolchainEnvEntry("auto")),
+			wantAll:  []string{"GOTOOLCHAIN", "auto"},
+		},
+		{
+			name:     "a literal Go version in a checks step's env: GOTOOLCHAIN",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesStepHead, auditGoModulesStepHead+auditToolchainEnvEntry("go1.27.5")),
+			wantAll:  []string{"GOTOOLCHAIN", "go1.27.5"},
+		},
+		{
+			// local is the value the install step writes to GITHUB_ENV and every later step runs under: a
+			// step's own env: entry that names it switches no toolchain, so the check holds it to no
+			// refusal.
+			name:     "GOTOOLCHAIN: local in a checks step's env:",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesStepHead, auditGoModulesStepHead+auditToolchainEnvEntry("local")),
 		},
 		{
 			name: "a literal Go version as the toolchain the GOROOT is read with",
