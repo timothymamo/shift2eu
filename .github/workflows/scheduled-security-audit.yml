@@ -104,7 +104,8 @@ jobs:
       # govulncheck decides which standard library it can load: one built with an older Go cannot load
       # the module at all (issue #658). So its install reads go.mod's go line at run time and passes it
       # as GOTOOLCHAIN=go<version> (issue #687): the workflow names no Go version of its own, and the
-      # next step fails the run when the built tool's Go is not go.mod's. It stays in this step: after
+      # next step fails the run when the built tool's Go is not go.mod's. The toolchain it fetched then goes
+      # first on PATH with GOTOOLCHAIN=local for the rest of the job (issue #944). It stays in this step: after
       # the module download every Go command runs with GOPROXY=off, and go install pkg@version cannot
       # (it looks up the module's deprecation through the proxy). The go install runs under a timeout of
       # 3 minutes (issue #813, item 12), so a stalled proxy or toolchain fetch fails with a message of its
@@ -233,6 +234,21 @@ jobs:
             echo "::error title=Audit checks::govulncheck could not be installed within 3 minutes: see runbook step 11"
             exit 1
           fi
+          # The Go that built govulncheck is not the only Go it depends on (issue #944): go/packages (x/tools,
+          # which govulncheck loads the module with) probes the go on PATH with a GO111MODULE=off go list,
+          # which switches no toolchain, so the runner image's own Go, older than go.mod's, answered, and the
+          # source scan type-checked go.mod's standard library as that older Go's and wrote no verdict. So the
+          # toolchain the install fetched goes first on PATH, checked to be go.mod's, and GOTOOLCHAIN=local
+          # holds every later go command of the job to it. Both come after the install, whose
+          # GOTOOLCHAIN="go${gomod_go}" fetched that toolchain (checksum-verified), so the GOROOT read
+          # fetches nothing more; the next step's self-test then runs the source scan once with it.
+          goroot="$(GOTOOLCHAIN="go${gomod_go}" go env GOROOT)"
+          if [ "$(GOTOOLCHAIN=local "${goroot}/bin/go" env GOVERSION)" != "go${gomod_go}" ]; then
+            echo "::error title=Audit checks::the go on PATH is not go.mod's go${gomod_go}: see runbook step 11"
+            exit 1
+          fi
+          echo "${goroot}/bin" >> "${GITHUB_PATH}"
+          echo "GOTOOLCHAIN=local" >> "${GITHUB_ENV}"
           # trivy's vulnerability database, downloaded now (row 2), so that row 10 scans offline from it.
           # It moves every few hours and has no pin: trivy checks the OCI manifest's digest as it pulls it.
           # A failed download is recorded, and row 10 is then not run.
@@ -240,8 +256,11 @@ jobs:
           timeout 10m "${bin}/trivy" image --download-db-only --cache-dir "${RUNNER_TEMP}/trivy-cache" --skip-version-check --disable-telemetry --no-progress > "${RUNNER_TEMP}/results/trivy-db.stdout" 2> "${RUNNER_TEMP}/results/trivy-db.stderr" || rc=$?
           echo "${rc}" > "${RUNNER_TEMP}/results/trivy-db.exit"
           echo "${bin}" >> "${GITHUB_PATH}"
-      # Go commands run in the checkout fetch the Go of go.mod's go line (GOTOOLCHAIN, checksum-verified;
-      # the previous step's go list -m already does): no actions/setup-go, which would restore an Actions cache.
+      # Every go command from here on is go.mod's Go, which the previous step fetched (checksum-verified),
+      # put first on PATH and pinned with GOTOOLCHAIN=local (issue #944): no actions/setup-go, which would
+      # restore an Actions cache, and no toolchain switch. The step's 10 minutes hold the -version check's
+      # 1 minute and the self-test's 5, and leave 4 for go mod download and the probes, which read a module
+      # of a handful of requirements.
       - name: Download the Go modules
         timeout-minutes: 10
         run: |
@@ -270,6 +289,25 @@ jobs:
           built="$(go version "${RUNNER_TEMP}/bin/govulncheck")"
           if [ "${built##* }" != "${want}" ]; then
             echo "::error title=Audit checks::govulncheck was not built with go.mod's ${want}: see runbook step 11"
+            exit 1
+          fi
+          # The self-test (issue #944): the source scan's exact command, its findings thrown away, so that a
+          # govulncheck that cannot load the checkout's packages with go.mod's Go fails the run here, with a
+          # message of its own, instead of writing no verdict in row 3. Its stderr stays in the results
+          # directory, never the log.
+          mkdir -p "${RUNNER_TEMP}/results/govulncheck"
+          rc=0
+          GOFLAGS=-mod=readonly GOPROXY=off timeout 5m govulncheck -format json ./... > /dev/null 2> "${RUNNER_TEMP}/results/govulncheck/selftest.stderr" || rc=$?
+          if [ "${rc}" -ne 0 ]; then
+            echo "::error title=Audit checks::govulncheck could not load the checkout's packages with go.mod's Go: see runbook step 11"
+            exit 1
+          fi
+          # The probe go/packages uses, run directly: with GO111MODULE=off no toolchain switch happens, so
+          # the tags are the go on PATH's, and the last of them is the language version go1.<minor>.
+          gomod_minor="$(printf '%s\n' "${gomod_go}" | cut -d. -f1,2)"
+          tags="$(GO111MODULE=off go list -e -f '{{context.ReleaseTags}}' -- unsafe)"
+          if [ "${tags##* }" != "go${gomod_minor}]" ]; then
+            echo "::error title=Audit checks::the GO111MODULE=off probe reports another Go than go.mod's go${gomod_minor}: see runbook step 11"
             exit 1
           fi
       # Rows 3 to 5. A finding is data for the model, not a failure of the job: each tool's output, its

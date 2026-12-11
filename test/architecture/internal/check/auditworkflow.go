@@ -323,6 +323,44 @@ var (
 		`elif [ "${rc}" -ne 0 ]; then, on a line of its own: govulncheck -format json exits 0 whatever it finds, so every non-zero exit is the tool that failed (PRD #175 milestone 2, ADR 0040)`)
 	govulncheckExcuse = command(`(?m)^[ \t]*elif \[ "\$\{rc\}" -ne 0 \] &&`,
 		`a govulncheck branch that excuses a non-zero exit: govulncheck -format json exits 0 whatever it finds (3 is its text mode's), so no exit but 0 is a finding (PRD #175 milestone 2, ADR 0040)`)
+
+	// Issue #944: govulncheck loads the module with go/packages, whose x/tools
+	// probes the go on PATH with a GO111MODULE=off go list that switches no
+	// toolchain, so the runner image's older Go answered and go.mod's standard
+	// library failed to type-check. The install step puts the toolchain go.mod's
+	// go line fetched first on PATH, after the govulncheck install (a go install
+	// pkg@version looks up its module's deprecation through the proxy), and
+	// every later go command of the job switches nothing.
+	govulncheckInstall = command(regexp.QuoteMeta(`go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"`),
+		`go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}": the pinned govulncheck, installed before the job's GOTOOLCHAIN=local and PATH hold (issue #944)`)
+	goRootRead = command(wholeLine(`goroot="$(GOTOOLCHAIN="go${gomod_go}" go env GOROOT)"`),
+		`goroot="$(GOTOOLCHAIN="go${gomod_go}" go env GOROOT)", on a line of its own: the GOROOT of go.mod's Go, never of the runner image's own Go nor of a version written out (issue #944)`)
+	goRootGuard = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(`if [ "$(GOTOOLCHAIN=local "${goroot}/bin/go" env GOVERSION)" != "go${gomod_go}" ]`),
+		`if [ "$(GOTOOLCHAIN=local "${goroot}/bin/go" env GOVERSION)" != "go${gomod_go}" ]`,
+		`::error title=Audit checks::the go on PATH is not go.mod's go${gomod_go}: see runbook step 11`)
+	goRootPath = command(wholeLine(`echo "${goroot}/bin" >> "${GITHUB_PATH}"`),
+		`echo "${goroot}/bin" >> "${GITHUB_PATH}", on a line of its own: go.mod's Go first on PATH for every later step, so go/packages' GO111MODULE=off probe reads it (issue #944)`)
+	goToolchainLocal = command(wholeLine(`echo "GOTOOLCHAIN=local" >> "${GITHUB_ENV}"`),
+		`echo "GOTOOLCHAIN=local" >> "${GITHUB_ENV}", on a line of its own: no later go command of the job switches to another Go (issue #944)`)
+
+	// The self-test (issue #944): the source scan's exact command, run once in
+	// the module-download step, so a govulncheck that cannot load the module
+	// with go.mod's Go fails the run with a message of its own.
+	selfTest = command(wholeLine(`GOFLAGS=-mod=readonly GOPROXY=off timeout 5m govulncheck -format json ./... > /dev/null 2> "${RUNNER_TEMP}/results/govulncheck/selftest.stderr" || rc=$?`),
+		`GOFLAGS=-mod=readonly GOPROXY=off timeout 5m govulncheck -format json ./... > /dev/null 2> "${RUNNER_TEMP}/results/govulncheck/selftest.stderr" || rc=$?, on a line of its own: `+
+			`the source scan's exact command, no -scan package or -scan module, its findings to /dev/null and its stderr in the results directory (issue #944)`)
+	selfTestScan = command(`(?m)^[^\n#]*govulncheck [^\n]*-scan[ =]`,
+		`govulncheck with -scan in the module-download step: the self-test runs the source scan's exact command, which reads the module's symbols (issue #944)`)
+	selfTestBranch = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(`if [ "${rc}" -ne 0 ]`),
+		`if [ "${rc}" -ne 0 ]`,
+		`::error title=Audit checks::govulncheck could not load the checkout's packages with go.mod's Go: see runbook step 11`)
+	goModMinor = command(wholeLine(`gomod_minor="$(printf '%s\n' "${gomod_go}" | cut -d. -f1,2)"`),
+		`gomod_minor="$(printf '%s\n' "${gomod_go}" | cut -d. -f1,2)", on a line of its own: go.mod's language version, which the release tags end with (issue #944)`)
+	releaseTagsProbe = command(wholeLine(`tags="$(GO111MODULE=off go list -e -f '{{context.ReleaseTags}}' -- unsafe)"`),
+		`tags="$(GO111MODULE=off go list -e -f '{{context.ReleaseTags}}' -- unsafe)", on a line of its own: the probe go/packages makes, which switches no toolchain (issue #944)`)
+	releaseTagsGuard = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(`if [ "${tags##* }" != "go${gomod_minor}]" ]`),
+		`if [ "${tags##* }" != "go${gomod_minor}]" ]`,
+		`::error title=Audit checks::the GO111MODULE=off probe reports another Go than go.mod's go${gomod_minor}: see runbook step 11`)
 	// gitleaks exits 1 both on a leak and on an error unless told otherwise, so
 	// its run is told --exit-code 2 and only 2 is a finding.
 	gitleaksExitCode = command(`(?m)^[ \t]*timeout \S+ gitleaks git [^\n]* --exit-code 2 [^\n]*$`,
@@ -1743,12 +1781,18 @@ var auditJobs = []auditJob{
 			// follow-up to issue #918 will derive the list from every curl in the
 			// step.
 			{
-				name: "Download the pinned tools and verify their checksums", runs: []auditCommand{checksumCheck}, guardsChecksums: true,
+				name: "Download the pinned tools and verify their checksums", guardsChecksums: true,
+				runs:      []auditCommand{checksumCheck, govulncheckInstall, goRootRead, goRootGuard, goRootPath, goToolchainLocal},
+				order:     []auditCommand{govulncheckInstall, goRootRead, goRootGuard, goRootPath, goToolchainLocal},
 				downloads: []string{"gitleaks", "osv-scanner", "zizmor", "actionlint"},
 			},
+			// The module download, then the self-test of the source scan and
+			// the GO111MODULE=off probe, each held to go.mod's Go (issue #944).
 			{
-				name: "Download the Go modules",
-				runs: []auditCommand{modDownload},
+				name:    "Download the Go modules",
+				runs:    []auditCommand{modDownload, selfTest, selfTestBranch, goModMinor, releaseTagsProbe, releaseTagsGuard},
+				refuses: []auditCommand{selfTestScan},
+				order:   []auditCommand{modDownload, selfTest, selfTestBranch, goModMinor, releaseTagsProbe, releaseTagsGuard},
 			},
 			{
 				name:    "govulncheck",
@@ -2271,6 +2315,7 @@ type auditReader struct {
 // container is given (containerRules).
 func (a *auditReader) lineRules() {
 	model := a.jobLines("model")
+	checks := a.jobLines("checks")
 	fetch := a.stepLines("model", auditFetchStep)
 	inDocker := false
 
@@ -2292,6 +2337,10 @@ func (a *auditReader) lineRules() {
 			a.r.fail("line %d: %q traces its commands (set -x), which prints the values they expand to the public log", num, trimmed)
 		}
 
+		if checks[num] {
+			a.checksToolchain(num, line, trimmed)
+		}
+
 		if model[num] {
 			if m := auditModelTools.FindStringSubmatch(line); m != nil {
 				a.r.fail("line %d: the model job runs %s (%q): it runs no check, no container and no release code, which are the checks job's (ADR 0040)", num, m[1], trimmed)
@@ -2306,6 +2355,28 @@ func (a *auditReader) lineRules() {
 		}
 
 		inDocker = a.containerRules(num, line, inDocker)
+	}
+}
+
+// auditToolchainSet matches a GOTOOLCHAIN= assignment and its value, quoted
+// or not.
+var auditToolchainSet = mustCompile(`GOTOOLCHAIN="?([^\s"';&|)]*)`)
+
+// auditToolchains are the only GOTOOLCHAIN values of the checks job (issue
+// #944): local, which switches no toolchain, and go.mod's Go as the install
+// step read it, never auto, which lets go/packages' GO111MODULE=off probe read
+// another Go, nor a version written out, which Renovate cannot move with
+// go.mod's go line.
+var auditToolchains = []string{"local", "go${gomod_go}"}
+
+// checksToolchain refuses a GOTOOLCHAIN on a checks job line that is neither
+// of auditToolchains.
+func (a *auditReader) checksToolchain(num int, line, trimmed string) {
+	for _, m := range auditToolchainSet.FindAllStringSubmatch(line, -1) {
+		if !slices.Contains(auditToolchains, m[1]) {
+			a.r.fail("line %d: the checks job sets GOTOOLCHAIN=%s (%q), want local or go${gomod_go}: one Go in the job, go.mod's, never auto, which lets go/packages' GO111MODULE=off probe read another Go, "+
+				"nor a version written out, which Renovate cannot move with go.mod's go line (issue #944)", num, m[1], trimmed)
+		}
 	}
 }
 

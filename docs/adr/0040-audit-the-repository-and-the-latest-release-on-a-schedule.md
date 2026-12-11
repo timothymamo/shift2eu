@@ -5381,3 +5381,64 @@ four-required rule of `appPermissions` refuses every `permission-*` input again,
 amendment); and in `test/architecture/internal/check/testdata/auditworkflow/valid.yml` and
 `auditworkflow_test.go`, the same four lines and the cases that pin them. Decision 1's paragraph "The
 token asks for no permission of its own" then holds again as written.
+
+## Amendment: the checks job runs go.mod's Go alone, and the source scan tests itself (issue #944, 2026-12-11)
+
+Run 48635250486's report (`docs/security/audits/2026-12-10-48635250486.md`, finding fp-08a4d30abc14)
+showed row 3's source scan stopped again while loading packages and wrote no verdict, this time loading
+the Go 1.27.5 standard library with govulncheck v1.10.0. The scan's failure was recorded as a limit,
+so a reader who skipped the limits could take the dependencies check for clean.
+
+**The cause.** The runner image's own Go, older than go.mod's, was first on `PATH`, and the job left
+`GOTOOLCHAIN` at `auto`: every module-mode go command switched to go.mod's Go. govulncheck loads the
+module through go/packages (x/tools), which first probes the go on `PATH` for its release tags with
+`GO111MODULE=off go list -e -f '{{context.ReleaseTags}}' -- unsafe`. With modules off the go command
+reads no go.mod and switches no toolchain, so the image's Go answered (go1.26), and go/packages then
+type-checked go1.27.5's standard library as Go 1.26's, which fails.
+
+**Why #658's guards could not see it.** They check `govulncheck -version` (the Go of the go command,
+which switches under `auto`) and `go version` of the binary (the Go that built it, which the install's
+`GOTOOLCHAIN="go${gomod_go}"` sets). Both reported go1.27.5 and were right; neither runs a go command
+with modules off, the one path that did not switch.
+
+**Why a newer govulncheck is no fix.** govulncheck v1.11.0, the release Renovate lists as waiting, was
+measured to fail the same way on the same runner image: the probe is go/packages', not govulncheck's,
+and answers with whatever go is first on `PATH`.
+
+**The fix.** No `actions/setup-go` (it would restore an Actions cache) and no Go version written in the workflow (#658). Row 2's download step, after the govulncheck
+install has fetched go.mod's Go (checksum-verified), reads that toolchain's directory with
+`goroot="$(GOTOOLCHAIN="go${gomod_go}" go env GOROOT)"`, fails the run with an `::error` naming runbook
+step 11 unless `GOTOOLCHAIN=local "${goroot}/bin/go" env GOVERSION` is `go${gomod_go}`, then writes
+`${goroot}/bin` to `$GITHUB_PATH` and `GOTOOLCHAIN=local` to `$GITHUB_ENV`: every later go command of
+the job is go.mod's Go, with or without modules, and switches nothing. Both lines come after the go
+install, which still needs the proxy and a toolchain switch. The sandbox container's `--env
+GOTOOLCHAIN=local` already agreed.
+
+**The self-test and the probe.** The "Download the Go modules" step, after `go mod download` and
+#658's two guards, runs the source scan's exact command once, `GOFLAGS=-mod=readonly GOPROXY=off
+timeout 5m govulncheck -format json ./...`, its findings to `/dev/null` and its stderr to
+`${RUNNER_TEMP}/results/govulncheck/selftest.stderr` (never the log); a non-zero exit fails the run with
+its own `::error` instead of a row 3 with no verdict. It then runs go/packages' probe itself and fails
+the run with an `::error` unless the last release tag is go.mod's language version (`go1.<minor>`). The
+step keeps 10 minutes: 1 for the `-version` check, 5 for the self-test and 4 for the module download and
+the probes. Runbook step 11 says what each of the three new errors means and what to do.
+
+**What holds it.** `check.AuditWorkflow` (`test/architecture/internal/check`) requires, in row 2's
+download step and in that order, the govulncheck go install, the GOROOT read, its guard, the `PATH` line
+and the `GOTOOLCHAIN=local` line; in the modules step, in order, `go mod download`, the self-test as a
+whole line, its failure branch, the minor-version read, the probe and its guard, and it refuses a
+govulncheck with `-scan` there; and in every line of the checks job it refuses a `GOTOOLCHAIN` value
+other than `local` or `go${gomod_go}` (`auto` would let the probe read another Go again, a written-out
+version would not move with go.mod's go line). `TestAuditWorkflow` and its fixture
+`testdata/auditworkflow/valid.yml` pin those rules. In `test/architecture`,
+`TestAuditGoModulesStepAllowsOnlyTheShapesTheStepUses` and
+`TestAuditGoModulesStepTakesTheInstallStepsCheckedValue` hold the modules step to its exact line shapes
+and run it under `set -euo pipefail` with fakes, among them a self-test that cannot load the checkout and
+a probe that answers with another Go, each failing the run with its own `::error`;
+`TestScheduledSecurityAuditWorkflowBuildsGovulncheckWithGoModsGo` and
+`TestAuditGoModGoOncePerJobRejectsALoosenedShapeOrWrite` still refuse a second read of go.mod's Go,
+exempting exactly the probe, which reads no go.mod; and
+`TestAuditGovulncheckScanLinesTakeTheFirstFormatAfterAVersionCheck` holds `govulncheck -version` and its
+guard before the job's first `govulncheck -format` line, now the self-test, with the step named
+`govulncheck` after it. The scheduled audit runs in no pull request check: the proof is a manual run whose
+source scan writes a verdict.

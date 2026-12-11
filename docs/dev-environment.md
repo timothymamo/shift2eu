@@ -1819,6 +1819,32 @@ log: an `install-claude-code: ... is not ...` line is a malformed value in `.git
 fix through a pull request; an error of `npm pack` is the download itself (no network, no answer from the
 registry): start the new run.
 
+Three `Audit checks` errors hold the checks job to go.mod's Go, which its install step fetched (issue
+#944, ADR 0040's amendment of 2026-12-11). Each means the run would have scanned with another Go, and
+row 3 would have written no verdict:
+
+- `the go on PATH is not go.mod's go<version>: see runbook step 11` (the download step): the toolchain
+  the govulncheck install fetched for go.mod's go line does not report that version, so it is not put
+  first on PATH. Without it, the runner image's own Go, older than go.mod's, would be first on PATH for
+  the rest of the job. Read the step's log for the `go install` and the `go env GOROOT` lines; a
+  toolchain fetch that failed or was cut short is a network fault: start the new run once. If it fails
+  again, compare go.mod's go line with the Go releases at `https://go.dev/dl/`: a go line naming a
+  release that does not exist is fixed through a pull request.
+- `govulncheck could not load the checkout's packages with go.mod's Go: see runbook step 11` (the
+  module-download step's self-test, the source scan's own command run once before row 3): govulncheck
+  failed to load or type-check the module. Its stderr is in the run's results artifact,
+  `govulncheck/selftest.stderr`, never in the log. Errors naming the standard library (`undefined:`,
+  `requires go1.<n>`) mean govulncheck loaded it with an older Go than go.mod's: check that no step
+  before this one changes `PATH` or `GOTOOLCHAIN`. Any other error is the module's own (a build error
+  on main, a module missing from the download): fix it through a pull request, then start the new run.
+- `the GO111MODULE=off probe reports another Go than go.mod's go1.<minor>: see runbook step 11` (same
+  step): the step runs the probe go/packages (x/tools, which govulncheck loads the module with) makes, a
+  `go list` with `GO111MODULE=off`, which switches no toolchain, and its release tags do not end with
+  go.mod's language version. A Go older than go.mod's is first on `PATH`, so a later scan would type-check
+  go.mod's standard library as that Go's. Check, as above, that no step changes `PATH` or `GOTOOLCHAIN`,
+  and that the runner image has not moved a Go of its own in front of the toolchain's directory; fix the
+  workflow through a pull request, never by naming a Go version in it (ADR 0040, issue #658).
+
 Two more errors point here, each naming its job: `the run's artifacts are unexpected: see runbook step
 11` (`Audit model` or `Audit publish`) is the artifact check's refusal, the first item below; `the publish
 was refused: see runbook step 11` (`Audit publish`) means the publish program failed, and its own summary
