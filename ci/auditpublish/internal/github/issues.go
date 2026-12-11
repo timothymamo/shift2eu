@@ -101,8 +101,9 @@ func ListAuditIssues(ctx context.Context, c *Client) ([]Issue, error) {
 // PlanIssues returns the issues a run files: one, rendered by
 // publish.RenderIssue, for each finding of prev's findings table whose status
 // is new or open, that result, the run's own, still holds open
-// (publish.(*Previous).StillOpen: a finding of that fingerprint with no
-// dismissal or placed private, and no False positives row of prev) and whose
+// (publish.(*Previous).StillOpen: a finding of that fingerprint the run places
+// private, whatever its dismissal or prev's False positives, or one with no
+// dismissal and no False positives row of prev) and whose
 // fingerprint no matching issue's title holds, in the table's order. A
 // finding the run's report marks fixed or a false positive gets no issue, and
 // an issue of it already filed is left alone (issue #945). A matching issue
