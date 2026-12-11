@@ -165,7 +165,7 @@ var piPatternShapeExceptions = []piPatternShapeException{
 		name: "patterns[43]",
 		rule: piPatternShapeAdjacent,
 		at:   "[A-Za-z]* ... t ... [A-Za-z]*",
-		why:  "the token flag's `-[A-Za-z]*t[A-Za-z]*`, a false positive of the rule for this pattern: the flag sits behind the pattern's own `[^\\n;&|]{0,512}` run and its `{513}` refusal branch, so an attempt reads at most 512 bytes of the cluster before the segment is refused whole, and node measures the pattern at 3 times its 8 KiB cost on 32 KiB (0.01 ms against 0.02 ms on `gh auth status -` and a run of t's, a scratch probe). The reviewer's gh pattern holds the same cluster without that bound, and there node measures 16 times (issue #959)",
+		why:  "the token flag's `-[A-Za-z]*t[A-Za-z]*`, a false positive of the rule for this pattern: the cluster is the pattern's last item, so the first `t` a split finds ends the attempt in a match, and a segment over 512 bytes matches the `{513}` branch instead of the cluster, so no split of the cluster is tried against the text after it. node measures the pattern at 3 times its 8 KiB cost on 32 KiB (0.01 ms against 0.02 ms on `gh auth status -` and a run of t's, a scratch probe). The reviewer's gh pattern holds the same cluster with a terminator after it that every split must still match, and there node measures 16 times (issue #959)",
 	},
 	{
 		name: "reviewerPatterns[0]",
@@ -342,8 +342,10 @@ type piPatternShape struct {
 //     `(a{1,8}b)+`): each iteration splits the same run of a's in more than one way, and the splits of the rounds
 //     multiply. A variable length is a variable bounded repeat, whose count can differ between iterations, `{1,8}`, or a
 //     `?` on a mandatory atom, so that a body's length differs from one iteration to the next, `a?a`; a fixed count and a
-//     body of one length split the run nowhere. A `?` body itself is no row of this rule: it can match nothing, and the
-//     nullable rule refuses it as the heavier finding of the same shape.
+//     body of one length split the run nowhere. A delimiter holds one variable part, delimited from the next iteration:
+//     every iteration then ends (or begins) at a byte the part cannot take. Two variable parts of one iteration that can
+//     split the same bytes are outside that, and the blind spots below name the shape. A `?` body itself is no row of
+//     this rule: it can match nothing, and the nullable rule refuses it as the heavier finding of the same shape.
 //   - piPatternShapeAmbiguous: an unbounded repeat of alternatives that can match the same text, `(a|a)*` or `(a|ab)*`:
 //     every iteration has more than one way to consume the same run. The rule reads the branches of every repeated group
 //     from the pattern's source, since the parser merges `(a|[a])` and `(a|\x61)` into one class and a duplicate branch
@@ -351,28 +353,46 @@ type piPatternShape struct {
 //     quantifier follows, or any group an enclosing group's quantifier repeats, so `((a|a))*` is refused as `(a|a)*` is.
 //   - piPatternShapeAdjacent: two unbounded repeats the same command text can be split between, `a*a*`, or `.*b.*`
 //     whose `b` the first dot can consume: the split point is free, and the engine tries each one. The rule reads the
-//     repeats through the groups around them, so `x(.*)(.*)y` and `^(a*)(a*)$` are refused as `a*a*` is, and it reads a
-//     mandatory literal between the repeats as a delimiter where a byte of that literal is one the second repeat cannot
-//     consume, the literal having to be on every path through the text between the repeats: the second run then stops
-//     before each occurrence of the literal, so the expensive splits of the first run cannot share a byte of the command.
-//     A bounded repeat of two or more reads its body twice, since its last iteration ends where its next one starts, so
-//     `(a+){8}` is the pair `a+ ... a+` as `a*a*` is. Each finding names the text between the two repeats, so two pairs of
-//     the same two runs are two findings.
+//     repeats through the groups around them - captures, concatenations and alternation branches - so `x(.*)(.*)y` and
+//     `^(a*)(a*)$` are refused as `a*a*` is; it reads no repeat through a `?` or a bounded repeat, which it takes as one
+//     atom (a blind spot below). It reads a mandatory literal between the repeats as a delimiter where a byte of that
+//     literal is one the second repeat cannot consume, the literal having to be on every path through the text between
+//     the repeats: the second run then stops before each occurrence of the literal, so the expensive splits of the first
+//     run cannot share a byte of the command. A bounded repeat of two or more reads its body twice, since its last
+//     iteration ends where its next one starts, so `(a+){8}` is the pair `a+ ... a+` as `a*a*` is; it reads that body
+//     along one path, its last branch's repeat against its first branch's, so one branch's repeat is never paired with
+//     another branch's (a blind spot below). Each finding names the text between the two repeats, so two pairs whose
+//     text between differs are two findings, while two pairs that print the same are one (the limit below).
 //
 // Within the shapes they read, the rules err toward refusing rather than toward passing: a finding says the shape can grow
 // faster than the command, never that it does on every command, and a shape they do not read is no claim at all - the
 // rules and the rows of TestPiPatternSuperLinearShapes are the specification of what is decided, and a pattern outside
-// them can still be super-linear and pass here. The shapes known to be outside them, each left out for the reason beside
-// it:
+// them can still be super-linear and pass here. The shapes known to be outside them, and the one limit of their report,
+// each with the reason beside it:
 //
-//   - a variable length that the parser neither leaves as a `?` nor as a bounded repeat of a variable count: an
+//  1. a variable length that the parser neither leaves as a `?` nor as a bounded repeat of a variable count: an
 //     alternation whose branches differ in length and in first byte does not appear so, because its branches pin the
 //     iteration's start byte, which is what makes the shape linear again (an alternation whose branches can start with
 //     the same byte is the ambiguous rule's).
-//   - a bounded repeat of a large constant count over a body with variable parts, `((a|ab){100}){100}`: the rules read the
-//     one split two iterations of a bounded repeat are between, and no polynomial a constant count multiplies.
-//   - cost that is linear and slow together, the absolute budget of the measured check: nothing here reads a time.
-//   - every shape the rows of TestPiPatternSuperLinearShapes do not hold.
+//  2. two variable parts of one iteration of an unbounded repeat that can split the same bytes, `^(?:'a?a?')*$` and
+//     `^(?:xa?[ab]?)*$`: the delimiter the nested rule reads ends the iteration and not the split inside it, so an
+//     iteration with k>1 ways to split a run gives k^n paths over n iterations, exponential in node.
+//  3. an unbounded repeat under a `?`, a `{0,1}` or a `{1}`, `^(a+)?a+!` and `^(a+)?(a+)$`: the adjacency rule reads the
+//     group above the repeat as one atom, so it pairs no repeat inside it with the one beside it, and the split between
+//     the two runs is free: quadratic in node.
+//  4. an alternation body of a bounded repeat of two or more, `^(?:a+|b+){2}$`: the rule reads one path through that
+//     body, its last branch's repeat against its first branch's, so one branch's repeat is never paired with another
+//     branch's, though the split between them is as free: quadratic in node.
+//  5. a bounded repeat of a large constant count over a body with variable parts, `((a|ab){100}){100}`: the rules read
+//     the one split two iterations of a bounded repeat are between, and no polynomial a constant count multiplies.
+//  6. cost that is linear and slow together, the absolute budget of the measured check: nothing here reads a time.
+//  7. every shape the rows of TestPiPatternSuperLinearShapes do not hold.
+//
+// The report's one limit, and no exemption: two pairs that hold the same two repeats and the same text between them are
+// one finding, since the finding names the pair and not where in the pattern it stands (piPatternAdjacentAt), so an
+// extra identical pair is understated. An excepted pattern's pinned finding list still changes when a second pair of a
+// different text appears - `^[A-Za-z]*e[A-Za-z]*e[A-Za-z]*$` gives one finding and `^[A-Za-z]*e[A-Za-z]*x[A-Za-z]*$`
+// two - so no pattern is accepted because one of its pairs repeats another.
 const (
 	piPatternShapeUnreadable = "a pattern the shape check cannot read"
 	piPatternShapeUnanchored = "an unbounded repeat over bytes a match can start with"
@@ -749,10 +769,12 @@ func (c *piPatternShapeChecker) walkPairs(items []*syntax.Regexp) {
 }
 
 // piPatternAdjacentAt spells the finding about one pair of repeats: the two repeats and the text between them as
-// regexp/syntax prints its sub-expressions, so that two pairs whose repeats print the same are two findings and not one.
-// The finding has to name the pair it is about: `[A-Za-z]*e[A-Za-z]*x[A-Za-z]*` splits at the `e` and again at the `x`,
-// and a key of the two repeats alone would record the second split as the first one's. An adjacent pair has no text
-// between it and prints the two repeats alone.
+// regexp/syntax prints its sub-expressions, so that two pairs whose repeats print the same are two findings and not one
+// where the text between them differs. The finding has to name the pair it is about: `[A-Za-z]*e[A-Za-z]*x[A-Za-z]*`
+// splits at the `e` and again at the `x`, and a key of the two repeats alone would record the second split as the first
+// one's. An adjacent pair has no text between it and prints the two repeats alone. The key holds no position, so a pair
+// that prints exactly what another pair prints is that pair's finding: an extra identical pair is understated, and the
+// rules doc's blind spots record the limit.
 func piPatternAdjacentAt(first *syntax.Regexp, between []*syntax.Regexp, second *syntax.Regexp) string {
 	var text strings.Builder
 
@@ -954,9 +976,10 @@ func (c *piPatternShapeChecker) walkRepeat(re *syntax.Regexp, starts piPatternSt
 	// chooses how many of a run's bytes its variable part takes, so the splits of the run multiply with the rounds, while
 	// a body of one length at every iteration, `(a{512})+`, splits the run nowhere. A variable part that a mandatory atom
 	// its own bytes cannot consume holds - before or after it, as the quotes hold the `a?` of `('a?')+` and the `b` holds
-	// the run of `(a{1,8}b)+` - splits nothing the command's length is not already a factor of, since every iteration
-	// then ends (or begins) at a byte the part cannot take. A body that can match nothing is no row of this rule: the
-	// nullable rule refuses it as the heavier finding of the same shape.
+	// the run of `(a{1,8}b)+` - is one variable part delimited from the next iteration, since every iteration then ends
+	// (or begins) at a byte the part cannot take. Two variable parts of one iteration that can split the same bytes are
+	// outside that, and the rules doc's blind spots name the shape. A body that can match nothing is no row of this rule:
+	// the nullable rule refuses it as the heavier finding of the same shape.
 	if !piPatternNullable(body) {
 		for _, variable := range piPatternVariableLengths(body) {
 			if !piPatternDelimited(body, variable) {

@@ -404,7 +404,7 @@ func TestPiPatternSuperLinearShapes(t *testing.T) {
 			}
 
 			if tc.wantFindings != 0 && len(shapes) != tc.wantFindings {
-				t.Errorf("piPatternSuperLinearShapes(%q) answered %d findings (%q), want %d: a finding names the pair of repeats and the text between them, so two pairs of the same two runs are two findings and not one\n%s",
+				t.Errorf("piPatternSuperLinearShapes(%q) answered %d findings (%q), want %d: a finding names the pair of repeats and the text between them, so two pairs whose text between differs are two findings and not one, while two pairs that print the same are one\n%s",
 					tc.pattern, len(shapes), piPatternShapeLines(shapes), tc.wantFindings, tc.why)
 			}
 
