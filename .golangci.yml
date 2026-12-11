@@ -1625,8 +1625,8 @@ linters:
         # its environment reads, as inventoryfile-no-env does
         # (TestEveryOsAllowingRuleHasAnEnvironmentGroup fails until it has
         # one), and any read of a named variable needs an exception decided
-        # in an ADR, as ai-reviewer-env's for ci/aireview/main.go (ADR
-        # 0033). The same commit drops the os deny entry:
+        # in an ADR, as audit-run-env's os.LookupEnv for ci/auditrun/main.go
+        # (ADR 0040). The same commit drops the os deny entry:
         # check.AllowList refuses a rule whose allow list allows a package
         # its deny list names.
         config-is-pure:
@@ -1739,64 +1739,9 @@ linters:
           deny:
             - pkg: os
               desc: a doc-only package imports nothing; name an import in this rule's allow list and its pin in depguardpin_test.go in the same commit
-        # The AI reviewer (PRD #161 milestone 4, ADR 0033) is no part of the
-        # product. ci/aireview is a main package, which Go refuses to import,
-        # and its library ci/aireview/internal/review is under an internal
-        # directory whose parent is ci/aireview, so Go's internal rule keeps it
-        # out of reach of cmd/ and internal/: no composition root can link
-        # either. They are held all the same. ai-reviewer-main holds the entry
-        # point to the standard packages it imports and its library, each
-        # ending in $: os for main's instruction files, os.Exit and the one
-        # os.LookupEnv the forbidigo group ai-reviewer-env allows it; io for
-        # the io.Writer reportSkipped writes to, so its test can pass a
-        # bytes.Buffer (issue #389).
-        ai-reviewer-main:
-          list-mode: strict
-          files:
-            - "**/ci/aireview/**"
-            - "!**/ci/aireview/internal/**"
-            - "!$test"
-          allow:
-            - context$
-            - fmt$
-            - io$
-            - os$
-            - os/signal$
-            - time$
-            - github.com/timothymamo/shift2eu/ci/aireview/internal/review$
-          deny:
-            - pkg: os/exec
-              desc: the AI reviewer's entry point runs no program; its library runs the one Claude Code CLI call (ADR 0033)
-        # The reviewer's library reads no environment variable and no file:
-        # ci/aireview hands it the settings, main's instructions, the HTTP
-        # client and the Claude Code CLI's path, so it is held to named
-        # standard packages, without os, os/exec, syscall or unsafe, and to no
-        # package of the product (ADR 0033). It asks the model through the
-        # shared launcher ci/internal/claudecode (issue #277), the one package
-        # of the module it imports, which writes the system prompt file and
-        # starts `claude -p`: the reviewer's library itself starts no process
-        # and opens no file.
-        ai-reviewer-is-standard-library:
-          list-mode: strict
-          files:
-            - "**/ci/aireview/internal/**"
-            - "!$test"
-          allow:
-            - bytes$
-            - context$
-            - encoding/json$
-            - errors$
-            - fmt$
-            - io$
-            - net/http$
-            - net/url$
-            - slices$
-            - strconv$
-            - strings$
-            - time$
-            - github.com/timothymamo/shift2eu/ci/internal/claudecode$
-        # The Claude Code CLI launcher the AI reviewer shares with the
-        # scheduled audit (issue #277, ADR 0040's model-job amendment) reads no
+        # The Claude Code CLI launcher of the scheduled audit (issue #277, ADR
+        # 0040's model-job amendment; the AI reviewer that shared it is
+        # agent-ci's since issue #949, ADR 0033's amendment) reads no
         # environment variable and no file: its callers hand it the CLI's path,
         # the token, the model, the tools and the rest of the launch. It is held
         # to named standard packages, without syscall or unsafe, and to no
@@ -1805,9 +1750,9 @@ linters:
         # working directory or HOME it was given exists, and starts `claude -p`
         # with an environment of its own; io is the Transcript writer the
         # caller hands it. An import rule cannot narrow os, so
-        # forbidigo does: ai-reviewer-env and ai-reviewer-one-process hold here
-        # as in the reviewer's library. Go's internal rule keeps it out of
-        # reach of cmd/ and internal/.
+        # forbidigo does: claude-code-launcher-env and
+        # claude-code-launcher-one-process hold here. Go's internal rule keeps
+        # it out of reach of cmd/ and internal/.
         claude-code-launcher:
           list-mode: strict
           files:
@@ -1825,19 +1770,19 @@ linters:
             - strings$
             - time$
         # Who may run the Claude Code CLI (issue #277, ADR 0040's model-job amendment):
-        # the AI reviewer's library and the scheduled audit's library. Go's
-        # internal rule lets any package under ci/ import the launcher; this
-        # rule names the ones that may, and its own tests.
+        # the scheduled audit's library alone (the AI reviewer's library went
+        # with ci/aireview, issue #949). Go's internal rule lets any package
+        # under ci/ import the launcher; this rule names the one that may, and
+        # the launcher's own tests.
         claude-code-launcher-importers:
           list-mode: lax
           files:
             - "$all"
-            - "!**/ci/aireview/internal/review/**"
             - "!**/ci/internal/audit/**"
             - "!**/ci/internal/claudecode/**"
           deny:
             - pkg: github.com/timothymamo/shift2eu/ci/internal/claudecode
-              desc: "only the AI reviewer's library and the audit's library run the Claude Code CLI through the shared launcher (issue #277, ADR 0040)"
+              desc: "only the audit's library runs the Claude Code CLI through the launcher (issue #277, ADR 0040)"
         # The scheduled audit's library (issue #277, ADR 0040's model-job amendment) is
         # no part of the product: under ci/internal, so Go's internal rule
         # keeps cmd/ and internal/ from it. It is held to named standard
@@ -2853,47 +2798,41 @@ linters:
         - pattern: '^exec\.Cmd\.Environ$'
           pkg: '^os/exec$'
           msg: 'e2e-no-env: a command hands its child the whole environment of the test process, where credentials live; set cmd.Env to the variables the binary needs (CLAUDE.md rule 3)'
-        # Group ai-reviewer-env (ADR 0033): the AI reviewer reads the
-        # environment through one call only, with one named exception:
-        # ci/aireview/main.go
-        # passes os.LookupEnv to review.SettingsFromEnv, which reads the
-        # variables ADR 0033 names and no other. Everything else is refused:
-        # another way to read a variable or the whole environment, a process
-        # start through os, and the four lookups of a home, config, cache or
-        # temp directory. depguard keeps syscall and unsafe out of the
-        # reviewer and os/exec out of its entry point (ai-reviewer-main,
-        # ai-reviewer-is-standard-library); the library's one process is the
-        # Claude Code CLI, started with an explicit environment through
-        # os/exec. The writes are tests-no-process-state's,
-        # which holds here too. os.Expand reads no variable by itself, but a
-        # mapping of os.Getenv makes it os.ExpandEnv, so every env group that
-        # names it refuses it alike (issue #516). Scope: every file under
-        # ci/aireview/, _test.go files included; its exclusion rule drops it
-        # everywhere else.
-        - pattern: '^os\.(?:Getenv|ExpandEnv|Expand|Environ|StartProcess|UserHomeDir|UserConfigDir|UserCacheDir|TempDir)$'
+        # Group claude-code-launcher-env (issue #277, ADR 0040's model-job
+        # amendment; named ai-reviewer-env until the AI reviewer moved to
+        # agent-ci, issue #949): the shared Claude Code launcher reads no
+        # environment variable: its caller hands it the CLI's path, the token
+        # and the rest of the launch, and it starts the CLI with an
+        # environment of its own through os/exec. Refused: every way to read
+        # a variable or the whole environment, a process start through os,
+        # and the four lookups of a home, config, cache or temp directory.
+        # depguard keeps syscall and unsafe out of it (claude-code-launcher).
+        # The writes are tests-no-process-state's, which holds here too.
+        # os.Expand reads no variable by itself, but a mapping of os.Getenv
+        # makes it os.ExpandEnv, so every env group that names it refuses it
+        # alike (issue #516). Scope: every file under ci/internal/claudecode/,
+        # _test.go files included; its exclusion rule drops it everywhere
+        # else.
+        - pattern: '^os\.(?:Getenv|LookupEnv|ExpandEnv|Expand|Environ|StartProcess|UserHomeDir|UserConfigDir|UserCacheDir|TempDir)$'
           pkg: '^os$'
-          msg: 'ai-reviewer-env: the AI reviewer reads no environment variable but through the os.LookupEnv main.go passes to review.SettingsFromEnv, locates no home, config, cache or temp directory and starts no process (ADR 0033, CLAUDE.md rule 3)'
-        - pattern: '^os\.LookupEnv$'
-          pkg: '^os$'
-          msg: 'ai-reviewer-env: os.LookupEnv is used in ci/aireview/main.go only, passed to review.SettingsFromEnv (ADR 0033); a test passes a lookup function of its own'
-        # Group ai-reviewer-one-process (PRD #161 milestone 4, ADR 0033): the
-        # library imports os and os/exec for its one Claude Code CLI run. It
-        # starts that process with exec.CommandContext, so a timeout or a
-        # cancellation reaches it, and refuses exec.Command, which takes no
-        # context. It writes the system prompt to a file of a temporary
-        # directory it makes and removes (os.WriteFile, os.MkdirTemp,
-        # os.RemoveAll), and opens no file for reading: the pull request and
-        # main's instructions reach it as strings, so nothing of the checkout
-        # or the runner's home is a file it reads. Scope: the library's
-        # non-test files; its exclusion rules drop it in the library's
-        # _test.go files, which read fixtures and run the go command as a
-        # test does, and everywhere outside the library.
+          msg: 'claude-code-launcher-env: the Claude Code launcher reads no environment variable, locates no home, config, cache or temp directory and starts no process through os; its caller hands it the launch (issue #277, CLAUDE.md rule 3)'
+        # Group claude-code-launcher-one-process (issue #277; named
+        # ai-reviewer-one-process until issue #949): the launcher imports os
+        # and os/exec for its one Claude Code CLI run. It starts that process
+        # with exec.CommandContext, so a timeout or a cancellation reaches
+        # it, and refuses exec.Command, which takes no context. It writes the
+        # system prompt to a file of a temporary directory it makes and
+        # removes (os.WriteFile, os.MkdirTemp, os.RemoveAll), and opens no
+        # file for reading: its caller hands it the prompt as a string.
+        # Scope: the launcher's non-test files; its exclusion rules drop it
+        # in the launcher's _test.go files, which read fixtures and run
+        # fakes as a test does, and everywhere outside the launcher.
         - pattern: '^exec\.Command$'
           pkg: '^os/exec$'
-          msg: 'ai-reviewer-one-process: the library of the AI reviewer starts its one process, the Claude Code CLI, with exec.CommandContext, so a timeout or a cancellation reaches it (ADR 0033)'
+          msg: 'claude-code-launcher-one-process: the Claude Code launcher starts its one process, the Claude Code CLI, with exec.CommandContext, so a timeout or a cancellation reaches it (issue #277)'
         - pattern: '^os\.(?:ReadFile|Open|OpenFile|ReadDir)$'
           pkg: '^os$'
-          msg: 'ai-reviewer-one-process: the library of the AI reviewer reads no file; ci/aireview hands it the pull request and the instructions as strings (ADR 0033)'
+          msg: 'claude-code-launcher-one-process: the Claude Code launcher reads no file; its caller hands it the prompt as a string (issue #277)'
         # Group site-builder-env (PRD #297 milestone 2): the site's builder
         # reads no environment variable, starts no process through os and
         # locates no home, config, cache or temp directory: its scratch
@@ -3141,18 +3080,6 @@ linters:
         linters:
           - gosec
         text: "^G101:"
-      # The AI reviewer's library tests (ADR 0033) name obvious fake tokens and
-      # the variables that hold them (G101), and its CLI asker test writes an
-      # executable fake `claude` (G306: a script needs 0755). G101 is dropped
-      # in that package's tests only, G306 in the one file.
-      - path: ^ci/aireview/internal/review/.*_test\.go$
-        linters:
-          - gosec
-        text: "^G101:"
-      - path: ^ci/aireview/internal/review/claudecli_test\.go$
-        linters:
-          - gosec
-        text: "^G306:"
       # The audit publish core's scan tests (ADR 0040) hold invented base64
       # secrets, in constants named for what they stand for, to prove the
       # encoded-run refusal reads them, and G101 (hard-coded credentials)
@@ -3205,14 +3132,6 @@ linters:
         linters:
           - forbidigo
         text: 'because "tests-no-process-state: [^"]*"$'
-      # And for claudecli_test.go alone (ADR 0033): its one test that sets
-      # ANTHROPIC_API_KEY and a variable of its own with t.Setenv, with no
-      # parallel test beside it, to prove the Claude Code CLI inherits neither.
-      # Every other file of the AI reviewer's library is held to the group.
-      - path: ^ci/aireview/internal/review/claudecli_test\.go$
-        linters:
-          - forbidigo
-        text: 'because "tests-no-process-state: [^"]*"$'
       # And the one call-level exception (issue #277 round G, ADR 0040):
       # os.Chdir, which ci/auditexec/main.go passes to run, so the audit's
       # command wrapper changes into its fixed work directory, /srv/audit/work,
@@ -3240,31 +3159,24 @@ linters:
         linters:
           - forbidigo
         text: 'because "e2e-no-env: [^"]*"$'
-      # ai-reviewer-env: the group holds for every file under ci/aireview/ and
-      # under the shared Claude Code launcher ci/internal/claudecode/ (issue
-      # #277), _test.go files included, and nowhere else.
-      - path-except: ^ci/(?:aireview|internal/claudecode)/
+      # claude-code-launcher-env: the group holds for every file under the
+      # Claude Code launcher ci/internal/claudecode/ (issue #277), _test.go
+      # files included, and nowhere else.
+      - path-except: ^ci/internal/claudecode/
         linters:
           - forbidigo
-        text: 'because "ai-reviewer-env: [^"]*"$'
-      # The one exception (ADR 0033): os.LookupEnv, which ci/aireview/main.go
-      # passes to review.SettingsFromEnv, in that file alone. text is the
-      # os.LookupEnv entry's msg, so the group's other entry still holds there.
-      - path: ^ci/aireview/main\.go$
+        text: 'because "claude-code-launcher-env: [^"]*"$'
+      # claude-code-launcher-one-process: the group holds for the non-test
+      # files of the Claude Code launcher ci/internal/claudecode/ (issue
+      # #277), and nowhere else.
+      - path: ^ci/internal/claudecode/.*_test\.go$
         linters:
           - forbidigo
-        text: 'because "ai-reviewer-env: os\.LookupEnv is used in ci/aireview/main\.go only, passed to review\.SettingsFromEnv \(ADR 0033\); a test passes a lookup function of its own"$'
-      # ai-reviewer-one-process: the group holds for the non-test files of
-      # ci/aireview/internal/review/ and of the shared Claude Code launcher
-      # ci/internal/claudecode/ (issue #277), and nowhere else.
-      - path: ^ci/(?:aireview/internal/review|internal/claudecode)/.*_test\.go$
+        text: 'because "claude-code-launcher-one-process: [^"]*"$'
+      - path-except: ^ci/internal/claudecode/
         linters:
           - forbidigo
-        text: 'because "ai-reviewer-one-process: [^"]*"$'
-      - path-except: ^ci/(?:aireview/internal/review|internal/claudecode)/
-        linters:
-          - forbidigo
-        text: 'because "ai-reviewer-one-process: [^"]*"$'
+        text: 'because "claude-code-launcher-one-process: [^"]*"$'
       # site-builder-env: the group holds for every file under ci/sitebuild/,
       # _test.go files included, and nowhere else.
       - path-except: ^ci/sitebuild/

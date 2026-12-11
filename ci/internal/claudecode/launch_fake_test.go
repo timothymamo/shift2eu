@@ -848,7 +848,7 @@ func TestAskRefusesASessionWhoseInitReportsAnotherPermissionMode(t *testing.T) {
 }
 
 // TestAskChecksThePermissionModeOnlyWithAModeAndATranscript pins the check's
-// transcript gate (issue #592): the AI reviewer's launch asks for no permission
+// transcript gate (issue #592): the plain launch asks for no permission
 // mode and reads one JSON result, so it has no system/init element to check and
 // runs as it did, with a transcript or without one. A launch that asks for a
 // mode and reads no transcript is the one refused before the CLI starts

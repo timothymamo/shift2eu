@@ -31,27 +31,27 @@ maintainer has not approved: the maintainer's approval and merge are the single 
 
 6. `timeout 3600 gh pr checks <n> --watch --required --fail-fast` until every required check
    completes; if it stops on a failed check, go straight to step 7. Some checks are not required
-   (such as `Dependency review`), so then wait for every check but the AI review's, `AI review`,
+   (such as `Dependency review`), so then wait for every check but the AI review's, `review / AI review`,
    with this command, which polls every 30 seconds until none is pending:
 
    ```sh
-   timeout 3600 sh -c 'until [ "$(gh pr checks <n> --json name,bucket --jq '\''[.[] | select(.name != "AI review" and .bucket == "pending")] | length'\'')" = 0 ]; do sleep 30; done'
+   timeout 3600 sh -c 'until [ "$(gh pr checks <n> --json name,bucket --jq '\''[.[] | select(.name != "review / AI review" and .bucket == "pending")] | length'\'')" = 0 ]; do sleep 30; done'
    ```
 
    Judge by its exit status, not gh's (gh exits 8 for pending in other modes; a network error prints
    nothing, so the loop goes on): 0 means nothing is pending. Either command exits 124 when its
    60-minute cap hits: then report the pending checks by name (`gh pr checks <n>`) and stop, as step 7
    does for a failure. Otherwise `gh pr checks <n>` for every check.
-7. On a failed check other than `AI review` (required or not, bucket `fail` or `cancel`):
+7. On a failed check other than `review / AI review` (required or not, bucket `fail` or `cancel`):
    `gh run view <run-id> --log-failed`, report the failing job and the exact error, and stop. Do not
-   diagnose or fix; the orchestrator re-delegates. A failed `AI review` is no such failure:
+   diagnose or fix; the orchestrator re-delegates. A failed `review / AI review` is no such failure:
    report it as step 8 says.
 
 ## Report and stop
 
 8. Report through `dot-agent-deck work-done`: the PR URL, each check and its result, the head commit, and
    anything notable. When the project has the AI reviewer (`.github/workflows/ai-review.yml`), always
-   include its `AI review` check, which runs on every pull request into `main` that is not a
+   include its `review / AI review` check, which runs on every pull request into `main` that is not a
    draft, and summarise the reviewer's findings (`gh pr view <n> --json reviews,comments`). The AI review is
    advice only, for the maintainer to weigh: never a reason to merge or not, and never an approval. It is
    not a required check: when it fails or errors,
