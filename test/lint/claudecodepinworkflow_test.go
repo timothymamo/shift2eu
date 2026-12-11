@@ -29,15 +29,18 @@ const (
 const claudeCodePinCancel = "${{ github.event_name == 'pull_request' }}"
 
 // claudeCodePinPaths are the paths the pin check watches: the one pin file, the
-// installer that consumes the pin, the check's own workflow, the check's code
-// and go.mod, whose go line names the toolchain the check is built with. The AI
-// review's workflow was one too until it moved to agent-ci, which installs a CLI
-// of its own pin (issue #949). A push to main filters on them; a pull request
-// runs the job on every change, and the changes step decides whether the pin's
-// paths are among them (issue #452, ADR 0040's model-job amendment, issue #277).
+// installer that consumes the pin, the scheduled audit's workflow, the one
+// workflow that reads the pin and runs the installer, the check's own workflow,
+// the check's code and go.mod, whose go line names the toolchain the check is
+// built with. The AI review's workflow was one too until it moved to agent-ci,
+// which installs a CLI of its own pin (issue #949). A push to main filters on
+// them; a pull request runs the job on every change, and the changes step
+// decides whether the pin's paths are among them (issue #452, ADR 0040's
+// model-job amendment, issue #277).
 var claudeCodePinPaths = []string{
 	claudeCodePinFile,
 	".github/scripts/install-claude-code.sh",
+	".github/workflows/scheduled-security-audit.yml",
 	claudeCodePinWorkflowPath,
 	"ci/claudecodepin/**",
 	"go.mod",
@@ -593,6 +596,12 @@ func TestClaudeCodePinChangesStepDecides(t *testing.T) {
 			name:     "a pull request that changes the install script runs the check",
 			event:    claudeCodePinPullRequest,
 			changed:  []string{".github/scripts/install-claude-code.sh"},
+			decision: claudeCodePinRuns,
+		},
+		{
+			name:     "a pull request that changes the audit's workflow runs the check",
+			event:    claudeCodePinPullRequest,
+			changed:  []string{".github/workflows/scheduled-security-audit.yml"},
 			decision: claudeCodePinRuns,
 		},
 		{
