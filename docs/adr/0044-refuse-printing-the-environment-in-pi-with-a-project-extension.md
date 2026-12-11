@@ -2170,7 +2170,9 @@ What a regex cannot reach, and stays open:
   refuses ("an unbounded repeat over bytes a match can start with": from every `go` the run scans to the end of the
   line, quadratic over a line of `go`s), and reading the flag token alone, with no go word before it, refuses
   `find . -exec` in every command. `test/architecture/pienvdenygohooks_test.go` pins a 600-byte `-run` value before
-  `-exec` as refused, and that row fails until it is moved to the allowed table with this bound named;
+  `-exec` as an accepted limit, allowed, in a table of its own (`acceptedLimits`) that is read with the allowed
+  rows, so a pattern that grows wide enough to refuse it fails the test, and a fix that does refuse it moves the row
+  to the refused table and amends this list;
 - a `GOFLAGS` set without an assignment the pattern reads, through `read`, `printf -v`, `declare` with a built name
   or a value assembled from variables (issue #955), and likewise a `GOENV` or `XDG_CONFIG_HOME` set that way;
 - the env file by a path no pattern spells: a glob (`~/.config/go/en?`, `~/.config/go/e*`, `~/.config/g?/env`), a
