@@ -1242,7 +1242,13 @@ table's order; the first refused issue stops the run with the report already pub
   (a previous `fixed` row) is filed one report later, by the next run, since only previous `new` and
   `open` rows are filed. A regressed finding the run places private gets no public row and no issue,
   as the report carries only the previous rows that are not `fixed` (older than this amendment; its
-  tracking is the private path). An issue already open for a finding the run reports fixed or a false
+  tracking is the private path). On that path it is filed exactly as a first private finding: a new
+  draft security advisory (`Audit status: new`), since `publish.PrivateFindings` never reads the previous
+  report, while the report says only "private findings: handled privately"; this ADR's existing rules
+  are the only exceptions, an earlier maintainer-closed advisory without the `not reproduced` mark
+  dismissing the recurrence and a refused creation failing the job (outcome 5). Issue #951 pins this
+  with a test (`TestPublishFilesAPrivateRegressionAsANewDraft`, `ci/auditpublish/internal/github`). An
+  issue already open for a finding the run reports fixed or a false
   positive is left for the maintainer to close: closing it would be a new write, needing a new row of
   the endpoint table and a decision of its own, not taken. *Trust.* The run's own model result, not
   only the merged previous report, now withholds an issue, at publish time, before its report's pull
