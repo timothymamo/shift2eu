@@ -5501,18 +5501,27 @@ and pass the check.
   end, the next unquoted `;`, `&`, `|`, `(` or `)` outside a `$( )` (a `$( )` whose `$` is unquoted or inside
   double quotes is a command of the curl's own: the scan passes it, nested parentheses included, and goes on
   after its `)`), so a later command's `-o` (`tar -o`) is not the curl's, while a `-o` or `-O` after a
-  `"$(...)"` is. A download it cannot read is refused: a curl with no double-quoted output flag of its own (an
-  unquoted or single-quoted target, a redirect, a pipe), a second output flag in the same command, `-O`, `-:`,
-  `--remote-name`, `--remote-name-all`, `--next` or `--output-dir`, whole or abbreviated (curl takes any
-  unambiguous prefix of a long option; the check refuses every prefix of one of those names at least as long as
-  `--rem`, `--nex` or `--output-`, which also refuses spellings curl itself finds ambiguous), with or without
-  `-o`, two downloads on one logical line, a line holding a backtick or an ANSI-C quote `$'`, or `wget`. Any
-  command chained after the curl on its own logical line runs before the next line's guard, whatever it names,
-  and is refused as a guard after the step uses the file, or as no guard at all when none follows.
+  `"$(...)"` is. A `\` that is not single-quoted escapes the byte after it, as in the shell, so a `\$(` (a
+  literal `$` inside double quotes) opens no `$( )` and an `-O` after it is still the curl's. A download it
+  cannot read is refused: a curl with no double-quoted output flag of its own (an unquoted or single-quoted
+  target, a redirect, a pipe), a second output flag in the same command, `-O`, `-:`, `-K` (also inside a
+  short-flag group), `--remote-name`, `--remote-name-all`, `--next`, `--output-dir` or `--config`, whole or
+  abbreviated (curl takes any unambiguous prefix of a long option; the check refuses every prefix of one of
+  those names at least as long as `--rem`, `--nex`, `--output-` or `--con`, which also refuses spellings curl
+  itself finds ambiguous), any `--expand-` option (`--expand-output` writes a second file; every one takes its
+  value from curl's variables, so the prefix is refused whatever follows it, abbreviated down to `--expa`),
+  with or without `-o`, a `$(` that never closes on the line (the check cannot tell where the curl's command
+  ends, so it fails closed), two downloads on one logical line, a line holding a backtick or an ANSI-C quote
+  `$'`, or `wget`. `-K` and `--config` read more options from a file the check cannot see. Any command chained
+  after the curl on its own logical line runs before the next line's guard, whatever it names, and is refused
+  as a guard after the step uses the file, or as no guard at all when none follows.
 - **Limits.** The rule reads curl and wget spelt as a command word, bare, escaped (`\curl`) or by absolute path
   (`/usr/bin/curl`), outside quoted text. `$CURL`, `bash -c "curl ..."`, `gh release download`, `python3 -c` with urllib and similar
   deliberate spellings are not seen. That is accepted: the rule holds honest edits of one reviewed workflow, and
-  the maintainer's review of the PR covers the rest.
+  the maintainer's review of the PR covers the rest. Some honest shapes fail closed instead: a trailing comment,
+  or a trailing `;` or `; then`, on the curl's line is read as a chained use and refused (its message speaks of a
+  use before the guard, which is misleading, but the check never passes such a line), so `if ! curl ...; then`
+  is not accepted; write the curl on a line of its own and guard it on the next.
 - **A `\` continuation is read as one command**, so flags split over lines are still seen.
 - **The guard is the next command line after the curl**, at the curl's indentation, and names the same file:
   `if ! echo "${<TOOL>_SHA256}  <file>" | sha256sum --check --strict -; then`, with its `::error`, `exit 1` and
@@ -5579,11 +5588,16 @@ comments stripped: one `run:` step under `set -euo pipefail`, every check tied t
 `verify-blob` command equal to its exact text (bundle, identity, issuer and file, so a chained `|| true`, an added
 flag such as `--insecure-ignore-tlog` or another argument is refused), no `exit 0` and no unquoted `|| true` or
 `|| :` anywhere in the script (the one `|| true` inside the `"$(...)"` that reads a pin's lines is allowed,
-because the guard right after it reads that result), no `if:` and no `continue-on-error`,
-every checkout without persisted credentials, the schedule trigger, and the installer pinned by commit SHA with
-no `cosign-release` override. It also refuses copies of the file weakened in each of those ways, so an edit that
+because the guard right after it reads that result), no `set +e`, `set +o errexit` or `set +o pipefail` (any
+`set +...` that turns one of the first line's options back off, wherever it stands), no `if:` and no
+`continue-on-error`, every checkout without persisted credentials, the schedule trigger, and the installer
+pinned by commit SHA with no `cosign-release` override. Its scan of the words the shell runs takes quoted spans
+out, and a backslash outside quotes escapes the byte after it, so a `\"` opens no quoted span that could hide a
+`|| true` after it. It also refuses copies of the file weakened in each of those ways, so an edit that
 breaks one fails `make check` unless the test changes too, which shows in the PR's diff; the maintainer's review
-of the PR covers the rest.
+of the PR covers the rest. *Limits:* other green tails, such as `|| /bin/true`, `|| sleep 0` or `exit  0` (two
+spaces), are not seen. That is accepted: every guard line of the script is pinned to its exact text, and the
+maintainer reviews the file.
 
 *Proof.* The step's script was run outside Actions against the real v3.1.6 release: it passes for the current
 pin, and fails with a wrong digest (another asset's, from the same signed file), with `COSIGN_VERSION` set to

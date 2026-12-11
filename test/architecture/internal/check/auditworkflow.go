@@ -5412,8 +5412,9 @@ var auditDownloadWord = mustCompile("(?:^|[\\s;&|(`\\\\])(?:/[\\w./-]*/)?(curl|w
 
 // auditShortOtherTransfer matches, at the start of a word, a short-flag group
 // that holds -O or -:, which write a file the output flag does not name or
-// start another transfer (review round 3 of issue #941).
-var auditShortOtherTransfer = mustCompile(`\A-[A-Za-z]*[O:]`)
+// start another transfer, or -K, which reads more options from a file the
+// check cannot see (review rounds 3 and 5 of issue #941).
+var auditShortOtherTransfer = mustCompile(`\A-[A-Za-z]*[O:K]`)
 
 // auditLongOtherTransfers are the long curl options that write a file the
 // output flag does not name, start another transfer or move where -o writes,
@@ -5423,7 +5424,11 @@ var auditShortOtherTransfer = mustCompile(`\A-[A-Za-z]*[O:]`)
 // tell these from its other options (--rem is also --remote-time's), which
 // refuses an ambiguous spelling curl would refuse too; --output-dir starts
 // past --output, which is the output flag itself (review round 4 of issue
-// #941).
+// #941). --config reads more options from a file the check cannot see, and
+// --con is as short as it gets refused; every --expand- option (--expand-output
+// writes a second file) takes its value from curl's variables, so the expand-
+// prefix is refused whole or abbreviated to --expa, whatever option follows it
+// (review round 5).
 var auditLongOtherTransfers = []struct {
 	name string
 	min  int
@@ -5432,12 +5437,15 @@ var auditLongOtherTransfers = []struct {
 	{"remote-name-all", len("rem")},
 	{"next", len("nex")},
 	{"output-dir", len("output-")},
+	{"config", len("con")},
+	{"expand-", len("expa")},
 }
 
 // otherTransfer reports whether word, a curl argument that starts with -,
-// writes a file the output flag does not name or starts another transfer: -O
-// or -: in a short-flag group, or a long option of auditLongOtherTransfers,
-// whole or abbreviated, with or without =<value>.
+// writes a file the output flag does not name, starts another transfer or
+// reads options the check cannot see: -O, -: or -K in a short-flag group, a
+// long option of auditLongOtherTransfers, whole or abbreviated, with or
+// without =<value>, or any --expand- option.
 func otherTransfer(word string) bool {
 	if auditShortOtherTransfer.MatchString(word) {
 		return true
@@ -5450,6 +5458,10 @@ func otherTransfer(word string) bool {
 
 	if i := strings.IndexAny(opt, " \t="); i >= 0 {
 		opt = opt[:i]
+	}
+
+	if strings.HasPrefix(opt, "expand-") {
+		return true
 	}
 
 	for _, o := range auditLongOtherTransfers {
@@ -5541,11 +5553,11 @@ func shellQuoted(line string) []byte {
 // curl's word that is outside a $( ): a later command's -o (tar -o) is not the
 // curl's, and any command in rest runs before the next line's guard. file is
 // empty for a download the check cannot read: wget; two downloads on one line;
-// a line that holds a backtick or $', which shellQuoted does not model; or a
-// curl with no output flag, more than one, an output flag whose value is not
-// double-quoted, -O, -:, --remote-name, --remote-name-all, --next or
-// --output-dir, whole or abbreviated (issue #941 and its review rounds 3 and
-// 4).
+// a line that holds a backtick or $', which shellQuoted does not model; a $(
+// that never closes on the line; or a curl with no output flag, more than one,
+// an output flag whose value is not double-quoted, -O, -:, -K, --remote-name,
+// --remote-name-all, --next, --output-dir or --config, whole or abbreviated, or
+// any --expand- option (issue #941 and its review rounds 3 to 5).
 func downloadFile(line string) (file, rest string, download bool) {
 	matches := auditDownloadWord.FindAllStringSubmatchIndex(line, -1)
 	if len(matches) == 0 {
@@ -5578,6 +5590,9 @@ func downloadFile(line string) (file, rest string, download bool) {
 	}
 
 	end, sub := substitutionEnd(line, start+len("curl"), quoted)
+	if end < 0 {
+		return "", "", true
+	}
 
 	outputs := 0
 
@@ -5608,7 +5623,10 @@ func downloadFile(line string) (file, rest string, download bool) {
 // $( ), or len(line). sub marks the bytes of each $( ) it passes, its $( and
 // ) included: a $( opens wherever its $ is unquoted or inside double quotes,
 // a ( inside one nests and the matching ) closes it, so the command goes on
-// after it (review round 4 of issue #941).
+// after it (review round 4 of issue #941). A \ that is not single-quoted
+// escapes the byte after it, so \$( opens nothing and \; ends nothing. end is
+// -1 when a $( never closes on the line: the reader cannot tell where the
+// curl's command ends, and downloadFile refuses it (review round 5).
 func substitutionEnd(line string, from int, quoted []byte) (end int, sub []bool) {
 	sub = make([]bool, len(line))
 	depth := 0
@@ -5617,6 +5635,18 @@ func substitutionEnd(line string, from int, quoted []byte) (end int, sub []bool)
 		c := line[k]
 
 		switch {
+		case c == '\\' && quoted[k] != 's':
+			if depth > 0 {
+				sub[k] = true
+
+				if k+1 < len(line) {
+					sub[k+1] = true
+				}
+			}
+
+			k++
+
+			continue
 		case c == '$' && quoted[k] != 's' && k+1 < len(line) && line[k+1] == '(':
 			depth++
 			sub[k], sub[k+1] = true, true
@@ -5641,6 +5671,10 @@ func substitutionEnd(line string, from int, quoted []byte) (end int, sub []bool)
 		if quoted[k] == 0 && strings.IndexByte(";&|()", c) >= 0 {
 			return k, sub
 		}
+	}
+
+	if depth > 0 {
+		return -1, sub
 	}
 
 	return len(line), sub
