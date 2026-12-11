@@ -20,6 +20,16 @@ const stalenessRunbook = "runbook step 9"
 // workflowActive is the workflows API's state of a workflow that runs.
 const workflowActive = "active"
 
+// knownInactiveStates are the workflows API's states of a workflow that does
+// not run: the only values a staleness error names. Any other value is told as
+// an unknown state, and never echoed (rule 3).
+var knownInactiveStates = map[string]bool{
+	"deleted":             true,
+	"disabled_fork":       true,
+	"disabled_inactivity": true,
+	"disabled_manually":   true,
+}
+
 // clockSkew is the furthest a counted run's or the schedule commit's date may
 // sit past the time the check runs at: a clock skewed by up to a day is
 // accepted, and a date further ahead fails the check.
@@ -40,6 +50,12 @@ type WorkflowRun struct {
 // its runs, the committer dates of the commits that added the schedule: line,
 // and the time the check runs at. The core reads no clock.
 type StalenessInput struct {
+	// WorkflowState is the workflow's state as the workflows API reports it:
+	// active, deleted, disabled_fork, disabled_inactivity or
+	// disabled_manually, or "" when the read gave nothing. The core names a
+	// state other than active only when it is one of those words; any other
+	// value fails as an unknown state and is never echoed, a defence in depth
+	// beside the reader's refusal of a state that is no one state word.
 	WorkflowState      string
 	HasScheduleTrigger bool
 	// Shallow says the clone the schedule commit dates were read from is
@@ -67,6 +83,10 @@ func CheckStaleness(in StalenessInput) error {
 	}
 
 	if in.WorkflowState != workflowActive {
+		if !knownInactiveStates[in.WorkflowState] {
+			return stale("the workflow's state is an unknown state, want %s", workflowActive)
+		}
+
 		return stale("the workflow's state is %s, want %s", in.WorkflowState, workflowActive)
 	}
 

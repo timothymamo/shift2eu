@@ -35,6 +35,8 @@ go run ./ci/auditpublish staleness \
   and on an empty read of the workflow's state (named as an empty read), and fails closed
   (`audit schedule unknown`) on an input it cannot read: one gh or git could not write, or a state that is
   no single API word.
+- A command line it cannot use exits 9; that is the command's mistake, not the schedule's: fix the command
+  and run it again, and notify no one.
 - On a failure, notify the maintainer at once (`blocker`) with its one line, and point them at runbook step 9
   in `docs/dev-environment.md` ("9. Keep the schedule alive"): re-enabling the workflow and starting a run
   are theirs alone. Never enable, disable or start the workflow yourself.

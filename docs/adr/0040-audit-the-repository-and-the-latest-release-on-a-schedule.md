@@ -107,8 +107,8 @@ branch name. A cadence change edits exactly these values and renames nothing:
 - the cron, and its copies that pin it: `auditScheduleCron` in
   `test/architecture/internal/check/auditworkflow.go`, the cron of the checker's fixture
   `test/architecture/internal/check/testdata/auditworkflow/valid.yml`, the tests' accepted workflow's
-  constants `auditScheduleTrigger` and `auditCron` in
-  `test/architecture/internal/check/auditworkflow_test.go`, and the cron the comment above
+  constants `auditScheduleTrigger` and `auditCron` and the cron its doc comment of the accepted shape
+  spells, in `test/architecture/internal/check/auditworkflow_test.go`, and the cron the comment above
   `GapThresholdDays` names in `ci/auditpublish/internal/publish/vocabulary.go`;
 - the **38-day gap threshold** (the longest month, 31 days, plus 7 days of slack), in the staleness check
   of the `release-tag` and `dispatch` skills and in the publish script's gap flag;
@@ -5355,16 +5355,19 @@ main's workflow file (`git show origin/main:...`), the workflows API's state, th
 no one state word, malformed JSON, a run it cannot date, a shallow answer other than `true` or `false`)
 with `ErrStalenessInput`, and the subcommand then fails closed with `audit schedule unknown`. The state
 is read as one word of the workflows API's shape, `^[a-z_]{1,40}$` after one trailing newline is removed
-(`active`, `disabled_inactivity`, `disabled_manually`, `deleted`); an empty file is the empty read, which
-the core names as stale. *Why:* the core names a state other than `active` as it reads it, so a state
-passed through would put whatever another program wrote into the line the skills send on; read as one
-word, the line holds only the API's own vocabulary. No refusal names an input's content, only the input
-(`the workflow's state (-state)`, `the workflow's runs`, ...): the inputs are other programs' output,
-and a line that echoed them could carry what they should never have printed (CLAUDE.md, rule 3). The
-dates a stale reason names are the parsed times, written again as RFC 3339, never the input's text; a
-date in the future is named beside the time the check ran at. It prints one line, `audit schedule alive` (exit 0) or
-the reason (exit 1), a command line it cannot use exits 9, and it never writes a step summary. It is
-dispatched before the publish program's refusal of the four secret names: it reads no variable at all.
+(`active`, `deleted`, `disabled_fork`, `disabled_inactivity`, `disabled_manually`); an empty file is the
+empty read, which the core names as stale. The reader refuses a state that is no API word, and the core
+names only the API's known states: any other non-empty state fails as stale with a fixed reason, `an
+unknown state`, never its value. *Why:* a state passed through would put whatever another program wrote
+into the line the skills send on; read as one word and named only from the known list, the line holds
+only the API's own vocabulary, and each layer holds that alone. No refusal names an input's content,
+only the input (`the workflow's state (-state)`, `the workflow's runs`, ...): the inputs are other
+programs' output, and a line that echoed them could carry what they should never have printed
+(CLAUDE.md, rule 3). The dates a stale reason names are the parsed times, written again as RFC 3339,
+never the input's text; a date in the future is named beside the time the check ran at. It prints one
+line, `audit schedule alive` (exit 0) or the reason (exit 1), a command line it cannot use exits 9, and
+it never writes a step summary. It is dispatched before the publish program's refusal of the four secret
+names: it reads no variable at all.
 
 *Why this shape and not the proposed GitHub-side client.* The publish program's GitHub side runs `gh`
 with a token its caller passes in `GH_TOKEN` and a fresh configuration directory, and its scope needs a

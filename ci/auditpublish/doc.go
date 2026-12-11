@@ -27,7 +27,8 @@
 //     (publish.CheckStaleness) at the current time, and prints one line to
 //     standard output alone: "audit schedule alive" (exit 0), the core's
 //     reason, or "audit schedule unknown" and the input it could not read
-//     (exit 1); a bad command line is the configuration's line (exit 9). It
+//     (exit 1), a state that is no one state word of the workflows API
+//     included; a bad command line is the configuration's line (exit 9). It
 //     is dispatched first, before the secret-name refusal below, and reads no
 //     variable at all, holds no token, starts no program and writes no step
 //     summary: the rest of this paragraph's contract is the workflow's three
