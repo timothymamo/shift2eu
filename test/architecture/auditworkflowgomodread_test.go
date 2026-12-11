@@ -279,7 +279,7 @@ var auditModulesLineShapes = []auditFragmentLineShape{
 	},
 	{
 		name:    "the self-test of the source scan",
-		pattern: regexp.MustCompile(`^GOFLAGS=-mod=readonly GOPROXY=off timeout 5m govulncheck -format json \./\.\.\. > /dev/null 2> "\$\{RUNNER_TEMP\}/results/govulncheck/selftest\.stderr" \|\| rc=\$\?$`),
+		pattern: regexp.MustCompile(`^GOFLAGS=-mod=readonly GOPROXY=off timeout 8m govulncheck -format json \./\.\.\. > /dev/null 2> "\$\{RUNNER_TEMP\}/results/govulncheck/selftest\.stderr" \|\| rc=\$\?$`),
 	},
 	{
 		name:    "the check that the self-test loaded the checkout's packages",

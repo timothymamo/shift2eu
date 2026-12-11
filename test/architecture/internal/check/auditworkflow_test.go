@@ -193,8 +193,8 @@ import (
 //     calls many times must hold a budget of its own, and then the step's bound
 //     is that budget plus one call's timeouts: row 15's read_api is 12 minutes
 //     plus one read's 2, 14 of its 15, however many reads it makes. The checks
-//     job's steps add up to 348, with the job's 5 minutes of set-up and post
-//     steps inside its 355.
+//     job's steps add up to 351, with the job's 5 minutes of set-up and post
+//     steps inside its 358.
 //   - Every step that can fail with a cause the box lists ends with an
 //     `::error title=Audit <job>::<kind>: see runbook step <N>` line on that
 //     failure, naming no secret and no finding's detail: the hardening step's
@@ -308,7 +308,7 @@ const (
 	auditCheckoutRef    = "          ref: ${{ github.sha }}\n"
 	auditNoCredentials  = "          persist-credentials: false\n"
 	auditArtifactUpload = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2"
-	auditChecksIf       = "    timeout-minutes: 355\n    if: ${{ " + auditGuard + " }}\n"
+	auditChecksIf       = "    timeout-minutes: 358\n    if: ${{ " + auditGuard + " }}\n"
 	auditModelIf        = "    timeout-minutes: 210\n    if: ${{ " + auditGuard + " }}\n"
 	auditPublishIf      = "    timeout-minutes: 90\n    if: ${{ " + auditGuard + " }}\n"
 	// auditChecksPermissions is the checks job's permissions block, whose comment
@@ -1730,8 +1730,10 @@ const (
 	// auditSelfTest is the source scan's exact command, its stdout thrown away and
 	// its stderr in the results directory: run once here, where a govulncheck that
 	// cannot load the checkout's packages with go.mod's Go fails the run with a
-	// message of its own, rather than writing no verdict in row 3.
-	auditSelfTest = "          GOFLAGS=-mod=readonly GOPROXY=off timeout 5m govulncheck -format json ./... > /dev/null 2> \"${RUNNER_TEMP}/results/govulncheck/selftest.stderr\" || rc=$?\n"
+	// message of its own, rather than writing no verdict in row 3. Its timeout is
+	// the scan's own 8 minutes (row 3), so a self-test that hangs can never outlast
+	// the check it stands in for.
+	auditSelfTest = "          GOFLAGS=-mod=readonly GOPROXY=off timeout 8m govulncheck -format json ./... > /dev/null 2> \"${RUNNER_TEMP}/results/govulncheck/selftest.stderr\" || rc=$?\n"
 
 	// auditReleaseTagsProbe is the probe go/packages makes to read the go it runs
 	// with: with GO111MODULE=off no toolchain switch happens, so the release tags
@@ -2058,7 +2060,7 @@ func TestAuditWorkflow(t *testing.T) {
 		// the owner. A weaker guard in one place opens exactly that path.
 		{
 			name:     "another guard in the checks job",
-			workflow: mutate(t, acceptedWorkflow, auditChecksIf, "    timeout-minutes: 355\n    if: ${{ always() }}\n"),
+			workflow: mutate(t, acceptedWorkflow, auditChecksIf, "    timeout-minutes: 358\n    if: ${{ always() }}\n"),
 			wantIn:   "guard",
 		},
 		{
@@ -2214,12 +2216,12 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "a job without a timeout",
-			workflow: mutate(t, acceptedWorkflow, "    timeout-minutes: 355\n", ""),
+			workflow: mutate(t, acceptedWorkflow, "    timeout-minutes: 358\n", ""),
 			wantIn:   "timeout-minutes",
 		},
 		{
 			name:     "a job timeout at GitHub's limit",
-			workflow: mutate(t, acceptedWorkflow, "    timeout-minutes: 355\n", "    timeout-minutes: 360\n"),
+			workflow: mutate(t, acceptedWorkflow, "    timeout-minutes: 358\n", "    timeout-minutes: 360\n"),
 			wantIn:   "timeout-minutes",
 		},
 
@@ -2329,7 +2331,7 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "github.token in the checks job's env",
-			workflow: mutate(t, acceptedWorkflow, "    timeout-minutes: 355\n", "    timeout-minutes: 355\n    env:\n      GH_TOKEN: ${{ github.token }}\n"),
+			workflow: mutate(t, acceptedWorkflow, "    timeout-minutes: 358\n", "    timeout-minutes: 358\n    env:\n      GH_TOKEN: ${{ github.token }}\n"),
 			wantIn:   "github.token",
 		},
 		{
@@ -2447,7 +2449,7 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "a job output",
-			workflow: mutate(t, acceptedWorkflow, "    timeout-minutes: 355\n", "    timeout-minutes: 355\n    outputs:\n      tag: ${{ steps.record.outputs.tag }}\n"),
+			workflow: mutate(t, acceptedWorkflow, "    timeout-minutes: 358\n", "    timeout-minutes: 358\n    outputs:\n      tag: ${{ steps.record.outputs.tag }}\n"),
 			wantIn:   "outputs",
 		},
 		{
@@ -3979,8 +3981,8 @@ func TestAuditWorkflow(t *testing.T) {
 			wantIn:   "hostile-inventories",
 		},
 		{
-			// The checks job's steps add up to 348 minutes: with the job's 5 minutes
-			// of set-up and post steps they stay within its 355, and a step raised by
+			// The checks job's steps add up to 351 minutes: with the job's 5 minutes
+			// of set-up and post steps they stay within its 358, and a step raised by
 			// 17 puts them past it.
 			name:     "a checks step adding up past the job's timeout",
 			workflow: mutate(t, acceptedWorkflow, "      - name: Check the image's runtime settings\n        timeout-minutes: 13\n", "      - name: Check the image's runtime settings\n        timeout-minutes: 30\n"),
