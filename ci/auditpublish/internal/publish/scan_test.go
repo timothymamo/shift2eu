@@ -139,8 +139,9 @@ func TestScanRefusesTokenPatterns(t *testing.T) {
 		wantAllowed(t, publish.ScanAdvisory("the key starts AGE-SECRET-KEY-PQ-1"+strings.Repeat("Q9ZR", 4), key))
 
 		// One character short of the data part is no key either, and it is
-		// what pins the pattern's length: a quantifier of {10,} or {17,} would
-		// refuse it, and the rows above stay green under either.
+		// what pins the pattern's length: a lower bound such as {1,} (any {n,}
+		// with n <= 57) would refuse it, and the rows above stay green under
+		// it.
 		shortBody := "the key starts AGE-SECRET-KEY-PQ-1" + pqBody[:57]
 
 		wantAllowed(t, publish.ScanAdvisory(shortBody, key))
