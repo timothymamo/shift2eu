@@ -466,8 +466,9 @@ var claudeProjectGoEnvWriterCommands = []string{
 	// true, so `GOFLAGS=-w go env CC=/tmp/x` is the writer `go env -w=true CC=/tmp/x` and `GOFLAGS=-u go env GOFLAGS`
 	// removes the line. The class is closed by the carriers rather than by a spelling, so every row below is refused: the
 	// bare flag, the flag beside others, the double dash go's flag parser accepts as the single one, the flag in front of
-	// go's `-C .`, and a GOFLAGS exported for the commands after it, which no line of the command carries in front of
-	// `go env` and which the settings therefore refuse on the export itself.
+	// go's `-C .`, and a GOFLAGS exported for the commands after it. Of the two export rows below, the bare `export
+	// GOFLAGS=-w` is the one the export rule exists for; the chained row is refused twice, on the export and again by the
+	// carrier rule that reads GOFLAGS somewhere in front of the go env words its own line spells.
 	//
 	// The price is one false refusal accepted on purpose: a GOFLAGS that carries no writer flag in front of a read
 	// (`GOFLAGS=-mod=mod go env GOPATH`, the go command's own path) is refused with the writers, because the rule reads
@@ -480,6 +481,19 @@ var claudeProjectGoEnvWriterCommands = []string{
 	"GOFLAGS='-w' go -C . env CC=x",
 	"export GOFLAGS=-w; go env CC=x",
 	"export GOFLAGS=-w",
+	// The carrier reaches the writer through a function as well (issue #937, review round 8, the auditor's finding M1;
+	// verified on go1.27.5): `f(){ go env CC=x; }; GOFLAGS='-w' f` runs the go env writer in the function's body with the
+	// bare flag in the variable, so no single command line of it carries GOFLAGS in front of the go env words, and a rule
+	// that reads the two together in one command leaves it through. Both rows are refused by a rule that reads the
+	// carrier's assignment anywhere on the line, whichever way it is assigned or appended.
+	"f(){ go env CC=x; }; GOFLAGS='-w' f",
+	"f(){ go env CC=x; }; GOFLAGS+='-w' f",
+	// Two spellings of the same class are accepted rather than closed by a rule (issue #937, review round 8, ADR 0052's
+	// "The bypasses it accepts"): a function or an alias whose own text names no `go env`, so the carrier and the writer
+	// stand in other words than any rule reads (`f(){ go "$@"; }; GOFLAGS=-w f env CC=x`), and a shell profile edited to
+	// export GOFLAGS, which is a command line no rule over the commands the agent runs ever sees. Naming them here is what
+	// keeps a later round from writing a rule that reads as the fix and refuses nothing.
+	//
 	// The file itself, written by the shell's own tools (issue #937, review round 4): `go env -w` is no special case, a
 	// redirect, a copy and a tee write the same line into the same file, which the Edit rule above does not reach.
 	"echo CC=/tmp/x >> ~/.config/go/env",
@@ -2214,9 +2228,14 @@ func claudeStarSubcommandRead(words []string) (string, bool) {
 		// review round 7, the reviewer's should-fix 2): the `:*` comes off the subcommand's word before the star and
 		// bracket check, so a rule that spells its subcommand gets no star's finding. An option keeps its star
 		// (`Bash(go -C:*)`): the text behind it holds the value the option takes and the subcommand after it, so there
-		// the subcommand is left to the star all the same.
+		// the subcommand is left to the star all the same. A word that is the prefix form's star alone (`Bash(go :*)`,
+		// `Bash(git :*)`) keeps it: trimming would leave no word at all, which the check below reads as a subcommand's name
+		// and lets the rule through unseen, although the CLI reads such a rule as `go *` (issue #937, review round 8, the
+		// reviewer's finding M1).
 		if !strings.HasPrefix(word, "-") {
-			word = strings.TrimSuffix(word, ":*")
+			if trimmed := strings.TrimSuffix(word, ":*"); trimmed != "" {
+				word = trimmed
+			}
 		}
 
 		// A word that is no option and no star names the subcommand, which the stars behind it do not reach. A word that
@@ -2617,10 +2636,31 @@ func TestProjectClaudeSettingsAllowListHoldsNoCommandRunner(t *testing.T) {
 		},
 		{
 			name:  "a rule whose go subcommand is left to the directory option's star",
-			allow: []string{"Bash(go -C *)", "Bash(go -C=*)"},
+			allow: []string{"Bash(go -C *)", "Bash(go -C=*)", "Bash(go -C:*)"},
 			want: []string{
 				claudeStarSubcommandAllowFinding("Bash(go -C *)", "go"),
 				claudeStarSubcommandAllowFinding("Bash(go -C=*)", "go"),
+				// The prefix form's star behind the option itself reaches the value and the subcommand after it (issue #937,
+				// review round 8, the reviewer's finding S1): `Bash(go -C:*)` is `go -C *` to the CLI, so it leaves the
+				// subcommand to the star as surely as the space-written form does.
+				claudeStarSubcommandAllowFinding("Bash(go -C:*)", "go"),
+			},
+		},
+		// The prefix form's star can stand where the subcommand would, with only a space in front of it (issue #937,
+		// review round 8, the reviewer's finding M1): `Bash(go :*)` and `Bash(git :*)` are `go *` and `git *` to the CLI,
+		// so the star alone names no subcommand, and reading the word the trim emptied as one would grant every subcommand
+		// of the agent's choosing while reporting nothing. The directory option in front of it changes neither.
+		{
+			name: "a rule whose subcommand's word is the prefix form's star alone",
+			allow: []string{
+				"Bash(go :*)",
+				"Bash(go -C . :*)",
+				"Bash(git :*)",
+			},
+			want: []string{
+				claudeStarSubcommandAllowFinding("Bash(go :*)", "go"),
+				claudeStarSubcommandAllowFinding("Bash(go -C . :*)", "go"),
+				claudeStarSubcommandAllowFinding("Bash(git :*)", "git"),
 			},
 		},
 		{
