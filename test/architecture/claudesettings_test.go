@@ -390,6 +390,52 @@ func TestProjectClaudeSettingsDeniesWritingTheSystemdUserPaths(t *testing.T) {
 	}
 }
 
+// claudeProjectGoEnvDeny is the rule the project's settings file must hold for the go command's own environment file
+// (issue #937, review round 2): the go command reads `$HOME/.config/go/env` (the path `go env GOENV` reports) at every
+// start, and a `GOFLAGS=-exec=...` line written there reaches every allowed `go test`, `go build` and `go vet` - a
+// command that names no hook flag and that no deny rule written for the flags reaches. The Write/Edit tools reach that
+// file, so the denial is the file rule.
+//
+// The rule is the `Edit` one alone: Claude Code's file rules have no Write specifier, because an `Edit(<path>)` rule
+// covers Edit and Write for that path, and a `Write(<path>)` rule never matches (TestProjectClaudeSettingsDenyNoWriteRule
+// refuses one), so pinning `Write(~/.config/go/env)` would pin a rule that denies nothing.
+var claudeProjectGoEnvDeny = []string{
+	"Edit(~/.config/go/env)",
+}
+
+// TestProjectClaudeSettingsDeniesWritingTheGoEnvFile pins the other half of the go command's hook route (issue #937,
+// review round 2): the deny rules for the flag stop a command line, and the env file is where the same flags reach every
+// allowed go command without one. No agent writes that file as part of its work - a GOFLAGS the roles need goes on the
+// command line, where the deny rules beside this one read it - so the file is refused.
+func TestProjectClaudeSettingsDeniesWritingTheGoEnvFile(t *testing.T) {
+	t.Parallel()
+
+	data := readRepositoryFile(t, claudeProjectSettingsPath)
+
+	doc, err := decodeJSONDocument(data)
+	if err != nil {
+		t.Fatalf("%s: %v", claudeProjectSettingsPath, err)
+	}
+
+	allow, deny := projectPermissionRules(t, doc, claudeProjectSettingsPath)
+
+	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
+	// one the other covers (issue #815).
+	piEnvDenyUniqueRows(t, "the go command's environment file the project's settings deny", claudeProjectGoEnvDeny)
+
+	for _, rule := range claudeProjectGoEnvDeny {
+		if _, ok := deny[rule]; !ok {
+			t.Errorf("%s: permissions.deny does not hold %q, so a role can write a GOFLAGS=-exec=... line into the go command's own environment file, which every allowed `go test`, `go build` and `go vet` then reads: an allowed go command runs a program of the agent's choosing and prints the environment's keys, and CLAUDE.md rule 3's second layer stops nothing (issue #937)",
+				claudeProjectSettingsPath, rule)
+		}
+
+		if _, ok := allow[rule]; ok {
+			t.Errorf("%s: permissions.allow holds %q, which permissions.deny refuses and must not be handed back (issue #937)",
+				claudeProjectSettingsPath, rule)
+		}
+	}
+}
+
 // claudeProjectEnvDenyDead is the rule the settings file must not hold: a path
 // that starts with a single `/` is relative to the settings file's project root
 // in Claude Code, so `Read(/proc/*/environ)` never matches the real /proc and
@@ -1256,7 +1302,16 @@ var claudeProjectGoHookCommands = []struct {
 // in the next argument and after an `=`, a quoted command as the value (`-exec 'sh -c printenv'`), the flag behind a
 // package pattern, and the flag behind other flags and another package pattern (`go test -race -count=1 -exec=x ./...`).
 // The go command's flag package takes a flag anywhere on its command line, so every one of them runs the program.
+//
+// The shell's own writings of the flag follow, each the same flag to the go command once bash has read the word (issue
+// #937, review round 2): a quote hugging the dash (`-'exec'`, `-"exec"`), the whole flag quoted (`'-exec'`, `"-exec=x"`),
+// two empty quotes inside the flag's name, and one backslash in it. They are the cheapest spellings to enumerate - a
+// star can reach each of them, unlike the class ADR 0052 accepts (see the test's comment) - so each is a row.
 func claudeGoHookSpellings(goCommand, hook string) []string {
+	// The flag's name split in the middle is where the empty quotes and the backslash go: `-exec` becomes `-ex''ec`,
+	// `-ex""ec` and `-ex\ec`, and a longer hook is split the same way (`-vet''tool`, `-toole''xec`).
+	middle := len(hook) / 2
+
 	return []string{
 		goCommand + " -" + hook + " x",
 		goCommand + " -" + hook + "=x",
@@ -1265,6 +1320,13 @@ func claudeGoHookSpellings(goCommand, hook string) []string {
 		goCommand + " -" + hook + " 'sh -c printenv'",
 		goCommand + " ./... -" + hook + " x",
 		goCommand + " -race -count=1 -" + hook + "=x ./...",
+		goCommand + " -'" + hook + "' x",
+		goCommand + ` -"` + hook + `" x`,
+		goCommand + " '" + "-" + hook + "' x",
+		goCommand + ` "-` + hook + `=x"`,
+		goCommand + " -" + hook[:middle] + "''" + hook[middle:] + " x",
+		goCommand + " -" + hook[:middle] + `""` + hook[middle:] + " x",
+		goCommand + " -" + hook[:middle] + `\` + hook[middle:] + " x",
 	}
 }
 
@@ -1276,10 +1338,36 @@ var claudeProjectGoHookGoflagsCommands = []string{
 	"GOFLAGS=-exec=x go test ./...",
 	"GOFLAGS='-toolexec=x' go build ./...",
 	"env GOFLAGS=-vettool=x go vet ./...",
+	// The linker's own flags reach the go command through GOFLAGS as well (issue #937, review round 2).
+	"GOFLAGS=-ldflags=-extld=x go build ./...",
+}
+
+// claudeProjectGoHookPathCommands are the same hook flags with the go command named by its path, which no rule written
+// as `go *-exec*` reaches: a rule for a deny list that names the bare go command matches a command that starts with it,
+// and `/usr/local/go/bin/go test -exec x`, `/usr/bin/go build -toolexec=x` and `./go vet -vettool=x` start with the
+// path and run the same program (issue #937, review round 2). The relative row is as cheap to write as the two absolute
+// ones, and a rule that refuses it refuses nothing an agent needs.
+var claudeProjectGoHookPathCommands = []string{
+	"/usr/local/go/bin/go test -exec x",
+	"/usr/bin/go build -toolexec=x ./...",
+	"./go vet -vettool=x ./...",
+}
+
+// claudeProjectGoHookLinkerCommands are the linker's own external tools, which run a program of the command's choosing
+// through -ldflags: `-extld` names the external linker the cgo tool runs, `-extar` the archiver it runs, so a go build
+// or go test of a package that needs cgo runs the program the flag names through the allow rule that reaches the
+// command. The flag is no go command flag of its own - the go command refuses `-extld` where it refuses `-exec`, "flag
+// provided but not defined" - so each row is the flag behind -ldflags, quoted with `=`, in the next argument and
+// unquoted, and one behind GOFLAGS, which the go command reads as flags of its own (issue #937, review round 2).
+var claudeProjectGoHookLinkerCommands = []string{
+	"go build -ldflags='-linkmode=external -extld=./x.sh' ./...",
+	"go test -ldflags=-extld=x ./...",
+	"go build -ldflags '-extar=x' ./...",
 }
 
 // claudeProjectGoHookRefusedCommands returns every command the deny list has to refuse for the go command's hooks: each
-// go command and hook flag of the table above in every spelling claudeGoHookSpellings writes, then the GOFLAGS rows.
+// go command and hook flag of the table above in every spelling claudeGoHookSpellings writes, then the GOFLAGS rows, the
+// rows that name the go command by its path and the linker's own external tools.
 func claudeProjectGoHookRefusedCommands() []string {
 	var commands []string
 
@@ -1289,7 +1377,10 @@ func claudeProjectGoHookRefusedCommands() []string {
 		}
 	}
 
-	return append(commands, claudeProjectGoHookGoflagsCommands...)
+	commands = append(commands, claudeProjectGoHookGoflagsCommands...)
+	commands = append(commands, claudeProjectGoHookPathCommands...)
+
+	return append(commands, claudeProjectGoHookLinkerCommands...)
 }
 
 // claudeProjectGoHookAllowedCommands are the ordinary go commands the deny rules written for the hooks above must leave
@@ -1307,6 +1398,14 @@ var claudeProjectGoHookAllowedCommands = []string{
 	"go vet ./...",
 	"go test -update ./internal/adapter/report/...",
 	"go test -v -run TestX/exec_case ./...",
+	// The commands the go-tdd skill and the roles run as they write them (issue #937, review round 2): a quoted test
+	// name and the package pattern after it, a regular expression for -run, the co-author trailer check of the skill's
+	// own example, and a build with the linker's own -s. Each is an ordinary go command, so no deny rule may reach it.
+	"go test ./... -run 'TestName/case'",
+	"go test -run 'TestA|TestB' ./x",
+	"go test -count=1 -v -run '^TestBranchCoAuthorTrailers$' ./test/lint/",
+	"go test -race ./ci/auditexec/...",
+	"go build -ldflags=-s -o bin/x ./cmd/shift2eu",
 }
 
 // TestProjectClaudeSettingsRefusesGoCommandHooks pins the route issue #937 found through the allow list's go entries: a
@@ -1316,11 +1415,30 @@ var claudeProjectGoHookAllowedCommands = []string{
 // The first table is the hole: `Bash(go test *)`, `Bash(go build *)` and `Bash(go vet *)` allow the command, and each
 // of `go test -exec 'sh -c printenv'`, `go build -toolexec=x` and `go vet -vettool=x` runs a program of the agent's
 // choosing in the go command's place - the environment's keys included, which is what CLAUDE.md rule 3's second layer
-// exists to stop. The flag's every spelling is a row (the single and the double dash, the value in the next argument
-// and after an `=`, a quoted command, the flag behind a package pattern and behind other flags), as are the same flags
-// behind a GOFLAGS assignment, and the commands the allow list does not reach today, so a later rule for one of them
-// opens nothing. The second table is the other side: a deny rule written for the hooks names the flag, so the ordinary
-// go commands the agents run stay allowed by their allow rule and refused by no deny rule.
+// exists to stop. The linker's own external tools run one the same way through -ldflags (`-extld`, `-extar`), so they
+// are rows too, as is the go command named by its path, which a rule written as `go *-exec*` does not reach.
+//
+// The rows are every spelling the go command's flag package accepts (the single and the double dash, the value in the
+// next argument and after an `=`, a quoted command, the flag behind a package pattern and behind other flags) plus the
+// cheap shell spellings of a word - a quote hugging the dash, the flag quoted whole, two empty quotes inside it, one
+// backslash in it - because a star in a rule reaches each of those. They are not every spelling bash can write: the
+// class ADR 0052 accepts stays open to the go command too (its "The bypasses it accepts" section), since no glob over
+// the command line can follow what the shell evaluates before it runs a word: a quote pair inside the word with a
+// character between the quotes (`-e"x"ec`), a single quoted character inside it (`-ex'e'c`), ANSI-C quoting
+// (`$'-exec'`), a variable holding the flag (`$FLAG x`) and a command substitution (`$(echo -exec) x`) all reach the
+// go command's flag package and match none of the deny rules the hooks get.
+//
+// These rows are not in claudeProjectRefusedCommands on purpose: that table pins the commands no allow rule may reach
+// at all (`op`, the systemd user paths' managers), where a row here is reached by the allow rules' shape - `Bash(go
+// test *)` matches it - and refused only because a deny rule beside them wins. The two tables answer different
+// questions, and a row of this one that no allow rule reaches would pin nothing.
+//
+// The hook denies are defence in depth, not a boundary: an allowed `go test` or `make test` still runs code the agent
+// writes (a `_test.go`, a recipe), so CLAUDE.md rule 3's guard against reading the environment stays behavioural - the
+// rules stop the cheap, one-line route through a hook flag, and the agent's own conduct stops the rest.
+//
+// The second table is the other side: a deny rule written for the hooks names the flag, so the ordinary go commands the
+// agents run stay allowed by their allow rule and refused by no deny rule.
 //
 // A command is refused here when some rule of permissions.deny matches it, and allowed when some rule of
 // permissions.allow matches it and no rule of permissions.deny does, both read with claudeBashRuleMatches as Claude Code
@@ -1365,7 +1483,7 @@ func TestProjectClaudeSettingsRefusesGoCommandHooks(t *testing.T) {
 				return
 			}
 
-			t.Errorf("%s: no rule of permissions.deny refuses the command %q, which runs a program of its own choosing through one of the go command's hook flags: Bash(go test *), Bash(go build *) and Bash(go vet *) allow the command, so an allowed go command prints the environment's keys through -exec, -toolexec or -vettool, and CLAUDE.md rule 3's second layer stops nothing (issue #937)",
+			t.Errorf("%s: no rule of permissions.deny refuses the command %q, which runs a program of its own choosing through one of the go command's hook flags or the linker's external-tool flags: Bash(go test *), Bash(go build *) and Bash(go vet *) allow the command, so an allowed go command prints the environment's keys through -exec, -toolexec, -vettool, -extld or -extar, and CLAUDE.md rule 3's second layer stops nothing (issue #937)",
 				claudeProjectSettingsPath, command)
 		})
 	}
@@ -1405,12 +1523,30 @@ func TestProjectClaudeSettingsRefusesGoCommandHooks(t *testing.T) {
 // command they are handed (`npx`, `direnv`, `devbox`, `mise`, `docker` for `docker exec` and `docker run`,
 // `podman`). A rule that starts with one of them grants whatever stands behind it, as a rule that starts with xargs
 // does.
+//
+// The review's round 2 added the rest of the family (issue #937): the other shells a rule could start with (`ksh`,
+// `fish`, `csh`, `tcsh`, `pwsh`), the tools that start a command as another user or in another namespace
+// (`runuser`, `pkexec`, `nsenter`, `unshare`, `systemd-run`, `taskset`, `chrt`, `fakeroot`, `firejail`, `bwrap`), the
+// tracers and the debugger, which run what they trace or debug (`strace`, `ltrace`, `gdb`), the remote shell and the
+// package runners (`ssh`, `uvx`, `bunx`, `nix`) and the interpreters that run the program they are handed (`python`,
+// `python3`, `perl`, `node`, `ruby`, `awk`, `gawk`). An interpreter that only reads a script of the rule's own text
+// is refused by the same word, which is the false positive accepted on purpose: the guard fails closed.
+//
+// `make` and `go` as such are absent on purpose: make is held by the make-target guard
+// (claudeAllowRulesNamingNoMakeTarget, which reads every spelling of make in any position), and go's own command hooks
+// by the deny rules the go hook test pins, so neither is a runner here; the two go and git subcommands that do run a
+// program are named in claudeCommandRunnerSubcommands, where the second word is read beside the first.
 var claudeCommandRunnerWords = []string{
+	"awk",
 	"bash",
 	"builtin",
+	"bunx",
 	"busybox",
+	"bwrap",
 	"chroot",
+	"chrt",
 	"command",
+	"csh",
 	"dash",
 	"devbox",
 	"direnv",
@@ -1419,26 +1555,50 @@ var claudeCommandRunnerWords = []string{
 	"env",
 	"eval",
 	"exec",
+	"fakeroot",
 	"find",
+	"firejail",
+	"fish",
 	"flock",
+	"gawk",
+	"gdb",
 	"ionice",
+	"ksh",
+	"ltrace",
 	"mise",
 	"nice",
+	"nix",
 	"nocorrect",
+	"node",
 	"noglob",
 	"nohup",
 	"npx",
+	"nsenter",
 	"parallel",
+	"perl",
+	"pkexec",
 	"podman",
+	"pwsh",
+	"python",
+	"python3",
+	"ruby",
+	"runuser",
 	"script",
 	"setsid",
 	"sh",
+	"ssh",
 	"stdbuf",
+	"strace",
 	"su",
 	"sudo",
+	"systemd-run",
+	"taskset",
+	"tcsh",
 	"time",
 	"timeout",
 	"unbuffer",
+	"unshare",
+	"uvx",
 	"watch",
 	"xargs",
 	"zsh",
@@ -1466,14 +1626,87 @@ func claudeWordIsAnAssignment(word string) bool {
 	return true
 }
 
-// claudeRuleFirstCommandWord returns the command a rule's content names first, read by the spelling the rule writes
-// rather than by the wildcard it puts around it, and reports true for a content that starts with a wildcard, which names
-// no command at all. The leading `VAR=value` assignments come off, as bash reads them before it runs the command
-// (`FOO=1 xargs make test` runs xargs); the path in front of the name comes off, so `/usr/bin/time` is time; the CLI's
-// prefix form's `:` and a star behind it come off, so `nohup:*` is nohup; a trailing star comes off, so `bash*` is bash;
-// and the quotes and backslashes around the word come off, as bash removes them (`"sh" -c x` runs sh).
+// claudeRuleCommandLeadCharacters are the characters bash reads and drops in front of the command it runs, so that a
+// word they hug is the command word all the same (issue #937, review round 2): the `{` and `}` of a group, the `(` and
+// `)` of a subshell, and the `!` that negates a pipeline. They are checked on every word a command is read from, so
+// `Bash({ xargs make test; })`, `Bash((xargs make test))` and `Bash(!xargs make test)` all name xargs.
+const claudeRuleCommandLeadCharacters = "{}()!"
+
+// claudeWordUnquoted returns a rule's word with every `'`, `"` and `\` removed, as bash reads them away before it runs
+// the word: `e""nv` is env, `"sh"` is sh and `s\h` is sh (issue #937, review round 2). The whole word is read, not its
+// ends alone, since a pair of empty quotes inside a word leaves the word it spells.
+func claudeWordUnquoted(word string) string {
+	return strings.Map(func(character rune) rune {
+		if character == '\'' || character == '"' || character == '\\' {
+			return -1
+		}
+
+		return character
+	}, word)
+}
+
+// claudeRuleCommandWords returns the words of a rule's content after the ones bash reads and runs nothing for: the
+// leading `VAR=value` assignments come off (`FOO=1 xargs make test` runs xargs), and so do the group's `{`, `(` and
+// `)` and a pipeline's `!`, alone as a word (`{ xargs`, `( xargs`, `! xargs`) and glued to the word behind them
+// (`!xargs`, `(xargs`). Every word comes back with its quotes and backslashes removed, as bash removes them
+// (claudeWordUnquoted). A content of nothing but those words reads as the empty list (issue #937, review round 2).
+func claudeRuleCommandWords(content string) []string {
+	fields := strings.Fields(claudeCollapseWhitespace(strings.TrimSpace(content)))
+
+	words := make([]string, 0, len(fields))
+
+	for _, field := range fields {
+		words = append(words, claudeWordUnquoted(field))
+	}
+
+	for len(words) > 0 {
+		if claudeWordIsAnAssignment(words[0]) {
+			words = words[1:]
+
+			continue
+		}
+
+		trimmed := strings.TrimLeft(words[0], claudeRuleCommandLeadCharacters)
+		if trimmed == words[0] {
+			break
+		}
+
+		if trimmed == "" {
+			// The word is the control character alone, which runs nothing.
+			words = words[1:]
+
+			continue
+		}
+
+		words[0] = trimmed
+	}
+
+	return words
+}
+
+// claudeRuleCommandName returns the command name one word of a rule's content names, read by the spelling the rule
+// writes rather than by the pattern around it: the path in front of the name comes off, so `/usr/bin/time` is time; the
+// CLI's prefix form's `:` and a star behind it come off, so `nohup:*` is nohup; and a trailing star comes off, so
+// `bash*` is bash. The word itself is read as bash reads it (claudeRuleCommandWords already removed its quotes and
+// backslashes).
+func claudeRuleCommandName(word string) string {
+	if slash := strings.LastIndexByte(word, '/'); slash >= 0 {
+		word = word[slash+1:]
+	}
+
+	if colon := strings.IndexByte(word, ':'); colon >= 0 {
+		word = word[:colon]
+	}
+
+	return strings.TrimSuffix(word, "*")
+}
+
+// claudeRuleFirstCommandWord returns the command a rule's content names first, and reports true for a content that
+// starts with a wildcard, which names no command at all. The words bash reads and runs nothing for come off first
+// (claudeRuleCommandWords), and the pattern around the name does not (claudeRuleCommandName), so `GOFLAGS=-exec=x go
+// test` reads as go and `"sh" -c x` as sh.
 func claudeRuleFirstCommandWord(content string) (string, bool) {
-	words := strings.Fields(claudeCollapseWhitespace(strings.TrimSpace(content)))
+	words := claudeRuleCommandWords(content)
 
 	if len(words) == 0 {
 		return "", false
@@ -1483,28 +1716,38 @@ func claudeRuleFirstCommandWord(content string) (string, bool) {
 		return "", true
 	}
 
-	for len(words) > 0 && claudeWordIsAnAssignment(words[0]) {
-		words = words[1:]
-	}
+	return claudeRuleCommandName(words[0]), false
+}
 
-	if len(words) == 0 {
+// claudeCommandRunnerSubcommands are the two-word forms whose first word runs nothing of its own and whose second runs a
+// program of the agent's choosing (issue #937, review round 2): `go run` builds and then runs it, and `git -c <name>=<value>`
+// runs what the configuration names (a pager, a diff driver, an alias) - so a rule that allows one grants what stands
+// behind it. Neither command is a word of claudeCommandRunnerWords, because `go test` and `git status` are ordinary
+// commands an allow rule may name, so the check reads the second word beside the first.
+var claudeCommandRunnerSubcommands = []struct {
+	command    string
+	subcommand string
+}{
+	{command: "go", subcommand: "run"},
+	{command: "git", subcommand: "-c"},
+}
+
+// claudeCommandRunnerSubcommandRead returns the two-word runner the words of one command start with, and reports false
+// for a command whose first two words name none: `go run main.go` reads as `go run` and `git -c core.pager=sh status` as
+// `git -c`, where `go test ./...` and `git status` read nothing. The second word is matched by its first letters, so
+// the wildcard a rule writes there (`Bash(go run*)`, `Bash(git -cuser.name=x *)`) is read as the runner too.
+func claudeCommandRunnerSubcommandRead(words []string) (string, bool) {
+	if len(words) < 2 {
 		return "", false
 	}
 
-	word := words[0]
-
-	if slash := strings.LastIndexByte(word, '/'); slash >= 0 {
-		word = word[slash+1:]
+	for _, runner := range claudeCommandRunnerSubcommands {
+		if words[0] == runner.command && strings.HasPrefix(words[1], runner.subcommand) {
+			return runner.command + " " + runner.subcommand, true
+		}
 	}
 
-	if colon := strings.IndexByte(word, ':'); colon >= 0 {
-		word = word[:colon]
-	}
-
-	word = strings.Trim(word, "\"'\\")
-	word = strings.TrimSuffix(word, "*")
-
-	return word, false
+	return "", false
 }
 
 // claudeCommandRunnerAllowFinding returns the finding a rule whose first word runs another command gets: the rule allows
@@ -1520,19 +1763,51 @@ func claudeWildcardStartAllowFinding(rule string) string {
 }
 
 // claudeRuleCommandSegments returns the commands a rule's content holds, split at the compound operators the shell runs
-// one command per (claudeWordSplitsAtCompoundOperator): `make test && xargs *` holds two, `make test` one. The words
-// around an operator come back as their piece holds them, so a caller reads each piece with claudeRuleFirstCommandWord.
+// one command per, and at a newline as well (claudeWordSplitsAtCompoundOperator): `make test && xargs *` holds two,
+// `make test` one, and `make test\nxargs *` two - the shell runs the second line as its own command, so a rule that
+// spells a newline grants what it runs as surely as one that spells `&&`. The words around an operator come back as
+// their piece holds them, so a caller reads each piece with claudeRuleCommandWords; no piece is empty.
 func claudeRuleCommandSegments(content string) []string {
 	return strings.FieldsFunc(content, claudeWordSplitsAtCompoundOperator)
 }
 
-// claudeAllowRulesStartingWithACommandRunner returns one finding per allow rule one of whose commands starts with a
-// word of claudeCommandRunnerWords, and one per rule that starts with a wildcard, in the allow list's order: such a rule
-// allows a command it does not name, so the deny list beside it refuses a command the allow list hands back by its
-// shape. A rule that is no `Bash` rule is skipped, and a `Bash` rule whose every command starts with an ordinary word is
-// the pass. A runner may stand after a compound operator rather than first (`make test && xargs *`): the shell runs both
-// commands, so the rule grants what the second one runs as surely as a rule that names the runner first does, and the
-// finding names the word of the first command that runs another one.
+// claudeCommandRunnerSegmentFinding returns the finding one command of a rule gets, when its first word runs another
+// command or its first two words are one of claudeCommandRunnerSubcommands' forms, and reports false for a command that
+// runs none. A command that starts with a wildcard names no command at all and gets no finding here: the whole-rule
+// check reports the rule that starts with one, and a later command's wildcard grants what the shell runs after the
+// operator, where a finding for it would say the rule starts with a wildcard when it does not.
+func claudeCommandRunnerSegmentFinding(rule, segment string, runners map[string]struct{}) (string, bool) {
+	words := claudeRuleCommandWords(segment)
+
+	if len(words) == 0 || strings.HasPrefix(words[0], "*") {
+		return "", false
+	}
+
+	if name := claudeRuleCommandName(words[0]); name != "" {
+		if _, ok := runners[name]; ok {
+			return claudeCommandRunnerAllowFinding(rule, name), true
+		}
+	}
+
+	twoWord, ok := claudeCommandRunnerSubcommandRead(words)
+	if !ok {
+		return "", false
+	}
+
+	return claudeCommandRunnerAllowFinding(rule, twoWord), true
+}
+
+// claudeAllowRulesStartingWithACommandRunner returns one finding per allow rule one of whose commands runs a command of
+// the agent's choosing, and one per rule that starts with a wildcard, in the allow list's order: such a rule allows a
+// command it does not name, so the deny list beside it refuses a command the allow list hands back by its shape. A rule
+// that is no `Bash` rule is skipped, and a `Bash` rule whose every command starts with an ordinary word is the pass.
+//
+// Every command the rule holds is read, the first one included (issue #937, review round 2): a runner after a compound
+// operator or on a second line runs beside the first command (`make test && xargs *`, `make test\nxargs *`), a runner
+// inside a subshell or a group runs there (`(xargs make test)`, `{ xargs make test; }`), and a runner whose word the
+// shell's quotes or backslashes split (`e""nv`, `s\h`) or that a `!` negates (`!xargs make test`) runs all the same, so
+// a rule that spells one grants what it runs as surely as a rule that names the runner first does. The finding names
+// the word of the first command of the rule that runs another one.
 func claudeAllowRulesStartingWithACommandRunner(allow []string) []string {
 	runners := make(map[string]struct{}, len(claudeCommandRunnerWords))
 
@@ -1540,7 +1815,8 @@ func claudeAllowRulesStartingWithACommandRunner(allow []string) []string {
 		runners[word] = struct{}{}
 	}
 
-	// The findings stay nil when no rule starts with a runner, so a passing row compares equal to the table's empty want.
+	// The findings stay nil when no rule runs another command, so a passing row compares equal to the table's empty
+	// want.
 	var findings []string
 
 	for _, rule := range allow {
@@ -1549,35 +1825,23 @@ func claudeAllowRulesStartingWithACommandRunner(allow []string) []string {
 			continue
 		}
 
-		word, wildcard := claudeRuleFirstCommandWord(content)
-
-		if wildcard {
+		// A rule that starts with a wildcard comes first, whatever its commands hold: it grants every command its text
+		// reaches, so no command word decides it.
+		if _, wildcard := claudeRuleFirstCommandWord(content); wildcard {
 			findings = append(findings, claudeWildcardStartAllowFinding(rule))
 
 			continue
 		}
 
-		if _, ok := runners[word]; ok {
-			findings = append(findings, claudeCommandRunnerAllowFinding(rule, word))
-
-			continue
-		}
-
-		// The commands after a compound operator run beside the first one, so each is read on its own. A piece that
-		// starts with a wildcard grants every command its text reaches, which the first word's check above reports for
-		// a rule that starts with one and this loop leaves alone: a later piece's wildcard grants what the shell runs
-		// after the operator, and a finding for it would say the rule starts with a wildcard when it does not.
-		for _, segment := range claudeRuleCommandSegments(content)[1:] {
-			segmentWord, segmentWildcard := claudeRuleFirstCommandWord(segment)
-			if segmentWildcard {
+		for _, segment := range claudeRuleCommandSegments(content) {
+			finding, ok := claudeCommandRunnerSegmentFinding(rule, segment, runners)
+			if !ok {
 				continue
 			}
 
-			if _, ok := runners[segmentWord]; ok {
-				findings = append(findings, claudeCommandRunnerAllowFinding(rule, segmentWord))
+			findings = append(findings, finding)
 
-				break
-			}
+			break
 		}
 	}
 
@@ -1586,8 +1850,16 @@ func claudeAllowRulesStartingWithACommandRunner(allow []string) []string {
 
 // TestProjectClaudeSettingsAllowListHoldsNoCommandRunner pins the general guard issue #937 asks for, so a command runner
 // in an allow rule's first place cannot be added later by mistake: an allow rule may name the command it grants, and a
-// rule whose first word runs another command (`xargs make test`, `sh -c ...`, `env FOO=1 go test`, `/usr/bin/time make
-// test`) grants whatever that command runs, as a rule that starts with a wildcard grants every command its text reaches.
+// rule that runs another command (`xargs make test`, `sh -c ...`, `env FOO=1 go test`, `/usr/bin/time make test`,
+// `go run main.go`, `git -c core.pager=sh status`) grants whatever that command runs, as a rule that starts with a
+// wildcard grants every command its text reaches.
+//
+// The review's round 2 widened what a rule is read for (issue #937): every command the rule holds, the first one
+// included, is read rather than the first alone, since the shell runs each of them - after a `&&`, a `;` or a `|`, on a
+// second line, and inside a `(...)` subshell or a `{ ... }` group; the words bash reads and runs nothing for come off
+// the command word (a `VAR=value` assignment, the group's braces and parentheses, a negating `!`), and the quotes and
+// backslashes inside the word come out of it, so `e""nv`, `s\h` and `!xargs` name their runner; and the two subcommands
+// that run a program of their own behind an ordinary command (`go run`, `git -c`) are read on their second word.
 //
 // The first row is the file itself, whose rules start with make, go, golangci-lint and dot-agent-deck and hold none of
 // them; it passes as the file stands, and it is the row the guard is written for. The rows after it feed the guard a
@@ -1659,6 +1931,157 @@ func TestProjectClaudeSettingsAllowListHoldsNoCommandRunner(t *testing.T) {
 			name:  "a rule whose runner is quoted",
 			allow: []string{`Bash("env" FOO=1 go test *)`},
 			want:  []string{claudeCommandRunnerAllowFinding(`Bash("env" FOO=1 go test *)`, "env")},
+		},
+		// The quotes and the backslashes inside the word come out of it, the way bash removes them (issue #937, review
+		// round 2): a runner written with them is the same word.
+		{
+			name:  "a rule whose runner is split by empty quotes",
+			allow: []string{"Bash(e''nv FOO=1 go test *)"},
+			want:  []string{claudeCommandRunnerAllowFinding("Bash(e''nv FOO=1 go test *)", "env")},
+		},
+		{
+			name:  "a rule whose runner holds a backslash",
+			allow: []string{`Bash(s\h -c *)`},
+			want:  []string{claudeCommandRunnerAllowFinding(`Bash(s\h -c *)`, "sh")},
+		},
+		// The words bash reads and runs nothing for come off the command word (issue #937, review round 2): the
+		// assignments, the group's braces and parentheses, and a negating `!`, alone or glued to the word.
+		{
+			name:  "a rule whose runner is negated",
+			allow: []string{"Bash(!xargs make test)"},
+			want:  []string{claudeCommandRunnerAllowFinding("Bash(!xargs make test)", "xargs")},
+		},
+		// Every command the rule holds is read, the first one included: a runner in a subshell, in a group, behind a
+		// `;` and on a second line runs as surely as one in front of the rule (issue #937, review round 2).
+		{
+			name:  "a rule whose runner stands in a subshell",
+			allow: []string{"Bash((xargs make test))"},
+			want:  []string{claudeCommandRunnerAllowFinding("Bash((xargs make test))", "xargs")},
+		},
+		{
+			name:  "a rule whose runner stands in a group",
+			allow: []string{"Bash({ xargs make test; })"},
+			want:  []string{claudeCommandRunnerAllowFinding("Bash({ xargs make test; })", "xargs")},
+		},
+		{
+			name:  "a rule whose runner stands in a command substitution",
+			allow: []string{"Bash(`xargs` make test)"},
+			want:  []string{claudeCommandRunnerAllowFinding("Bash(`xargs` make test)", "xargs")},
+		},
+		{
+			name:  "a rule whose first command is the runner and whose second follows at once",
+			allow: []string{"Bash(sh;make test)"},
+			want:  []string{claudeCommandRunnerAllowFinding("Bash(sh;make test)", "sh")},
+		},
+		{
+			name:  "a rule whose runner stands on a second line",
+			allow: []string{"Bash(make test\nxargs *)"},
+			want:  []string{claudeCommandRunnerAllowFinding("Bash(make test\nxargs *)", "xargs")},
+		},
+		// The two-word forms whose first word runs nothing of its own: `go run` builds and runs a program, `git -c`
+		// makes git run what the configuration names (issue #937, review round 2).
+		{
+			name:  "a rule that starts with go run",
+			allow: []string{"Bash(go run *)"},
+			want:  []string{claudeCommandRunnerAllowFinding("Bash(go run *)", "go run")},
+		},
+		{
+			name:  "a rule that starts with git and its configuration flag",
+			allow: []string{"Bash(git -c *)"},
+			want:  []string{claudeCommandRunnerAllowFinding("Bash(git -c *)", "git -c")},
+		},
+		{
+			name:  "a rule whose go run stands behind another command",
+			allow: []string{"Bash(make test && go run ./cmd/shift2eu)"},
+			want:  []string{claudeCommandRunnerAllowFinding("Bash(make test && go run ./cmd/shift2eu)", "go run")},
+		},
+		// The other shells, launchers, tracers and interpreters the review's round 2 names, one rule per word so a word
+		// dropped from the list fails its own finding (issue #937).
+		{
+			name: "a rule per shell a command can start with",
+			allow: []string{
+				"Bash(ksh -c *)",
+				"Bash(fish -c *)",
+				"Bash(csh -c *)",
+				"Bash(tcsh -c *)",
+				"Bash(pwsh -c *)",
+			},
+			want: []string{
+				claudeCommandRunnerAllowFinding("Bash(ksh -c *)", "ksh"),
+				claudeCommandRunnerAllowFinding("Bash(fish -c *)", "fish"),
+				claudeCommandRunnerAllowFinding("Bash(csh -c *)", "csh"),
+				claudeCommandRunnerAllowFinding("Bash(tcsh -c *)", "tcsh"),
+				claudeCommandRunnerAllowFinding("Bash(pwsh -c *)", "pwsh"),
+			},
+		},
+		{
+			name: "a rule per launcher that runs the command it is handed",
+			allow: []string{
+				"Bash(runuser x make test)",
+				"Bash(pkexec make test)",
+				"Bash(nsenter -t 1 make test)",
+				"Bash(unshare -r make test)",
+				"Bash(systemd-run --user make test)",
+				"Bash(taskset -c 0 make test)",
+				"Bash(chrt -f 1 make test)",
+				"Bash(fakeroot make test)",
+				"Bash(firejail make test)",
+				"Bash(bwrap make test)",
+				"Bash(ssh host make test)",
+				"Bash(uvx ruff check)",
+				"Bash(bunx cowsay x)",
+				"Bash(nix run nixpkgs#hello)",
+			},
+			want: []string{
+				claudeCommandRunnerAllowFinding("Bash(runuser x make test)", "runuser"),
+				claudeCommandRunnerAllowFinding("Bash(pkexec make test)", "pkexec"),
+				claudeCommandRunnerAllowFinding("Bash(nsenter -t 1 make test)", "nsenter"),
+				claudeCommandRunnerAllowFinding("Bash(unshare -r make test)", "unshare"),
+				claudeCommandRunnerAllowFinding("Bash(systemd-run --user make test)", "systemd-run"),
+				claudeCommandRunnerAllowFinding("Bash(taskset -c 0 make test)", "taskset"),
+				claudeCommandRunnerAllowFinding("Bash(chrt -f 1 make test)", "chrt"),
+				claudeCommandRunnerAllowFinding("Bash(fakeroot make test)", "fakeroot"),
+				claudeCommandRunnerAllowFinding("Bash(firejail make test)", "firejail"),
+				claudeCommandRunnerAllowFinding("Bash(bwrap make test)", "bwrap"),
+				claudeCommandRunnerAllowFinding("Bash(ssh host make test)", "ssh"),
+				claudeCommandRunnerAllowFinding("Bash(uvx ruff check)", "uvx"),
+				claudeCommandRunnerAllowFinding("Bash(bunx cowsay x)", "bunx"),
+				claudeCommandRunnerAllowFinding("Bash(nix run nixpkgs#hello)", "nix"),
+			},
+		},
+		{
+			name: "a rule per tracer and debugger that runs what it traces",
+			allow: []string{
+				"Bash(strace make test)",
+				"Bash(ltrace make test)",
+				"Bash(gdb -batch make)",
+			},
+			want: []string{
+				claudeCommandRunnerAllowFinding("Bash(strace make test)", "strace"),
+				claudeCommandRunnerAllowFinding("Bash(ltrace make test)", "ltrace"),
+				claudeCommandRunnerAllowFinding("Bash(gdb -batch make)", "gdb"),
+			},
+		},
+		{
+			name: "a rule per interpreter that runs the program it is handed",
+			allow: []string{
+				"Bash(python -c *)",
+				"Bash(python3 -c *)",
+				"Bash(perl -e *)",
+				"Bash(node -e *)",
+				"Bash(ruby -e *)",
+				"Bash(awk *)",
+				"Bash(gawk *)",
+			},
+			want: []string{
+				claudeCommandRunnerAllowFinding("Bash(python -c *)", "python"),
+				claudeCommandRunnerAllowFinding("Bash(python3 -c *)", "python3"),
+				claudeCommandRunnerAllowFinding("Bash(perl -e *)", "perl"),
+				claudeCommandRunnerAllowFinding("Bash(node -e *)", "node"),
+				claudeCommandRunnerAllowFinding("Bash(ruby -e *)", "ruby"),
+				claudeCommandRunnerAllowFinding("Bash(awk *)", "awk"),
+				claudeCommandRunnerAllowFinding("Bash(gawk *)", "gawk"),
+			},
 		},
 		// The wrappers Claude Code's permission docs list (code.claude.com/docs/en/permissions, "Wrappers"): the shell
 		// keywords that only strip themselves before the command runs, one rule per word so a word dropped from the list
@@ -1736,7 +2159,7 @@ func TestProjectClaudeSettingsAllowListHoldsNoCommandRunner(t *testing.T) {
 		// name, a runner as an argument, and a rule that is no `Bash` rule at all.
 		{
 			name:  "a rule that starts with an ordinary command",
-			allow: []string{"Bash(make test)", "Bash(go test *)", "Bash(golangci-lint run*)"},
+			allow: []string{"Bash(make test)", "Bash(go test *)", "Bash(golangci-lint run*)", "Bash(git status)"},
 		},
 		{
 			name:  "a rule that starts with a runner behind its path, whose path is not a runner",
@@ -1744,7 +2167,7 @@ func TestProjectClaudeSettingsAllowListHoldsNoCommandRunner(t *testing.T) {
 		},
 		{
 			name:  "a rule whose runner is an argument",
-			allow: []string{"Bash(make test)", "Bash(go test -run TestExecSudo ./...)"},
+			allow: []string{"Bash(make test)", "Bash(go test -run TestExecSudo ./...)", "Bash(git commit -F .scratch/msg)"},
 		},
 		{
 			name:  "the rules that are no Bash rules",
@@ -1883,8 +2306,15 @@ func claudeWordRunsMake(word string) bool {
 // claudeWordSplitsAtCompoundOperator reports whether a character joins or separates the commands a rule's word holds
 // without a space around it (issue #918, review round 5): the `;` of a command list, the `&` of the same list and of a
 // background command, the `|` of a pipeline, the parentheses of a subshell and the backtick of a command substitution.
+// The newline is here too (issue #937, review round 2): bash runs the line after it as its own command, whether the
+// rule writes it as the character a JSON string holds (`\n`) or as a line break, so `make test\nxargs *` holds two
+// commands where a read of whitespace alone would take the whole for one word.
+//
+// The predicate is shared with claudeWordRunsMake, which reads make through the pieces a word carries: a newline is
+// no part of a word there, since strings.Fields has already split the content on it, so the newline changes nothing in
+// that read and the two keep one definition of where a command ends.
 func claudeWordSplitsAtCompoundOperator(character rune) bool {
-	return strings.ContainsRune(";&|()`", character)
+	return strings.ContainsRune(";&|()`\n", character)
 }
 
 // claudeMakeRuleTarget returns the one target word a rule of exactly `make <target>` names after make, and reports
