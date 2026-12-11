@@ -2089,9 +2089,9 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   it or in an `export`: `GOFLAGS=-mod=mod go env GOPATH`, `go env GOPATH; GOFLAGS=-mod=mod go test ./...`,
   `export GOFLAGS=-mod=mod`; and, for issue #955's rules, any text naming `GOFLAGS` after the letters
   `read `, `declare `, `typeset `, `local `, `eval `, `printf ` or `xargs ` (`rg -n "read GOFLAGS" docs/`,
-  `git commit -m "thread GOFLAGS"`), the words `for GOFLAGS ` or `select GOFLAGS `, any `GOFLAGS+=` or
-  `GOFLAGS:=` (`GOFLAGS+=-mod=mod go test ./...`), any `GOFLAGS=` with a `$` or a backtick anywhere later on
-  the line, also in a later command and with no hook in the variable
+  `git commit -m "thread GOFLAGS"`), the words `for GOFLAGS` or `select GOFLAGS`, followed by anything,
+  any `GOFLAGS+=` or `GOFLAGS:=` (`GOFLAGS+=-mod=mod go test ./...`), any `GOFLAGS=` with a `$` or a
+  backtick anywhere later on the line, also in a later command and with no hook in the variable
   (`GOFLAGS=-mod=mod go test ./... | tee "$LOG"`), any text holding `set -a`, `set '-a` or `set "-a`
   (`git reset -a`) or naming `allexport` or `BASH_ENV`, any text holding `sh -a`, that is any word ending in
   `sh` before ` -a...` (`ssh -a`, `git stash -a`, `git stash push -a`, `./bin/push -addr :8080`), and one
