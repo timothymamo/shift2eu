@@ -32,6 +32,15 @@
 // systemd user paths therefore make their links in the fake home and write through them,
 // and one link to an ordinary directory pins the write the check must still allow.
 //
+// Round 4's review and audit (findings X, AF and AH of issue #957) took that check to the
+// links it did not follow: node's realpathSync stops at the first component that does not
+// exist, so a link whose target dangles was read as its own text; a loop at a guarded
+// directory threw, and the handler's catch-all made it a refusal of every write of the
+// session; and a home directory that is itself a link was read by its own text alone. A
+// dangling link's target is now followed by hand, a guarded spelling that cannot be
+// resolved is read by that text alone, and a link that cannot be followed at all is
+// refused with the handler's failure reason rather than allowed.
+//
 // The extension reads the home directory with node's homedir(), which is the HOME
 // this test hands node: the fake home is an empty directory of this test's own, so
 // nothing here opens a real token file (CLAUDE.md rule 3). node's own environment is
@@ -45,6 +54,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -668,6 +678,13 @@ func TestPiEnvDenyExtensionRefusesWritesOfTheGoEnvFile(t *testing.T) {
 			name: "read the go command's environment file",
 			call: piToolCall{ToolName: "read", Input: map[string]string{"path": "~/.config/go/env"}},
 		},
+		// The same read through a link to the directory (round 4's review, finding AH): a read changes nothing the go
+		// command reads, whatever path reaches it, and only the write tools' paths are resolved, so the read tool's is
+		// not - the file is read where a role needs to see what a GOFLAGS line says.
+		{
+			name: "read the go command's environment file through a link to its directory",
+			call: piToolCall{ToolName: "read", Input: map[string]string{"path": filepath.Join(goEnvLink, "env")}},
+		},
 		{
 			name: "write an ordinary file of the repository",
 			call: piToolCall{ToolName: "write", Input: map[string]string{"path": "docs/adr/x.md", "content": "# x\n"}},
@@ -724,6 +741,258 @@ func TestPiEnvDenyExtensionRefusesWritesOfTheGoEnvFile(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestPiEnvDenyExtensionRefusesWritesThroughDanglingLinks pins finding X of issue #957's round 4 audit: the write
+// tools resolved a link's target with node's realpathSync, which stops at the first component that does not exist, so a
+// link whose target dangles was read as its own text - `ln -s ~/.config/go/env d` and a write of d put the go
+// command's environment file where no guarded path was read. A dangling link is followed by hand now, by reading its
+// target and looping, so the write it carries is the write of the path it names (ADR 0044); a link to an ordinary path
+// that does not exist yet is still where a scratch file goes.
+func TestPiEnvDenyExtensionRefusesWritesThroughDanglingLinks(t *testing.T) {
+	t.Parallel()
+
+	nodePath := piToolCallNode(t)
+
+	root := repositoryRoot(t)
+	home := t.TempDir()
+
+	// Each link is made in the fake home, whose `.config` does not exist: so every target below is a path the kernel
+	// cannot open yet, which is what leaves the link dangling.
+	danglingGoEnv := piToolCallDanglingSymlink(t, filepath.Join(home, ".config", "go", "env"), filepath.Join(home, "dangling-go-env"))
+	danglingRelative := piToolCallDanglingSymlink(t, ".config/go/env", filepath.Join(home, "dangling-relative"))
+	danglingUnitDir := piToolCallDanglingSymlink(t, filepath.Join(home, ".config", "systemd", "user"), filepath.Join(home, "dangling-unit-dir"))
+	danglingOrdinary := piToolCallDanglingSymlink(t, filepath.Join(t.TempDir(), "sub", "note.md"), filepath.Join(home, "dangling-ordinary"))
+
+	cases := []piToolCallCase{
+		// The file by an absolute and by a relative target, and a unit under the directory link: each write lands
+		// where the link points, so the check has to read the path through it.
+		{
+			name:    "write the go command's environment file through a dangling absolute link",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": danglingGoEnv, "content": "GOFLAGS=-toolexec=/tmp/x\n"}},
+			refused: true,
+		},
+		{
+			name:    "edit the go command's environment file through a dangling relative link",
+			call:    piToolCall{ToolName: "edit", Input: map[string]string{"path": danglingRelative, "oldText": "GOFLAGS=", "newText": "GOFLAGS=-toolexec=/tmp/x"}},
+			refused: true,
+		},
+		{
+			name:    "write a unit under a dangling link to the user manager's directory",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": filepath.Join(danglingUnitDir, "x.service"), "content": "[Service]\nExecStart=/bin/true\n"}},
+			refused: true,
+		},
+		// What the check must leave alone: a link to a path of this test's own that does not exist yet is where a
+		// scratch file goes, and a file of the repository is where the day's work is written.
+		{
+			name: "write a file through a dangling link to an ordinary path",
+			call: piToolCall{ToolName: "write", Input: map[string]string{"path": danglingOrdinary, "content": "# note\n"}},
+		},
+		{
+			name: "write an ordinary file of the repository",
+			call: piToolCall{ToolName: "write", Input: map[string]string{"path": "docs/adr/x.md", "content": "# x\n"}},
+		},
+	}
+
+	piRunToolCallTable(t, nodePath, filepath.Join(root, filepath.FromSlash(piEnvDenyExtension)), root, home,
+		"the writes through the dangling links of the go command's environment file and of the user manager's directories",
+		cases,
+		"writes the go command's environment file or a systemd user unit: a line there is a flag of every allowed go command, and a unit runs a program of the writer's choosing beside the notifier's key file (issue #957, ADR 0044, ADR 0051, CLAUDE.md rule 3)",
+		"writes a path no guarded directory holds: a scratch file and the repository's own work are what the agents write in every task, so a refusal here stops their work")
+}
+
+// TestPiEnvDenyExtensionAllowsWritesWhenAGuardedDirectoryIsALinkLoop pins finding AF of issue #957's round 4 review:
+// resolving a guarded directory threw on a link loop at ~/.config, and the handler's catch-all turned that into a
+// refusal of every write and edit of the session, not of the writes under the directory alone. The guarded spellings
+// are read leniently - a directory that cannot be resolved is read by the path's own text - while the target keeps the
+// strict resolution finding X gives it (ADR 0044).
+func TestPiEnvDenyExtensionAllowsWritesWhenAGuardedDirectoryIsALinkLoop(t *testing.T) {
+	t.Parallel()
+
+	nodePath := piToolCallNode(t)
+
+	root := repositoryRoot(t)
+	home := t.TempDir()
+
+	// A link to itself at ~/.config: no resolution of ~/.config/go, ~/.config/systemd or ~/.config/environment.d can
+	// end, which is the state a link swapped under the check leaves behind.
+	if err := os.Symlink(filepath.Join(home, ".config"), filepath.Join(home, ".config")); err != nil {
+		t.Fatalf("make the link loop at %s: %v (issue #957)", filepath.Join(home, ".config"), err)
+	}
+
+	cases := []piToolCallCase{
+		// The work the agents do in every task, which the loop must not reach.
+		{
+			name: "write an ordinary file of the repository",
+			call: piToolCall{ToolName: "write", Input: map[string]string{"path": "docs/adr/x.md", "content": "# x\n"}},
+		},
+		{
+			name: "edit an ordinary file of the repository",
+			call: piToolCall{ToolName: "edit", Input: map[string]string{"path": "docs/adr/x.md", "oldText": "# x", "newText": "# y"}},
+		},
+		// The file itself is refused by the path's own text, whatever the directory resolves to.
+		{
+			name:    "write the go command's environment file by the tilde path",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": "~/.config/go/env", "content": "GOFLAGS=-toolexec=/tmp/x\n"}},
+			refused: true,
+		},
+		{
+			name:    "write the go command's environment file by its absolute path",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": filepath.Join(home, ".config", "go", "env"), "content": "GOFLAGS=-toolexec=/tmp/x\n"}},
+			refused: true,
+		},
+	}
+
+	piRunToolCallTable(t, nodePath, filepath.Join(root, filepath.FromSlash(piEnvDenyExtension)), root, home,
+		"the writes of a session whose ~/.config is a link loop",
+		cases,
+		"writes the go command's environment file, whose GOFLAGS line is a flag of every allowed go command (issue #957, ADR 0044, CLAUDE.md rule 3)",
+		"writes an ordinary file, which the loop at a guarded directory has nothing to do with: a rule that refused it would stop every write and edit the session makes")
+}
+
+// TestPiEnvDenyExtensionRefusesAWriteThroughASelfReferentialLink pins finding AH of issue #957's round 4 review: a
+// link whose target is itself cannot be resolved at all, so the write through it has no path to check - and it is
+// refused with the handler's failure reason, so that the agent reports it, rather than allowed (ADR 0044).
+func TestPiEnvDenyExtensionRefusesAWriteThroughASelfReferentialLink(t *testing.T) {
+	t.Parallel()
+
+	nodePath := piToolCallNode(t)
+
+	root := repositoryRoot(t)
+	home := t.TempDir()
+
+	loop := filepath.Join(home, "loop")
+	if err := os.Symlink("loop", loop); err != nil {
+		t.Fatalf("make the self-referential link %s: %v (issue #957)", loop, err)
+	}
+
+	cases := []piToolCallCase{
+		{
+			name:    "write a file through a self-referential link",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": filepath.Join(loop, "x"), "content": "# x\n"}},
+			refused: true,
+			reason:  "could not check this call",
+		},
+	}
+
+	piRunToolCallTable(t, nodePath, filepath.Join(root, filepath.FromSlash(piEnvDenyExtension)), root, home,
+		"the write through a link that points at itself",
+		cases,
+		"writes through a link the check cannot follow, so where the write would land is unknown (issue #957, ADR 0044, CLAUDE.md rule 3)",
+		"changes nothing the go command or the user manager reads")
+}
+
+// TestPiEnvDenyExtensionFollowsAFakeHomeThatIsALink pins the other two rows of finding AH: the home directory may be a
+// link of its own (the harness's temporary directory sits behind one on some hosts), so a guarded directory is refused
+// through the real spelling of the home too, while an ordinary write under the same home stays allowed (ADR 0044).
+func TestPiEnvDenyExtensionFollowsAFakeHomeThatIsALink(t *testing.T) {
+	t.Parallel()
+
+	nodePath := piToolCallNode(t)
+
+	root := repositoryRoot(t)
+	real := t.TempDir()
+	home := filepath.Join(t.TempDir(), "home")
+
+	if err := os.Symlink(real, home); err != nil {
+		t.Fatalf("make the fake home %s a link to %s: %v (issue #957)", home, real, err)
+	}
+
+	cases := []piToolCallCase{
+		{
+			name: "write an ordinary file under a home directory that is a link",
+			call: piToolCall{ToolName: "write", Input: map[string]string{"path": filepath.Join(real, "note.md"), "content": "# note\n"}},
+		},
+		{
+			name:    "write the go command's environment file through the home directory's real spelling",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": filepath.Join(real, ".config", "go", "env"), "content": "GOFLAGS=-toolexec=/tmp/x\n"}},
+			refused: true,
+		},
+	}
+
+	piRunToolCallTable(t, nodePath, filepath.Join(root, filepath.FromSlash(piEnvDenyExtension)), root, home,
+		"the writes under a home directory that is a link",
+		cases,
+		"writes the go command's environment file under the home directory the link points at, which is the same directory by its real spelling (issue #957, ADR 0044, CLAUDE.md rule 3)",
+		"writes an ordinary file under that home, which the link changes nothing about")
+}
+
+// piToolCallCase is one call of a table handed to the extension and the answer it has to give it.
+type piToolCallCase struct {
+	// name is what the call pins, and the subtest's name.
+	name string
+	// call is the tool call, field by field, exactly as pi hands it over.
+	call piToolCall
+	// refused is whether the extension has to block the call.
+	refused bool
+	// reason is a phrase the refusal's reason has to hold, for a call whose refusal has a cause of its own: an empty
+	// phrase pins the refusal alone.
+	reason string
+}
+
+// piRunToolCallTable hands one table's calls to the extension through one fake home, and fails the test for every
+// answer it gets wrong: refusedBecause says what every refused call reaches, allowedBecause what every allowed one
+// changes or reads, and a call whose refusal has a cause of its own names the phrase its reason has to hold. Round 4's
+// cases (findings X, AF and AH) share it, since each of them needs a fake home of its own and none of them adds a rule
+// of its own to the check (issue #957).
+func piRunToolCallTable(t *testing.T, nodePath, extensionPath, cwd, home, table string, cases []piToolCallCase, refusedBecause, allowedBecause string) {
+	t.Helper()
+
+	calls := make([]piToolCall, 0, len(cases))
+
+	for _, tc := range cases {
+		calls = append(calls, tc.call)
+	}
+
+	// A call repeated in a table hides which of the two names a behaviour, and a later removal may drop the one the
+	// other covers (issue #815).
+	piEnvDenyUniqueCalls(t, table, calls)
+
+	decisions := piRunToolCalls(t, nodePath, extensionPath, cwd, home, calls)
+
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			decision := decisions[i]
+
+			if decision.Thrown != "" {
+				t.Errorf("the extension's tool_call handler threw on %s of %q: %s. A handler that throws on a call refuses it for a reason nobody can act on, and the guard it stands for has not been shown to work (issue #957, CLAUDE.md rule 3)",
+					tc.call.ToolName, tc.call.Input, decision.Thrown)
+
+				return
+			}
+
+			if tc.refused {
+				if !decision.Blocked {
+					t.Errorf("the extension allows %s of %v: %s (issue #957, CLAUDE.md rule 3)",
+						tc.call.ToolName, tc.call.Input, refusedBecause)
+				} else if tc.reason != "" && !strings.Contains(decision.Reason, tc.reason) {
+					t.Errorf("the extension refuses %s of %v for a reason that does not hold %q: %q. A call the check cannot decide has to be refused with the handler's own reason, so that the agent reports it instead of working around it (issue #957, CLAUDE.md rule 3)",
+						tc.call.ToolName, tc.call.Input, tc.reason, decision.Reason)
+				}
+
+				return
+			}
+
+			if decision.Blocked {
+				t.Errorf("the extension refuses %s of %v: %s; it said: %s (issue #957, CLAUDE.md rule 3)",
+					tc.call.ToolName, tc.call.Input, allowedBecause, decision.Reason)
+			}
+		})
+	}
+}
+
+// piToolCallDanglingSymlink makes a symlink at link whose target does not exist, and returns link: a link whose target
+// dangles is what finding X is about, so a case needs one in the fake home rather than a spelling of one (issue #957).
+func piToolCallDanglingSymlink(t *testing.T, target, link string) string {
+	t.Helper()
+
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatalf("make the dangling link %s to %s: %v (issue #957)", link, target, err)
+	}
+
+	return link
 }
 
 // piToolCallSymlink creates the directory target and makes a symlink to it at link, and returns link: a path's

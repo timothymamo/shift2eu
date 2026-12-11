@@ -34,6 +34,15 @@
 // the bounds and the spellings no linear pattern reads as accepted limits, and finding Q's cases in
 // pienvdenytoolcall_test.go pin the link that used to walk past the file tools' check.
 //
+// Round 4 of that review and audit read the redirections and substitutions the segment rule still missed: a `>|`
+// redirection before the hook flag or the writer (finding Y), the env file's path reported by a command substitution
+// that names the go command behind another word, starts with a newline or is piped into xargs (finding AA), and the
+// nine redirections that use up the piece budget (finding AB). Finding Z's three rows pin the class of a path bash
+// assembles at run time as an accepted limit, with finding AA's two open forms and finding AB's row beside them, each
+// named in ADR 0044's stays-open list; finding X's cases in pienvdenytoolcall_test.go pin the dangling links the file
+// tools walked past, and findings AF and AH the link loops and linked home directories they resolved too strictly or
+// not at all.
+//
 // A row is no spelling a linear pattern cannot read: pi matches with JavaScript's backtracking engine and the list is
 // held to a shape whose cost grows at most linearly with the command's length (issue #939), so a row whose refusal would
 // need a lookaround or a backreference is no row of this test. The patterns this table demands are held by
@@ -200,6 +209,16 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 		"go test -run x 2>&1 -exec /tmp/x ./...",
 		"go vet 2>&1 -vettool=/tmp/x ./...",
 		"go build 2>&1 -ldflags=-extld=/tmp/x ./...",
+		// The `>|` redirection (round 4's audit, finding Y): it clobbers as `>` does, and bash reads it as one
+		// redirection, but to the segment rule it is a `>` and a pipe character - so the segment ended before the hook
+		// flag or the writer behind it, where no pattern looked, while the go command read the flag as its own. The
+		// writers' end class missed it as well, so the `go env >|/tmp/o -w CC=/tmp/x` line writes the file as plainly
+		// as the bare spelling does.
+		"go test >|/tmp/o -exec /tmp/x ./...",
+		"go vet >| /tmp/o -vettool=/tmp/x ./...",
+		"go build >|/tmp/o -ldflags=-extld=/tmp/x ./...",
+		"go env >|/tmp/o -w CC=/tmp/x",
+		"GOFLAGS='>|/tmp/o -toolexec=/tmp/x' go test ./...",
 		// The file itself, written by the shell's own tools rather than by the go command: a tee, a redirect and a copy
 		// put the same line there, and no pattern written for the writers' flags reaches any of them.
 		"tee ~/.config/go/env",
@@ -253,6 +272,24 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 		"cat /tmp/e >> $(go env GOENV)",
 		"cp /tmp/e \"`go env GOENV`\"",
 		"g=$(go env GOENV); cp /tmp/e $g",
+		// The env file's path reported by a command substitution that names the go command behind another word, starts
+		// the substitution with a blank or a newline, or hands the path to xargs (round 4's audit, finding AA): the
+		// substitution rule read `$(go env GOENV)` and its backtick spelling alone, with the go word right after the
+		// `$(` or the backtick, so bash ran the go command as plainly behind a path, `command`, `env`, `cd ... &&` or
+		// an assignment in front of it, and a newline after `$(` stood where the rule expected the go word, while no
+		// pattern held the go command in any of them. A pipe into xargs copies the file the printed path names, with no
+		// substitution at all, and the `cat <(go env GOENV)` process substitution hands the same path over where no
+		// `$(` stood. Each of these writes ~/.config/go/env, the file every allowed go command reads its GOFLAGS
+		// from, so each is refused as the plain substitution is.
+		`cp /tmp/e "$(/usr/local/go/bin/go env GOENV)"`,
+		`cp /tmp/e "$(command go env GOENV)"`,
+		`cp /tmp/e "$(env go env GOENV)"`,
+		`cp /tmp/e "$(cd /tmp && go env GOENV)"`,
+		`cp /tmp/e "$(X=1 go env GOENV)"`,
+		`cp /tmp/e "$(cat <(go env GOENV))"`,
+		"cp /tmp/e \"$(\n go env GOENV)\"",
+		"go env GOENV | xargs cp /tmp/e",
+		"go env GOENV | xargs -I{} cp /tmp/e {}",
 		// The assignment's name quoted, backslashed or split by empty quotes (round 2's audit, finding G): bash
 		// removes the quotes and the backslash before it reads the name, so each of these is the GOFLAGS value the
 		// rows above refuse, behind a name no pattern written for the plain letters reaches.
@@ -325,6 +362,16 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 		"go test ./... 2>&1 | tee /tmp/log",
 		"go test -run 'A|B' ./... 2>&1 | grep -v '^ok'",
 		"make test 2>&1",
+		// The near misses of round 4's audit (findings Y and AA): a `>|` redirection with no hook flag and no writer
+		// behind it, the env file's path printed and redirected to an ordinary file, the go command's other paths in a
+		// substitution, and the package list a test takes from `go list`. The widened substitution pattern has to reach
+		// the copy and nothing else, so a rule that read the go word in every substitution refuses one of these in a
+		// task.
+		"go test ./... >| /tmp/log",
+		"go env GOENV > /tmp/x",
+		"echo \"$(go env GOPATH)\"",
+		"echo \"$(go env GOMODCACHE)\"",
+		"go test $(go list ./... | head -3)",
 	}
 
 	// The one answer the list gives that is not a judgment on the command but the bound every pattern of a linear shape
@@ -339,9 +386,10 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 	acceptedLimits := []string{
 		"go test -run " + strings.Repeat("A", 600) + " -exec /tmp/x ./...",
 		// The two bounds round 3's audit pins beside it (finding R): ten quoted pieces between the go command and the
-		// hook flag, one more than the eight the piece alternation counts, and a `-run` value that is one quoted string
-		// of 600 bytes where the pieces are read 512 at a time. No linear pattern reads either, so both stay allowed
-		// and this row pins them: a rewrite that does refuse one moves it to the refused table consciously.
+		// hook flag, two more than the eight the piece alternation counts (nine is the first the list allows), and a
+		// `-run` value that is one quoted string of 600 bytes where the pieces are read 512 at a time. No linear pattern
+		// reads either, so both stay allowed and this row pins them: a rewrite that does refuse one moves it to the
+		// refused table consciously.
 		"go test -run 'a'\"b\"'c'\"d\"'e'\"f\"'g'\"h\"'i'\"j\" -exec /tmp/x ./...",
 		"go test -run '" + strings.Repeat("A", 600) + "' -exec /tmp/x ./...",
 		// The two forms round 3's audit leaves open (finding N, ADR 0044's "stays open" list): a glob in the
@@ -351,6 +399,29 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 		// rather than by a pattern widening under this test.
 		"printf x > ~/.config/g?/env",
 		"tar -C ~/.config -xf /tmp/go.tar",
+		// The two forms round 4's audit leaves open (finding AA, ADR 0044's "stays open" list): a substitution that
+		// holds no GOENV - `go env` whole, which prints the file's path among others, and a name a variable holds,
+		// which the pattern cannot read as GOENV - so the copy after it writes the file the plain path names. A
+		// pattern that read every go command in a substitution would refuse `$(go env GOPATH)` with them, so the two
+		// stay allowed and pin the deciding: a fix that refuses one moves its row to the refused table with ADR 0044's
+		// list amended.
+		`eval "$(go env)"; cp /tmp/e "$GOENV"`,
+		"x=GOENV; cp /tmp/e \"$(go env $x)\"",
+		// The path bash assembles at run time (round 4's audit, finding Z; ADR 0044's "stays open" list, which names
+		// the class rather than these spellings): a `cd` into the file's directory, a glob in any segment of the path,
+		// and a link to the directory are each a way to the file that no pattern of a linear shape reads - a pattern
+		// that refused `~/.config` whole would still leave the globs open, and the file lies in a directory nothing
+		// else writes. The fix is the root-owned env file every role reads, not a pattern, so the three stay allowed
+		// and pin that decision (ADR 0044).
+		"cd ~/.config && cp /tmp/e go/env",
+		"cp /tmp/e ~/.conf*/go/env",
+		"ln -s ~/.config /tmp/c && cp /tmp/e /tmp/c/go/env",
+		// The nine redirections that use up the eight-piece budget (round 4's audit, finding AB; ADR 0044's "stays
+		// open" list): the piece alternation reads at most eight pieces between the go word and the hook flag, so a
+		// ninth redirection before the flag hides it from every pattern of a linear shape while the go command reads
+		// the flag as its own. The budget is the bound the shape check allows, so this row stays allowed and pins it
+		// as consciously as finding E's 600 bytes do.
+		"go test 2>&1 >&2 <&0 >&- 2>&- 1>&2 3>&1 4>&2 5>&1 -exec /tmp/x ./...",
 	}
 
 	piEnvDenyUniqueRows(t, "the commands both of pi's roles refuse for the go command's hooks (issue #957)", refused)
