@@ -1438,10 +1438,10 @@ func claudeBashRulesMatching(rules []string, command string) []string {
 // flags each command accepts: `go test -exec x`, `go test -toolexec=x` and `go vet -vettool=x` each run `x` where the
 // go command would run a test binary, a tool or the vet tool, so an allowed go command reaches any program in the
 // environment. Only the flags the pinned go command accepts are listed, as the go tool answers for itself: the build
-// flags (toolexec) are accepted by all six commands, while `go build`, `go list` and `go generate` refuse `-exec` and
-// `go build`, `go run` and `go generate` refuse `-vettool` ("flag provided but not defined", go1.27.5). The commands
-// the allow list does not reach today (go run, go list, go generate) are listed as well: a later allow rule for one of
-// them must not open the same route.
+// flags (toolexec) are accepted by all six commands, while `go build`, `go vet`, `go list` and `go generate` refuse
+// `-exec` and `go build`, `go run`, `go list` and `go generate` refuse `-vettool` ("flag provided but not defined",
+// go1.27.5). The commands the allow list does not reach today (go run, go list, go generate) are listed as well: a
+// later allow rule for one of them must not open the same route.
 var claudeProjectGoHookCommands = []struct {
 	goCommand string
 	hooks     []string
@@ -4058,8 +4058,8 @@ func auditDenyListHoldingAPrefixForm(t *testing.T) []string {
 // TestClaudeSettingsDenyListPrefixFormHoldsNoStar pins the guard that keeps the unsettled case out of the deny side
 // (issue #918, review round 5, the auditor's first nit): a deny rule of the CLI's prefix form whose prefix holds an
 // unescaped `*` is one the permissions docs do not settle, so neither settings file may hold one, and a test that
-// reads a deny rule may take the matcher's wide reading of it for the CLI's. The project's 292 deny entries hold no
-// `:*` rule at all, while the audit's 27 hold fourteen, none with a star in its prefix, so both file rows are the
+// reads a deny rule may take the matcher's wide reading of it for the CLI's. The project's deny entries hold no `:*`
+// rule at all, while the audit's 27 hold fourteen, none with a star in its prefix, so both file rows are the
 // guard's pass, and the audit's row reads real `:*` rules, asserting that it does. The rows after them feed the guard
 // the rules it must find, one whose prefix holds an escaped star included: that one is a literal star to the matcher,
 // so it decides nothing.
