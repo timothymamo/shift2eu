@@ -1859,6 +1859,14 @@ var auditUnreadableDownloads = []struct{ name, line string }{
 	{"a -K that reads an options file", `          curl -fsSLo "${dl}/age.tar.gz" -K "${dl}/cfg" "` + auditPublishAgeURL + `"`},
 	{"a --config that reads an options file", `          curl -fsSLo "${dl}/age.tar.gz" --config "${dl}/cfg" "` + auditPublishAgeURL + `"`},
 	{"a --con that reads an options file", `          curl -fsSLo "${dl}/age.tar.gz" --con "${dl}/cfg" "` + auditPublishAgeURL + `"`},
+	// --expa is as short as --expand-output gets refused, and -K and -O join the
+	// flags of a short-flag group as well as standing alone: curl bundles -K into
+	// -sK, and -O and -K into groups that hold a digit (-0O) or a # (-#K), which
+	// it reads as -0 and -# beside them (review round 6, A).
+	{"a --expa for --expand-output", `          curl -fsSLo "${dl}/age.tar.gz" --expa "${dl}/cfg" "` + auditPublishAgeURL + `"`},
+	{"a -K in a short-flag group", `          curl -fsSLo "${dl}/age.tar.gz" -sK "${dl}/cfg" "` + auditPublishAgeURL + `"`},
+	{"curl's -O in a short-flag group that holds a digit", `          curl -fsSLo "${dl}/age.tar.gz" -0O "` + auditPublishAgeURL + `"`},
+	{"a -K in a short-flag group that holds a #", `          curl -fsSLo "${dl}/age.tar.gz" -#K "${dl}/cfg" "` + auditPublishAgeURL + `"`},
 }
 
 // auditTwoOutputsAgeCurl and auditUnquotedFirstOutputAgeCurl are one curl
