@@ -36,17 +36,30 @@ var claudeCodeLauncherEnvRefused = []forbidGroupRefusal{
 
 // claudeCodeLauncherEnvAllowed are names no entry of claude-code-launcher-env may
 // refuse: the os calls the launcher and its tests write, check and run their
-// files with, the names that only extend a refused one, so an entry left
-// unanchored fails here, and a package named os elsewhere.
+// files with, a process's own plumbing (os.Args, os.Interrupt, os.Pipe), the
+// names that only extend a refused one, so an entry left unanchored fails here,
+// and a package named os elsewhere. This group refuses none of them: the ones it
+// shares with claude-code-launcher-one-process (os.Open, os.OpenFile, os.ReadFile,
+// os.ReadDir) read files, which only that group's scope, the launcher's non-test
+// files, must be without.
 var claudeCodeLauncherEnvAllowed = []rootName{
+	{"os", "os.Args"},
 	{"os", "os.Chmod"},
 	{"os", "os.Exit"},
 	{"os", "os.File"},
 	{"os", "os.FileMode"},
+	{"os", "os.Getwd"},
+	{"os", "os.Interrupt"},
 	{"os", "os.IsNotExist"},
 	{"os", "os.Lstat"},
 	{"os", "os.MkdirTemp"},
+	{"os", "os.O_APPEND"},
+	{"os", "os.O_CREATE"},
+	{"os", "os.O_WRONLY"},
 	{"os", "os.Open"},
+	{"os", "os.OpenFile"},
+	{"os", "os.Pipe"},
+	{"os", "os.ReadDir"},
 	{"os", "os.ReadFile"},
 	{"os", "os.RemoveAll"},
 	{"os", "os.Stat"},

@@ -4,6 +4,8 @@
 // that commit is, with the three secrets by name and nothing else. What the called workflow runs, which
 // environment holds the secrets, the guard that skips drafts and forks, and the concurrency that cancels
 // the review in progress are the called workflow's now, so this file holds no such setting of its own.
+// Its helpers for reading a workflow, from aiReviewEntry and aiReviewFields to aiReviewInstallScript,
+// are shared by the package's other workflow tests, the Claude Code pin's and the install script's.
 package lint_test
 
 import (
