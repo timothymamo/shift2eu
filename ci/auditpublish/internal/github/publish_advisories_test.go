@@ -162,7 +162,8 @@ func crashInput() string {
 func TestPublishReportsAPrivateFindingNotFiled(t *testing.T) {
 	t.Parallel()
 
-	// The previous report holds one public finding the run files an issue for.
+	// The previous report holds one public finding the run files an issue for:
+	// the run's own result still holds it beside its private finding.
 	open := fixtureFinding("G301", "low", "hardening")
 	previous := renderFixtureReport(t, fixtureResult(t, open), publish.PrivateNone, nil, "2026-12-01", "1")
 
@@ -176,14 +177,14 @@ func TestPublishReportsAPrivateFindingNotFiled(t *testing.T) {
 			fake := newFakeGH(t, publishRoutesWithAdvisories(nil, []Route{advisoryCreateRoute(status)})...)
 			client := newFixtureClient(t, fake.Path)
 
-			cfg := publishConfig(t, client, newFixtureGitleaks(t, newFakeGitleaks(t)), fixtureResultFile(t, privateFindingOf()), dir)
+			cfg := publishConfig(t, client, newFixtureGitleaks(t, newFakeGitleaks(t)), fixtureResultFile(t, open, privateFindingOf()), dir)
 
 			published, err := github.Publish(t.Context(), cfg)
 			if err != nil {
 				t.Fatalf("Publish = %v, want no error: a refused creation is the not-filed path", err)
 			}
 
-			want := github.Published{Public: 0, Private: publish.PrivateNotFiled}
+			want := github.Published{Public: 1, Private: publish.PrivateNotFiled}
 			if diff := cmp.Diff(want, published); diff != "" {
 				t.Errorf("the run's counts (-want +got):\n%s", diff)
 			}
@@ -492,6 +493,8 @@ func TestPublishHoldsTheEvidenceInTheAdvisoryOnly(t *testing.T) {
 
 	const marker = "the evidence marker of the run"
 
+	// The previous report holds one public finding the run files an issue for:
+	// the run's own result still holds it beside its private finding.
 	open := fixtureFinding("G301", "low", "hardening")
 	previous := renderFixtureReport(t, fixtureResult(t, open), publish.PrivateNone, nil, "2026-12-01", "1")
 
@@ -503,7 +506,7 @@ func TestPublishHoldsTheEvidenceInTheAdvisoryOnly(t *testing.T) {
 
 	fake := newFakeGH(t, publishRoutesWithAdvisories(nil, []Route{advisoryCreateRoute(201)})...)
 	client := newFixtureClient(t, fake.Path)
-	cfg := publishConfig(t, client, newFixtureGitleaks(t, newFakeGitleaks(t)), fixtureResultFile(t, finding), dir)
+	cfg := publishConfig(t, client, newFixtureGitleaks(t, newFakeGitleaks(t)), fixtureResultFile(t, open, finding), dir)
 
 	if _, err := github.Publish(t.Context(), cfg); err != nil {
 		t.Fatalf("Publish = %v, want no error", err)

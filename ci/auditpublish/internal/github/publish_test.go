@@ -235,7 +235,8 @@ func TestPublishWritesNothingWhenAScanRefuses(t *testing.T) {
 func TestPublishFilesAPrivateFindingAsADraft(t *testing.T) {
 	t.Parallel()
 
-	// The previous report holds one public finding the run files an issue for.
+	// The previous report holds one public finding the run files an issue for:
+	// the run's own result still holds it, so its issue is still filed.
 	open := fixtureFinding("G301", "low", "hardening")
 	previous := renderFixtureReport(t, fixtureResult(t, open), publish.PrivateNone, nil, "2026-12-01", "1")
 
@@ -249,19 +250,19 @@ func TestPublishFilesAPrivateFindingAsADraft(t *testing.T) {
 
 	fake := newFakeGH(t, publishRoutesWithAdvisories(nil, []Route{advisoryCreateRoute(201)})...)
 	client := newFixtureClient(t, fake.Path)
-	cfg := publishConfig(t, client, newFixtureGitleaks(t, newFakeGitleaks(t)), fixtureResultFile(t, finding), dir)
+	cfg := publishConfig(t, client, newFixtureGitleaks(t, newFakeGitleaks(t)), fixtureResultFile(t, open, finding), dir)
 
 	published, err := github.Publish(t.Context(), cfg)
 	if err != nil {
 		t.Fatalf("Publish = %v, want no error: the draft is filed", err)
 	}
 
-	if diff := cmp.Diff(github.Published{Public: 0, Private: publish.PrivateHandled}, published); diff != "" {
+	if diff := cmp.Diff(github.Published{Public: 1, Private: publish.PrivateHandled}, published); diff != "" {
 		t.Errorf("the run's counts (-want +got):\n%s", diff)
 	}
 
 	outcome := publish.OutcomeOf(nil).WithCounts(published.Public, published.Private)
-	if want := "audit published: public findings 0, private findings: handled privately"; outcome.Summary() != want || outcome.Code() != 0 {
+	if want := "audit published: public findings 1, private findings: handled privately"; outcome.Summary() != want || outcome.Code() != 0 {
 		t.Errorf("the run's outcome is %q, %d, want %q, 0", outcome.Summary(), outcome.Code(), want)
 	}
 
@@ -408,7 +409,10 @@ func TestPublishScansThePreviousReportsIssuesBeforeWriting(t *testing.T) {
 			t.Parallel()
 
 			// The previous report holds one open public finding, which the run
-			// files an issue for, whose text is the case's.
+			// files an issue for, whose text is the case's. The run's own result
+			// still holds a finding of that fingerprint, so the issue is still
+			// filed, but its own row carries the fixture's clean scenario: only the
+			// issue's text inherits the case's.
 			finding := fixtureFinding("G301", "low", "hardening")
 			finding["scenario"] = tc.scenario
 
@@ -420,7 +424,8 @@ func TestPublishScansThePreviousReportsIssuesBeforeWriting(t *testing.T) {
 
 			fake := newFakeGH(t, routes...)
 			client := newFixtureClient(t, fake.Path)
-			cfg := publishConfig(t, client, newFixtureGitleaks(t, newFakeGitleaks(t)), fixtureResultFile(t), dir)
+			cfg := publishConfig(t, client, newFixtureGitleaks(t, newFakeGitleaks(t)),
+				fixtureResultFile(t, fixtureFinding("G301", "low", "hardening")), dir)
 
 			if _, err := github.Publish(t.Context(), cfg); !errors.Is(err, publish.ErrScanRefused) {
 				t.Fatalf("Publish = %v, want an error wrapping publish.ErrScanRefused", err)
@@ -449,20 +454,21 @@ func TestPublishScansThePreviousReportsIssuesBeforeWriting(t *testing.T) {
 func TestPublishScansEveryTextItWouldWrite(t *testing.T) {
 	t.Parallel()
 
-	// A previous report of two public findings, neither of them filed: the run
-	// plans two issues beside the report and its pull request.
-	result := fixtureResult(t,
+	// A previous report of two public findings the run's own result still holds,
+	// neither of them filed: the run plans two issues beside the report and its
+	// pull request.
+	findings := []map[string]any{
 		fixtureFinding("G301", "low", "hardening"),
 		fixtureFinding("G302", "informational", "hardening"),
-	)
+	}
 
 	dir := fixtureReportsDir(t)
-	writeFixtureReport(t, dir, renderFixtureReport(t, result, publish.PrivateNone, nil, "2026-12-01", "1"))
+	writeFixtureReport(t, dir, renderFixtureReport(t, fixtureResult(t, findings...), publish.PrivateNone, nil, "2026-12-01", "1"))
 
 	fake := newFakeGH(t, publishRoutes()...)
 	client := newFixtureClient(t, fake.Path)
 	scanner := newFakeGitleaks(t)
-	cfg := publishConfig(t, client, newFixtureGitleaks(t, scanner), fixtureResultFile(t), dir)
+	cfg := publishConfig(t, client, newFixtureGitleaks(t, scanner), fixtureResultFile(t, findings...), dir)
 
 	if _, err := github.Publish(t.Context(), cfg); err != nil {
 		t.Fatalf("Publish = %v, want no error", err)
@@ -506,13 +512,15 @@ func TestPublishScansEveryTextItWouldWrite(t *testing.T) {
 func TestPublishStopsAtTheFirstRefusedIssue(t *testing.T) {
 	t.Parallel()
 
-	result := fixtureResult(t,
+	// The previous report's two public findings are the run's own as well, so
+	// the run files an issue for each and the first refused create stops it.
+	findings := []map[string]any{
 		fixtureFinding("G301", "low", "hardening"),
 		fixtureFinding("G302", "informational", "hardening"),
-	)
+	}
 
 	dir := fixtureReportsDir(t)
-	writeFixtureReport(t, dir, renderFixtureReport(t, result, publish.PrivateNone, nil, "2026-12-01", "1"))
+	writeFixtureReport(t, dir, renderFixtureReport(t, fixtureResult(t, findings...), publish.PrivateNone, nil, "2026-12-01", "1"))
 
 	routes := []Route{
 		{Method: "GET", Endpoint: fixtureReleaseEndpoint, Status: 200, Body: map[string]string{"tag_name": fixtureTag}},
@@ -525,7 +533,7 @@ func TestPublishStopsAtTheFirstRefusedIssue(t *testing.T) {
 
 	fake := newFakeGH(t, routes...)
 	client := newFixtureClient(t, fake.Path)
-	cfg := publishConfig(t, client, newFixtureGitleaks(t, newFakeGitleaks(t)), fixtureResultFile(t), dir)
+	cfg := publishConfig(t, client, newFixtureGitleaks(t, newFakeGitleaks(t)), fixtureResultFile(t, findings...), dir)
 
 	if _, err := github.Publish(t.Context(), cfg); !errors.Is(err, publish.ErrGitHub) {
 		t.Fatalf("Publish with a refused issue = %v, want an error wrapping publish.ErrGitHub", err)
@@ -558,8 +566,9 @@ func TestPublishStopsAtTheFirstRefusedIssue(t *testing.T) {
 func TestPublishFilesAnIssueOnlyForAFingerprintNoIssueCarries(t *testing.T) {
 	t.Parallel()
 
-	// The previous report holds two open public findings: the run files an issue
-	// for each unless the listing carries the fingerprint.
+	// The previous report holds two open public findings the run's own result
+	// still holds: the run files an issue for each unless the listing carries the
+	// fingerprint.
 	matched := fixtureFinding("G301", "low", "hardening")
 	unmatched := fixtureFinding("G302", "low", "hardening")
 
@@ -597,7 +606,7 @@ func TestPublishFilesAnIssueOnlyForAFingerprintNoIssueCarries(t *testing.T) {
 
 			fake := newFakeGH(t, publishRoutes(tc.issues...)...)
 			client := newFixtureClient(t, fake.Path)
-			cfg := publishConfig(t, client, newFixtureGitleaks(t, newFakeGitleaks(t)), fixtureResultFile(t), dir)
+			cfg := publishConfig(t, client, newFixtureGitleaks(t, newFakeGitleaks(t)), fixtureResultFile(t, matched, unmatched), dir)
 
 			if _, err := github.Publish(t.Context(), cfg); err != nil {
 				t.Fatalf("Publish = %v, want no error", err)
@@ -613,6 +622,39 @@ func TestPublishFilesAnIssueOnlyForAFingerprintNoIssueCarries(t *testing.T) {
 				t.Errorf("the issues the run filed (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+// TestPublishFilesNoIssueForAFindingTheRunReportsFixed pins issue #945 at the
+// run's level: the previous report's public finding is no longer one the run's
+// own result holds, so the run's report marks it fixed and files no issue for
+// it - even though no issue of the App carries its fingerprint.
+func TestPublishFilesNoIssueForAFindingTheRunReportsFixed(t *testing.T) {
+	t.Parallel()
+
+	// The previous report holds one public finding, and the run's own result
+	// holds none: the run reports the previous finding fixed.
+	dir := fixtureReportsDir(t)
+	writeFixtureReport(t, dir, renderFixtureReport(t,
+		fixtureResult(t, fixtureFinding("G301", "low", "hardening")), publish.PrivateNone, nil, "2026-12-01", "1"))
+
+	fake := newFakeGH(t, publishRoutes()...)
+	client := newFixtureClient(t, fake.Path)
+	cfg := publishConfig(t, client, newFixtureGitleaks(t, newFakeGitleaks(t)), fixtureResultFile(t), dir)
+
+	published, err := github.Publish(t.Context(), cfg)
+	if err != nil {
+		t.Fatalf("Publish = %v, want no error", err)
+	}
+
+	if published.Public != 0 {
+		t.Errorf("the run's public count is %d, want 0: the previous finding is fixed, never a finding of this run's", published.Public)
+	}
+
+	for _, c := range fake.Calls(t) {
+		if c.Method == "POST" && c.Endpoint == fixtureIssuesEndpoint {
+			t.Errorf("the run filed an issue for a finding its own report marks fixed, want none: %s", c.Body)
+		}
 	}
 }
 

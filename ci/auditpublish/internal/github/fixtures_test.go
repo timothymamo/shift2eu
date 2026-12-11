@@ -288,6 +288,17 @@ func renderFixtureReport(t *testing.T, result publish.Result, private publish.Pr
 func fixturePrevious(t *testing.T, result publish.Result, private publish.PrivateState, previous *publish.Previous, date, id string) *publish.Previous {
 	t.Helper()
 
+	parsed, _ := fixturePreviousReport(t, result, private, previous, date, id)
+
+	return parsed
+}
+
+// fixturePreviousReport renders one run's report, reads it back as the previous
+// report a later run derives from, and returns the rendered report alongside it,
+// for a test that must check what the previous report itself lists.
+func fixturePreviousReport(t *testing.T, result publish.Result, private publish.PrivateState, previous *publish.Previous, date, id string) (*publish.Previous, publish.Rendered) {
+	t.Helper()
+
 	rendered := renderFixtureReport(t, result, private, previous, date, id)
 
 	parsed, err := publish.ParsePreviousReport(filepath.Base(rendered.Path), []byte(rendered.Body))
@@ -295,7 +306,38 @@ func fixturePrevious(t *testing.T, result publish.Result, private publish.Privat
 		t.Fatalf("ParsePreviousReport(%q): %v", rendered.Path, err)
 	}
 
-	return &parsed
+	return &parsed, rendered
+}
+
+// sectionText returns the lines of the report body's named ## section, joined
+// with LF, and fails the test when the body holds no such section. A section
+// runs up to the next ## heading.
+func sectionText(t *testing.T, body, name string) string {
+	t.Helper()
+
+	lines := strings.Split(body, "\n")
+
+	for i, line := range lines {
+		if line != "## "+name {
+			continue
+		}
+
+		end := len(lines)
+
+		for j := i + 1; j < len(lines); j++ {
+			if strings.HasPrefix(lines[j], "## ") {
+				end = j
+
+				break
+			}
+		}
+
+		return strings.Join(lines[i+1:end], "\n")
+	}
+
+	t.Fatalf("the report holds no %q section:\n%s", name, body)
+
+	return ""
 }
 
 // writeFixtureReport writes the rendered report into dir, which is the

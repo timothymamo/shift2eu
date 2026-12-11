@@ -256,3 +256,161 @@ func TestPublicFindingsReadsTheNoneCellAsEmpty(t *testing.T) {
 		t.Errorf("the none cell read as %q, want the empty text", findings[0].Location)
 	}
 }
+
+// TestStillOpen pins the one question the issue plan asks of the previous
+// report and this run's result: does the run still hold the previous finding
+// open? A finding the result reports with no dismissal is open, one it reports
+// with a dismissal (placed public, so the report writes a False positives row)
+// is not, and a fingerprint the previous report itself lists under False
+// positives stays closed (maintainer-merged). A finding the run places private
+// is open whatever its dismissal: the report carries the previous public row
+// open and adds no False positives row of its own, so a dismissal would suppress
+// the issue with no trace of it in the report (ADR 0040, "The carried row";
+// issue #945). A Previous that was never parsed is no previous report, so
+// every one of its rows is closed.
+func TestStillOpen(t *testing.T) {
+	t.Parallel()
+
+	// The finding the previous report lists, and the fingerprints the plan
+	// reads on both sides.
+	held := finding("G301", sevLow, true, catHardening)
+	fp := publish.PlainFingerprint(held.Rule, held.File, held.Sink)
+
+	// The run dismisses it, placed public: the report writes a False
+	// positives row, so the dismissal is the report's own and the finding is
+	// no longer open.
+	dismissed := held
+	dismissed.Dismissal = "the scenario reads as intended"
+
+	// The run places it private: the report carries the previous public row
+	// open, and never writes a False positives row for a finding it does not
+	// keep.
+	private := held
+	private.Private = true
+
+	privateDismissed := private
+	privateDismissed.Dismissal = "the scenario reads as intended"
+
+	// The run places it under needs investigation (an unconfirmed low finding
+	// of a public category): the report lists it there and, without a
+	// dismissal, keeps the previous row open (an issue); a dismissal adds a
+	// False positives row and closes it (no issue). No fixed row is written,
+	// as the run found the fingerprint.
+	investigation := held
+	investigation.Confirmed = false
+
+	investigationDismissed := investigation
+	investigationDismissed.Dismissal = "the scenario reads as intended"
+
+	// The previous report whose findings table holds the finding's own new
+	// row, as the run before it read: no false positive of it.
+	previous := previousReport(t, fixtureResult(held), publish.PrivateNone, "2026-12-01", "1")
+
+	if findings := previous.PublicFindings(); len(findings) != 1 || findings[0].Status != "new" {
+		t.Fatalf("the previous report's public findings = %+v, want the one row new", findings)
+	}
+
+	// The previous report of a run that dismissed the finding: its findings
+	// table holds the row and its False positives section lists it, as the
+	// real reports do.
+	listedReport := renderReport(t, publish.ReportInput{
+		Result:  fixtureResult(dismissed),
+		Run:     testRun(t, "2026-12-01", "1"),
+		Private: publish.PrivateNone,
+	})
+
+	if text := sectionText(t, listedReport.Body, "False positives"); !strings.Contains(text, string(fp)) {
+		t.Fatalf("the previous report lists no false positive %q:\n%s", fp, text)
+	}
+
+	listed, err := publish.ParsePreviousReport(path.Base(listedReport.Path), []byte(listedReport.Body))
+	if err != nil {
+		t.Fatalf("ParsePreviousReport(%q): %v", listedReport.Path, err)
+	}
+
+	for _, tc := range []struct {
+		name     string
+		previous *publish.Previous
+		result   publish.Result
+		want     bool
+	}{
+		{
+			name:   "no previous report",
+			result: fixtureResult(held),
+		},
+		{
+			name:     "a result without the finding",
+			previous: previous,
+			result:   fixtureResult(finding("G302", sevLow, true, catHardening)),
+		},
+		{
+			name:     "held without a dismissal",
+			previous: previous,
+			result:   fixtureResult(held),
+			want:     true,
+		},
+		{
+			name:     "held and dismissed",
+			previous: previous,
+			result:   fixtureResult(dismissed),
+		},
+		{
+			name:     "held and private",
+			previous: previous,
+			result:   fixtureResult(private),
+			want:     true,
+		},
+		{
+			name:     "held, private and dismissed",
+			previous: previous,
+			result:   fixtureResult(privateDismissed),
+			want:     true,
+		},
+		{
+			name:     "held, where the previous report lists it under false positives",
+			previous: &listed,
+			result:   fixtureResult(held),
+		},
+		{
+			name:     "held privately, where the previous report lists it under false positives",
+			previous: &listed,
+			result:   fixtureResult(private),
+			want:     true,
+		},
+		{
+			name:     "held under needs investigation",
+			previous: previous,
+			result:   fixtureResult(investigation),
+			want:     true,
+		},
+		{
+			name:     "held under needs investigation and dismissed",
+			previous: previous,
+			result:   fixtureResult(investigationDismissed),
+		},
+		{
+			name:     "held privately and dismissed, where the previous report lists it under false positives",
+			previous: &listed,
+			result:   fixtureResult(privateDismissed),
+			want:     true,
+		},
+		{
+			name:     "held under needs investigation, where the previous report lists it under false positives",
+			previous: &listed,
+			result:   fixtureResult(investigation),
+		},
+		{
+			name:     "a previous report that was never parsed",
+			previous: &publish.Previous{},
+			result:   fixtureResult(held),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := tc.previous.StillOpen(fp, tc.result); got != tc.want {
+				t.Errorf("StillOpen(%q) = %t, want %t", fp, got, tc.want)
+			}
+		})
+	}
+}

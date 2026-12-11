@@ -11,6 +11,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -194,10 +196,11 @@ func TestListAuditIssuesFailsClosedOverItsPages(t *testing.T) {
 	}
 }
 
-// issuePrevious returns the previous report PlanIssues reads, and the
-// fingerprints of its three findings: two the run must file an issue for, and
-// one its later report fixed.
-func issuePrevious(t *testing.T) (previous *publish.Previous, open, fixed, informational publish.Fingerprint) {
+// issuePrevious returns the previous report PlanIssues reads, the run's own
+// result - which still reports the two findings the plan files an issue for -
+// and the fingerprints of its three findings: two the run must file an issue
+// for, and one its later report fixed.
+func issuePrevious(t *testing.T) (previous *publish.Previous, result publish.Result, open, fixed, informational publish.Fingerprint) {
 	t.Helper()
 
 	openFinding := fixtureFinding("G301", "low", "hardening")
@@ -210,13 +213,54 @@ func issuePrevious(t *testing.T) (previous *publish.Previous, open, fixed, infor
 
 	// The second report carries the open and informational findings forward,
 	// fixes the other, and keeps the suspected one under needs investigation.
-	second := fixturePrevious(t, fixtureResult(t, openFinding, informationalFinding, suspected), publish.PrivateNone, first, "2026-12-02", "2")
+	// Its result is the one a run's report of the same findings is rendered
+	// from, so the plan reads it: a previous finding the run still reports.
+	result = fixtureResult(t, openFinding, informationalFinding, suspected)
+	second := fixturePrevious(t, result, publish.PrivateNone, first, "2026-12-02", "2")
 
-	fp := func(f map[string]any) publish.Fingerprint {
-		return publish.PlainFingerprint(f["rule"].(string), f["file"].(string), f["sink"].(string))
+	return second, result, planFingerprint(openFinding), planFingerprint(fixedFinding), planFingerprint(informationalFinding)
+}
+
+// planFingerprint returns the fingerprint a result's finding has, as the plan
+// computes it.
+func planFingerprint(f map[string]any) publish.Fingerprint {
+	return publish.PlainFingerprint(f["rule"].(string), f["file"].(string), f["sink"].(string))
+}
+
+// planFindingOf returns one finding of the model's result that the run
+// dismisses: fixtureFinding with the dismissal set.
+func planFindingOf(rule, severity, category, dismissal string) map[string]any {
+	f := fixtureFinding(rule, severity, category)
+	f["dismissal"] = dismissal
+
+	return f
+}
+
+// planPrivate returns one finding of the model's result that the run places
+// private: the model's flag set on a finding of a public severity and
+// category.
+func planPrivate(f map[string]any) map[string]any {
+	private := make(map[string]any, len(f))
+
+	for key, value := range f {
+		private[key] = value
 	}
 
-	return second, fp(openFinding), fp(fixedFinding), fp(informationalFinding)
+	private["private"] = true
+
+	return private
+}
+
+// planFingerprints returns the fingerprints of the planned issues, in the
+// plan's order.
+func planFingerprints(issues []publish.IssueText) []publish.Fingerprint {
+	var out []publish.Fingerprint
+
+	for _, issue := range issues {
+		out = append(out, issue.Fingerprint)
+	}
+
+	return out
 }
 
 // TestPlanIssuesFilesOneIssuePerUnmatchedOpenFingerprint pins the plan: only
@@ -225,7 +269,7 @@ func issuePrevious(t *testing.T) (previous *publish.Previous, open, fixed, infor
 func TestPlanIssuesFilesOneIssuePerUnmatchedOpenFingerprint(t *testing.T) {
 	t.Parallel()
 
-	previous, open, fixed, informational := issuePrevious(t)
+	previous, result, open, fixed, informational := issuePrevious(t)
 
 	for _, tc := range []struct {
 		name     string
@@ -265,18 +309,12 @@ func TestPlanIssuesFilesOneIssuePerUnmatchedOpenFingerprint(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			issues, err := github.PlanIssues(previous, tc.existing, fixtureRun(t))
+			issues, err := github.PlanIssues(previous, result, tc.existing, fixtureRun(t))
 			if err != nil {
 				t.Fatalf("PlanIssues = %v, want no error", err)
 			}
 
-			var got []publish.Fingerprint
-
-			for _, issue := range issues {
-				got = append(got, issue.Fingerprint)
-			}
-
-			if diff := cmp.Diff(tc.want, got); diff != "" {
+			if diff := cmp.Diff(tc.want, planFingerprints(issues)); diff != "" {
 				t.Errorf("the planned issues (-want +got):\n%s", diff)
 			}
 		})
@@ -289,9 +327,9 @@ func TestPlanIssuesFilesOneIssuePerUnmatchedOpenFingerprint(t *testing.T) {
 func TestPlanIssuesRendersEachIssue(t *testing.T) {
 	t.Parallel()
 
-	previous, open, _, informational := issuePrevious(t)
+	previous, result, open, _, informational := issuePrevious(t)
 
-	issues, err := github.PlanIssues(previous, nil, fixtureRun(t))
+	issues, err := github.PlanIssues(previous, result, nil, fixtureRun(t))
 	if err != nil {
 		t.Fatalf("PlanIssues = %v, want no error", err)
 	}
@@ -322,13 +360,362 @@ func TestPlanIssuesRendersEachIssue(t *testing.T) {
 func TestPlanIssuesWithoutAPreviousReportFilesNothing(t *testing.T) {
 	t.Parallel()
 
-	issues, err := github.PlanIssues(nil, nil, fixtureRun(t))
+	issues, err := github.PlanIssues(nil, fixtureResult(t, fixtureFinding("G301", "low", "hardening")), nil, fixtureRun(t))
 	if err != nil {
 		t.Fatalf("PlanIssues(nil) = %v, want no error", err)
 	}
 
 	if issues != nil {
 		t.Errorf("PlanIssues(nil) = %+v, want nothing: a first report files no issue", issues)
+	}
+}
+
+// pinnedFixedReport is the merged report whose thirteen public findings the
+// next real run's report marks every one of fixed: a byte-for-byte copy of
+// docs/security/audits/2026-11-26-45844850567.md, which is committed and
+// public (issue #945). The copy is a point in time: it is not kept in step
+// with that report, whose later edits this fixture does not follow.
+const pinnedFixedReport = "2026-11-26-45844850567.md"
+
+// pinnedFixedFingerprints are the report's thirteen public findings, in its
+// table's order: every one of them new, and every one the report of
+// 2026-12-10's Changes section marks fixed.
+var pinnedFixedFingerprints = []publish.Fingerprint{
+	"fp-1090e16d0cd3",
+	"fp-8103428f3e4d",
+	"fp-a578eaa99b94",
+	"fp-b120d75f73ef",
+	"fp-b9abd9a680ce",
+	"fp-ced5284f5366",
+	"fp-2b436020e2dd",
+	"fp-55236c7140bc",
+	"fp-7d9765147ce6",
+	"fp-912165251ea7",
+	"fp-9bc4fdf3ccc1",
+	"fp-ba51e960917b",
+	"fp-e80e6658735a",
+}
+
+// TestPlanIssuesFilesNothingForTheFindingsTheRunReportsFixed pins the rule of
+// issue #945: the run files an issue for a previous merged report's public
+// finding only while its own result still reports that finding. The report of
+// 2026-12-10 marks every one of its predecessor's thirteen public findings
+// fixed and holds none of them, so the run files no issue at all - and today
+// it files thirteen.
+func TestPlanIssuesFilesNothingForTheFindingsTheRunReportsFixed(t *testing.T) {
+	t.Parallel()
+
+	data, err := os.ReadFile(filepath.Join("testdata", pinnedFixedReport))
+	if err != nil {
+		t.Fatalf("read the fixture report: %v", err)
+	}
+
+	previous, err := publish.ParsePreviousReport(pinnedFixedReport, data)
+	if err != nil {
+		t.Fatalf("ParsePreviousReport(%q): %v", pinnedFixedReport, err)
+	}
+
+	// The fixture is the real report's: its thirteen public findings, every one
+	// new or open, so every one a candidate for an issue before the rule reads
+	// the run's own result.
+	var held []publish.Fingerprint
+
+	for _, f := range previous.PublicFindings() {
+		if f.Status != "new" && f.Status != "open" {
+			continue
+		}
+
+		held = append(held, f.Fingerprint)
+	}
+
+	if diff := cmp.Diff(pinnedFixedFingerprints, held); diff != "" {
+		t.Fatalf("the previous report's new and open findings (-want +got):\n%s", diff)
+	}
+
+	// The run's own result, as the report of 2026-12-10's is: findings under
+	// other rules, and none of the thirteen.
+	result := fixtureResult(t, fixtureFinding("AUDIT-9451", "low", "hardening"), fixtureFinding("AUDIT-9452", "informational", "configuration"))
+
+	pinned := make(map[publish.Fingerprint]bool, len(pinnedFixedFingerprints))
+	for _, fp := range pinnedFixedFingerprints {
+		pinned[fp] = true
+	}
+
+	for _, f := range result.Findings {
+		if fp := publish.PlainFingerprint(f.Rule, f.File, f.Sink); pinned[fp] {
+			t.Fatalf("the run's result holds %s, one of the previous report's findings: the fixture is not the next run's", fp)
+		}
+	}
+
+	issues, err := github.PlanIssues(&previous, result, nil, fixtureRun(t))
+	if err != nil {
+		t.Fatalf("PlanIssues = %v, want no error", err)
+	}
+
+	if len(issues) != 0 {
+		t.Errorf("PlanIssues planned %d issue(s) for findings the run reports fixed, want none: %v",
+			len(issues), planFingerprints(issues))
+	}
+}
+
+// TestPlanIssuesFilesTheFindingsTheRunStillReports pins the rule's other half:
+// a new or open finding of the previous report that the run's own result still
+// reports, and does not dismiss, keeps its issue in the table's order, unless
+// one of the audit App's issues carries its fingerprint already. A finding the
+// run places private is still the previous report's public row, so it keeps
+// its issue too, whatever the run dismisses: the report carries that row open
+// and writes no False positives row for it, so a dismissal would suppress the
+// issue with no trace of it in the report (ADR 0040, "The carried row";
+// issue #945).
+func TestPlanIssuesFilesTheFindingsTheRunStillReports(t *testing.T) {
+	t.Parallel()
+
+	stillNew := fixtureFinding("G401", "low", "hardening")
+	stillOpen := fixtureFinding("G402", "informational", "configuration")
+
+	// The run before last found the informational one, so the previous report
+	// lists it open, and the low one, new: the two statuses the rule reads.
+	first := fixturePrevious(t, fixtureResult(t, stillOpen), publish.PrivateNone, nil, "2026-12-01", "1")
+	previous := fixturePrevious(t, fixtureResult(t, stillOpen, stillNew), publish.PrivateNone, first, "2026-12-02", "2")
+
+	low, informational := planFingerprint(stillNew), planFingerprint(stillOpen)
+
+	wantStatus := map[publish.Fingerprint]string{low: "new", informational: "open"}
+
+	held := previous.PublicFindings()
+	if len(held) != len(wantStatus) {
+		t.Fatalf("the previous report's public findings = %+v, want the two the run reports", held)
+	}
+
+	for _, f := range held {
+		if wantStatus[f.Fingerprint] != f.Status {
+			t.Fatalf("the previous report's row of %s is %q, want %q", f.Fingerprint, f.Status, wantStatus[f.Fingerprint])
+		}
+	}
+
+	// The table's order: the low finding first, then the informational one.
+	both := []publish.Fingerprint{low, informational}
+	stillReported := fixtureResult(t, stillNew, stillOpen)
+
+	botIssue := func(fp publish.Fingerprint, login, kind string) github.Issue {
+		return github.Issue{Title: issueTitleOf(fp), UserLogin: login, UserType: kind}
+	}
+
+	for _, tc := range []struct {
+		name     string
+		result   publish.Result
+		existing []github.Issue
+		want     []publish.Fingerprint
+	}{
+		{
+			name:   "both still reported",
+			result: stillReported,
+			want:   both,
+		},
+		{
+			name:     "the bot's issue of the open finding",
+			result:   stillReported,
+			existing: []github.Issue{botIssue(informational, github.AuditBotLogin, github.AuditBotType)},
+			want:     []publish.Fingerprint{low},
+		},
+		{
+			name:     "the bot's issue of the new finding",
+			result:   stillReported,
+			existing: []github.Issue{botIssue(low, github.AuditBotLogin, github.AuditBotType)},
+			want:     []publish.Fingerprint{informational},
+		},
+		{
+			name:     "an outsider's issue of the new finding",
+			result:   stillReported,
+			existing: []github.Issue{botIssue(low, "mallory", "User")},
+			want:     both,
+		},
+		{
+			name:   "the run places the open finding private",
+			result: fixtureResult(t, stillNew, planPrivate(stillOpen)),
+			want:   both,
+		},
+		{
+			name: "the run places the open finding private and dismisses it",
+			result: fixtureResult(t, stillNew, planPrivate(planFindingOf(
+				"G402", "informational", "configuration", "the scenario reads as intended"))),
+			want: both,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			issues, err := github.PlanIssues(previous, tc.result, tc.existing, fixtureRun(t))
+			if err != nil {
+				t.Fatalf("PlanIssues = %v, want no error", err)
+			}
+
+			if diff := cmp.Diff(tc.want, planFingerprints(issues)); diff != "" {
+				t.Errorf("the planned issues (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestPlanIssuesFilesNothingForAFindingTheRunDismisses pins the rule's
+// exclusions of a finding the run does not hold open: one its own result
+// reports with a non-empty dismissal, and one the previous report itself
+// already lists under false positives. Neither gets an issue.
+func TestPlanIssuesFilesNothingForAFindingTheRunDismisses(t *testing.T) {
+	t.Parallel()
+
+	dismissed := fixtureFinding("G403", "low", "hardening")
+	previousOfDismissed := fixturePrevious(t, fixtureResult(t, dismissed), publish.PrivateNone, nil, "2026-12-01", "1")
+
+	// The previous run dismissed the finding, so its report lists it as a
+	// public new row and as a false positive at once, as the real reports do.
+	listed := fixtureFinding("G404", "low", "hardening")
+	previousOfListed := fixturePrevious(t,
+		fixtureResult(t, planFindingOf("G404", "low", "hardening", "the scenario reads as intended")),
+		publish.PrivateNone, nil, "2026-12-01", "1")
+
+	for _, tc := range []struct {
+		name     string
+		previous *publish.Previous
+		result   publish.Result
+	}{
+		{
+			name:     "the run dismisses the finding",
+			previous: previousOfDismissed,
+			result:   fixtureResult(t, planFindingOf("G403", "low", "hardening", "the scenario reads as intended")),
+		},
+		{
+			name:     "the previous report lists the finding under false positives",
+			previous: previousOfListed,
+			result:   fixtureResult(t, listed),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Each fixture is a previous report whose one public finding is new, so
+			// only the rule under test keeps it out of the plan.
+			if held := tc.previous.PublicFindings(); len(held) != 1 || held[0].Status != "new" {
+				t.Fatalf("the previous report's public findings = %+v, want one new row", held)
+			}
+
+			issues, err := github.PlanIssues(tc.previous, tc.result, nil, fixtureRun(t))
+			if err != nil {
+				t.Fatalf("PlanIssues = %v, want no error", err)
+			}
+
+			if len(issues) != 0 {
+				t.Errorf("PlanIssues planned %d issue(s) for a finding the run dismisses, want none: %v",
+					len(issues), planFingerprints(issues))
+			}
+		})
+	}
+}
+
+// TestPlanIssuesFilesTheFindingTheRunPlacesPrivateWhateverTheFalsePositives
+// pins the rule's one exception to the previous False positives list: a
+// finding the run places private keeps its issue even though the previous
+// report lists it under false positives, because the report carries that
+// public row open and adds no False positives row of its own (ADR 0040, "The
+// carried row"; issue #945).
+func TestPlanIssuesFilesTheFindingTheRunPlacesPrivateWhateverTheFalsePositives(t *testing.T) {
+	t.Parallel()
+
+	listed := fixtureFinding("G406", "low", "hardening")
+
+	// The previous run dismissed the finding, so its report lists it as a
+	// public new row and as a false positive at once, as the real reports do:
+	// the False positives row every row below must not let close the finding.
+	previous, rendered := fixturePreviousReport(t,
+		fixtureResult(t, planFindingOf("G406", "low", "hardening", "the scenario reads as intended")),
+		publish.PrivateNone, nil, "2026-12-01", "1")
+
+	if text := sectionText(t, rendered.Body, "False positives"); !strings.Contains(text, string(planFingerprint(listed))) {
+		t.Fatalf("the previous report lists no false positive %q:\n%s", planFingerprint(listed), text)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		result publish.Result
+		want   []publish.Fingerprint
+	}{
+		{
+			name:   "the run places the finding private",
+			result: fixtureResult(t, planPrivate(listed)),
+			want:   []publish.Fingerprint{planFingerprint(listed)},
+		},
+		{
+			name: "the run places the finding private and dismisses it",
+			result: fixtureResult(t, planPrivate(planFindingOf(
+				"G406", "low", "hardening", "the scenario reads as intended"))),
+			want: []publish.Fingerprint{planFingerprint(listed)},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// The fixture is a previous report whose one public finding is new, so
+			// only the rule under test keeps it in the plan.
+			if held := previous.PublicFindings(); len(held) != 1 || held[0].Status != "new" {
+				t.Fatalf("the previous report's public findings = %+v, want one new row", held)
+			}
+
+			issues, err := github.PlanIssues(previous, tc.result, nil, fixtureRun(t))
+			if err != nil {
+				t.Fatalf("PlanIssues = %v, want no error", err)
+			}
+
+			if diff := cmp.Diff(tc.want, planFingerprints(issues)); diff != "" {
+				t.Errorf("the planned issues (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestPlanIssuesLeavesTheIssueOfAFindingTheRunFixedAlone pins a fixed finding:
+// the run's own report fixes it, so the run files no issue for it and leaves
+// the audit App's already-open one alone, whether the listing holds that issue
+// or nothing at all.
+func TestPlanIssuesLeavesTheIssueOfAFindingTheRunFixedAlone(t *testing.T) {
+	t.Parallel()
+
+	finished := fixtureFinding("G405", "low", "hardening")
+
+	first := fixturePrevious(t, fixtureResult(t, finished), publish.PrivateNone, nil, "2026-12-01", "1")
+
+	// The run finds nothing, so its report carries the previous row as fixed.
+	previous := fixturePrevious(t, fixtureResult(t), publish.PrivateNone, first, "2026-12-02", "2")
+
+	held := previous.PublicFindings()
+	if len(held) != 1 || held[0].Status != "fixed" {
+		t.Fatalf("the previous report's public findings = %+v, want the one row fixed", held)
+	}
+
+	for _, tc := range []struct {
+		name     string
+		existing []github.Issue
+	}{
+		{
+			name: "the audit App's open issue",
+			existing: []github.Issue{
+				{Title: issueTitleOf(held[0].Fingerprint), UserLogin: github.AuditBotLogin, UserType: github.AuditBotType},
+			},
+		},
+		{name: "no issue at all"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			issues, err := github.PlanIssues(previous, fixtureResult(t), tc.existing, fixtureRun(t))
+			if err != nil {
+				t.Fatalf("PlanIssues = %v, want no error", err)
+			}
+
+			if len(issues) != 0 {
+				t.Errorf("PlanIssues planned %d issue(s) for a finding the run fixed, want none: %v",
+					len(issues), planFingerprints(issues))
+			}
+		})
 	}
 }
 

@@ -100,18 +100,29 @@ func ListAuditIssues(ctx context.Context, c *Client) ([]Issue, error) {
 
 // PlanIssues returns the issues a run files: one, rendered by
 // publish.RenderIssue, for each finding of prev's findings table whose status
-// is new or open and whose fingerprint no matching issue's title holds, in the
-// table's order. A matching issue is one of existing that is no pull request
-// and whose UserLogin is AuditBotLogin and UserType AuditBotType, open or
-// closed; an outsider's issue carrying the fingerprint matches nothing. A
-// title holds a fingerprint when it contains it neither preceded by a letter,
-// digit or - nor followed by a hex digit. A nil prev files nothing. A finding
-// RenderIssue refuses is its error.
-func PlanIssues(prev *publish.Previous, existing []Issue, run publish.Run) ([]publish.IssueText, error) {
+// is new or open, that result, the run's own, still holds open
+// (publish.(*Previous).StillOpen: a finding of that fingerprint the run places
+// private, whatever its dismissal or prev's False positives, or one with no
+// dismissal and no False positives row of prev) and whose
+// fingerprint no matching issue's title holds, in the table's order. A
+// finding the run's report marks fixed, or lists under False positives
+// without carrying its public row open, gets no issue, and an issue of it
+// already filed is left alone (issue #945). A matching issue
+// is one of existing that is no pull request and whose UserLogin is
+// AuditBotLogin and UserType AuditBotType, open or closed; an outsider's issue
+// carrying the fingerprint matches nothing. A title holds a fingerprint when
+// it contains it neither preceded by a letter, digit or - nor followed by a
+// hex digit. A nil prev files nothing. A finding RenderIssue refuses is its
+// error.
+func PlanIssues(prev *publish.Previous, result publish.Result, existing []Issue, run publish.Run) ([]publish.IssueText, error) {
 	var out []publish.IssueText
 
 	for _, f := range prev.PublicFindings() {
 		if f.Status != "new" && f.Status != "open" {
+			continue
+		}
+
+		if !prev.StillOpen(f.Fingerprint, result) {
 			continue
 		}
 
