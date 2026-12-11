@@ -2023,8 +2023,25 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   `go env GOENV`, `go env GOPATH`, `go env -json`, `GOFLAGS=-mod=mod go test ./...` and `go version` stay
   unrefused; a `GOFLAGS` split by a quote or a backslash is ADR 0052's class). Claude Code's Bash tool keeps
   no exported variable from one call to the next, so the export rule is belt and braces for a chained
-  command; a `declare -x` or `typeset -x` of `GOFLAGS` is the accepted class rather than ruled (the printing
-  rules above refuse only a command that starts with either). Any
+  command. A `GOFLAGS` a shell sets and exports with no `GOFLAGS=<hook>` and no `export` on the line is
+  refused too (issue #955): any command whose text names `GOFLAGS` after `read `, `printf ... -v`,
+  `declare `, `typeset `, `local `, `eval ` or `xargs ` (`read GOFLAGS <<<"$F"`, `printf -v GOFLAGS -- "$F"`,
+  `declare -gx GOFLAGS="$F"`, `f(){ local -x GOFLAGS="$F"; ...; }`, `xargs -I{} env GOFLAGS={} go test`),
+  `GOFLAGS` as a loop variable (`for GOFLAGS` or `select GOFLAGS` followed by anything, a space, `;` or a
+  newline: `for GOFLAGS in ...`, `for GOFLAGS; do`, whose values come from `"$@"`, exported under
+  allexport; any text naming `for GOFLAGS` or `select GOFLAGS` is refused too, such as a commit message
+  "docs for GOFLAGS": pass such text by file), an append or a default (`GOFLAGS+=`, `${GOFLAGS:=...}`), a
+  `GOFLAGS=` with a `$` or a backtick anywhere after it, in its value or later on the line (`GOFLAGS=$F`,
+  `GOFLAGS="$F"`, `GOFLAGS=-x$F`, `` GOFLAGS=`cat f` ``, `GOFLAGS=$(cat f)`, and also
+  `GOFLAGS=-mod=mod go test ./... | tee "$LOG"`), and the
+  shell's allexport, which exports every later assignment and every sourced file's: `set -a` (also `-ae`,
+  `-ax`), the quoted `set '-a'` and `set "-a"`, any text naming `allexport` (`set -o allexport`,
+  `bash -o allexport`, `shopt -os allexport`, `SHELLOPTS=allexport`), a shell started with it (`bash -a`,
+  `sh -ac`, `bash -eua -c`, `bash -e -a -c`) and `BASH_ENV`, the file bash sources before a non-interactive
+  shell's command. `read -r` loops, `printf -v` of another name, `set -e`, `set -u`, `set -x`,
+  `set -euo pipefail` (also `set -euo pipefail; ls testdata; go test ./...`), `bash -c`,
+  `bash -euo pipefail -c`, `sh -c` and `bash dev/tofu.sh` stay allowed. A role that needs a `GOFLAGS` writes
+  it on the go command's own line, with no expansion in it (`GOFLAGS=-mod=mod go test ./...`). Any
   command naming `daemon.env`, `.config/dot-agent-deck`, `telegram.env`, `shift2eu-notify` or the go
   command's env file `.config/go/env` (so `cp`, `tee` or a `>>` redirect cannot write it) or expanding a
   `$..._API_KEY` or `$..._TOKEN`, reading `/proc`,
@@ -2049,7 +2066,15 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   class ADR 0052 accepts; so do a quoted subcommand (`go 'env' -w`), a `GOENV` or `XDG_CONFIG_HOME` that
   points the go command at another env file, a function or alias whose text names no `go env`
   (`f(){ go "$@"; }; GOFLAGS=-w f env CC=x`), a shell profile (`~/.bashrc`, `~/.profile`) edited to export
-  `GOFLAGS`, `GOENV` or `XDG_CONFIG_HOME`, and the env file's path written another way: `~/.config//go/env`
+  `GOFLAGS`, `GOENV` or `XDG_CONFIG_HOME`, allexport switched on by an option spelling or cluster, which no
+  `*` glob can tell from the `a` of `pipefail` in `set -euo pipefail` (`set -ua && ...`, `set -e -a;`,
+  `set -u -a;`, `set -x -a;`, `set -euo -a;`, `set -eau;`, `set -eua ;`, `set +e -a;`, `set -euax`,
+  `set -eao pipefail`, `bash -xae -c`), followed by a setter that names none of
+  the refused words (a sourced file, a plain assignment without an expansion), a script or sourced file that sets and exports `GOFLAGS` itself (`bash x.sh`,
+  `. ./x.env` with an `export` inside: the file's text, not the line's), a `GOFLAGS` name or builtin split
+  by quotes or an expansion (`read GO''FLAGS`, `decl''are`, `$'GOFLAGS'`, `${N}`), a value assembled with
+  quotes inside the assignment (`GOFLAGS=-e"x"ec=x`) and a function or alias whose text names none of the
+  builtins (issue #955), and the env file's path written another way: `~/.config//go/env`
   (a pattern could reach that spelling, and the list accepts it), while a write relative to a `cd`
   (`cd ~/.config/go && ... env`) is beyond any pattern list (a tab between words is refused: the CLI
   collapses tabs and runs of whitespace to one space before it matches, issue #830). Because the rules read a
@@ -2062,7 +2087,16 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   `dot-agent-deck work-done --task "... go env -w ..."`, `rg -n "go env -w CC=x" docs/`,
   `go env | sort -u f`, `go env GOMODCACHE && wc -w f`, and a harmless `GOFLAGS` before a `go env`, after
   it or in an `export`: `GOFLAGS=-mod=mod go env GOPATH`, `go env GOPATH; GOFLAGS=-mod=mod go test ./...`,
-  `export GOFLAGS=-mod=mod`. Run the same test or build through
+  `export GOFLAGS=-mod=mod`; and, for issue #955's rules, any text naming `GOFLAGS` after the letters
+  `read `, `declare `, `typeset `, `local `, `eval `, `printf ` or `xargs ` (`rg -n "read GOFLAGS" docs/`,
+  `git commit -m "thread GOFLAGS"`), the words `for GOFLAGS` or `select GOFLAGS`, followed by anything,
+  any `GOFLAGS+=` or `GOFLAGS:=` (`GOFLAGS+=-mod=mod go test ./...`), any `GOFLAGS=` with a `$` or a
+  backtick anywhere later on the line, also in a later command and with no hook in the variable
+  (`GOFLAGS=-mod=mod go test ./... | tee "$LOG"`), any text holding `set -a`, `set '-a` or `set "-a`
+  (`git reset -a`) or naming `allexport` or `BASH_ENV`, any text holding `sh -a`, that is any word ending in
+  `sh` before ` -a...` (`ssh -a`, `git stash -a`, `git stash push -a`, `./bin/push -addr :8080`), and one
+  that holds `sh -` and later `a -c` or `ac ` (`bash -c 'go test -a -count=1 ./...'`, `sh -c 'ls mac x'`).
+  Run the same test or build through
   `make` or rewrite the pattern, and pass such text by file: `git commit -F <file>`,
   `gh pr create --body-file <file>`, `dot-agent-deck work-done --task-file <file>`, a pattern file for `rg -f`.
   `-extld` also refuses `-extldflags`, on purpose: that flag can choose the linker too. No allow rule may
