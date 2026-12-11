@@ -1397,6 +1397,14 @@ func TestProjectClaudeSettingsRefusesGoCommandHooks(t *testing.T) {
 // -okdir), which is the route the deny list's own op rules guard (issue #746); `busybox` for the applet it runs;
 // `command`, `builtin`, `eval`, `exec` and `su`/`doas`/`sudo` for the shell's own ways of running one. The list is the
 // one issue #937 names, sorted, so a later entry is read beside it.
+//
+// Claude Code's permission docs name the same shape a wrapper (code.claude.com/docs/en/permissions, "Wrappers"): a
+// wrapper makes a `Bash(cmd:*)` rule match a command that does not start with cmd, so the wrappers the docs list are
+// here whole (issue #937) - the shell keywords that only strip themselves before the command runs (`noglob`,
+// `nocorrect`, `time`, `nice`, `nohup`, `stdbuf`, `timeout`, `command`, `builtin`) and the tools that execute the
+// command they are handed (`npx`, `direnv`, `devbox`, `mise`, `docker` for `docker exec` and `docker run`,
+// `podman`). A rule that starts with one of them grants whatever stands behind it, as a rule that starts with xargs
+// does.
 var claudeCommandRunnerWords = []string{
 	"bash",
 	"builtin",
@@ -1404,16 +1412,24 @@ var claudeCommandRunnerWords = []string{
 	"chroot",
 	"command",
 	"dash",
+	"devbox",
+	"direnv",
 	"doas",
+	"docker",
 	"env",
 	"eval",
 	"exec",
 	"find",
 	"flock",
 	"ionice",
+	"mise",
 	"nice",
+	"nocorrect",
+	"noglob",
 	"nohup",
+	"npx",
 	"parallel",
+	"podman",
 	"script",
 	"setsid",
 	"sh",
@@ -1503,10 +1519,20 @@ func claudeWildcardStartAllowFinding(rule string) string {
 	return fmt.Sprintf("%s starts with a wildcard, so it allows every command its text reaches (issue #937, CLAUDE.md rule 3)", rule)
 }
 
-// claudeAllowRulesStartingWithACommandRunner returns one finding per allow rule whose first word is one of
-// claudeCommandRunnerWords, and one per rule that starts with a wildcard, in the allow list's order: such a rule allows a
-// command it does not name, so the deny list beside it refuses a command the allow list hands back by its shape. A rule
-// that is no `Bash` rule is skipped, and a `Bash` rule whose first word is an ordinary command is the pass.
+// claudeRuleCommandSegments returns the commands a rule's content holds, split at the compound operators the shell runs
+// one command per (claudeWordSplitsAtCompoundOperator): `make test && xargs *` holds two, `make test` one. The words
+// around an operator come back as their piece holds them, so a caller reads each piece with claudeRuleFirstCommandWord.
+func claudeRuleCommandSegments(content string) []string {
+	return strings.FieldsFunc(content, claudeWordSplitsAtCompoundOperator)
+}
+
+// claudeAllowRulesStartingWithACommandRunner returns one finding per allow rule one of whose commands starts with a
+// word of claudeCommandRunnerWords, and one per rule that starts with a wildcard, in the allow list's order: such a rule
+// allows a command it does not name, so the deny list beside it refuses a command the allow list hands back by its
+// shape. A rule that is no `Bash` rule is skipped, and a `Bash` rule whose every command starts with an ordinary word is
+// the pass. A runner may stand after a compound operator rather than first (`make test && xargs *`): the shell runs both
+// commands, so the rule grants what the second one runs as surely as a rule that names the runner first does, and the
+// finding names the word of the first command that runs another one.
 func claudeAllowRulesStartingWithACommandRunner(allow []string) []string {
 	runners := make(map[string]struct{}, len(claudeCommandRunnerWords))
 
@@ -1533,6 +1559,25 @@ func claudeAllowRulesStartingWithACommandRunner(allow []string) []string {
 
 		if _, ok := runners[word]; ok {
 			findings = append(findings, claudeCommandRunnerAllowFinding(rule, word))
+
+			continue
+		}
+
+		// The commands after a compound operator run beside the first one, so each is read on its own. A piece that
+		// starts with a wildcard grants every command its text reaches, which the first word's check above reports for
+		// a rule that starts with one and this loop leaves alone: a later piece's wildcard grants what the shell runs
+		// after the operator, and a finding for it would say the rule starts with a wildcard when it does not.
+		for _, segment := range claudeRuleCommandSegments(content)[1:] {
+			segmentWord, segmentWildcard := claudeRuleFirstCommandWord(segment)
+			if segmentWildcard {
+				continue
+			}
+
+			if _, ok := runners[segmentWord]; ok {
+				findings = append(findings, claudeCommandRunnerAllowFinding(rule, segmentWord))
+
+				break
+			}
 		}
 	}
 
@@ -1614,6 +1659,78 @@ func TestProjectClaudeSettingsAllowListHoldsNoCommandRunner(t *testing.T) {
 			name:  "a rule whose runner is quoted",
 			allow: []string{`Bash("env" FOO=1 go test *)`},
 			want:  []string{claudeCommandRunnerAllowFinding(`Bash("env" FOO=1 go test *)`, "env")},
+		},
+		// The wrappers Claude Code's permission docs list (code.claude.com/docs/en/permissions, "Wrappers"): the shell
+		// keywords that only strip themselves before the command runs, one rule per word so a word dropped from the list
+		// fails its own finding.
+		{
+			name: "a rule per wrapper that only strips itself",
+			allow: []string{
+				"Bash(command make test)",
+				"Bash(builtin cd /)",
+				"Bash(time make test)",
+				"Bash(nice make test)",
+				"Bash(nohup make test)",
+				"Bash(stdbuf -oL make test)",
+				"Bash(timeout 60 make test)",
+				"Bash(noglob make test)",
+				"Bash(nocorrect make test)",
+				"Bash(xargs make test)",
+			},
+			want: []string{
+				claudeCommandRunnerAllowFinding("Bash(command make test)", "command"),
+				claudeCommandRunnerAllowFinding("Bash(builtin cd /)", "builtin"),
+				claudeCommandRunnerAllowFinding("Bash(time make test)", "time"),
+				claudeCommandRunnerAllowFinding("Bash(nice make test)", "nice"),
+				claudeCommandRunnerAllowFinding("Bash(nohup make test)", "nohup"),
+				claudeCommandRunnerAllowFinding("Bash(stdbuf -oL make test)", "stdbuf"),
+				claudeCommandRunnerAllowFinding("Bash(timeout 60 make test)", "timeout"),
+				claudeCommandRunnerAllowFinding("Bash(noglob make test)", "noglob"),
+				claudeCommandRunnerAllowFinding("Bash(nocorrect make test)", "nocorrect"),
+				claudeCommandRunnerAllowFinding("Bash(xargs make test)", "xargs"),
+			},
+		},
+		// The tools the docs name that run the command they are handed, each in the subcommand that does it.
+		{
+			name:  "a rule that starts with npx",
+			allow: []string{"Bash(npx *)"},
+			want:  []string{claudeCommandRunnerAllowFinding("Bash(npx *)", "npx")},
+		},
+		{
+			name:  "a rule that starts with direnv and runs make behind it",
+			allow: []string{"Bash(direnv exec . make test)"},
+			want:  []string{claudeCommandRunnerAllowFinding("Bash(direnv exec . make test)", "direnv")},
+		},
+		{
+			name:  "a rule that starts with devbox and its run",
+			allow: []string{"Bash(devbox run *)"},
+			want:  []string{claudeCommandRunnerAllowFinding("Bash(devbox run *)", "devbox")},
+		},
+		{
+			name:  "a rule that starts with mise and its exec",
+			allow: []string{"Bash(mise exec -- make test)"},
+			want:  []string{claudeCommandRunnerAllowFinding("Bash(mise exec -- make test)", "mise")},
+		},
+		{
+			name:  "a rule that starts with docker and its exec",
+			allow: []string{"Bash(docker exec *)"},
+			want:  []string{claudeCommandRunnerAllowFinding("Bash(docker exec *)", "docker")},
+		},
+		{
+			name:  "a rule that starts with podman and its run",
+			allow: []string{"Bash(podman run *)"},
+			want:  []string{claudeCommandRunnerAllowFinding("Bash(podman run *)", "podman")},
+		},
+		// A runner after a compound operator: the shell runs the command behind it too, so the rule grants what that one
+		// runs although its first word names no runner.
+		{
+			name:  "a rule whose command runner stands after a compound operator",
+			allow: []string{"Bash(make test && xargs *)"},
+			want:  []string{claudeCommandRunnerAllowFinding("Bash(make test && xargs *)", "xargs")},
+		},
+		{
+			name:  "a rule whose command after a compound operator is an ordinary one",
+			allow: []string{"Bash(make lint && make test)", "Bash(make fmt; make check)"},
 		},
 		// The ordinary rules the guard exists to let through: a command's own name, a runner's letters inside a longer
 		// name, a runner as an argument, and a rule that is no `Bash` rule at all.
