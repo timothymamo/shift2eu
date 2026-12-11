@@ -1955,42 +1955,62 @@ self-tests in `pienvdenycostgrowth_test.go`). The 32 KB measurement passages of 
 bound they cite stay as the record of what was measured; they no longer describe a check.
 
 - **The rules.** `TestPiEnvDenyPatternsHaveNoSuperLinearShape` refuses, in every pattern of both lists:
-  - *unanchored*: an unbounded repeat a match can reach without a mandatory byte the repeat cannot consume, so
-    each start position's attempt can scan to the end (a `^` anchor never fires it);
-  - *nullable*: an unbounded repeat of a body that can match nothing;
-  - *nested*: an unbounded repeat, or a repeat of a variable bounded count (`^(a{1,8})+$`; a fixed count such as
-    `{512}` is not), inside another unbounded repeat with no delimiter before it;
-  - *ambiguous*: an unbounded repeat of alternatives whose first bytes can be the same byte, or one of which can
-    match nothing;
-  - *adjacent*: two unbounded repeats that can split the same text with no blocking literal between them (a
-    mandatory literal one of whose bytes the second run cannot consume is a delimiter); repeats are read through
-    captures, concatenations and alternation branches;
+  - *unanchored*: an unbounded repeat a match can reach without a guard, so each start position's attempt can scan
+    to the end. A guard is `^` or a mandatory atom before the repeat with a byte the repeat cannot consume; an atom
+    the start was pinned to but the run can take whole (`git.*token`) is none. The pins are read per alternation
+    path: one branch's guard covers its own attempts only, so `(zy|xq)[^x]*w` is refused for its `zy` path whatever
+    the `xq` path's `x` refuses, and `^(zy|xq)[^x]*w` is accepted;
+  - *nullable*: an unbounded repeat of a body that can match nothing, `(a?)*`;
+  - *nested*: an unbounded repeat inside another one, `(a+)+`, or a variable-length part anywhere in an unbounded
+    repeat's body (a bounded repeat of a variable count, `{1,8}`, or a `?` on a mandatory atom), `(a{1,8})+`,
+    `(a(a{1,8}))+`, `(?:a?a)*`, unless a mandatory atom before or after that part is one its bytes cannot consume
+    (`(a{1,8}b)+` and `('a?')+` are accepted); a fixed count such as `{512}` is no variable length;
+  - *ambiguous*: an unbounded repeat of alternatives whose first bytes can be the same byte, `(a|a)*`, `(a|ab)*`,
+    read from the pattern's source so the parser's merged form cannot hide a duplicate branch. The group read is
+    the one a quantifier follows or any group an enclosing repeated group holds, so `((a|a))*` and `(x(a|a))*` are
+    refused as `(a|a)*` is;
+  - *adjacent*: two unbounded repeats the same text can be split between with no delimiter between them, read
+    through captures, concatenations and alternation branches. Only a mandatory literal on every path of the text
+    between the two repeats, one of whose bytes the second repeat cannot consume, is a delimiter: an alternation
+    needs it in each branch, and a nullable part holds none (`^[^\n]*x(ya|b)[^y]*z` is refused). A bounded repeat
+    with a maximum of two or more reads its body against itself, since its last iteration ends where the next
+    starts, so `(a+){8}` and `(?:a+){2}` are refused as `a*a*` is (`(?:'[^']*'){0,8}` and the lists' own `){0,8}`
+    groups pass). The text between the two repeats is part of the finding's key, so two pairs of the same two runs
+    are two findings;
   - *unreadable*: a pattern the parser cannot read, refused rather than assumed cheap.
 
-  `TestPiPatternSuperLinearShapes` pins each rule on both sides with patterns of its own.
+  `TestPiPatternSuperLinearShapes` pins each rule on both sides with patterns of its own, every refused row
+  measured in node under `.scratch/` when it was added (no committed test reads a clock).
 - **The exceptions.** Each exception is one finding (the entry, the rule and the sub-expression the finding
   prints), recorded in `piPatternShapeExceptions` with its reason and the node measurement behind it (a scratch
-  probe, never a test). `TestPiPatternShapeExceptionsAreRecorded` pins the list at nine findings of seven
+  probe, never a test). `TestPiPatternShapeExceptionsAreRecorded` pins the list at ten findings of eight
   patterns and each excepted pattern's whole finding list, so a new shape in an excepted pattern fails instead of
-  riding on the recorded one, and a finding that is gone has to leave the list:
-  1. `patterns[5]`, unanchored, `(?-s:.*)`: a false positive, linear in node.
-  2. `patterns[5]`, adjacent, `[\t ]+ ... (?-s:.*)`: a false positive.
-  3. `patterns[6]`, adjacent, the `ps` flag run `[A-Za-z]*e[A-Za-z]*`: **quadratic in node**, about sixteen times
-     its 8 KiB cost at 32 KiB, about 0.56 s.
-  4. `patterns[9]`, unanchored, `[^\t\n\f\r /]*`: a false positive.
-  5. `patterns[43]`, adjacent, `[A-Za-z]* ... [A-Za-z]*`: a false positive, bounded by the pattern's own 512 cap
-     (issue #880). This replaces the 2026-12-05 amendment's "no exception" for the pattern.
-  6. `reviewerPatterns[0]`, adjacent, `[A-Za-z]* ... [^\t\n\f\r ]*`, the option cluster: a false positive.
-  7. `reviewerPatterns[0]`, adjacent, the `-[A-Za-z]*e[A-Za-z]*` cluster: **quadratic in node**, about sixteen
-     times, about 0.6 s at 32 KiB.
-  8. `reviewerPatterns[12]`, unanchored, `[^\n\}]*`: a false positive.
-  9. `reviewerPatterns[24]`, adjacent, the `-[A-Za-z]*t[A-Za-z]*` cluster: **quadratic in node**, about sixteen
-     times, about 0.6 s at 32 KiB.
+  riding on the recorded one, and a finding that is gone has to leave the list. Four are measured super-linear
+  (quadratic) in node:
+  1. `patterns[6]`, adjacent, the `ps` flag run `[A-Za-z]*e[A-Za-z]*`: about sixteen times its 8 KiB cost at
+     32 KiB, about 0.56 s.
+  2. `reviewerPatterns[0]`, adjacent, the config arm's `-[A-Za-z]*e[A-Za-z]*` cluster: about sixteen times, about
+     0.6 s at 32 KiB.
+  3. `reviewerPatterns[9]`, unanchored, the run after the `git` word and its `(-|options)` group: a command of
+     `$git-` repeated gives every `$` a scan to the end, about 0.18 s at 32 KiB and 0.75 s at 64 KiB. The per-path
+     reading of the unanchored rule found it; the merged pins of the guard's other paths had hidden it.
+  4. `reviewerPatterns[24]`, adjacent, the status arm's `-[A-Za-z]*t[A-Za-z]*` cluster: about sixteen times, about
+     0.6 s at 32 KiB.
 
-  The three quadratic ones, the `e` clusters of `patterns[6]` and `reviewerPatterns[0]` and the `t` cluster of
-  `reviewerPatterns[24]`, were not caught by the measured check either. Each is fixed by writing the first run so
-  that it cannot consume the letter (`[A-DF-Za-df-z]*e[A-Za-z]*`); that is a change to `.pi/`, which this issue does
-  not make, and is left to a follow-up. A new exception is a decision to record here.
+  Six are false positives of a rule for that pattern, each linear or bounded in node:
+  5. `patterns[5]`, two findings in the compgen arm, unanchored at its `.*` and adjacent between its blanks and
+     that `.*`: the `-A` literal the arm must find bounds each attempt.
+  6. `patterns[9]`, unanchored, the `pro[^/\s]*` run of the `/proc` path.
+  7. `patterns[43]`, adjacent, the token flag's `t` cluster: bounded by the pattern's own 512 cap (issue #880).
+     This replaces the 2026-12-05 amendment's "no exception" for the pattern.
+  8. `reviewerPatterns[0]`, adjacent, the option cluster `-[A-Za-z]*[dDmMcCfut]\S*`.
+  9. `reviewerPatterns[12]`, unanchored, the `[^\n\}]*` run inside a `${...}`.
+
+  The exact `at` key of each finding is the one `piPatternShapeExceptions` holds; this record names the shapes, not
+  the keys. The four quadratic findings were not caught by the measured check either; follow-up issue #959 tracks
+  them. The three clusters are fixed by writing the first run so that it cannot consume the letter
+  (`[A-DF-Za-df-z]*e[A-Za-z]*`), and `reviewerPatterns[9]`'s run needs a guard its bytes cannot consume; each is a
+  change to `.pi/`, which this issue does not make. A new exception is a decision to record here.
 - **The answers at 32 KB.** The growth commands stay as match and no-match cases in
   `TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes` (renamed from
   `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes`), each answered at its full length by Go's `regexp` and by
@@ -2001,7 +2021,21 @@ bound they cite stay as the record of what was measured; they no longer describe
   `TestPiPatternSuperLinearShapes`: the pre-#880 `gh auth status` pattern refused as unanchored, today's not),
   `TestPiPatternCostRoundsIsOdd`, `TestPiReferenceGrowthIsLinear`, the reference units and `piPatternCostExceptions`,
   which `piPatternShapeExceptions` replaces.
+- **What the check is, and is not.** The checker is not a decision procedure for node's backtracking. The rules
+  and the rows of `TestPiPatternSuperLinearShapes` are the specification of what it decides; a pattern outside them
+  can still be super-linear and pass. Within the shapes it reads it over-approximates: a finding says the cost can
+  grow faster than the command, never that it does on every command, which is why the false positives above are
+  recorded rather than removed. The shapes known to be outside the rules, as the test file lists them:
+  - a variable length the parser leaves neither as a `?` nor as a bounded repeat of a variable count: an
+    alternation whose branches differ in length and in first byte, left out because its branches pin the
+    iteration's start byte, which makes the shape linear again (branches that can start with the same byte are the
+    ambiguous rule's);
+  - a bounded repeat of a large constant count over a body with variable parts, `((a|ab){100}){100}`: the rules
+    read the one split between two iterations of a bounded repeat, and no polynomial a constant count multiplies;
+  - cost that is linear and slow together: nothing here reads a time;
+  - every shape the rows of `TestPiPatternSuperLinearShapes` do not hold.
+
+  A shape found later outside them is a row and a rule to add, not a claim the check already made.
 - **What is lost.** The absolute cost bound of a whole list over one command (40 reference units, about a second),
-  which bounded a list that is linear but slow; and the engine's own run of a shape the checker accepts: the
-  checker is a static over-approximation of node's backtracking, not a run of it, so a shape it reads as linear is
-  not measured in node. The rules err toward refusing; the false positives above are the price, each recorded.
+  which bounded a list that is linear but slow; and the engine's own run of a shape the checker accepts: a shape it
+  reads as linear is not measured in node.
