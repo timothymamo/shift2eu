@@ -1833,7 +1833,22 @@ grep -n -A3 'GITLEAKS_VERSION:' .github/workflows/scheduled-security-audit.yml
 If the pin matches the release's checksum file, the release asset changed under the same version: a
 supply-chain finding, not a run to repeat; report it and do not raise the pin by hand. If the pin does not
 match, the pin is wrong: fix it through a pull request to `main` (Renovate moves a version and its digest
-in one PR, CLAUDE.md rule 7), then start the new run. `govulncheck could not be installed within 3
+in one PR, CLAUDE.md rule 7), then start the new run.
+
+**The cosign pin check** (issue #943, ADR 0040's amendment of 2026-12-11). The audit's cosign is trusted
+because its SHA-256 is `COSIGN_SHA256`, so `.github/workflows/cosign-pin.yml` (job **Verify the cosign
+pin**) checks that pin, on every pull request, on a push to `main` that changes it, and weekly. It reads
+`COSIGN_VERSION` and `COSIGN_SHA256` from the audit's workflow, verifies the release's
+`cosign_checksums.txt` with its Sigstore bundle against cosign's signing identity, requires that file's
+line for `cosign-linux-amd64` to equal the pin, downloads the asset and checks its digest and GitHub's
+release attestation (`gh release verify-asset`). A red run means the pin is not what cosign signed: compare
+`COSIGN_SHA256` with the `cosign-linux-amd64` line of the signed `cosign_checksums.txt` of
+`COSIGN_VERSION`, and move the version and its digest together through a Renovate PR, never one without the
+other and never by hand (CLAUDE.md rule 7). If the pin matches the signed file and the check still fails on
+the asset, the asset changed under the tag: report it as a supply-chain finding. Whether to make it a
+required status check is your decision (ADR 0040).
+
+`govulncheck could not be installed within 3
 minutes: see runbook step 11` (`Audit checks`) is a stalled module proxy or Go toolchain fetch: start the
 new run once, and if it stalls again, check the Go module proxy's and the toolchain download's status
 before a third. The model job's install step checks the Claude
