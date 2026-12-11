@@ -51,8 +51,11 @@ func stalenessSkewBound() time.Time { return stalenessAhead(stalenessSkew + time
 // the commit that added the schedule trigger is. A counted run is a
 // scheduled-security-audit.yml run with event schedule whose conclusion is not
 // cancelled: a failed run counts, a run still in progress counts, and a
-// workflow_dispatch run never does. Every refusal names runbook step 9 and the
-// reason, and no case reads a real clock.
+// workflow_dispatch run never does. A shallow clone is decided by the runs: a
+// counted run inside the threshold keeps the schedule alive, and without one the
+// check fails closed, since the commit that added the schedule may be missing.
+// Every refusal names runbook step 9 and the reason, and no case reads a real
+// clock.
 func TestCheckStaleness(t *testing.T) {
 	t.Parallel()
 
@@ -68,6 +71,9 @@ func TestCheckStaleness(t *testing.T) {
 		// noScheduleTrigger says the workflow file on main has no schedule
 		// trigger at all: the check then fails closed.
 		noScheduleTrigger bool
+		// shallow says the clone the schedule commit was read from is
+		// shallow, so the commit that added the schedule may be missing.
+		shallow bool
 		// runs are the workflow's runs, in no order: the check takes the latest
 		// counted one.
 		runs []publish.WorkflowRun
@@ -244,6 +250,29 @@ func TestCheckStaleness(t *testing.T) {
 			wantErr: []string{"runbook step 9"},
 		},
 		{
+			// A shallow clone is no failure by itself: a counted run inside the
+			// threshold dates the schedule, whatever the clone holds.
+			name:    "a shallow clone with a counted run from a week ago",
+			shallow: true,
+			runs:    []publish.WorkflowRun{{Event: "schedule", Conclusion: "success", CreatedAt: stalenessDaysAgo(7)}},
+		},
+		{
+			// The runs decide, not the clone: a counted run past the threshold
+			// is stale in a shallow clone as in any other.
+			name:    "a shallow clone with a counted run past the threshold",
+			shallow: true,
+			runs:    []publish.WorkflowRun{{Event: "schedule", Conclusion: "success", CreatedAt: stalenessPastThreshold()}},
+			wantErr: []string{"runbook step 9"},
+		},
+		{
+			// With no counted run, a shallow clone may hold no commit that
+			// added the schedule: the check fails closed and names the clone,
+			// never a schedule of unknown age it calls alive.
+			name:    "a shallow clone with no counted run",
+			shallow: true,
+			wantErr: []string{"runbook step 9", "shallow"},
+		},
+		{
 			// A counted run decides alone: an old schedule commit with a run a
 			// week ago keeps the schedule alive.
 			name:    "a counted run younger than an old schedule commit",
@@ -267,6 +296,7 @@ func TestCheckStaleness(t *testing.T) {
 			err := publish.CheckStaleness(publish.StalenessInput{
 				WorkflowState:       state,
 				HasScheduleTrigger:  !tc.noScheduleTrigger,
+				Shallow:             tc.shallow,
 				Runs:                tc.runs,
 				ScheduleCommitDates: tc.commits,
 				Now:                 stalenessNow,

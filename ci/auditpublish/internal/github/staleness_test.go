@@ -51,7 +51,9 @@ func TestHasScheduleTrigger(t *testing.T) {
 }
 
 // TestReadStalenessRefusesWhatItCannotRead pins that every unreadable input
-// fails closed with ErrStalenessInput.
+// fails closed with ErrStalenessInput, and that the shallow answer is no
+// unreadable input: a clone that answers true is handed to the core, which
+// decides it, while an answer that is neither true nor false is refused.
 func TestReadStalenessRefusesWhatItCannotRead(t *testing.T) {
 	t.Parallel()
 
@@ -92,14 +94,30 @@ func TestReadStalenessRefusesWhatItCannotRead(t *testing.T) {
 		t.Errorf("ReadStaleness(good inputs) = %+v, want the state, the trigger, one run in progress and one date", in)
 	}
 
+	if in.Shallow {
+		t.Errorf("ReadStaleness(good inputs) = %+v, want a clone that is no shallow clone", in)
+	}
+
+	// A shallow clone is the core's to decide: a counted run dates the
+	// schedule whatever the clone holds, and only the core knows whether one
+	// does.
+	shallowIn, err := github.ReadStaleness(files(map[string]string{"shallow": "true\n"}))
+	if err != nil {
+		t.Fatalf("ReadStaleness(a shallow clone) = %v, want nil: the shallow answer is the core's to decide", err)
+	}
+
+	if !shallowIn.Shallow {
+		t.Errorf("ReadStaleness(a shallow clone) = %+v, want Shallow set", shallowIn)
+	}
+
 	for name, over := range map[string]map[string]string{
-		"a shallow clone":           {"shallow": "true\n"},
-		"no shallow answer":         {"shallow": ""},
-		"runs that are no JSON":     {"runs": "not json"},
-		"no workflow_runs":          {"runs": `{"total_count":0}`},
-		"a run without its time":    {"runs": `{"workflow_runs":[{"event":"schedule"}]}`},
-		"a run time not RFC 3339":   {"runs": `{"workflow_runs":[{"event":"schedule","created_at":"yesterday"}]}`},
-		"a commit date not git %cI": {"added": "Fri Dec 11 2026\n"},
+		"a shallow answer that is neither true nor false": {"shallow": "yes\n"},
+		"no shallow answer":                              {"shallow": ""},
+		"runs that are no JSON":                          {"runs": "not json"},
+		"no workflow_runs":                               {"runs": `{"total_count":0}`},
+		"a run without its time":                         {"runs": `{"workflow_runs":[{"event":"schedule"}]}`},
+		"a run time not RFC 3339":                        {"runs": `{"workflow_runs":[{"event":"schedule","created_at":"yesterday"}]}`},
+		"a commit date not git %cI":                      {"added": "Fri Dec 11 2026\n"},
 	} {
 		if _, err := github.ReadStaleness(files(over)); !errors.Is(err, github.ErrStalenessInput) {
 			t.Errorf("ReadStaleness(%s) = %v, want ErrStalenessInput", name, err)
