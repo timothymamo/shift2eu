@@ -1221,12 +1221,15 @@ table's order; the first refused issue stops the run with the report already pub
   **Amended 2026-12-11 (issue #945): no issue for a previous finding the run reports fixed.** *Cause.*
   Run 48635250486 filed #923 to #935 for the thirteen public findings of `2026-11-26-45844850567.md`
   while its own report, `2026-12-10-48635250486.md`, marked all thirteen fixed, and the maintainer
-  closed each by hand. *Decision.* `PlanIssues` also takes the run's own result: a previous `new` or
-  `open` finding gets an issue only if the result still holds it open (`publish.(*Previous).StillOpen`):
-  the result has a finding with that plain fingerprint that the run places private, whatever its
-  dismissal or the previous report's False positives, or that has no dismissal while the previous
-  report does not list the fingerprint under False positives; a nil or unparsed previous report files
-  nothing. The bot-issue match above is unchanged. For a previous `new` or `open` row the outcomes are
+  closed each by hand. *Decision.* `PlanIssues` takes the run's report input (its result, run, private
+  state and previous report) and files only the findings `publish.OpenFindings` returns: the previous
+  `new` or `open` rows whose fingerprint the run's own report holds open, derived by the same plan that
+  renders the report (issue #952: one source of truth, where a parallel rule, `StillOpen`, had been
+  kept in step with the plan by a test). The report holds a fingerprint open when it writes it `new` or
+  `open` in its findings or needs-investigation table and lists it under no False positives row, or
+  carries its public row open for a finding the run places private, whatever the False positives; a
+  nil previous report files nothing, and an unparsed one is refused, as the report's rendering refuses
+  it. The bot-issue match above is unchanged. For a previous `new` or `open` row the outcomes are
   exactly these, one answer each: the run's report marks it `fixed` (the result lacks it): no issue;
   the run carries it open (placed private, whatever its dismissal or the previous report's False
   positives, "The carried row": the run adds no False positives row of its own, and the previous

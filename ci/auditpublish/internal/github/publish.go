@@ -156,7 +156,9 @@ func Publish(ctx context.Context, cfg PublishConfig) (Published, error) {
 		variants = append(variants, fallback)
 	}
 
-	issues, err := PlanIssues(previous, result, existing, cfg.Run)
+	// Either variant's input holds the same rows open: the private state
+	// changes only the private-findings line.
+	issues, err := PlanIssues(in, existing)
 	if err != nil {
 		return Published{}, err
 	}

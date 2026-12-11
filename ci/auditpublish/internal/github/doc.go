@@ -45,8 +45,8 @@
 // It publishes (Publish): it reads the result and the previous merged report
 // (LoadResult, LoadPrevious), checks the release, lists the audit App's
 // issues (ListAuditIssues) and plans one issue per unmatched open finding of
-// the previous report that the run's own result still holds open
-// (PlanIssues; issue #945), lists the repository's security
+// the previous report that the run's own report holds open
+// (PlanIssues over publish.OpenFindings; issues #945 and #952), lists the repository's security
 // advisories (ListAuditAdvisories, at most ten pages by the Link header's
 // after cursor) and plans each private finding's draft advisory against the
 // audit App's own drafts and closed advisories (PlanAdvisories: update,
