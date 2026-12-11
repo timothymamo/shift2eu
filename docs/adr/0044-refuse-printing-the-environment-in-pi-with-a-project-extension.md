@@ -399,10 +399,11 @@ reach.
   that pi still loads the project's `.pi/extensions` (see Consequences, issue #702) and `make vm-pi-tester`.
   The line is expected on a branch that changes one of the three files. It prints no file's content and no
   value.
-- **The update path is the maintainer's.** (Since issue #916, see the amendment of 2026-12-10: after a merge
-  that changes either refusal file the maintainer carries the merged files into agents-host's copies and runs
-  `make vm-pi-tester` in the project's host folder, `~/agents/shift2eu/host`, or rebuilds the VM; the host
-  clone's targets named here are gone.) A VM rebuild (`make vm-delete vm-create`) installs the template's
+- **The update path is the maintainer's.** (Since issue #916, see the issue #916 amendment (2026-12-10): after a
+  merge that changes either refusal file the maintainer carries the merged files into agents-host's copies
+  and runs `make vm-pi-tester` in the project's host folder, `~/agents/shift2eu/host`, or rebuilds the VM,
+  which is the update path now; the host targets and the installer named below were removed from this
+  repository (issue #916) and live in the host folder.) A VM rebuild (`make vm-delete vm-create`) installs the template's
   copy; `make vm-pi-tester`, a host target run from the host clone like `make vm-gh-wrapper`, installs the
   host clone's three files into an existing VM (`dev/vm-pi-tester.sh`, over `limactl shell`'s standard
   input; each file is replaced whole, the wrapper last, and it ends by naming the directory it installed

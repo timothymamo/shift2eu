@@ -56,5 +56,6 @@ dev/gitleaks.sh               The pinned gitleaks, on the git history (make lint
 .pi/deny-env-printing.json    The patterns that extension refuses
 ```
 
-The Lima VM the agents run in, and every command that runs on the Mac with the maintainer's credentials,
-are not in this repository: they are in `~/agents-host` ([Development environment](../dev-environment.md)).
+The Lima VM the agents run in, and the commands that create, provision and start it, are not in this
+repository: they are in `~/agents-host` ([Development environment](../dev-environment.md)). `make gate-check`
+(`mk/gate-check.mk`) is the one Mac-side target this repository carries; it runs agents-host's gate check.

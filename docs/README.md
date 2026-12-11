@@ -30,8 +30,8 @@ index does not.
    `main`.
 2. [Repository layout](contributing/repository-layout.md): where everything lives.
 3. [Working with agents](contributing/agents.md): the agents' roles and how to start them.
-4. [Development environment](dev-environment.md): the Lima VM the agents run in, which `~/agents-host`
-   builds and runs, its credentials, tools and isolation.
+4. [Development environment](dev-environment.md): the Lima VM the agents run in, which the host commands in
+   `~/agents-host` build and run, its credentials, tools and isolation.
 5. [The site runbook](site-runbook.md): the maintainer's steps for the site's Scaleway hosting, the
    deploy key, the Namecheap records, the GitHub `site` environment, the deploy switch, recovery and
    teardown.

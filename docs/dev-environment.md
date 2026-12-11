@@ -67,6 +67,7 @@ outside the workspace and the VM:
 ```bash
 cd ~/agents/shift2eu/host
 make vm-create    # create the VM and do the once-only setup
+make vm-up        # start the VM, e.g. after a reboot
 make deck         # open the deck; detach and the agents keep running in the VM
 make vm-shell     # a shell in the VM
 ```
@@ -2166,8 +2167,8 @@ in `.dot-agent-deck.toml` controls pi's later arguments, pinned word for word by
 `TestPiTesterCommandRunsTheLaunchWrapper`.
 After merging a change to `.pi/extensions/deny-env-printing.ts` or `.pi/deny-env-printing.json`, the
 maintainer carries the merged files into agents-host's copies and runs `make vm-pi-tester` in the project's
-host folder, `~/agents/shift2eu/host` (or rebuilds the VM), so the tester starts with them; the merge alone reaches no VM, and until then it starts with the copy
-installed before. Agents never do. Like the gh wrapper, this guards against a branch silently changing what
+host folder, `~/agents/shift2eu/host` (or rebuilds the VM), so the tester starts with them; the merge alone
+reaches no VM, and until then it starts with the copy installed before. Agents never do. Like the gh wrapper, this guards against a branch silently changing what
 the tester starts with; it is no boundary against the VM user, who has sudo.
 The wrapper:
 
