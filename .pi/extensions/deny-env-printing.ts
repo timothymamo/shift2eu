@@ -211,7 +211,9 @@ function resolvePath(path: string, cwd: string): string {
 // back on, so a link made earlier to a guarded directory (`ln -s ~/.config/go /tmp/l`, then a write of /tmp/l/env)
 // is read as the directory it points to. A component that does not exist but is a link (a dangling link, round 4's
 // audit, finding X: `ln -s ~/.config/go/env /tmp/d`, then a write of /tmp/d) is replaced by its target, read with
-// readlinkSync and resolved against the link's directory, and the walk starts again from there: the write lands where
+// readlinkSync and resolved against the real path of the link's directory (round 5's audit, finding AJ: that directory
+// may itself be reached through a link, `ln -s ~/.config/a /tmp/l` and a dangling `../go/env` in it, written as
+// /tmp/l/d), and the walk starts again from there: the write lands where
 // the link points, which realpathSync alone never reports for a target that does not exist yet. At most maxLinkHops
 // links are followed so, as the kernel's own limit does, and the call is refused past them. Only ENOENT walks up one
 // level; any other failure (ELOOP, EACCES, ENOTDIR) throws, and the handler refuses the call rather than guess where
@@ -249,7 +251,9 @@ function realPath(absolute: string): string {
 					throw new Error(`more than ${maxLinkHops} links to follow from ${absolute}`);
 				}
 
-				current = resolve(dirname(current), readlinkSync(current));
+				// The link's own directory may pass through a link too: the kernel reads a relative target against the
+				// directory the link really lives in, so it is resolved first (round 5's audit, finding AJ).
+				current = resolve(realpathSync(dirname(current)), readlinkSync(current));
 				continue;
 			}
 
