@@ -85,7 +85,10 @@ type cosignPinMutation struct {
 // installer that installs another cosign. Review round 4's copies add the two
 // ways a check still runs and still refuses nothing: a verify-blob command that
 // is no longer the command the workflow writes, and a script that ends green or
-// carries on from a command that failed (review round 4, B).
+// carries on from a command that failed (review round 4, B). Review round 5's
+// copies add the two ways that scan misses a line it should refuse: a \" that
+// opens a phantom quoted span before a || true, and a set +... that turns an
+// option back off below the first line (review round 5, B1 and B2).
 func cosignPinMutations(t *testing.T, doc string) []cosignPinMutation {
 	t.Helper()
 
@@ -189,6 +192,31 @@ func cosignPinMutations(t *testing.T, doc string) []cosignPinMutation {
 				`${dir}/${asset}" | sha256sum --check --strict -; then`,
 				`${dir}/${asset}" | sha256sum --check --strict - || true; then`),
 			want: "carries on from a command that failed",
+		},
+		// A backslash outside quotes escapes the byte after it, so a \" opens no
+		// quoted span and the || true the shell runs after it is read (review round
+		// 5, B1). A set +... turns an option of the first line back off, wherever
+		// in the script it stands (review round 5, B2).
+		{
+			name: "a || true after an escaped quote on the same line",
+			doc: cosignPinReplaced(t, doc, "          set -euo pipefail\n",
+				"          set -euo pipefail\n          x=\\\"y\\\" || true\n"),
+			want: "carries on from a command that failed",
+		},
+		{
+			name: "a set +e after the first line",
+			doc:  cosignPinReplaced(t, doc, "          set -euo pipefail\n", "          set -euo pipefail\n          set +e\n"),
+			want: "set +e",
+		},
+		{
+			name: "a set +o errexit after the first line",
+			doc:  cosignPinReplaced(t, doc, "          set -euo pipefail\n", "          set -euo pipefail\n          set +o errexit\n"),
+			want: "set +o errexit",
+		},
+		{
+			name: "a set +o pipefail after the first line",
+			doc:  cosignPinReplaced(t, doc, "          set -euo pipefail\n", "          set -euo pipefail\n          set +o pipefail\n"),
+			want: "set +o pipefail",
 		},
 	}
 }
@@ -518,12 +546,13 @@ func cosignPinRefusals(raw []byte) []string {
 	}
 
 	// A script that can carry on from a command that failed verifies nothing: an
-	// exit 0 anywhere ends the step green, and a || true or || : anywhere
-	// swallows the failure of the command before it, so a guard that found the
-	// worst still reports a pass (review round 4, B2). Both are read outside
-	// quotes: the accepted script's assignment on the line that reads the pin
-	// holds a || true of its own inside "$(...)", whose failure the guard below
-	// it reads, so that one carries nothing on.
+	// exit 0 anywhere ends the step green, a || true or || : outside quotes
+	// swallows the failure of the command before it, and a set +e, set +o errexit
+	// or set +o pipefail turns an option of the first line back off, so a guard
+	// that found the worst still reports a pass (review round 4, B2; review round
+	// 5, B2). All three are read outside quotes: the accepted script's assignment
+	// on the line that reads the pin holds a || true of its own inside "$(...)",
+	// whose failure the guard below it reads, so that one carries nothing on.
 	for _, line := range commands {
 		run := cosignPinUnquoted(line)
 
@@ -532,8 +561,13 @@ func cosignPinRefusals(raw []byte) []string {
 				cosignPinWorkflow, strings.TrimSpace(line))
 		}
 
+		if cosignPinSetPlus.MatchString(run) {
+			fail("%s's run: script holds %q: a set +... turns one of set -euo pipefail's options back off, so a command that failed carries on into the next check (ADR 0040, issue #943)",
+				cosignPinWorkflow, strings.TrimSpace(line))
+		}
+
 		if cosignPinCarryOn.MatchString(run) {
-			fail("%s's run: script holds %q: a || true or || : carries on from a command that failed, so the check that failed still passes the step (ADR 0040, issue #943)",
+			fail("%s's run: script holds %q: a || true or || : outside quotes carries on from a command that failed; keep it inside the $(...) whose guard follows (ADR 0040, issue #943)",
 				cosignPinWorkflow, strings.TrimSpace(line))
 		}
 	}
@@ -716,11 +750,18 @@ func cosignPinBranchHolds(after []string) bool {
 // it: || true and || : (review round 4, B2).
 var cosignPinCarryOn = regexp.MustCompile(`\|\|[ \t]*(?:true|:)(?:\z|[^A-Za-z0-9_])`)
 
+// cosignPinSetPlus matches a set +... as a command of its own: set +e, set +o
+// errexit and set +o pipefail each turn one of set -euo pipefail's options back
+// off, wherever in the script they stand (review round 5, B2).
+var cosignPinSetPlus = regexp.MustCompile(`(?:^|[\s;&|(])set[ \t]+\+`)
+
 // cosignPinUnquoted returns line with every single- and double-quoted span taken
 // out, so a scan of what it returns reads the words the shell runs and no text
 // of a message: the accepted script's "$(...)" on the line that reads the pin
 // holds a || true whose failure the guard below reads, and an error message
-// names words that must not be refused as code (review round 4, B2).
+// names words that must not be refused as code (review round 4, B2). A backslash
+// outside quotes escapes the byte after it, so a \" or \' there opens no quoted
+// span and the words the shell runs after it are still read (review round 5, B1).
 func cosignPinUnquoted(line string) string {
 	var kept strings.Builder
 
@@ -732,6 +773,8 @@ func cosignPinUnquoted(line string) string {
 		switch {
 		case quote == 0 && (c == '\'' || c == '"'):
 			quote = c
+		case quote == 0 && c == '\\':
+			i++ // the escaped byte is no quote of its own, so no span opens here
 		case quote != 0 && c == '\\' && quote == '"':
 			i++ // the escaped byte is no quote and no code of its own
 		case quote != 0 && c == quote:

@@ -1845,6 +1845,20 @@ var auditUnreadableDownloads = []struct{ name, line string }{
 	// command inside the one the curl runs, and its ) ends no command (review
 	// round 4, A3).
 	{"a -O after a $( ) of its own", `          curl -fsSLo "${dl}/age.tar.gz" "` + auditPublishAgeURL + `" "$(basename x)" -O`},
+	// A substitution opens where the shell opens one: a \$ inside double quotes is
+	// a literal $, so the ( after it opens nothing and the -O after it is the
+	// curl's own, and a $( that never closes leaves a command the reader cannot
+	// follow to its end (review round 5, A1).
+	{"a $( that a backslash escapes", `          curl -fsSL -o "${dl}/age.tar.gz" "\$(" -O "` + auditPublishAgeURL + `"`},
+	{"a $( that never closes", `          curl -fsSLo "${dl}/age.tar.gz" "$(cat u"`},
+	// --expand-output writes a second file beside the -o's, and -K, --config and
+	// its abbreviations read flags from a file: each is an output or an option the
+	// reader cannot see, so neither the file nor the guard is the download's
+	// (review round 5, A2).
+	{"an -o and curl's --expand-output", `          curl -fsSLo "${dl}/age.tar.gz" --expand-output "${dl}/x" "` + auditPublishAgeURL + `"`},
+	{"a -K that reads an options file", `          curl -fsSLo "${dl}/age.tar.gz" -K "${dl}/cfg" "` + auditPublishAgeURL + `"`},
+	{"a --config that reads an options file", `          curl -fsSLo "${dl}/age.tar.gz" --config "${dl}/cfg" "` + auditPublishAgeURL + `"`},
+	{"a --con that reads an options file", `          curl -fsSLo "${dl}/age.tar.gz" --con "${dl}/cfg" "` + auditPublishAgeURL + `"`},
 }
 
 // auditTwoOutputsAgeCurl and auditUnquotedFirstOutputAgeCurl are one curl
@@ -2079,12 +2093,13 @@ func auditWorkflowFixtureBytes(t *testing.T) []byte {
 }
 
 // auditCurlDownloadPattern matches a curl download as the check reads one: curl
-// as the word a command starts with, also by an absolute path and under sudo,
-// with an output flag whose value is double-quoted, -o, -o=, --output or
-// --output=. The fixture is joined over its \ continuations and stripped of its
-// comment lines first, so the pattern counts what the reader reads and no line a
-// pull request commented out (issue #941's review, G; review round 3, B9).
-var auditCurlDownloadPattern = regexp.MustCompile(`(?:^|[\s;&|(])(?:sudo[ \t]+)?(?:[^\s;&|()]*/)?curl[ \t][^\n]*(?:-[A-Za-z]*o|--output)=?[ \t]*"`)
+// as the word a command starts with, also by an absolute path, under sudo and
+// escaped (\curl), with an output flag whose value is double-quoted, -o, -o=,
+// --output or --output=. The fixture is joined over its \ continuations and
+// stripped of its comment lines first, so the pattern counts what the reader
+// reads and no line a pull request commented out (issue #941's review, G; review
+// round 3, B9; review round 5, A3).
+var auditCurlDownloadPattern = regexp.MustCompile(`(?:^|[\s;&|(\\])(?:sudo[ \t]+)?(?:[^\s;&|()]*/)?curl[ \t][^\n]*(?:-[A-Za-z]*o|--output)=?[ \t]*"`)
 
 // auditReadableScript returns doc with every \ continuation joined onto the line
 // it continues and every whole comment line dropped: the text the reader reads a
@@ -2145,6 +2160,7 @@ func TestAuditWorkflowChecksumsCoverEveryCurl(t *testing.T) {
 		{"--output after =", `curl --output="${dl}/x" "https://example.com/x"`},
 		{"a sudo curl", `sudo curl -fsSLo "${dl}/x" "https://example.com/x"`},
 		{"an absolute path", `/usr/bin/curl -fsSLo "${dl}/x" "https://example.com/x"`},
+		{"an escaped command word", `\curl -fsSLo "${dl}/x" "https://example.com/x"`},
 		{"flags on \\ continuations", "curl -fsSLo \\\n  \"${dl}/x\" \\\n  \"https://example.com/x\""},
 	} {
 		t.Run("the pattern counts a download written with "+form.name, func(t *testing.T) {
