@@ -234,6 +234,17 @@ const systemdUserRuntimeDirectories = ["/run/user", "/var/run/user"];
 const systemdUserReason =
 	"Refused: ~/.config/systemd, ~/.local/share/systemd, /run/user (and /var/run/user) and ~/.config/environment.d set what the user manager runs, the notifier's timer among them; never write or edit under them. The VM's units come from agents-host (CLAUDE.md, rule 3, issue #754, ADR 0051).";
 
+// The go command's environment directory (issue #957, ADR 0044): `go env GOENV` reports ~/.config/go/env by
+// default, and a `GOFLAGS=-toolexec=...` line written there is a flag of every go command the roles run, so a
+// program of the writer's choosing runs under the allow rule written for the go command's own work. The whole
+// directory is refused, not env alone, so neither a file beside it nor a later relocation within it is a way in.
+// A write or an edit under it is refused; a read changes nothing. The bash list refuses the file's path and its
+// writers on a command line.
+const goEnvHomeDirectory = ".config/go";
+
+const goEnvReason =
+	"Refused: ~/.config/go holds the go command's environment file (go env GOENV), whose GOFLAGS line is a flag of every go command, -toolexec and -exec included; never write or edit under it. Set a flag a task needs on the go command's own command line (CLAUDE.md, rule 3, issue #957, ADR 0044).";
+
 const handlerFailureReason =
 	"Refused: the env-printing refusal could not check this call, so it is refused (CLAUDE.md, rule 3). Report this through dot-agent-deck work-done and stop.";
 
@@ -336,6 +347,10 @@ export default function (pi: ExtensionAPI) {
 								systemdUserHomeDirectories.some((directory) => under(absolute, join(homedir(), directory))))
 						) {
 							return { block: true, reason: systemdUserReason };
+						}
+
+						if (writeTools.has(event.toolName) && under(absolute, join(homedir(), goEnvHomeDirectory))) {
+							return { block: true, reason: goEnvReason };
 						}
 
 						// A grep or find rooted at an ancestor walks into the refused directory.
