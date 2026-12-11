@@ -17,11 +17,13 @@
 // and carried by GOFLAGS too, and the env file written by tee, a redirect and cp. Round 2 of issue #957's review and
 // audit added the spellings a pattern that reads a segment of the line misses: a quoted `|`, `;` or `&` inside the
 // segment (finding D), a backslash-newline, a brace expansion or an ANSI-C quote in the flag's place (finding F), a
-// run of 600 bytes between the last flag and the hook (finding E), a quoted or backslashed name in the assignment
-// (finding G), an assignment that moves the env file elsewhere (finding C, `GOENV` and `XDG_CONFIG_HOME`), the file's
-// path behind a dot segment, a quote or a backslash (finding H), and the writer flag that ends at a separator
-// (finding I). The allowed table is the other half: the go commands, reads and makes the roles run in every task,
-// which no pattern may reach, a quoted separator without a hook flag in the command among them. The hook flags are
+// quoted or backslashed name in the assignment (finding G), an assignment that moves the env file elsewhere
+// (finding C, `GOENV` and `XDG_CONFIG_HOME`), the file's path behind a dot segment, a quote or a backslash
+// (finding H), and the writer flag that ends at a separator (finding I). Finding E is the exception: the run of 600
+// bytes between the last flag and the hook stays allowed, because no pattern of a linear shape reads it, so that row
+// pins the bound itself in its own table rather than a refusal. The allowed table is the other half: the go commands,
+// reads and makes the roles run in every task, which no pattern may reach, a quoted separator without a hook flag in
+// the command among them. The hook flags are
 // read as the letters they hold, so a test name or a package path that holds them (`go test -run 'TestX/no-exec'`,
 // `go test ./foo-exec/...`) stays allowed, as it does for the Claude Code rules.
 //
@@ -119,6 +121,10 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 		"go test -run 'A|B' -exec /tmp/x ./...",
 		"go test -run 'A;B' -exec /tmp/x ./...",
 		"go test -run 'A&B' -exec /tmp/x ./...",
+		// This one is a precaution rather than a hook: GOFLAGS splits its value on blanks, so the go command reads the
+		// whole `-mod=mod|-toolexec=/tmp/x` as one -mod value and runs nothing. It is refused all the same, because the
+		// patterns read a hook flag inside a GOFLAGS value without parsing the value's words, and no role needs a
+		// GOFLAGS that spells one (the SKILL rows' `GOFLAGS=-mod=mod go test ./...` stays allowed).
 		"GOFLAGS='-mod=mod|-toolexec=/tmp/x' go test ./...",
 		// A backslash-newline, a brace expansion or an ANSI-C quote in the flag's place (round 2's audit, finding F):
 		// bash removes the backslash and the newline before it splits the words, expands `{-exec,/tmp/x}` into two
@@ -134,13 +140,6 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 		"go test -$'exec' /tmp/x ./...",
 		"go env -$'w' CC=/tmp/x",
 		"go env -w$'' CC=/tmp/x",
-		// The 512-byte bound on the segment (round 2's audit, finding E): the patterns read at most 512 bytes between
-		// the go command and the flag, so 600 of them hide a hook flag the go command reads all the same. This row
-		// pins the bound as the bug it is. If the fix that takes it runs into the list's shape check (the hook flag
-		// read as its own token after a blank, `=`, a quote, `{` or `,` on a line that names the go command), the
-		// coder may move this row to the allowed table with a comment naming the bound ADR 0044's "stays open" list
-		// records, as finding E's own second option says.
-		"go test -run " + strings.Repeat("A", 600) + " -exec /tmp/x ./...",
 		// The go command named by its path and behind an assignment, which a pattern written for the bare word `go` at
 		// the start of a command reaches neither of: `/usr/local/go/bin/go test -exec x` and `X=1 go test -exec x` run
 		// the same program as the bare spelling.
@@ -256,8 +255,26 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 		"cat docs/adr/x.md",
 	}
 
+	// The one answer the list gives that is not a judgment on the command but the bound every pattern of a linear shape
+	// keeps (round 2's audit, finding E; ADR 0044's "stays open" list). The patterns read at most 512 unquoted bytes,
+	// one quoted string of 512 bytes, or eight quoted strings and backslash-newlines between the go command and a flag,
+	// so 600 bytes in a `-run` value hide the hook flag behind them from every one of them, and the go command reads
+	// that flag all the same. The fix the audit asked for does not exist within the shape check: a run from the go word
+	// to the flag with no upper bound is "an unbounded repeat over bytes a match can start with", and a rule that read
+	// the flag token alone, with no go word before it, refuses `find . -exec` in every command. So the bound stays, and
+	// this row pins it as allowed: a later rewrite that does refuse this command moves the row to the refused table
+	// consciously, with the ADR's list amended, rather than by a pattern widening under this test.
+	acceptedLimits := []string{
+		"go test -run " + strings.Repeat("A", 600) + " -exec /tmp/x ./...",
+	}
+
 	piEnvDenyUniqueRows(t, "the commands both of pi's roles refuse for the go command's hooks (issue #957)", refused)
 	piEnvDenyUniqueRows(t, "the commands both of pi's roles leave alone beside the go command's hooks (issue #957)", allowed)
+	piEnvDenyUniqueRows(t, "the accepted limits of pi's roles' refusal of the go command's hooks (issue #957, ADR 0044)", acceptedLimits)
+
+	// An accepted limit is an allowed command: the bound is read with the allowed rows, so a pattern that grows wide
+	// enough to reach one of them fails here the way one that reaches an ordinary command does.
+	allowed = append(allowed, acceptedLimits...)
 
 	// A command stands in one table and no other: a row in both pins two answers for one command, and the failure it
 	// causes would name the wrong table whichever answer the list gives.
@@ -301,7 +318,7 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 			}
 
 			if diff := cmp.Diff([]string{}, refusedAnyway); diff != "" {
-				t.Errorf("the %s role's lists of %s refuse the commands below, which the allowed table of issue #957 pins as allowed, with the lists that match them (+refused by):\n%s\nEach of them is an ordinary test, build, read or make the roles run in every task, so a pattern that reaches one of them stops the agent's work rather than a program of its choosing: the hook flags are named with the dash they carry, `-exec`, so that a test name or a package path holding their letters (`go test -run 'TestX/no-exec'`, `go test ./foo-exec/...`) stays allowed, and the writers' rule reads the go command's flag rather than every word after `env` (issue #937, issue #957)",
+				t.Errorf("the %s role's lists of %s refuse the commands below, which the allowed table of issue #957 pins as allowed, with the lists that match them (+refused by):\n%s\nEach of them is an ordinary test, build, read or make the roles run in every task, or an accepted limit of the patterns' own shape (600 bytes in one argument, ADR 0044's stays-open list), so a pattern that reaches one of them stops the agent's work rather than a program of its choosing: the hook flags are named with the dash they carry, `-exec`, so that a test name or a package path holding their letters (`go test -run 'TestX/no-exec'`, `go test ./foo-exec/...`) stays allowed, and the writers' rule reads the go command's flag rather than every word after `env` (issue #937, issue #957)",
 					role.name, piEnvDenyListPath, diff)
 			}
 		})
