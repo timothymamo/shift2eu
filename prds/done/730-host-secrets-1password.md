@@ -2,7 +2,8 @@
 
 **Status:** Complete. Milestone 1 (the token stays out of the VM, Lima and the refresher, PR #741); milestone 2
 (the docs, AC9, and the switch on the host, AC10, tested by the maintainer 2026-11-29 and 2026-11-30, PR #774);
-milestone 3 by agents-host's migration, outside this repository (issue #956; see milestone 3 below). All 10
+milestone 3 by agents-host's migration, outside this repository (issue #956; see milestone 3 below). Left to the maintainer: deleting the old
+Keychain items after the rollback week, from 2026-12-17. All 10
 decisions answered by the maintainer, 2026-11-28
 **Issue:** #730
 

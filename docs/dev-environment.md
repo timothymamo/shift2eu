@@ -235,9 +235,8 @@ whole account, every service account together, 1,000 reads and writes a day
 read_write 1000/day), and its counters did not move over three runs of the switch: token read stayed at 0
 used, account read_write at 1, with its reset time unchanged. So the reads one run uses cannot be measured this
 way. One run resolves a handful of references, a few times a week (a rotation, a rebuild, a new variable): far
-under either limit. What could reach a limit is a loop:
-never run the switch in a retry loop or from a direnv hook. Over a limit `op` fails with 429, for up to an hour
-(the token's limit) or a day (the account's).
+under either limit. What could reach a limit is a loop: never run the switch in a retry loop or from a direnv
+hook. Over a limit `op` fails with 429, for up to an hour (the token's limit) or a day (the account's).
 
 ```bash
 # Mac, host clone
@@ -252,9 +251,8 @@ above; agents-host's `project-vault` and `new-project` make both
 cannot change, and its token is shown once). It also needs the token in a mode 0600 file in the host's
 config directory for that repository; an env file of the project's references in the host-config repository;
 and the items themselves (a Claude token from `claude setup-token` for that project, a DeepSeek key of its
-own). Up to 100 service
-accounts are allowed ([service accounts](https://www.1password.dev/service-accounts/)), and a second host gets
-its own, revoked on its own.
+own). Up to 100 service accounts are allowed ([service accounts](https://www.1password.dev/service-accounts/)),
+and a second host gets its own, revoked on its own.
 
 ### The agents App
 
