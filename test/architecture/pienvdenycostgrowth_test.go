@@ -21,9 +21,11 @@
 // Round 5's audit named the shape no rule read: two bounded runs in sequence, each a constant of the pattern on its own,
 // whose lengths multiply into a start position's cost past one 512-byte window - the pipe arm of patterns[62], which cost
 // 2.5 to 4 seconds over a command of `go env GOENV ` repeated to the 32 KiB bound (a scratch probe). The rows pin the
-// rule at both ends: the pipe arm as the list writes it today, two runs of one class in sequence and a run beside the
-// `?` of one class are refused, while the option reading of patterns[59] followed by one run, one run alone, two runs
-// separated by a literal neither can consume, and a fixed run beside one variable run are accepted (issue #957).
+// rule at both ends of its limit, 4096 lengths a start position, 512 times 8: the pipe arm as the list writes it today,
+// two runs of one class in sequence, a bounded run beside a bounded repeat just over the limit, and a run beside the `?`
+// of one class are refused, while the option reading of patterns[59] followed by one run, one run alone, two runs
+// separated by a literal neither can consume, a fixed run beside one variable run and a bounded run beside a bounded
+// repeat exactly at the limit are accepted (issue #957).
 package architecture_test
 
 import (
@@ -412,8 +414,18 @@ func TestPiPatternSuperLinearShapes(t *testing.T) {
 		{
 			name:    "a bounded run and the question of one class",
 			pattern: `^[^a]{0,512}[^b]?$`,
-			why:     "the `?` of one class is a bounded run of two lengths, and beside a 513-length window it multiplies to 1026: the rule reads it as the small case of the same shape, since what it refuses is a start position's product of lengths beyond one window's worth, not a large bound alone (the list's `find` arm holds one, round 5's audit's finding)",
+			why:     "the `?` of one class is a bounded run of two lengths, and beside a 513-length window it multiplies to 1026: under the limit of 4096 one start position's product of lengths stays a constant of the pattern, as one 512-byte run's 513 lengths do, so the small case of the shape is accepted (the list's `find` arm holds one, round 5's audit's finding; the limit is the maintainer's call, and the row pins where it stands)",
+		},
+		{
+			name:    "a bounded run and a bounded repeat of one class just over the limit",
+			pattern: `^[^a]{0,512}[^b]{0,8}$`,
+			why:     "513 lengths beside 9 is 4617, past the limit of 4096 lengths one start position may split a text into: the two runs' classes share every byte, so the split point between them is free and the engine tries each one, and the row is what keeps the limit from growing without a refused row to hold it",
 			want:    []string{piPatternShapeMultipliedRuns},
+		},
+		{
+			name:    "a bounded run and a bounded repeat of one class at the limit",
+			pattern: `^[^a]{0,511}[^b]{0,7}$`,
+			why:     "512 lengths beside 8 is exactly 4096, the limit itself: the rule refuses a product past 4096 and not one at it, so a start position's work is held to the 4096 lengths the widest run of the list and its group repeat, 512 times 8, already give it",
 		},
 		{
 			name:    "the pipe arm of the list's go env GOENV pattern",

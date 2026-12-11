@@ -19,7 +19,7 @@
 // the parser merges the branches into cannot hide it (piPatternShapeAmbiguous); two unbounded repeats that can split
 // the same text, `a*a*` and `x(.*)(.*)y`, read through the groups around them and through a bounded repeat of two or more
 // over its own body, `(a+){8}` (piPatternShapeAdjacent); two bounded runs of one class in sequence whose numbers of
-// lengths multiply past 512, `[^a]{0,512}[ \t][^a]{0,512}`, the product of bounded runs that is a constant to every
+// lengths multiply past 4096, `[^a]{0,512}[ \t][^a]{0,512}`, the product of bounded runs that is a constant to every
 // rule above while it is seconds to the engine pi runs (piPatternShapeMultipliedRuns, round 5's audit, finding AI,
 // issue #957); and a pattern
 // the checker cannot read (piPatternShapeUnreadable). Each rule's reasoning is written down at piPatternShape's rules
@@ -362,11 +362,14 @@ type piPatternShape struct {
 //     expensive splits are the ones a run's bytes can take from the next run's. A repeat with a fixed count contributes
 //     one length and no choice of its own, `[^a]{512}` being no variable split, and a sequence is read as a product only
 //     where two of its runs have a choice to make: a fixed run beside one variable run is one window, whatever the fixed
-//     run's length. The limit is 512, one 512-byte run's
-//     worth of lengths, because that is the widest run the two lists write and the run the other rules accept as a
-//     constant of one start position: a product above it is a start position's work beyond the widest run the list
-//     itself considers, and the extension still answers commands of 32 KiB, which is where the constant of that run was
-//     measured. The rule reads no run inside a group that a bounded repeat repeats (the blind spots below).
+//     run's length. The limit is 4096, eight 512-byte runs' worth of lengths: it is 512 times 8, the widest run the two
+//     lists write, 512, beside the widest group repeat the other rules here accept, eight, so a product at or under it is
+//     no more than a start position's work the shapes the list already writes give it - the 40 960 bytes one run of a
+//     group repeat bounded at eight over a 512-byte run reads, and the rows of the list that are accepted today. A
+//     product above it is a start position's work beyond that, and the extension still answers commands of 32 KiB, which
+//     is where the constant of those runs was measured; round 5's audit measured the small case of the shape, a 512-byte
+//     run beside the `?` of one class, at 1026 lengths a start position, and the maintainer set the limit at 4096 rather
+//     than 512 for it. The rule reads no run inside a group that a bounded repeat repeats (the blind spots below).
 //
 // Within the shapes they read, the rules err toward refusing rather than toward passing: a finding says the shape can grow
 // faster than the command, never that it does on every command, and a shape they do not read is no claim at all - the
@@ -394,8 +397,8 @@ type piPatternShape struct {
 //     reads a time, so a list that is slow and linear together is bounded by no test since issue #939 removed the
 //     measured check's budget (CLAUDE.md, Testing: no default test reads a clock). The one way two bounded runs make
 //     that cost grow faster than the command - their lengths multiplying, which is how the pipe arm of patterns[62]
-//     cost seconds - is the multiplied-runs rule's, and a product of at most 512 lengths a start position stays a
-//     constant of the pattern, as one 512-byte run does.
+//     cost seconds - is the multiplied-runs rule's, and a product of at most 4096 lengths a start position stays a
+//     constant of the pattern, as one 512-byte run does:
 //  7. a class run inside a group a bounded repeat repeats, `([^a]{0,512}){0,8}`: the rule reads a repeated group as one
 //     atom of the concat it stands in, and a concat inside the group of one run, so the eight rounds the group's count
 //     gives the run are no product it multiplies (round 5's audit, finding AI, named the pipe arm's three runs, which
@@ -417,8 +420,9 @@ const (
 	piPatternShapeAdjacent   = "two unbounded repeats that can split the same text"
 	// piPatternShapeMultipliedRuns is the shape two bounded runs make together, not one of them alone: the product of
 	// their lengths is what a start position tries, so the rule needs the pair and not the run (round 5's audit,
-	// finding AI, issue #957).
-	piPatternShapeMultipliedRuns = "bounded runs in sequence whose lengths multiply past 512"
+	// finding AI, issue #957). Its limit is 512 times 8, the widest run beside the widest group repeat either list
+	// writes.
+	piPatternShapeMultipliedRuns = "bounded runs in sequence whose lengths multiply past 4096"
 )
 
 // piPatternShapeRules are the rules a finding can carry, in the order piPatternSuperLinearShapes reports them, for the
@@ -463,7 +467,8 @@ func piPatternSuperLinearShapes(pattern string) []piPatternShape {
 	}
 
 	// The bounded runs a start position reads one after another: each is a constant of the pattern, and two whose
-	// lengths multiply past 512 are a product of two constants that is the command's cost per start position.
+	// lengths multiply past piPatternMultipliedChoices are a product of two constants that is the command's cost per
+	// start position.
 	checker.walkMultipliedRuns(re)
 
 	if len(checker.findings) == 0 {
@@ -793,10 +798,12 @@ func (c *piPatternShapeChecker) walkPairs(items []*syntax.Regexp) {
 }
 
 // piPatternMultipliedChoices is the largest number of ways one start position may split the text between the bounded
-// runs of one sequence, the product of the numbers of lengths the runs can take: one 512-byte run, the widest run either
-// list writes and the constant every other rule here accepts at one start position (piPatternShapeMultipliedRuns, round
-// 5's audit, finding AI, issue #957).
-const piPatternMultipliedChoices = 512
+// runs of one sequence, the product of the numbers of lengths the runs can take: 4096, which is 512 times 8 - the widest
+// run either list writes, one 512-byte run, beside the widest group repeat the other rules here accept, eight - so a
+// product at or under it is no more than the start position's work the shapes the list already writes give it, while a
+// product above it is work beyond the 512-byte window every other rule here accepts as one start position's constant
+// (piPatternShapeMultipliedRuns, round 5's audit, finding AI, issue #957).
+const piPatternMultipliedChoices = 4096
 
 // walkMultipliedRuns reads every concat of re, and every concat a group, an alternation or a repeat holds, for the
 // sequences of bounded runs whose lengths multiply past piPatternMultipliedChoices (piPatternShapeMultipliedRuns, round
