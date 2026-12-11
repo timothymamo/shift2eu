@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.20.0](https://github.com/timothymamo/shift2eu/compare/v0.19.0...v0.20.0) (2026-12-11)
+
+
+### Features
+
+* **jsonreport:** show the plan's minimumStorageGiB in the JSON report ([#870](https://github.com/timothymamo/shift2eu/issues/870)) ([#875](https://github.com/timothymamo/shift2eu/issues/875)) ([ab32aeb](https://github.com/timothymamo/shift2eu/commit/ab32aeb8210e1751eca623d36ca971bf536cb7a9))
+
+
+### Bug Fixes
+
+* **audit:** accept the hosted runner's externals link into /opt/runner-cache ([#869](https://github.com/timothymamo/shift2eu/issues/869)) ([#874](https://github.com/timothymamo/shift2eu/issues/874)) ([b4ea85b](https://github.com/timothymamo/shift2eu/commit/b4ea85b01519d9691395b22c6c3b380a4b0d3239))
+* **audit:** file no issue for a previous finding the run reports fixed ([#945](https://github.com/timothymamo/shift2eu/issues/945)) ([#950](https://github.com/timothymamo/shift2eu/issues/950)) ([ab20b1c](https://github.com/timothymamo/shift2eu/commit/ab20b1c5319e806aff798bb3c323137a9ed6bf1d))
+* **audit:** lock the upload action's tree and the runner's node before recording them, render % and check /opt ([#863](https://github.com/timothymamo/shift2eu/issues/863), [#882](https://github.com/timothymamo/shift2eu/issues/882)) ([#885](https://github.com/timothymamo/shift2eu/issues/885)) ([1d9ca3a](https://github.com/timothymamo/shift2eu/commit/1d9ca3a0b4a085d1d6c4c611d48224b3a06bae47))
+* **ci:** feed grep -q without a pipe in the release-please dry run (SC2337) ([#890](https://github.com/timothymamo/shift2eu/issues/890)) ([d69e534](https://github.com/timothymamo/shift2eu/commit/d69e534638f7acb317cf4589eba450428b010762)), closes [#861](https://github.com/timothymamo/shift2eu/issues/861)
+* **deps:** update go modules ([#900](https://github.com/timothymamo/shift2eu/issues/900)) ([e3b9ec1](https://github.com/timothymamo/shift2eu/commit/e3b9ec1606db57af880627a0f9d832f3752f13c3))
+* **deps:** update go modules ([#909](https://github.com/timothymamo/shift2eu/issues/909)) ([7a3cba6](https://github.com/timothymamo/shift2eu/commit/7a3cba62a9652138e87f17872bd3daa5856718d7))
+* **inventory:** report a never-enabled GCP API as none collected, not as a failed step ([#871](https://github.com/timothymamo/shift2eu/issues/871)) ([#876](https://github.com/timothymamo/shift2eu/issues/876)) ([c27ead5](https://github.com/timothymamo/shift2eu/commit/c27ead540f4d104cbc031464b5eaee26018561f8))
+* **inventory:** strip control characters from echoed CLI stderr in the inventory scripts ([#884](https://github.com/timothymamo/shift2eu/issues/884)) ([#889](https://github.com/timothymamo/shift2eu/issues/889)) ([d93931a](https://github.com/timothymamo/shift2eu/commit/d93931a9e5295aa7d73ec5f5a49dd91b07825a46))
+* **pi:** make the gh auth status deny pattern linear and drop its cost exception ([#880](https://github.com/timothymamo/shift2eu/issues/880)) ([#888](https://github.com/timothymamo/shift2eu/issues/888)) ([dff7050](https://github.com/timothymamo/shift2eu/commit/dff7050ecb49b665e1e8e40bb0a7e69815729b27))
+* **settings:** deny allowed commands that run other commands ([#937](https://github.com/timothymamo/shift2eu/issues/937)) ([#954](https://github.com/timothymamo/shift2eu/issues/954)) ([af7c4ec](https://github.com/timothymamo/shift2eu/commit/af7c4eca09e0da5e74002ed1f5979535bf6945bd))
+
 ## [0.19.0](https://github.com/timothymamo/shift2eu/compare/v0.18.0...v0.19.0) (2026-12-04)
 
 
