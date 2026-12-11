@@ -2044,9 +2044,10 @@ bound they cite stay as the record of what was measured; they no longer describe
   2. two variable parts of one iteration of an unbounded repeat that can split the same bytes, `^(?:'a?a?')*$` and
      `^(?:xa?[ab]?)*$`: the delimiter the nested rule reads ends the iteration and not the split inside it, so an
      iteration with k>1 ways to split a run gives k^n paths over n iterations, exponential in node;
-  3. an unbounded repeat under a `?`, a `{0,1}` or a `{1}`, `^(a+)?a+!` and `^(a+)?(a+)$`: the adjacent rule reads
-     the group above the repeat as one atom, so it pairs no repeat inside it with the one beside it, and the split
-     between the two runs is free: quadratic in node;
+  3. an unbounded repeat under a `?` or under a bounded repeat of any count whose body's edge meets a run outside
+     it, `^(a+)?a+!` and `^(?:ba+){0,8}a+!`: the adjacent rule reads the group above the repeat as one atom, so it
+     pairs no repeat inside it with the one beside it, and the split between the two runs is free: quadratic in
+     node, about 16 times the cost for 4 times the length;
   4. an alternation body of a bounded repeat of two or more, `^(?:a+|b+){2}$`: the rule reads one path through that
      body, its last branch's repeat against its first branch's, so one branch's repeat is never paired with another
      branch's, though the split between them is as free: quadratic in node;
@@ -2059,9 +2060,10 @@ bound they cite stay as the record of what was measured; they no longer describe
   The report has one limit, and it is no exemption: two pairs that hold the same two repeats and the same text
   between them are one finding, since the finding names the pair and not where in the pattern it stands
   (`piPatternAdjacentAt`), so an extra identical pair is understated. An excepted pattern's pinned finding list
-  still changes when a second pair of a different text appears (`^[A-Za-z]*e[A-Za-z]*e[A-Za-z]*$` gives one
-  finding and `^[A-Za-z]*e[A-Za-z]*x[A-Za-z]*$` two), so no pattern is accepted because one of its pairs repeats
-  another. A shape found later outside the rules is a row and a rule to add, not a claim the check already made.
+  still changes when a pair of a different text appears (`^[A-Za-z]*e[A-Za-z]*e[A-Za-z]*$` makes three pairs and
+  gives two findings, the two at the e's being one, and `^[A-Za-z]*e[A-Za-z]*x[A-Za-z]*$` gives three), so no
+  pattern is accepted because one of its pairs repeats another. The two rows of `TestPiPatternSuperLinearShapes`
+  that name those patterns pin both counts. A shape found later outside the rules is a row and a rule to add, not a claim the check already made.
 - **What is lost.** The absolute cost bound of a whole list over one command (40 reference units, about a second),
   which bounded a list that is linear but slow; and the engine's own run of a shape the checker accepts: a shape it
   reads as linear is not measured in node.
