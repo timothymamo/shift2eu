@@ -2114,7 +2114,8 @@ of `.pi/extensions/deny-env-printing.ts` and the deck's own extension
 patterns in `.pi/deny-env-printing.json`, `env VAR=value cmd` allowed), a command word of any command built by
 a brace expansion or written with ANSI-C or locale quoting (`{env,}`, `$'en'v`, `$"op" read x`; issue #815),
 a go command's hook flags (`-exec`, `-toolexec`, `-vettool`, the linker's `-extld` and `-extar`), carried by GOFLAGS
-too, and the writers of its environment file (`go env -w`, `go env -u`, `~/.config/go/env`; issue #957),
+too, and the writers of its environment file (`go env -w`, `go env -u`, `~/.config/go/env`, an assignment to
+`GOENV` or `XDG_CONFIG_HOME`; issue #957), a write or edit tool call under `~/.config/go`,
 and a file tool call on a path
 under `/proc` or `~/.config/dot-agent-deck`, or naming `daemon.env` or that directory
 ([ADR 0044](adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)). That refusal
