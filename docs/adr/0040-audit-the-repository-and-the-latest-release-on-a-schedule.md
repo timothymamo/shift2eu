@@ -5308,3 +5308,12 @@ holds (`ACTIONLINT_VERSION`, `ACTIONLINT_SHA256`; Renovate moves both copies in 
 dependencies diff names `dev/actionlint.sh` and `dev/gitleaks.sh` in place of `tools/go.mod` and
 `tools/go.sum`. Nothing scans actionlint's or gitleaks's own dependencies any
 more; Renovate's tracking of their releases replaces that (ADR 0057, Consequences). The decision stands.
+
+## Amendment: the Claude Code CLI and its launcher are the audit's alone (issue #949, 2026-12-11)
+
+The AI reviewer moved to agent-ci (`timothymamo/agent-ci`, ADR 0033's amendment) and `ci/aireview` was removed,
+so where this ADR says the pinned CLI, `install-claude-code.sh` or `ci/internal/claudecode` is shared with the AI
+reviewer, the audit is now their one user: `claude-code-launcher-importers` names the audit's library alone, the
+launcher's forbidigo groups are renamed `claude-code-launcher-env` and `claude-code-launcher-one-process`, and
+`claude-code-pin.yml` no longer watches `ai-review.yml` and now watches the scheduled audit's workflow, which reads
+the pin and runs the installer. agent-ci pins its own CLI. The decision stands.

@@ -214,7 +214,7 @@ type cliResult struct {
 }
 
 // Ask runs the CLI once and returns its result text. With every optional field
-// of the config at its zero value (the AI reviewer's launch) that is:
+// of the config at its zero value (the plain launch, no tools) that is:
 //
 //	claude -p --model <Model> --output-format json --safe-mode --tools <Tools>
 //	  --setting-sources "" --strict-mcp-config --mcp-config {"mcpServers":{}}
@@ -366,7 +366,7 @@ func (c *CLI) Ask(ctx context.Context, p Prompt) (string, error) {
 		return text, nil
 	case outcomeCancelled:
 		// The parent context ends either by a cancel or by the caller's own
-		// deadline (ci/aireview's runDeadline); a deadline is no cancellation,
+		// deadline (the AI reviewer's runDeadline was one, issue #316); a deadline is no cancellation,
 		// and saying so sends the maintainer looking for a caller that does
 		// not exist (issue #316).
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {

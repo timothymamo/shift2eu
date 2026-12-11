@@ -1,3 +1,12 @@
+// Pins the shape of .github/workflows/ai-review.yml, the caller of agent-ci's AI review (issue #949,
+// ADR 0033). The workflow keeps its path and stops holding a review of its own: it hands every pull
+// request into main to timothymamo/agent-ci's reusable workflow, pinned to a commit and to the release
+// that commit is, with the three secrets by name and nothing else. What the called workflow runs, which
+// environment holds the secrets, the guard that skips drafts and forks, and the concurrency that cancels
+// the review in progress are the called workflow's now, so this file holds no such setting of its own.
+// Its helpers for reading a workflow, from aiReviewEntry to aiReviewWithScalar, and its path constants
+// such as aiReviewInstallScript, are shared by the package's other workflow tests, the Claude Code pin's
+// and the install script's.
 package lint_test
 
 import (
@@ -12,65 +21,75 @@ import (
 	"github.com/timothymamo/shift2eu/test/internal/yamlread"
 )
 
-// aiReviewWorkflowPath is the AI reviewer's workflow (PRD #161 milestone 4,
-// ADR 0033).
+// aiReviewWorkflowPath is the AI reviewer's caller workflow (issue #949, ADR 0033), the file whose check
+// GitHub shows as review / AI review.
 const aiReviewWorkflowPath = ".github/workflows/ai-review.yml"
 
-// aiReviewPinnedAction matches a uses: that names an action pinned to a commit:
-// the 40-hex-digit SHA every action of this repository's workflows is pinned with
-// (CLAUDE.md rule 7). It reads the workflow with test/internal/yamlread, the
-// strict line reader the other tests of this package read YAML with; values that
-// hold a ${{ }} expression are read as written, since that reader takes no
-// expression.
-var aiReviewPinnedAction = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*@[0-9a-f]{40}$`)
+// agentCIWorkflow is the reusable workflow the caller runs: agent-ci's AI review, at the owner, the
+// repository and the workflow path GitHub names it by (issue #949). Only the commit after @ moves, and
+// Renovate moves it with the release comment beside it, in a pull request of its own: its rule in
+// .github/renovate.json5 (test/lint/agentcirenovate_test.go) keeps the commit and the # vX.Y.Z comment
+// together, so no test pins their value.
+const agentCIWorkflow = "timothymamo/agent-ci/.github/workflows/ai-review.yml"
 
-// aiReviewInstallScript is the script the install step calls with the directory
-// the Claude Code CLI is extracted into, its platform package and its integrity
-// (ADR 0033).
-const aiReviewInstallScript = ".github/scripts/install-claude-code.sh"
-
-// aiReviewInstallWords are the two arguments the install step passes to the
-// script after the directory, exactly: the CLI's linux-x64 platform package at
-// the version the pin file holds, and the integrity it holds beside it. A check
-// that read "any platform" or "any word holding a $" would let another
-// platform, or a literal, reach the installer (issue #276, issue #277, round F
-// finding 6).
-var aiReviewInstallWords = []string{
-	"@anthropic-ai/claude-code-linux-x64@${CLAUDE_CODE_PIN_VERSION}",
-	"${CLAUDE_CODE_PIN_INTEGRITY}",
+// agentCIInputs are the with: inputs the caller sets, exactly: whether the review may request changes,
+// on the maintainer's repository variable, and the hosts the review reads before it posts a finding
+// with one, so a link the model made up or truncated is never posted (issue #949).
+var agentCIInputs = map[string]string{
+	"request-changes": "${{ vars.AI_REVIEW_REQUEST_CHANGES == 'true' }}",
+	"own-hosts":       "shift2eu.com www.shift2eu.com",
 }
 
-// aiReviewShellWord matches one shell word of a run: script's line: a
-// double-quoted string, which the workflow runs every path in so a path never
-// ends at a space, or an unquoted run of characters that are neither a space nor
-// a quote.
-var aiReviewShellWord = regexp.MustCompile(`"[^"]*"|[^" ]+`)
+// agentCISecretNames are the secrets the caller hands the called workflow, by name: the reviewer App's
+// client ID and private key and the maintainer's Claude subscription token. The called workflow's
+// environment holds them, which is why the caller passes them one by one and never with
+// `secrets: inherit` (issue #949).
+var agentCISecretNames = []string{
+	"AI_REVIEWER_APP_CLIENT_ID",
+	"AI_REVIEWER_APP_PRIVATE_KEY",
+	"CLAUDE_CODE_OAUTH_TOKEN",
+}
 
-// aiReviewBlockHeader matches a run: whose script is a block: a block scalar's
-// header, | or >, with an optional chomping indicator (+ or -) and an optional
-// explicit indentation digit, in either order (YAML 1.2, block scalar header).
-// Such a value has the script in the block's lines, not on the key's line.
-var aiReviewBlockHeader = regexp.MustCompile(`^[|>](?:[+-][1-9]?|[1-9][+-]?)?$`)
+// aiReviewJobKeys are the only keys the caller's job may hold: the reusable workflow it runs, the
+// permissions its own token has, the inputs it sets and the secrets it passes. A caller's job sets
+// nothing else: runs-on, steps, environment, concurrency and if belong to the called workflow, which
+// then decides them (issue #949).
+var aiReviewJobKeys = []string{"permissions", "secrets", "uses", "with"}
 
-// aiReviewWorkflow is the parsed workflow the subtests of
-// TestAIReviewWorkflowHoldsTheReviewersSecurityProperties read: its source, its
-// content lines, its one job and that job's steps.
+// aiReviewWorkflowKeys are the only top-level keys of the caller: its name, its trigger, the token's
+// default permissions and its one job. In particular the workflow holds no concurrency: a new push
+// cancels the review in progress in the called workflow (issue #949).
+var aiReviewWorkflowKeys = []string{"jobs", "name", "on", "permissions"}
+
+// aiReviewInstallScript is the installer that unpacks the Claude Code CLI from .github/claude-code.yaml,
+// which the scheduled audit's workflow runs (ADR 0040): the AI review's called workflow installs its own
+// CLI now, so this caller names no installer. claudecodepinworkflow_test.go pins that the installer reads
+// the one pin file.
+const aiReviewInstallScript = ".github/scripts/install-claude-code.sh"
+
+// agentCIPinLine matches the whole line that names agent-ci's AI review, the way the caller writes it
+// (CLAUDE.md rule 7, issue #949): the reusable workflow at a commit, the 40 lowercase hex digits every
+// action of this repository's workflows is pinned with, one space, and the release that commit is as a
+// comment, " # vMAJOR.MINOR.PATCH", with nothing else on the line. Never a branch or a tag, which move
+// under the caller; never a short commit; and never a commit with no release beside it, which tells a
+// reader nothing about what runs. Renovate writes the commit and the comment together (its rule is pinned
+// by test/lint/agentcirenovate_test.go), so this pins the shape and never today's values.
+var agentCIPinLine = regexp.MustCompile(`^ *uses: ` + regexp.QuoteMeta(agentCIWorkflow) + `@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$`)
+
+// aiReviewWorkflow is the parsed caller: its source, its content lines and its one job.
 type aiReviewWorkflow struct {
 	src   []byte
 	lines []yamlread.Line
 	job   yamlread.Entry
-	steps []yamlread.Item
 }
 
-// readAIReviewWorkflow reads and parses the AI reviewer's workflow.
+// readAIReviewWorkflow reads and parses the AI reviewer's caller workflow.
 func readAIReviewWorkflow(t *testing.T) aiReviewWorkflow {
 	t.Helper()
 
-	root := moduleRoot(t)
-
-	src, err := os.ReadFile(filepath.Join(root, aiReviewWorkflowPath))
+	src, err := os.ReadFile(filepath.Join(moduleRoot(t), aiReviewWorkflowPath))
 	if err != nil {
-		t.Fatalf("read %s: %v; ADR 0033 pins the workflow's trigger, permissions, environment, secrets and pins", aiReviewWorkflowPath, err)
+		t.Fatalf("read %s: %v; issue #949 makes it the caller of agent-ci's AI review", aiReviewWorkflowPath, err)
 	}
 
 	lines, err := yamlread.SplitLines(src)
@@ -83,43 +102,21 @@ func readAIReviewWorkflow(t *testing.T) aiReviewWorkflow {
 		t.Fatalf("%s: the workflow has no jobs:", aiReviewWorkflowPath)
 	}
 
-	jobsFields, err := yamlread.Mapping(jobs.Block)
-	if err != nil {
-		t.Fatalf("%s: read jobs:: %v", aiReviewWorkflowPath, err)
+	jobFields := aiReviewFields(t, jobs.Block, "jobs:")
+
+	if len(jobFields) != 1 {
+		t.Fatalf("%s: jobs: holds %d jobs, want the one that calls agent-ci's reusable workflow (issue #949)", aiReviewWorkflowPath, len(jobFields))
 	}
 
-	if len(jobsFields) != 1 {
-		t.Fatalf("%s: jobs: holds %d jobs, want the one that reviews the pull request", aiReviewWorkflowPath, len(jobsFields))
-	}
-
-	job := jobsFields[0]
-
-	steps, ok := aiReviewEntry(t, job.Block, "steps")
-	if !ok {
-		t.Fatalf("%s: job %s has no steps:", aiReviewWorkflowPath, job.Key)
-	}
-
-	items, err := yamlread.Sequence(steps.Block)
-	if err != nil {
-		t.Fatalf("%s: job %s: read steps:: %v", aiReviewWorkflowPath, job.Key, err)
-	}
-
-	if len(items) == 0 {
-		t.Fatalf("%s: job %s: steps: holds no step", aiReviewWorkflowPath, job.Key)
-	}
-
-	return aiReviewWorkflow{src: src, lines: lines, job: job, steps: items}
+	return aiReviewWorkflow{src: src, lines: lines, job: jobFields[0]}
 }
 
-// TestAIReviewWorkflowHoldsTheReviewersSecurityProperties pins the shape of
-// .github/workflows/ai-review.yml, which holds two secrets and reads a pull
-// request anyone with push access wrote (ADR 0033): main's copy of the workflow
-// runs on pull_request_target for the pull request's events only, with a token
-// that reads and an App token that writes, in an environment limited to main,
-// skipping drafts, cancelling the run in progress, never checking out the pull
-// request's code, with every action pinned, and with no pull request data or
-// secret interpolated into a script.
-func TestAIReviewWorkflowHoldsTheReviewersSecurityProperties(t *testing.T) {
+// TestAIReviewWorkflowCallsAgentCIsReusableWorkflow pins the caller's shape (issue #949, ADR 0033): main's
+// copy of the workflow runs on pull_request_target for the pull request's events into main only, grants
+// GITHUB_TOKEN nothing at the workflow level and reads the repository and the pull request at the job
+// level, and hands the pull request to timothymamo/agent-ci's reusable workflow at a pinned commit with
+// the two inputs and the three secrets by name and no other setting of its own.
+func TestAIReviewWorkflowCallsAgentCIsReusableWorkflow(t *testing.T) {
 	t.Parallel()
 
 	workflow := readAIReviewWorkflow(t)
@@ -129,17 +126,14 @@ func TestAIReviewWorkflowHoldsTheReviewersSecurityProperties(t *testing.T) {
 
 		on, ok := aiReviewEntry(t, workflow.lines, "on")
 		if !ok {
-			t.Fatalf("%s: the workflow has no on: trigger", aiReviewWorkflowPath)
+			t.Fatalf("%s: the workflow has no on: trigger, so no pull request is reviewed (issue #949)", aiReviewWorkflowPath)
 		}
 
 		if on.Value != "" {
-			t.Fatalf("%s: line %d: on: %s, want a block of triggers: a workflow that runs the pull request's copy runs the pull request's code", aiReviewWorkflowPath, on.Num, on.Value)
+			t.Fatalf("%s: line %d: on: %s, want a block of triggers; pull_request_target is the only one that runs main's copy of the workflow whatever the pull request changes (ADR 0033)", aiReviewWorkflowPath, on.Num, on.Value)
 		}
 
-		triggers, err := yamlread.Mapping(on.Block)
-		if err != nil {
-			t.Fatalf("%s: read on:: %v", aiReviewWorkflowPath, err)
-		}
+		triggers := aiReviewFields(t, on.Block, "on:")
 
 		if len(triggers) != 1 || triggers[0].Key != "pull_request_target" {
 			keys := make([]string, 0, len(triggers))
@@ -147,41 +141,36 @@ func TestAIReviewWorkflowHoldsTheReviewersSecurityProperties(t *testing.T) {
 				keys = append(keys, trigger.Key)
 			}
 
-			t.Fatalf("%s: on: holds %v, want exactly pull_request_target: only it runs main's copy of the workflow and can read the ai-review environment's secrets (ADR 0033)", aiReviewWorkflowPath, keys)
-		}
-
-		fields, err := yamlread.Mapping(triggers[0].Block)
-		if err != nil {
-			t.Fatalf("%s: read on: pull_request_target:: %v", aiReviewWorkflowPath, err)
+			t.Fatalf("%s: on: holds %v, want pull_request_target: only it runs main's copy of the workflow and can read the secrets the review posts with (ADR 0033, issue #949)", aiReviewWorkflowPath, keys)
 		}
 
 		var types, branches []string
 
 		var sawTypes, sawBranches bool
 
-		for _, field := range fields {
+		for _, field := range aiReviewFields(t, triggers[0].Block, "on: pull_request_target:") {
+			var err error
+
 			switch field.Key {
 			case "types":
 				sawTypes = true
 
 				types, err = yamlread.List(field)
-				if err != nil {
-					t.Fatalf("%s: read the trigger's types:: %v", aiReviewWorkflowPath, err)
-				}
 			case "branches":
 				sawBranches = true
 
 				branches, err = yamlread.List(field)
-				if err != nil {
-					t.Fatalf("%s: read the trigger's branches:: %v", aiReviewWorkflowPath, err)
-				}
 			default:
-				t.Errorf("%s: line %d: pull_request_target: has %s:, want types: and branches: only: every pull request into main is reviewed", aiReviewWorkflowPath, field.Num, field.Key)
+				t.Errorf("%s: line %d: pull_request_target: has %s:, want types: and branches: only: every pull request into main is reviewed, and nothing else starts one (issue #949)", aiReviewWorkflowPath, field.Num, field.Key)
+			}
+
+			if err != nil {
+				t.Fatalf("%s: read the trigger's %s:: %v", aiReviewWorkflowPath, field.Key, err)
 			}
 		}
 
 		if !sawTypes {
-			t.Errorf("%s: pull_request_target: has no types:, want opened, reopened, ready_for_review and synchronize", aiReviewWorkflowPath)
+			t.Errorf("%s: pull_request_target: has no types:, want opened, reopened, ready_for_review and synchronize (issue #949)", aiReviewWorkflowPath)
 		} else {
 			want := []string{"opened", "ready_for_review", "reopened", "synchronize"}
 
@@ -189,397 +178,169 @@ func TestAIReviewWorkflowHoldsTheReviewersSecurityProperties(t *testing.T) {
 			slices.Sort(got)
 
 			if !slices.Equal(want, got) {
-				t.Errorf("%s: pull_request_target: types are %v, want %v: the reviewer reviews a pull request when it is opened, reopened, marked ready and pushed to (ADR 0033)", aiReviewWorkflowPath, types, want)
+				t.Errorf("%s: pull_request_target: types are %v, want %v: a pull request is reviewed when it is opened, reopened, marked ready and pushed to (ADR 0033, issue #949)", aiReviewWorkflowPath, types, want)
 			}
 		}
 
 		if !sawBranches {
-			t.Errorf("%s: pull_request_target: has no branches:, want branches: [main]", aiReviewWorkflowPath)
+			t.Errorf("%s: pull_request_target: has no branches:, want branches: [main] (issue #949)", aiReviewWorkflowPath)
 		} else if !slices.Equal([]string{"main"}, branches) {
-			t.Errorf("%s: pull_request_target: branches are %v, want [main]", aiReviewWorkflowPath, branches)
+			t.Errorf("%s: pull_request_target: branches are %v, want [main] (issue #949)", aiReviewWorkflowPath, branches)
 		}
 	})
 
-	t.Run("GITHUB_TOKEN only reads", func(t *testing.T) {
+	t.Run("the workflow grants nothing", func(t *testing.T) {
 		t.Parallel()
 
-		// The workflow grants nothing at all: the job's own permissions: are the
-		// only ones any step has.
 		if entry, ok := aiReviewEntry(t, workflow.lines, "permissions"); !ok {
-			t.Errorf("%s: the workflow declares no permissions:, so it takes the repository's default token permissions; it grants nothing (ADR 0033)", aiReviewWorkflowPath)
+			t.Errorf("%s: the workflow declares no permissions:, so it takes the repository's default token permissions; it grants nothing at this level (issue #949)", aiReviewWorkflowPath)
 		} else if entry.Value != "{}" {
-			t.Errorf("%s: line %d: the workflow's permissions: is %q, want exactly {}: GITHUB_TOKEN's scopes are the job's alone (ADR 0033)", aiReviewWorkflowPath, entry.Num, entry.Value)
-		}
-
-		// Both calls fail on a scope but contents and pull-requests and on a
-		// value but read; the job alone needs both, the workflow level may
-		// grant nothing.
-		aiReviewPermissions(t, workflow.lines, "the workflow")
-
-		jobScopes := aiReviewPermissions(t, workflow.job.Block, "job "+workflow.job.Key)
-
-		for _, scope := range []string{"contents", "pull-requests"} {
-			if jobScopes[scope] != "read" {
-				t.Errorf("%s: job %s: permissions: does not set %s: read; the job token reads the repository and the pull request, and the App's token writes the review (ADR 0033)", aiReviewWorkflowPath, workflow.job.Key, scope)
-			}
+			t.Errorf("%s: line %d: the workflow's permissions: is %q, want exactly {}: the job's own permissions: are the only ones any step has (issue #949)", aiReviewWorkflowPath, entry.Num, entry.Value)
 		}
 	})
 
-	t.Run("the job runs in the ai-review environment", func(t *testing.T) {
+	t.Run("one job, review, calls the reusable workflow at a pinned commit and release", func(t *testing.T) {
 		t.Parallel()
 
-		environment, ok := aiReviewEntry(t, workflow.job.Block, "environment")
+		if workflow.job.Key != "review" {
+			t.Fatalf("%s: jobs: holds %s, want review: GitHub names the check after the job and the called workflow's job, review / AI review (issue #949)", aiReviewWorkflowPath, workflow.job.Key)
+		}
+
+		fields := aiReviewFields(t, workflow.job.Block, "job "+workflow.job.Key)
+
+		uses, ok := aiReviewFind(fields, "uses")
 		if !ok {
-			t.Fatalf("%s: job %s has no environment:, so it holds no secret of the ai-review environment (ADR 0033)", aiReviewWorkflowPath, workflow.job.Key)
+			t.Fatalf("%s: job %s has no uses:, so it runs no reusable workflow (issue #949)", aiReviewWorkflowPath, workflow.job.Key)
 		}
 
-		name := aiReviewScalar(t, environment)
-		if name == "" {
-			named, ok := aiReviewEntry(t, environment.Block, "name")
-			if !ok {
-				t.Fatalf("%s: job %s: environment: names no environment", aiReviewWorkflowPath, workflow.job.Key)
-			}
+		// The whole line: agent-ci's AI review at a commit, the release that commit is, and nothing else
+		// (CLAUDE.md rule 7, issue #949). Renovate moves the commit and the comment together in a pull
+		// request of its own, so no constant here pins their value.
+		line := strings.Split(string(workflow.src), "\n")[uses.Num-1]
 
-			name = aiReviewScalar(t, named)
-		}
-
-		if name != "ai-review" {
-			t.Errorf("%s: job %s runs in the environment %q, want ai-review: that environment is limited to main and holds the reviewer App's client ID and key, the maintainer's Claude subscription token and the switch (ADR 0033)", aiReviewWorkflowPath, workflow.job.Key, name)
+		if !agentCIPinLine.MatchString(line) {
+			t.Errorf("%s: line %d: %q is no pin of agent-ci's AI review, want uses: %s@<40 lowercase hex digits> # vMAJOR.MINOR.PATCH and nothing else on the line: never a branch, a tag or a short commit, and never a commit with no release beside it (CLAUDE.md rule 7, issue #949)", aiReviewWorkflowPath, uses.Num, strings.TrimSpace(line), agentCIWorkflow)
 		}
 	})
 
-	t.Run("a draft pull request or one from a fork starts no review", func(t *testing.T) {
+	t.Run("the job reads the repository and the pull request and nothing else", func(t *testing.T) {
 		t.Parallel()
 
-		guard, ok := aiReviewEntry(t, workflow.job.Block, "if")
+		fields := aiReviewFields(t, workflow.job.Block, "job "+workflow.job.Key)
+
+		permissions, ok := aiReviewFind(fields, "permissions")
 		if !ok {
-			t.Fatalf("%s: job %s has no if:, so a draft pull request starts a review (ADR 0033)", aiReviewWorkflowPath, workflow.job.Key)
+			t.Fatalf("%s: job %s declares no permissions:, so it takes the repository's default token permissions (issue #949)", aiReviewWorkflowPath, workflow.job.Key)
 		}
 
-		condition := aiReviewScalar(t, guard)
+		got := map[string]string{}
 
-		if !strings.Contains(condition, "draft") {
-			t.Errorf("%s: job %s: if: %q does not skip drafts, so a draft pull request starts a review; marking it ready starts one (ADR 0033)", aiReviewWorkflowPath, workflow.job.Key, condition)
+		for _, scope := range aiReviewFields(t, permissions.Block, "job "+workflow.job.Key+": permissions:") {
+			got[scope.Key] = aiReviewScalar(t, scope)
 		}
 
-		// A fork must not spend the subscription's usage, and its pull request's
-		// code is never what this job checks out: the head repository is this one.
-		for _, want := range []string{"head.repo.full_name", "github.repository"} {
-			if !strings.Contains(condition, want) {
-				t.Errorf("%s: job %s: if: %q does not compare %s with the repository, so a pull request from a fork starts a review and spends the maintainer's Claude subscription usage (ADR 0033)", aiReviewWorkflowPath, workflow.job.Key, condition, want)
-			}
+		want := map[string]string{"contents": "read", "pull-requests": "read"}
+
+		if !maps.Equal(want, got) {
+			t.Errorf("%s: job %s: permissions: is %v, want exactly %v: the called workflow reads the pull request with the App's own token and writes with it, and GITHUB_TOKEN only reads (ADR 0033, issue #949)", aiReviewWorkflowPath, workflow.job.Key, got, want)
 		}
 	})
 
-	t.Run("a new push cancels the review in progress", func(t *testing.T) {
+	t.Run("the job sets the two inputs and no others", func(t *testing.T) {
 		t.Parallel()
 
-		concurrency, ok := aiReviewEntry(t, workflow.lines, "concurrency")
+		fields := aiReviewFields(t, workflow.job.Block, "job "+workflow.job.Key)
+
+		with, ok := aiReviewFind(fields, "with")
 		if !ok {
-			t.Fatalf("%s: the workflow has no concurrency:, so a new push reviews beside the run in progress and both spend the maintainer's Claude subscription usage (ADR 0033)", aiReviewWorkflowPath)
+			t.Fatalf("%s: job %s sets no with: inputs, want %v (issue #949)", aiReviewWorkflowPath, workflow.job.Key, agentCIInputs)
 		}
 
-		if concurrency.Value != "" {
-			t.Fatalf("%s: line %d: concurrency: %s, want a block with group: and cancel-in-progress:", aiReviewWorkflowPath, concurrency.Num, concurrency.Value)
+		got := map[string]string{}
+
+		for _, input := range aiReviewFields(t, with.Block, "job "+workflow.job.Key+": with:") {
+			got[input.Key] = aiReviewScalar(t, input)
 		}
 
-		fields, err := yamlread.Mapping(concurrency.Block)
-		if err != nil {
-			t.Fatalf("%s: read concurrency:: %v", aiReviewWorkflowPath, err)
-		}
-
-		var group, cancel string
-
-		for _, field := range fields {
-			switch field.Key {
-			case "group":
-				group = aiReviewScalar(t, field)
-			case "cancel-in-progress":
-				cancel = aiReviewScalar(t, field)
-			default:
-				t.Errorf("%s: line %d: concurrency: has %s:, want group: and cancel-in-progress: only", aiReviewWorkflowPath, field.Num, field.Key)
-			}
-		}
-
-		if !strings.Contains(group, "number") {
-			t.Errorf("%s: concurrency: group: %q is not keyed on the pull request's number, so two pull requests cancel each other (ADR 0033)", aiReviewWorkflowPath, group)
-		}
-
-		if cancel != "true" {
-			t.Errorf("%s: concurrency: cancel-in-progress: %q, want true: a new push cancels the review in progress (ADR 0033)", aiReviewWorkflowPath, cancel)
+		if !maps.Equal(agentCIInputs, got) {
+			t.Errorf("%s: job %s: with: is %v, want exactly %v: whether the review may request changes follows the maintainer's repository variable, and the review posts a finding with a link only on the site's own hosts (issue #949)", aiReviewWorkflowPath, workflow.job.Key, got, agentCIInputs)
 		}
 	})
 
-	t.Run("no step checks out the pull request", func(t *testing.T) {
+	t.Run("the job passes the three secrets by name and no others", func(t *testing.T) {
 		t.Parallel()
 
-		checkouts := 0
+		fields := aiReviewFields(t, workflow.job.Block, "job "+workflow.job.Key)
 
-		for _, step := range workflow.steps {
-			fields := aiReviewStepFields(t, step)
-
-			uses, ok := aiReviewUses(t, fields)
-			if !ok || !strings.HasPrefix(uses, "actions/checkout@") {
-				continue
-			}
-
-			checkouts++
-
-			with, ok := aiReviewFind(fields, "with")
-			if !ok {
-				continue
-			}
-
-			withFields, err := yamlread.Mapping(with.Block)
-			if err != nil {
-				t.Fatalf("%s: line %d: read the checkout's with:: %v", aiReviewWorkflowPath, with.Num, err)
-			}
-
-			for _, field := range withFields {
-				if field.Key == "ref" || field.Key == "repository" {
-					t.Errorf("%s: line %d: the checkout sets %s: %s; the workflow checks out main only, for the program and its instructions, never the pull request's code (ADR 0033)", aiReviewWorkflowPath, field.Num, field.Key, aiReviewScalar(t, field))
-				}
-			}
-		}
-
-		if checkouts == 0 {
-			t.Errorf("%s: no step checks out main with actions/checkout, so the reviewer's program and its instructions are not there", aiReviewWorkflowPath)
-		}
-	})
-
-	t.Run("the checkout leaves no credential in the git config", func(t *testing.T) {
-		t.Parallel()
-
-		checkouts := 0
-
-		for _, step := range workflow.steps {
-			fields := aiReviewStepFields(t, step)
-
-			uses, ok := aiReviewUses(t, fields)
-			if !ok || !strings.HasPrefix(uses, "actions/checkout@") {
-				continue
-			}
-
-			checkouts++
-
-			persist, ok := aiReviewWithScalar(t, fields, "persist-credentials")
-			if !ok {
-				t.Errorf("%s: line %d: the checkout sets no persist-credentials:, so the job token stays in .git/config and every later step can read it (ADR 0033)", aiReviewWorkflowPath, step.Num)
-
-				continue
-			}
-
-			if persist != "false" {
-				t.Errorf("%s: line %d: the checkout sets persist-credentials: %s, want false: the job token stays out of .git/config (ADR 0033)", aiReviewWorkflowPath, step.Num, persist)
-			}
-		}
-
-		if checkouts == 0 {
-			t.Errorf("%s: no step checks out main with actions/checkout, so the reviewer's program and its instructions are not there", aiReviewWorkflowPath)
-		}
-	})
-
-	t.Run("the go build cache is off", func(t *testing.T) {
-		t.Parallel()
-
-		setupSteps := 0
-
-		for _, step := range workflow.steps {
-			fields := aiReviewStepFields(t, step)
-
-			uses, ok := aiReviewUses(t, fields)
-			if !ok || !strings.HasPrefix(uses, "actions/setup-go@") {
-				continue
-			}
-
-			setupSteps++
-
-			cache, ok := aiReviewWithScalar(t, fields, "cache")
-			if !ok {
-				t.Errorf("%s: line %d: setup-go sets no cache:, so it caches something by default; a job that holds two secrets restores nothing another run saved (ADR 0033)", aiReviewWorkflowPath, step.Num)
-
-				continue
-			}
-
-			if cache != "false" {
-				t.Errorf("%s: line %d: setup-go sets cache: %s, want false: a job that holds two secrets restores nothing another run saved (ADR 0033)", aiReviewWorkflowPath, step.Num, cache)
-			}
-		}
-
-		if setupSteps == 0 {
-			t.Errorf("%s: no step sets up Go with actions/setup-go, so the reviewer cannot be built", aiReviewWorkflowPath)
-		}
-	})
-
-	t.Run("the Claude Code CLI is installed from the one pin file", func(t *testing.T) {
-		t.Parallel()
-
-		index, run, ok := aiReviewClaudeInstall(t, workflow)
+		secrets, ok := aiReviewFind(fields, "secrets")
 		if !ok {
-			t.Fatalf("%s: no step installs the Claude Code CLI; the reviewer asks its model through `claude -p` (ADR 0033)", aiReviewWorkflowPath)
+			t.Fatalf("%s: job %s passes no secrets:, so the called workflow has no reviewer App and no Claude subscription token (issue #949)", aiReviewWorkflowPath, workflow.job.Key)
 		}
 
-		// The version and the integrity live in one committed file, which
-		// Renovate bumps and both workflows' install steps read (ADR 0040's
-		// model-job amendment, issue #277): the workflow holds neither, so
-		// there is no second pin that could drift from the file's. The install
-		// step's env: carries the pin step's outputs, whole; a value the
-		// workflow wrote there itself is a pin of its own, and a literal under
-		// the older names is one all the same (issue #277, round J).
-		for _, line := range workflow.lines {
-			key, value, ok := strings.Cut(line.Text, ":")
+		if secrets.Value != "" {
+			t.Fatalf("%s: line %d: secrets: %s, want the three secrets by name: secrets: inherit hands the called workflow every secret this repository has, and the review needs three (issue #949)", aiReviewWorkflowPath, secrets.Num, secrets.Value)
+		}
+
+		got := map[string]string{}
+
+		for _, line := range secrets.Block {
+			name, value, ok := strings.Cut(line.Text, ":")
 			if !ok {
-				continue
-			}
-
-			name, value := strings.TrimSpace(key), strings.TrimSpace(value)
-
-			if want, ok := claudeCodePinOutputs[name]; ok {
-				if value != want {
-					t.Errorf("%s: line %d: the workflow sets %s to %q, want %q: the pin lives in %s, and the install step passes the pin step's output, not a value of the workflow's own (CLAUDE.md rule 7, issue #277)", aiReviewWorkflowPath, line.Num, name, value, want, claudeCodePinFile)
-				}
+				t.Errorf("%s: line %d: %q names no secret: it is neither a secret's name nor a value (issue #949)", aiReviewWorkflowPath, line.Num, line.Text)
 
 				continue
 			}
 
-			if slices.Contains(claudeCodePinEnvNames, name) {
-				t.Errorf("%s: line %d: the workflow sets %s to %q; the Claude Code pin lives in %s alone, which Renovate bumps and the pin check reads (CLAUDE.md rule 7, issue #277)", aiReviewWorkflowPath, line.Num, name, value, claudeCodePinFile)
+			if _, twice := got[name]; twice {
+				t.Errorf("%s: line %d: %s is passed twice (issue #949)", aiReviewWorkflowPath, line.Num, name)
 			}
+
+			got[name] = strings.TrimSpace(value)
 		}
 
-		// The step that reads the pin file is the one with id: claude-code-pin,
-		// in the install step's own job and before it: its run: greps the file
-		// outside a comment and writes both the version and the integrity to
-		// $GITHUB_OUTPUT, the outputs the install step's env: reads (issue #277,
-		// round K). The workflow has exactly one job (pinned above), so the
-		// steps of this slice are the install step's own job's (issue #277,
-		// round F finding 7).
-		install := claudeCodeInstallStep{workflow: aiReviewWorkflowPath, job: workflow.job.Key, num: run.Num, run: aiReviewText(run)}
-
-		for _, problem := range claudeCodePinStepProblems(t, install) {
-			t.Errorf("%s: line %d: %s (ADR 0040, issue #277, round K)", aiReviewWorkflowPath, run.Num, problem)
+		// Each secret reaches the called workflow as this repository's secret of the same name, and no
+		// other value reaches it: an expression that reads anything but the secret itself, or a second
+		// secret, is a value the review was not meant to have (issue #949).
+		want := make(map[string]string, len(agentCISecretNames))
+		for _, name := range agentCISecretNames {
+			want[name] = "${{ secrets." + name + " }}"
 		}
 
-		// The install step passes the linux-x64 platform package at the
-		// version, and the integrity, both as values it was given: a literal
-		// version or digest in the script would be a second pin (CLAUDE.md
-		// rule 7). The two words are pinned exactly, so no other platform and no
-		// literal ever reaches the installer (issue #276, issue #277, round F
-		// finding 6). The pin check (ci/claudecodepin, issue #276) holds that
-		// package's version and that integrity to the npm registry, so the
-		// words passed here are the download the reviewer runs.
-		if args := aiReviewInstallArgs(t, run); !slices.Equal(aiReviewInstallWords, args) {
-			t.Errorf("%s: line %d: the install step passes %v to %s, want %v: the linux-x64 platform package at the version %s holds and the integrity it holds beside it (issue #276)", aiReviewWorkflowPath, run.Num, args, aiReviewInstallScript, aiReviewInstallWords, claudeCodePinFile)
-		}
-
-		// The CLI is installed before any secret is in a step's environment, so
-		// nothing it writes while installing can read one.
-		for i := 0; i <= index; i++ {
-			step := workflow.steps[i]
-
-			for _, field := range aiReviewStepFields(t, step) {
-				if !strings.Contains(aiReviewText(field), "secrets.") {
-					continue
-				}
-
-				t.Errorf("%s: line %d: the step that installs the CLI, or one before it, reads a secret in its %s:; the CLI is installed before any secret is in a step's environment (ADR 0033)", aiReviewWorkflowPath, field.Num, field.Key)
-			}
+		if !maps.Equal(want, got) {
+			t.Errorf("%s: job %s passes %v, want exactly %v: each secret reaches the called workflow as this repository's secret of the same name, and no other does (issue #949)", aiReviewWorkflowPath, workflow.job.Key, got, want)
 		}
 	})
 
-	t.Run("the review step runs the CLI the install step extracted", func(t *testing.T) {
+	t.Run("the caller holds no setting of the called job", func(t *testing.T) {
 		t.Parallel()
 
-		_, install, ok := aiReviewClaudeInstall(t, workflow)
-		if !ok {
-			t.Fatalf("%s: no step installs the Claude Code CLI; the reviewer asks its model through `claude -p` (ADR 0033)", aiReviewWorkflowPath)
+		top := aiReviewFields(t, workflow.lines, "the workflow's keys")
+
+		keys := make([]string, 0, len(top))
+		for _, field := range top {
+			keys = append(keys, field.Key)
 		}
 
-		dir := aiReviewInstallDir(t, install)
-		if dir == "" {
-			t.Fatalf("%s: line %d: the install step calls no %s with a directory; the CLI is extracted into the directory it names and the reviewer is handed that directory's package/claude (ADR 0033)", aiReviewWorkflowPath, install.Num, aiReviewInstallScript)
+		slices.Sort(keys)
+
+		if !slices.Equal(aiReviewWorkflowKeys, keys) {
+			t.Errorf("%s: the workflow's keys are %v, want exactly %v: its name, its trigger, the default token permissions and its one job; no concurrency of its own, because the called workflow cancels the review in progress when a new push arrives (issue #949)", aiReviewWorkflowPath, keys, aiReviewWorkflowKeys)
 		}
 
-		// The reviewer runs the CLI by an absolute path, out of the directory
-		// the install step extracted it into: the script unpacks the platform
-		// package there, whose one binary is package/claude.
-		if !strings.HasPrefix(dir, "${RUNNER_TEMP}/") {
-			t.Errorf("%s: line %d: the install step extracts the CLI into %q, want an absolute path under ${RUNNER_TEMP}: the reviewer finds no claude on the PATH and is handed this path as its one argument (ADR 0033)", aiReviewWorkflowPath, install.Num, dir)
+		keys = keys[:0]
+
+		for _, field := range aiReviewFields(t, workflow.job.Block, "job "+workflow.job.Key) {
+			keys = append(keys, field.Key)
 		}
 
-		want := dir + "/package/claude"
+		slices.Sort(keys)
 
-		step, ok := aiReviewRunStep(t, workflow)
-		if !ok {
-			t.Fatalf("%s: no step sets AI_REVIEW_PR_NUMBER, so no step runs the reviewer", aiReviewWorkflowPath)
-		}
-
-		run, ok := aiReviewFind(aiReviewStepFields(t, step), "run")
-		if !ok {
-			t.Fatalf("%s: line %d: the step that runs the reviewer has no run:, so it never runs it", aiReviewWorkflowPath, step.Num)
-		}
-
-		lines := aiReviewRunLines(run)
-		if len(lines) != 1 {
-			t.Fatalf("%s: line %d: the step that runs the reviewer runs %d lines, want the one that starts the program with the CLI's absolute path", aiReviewWorkflowPath, run.Num, len(lines))
-		}
-
-		words := aiReviewShellWords(lines[0].text)
-		if len(words) == 0 {
-			t.Fatalf("%s: line %d: the step that runs the reviewer has an empty script line", aiReviewWorkflowPath, lines[0].num)
-		}
-
-		if got := words[len(words)-1]; got != want {
-			t.Errorf("%s: line %d: the reviewer is started with the CLI at %q, want %q, the path the install step extracted it to: the program runs that file by its absolute path and nothing else (ADR 0033)", aiReviewWorkflowPath, lines[0].num, got, want)
+		if !slices.Equal(aiReviewJobKeys, keys) {
+			t.Errorf("%s: job %s's keys are %v, want exactly %v: the reusable workflow it runs, its own permissions, its inputs and its secrets; runs-on, steps, environment, concurrency and if belong to the called workflow, which then sets them (issue #949)", aiReviewWorkflowPath, workflow.job.Key, keys, aiReviewJobKeys)
 		}
 	})
 
-	t.Run("the review step holds the subscription token and no API key", func(t *testing.T) {
-		t.Parallel()
-
-		steps := 0
-
-		for _, step := range workflow.steps {
-			fields := aiReviewStepFields(t, step)
-
-			env, ok := aiReviewFind(fields, "env")
-			if !ok {
-				continue
-			}
-
-			if _, ok := aiReviewEnvValue(env, "AI_REVIEW_PR_NUMBER"); !ok {
-				continue
-			}
-
-			steps++
-
-			token, ok := aiReviewEnvValue(env, "CLAUDE_CODE_OAUTH_TOKEN")
-			if !ok {
-				t.Errorf("%s: line %d: the step that runs the reviewer sets no CLAUDE_CODE_OAUTH_TOKEN; `claude` authenticates with the maintainer's subscription through it (ADR 0033)", aiReviewWorkflowPath, env.Num)
-			} else if want := "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}"; token != want {
-				t.Errorf("%s: line %d: CLAUDE_CODE_OAUTH_TOKEN is %q, want %q: the token of the ai-review environment's secret, and no other value (ADR 0033)", aiReviewWorkflowPath, env.Num, token, want)
-			}
-
-			if _, ok := aiReviewEnvValue(env, "ANTHROPIC_API_KEY"); ok {
-				t.Errorf("%s: line %d: the step that runs the reviewer sets ANTHROPIC_API_KEY; Claude Code bills the API instead of the maintainer's subscription whenever one is set (ADR 0033)", aiReviewWorkflowPath, env.Num)
-			}
-
-			run, ok := aiReviewFind(fields, "run")
-			if !ok {
-				continue
-			}
-
-			if strings.Contains(aiReviewText(run), "${{ secrets.") {
-				t.Errorf("%s: line %d: the reviewer's run: script interpolates a secret; the token reaches the program through env: only (ADR 0033)", aiReviewWorkflowPath, run.Num)
-			}
-		}
-
-		if steps != 1 {
-			t.Errorf("%s: %d steps set AI_REVIEW_PR_NUMBER, want the one that runs the reviewer", aiReviewWorkflowPath, steps)
-		}
-	})
-
-	t.Run("no step sets an Anthropic API key", func(t *testing.T) {
+	t.Run("no line names an Anthropic API key", func(t *testing.T) {
 		t.Parallel()
 
 		for i, line := range strings.Split(string(workflow.src), "\n") {
@@ -587,304 +348,104 @@ func TestAIReviewWorkflowHoldsTheReviewersSecurityProperties(t *testing.T) {
 				continue
 			}
 
-			// A comment that says why it must not be set is what the workflow
-			// should hold; an env key or a secret expression is not.
+			// A comment that says why one must not be set is what the file should hold; a value is not.
 			if strings.HasPrefix(strings.TrimSpace(line), "#") {
 				continue
 			}
 
-			t.Errorf("%s: line %d: %q names ANTHROPIC_API_KEY; Claude Code bills the API instead of the maintainer's subscription whenever one is set, so no step sets or reads one (ADR 0033)", aiReviewWorkflowPath, i+1, strings.TrimSpace(line))
-		}
-	})
-
-	t.Run("the App token gets exactly read contents and write pull requests", func(t *testing.T) {
-		t.Parallel()
-
-		tokenSteps := 0
-
-		want := map[string]string{
-			"permission-contents":      "read",
-			"permission-pull-requests": "write",
-		}
-
-		for _, step := range workflow.steps {
-			fields := aiReviewStepFields(t, step)
-
-			uses, ok := aiReviewUses(t, fields)
-			if !ok || !strings.HasPrefix(uses, "actions/create-github-app-token@") {
-				continue
-			}
-
-			tokenSteps++
-
-			withFields, ok := aiReviewWithFields(t, fields)
-			if !ok {
-				t.Fatalf("%s: line %d: the App token step has no with:, so it mints no token", aiReviewWorkflowPath, step.Num)
-			}
-
-			got := map[string]string{}
-
-			for _, field := range withFields {
-				if strings.HasPrefix(field.Key, "permission-") {
-					got[field.Key] = aiReviewScalar(t, field)
-				}
-			}
-
-			if !maps.Equal(want, got) {
-				t.Errorf("%s: line %d: the App token asks for %v, want exactly %v: Pull requests write posts and dismisses its reviews, Contents read reads the pull request, and no other permission widens the token (ADR 0033)", aiReviewWorkflowPath, step.Num, got, want)
-			}
-		}
-
-		if tokenSteps == 0 {
-			t.Errorf("%s: no step mints the reviewer App's token with actions/create-github-app-token, so nothing can post the review", aiReviewWorkflowPath)
-		}
-	})
-
-	t.Run("the program is built before a step holds a secret", func(t *testing.T) {
-		t.Parallel()
-
-		buildAt := -1
-		secretSteps := 0
-
-		for i, step := range workflow.steps {
-			fields := aiReviewStepFields(t, step)
-
-			if run, ok := aiReviewFind(fields, "run"); ok && buildAt < 0 {
-				script := aiReviewText(run)
-				if strings.Contains(script, "go build") && strings.Contains(script, "ci/aireview") {
-					buildAt = i
-				}
-			}
-
-			readsSecret := false
-
-			for _, key := range []string{"env", "with"} {
-				if entry, ok := aiReviewFind(fields, key); ok && strings.Contains(aiReviewText(entry), "secrets.") {
-					readsSecret = true
-				}
-			}
-
-			if !readsSecret {
-				continue
-			}
-
-			secretSteps++
-
-			if buildAt < 0 || i == buildAt {
-				t.Errorf("%s: line %d: a step reads a secret at or before the step that builds the reviewer; main's program is built first, so no secret is in a step's environment while it runs (ADR 0033)", aiReviewWorkflowPath, step.Num)
-			}
-		}
-
-		if buildAt < 0 {
-			t.Fatalf("%s: no step runs \"go build\" of ./ci/aireview, so the workflow never builds the reviewer from main", aiReviewWorkflowPath)
-		}
-
-		if secretSteps == 0 {
-			t.Errorf("%s: no step reads a secret, so nothing mints the reviewer App's token or holds the CLI's subscription token", aiReviewWorkflowPath)
-		}
-	})
-
-	t.Run("every action is pinned to a commit", func(t *testing.T) {
-		t.Parallel()
-
-		pins := 0
-
-		for _, step := range workflow.steps {
-			action, ok := aiReviewUses(t, aiReviewStepFields(t, step))
-			if !ok {
-				continue
-			}
-
-			pins++
-
-			if !aiReviewPinnedAction.MatchString(action) {
-				t.Errorf("%s: line %d: uses: %s is not pinned to a 40-hex-digit commit; every action is pinned by SHA (CLAUDE.md rule 7, ADR 0033)", aiReviewWorkflowPath, step.Num, action)
-			}
-		}
-
-		if pins == 0 {
-			t.Errorf("%s: no step uses an action, so no step mints the reviewer App's token", aiReviewWorkflowPath)
-		}
-	})
-
-	t.Run("the secrets and the switch are read, and no script holds pull request data", func(t *testing.T) {
-		t.Parallel()
-
-		doc := string(workflow.src)
-
-		for _, want := range []string{
-			"secrets.AI_REVIEWER_APP_CLIENT_ID",
-			"secrets.AI_REVIEWER_APP_PRIVATE_KEY",
-			"secrets.CLAUDE_CODE_OAUTH_TOKEN",
-			"vars.AI_REVIEW_REQUEST_CHANGES",
-		} {
-			if !strings.Contains(doc, want) {
-				t.Errorf("%s: nothing reads %s; the ai-review environment holds the reviewer App's client ID and key, the maintainer's Claude subscription token and the switch, and no repository-level secret holds them (ADR 0033)", aiReviewWorkflowPath, want)
-			}
-		}
-
-		for _, step := range workflow.steps {
-			fields := aiReviewStepFields(t, step)
-
-			run, ok := aiReviewFind(fields, "run")
-			if !ok {
-				continue
-			}
-
-			script := run.Value
-			for _, line := range run.Block {
-				script += "\n" + line.Text
-			}
-
-			for _, refused := range []string{
-				"github.event.pull_request.title",
-				"github.event.pull_request.body",
-			} {
-				if strings.Contains(script, refused) {
-					t.Errorf("%s: line %d: the run: script holds %s; pull request data reaches a script through env: only, never through an expression (ADR 0033)", aiReviewWorkflowPath, run.Num, refused)
-				}
-			}
-
-			if strings.Contains(script, "${{") {
-				t.Errorf("%s: line %d: the run: script holds a ${{ }} expression; every value reaches a script through env: only, never through an expression (ADR 0033)", aiReviewWorkflowPath, run.Num)
-			}
+			t.Errorf("%s: line %d: %q names ANTHROPIC_API_KEY; Claude Code bills the API instead of the maintainer's subscription whenever one is set, so nothing here sets or reads one (ADR 0033, issue #949)", aiReviewWorkflowPath, i+1, strings.TrimSpace(line))
 		}
 	})
 }
 
-// aiReviewEntry returns the entry of the mapping lines for key, and false when
-// the mapping holds none.
+// TestAIReviewWorkflowCallsAgentCIsReusableWorkflowReadsThePin guards the test above against passing
+// because its matcher matches nothing or everything (issue #949, CLAUDE.md rule 7): each shape it holds
+// is read from a probe line, the pin Renovate keeps and the lines a caller must never write, a branch or
+// a tag for a commit, a short commit, uppercase hex, another repository or another workflow, and a pin
+// with no release beside it or with no v on it.
+func TestAIReviewWorkflowCallsAgentCIsReusableWorkflowReadsThePin(t *testing.T) {
+	t.Parallel()
+
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+
+	tests := []struct {
+		name string
+		line string
+		want bool
+	}{
+		{
+			name: "the pin Renovate keeps",
+			line: "    uses: " + agentCIWorkflow + "@" + sha + " # v0.2.0",
+			want: true,
+		},
+		{
+			name: "a tag instead of a commit",
+			line: "    uses: " + agentCIWorkflow + "@v0.2.0 # v0.2.0",
+			want: false,
+		},
+		{
+			name: "a branch instead of a commit",
+			line: "    uses: " + agentCIWorkflow + "@main # v0.2.0",
+			want: false,
+		},
+		{
+			name: "a commit one digit short",
+			line: "    uses: " + agentCIWorkflow + "@" + sha[:39] + " # v0.2.0",
+			want: false,
+		},
+		{
+			name: "a commit one digit long",
+			line: "    uses: " + agentCIWorkflow + "@" + sha + "0 # v0.2.0",
+			want: false,
+		},
+		{
+			name: "uppercase hex",
+			line: "    uses: " + agentCIWorkflow + "@" + strings.ToUpper(sha) + " # v0.2.0",
+			want: false,
+		},
+		{
+			name: "no release beside the commit",
+			line: "    uses: " + agentCIWorkflow + "@" + sha,
+			want: false,
+		},
+		{
+			name: "a release with no v",
+			line: "    uses: " + agentCIWorkflow + "@" + sha + " # 0.2.0",
+			want: false,
+		},
+		{
+			name: "something after the release",
+			line: "    uses: " + agentCIWorkflow + "@" + sha + " # v0.2.0 draft",
+			want: false,
+		},
+		{
+			name: "another repository",
+			line: "    uses: someone-else/agent-ci/.github/workflows/ai-review.yml@" + sha + " # v0.2.0",
+			want: false,
+		},
+		{
+			name: "another workflow path",
+			line: "    uses: timothymamo/agent-ci/.github/workflows/other.yml@" + sha + " # v0.2.0",
+			want: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := agentCIPinLine.MatchString(tc.line); got != tc.want {
+				t.Errorf("agentCIPinLine.MatchString(%q) = %t, want %t: the matcher pins agent-ci's AI review at a 40-lowercase-hex-digit commit with its release comment and nothing else (CLAUDE.md rule 7, issue #949)", tc.line, got, tc.want)
+			}
+		})
+	}
+}
+
+// aiReviewEntry returns the entry of the mapping lines for key, and false when the mapping holds none.
 func aiReviewEntry(t *testing.T, lines []yamlread.Line, key string) (yamlread.Entry, bool) {
 	t.Helper()
 
 	return aiReviewFind(aiReviewFields(t, lines, key), key)
-}
-
-// numberedLine is one line of a step's run: script beside the number of the
-// workflow's source line it is.
-type numberedLine struct {
-	num  int
-	text string
-}
-
-// aiReviewRunLines returns the lines of a step's run: script with their source
-// line numbers: the inline value alone, or the block's lines.
-func aiReviewRunLines(run yamlread.Entry) []numberedLine {
-	if run.Value != "" && !aiReviewBlockIndicator(run.Value) {
-		return []numberedLine{{num: run.Num, text: run.Value}}
-	}
-
-	lines := make([]numberedLine, 0, len(run.Block))
-	for _, line := range run.Block {
-		lines = append(lines, numberedLine{num: line.Num, text: line.Text})
-	}
-
-	return lines
-}
-
-// aiReviewBlockIndicator reports whether value is a block scalar's header, which
-// a run: that holds a block script has on its own line: the script is in the
-// block's lines, and the header is no line of it.
-func aiReviewBlockIndicator(value string) bool {
-	return aiReviewBlockHeader.MatchString(value)
-}
-
-// aiReviewShellWords returns the shell words of one line of a run: script, the
-// quotes of a quoted word removed: no word of the scripts this test reads holds
-// a space, so splitting on spaces keeps every path whole, and a path is quoted.
-func aiReviewShellWords(line string) []string {
-	words := aiReviewShellWord.FindAllString(line, -1)
-
-	for i, word := range words {
-		words[i] = strings.Trim(word, `"`)
-	}
-
-	return words
-}
-
-// aiReviewInstallDir returns the directory the install step extracts the Claude
-// Code CLI into: the argument after .github/scripts/install-claude-code.sh on
-// the script line that calls it, and "" when no line calls it. The script
-// unpacks the platform package there, whose one binary is package/claude.
-func aiReviewInstallDir(t *testing.T, run yamlread.Entry) string {
-	t.Helper()
-
-	for _, line := range aiReviewRunLines(run) {
-		words := aiReviewShellWords(line.text)
-
-		for i, word := range words {
-			if word == aiReviewInstallScript && i+1 < len(words) {
-				return words[i+1]
-			}
-		}
-	}
-
-	return ""
-}
-
-// aiReviewInstallArgs returns the words the install step passes to
-// .github/scripts/install-claude-code.sh after the directory: the platform
-// package and the integrity, quoted words unquoted, or nil when no line calls
-// the script.
-func aiReviewInstallArgs(t *testing.T, run yamlread.Entry) []string {
-	t.Helper()
-
-	for _, line := range aiReviewRunLines(run) {
-		words := aiReviewShellWords(line.text)
-
-		for i, word := range words {
-			if word != aiReviewInstallScript {
-				continue
-			}
-
-			// The directory is the first argument, the package and the
-			// integrity follow it.
-			if i+3 > len(words) {
-				return nil
-			}
-
-			return words[i+2:]
-		}
-	}
-
-	return nil
-}
-
-// aiReviewRunStep returns the step that runs the reviewer, the one whose env:
-// names the pull request number, and false when no step does.
-func aiReviewRunStep(t *testing.T, workflow aiReviewWorkflow) (yamlread.Item, bool) {
-	t.Helper()
-
-	for _, step := range workflow.steps {
-		env, ok := aiReviewFind(aiReviewStepFields(t, step), "env")
-		if !ok {
-			continue
-		}
-
-		if _, ok := aiReviewEnvValue(env, "AI_REVIEW_PR_NUMBER"); ok {
-			return step, true
-		}
-	}
-
-	return yamlread.Item{}, false
-}
-
-// aiReviewClaudeInstall returns the index of the step that installs the Claude
-// Code CLI, its run: entry, and false when no step installs it. The step is the
-// one whose script names the CLI's npm package.
-func aiReviewClaudeInstall(t *testing.T, workflow aiReviewWorkflow) (int, yamlread.Entry, bool) {
-	t.Helper()
-
-	for i, step := range workflow.steps {
-		run, ok := aiReviewFind(aiReviewStepFields(t, step), "run")
-		if !ok || !strings.Contains(aiReviewText(run), "@anthropic-ai/claude-code") {
-			continue
-		}
-
-		return i, run, true
-	}
-
-	return -1, yamlread.Entry{}, false
 }
 
 // aiReviewFields returns the entries of the block mapping lines.
@@ -899,8 +460,7 @@ func aiReviewFields(t *testing.T, lines []yamlread.Line, where string) []yamlrea
 	return fields
 }
 
-// aiReviewFind returns the entry of fields for key, and false when fields holds
-// none.
+// aiReviewFind returns the entry of fields for key, and false when fields holds none.
 func aiReviewFind(fields []yamlread.Entry, key string) (yamlread.Entry, bool) {
 	for _, field := range fields {
 		if field.Key == key {
@@ -911,29 +471,7 @@ func aiReviewFind(fields []yamlread.Entry, key string) (yamlread.Entry, bool) {
 	return yamlread.Entry{}, false
 }
 
-// aiReviewStepFields returns the keys of one step.
-func aiReviewStepFields(t *testing.T, step yamlread.Item) []yamlread.Entry {
-	t.Helper()
-
-	return aiReviewFields(t, step.Lines, "a step's keys")
-}
-
-// aiReviewUses returns the action one step uses, as written, and false when the
-// step uses none. The value is read as a scalar, so a version comment after the
-// pin (" # v7.0.1") is no part of it.
-func aiReviewUses(t *testing.T, fields []yamlread.Entry) (string, bool) {
-	t.Helper()
-
-	uses, ok := aiReviewFind(fields, "uses")
-	if !ok {
-		return "", false
-	}
-
-	return aiReviewScalar(t, uses), true
-}
-
-// aiReviewScalar reads the value of e as one scalar, with a trailing comment
-// removed.
+// aiReviewScalar reads the value of e as one scalar, with a trailing comment removed.
 func aiReviewScalar(t *testing.T, e yamlread.Entry) string {
 	t.Helper()
 
@@ -945,8 +483,62 @@ func aiReviewScalar(t *testing.T, e yamlread.Entry) string {
 	return value
 }
 
-// aiReviewText returns every text of e: its value and the lines of its block,
-// joined by newlines.
+// aiReviewPinnedAction matches a uses: that names an action pinned to a commit: the 40-hex-digit SHA
+// every action of this repository's workflows is pinned with (CLAUDE.md rule 7). It reads the workflow
+// with test/internal/yamlread, the strict line reader the other tests of this package read YAML with;
+// values that hold a ${{ }} expression are read as written, since that reader takes no expression.
+var aiReviewPinnedAction = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*@[0-9a-f]{40}$`)
+
+// aiReviewShellWord matches one shell word of a run: script's line: a double-quoted string, which the
+// workflows run every path in so a path never ends at a space, or an unquoted run of characters that are
+// neither a space nor a quote.
+var aiReviewShellWord = regexp.MustCompile(`"[^"]*"|[^" ]+`)
+
+// aiReviewBlockHeader matches a run: whose script is a block: a block scalar's header, | or >, with an
+// optional chomping indicator (+ or -) and an optional explicit indentation digit, in either order (YAML
+// 1.2, block scalar header). Such a value has the script in the block's lines, not on the key's line.
+var aiReviewBlockHeader = regexp.MustCompile(`^[|>](?:[+-][1-9]?|[1-9][+-]?)?$`)
+
+// aiReviewBlockIndicator reports whether value is a block scalar's header, which a run: that holds a
+// block script has on its own line: the script is in the block's lines, and the header is no line of it.
+func aiReviewBlockIndicator(value string) bool {
+	return aiReviewBlockHeader.MatchString(value)
+}
+
+// aiReviewShellWords returns the shell words of one line of a run: script, the quotes of a quoted word
+// removed: no word of the scripts this test reads holds a space, so splitting on spaces keeps every path
+// whole, and a path is quoted.
+func aiReviewShellWords(line string) []string {
+	words := aiReviewShellWord.FindAllString(line, -1)
+
+	for i, word := range words {
+		words[i] = strings.Trim(word, `"`)
+	}
+
+	return words
+}
+
+// aiReviewStepFields returns the keys of one step.
+func aiReviewStepFields(t *testing.T, step yamlread.Item) []yamlread.Entry {
+	t.Helper()
+
+	return aiReviewFields(t, step.Lines, "a step's keys")
+}
+
+// aiReviewUses returns the action one step uses, as written, and false when the step uses none. The value
+// is read as a scalar, so a version comment after the pin (" # v7.0.1") is no part of it.
+func aiReviewUses(t *testing.T, fields []yamlread.Entry) (string, bool) {
+	t.Helper()
+
+	uses, ok := aiReviewFind(fields, "uses")
+	if !ok {
+		return "", false
+	}
+
+	return aiReviewScalar(t, uses), true
+}
+
+// aiReviewText returns every text of e: its value and the lines of its block, joined by newlines.
 func aiReviewText(e yamlread.Entry) string {
 	texts := []string{e.Value}
 	for _, line := range e.Block {
@@ -956,8 +548,7 @@ func aiReviewText(e yamlread.Entry) string {
 	return strings.Join(texts, "\n")
 }
 
-// aiReviewWithFields returns the entries of one step's with: block, and false
-// when the step has none.
+// aiReviewWithFields returns the entries of one step's with: block, and false when the step has none.
 func aiReviewWithFields(t *testing.T, fields []yamlread.Entry) ([]yamlread.Entry, bool) {
 	t.Helper()
 
@@ -969,8 +560,8 @@ func aiReviewWithFields(t *testing.T, fields []yamlread.Entry) ([]yamlread.Entry
 	return aiReviewFields(t, with.Block, "a step's with:"), true
 }
 
-// aiReviewWithScalar returns the value of key in one step's with: block, and
-// false when the step has no with: block or it does not set key.
+// aiReviewWithScalar returns the value of key in one step's with: block, and false when the step has no
+// with: block or it does not set key.
 func aiReviewWithScalar(t *testing.T, fields []yamlread.Entry, key string) (string, bool) {
 	t.Helper()
 
@@ -986,68 +577,4 @@ func aiReviewWithScalar(t *testing.T, fields []yamlread.Entry, key string) (stri
 	}
 
 	return "", false
-}
-
-// aiReviewEnvValue returns the value the env: entry sets for name, as written on
-// its line and without a trailing comment, and false when it sets none. A step's
-// env: names its variables in upper case, which yamlread.Mapping refuses as keys,
-// so this reads the block's lines as written.
-func aiReviewEnvValue(env yamlread.Entry, name string) (string, bool) {
-	for _, line := range env.Block {
-		key, value, ok := strings.Cut(line.Text, ":")
-		if !ok || key != name {
-			continue
-		}
-
-		value = strings.TrimSpace(value)
-		if i := strings.Index(value, " #"); i >= 0 {
-			value = strings.TrimSpace(value[:i])
-		}
-
-		return value, true
-	}
-
-	return "", false
-}
-
-// aiReviewPermissions returns the permissions the mapping lines declare at
-// where, and fails on a scope but contents and pull-requests and on a value but
-// read, so no step of the workflow can write with GITHUB_TOKEN.
-func aiReviewPermissions(t *testing.T, lines []yamlread.Line, where string) map[string]string {
-	t.Helper()
-
-	entry, ok := aiReviewEntry(t, lines, "permissions")
-	if !ok {
-		t.Errorf("%s: %s declares no permissions:, so it takes the repository's default token permissions", aiReviewWorkflowPath, where)
-
-		return nil
-	}
-
-	scopes := map[string]string{}
-
-	switch {
-	case entry.Value == "{}":
-		// Declared and empty: the workflow grants nothing.
-		return scopes
-	case entry.Value != "":
-		t.Errorf("%s: line %d: %s: permissions: %q is not a block of scope: value pairs", aiReviewWorkflowPath, entry.Num, where, entry.Value)
-
-		return scopes
-	}
-
-	for _, scope := range aiReviewFields(t, entry.Block, where+": permissions:") {
-		if scope.Key != "contents" && scope.Key != "pull-requests" {
-			t.Errorf("%s: line %d: %s: permissions: grants %s: %s; the job token reads the repository and the pull request, and nothing else (ADR 0033)", aiReviewWorkflowPath, scope.Num, where, scope.Key, scope.Value)
-
-			continue
-		}
-
-		if scope.Value != "read" {
-			t.Errorf("%s: line %d: %s: permissions: sets %s: %s, want read: the review is written with the App's token, never with GITHUB_TOKEN (ADR 0033)", aiReviewWorkflowPath, scope.Num, where, scope.Key, aiReviewScalar(t, scope))
-		}
-
-		scopes[scope.Key] = aiReviewScalar(t, scope)
-	}
-
-	return scopes
 }

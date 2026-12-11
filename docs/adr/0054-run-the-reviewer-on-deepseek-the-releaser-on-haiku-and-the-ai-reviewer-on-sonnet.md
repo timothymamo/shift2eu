@@ -112,3 +112,8 @@ Claude Code roles ask by alias (`opus`), so the releaser does too, rather than p
 - Amended (2026-12-10, issue #916): `dev/pi-tester.sh`, `dev/vm-pi-tester.sh`, `make vm-pi-tester` and
   `dev/lima.yaml` moved to agents-host, the repository the VM is now built from, and were removed from this
   repository; the installed wrapper on the VM now comes from agents-host. The decision stands.
+- Amended (2026-12-11, issue #949): the GitHub AI reviewer is agent-ci's (`timothymamo/agent-ci`, ADR 0033's
+  amendment of that date), and `ci/aireview`, with `review.Model`, was removed from this repository. It still
+  asks Claude Sonnet 5.5: agent-ci's default model is `claude-sonnet-5-5` and the caller sets no `model:`
+  input, so a change of model now takes effect with the merge of the Renovate pull request that moves
+  agent-ci's pin, or of a `model:` input in `.github/workflows/ai-review.yml`. The decision stands.

@@ -4,8 +4,9 @@
 // first on PATH.
 //
 // TestInstallClaudeCodeRefusesUnverifiedPackages runs
-// .github/scripts/install-claude-code.sh, the installer of the AI reviewer's
-// Claude Code CLI (PRD #161 milestone 4, ADR 0033), with a fake npm that serves
+// .github/scripts/install-claude-code.sh, the installer of the scheduled audit's
+// Claude Code CLI (ADR 0040; first written for the AI reviewer, PRD #161
+// milestone 4, which moved to agent-ci in issue #949), with a fake npm that serves
 // a tarball built at run time and the npm sha512 integrity of its bytes. The
 // cases pin what the installer refuses - a package that is not an exact version
 // of a platform package, an integrity that is not an npm sha512-<base64> value,

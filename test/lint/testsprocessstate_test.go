@@ -18,15 +18,12 @@ import (
 // and the CLI takes its inputs from flags.
 //
 // The group holds for every test of the module and for every other file a test
-// could hand the change to, and is dropped in three places, each with its own
-// linters.exclusions.rules entry, and once for one call in a fourth (below): test/lint and test/architecture set the go
+// could hand the change to, and is dropped in two places, by one
+// linters.exclusions.rules entry, and once for one call in a third (below): test/lint and test/architecture set the go
 // command's own variables (GOCACHE, GOFLAGS, HOME) on purpose, in a test binary of
-// their own, to run the go command in a known environment, and the AI reviewer's
-// claudecli_test.go (PRD #161 milestone 4, ADR 0033) sets ANTHROPIC_API_KEY and a
-// variable of its own in the process's environment in the one test that proves
-// the Claude Code CLI inherits none of it, with no parallel test beside it. That
-// exception is that one file: every other file of the library, its tests
-// included, is held to the group. The fourth exclusion is no file's blanket drop
+// their own, to run the go command in a known environment. (The AI reviewer's
+// claudecli_test.go was a third place until ci/aireview went to agent-ci, issue
+// #949.) The third exclusion is no file's blanket drop
 // but one call: ci/auditexec/main.go passes os.Chdir to run (issue #277, round G,
 // ADR 0040's model-job amendment), which changes into the audit's fixed work directory
 // before it execs a line, so processStateCallException allows that one expression
@@ -275,24 +272,13 @@ func processStateSelectorFindings(t *testing.T, files []goFile) []finding {
 	return found
 }
 
-// aiReviewerEnvTestFile is the one file of the AI reviewer's library the group
-// tests-no-process-state is dropped in (PRD #161 milestone 4, ADR 0033):
-// claudecli_test.go's env test sets ANTHROPIC_API_KEY and a variable of its own
-// in the process's environment, to prove that the Claude Code CLI inherits
-// neither, and runs no parallel test beside it. The library's other files change
-// no process state, so they are held to the group.
-const aiReviewerEnvTestFile = "ci/aireview/internal/review/claudecli_test.go"
-
 // processStateScope reports whether the group tests-no-process-state holds for the
 // file at rel, a slash-separated path from the module root: it holds everywhere
 // but in the two harnesses under test/, which set the go command's own variables
-// on purpose, and in the AI reviewer's claudecli_test.go, whose env test sets an
-// ANTHROPIC_API_KEY in the process's environment to prove that the Claude Code CLI
-// inherits none of it, as the group's linters.exclusions.rules entries say.
+// on purpose, as the group's linters.exclusions.rules entry says.
 func processStateScope(rel string) bool {
 	return !strings.HasPrefix(rel, "test/lint/") &&
-		!strings.HasPrefix(rel, "test/architecture/") &&
-		rel != aiReviewerEnvTestFile
+		!strings.HasPrefix(rel, "test/architecture/")
 }
 
 // auditExecChdirFile, auditExecChdirExpr and auditExecChdirCalls are the group's

@@ -136,18 +136,18 @@ Arrows are imports. They point inwards only:
   imports nothing (`sitefront-test-doc`, as `browser-smoke-test-doc` holds `test/browser`'s).
 - **The other CI tooling** is no part of the product either: main packages under `ci/`, which Go refuses
   to import, with their libraries under `internal/` directories that Go's internal rule keeps out of reach
-  of `cmd/` and `internal/`, each held to named standard packages by strict rules of its own. `ci/aireview`
-  is the AI reviewer's workflow program (`ai-reviewer-main`, `ai-reviewer-is-standard-library`, ADR 0033).
-  It asks the model through `ci/internal/claudecode`, the Claude Code CLI launcher it shares with the
-  scheduled audit (issue #277, ADR 0040): one `claude -p` run with the model, the built-in tools and the
-  audit's launch (effort, settings file, permission mode `dontAsk` or `plan`, appended system prompt,
-  safe mode, directories, extra environment entries of an allow list of three names, PATH, streamed
-  transcript) as parameters, the
-  reviewer's launch every one's zero value, and an environment that inherits nothing. The launcher is held to
-  named standard packages (`claude-code-launcher`), only the reviewer's library and the audit's library
-  `ci/internal/audit` may import it (`claude-code-launcher-importers`), and the forbidigo groups `ai-reviewer-env` and
-  `ai-reviewer-one-process` hold in it as in the reviewer's library, which itself no longer imports `os`
-  or `os/exec`.
+  of `cmd/` and `internal/`, each held to named standard packages by strict rules of its own. The AI
+  reviewer is no program of this repository since issue #949: `.github/workflows/ai-review.yml` calls
+  `timothymamo/agent-ci`'s reusable workflow at a pinned commit (ADR 0033's amendment), and `ci/aireview`
+  went with it. `ci/internal/claudecode` is the scheduled audit's Claude Code CLI launcher (issue #277,
+  ADR 0040): one `claude -p` run with the model, the built-in tools and the audit's launch (effort,
+  settings file, permission mode `dontAsk` or `plan`, appended system prompt, safe mode, directories,
+  extra environment entries of an allow list of three names, PATH, streamed transcript) as parameters,
+  the plain launch (no tools) every one's zero value, and an environment that inherits nothing. The
+  launcher is held to named standard packages (`claude-code-launcher`), only the audit's library
+  `ci/internal/audit` may import it (`claude-code-launcher-importers`), and the forbidigo groups
+  `claude-code-launcher-env` and `claude-code-launcher-one-process` (named `ai-reviewer-env` and
+  `ai-reviewer-one-process` while the reviewer shared them) hold in it.
   `ci/claudecodepin` is the Claude Code pin check (issue #276, ADR 0033):
   `.github/workflows/claude-code-pin.yml` runs its job on every pull request and the check when the pin's
   paths change (issue #452), and it fails unless the npm registry publishes the pinned integrity for
@@ -665,7 +665,7 @@ target, with the `e2e` and `integration` tags (`strictcoverage_test.go`):
   empty allow list is what refuses every import. Its `doc.go` announces flags, the environment and a
   file; a future `os` import comes with a forbidigo group for its reads (the second property fails
   until it does), and any read of a named variable needs an exception decided in an ADR, as
-  `ai-reviewer-env`'s for `ci/aireview/main.go` (ADR 0033). The same commit drops the `os`
+  `audit-run-env`'s `os.LookupEnv` for `ci/auditrun/main.go` (ADR 0040). The same commit drops the `os`
   deny entry, as `check.AllowList` refuses a rule whose allow list allows a package its deny list
   names.
 - **`target-docs-are-pure`** (depguard, strict) holds `internal/adapter/target`, a `doc.go` with no
@@ -755,11 +755,8 @@ The group owns the writes: `testutil-no-env` and `cli-no-env-or-process` leave `
 `os.Unsetenv`, `os.Clearenv` and the `syscall` writes out, so no line is reported by two groups.
 Its first exclusion rule, `path: ^test/(?:lint|architecture)/`, drops it in those two harnesses, which call `t.Setenv` on
 purpose, in test binaries of their own, to run the go command in a known environment (`GOCACHE`,
-`GOFLAGS`, `HOME`). Its second, `path: ^ci/aireview/internal/review/claudecli_test\.go$`, drops it in
-that one file of the AI reviewer's library (PRD #161 milestone 4, ADR 0033): one test there sets
-`ANTHROPIC_API_KEY` and a variable of its own, with no parallel test beside it, to prove that the
-Claude Code CLI the reviewer runs inherits nothing of the process's environment. Every other file of
-the library, its other tests included, is held to the group. Everywhere else it holds: the application layer, the test helpers, the driving
+`GOFLAGS`, `HOME`). (A second rule dropped it in one test file of the AI reviewer's library, which
+went to `timothymamo/agent-ci` in issue #949.) Everywhere else it holds: the application layer, the test helpers, the driving
 adapters, the composition roots, and since the review of #153 the adapters', the domain's and the e2e
 tests too, so a future source adapter's test cannot set `AWS_PROFILE`. `TestTestsNoProcessStateProbe`
 runs the group on a probe module (`test/lint/testdata/testsprocessstate`) with a line on each

@@ -359,7 +359,7 @@ func TestSanitisationProblemsHostNameRule(t *testing.T) {
 			// provider namespace of Container Apps with "/" and its type
 			// directly after it is Azure's own vocabulary (PRD #552, issue
 			// #610), whatever case it is written in. The rule is the AI
-			// reviewer's scan's (ci/aireview/internal/review/scan.go,
+			// reviewer's scan's (agent-ci's ci/aireview/internal/review/scan.go,
 			// isAzureNamespace), so the fixture check needs no allow list
 			// entry for it.
 			name: "Azure Container Apps resource types",
@@ -614,9 +614,10 @@ func TestSanitisationProblemsHostNameRule(t *testing.T) {
 		},
 	}
 
-	// Issue #630: one case per delimiter the rule accepts, from the list both
-	// copies of it read, so a copy that drops a delimiter fails here as well as
-	// in the AI reviewer's scan test.
+	// Issue #630: one case per delimiter the rule accepts, from the list this
+	// copy reads (agent-ci's scan test reads its own copy of it at the pinned
+	// commit de248708, issue #949), so
+	// this copy dropping a delimiter fails here.
 	tests = append(tests, namespaceMayFollowDelimiterCases(t)...)
 
 	for _, tc := range tests {
@@ -630,11 +631,12 @@ func TestSanitisationProblemsHostNameRule(t *testing.T) {
 	}
 }
 
-// namespaceMayFollowDelimitersPath is the shared case list of the two copies of
-// namespaceMayFollow (issue #630): this package's copy, and the AI reviewer's in
-// ci/aireview/internal/review/scan.go, whose test,
-// ci/aireview/internal/review/scan_test.go, reads the same file through its own
-// parser. From this package's directory.
+// namespaceMayFollowDelimitersPath is the case list of this package's copy of
+// namespaceMayFollow (issue #630). The AI reviewer's copy, in agent-ci's
+// ci/aireview/internal/review/scan.go (timothymamo/agent-ci, issue #949), read
+// this same file until it moved there; at the pinned commit de248708 its
+// scan_test.go reads agent-ci's own copy of the list. From this package's
+// directory.
 const namespaceMayFollowDelimitersPath = "testdata/namespace_may_follow_delimiters.txt"
 
 // namespaceMarker is the resource type every record of the shared list holds:

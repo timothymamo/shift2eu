@@ -1,6 +1,6 @@
 // Pins the refusals of .github/scripts/install-claude-code.sh (issue #275), the installer of the Claude Code
-// CLI the AI reviewer asks its model through (PRD #161 milestone 4, ADR 0033), which .github/workflows/ai-review.yml
-// runs before any secret is in a step's environment.
+// CLI the scheduled audit runs (ADR 0040), which .github/workflows/scheduled-security-audit.yml runs before any
+// secret is in a step's environment (.github/workflows/ai-review.yml ran it too until issue #949).
 //
 // The installer's contract, run as `install-claude-code.sh <directory> <platform package>@<X.Y.Z> <integrity>`:
 //

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Installs the Claude Code CLI the AI reviewer asks its model through (PRD #161 milestone 4, ADR 0033)
-# and the scheduled audit runs (ADR 0040), run by each workflow's install step before any secret is in a
+# Installs the Claude Code CLI the scheduled audit runs (ADR 0040; the AI reviewer ran it too until it
+# moved to agent-ci, issue #949), run by the audit workflow's install step before any secret is in a
 # step's environment:
 #
 #   install-claude-code.sh <directory> <platform package>@<X.Y.Z> <sha512-... npm integrity>
