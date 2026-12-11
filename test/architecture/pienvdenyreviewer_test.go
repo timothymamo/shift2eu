@@ -21,13 +21,16 @@
 package architecture_test
 
 import (
+	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // piRoleMarker is the variable the wrapper sets for the role it was started with (issue #784):
@@ -1760,38 +1763,34 @@ func TestPiEnvDenyExtensionFailsClosedWithoutTheReviewersList(t *testing.T) {
 	}
 }
 
-// TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes pins the cost of the lists at the bound the extension still
-// matches (issue #777, the audit's L1 and L2): a bash command of exactly 32 KB is run past every pattern of `patterns`
-// and of `reviewerPatterns`, so a pattern whose cost grows with the square of the command's length - the prefix
-// patterns with a run of optional groups before a word, the `systemctl` and `make` patterns with their repeated
-// separators - is the agent's call waiting for seconds on a command an instruction, or a minified JSON file, fills
-// with one character. The auditor measured about 9 s for the reviewer's patterns alone on a command of single quotes;
-// the length check of issue #540 refuses the commands past 32 KB, and 32 KB is the length the extension still has to
+// TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes pins what both lists of .pi/deny-env-printing.json answer at
+// the bound the extension still matches (issues #777 and #939): a bash command of exactly 32 KB is run past every
+// pattern of `patterns` and of `reviewerPatterns`, so the answer the extension gives a command an instruction, or a
+// minified JSON file, fills with one repeated character is held to the one it gives it today, refuse or allow. The
+// length check of issue #540 refuses the commands past 32 KB, and 32 KB is the length the extension still has to
 // answer in.
 //
-// The test held all patterns together at 1000 ms of wall clock over each command until issue #866: a linear list
-// reached that bound under load with no pattern changed (1090 to 1325 ms). It now asks piQuadraticPatterns
-// (pienvdenycost_test.go) about every pattern of both lists, since the extension runs both for the reviewer, in CPU
-// time relative to a reference match measured beside it (piPatternCostReference, one reference unit, about 25 ms on the
-// VM) and on the best of piPatternCostRounds (5) runs per pattern and piPatternCostTotalRounds (3) per whole list.
-// A pattern fails when its time over a command is above
-// piPatternCostFloor (4 units, about 100 ms on the VM), judged only when the best of five is still above it, and grows more than piPatternCostRatio (8) times from the command
-// cut at 8 KiB to all 32 KiB, where a linear pattern grows 4 times and a quadratic one 16. A command fails when the
-// whole list over it takes more than piPatternCostTotal (40 units, about 1000 ms on the VM), the bound on the sum this
-// test held before; today's slowest is about 140 ms. That bound on an agent's wait is relative to the machine: about 1 s
-// on the VM, where the refusal runs, and the test log prints each run's unit, so a VM unit well above 30 ms shows the
-// absolute bound moved with it. Load and a slower runner, which stretch the pattern and the
-// reference alike, leave both verdicts alone. The one pattern of the list at issue #866 that was quadratic, the gh auth
-// status token pattern, was a named exception to the growth check, counted in the sum and held under its own ceiling;
-// issue #880 bounded the run it reads at 512 characters, so the pattern is linear, the exception is gone
-// (piPatternCostExceptions) and no case of this test judges it at the floor: a regression is caught by the ratio
-// TestPiGhAuthStatusTokenPatternIsLinear reads at a quarter of the floor (pienvdenycost_test.go). Node is started as
-// the extension's cases start it, so a machine without the node the extension needs skips
-// here for the same reason.
-func TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
+// The inputs are the ones the cost test of issue #866 measured, kept because they are what a later edit to a pattern can
+// turn into a shape whose cost grows faster than the command: a command of one repeated character is what every prefix
+// and separator pattern backtracks over, and each block below adds one input per pattern shape the rows of issue #815
+// widened, so a pattern that stops reading one of them changes an answer here.
+//
+// What this test no longer does is measure the time those answers take (issue #939). Until then it handed the same cases
+// to piQuadraticPatterns, which timed every pattern over every case in node and refused a pattern whose time grew more
+// than eightfold from the command cut at 8 KiB to all of it; that was a timing measurement on a default test run, and it
+// failed under load with no pattern changed (issues #866, #893). The shape of the patterns is now read instead
+// (TestPiEnvDenyPatternsHaveNoSuperLinearShape, pienvdenycost_test.go), and no clock is read here: the answer a regular
+// expression gives a command is a property of the pattern and the command alone.
+//
+// Each answer is read twice, by the two engines that matter: Go's RE2, which the tables of this file read the list with,
+// and node's RegExp, which is the engine pi compiles the list with (deny-env-printing.ts, `new RegExp(p)`). The two agree
+// on the list's syntax (TestPiEnvDenyListPatternsUseTheNarrowestSyntax) and on these commands, and the node run is what
+// says so for these 32 KiB inputs rather than assuming it: a later pattern or case where they differ fails here instead
+// of pinning Go's answer as pi's. node answers with `RegExp.test` and nothing else - no clock is read there either - and
+// it is the node the extension's own cases run on (piNodePathThatRunsTheCases), which skips or fails as the other node
+// checks do where the machine has none.
+func TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 	t.Parallel()
-
-	nodePath := piToolCallNode(t)
 
 	data := readRepositoryFile(t, piEnvDenyListPath)
 
@@ -1942,45 +1941,193 @@ func TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 		{name: "gh auth status and a token cluster repeated", command: piCommandAtTheLimit("gh auth status -th ")},
 	}
 
-	patterns := slices.Concat(list.Patterns, list.ReviewerPatterns)
-	check := piQuadraticPatterns(t, nodePath, patterns, piPatternCostExceptions, cases, piPatternCostFloor)
+	// refused are the cases of the table below the lists refuse, by name: the answer the extension gives that command,
+	// which is what a caller sees. An entry that is no case's name fails the check below it, so a name this list spells
+	// another way is caught rather than silently pinning nothing. The answers were recorded from today's lists at issue
+	// #939, which replaced the measured check of issue #866 with the shape check, and kept as behaviour: the rows of
+	// issue #815 each wrote an input a pattern reads, and the ones a pattern refuses are the inputs those patterns are
+	// written for.
+	refused := []string{
+		"a BASH_ALIASES subscript",
+		"a BASH_CMDS assignment",
+		"a backtick after the git word",
+		"a brace expansion after a gh group",
+		"a brace expansion start repeated",
+		"a braced BASH_CMDS subscript",
+		"a braced expansion after the git word",
+		"a dashed git word",
+		"a dollar after the git word",
+		"a dollar and a quote repeated",
+		"a git word and a backslash repeated",
+		"a git word and a double quote repeated",
+		"a git word with a parameter",
+		"a git word with an empty quote",
+		"a home assignment repeated",
+		"a locale quote repeated",
+		"a make target with an empty quote",
+		"a parameter as the command word repeated",
+		"a quote behind the git word repeated",
+		"a quote, a slash and a dashed git word",
+		"a quoted parameter as the command word repeated",
+		"an ANSI-C quote start repeated",
+		"an assignment of git's config environment repeated",
+		"find -exec env repeated",
+		"gh agent-task repeated",
+		"gh at repeated",
+		"gh auth repeated",
+		"gh auth status and a token cluster repeated",
+		"gh auth status repeated",
+		"gh codespace repeated",
+		"gh copilot repeated",
+		"gh cs repeated",
+		"gh discussion repeated",
+		"gh event repeated",
+		"gh extensions repeated",
+		"gh repo with a repository option",
+		"gh skill repeated",
+		"gh's two-letter alias",
+		"git -c include. repeated",
+		"git -c repeated",
+		"git and its option dash",
+		"git branch --abbrev",
+		"git branch --merged",
+		"git branch --merged main",
+		"git branch and a bare end-of-options",
+		"git branch and an abbreviated no-value option",
+		"git config --global repeated",
+		"git config --unset repeated",
+		"git config and a quote",
+		"git credential repeated",
+		"git diff --output= repeated",
+		"git fsck and an abbreviated option",
+		"git hash-object and a dash repeated",
+		"git log --output repeated",
+		"git repeated",
+		"git worktree and a quote",
+		"make repeated",
+		"sudo repeated",
+		"systemctl repeated",
+		"systemctl with an unterminated expansion repeated",
+	}
 
-	// node answers a time for every pair the check measures, so a run that timed nothing cannot pass for a list with
-	// nothing to report (issue #866, the review's finding 3).
-	if want := len(patterns) * len(cases); check.measured != want {
-		t.Errorf("the check measured %d pattern/case pairs of both lists, and it has to measure %d, every pattern over every case: a run that measured fewer reports no violation for the pairs it skipped, which is how a quadratic pattern stays in the list (issue #866)",
-			check.measured, want)
+	names := make([]string, 0, len(cases))
+	for _, tc := range cases {
+		names = append(names, tc.name)
+	}
+
+	piEnvDenyUniqueRows(t, "TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes' cases", names)
+	piEnvDenyUniqueRows(t, "TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes' refused", refused)
+
+	for _, name := range refused {
+		if !slices.Contains(names, name) {
+			t.Fatalf("the refused list names the case %q, and the table holds no such case: a name one character off the row's pins nothing of the command it was written for (issue #939)", name)
+		}
+	}
+
+	// Both lists, in the order the extension compiles them: the shared patterns and then the reviewer's.
+	patterns := make([]*regexp.Regexp, 0, len(list.Patterns)+len(list.ReviewerPatterns))
+
+	for _, source := range slices.Concat(list.Patterns, list.ReviewerPatterns) {
+		re, err := regexp.Compile(source)
+		if err != nil {
+			t.Fatalf("%s: %q is no regular expression: %v", piEnvDenyListPath, source, err)
+		}
+
+		patterns = append(patterns, re)
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			for _, violation := range check.violations {
-				if violation.caseName != tc.name {
-					continue
-				}
-
-				switch violation.kind {
-				case piPatternGrowthKind:
-					t.Errorf("the pattern %q of %s's %s takes %.2f reference units over this command cut at %d characters and %.2f over all %d (%s), best of %d runs each, a ratio of %.2f: a pattern is held under a ratio of %.0f once it takes more than %.0f units (one unit was %.1f ms between this pattern's runs). The extension matches every pattern of both lists before it decides, so a pattern whose cost grows with the square of the command's length stalls the agent's call on a command an instruction fills (issue #777, the audit's L1 and L2, issue #866)",
-						violation.pattern, piEnvDenyListPath, piPatternListOf(list, violation.pattern),
-						violation.short, piPatternCostShortLength, violation.long, len(tc.command), tc.name,
-						piPatternCostRounds, violation.long/violation.short, piPatternCostRatio, piPatternCostFloor, violation.reference)
-				case piPatternExceptionKind:
-					t.Errorf("the pattern %q of %s's %s is exempt from the growth check with a ceiling of %.0f reference units, and takes %.2f units over this command cut at %d characters and %.2f over all %d (%s), best of %d runs each (one unit was %.1f ms between this pattern's runs): an exemption holds a pattern under its own ceiling rather than under none, so a pattern over it is the growth the exception was meant to leave out of the report (issue #866, the review's finding 1)",
-						violation.pattern, piEnvDenyListPath, piPatternListOf(list, violation.pattern), piPatternCostExceptions[violation.pattern],
-						violation.short, piPatternCostShortLength, violation.long, len(tc.command), tc.name, piPatternCostRounds, violation.reference)
-				case piPatternTotalKind:
-					t.Errorf("the patterns of %s take %.2f reference units together over this command at %d characters, best of %d runs (one unit was %.1f ms between this case's runs): the whole list is held under %.0f units, the bound of 1000 ms it had before issue #866 and keeps so a list that is linear and slow together still fails (issue #866)",
-						piEnvDenyListPath, violation.long, len(tc.command), piPatternCostTotalRounds, violation.reference, piPatternCostTotal)
-				default:
-					t.Errorf("the check answers the kind %q for a violation of this case, which is none of %q, %q nor %q (issue #866)",
-						violation.kind, piPatternGrowthKind, piPatternExceptionKind, piPatternTotalKind)
-				}
+			matched := piEnvDenyMatches(patterns, tc.command)
+			if got, want := len(matched) > 0, slices.Contains(refused, tc.name); got != want {
+				t.Errorf("the two lists of %s refuse %t the %d-character command %q, want %t: the extension runs every pattern of both lists before it allows a command, and this case is the input one of the patterns reads, so an answer that moved is a pattern that stopped reading - or started reading - the shape the row of issue #815 wrote it for (issue #777, issue #939). The lists holding a matching pattern are: %v",
+					piEnvDenyListPath, got, len(tc.command), tc.name, want, piPatternListsOf(list, matched))
 			}
 		})
 	}
+
+	// node compiles the list with JavaScript's RegExp and pi runs it, so the answers Go read above are held to node's over
+	// the same commands: the same match or no match for every case, and the answer the refused list pins (issue #939). A
+	// subtest of its own is what a machine without node skips, so the answers Go read are still checked there.
+	t.Run("node answers the cases as Go does", func(t *testing.T) {
+		commands := make([]string, 0, len(cases))
+
+		for _, tc := range cases {
+			commands = append(commands, tc.command)
+		}
+
+		answers := piEnvDenyNodeAnswers(t, piNodePathThatRunsTheCases(t), slices.Concat(list.Patterns, list.ReviewerPatterns), commands)
+
+		for i, tc := range cases {
+			want := slices.Contains(refused, tc.name)
+			if answers[i] != want {
+				t.Errorf("node's RegExp, which pi compiles the two lists of %s with, answers %t for the %d-character command %q, want %t: this command's answer is pinned from the lists the extension runs, so a case the two engines read differently is a case whose answer this file cannot pin - narrow the pattern to the syntax both read the same way (TestPiEnvDenyListPatternsUseTheNarrowestSyntax) or drop the case (issue #939)",
+					piEnvDenyListPath, answers[i], len(tc.command), tc.name, want)
+			}
+		}
+	})
+}
+
+// piEnvDenyNodeAnswersScript is the program node runs for the 32 KiB answers: it compiles each pattern of the list as the
+// extension does, `new RegExp(source)`, and answers, per command, whether any pattern matches it. Its one argument is the
+// path of a JSON file holding the patterns and the commands, and it writes its answer as a JSON array of booleans on
+// stdout. It reads no clock: the answer is a property of the pattern and the command alone (issue #939).
+const piEnvDenyNodeAnswersScript = `
+const { readFileSync } = await import("node:fs");
+
+const doc = JSON.parse(readFileSync(process.argv[1], "utf8"));
+const patterns = doc.patterns.map((source) => new RegExp(source));
+const answers = doc.commands.map((command) => patterns.some((pattern) => pattern.test(command)));
+process.stdout.write(JSON.stringify(answers));
+`
+
+// piEnvDenyNodeAnswers returns, for each command, whether any pattern matches it according to node's RegExp: the answer
+// the extension gives the command, which is what a caller sees (issue #939). Everything is an argument of the program,
+// so no shell runs and no pattern or command is built into its text.
+func piEnvDenyNodeAnswers(t *testing.T, nodePath string, patterns, commands []string) []bool {
+	t.Helper()
+
+	document, err := json.Marshal(struct {
+		Patterns []string `json:"patterns"`
+		Commands []string `json:"commands"`
+	}{Patterns: patterns, Commands: commands})
+	if err != nil {
+		t.Fatalf("build the document node reads: %v (issue #939)", err)
+	}
+
+	path := filepath.Join(t.TempDir(), "answers.json")
+	if err := os.WriteFile(path, document, 0o600); err != nil {
+		t.Fatalf("write the document node reads: %v (issue #939)", err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, nodePath, "--input-type=module", "-e", piEnvDenyNodeAnswersScript, path)
+	cmd.Dir = repositoryRoot(t)
+	cmd.Env = piNodeEnv()
+
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		t.Fatalf("node did not answer the %d commands before the timeout: %v\n%s (issue #939)", len(commands), ctx.Err(), out)
+	}
+
+	if err != nil {
+		t.Fatalf("node could not answer the %d commands, which is a broken node rather than a broken list: %v\n%s (issue #939)", len(commands), err, out)
+	}
+
+	var answers []bool
+	if err := json.Unmarshal(out, &answers); err != nil {
+		t.Fatalf("node answered %q, which is no JSON array of answers: %v (issue #939)", out, err)
+	}
+
+	if len(answers) != len(commands) {
+		t.Fatalf("node answered %d of the %d commands: an answer for a command it did not read, or none for one it did, pins nothing (issue #939)", len(answers), len(commands))
+	}
+
+	return answers
 }
 
 // piPatternListOf names the list of .pi/deny-env-printing.json a pattern of the cost test came from, so a failure
@@ -1996,6 +2143,21 @@ func piPatternListOf(list piEnvDenyList, pattern string) string {
 	default:
 		return "patterns"
 	}
+}
+
+// piPatternListsOf names the list of .pi/deny-env-printing.json each matching pattern came from, once per list, so a
+// failure that prints a handful of patterns of a few thousand characters each says which array to look in instead.
+func piPatternListsOf(list piEnvDenyList, patterns []string) []string {
+	lists := make([]string, 0, 2)
+
+	for _, pattern := range patterns {
+		name := piPatternListOf(list, pattern)
+		if !slices.Contains(lists, name) {
+			lists = append(lists, name)
+		}
+	}
+
+	return lists
 }
 
 // piCommandAtTheLimit returns unit repeated to the extension's 32 KB bound, cut there: the case's command is one the

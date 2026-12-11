@@ -840,7 +840,9 @@ not hold, and patterns that took seconds on a command of the length the extensio
   `'g'` repeated 10.8 s, `systemctl ` repeated 0.62 s, `systemctl ${` repeated 0.55 s, `make ` repeated 0.13 s;
   outside the test, `&` repeated 30.5 s and `"`, `;`, a backtick, `(` or `{` repeated 17 to 20 s. After it, on a
   machine at load average 38 on 8 CPUs: 87 to 136 ms, 33 to 42 ms, 33 to 35 ms, 56 to 80 ms, 62 to 72 ms and 11 to
-  15 ms, and 49 to 121 ms for the separators outside the test.
+  15 ms, and 49 to 121 ms for the separators outside the test. *Superseded by the 2026-12-11 amendment (issue
+  #939) below: the test is `TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes`, which holds each command's
+  answer and no time, and the cost bound is a static shape check.*
 - **Why it was quadratic, and the fix.** Each pattern is tried from every position, and an attempt that starts at
   a separator walked on to the end of the line:
   - the command word's path prefix `(\S*/)?` read every following non-space character looking for a `/`. It is
@@ -976,7 +978,8 @@ still allowed and claims of `reviewerReason` and this record the list did not ho
   32 ms, `systemctl ` 46 ms, `systemctl ${` 45 ms, `make ` 10 ms, `&` 54 ms, `(` 52 ms, `)` 55 ms, `{` 38 ms, a
   backtick 38 ms, `;` 54 ms, `|` 38 ms, `$(` 29 ms, `""` 49 ms, `sudo ` 23 ms, `git ` 13 ms, `find -exec `
   16 ms, `jq ` 15 ms, `cat ` 12 ms, `otelcol ` 7 ms, `find -exec env ` 22 ms, `$'` 26 ms and `x=` 7 ms: the
-  slowest is under a sixth of the 1000 ms bound. No group repeat exceeds eight.
+  slowest is under a sixth of the 1000 ms bound. No group repeat exceeds eight. *Superseded as a bound by the
+  2026-12-11 amendment (issue #939) below; the figures stay as measured.*
 - **What `reviewerReason` claims.** The list guards the bash tool only. A file write through pi's edit or write
   tool is the reviewer's prompt's to prevent, and `reviewerReason` now says so instead of claiming the list
   keeps the working tree unwritten; it also says that the list matches patterns and so misses some spellings
@@ -1061,7 +1064,8 @@ it is in `reviewerPatterns` and `reviewerReason`, in `.pi/deny-env-printing.json
   `cat ` 9 ms, `make ` 8 ms, `git -` 7 ms, `otelcol ` 5 ms, `git branch ` 4 ms, `x=` 4 ms, `git branch -- `
   4 ms, `git branch --no-` 3 ms, `git branch --merged ` 3 ms, `git branch --abbrev ` 3 ms,
   `git branch --merged main ` 3 ms, `gh repo -R o/r ` 2 ms: the slowest is about a twentieth of the 1000 ms
-  bound. No group repeat exceeds eight. The new shapes (`'/git-`, `git-`, `git -`, `git branch -- `,
+  bound (*superseded as a bound by the 2026-12-11 amendment, issue #939, below; the figures stay as measured*).
+  No group repeat exceeds eight. The new shapes (`'/git-`, `git-`, `git -`, `git branch -- `,
   `git branch --no-`, `git branch --merged `, `git branch --abbrev `, `git branch --merged main `,
   `gh repo -R o/r `) were measured once, by hand: they are not inputs of the 32 KB cost test, so no test
   fails if a later pattern makes one of them slow.
@@ -1516,7 +1520,7 @@ below: the status token pattern is linear now, and its 512-character bound is th
     beside a subscript scanner bounded at 512 characters. Measured at 32 KiB, both lists, Node 26.13.1, the
     most of three runs: `git ` 178 ms (still the slowest), `gh at ` 81 ms, `${BASH_CMDS[` 9 ms,
     `BASH_ALIASES[` 3 ms; `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes` passes with the bound
-    unchanged.
+    unchanged. *Superseded as a bound by the 2026-12-11 amendment (issue #939) below.*
   - `reviewerReason` names each of these, and the sixth round's accepted false refusals below.
   - *Accepted false refusals, sixth round.* For the reviewer: a quoted word of letters and dashes right after
     one of those git group verbs and its options, even a value or a read (`git config -f 'file' --list`,
@@ -1532,7 +1536,8 @@ below: the status token pattern is linear now, and its 512-character bound is th
     is still the costliest (62 ms of `git `); the two new patterns cost at most 8 ms (`hash ` and `alias `
     repeated), the widened git, gh and eight-option patterns at most 2 ms on any input (`git -c `). A first draft of the alias and hash patterns let a quote
     open their match and took 1.4 s on a line of single quotes; their leading class now leaves quotes out.
-    The slowest input is about a ninth of the 1000 ms bound; no group repeat exceeds eight.
+    The slowest input is about a ninth of the 1000 ms bound; no group repeat exceeds eight. *Superseded as a
+    bound by the 2026-12-11 amendment (issue #939) below; the figures stay as measured.*
   - *Still open after issue #815's sixth round* (allowed for the reviewer, no row; each is rated low by the
     final audit because it writes no ref, pull request or VM state, or needs a spelling no review uses, and
     keeping it unmade is the prompt's rule; the general list above, *Still open, and why*, holds too: plain
@@ -1598,7 +1603,8 @@ below: the status token pattern is linear now, and its 512-character bound is th
     74 ms, `git config '` 74 ms, `gh auth ` 65 ms, `gh auth -h x ` 38 ms, `git credential ` 35 ms,
     `git credential -x ` 29 ms, `git -c x credential ` 27 ms, `hash ` 10 ms, `${BASH_CMDS[` 8 ms,
     `BASH_CMDS["]"` 6 ms, `hash -"r` 6 ms. The three patterns this round changes or adds cost at most 8 ms
-    on any of them (`hash ` repeated); no group repeat exceeds eight.
+    on any of them (`hash ` repeated); no group repeat exceeds eight. *Superseded as a bound by the 2026-12-11
+    amendment (issue #939) below; the figures stay as measured.*
   - *Still open after issue #815's seventh round* (allowed for the reviewer, no row; the sixth round's list
     above holds as written):
     - A `hash` cluster with more than sixteen letters, quotes or backslashes before its `p`
@@ -1642,6 +1648,7 @@ below: the status token pattern is linear now, and its 512-character bound is th
     `gh auth status -h x ` 205 ms, `gh auth status ` 144 ms, `make ` 140 ms, `"/usr/bin/git" ` 102 ms,
     `"/` 78 ms, `"/usr/bin/make" ` 31 ms, `"/usr/bin/" ` 27 ms, `'/usr/` 23 ms, `\/` 12 ms. The credential
     pattern costs at most 30 ms on any of them (`gh auth status ` repeated); no group repeat exceeds eight.
+    *Superseded as a bound by the 2026-12-11 amendment (issue #939) below; the figures stay as measured.*
   - *Still open after issue #815's eighth round* (allowed for the reviewer, no row; the sixth and seventh
     rounds' lists above hold as written; both rated low by the last audit):
     - A `BASH_CMDS` or `BASH_ALIASES` subscript over 512 characters inside `${…}`
@@ -1685,7 +1692,8 @@ below: the status token pattern is linear now, and its 512-character bound is th
     80 ms (the shared gh-token pattern 46 ms of it), `gh auth ` 59 ms, `"` 43 ms, single quotes 43 ms,
     `"/bin/bash" -c ` 37 ms, `'"\` 29 ms, `gh auth status -th ` 24 ms, `sudo ` 20 ms, `"bash" -c ` 18 ms,
     `"/usr/bin/sudo" -u x ` 12 ms, `"/usr/bin/timeout" 5 ` 9 ms, `"/usr/bin/xargs" -a f ` 8 ms. No group repeat
-    exceeds eight.
+    exceeds eight. *Superseded as a bound by the 2026-12-11 amendment (issue #939) below; the figures stay as
+    measured.*
   - *Still open after issue #815's ninth round*: no further fix round (the maintainer's stopping rule, 2026-12-02:
     a regex deny list never reaches zero gaps). The sixth, seventh and eighth rounds' lists above hold as written.
     - L1, brace-built commands such as `{/usr/bin/git,push}`: refused by the brace patterns, no gap; noted only.
@@ -1716,7 +1724,8 @@ below: the status token pattern is linear now, and its 512-character bound is th
   66 ms, `gh api x '|' ` 64 ms, `git log '--output' ` 41 ms, every other input 11 ms or less (`read -d '' `
   11 ms, `read -p ` 4 ms, `read ` 3 ms, `printf -v ` 2 ms). The three patterns this round changes or adds
   cost at most 28 ms on any of them; the slowest input is still about a seventh of the 1000 ms bound. No
-  group repeat exceeds eight, and no repeat inside a repeated group exceeds 120.
+  group repeat exceeds eight, and no repeat inside a repeated group exceeds 120. *Superseded as a bound by the
+  2026-12-11 amendment (issue #939) below; the figures stay as measured.*
 - **Measured at the limit, final audit.** Every input of
   `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes` (69) and twelve shapes the final audit's patterns
   read, both lists, Node 26.13.1, the most of three runs at load average 0.3 to 2.6 on 8 CPUs: `git {`
@@ -1728,7 +1737,8 @@ below: the status token pattern is linear now, and its 512-character bound is th
   512 characters from each `git` or `gh` word and then steps back over them, so it is the costliest pattern
   of both lists on a line of git words; the slowest input is about a seventh of the 1000 ms bound. No group
   repeat exceeds eight, and no repeat inside a repeated group exceeds 120 (Go's RE2 refuses a nested count
-  above 1000, which is why the brace pattern's runs between quoted strings stop at 120).
+  above 1000, which is why the brace pattern's runs between quoted strings stop at 120). *Superseded as a bound
+  by the 2026-12-11 amendment (issue #939) below; the figures stay as measured.*
 - **Measured at the limit, third round.** Every input of
   `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes` (62) and fifteen shapes the third round's
   patterns read, both lists, Node 26.13.1, the most of three runs at load average 0.7 to 2.2 on 8 CPUs: `;`
@@ -1737,7 +1747,8 @@ below: the status token pattern is linear now, and its 512-character bound is th
   31 ms, `git -x ` 31 ms, `git -c ` 30 ms, `git a ` 30 ms, `gh a ` 30 ms, `$(` 30 ms, `"$x" ` 28 ms,
   `git ''` 27 ms, `git "x" ` 26 ms, `git 'x' ` 26 ms, `gh co ` 25 ms, `gh cs ` 25 ms, every other input
   24 ms or less (`make v''` 14 ms, `git ${u}` 15 ms, `git a''` 18 ms, `''$x ` 19 ms, `HOME` 3 ms, `export `
-  2 ms). The slowest is about a seventeenth of the 1000 ms bound; no group repeat exceeds eight.
+  2 ms). The slowest is about a seventeenth of the 1000 ms bound; no group repeat exceeds eight. *Superseded as
+  a bound by the 2026-12-11 amendment (issue #939) below; the figures stay as measured.*
 - **Measured at the limit, second round.** Every input of
   `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes` (56) and ten shapes the second round's patterns
   read, both lists, Node 26.13.1, the most of three runs at load average 4.4 to 7 on 8 CPUs: single quotes
@@ -1752,7 +1763,8 @@ below: the status token pattern is linear now, and its 512-character bound is th
   `$GOROOT/` 3 ms). The slowest is about a twentieth of the 1000 ms bound, as before the round; no group
   repeat exceeds eight. `reviewerReason` names the new verbs, the `HOME` and `XDG_CONFIG_HOME` assignments,
   the brace in git's verb, the accepted false refusals (`git clone`, `git init`, `gh attestation download`, any
-  `HOME=` or `XDG_CONFIG_HOME=`), and that a `$VAR/path` command word stays allowed.
+  `HOME=` or `XDG_CONFIG_HOME=`), and that a `$VAR/path` command word stays allowed. *The 1000 ms bound and its
+  test are superseded by the 2026-12-11 amendment (issue #939) below; the figures stay as measured.*
 - **Measured at the limit, first round.** Every input of `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes`, both
   lists, Node 26.13.1, one run at load average 1.6 on 8 CPUs: `;` 50 ms, `&` 50 ms, `(` 48 ms, `)` 48 ms,
   `""` 37 ms, `"` 36 ms, `systemctl ` 34 ms, `systemctl ${` 34 ms, `|` 34 ms, `{` 34 ms, a backtick 33 ms,
@@ -1765,6 +1777,7 @@ below: the status token pattern is linear now, and its 512-character bound is th
   shapes the new patterns read: `{ ` 41 ms, `{a` 25 ms, `e{` 25 ms, `git -C x ` 25 ms, `{a,` 14 ms, `$'x`
   13 ms, `git log x ` 13 ms, `git archive x ` 10 ms, `git hash-object x ` 8 ms, `git config x ` 6 ms,
   `gh pr -R x ` 5 ms. The slowest is about a twentieth of the 1000 ms bound. No group repeat exceeds eight.
+  *Superseded as a bound by the 2026-12-11 amendment (issue #939) below; the figures stay as measured.*
 
 ## Amendment (2026-12-02, issues #819 and #830): pi starts offline, and Claude Code's tab handling is pinned
 
@@ -1806,6 +1819,10 @@ below: the status token pattern is linear now, and its 512-character bound is th
   rounds stay as written. A round that closes or opens a form updates the table with it.
 
 ## Amendment (2026-12-04, issue #866): the 32 KB cost check measures CPU time relative to a reference, and growth
+
+*Superseded by the 2026-12-11 amendment (issue #939) below: no default test measures time, the reference units,
+the per-case bound of 40 units, the per-pattern growth check and `piPatternCostExceptions` are gone, and the cost
+bound is a static shape check with `piPatternShapeExceptions`. Kept as the record of what was measured.*
 
 The rounds above hold both lists at "1000 ms per command" of wall clock over 32 KB. A linear list reached that
 under load with no pattern changed (1090 to 1325 ms), so `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes`
@@ -1857,7 +1874,13 @@ segment past the bound is refused whole, the convention the reviewer list's git 
   `gh auth status ` repeated, which matches at once through `{513}`; there the unbounded pattern was judged and grew
   about fifteenfold (15.3 recorded, 15.6 re-measured). The second matches nothing: `gh auth status`, 160 ` -a` and a
   `;`, repeated, a segment of 481 characters, so it covers the path that backtracks without a match. The bounded
-  pattern costs microseconds in both, stays below that floor, and is not judged.
+  pattern costs microseconds in both, stays below that floor, and is not judged. *Superseded by the 2026-12-11
+  amendment (issue #939) below: `piPatternCostExceptions`, `TestPiPatternCostExceptionsAreInTheList` and
+  `TestPiGhAuthStatusTokenPatternIsLinear` are removed. The regression guard is now a pair of rows in
+  `TestPiPatternSuperLinearShapes` (the pre-#880 pattern refused as unanchored, today's not), and patterns[43] does
+  carry one shape exception, an adjacency finding in its token flag cluster that the rule reads but node measures
+  bounded, since the cluster is the pattern's last item and a segment over 512 bytes matches the `{513}` branch:
+  no longer "no exception".*
 - **Rows.** `TestPiEnvDenyListRefusesPrintingTheEnvironment` holds the bound's edges: the flag after a run of 512 (`-t`,
   `--show-token`, `-ht`) and of 513 (`-t`), and the bare segment of 513 and 600 characters. Three refused rows pin the
   first branch's own cap: `-t` after a run of 509 characters, `--show-token` after 499 and `-ht` after 508, each a
@@ -1867,6 +1890,10 @@ segment past the bound is refused whole, the convention the reviewer list's git 
 After the merge the maintainer runs `make vm-pi-tester`, since the installed copy of the list changes.
 
 ## Amendment (2026-12-05, issue #893): the reference's own growth is a median held between 2 and 8
+
+*Superseded by the 2026-12-11 amendment (issue #939) below: the reference, its growth check and
+`TestPiReferenceGrowthIsLinear` are removed with the measured check. Kept as the record of why the measurement
+failed under load.*
 
 The check of the 2026-12-04 amendment (issue #866) refuses a node on which the reference `(?:'){400}x` does not grow
 about fourfold from 8 KB to 32 KB, with an upper bound of 6. That bound failed `make check` on the VM at 6.21, twice,
@@ -1917,3 +1944,126 @@ update path is now agents-host's: after a merge that changes either refusal file
 merged files into agents-host's copies and runs `make vm-pi-tester` in the project's host folder,
 `~/agents/shift2eu/host`, or rebuilds the VM (CLAUDE.md, Multi-agent workflow; issue #918). The decision
 stands.
+
+## Amendment (2026-12-11, issue #939): a static shape bound replaces the measured cost check
+
+The cost check of the 2026-12-04 and 2026-12-05 amendments (issues #866 and #893) measured every pattern of both
+lists of `.pi/deny-env-printing.json`, `patterns` and `reviewerPatterns`, in node, in CPU time relative to a
+reference match. It failed `make check` twice under load with no pattern changed (issues #866 and #893), and
+CLAUDE.md's Testing section forbids a default test that depends on time. The bound is now a static check of each
+pattern's shape, read with Go's `regexp/syntax` and no clock (`test/architecture/pienvdenycost_test.go`, its
+self-tests in `pienvdenycostgrowth_test.go`). The 32 KB measurement passages of the rounds above and the 1000 ms
+bound they cite stay as the record of what was measured; they no longer describe a check.
+
+- **The rules.** `TestPiEnvDenyPatternsHaveNoSuperLinearShape` refuses, in every pattern of both lists:
+  - *unanchored*: an unbounded repeat a match can reach without a guard, so each start position's attempt can scan
+    to the end. A guard is `^` or a mandatory atom before the repeat with a byte the repeat cannot consume; an atom
+    the start was pinned to but the run can take whole (`git.*token`) is none. The pins are read per alternation
+    path: one branch's guard covers its own attempts only, so `(zy|xq)[^x]*w` is refused for its `zy` path whatever
+    the `xq` path's `x` refuses, and `^(zy|xq)[^x]*w` is accepted;
+  - *nullable*: an unbounded repeat of a body that can match nothing, `(a?)*`;
+  - *nested*: an unbounded repeat inside another one, `(a+)+`, or a variable-length part anywhere in an unbounded
+    repeat's body (a bounded repeat of a variable count, `{1,8}`, or a `?` on a mandatory atom), `(a{1,8})+`,
+    `(a(a{1,8}))+`, `(?:a?a)*`, unless a mandatory atom before or after that part is one its bytes cannot consume
+    (`(a{1,8}b)+` and `('a?')+` are accepted): such a delimiter holds one variable part, delimited from the next
+    iteration, since every iteration then ends (or begins) at a byte the part cannot take; two variable parts of one
+    iteration that can split the same bytes are outside it (blind spot 2 below). A fixed count such as `{512}` is no
+    variable length;
+  - *ambiguous*: an unbounded repeat of alternatives whose first bytes can be the same byte, `(a|a)*`, `(a|ab)*`,
+    read from the pattern's source so the parser's merged form cannot hide a duplicate branch. The group read is
+    the one a quantifier follows or any group an enclosing repeated group holds, so `((a|a))*` and `(x(a|a))*` are
+    refused as `(a|a)*` is;
+  - *adjacent*: two unbounded repeats the same text can be split between with no delimiter between them, read
+    through captures, concatenations and alternation branches, and not through a `?` or a bounded repeat, which the
+    rule takes as one atom (blind spot 3 below). Only a mandatory literal on every path of the text between the two
+    repeats, one of whose bytes the second repeat cannot consume, is a delimiter: an alternation needs it in each
+    branch, and a nullable part holds none (`^[^\n]*x(ya|b)[^y]*z` is refused). A bounded repeat with a maximum of
+    two or more reads its body against itself, since its last iteration ends where the next starts, so `(a+){8}`
+    and `(?:a+){2}` are refused as `a*a*` is (`(?:'[^']*'){0,8}` and the lists' own `){0,8}` groups pass); it reads
+    that body along one path, its last branch's repeat against its first branch's, so one branch's repeat is never
+    paired with another branch's (blind spot 4 below). The text between the two repeats is part of the finding's
+    key, so two pairs whose text between differs are two findings, while two identical pairs, the same two repeats
+    and the same text between them, are one (the limit below);
+  - *unreadable*: a pattern the parser cannot read, refused rather than assumed cheap.
+
+  `TestPiPatternSuperLinearShapes` pins each rule on both sides with patterns of its own, every refused row
+  measured in node under `.scratch/` when it was added (no committed test reads a clock).
+- **The exceptions.** Each exception is one finding (the entry, the rule and the sub-expression the finding
+  prints), recorded in `piPatternShapeExceptions` with its reason and the node measurement behind it (a scratch
+  probe, never a test). `TestPiPatternShapeExceptionsAreRecorded` pins the list at ten findings of eight
+  patterns and each excepted pattern's whole finding list, so a new shape in an excepted pattern fails instead of
+  riding on the recorded one, and a finding that is gone has to leave the list. Four are measured super-linear
+  (quadratic) in node:
+  1. `patterns[6]`, adjacent, the `ps` flag run `[A-Za-z]*e[A-Za-z]*`: about sixteen times its 8 KiB cost at
+     32 KiB, about 0.56 s.
+  2. `reviewerPatterns[0]`, adjacent, the config arm's `-[A-Za-z]*e[A-Za-z]*` cluster: about sixteen times, about
+     0.6 s at 32 KiB.
+  3. `reviewerPatterns[9]`, unanchored, the run after the `git` word and its `(-|options)` group: a command of
+     `$git-` repeated gives every `$` a scan to the end, about 0.18 s at 32 KiB and 0.75 s at 64 KiB. The per-path
+     reading of the unanchored rule found it; the merged pins of the guard's other paths had hidden it.
+  4. `reviewerPatterns[24]`, adjacent, the status arm's `-[A-Za-z]*t[A-Za-z]*` cluster: about sixteen times, about
+     0.6 s at 32 KiB.
+
+  Six are false positives of a rule for that pattern, each linear or bounded in node:
+  5. `patterns[5]`, two findings in the compgen arm, unanchored at its `.*` and adjacent between its blanks and
+     that `.*`: the `-A` literal the arm must find bounds each attempt.
+  6. `patterns[9]`, unanchored, the `pro[^/\s]*` run of the `/proc` path.
+  7. `patterns[43]`, adjacent, the token flag's `t` cluster: the cluster is the pattern's last item, so the first
+     `t` a split finds ends the attempt in a match, and a segment over 512 bytes matches the `{513}` branch instead
+     of the cluster, so no split of the cluster is tried against the text after it (issue #880). The reviewer's gh
+     pattern holds the same cluster with a terminator after it that every split must still match (item 4).
+     This replaces the 2026-12-05 amendment's "no exception" for the pattern.
+  8. `reviewerPatterns[0]`, adjacent, the option cluster `-[A-Za-z]*[dDmMcCfut]\S*`.
+  9. `reviewerPatterns[12]`, unanchored, the `[^\n\}]*` run inside a `${...}`.
+
+  The exact `at` key of each finding is the one `piPatternShapeExceptions` holds; this record names the shapes, not
+  the keys. The four quadratic findings were not caught by the measured check either; follow-up issue #959 tracks
+  them. The three clusters are fixed by writing the first run so that it cannot consume the letter
+  (`[A-DF-Za-df-z]*e[A-Za-z]*`), and `reviewerPatterns[9]`'s run needs a guard its bytes cannot consume; each is a
+  change to `.pi/`, which this issue does not make. A new exception is a decision to record here.
+- **The answers at 32 KB.** The growth commands stay as match and no-match cases in
+  `TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes` (renamed from
+  `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes`), each answered at its full length by Go's `regexp` and by
+  node's `RegExp`, which must agree with each other and with the pinned answer: the verdict only, no clock. The node
+  half skips as the other node checks do.
+- **Removed.** `TestPiQuadraticPatternCheckRefusesAQuadraticPattern`, `TestPiPatternCostExceptionsAreInTheList`,
+  `TestPiGhAuthStatusTokenPatternIsLinear` (its #866 regression guard is now a pair of rows in
+  `TestPiPatternSuperLinearShapes`: the pre-#880 `gh auth status` pattern refused as unanchored, today's not),
+  `TestPiPatternCostRoundsIsOdd`, `TestPiReferenceGrowthIsLinear`, the reference units and `piPatternCostExceptions`,
+  which `piPatternShapeExceptions` replaces.
+- **What the check is, and is not.** The checker is not a decision procedure for node's backtracking. The rules
+  and the rows of `TestPiPatternSuperLinearShapes` are the specification of what it decides; a pattern outside them
+  can still be super-linear and pass. Within the shapes it reads it over-approximates: a finding says the cost can
+  grow faster than the command, never that it does on every command, which is why the false positives above are
+  recorded rather than removed. The shapes known to be outside the rules, as the test file lists them, each with
+  its reason:
+  1. a variable length the parser leaves neither as a `?` nor as a bounded repeat of a variable count: an
+     alternation whose branches differ in length and in first byte does not appear so, because its branches pin
+     the iteration's start byte, which makes the shape linear again (an alternation whose branches can start with
+     the same byte is the ambiguous rule's);
+  2. two variable parts of one iteration of an unbounded repeat that can split the same bytes, `^(?:'a?a?')*$` and
+     `^(?:xa?[ab]?)*$`: the delimiter the nested rule reads ends the iteration and not the split inside it, so an
+     iteration with k>1 ways to split a run gives k^n paths over n iterations, exponential in node;
+  3. an unbounded repeat under a `?` or under a bounded repeat of any count whose body's edge meets a run outside
+     it, `^(a+)?a+!` and `^(?:ba+){0,8}a+!`: the adjacent rule reads the group above the repeat as one atom, so it
+     pairs no repeat inside it with the one beside it, and the split between the two runs is free: quadratic in
+     node, about 16 times the cost for 4 times the length;
+  4. an alternation body of a bounded repeat of two or more, `^(?:a+|b+){2}$`: the rule reads one path through that
+     body, its last branch's repeat against its first branch's, so one branch's repeat is never paired with another
+     branch's, though the split between them is as free: quadratic in node;
+  5. a bounded repeat of a large constant count over a body with variable parts, `((a|ab){100}){100}`: the rules
+     read the one split two iterations of a bounded repeat are between, and no polynomial a constant count
+     multiplies;
+  6. cost that is linear and slow together, the absolute budget of the measured check: nothing here reads a time;
+  7. every shape the rows of `TestPiPatternSuperLinearShapes` do not hold.
+
+  The report has one limit, and it is no exemption: two pairs that hold the same two repeats and the same text
+  between them are one finding, since the finding names the pair and not where in the pattern it stands
+  (`piPatternAdjacentAt`), so an extra identical pair is understated. An excepted pattern's pinned finding list
+  still changes when a pair of a different text appears (`^[A-Za-z]*e[A-Za-z]*e[A-Za-z]*$` makes three pairs and
+  gives two findings, the two at the e's being one, and `^[A-Za-z]*e[A-Za-z]*x[A-Za-z]*$` gives three), so no
+  pattern is accepted because one of its pairs repeats another. The two rows of `TestPiPatternSuperLinearShapes`
+  that name those patterns pin both counts. A shape found later outside the rules is a row and a rule to add, not a claim the check already made.
+- **What is lost.** The absolute cost bound of a whole list over one command (40 reference units, about a second),
+  which bounded a list that is linear but slow; and the engine's own run of a shape the checker accepts: a shape it
+  reads as linear is not measured in node.
