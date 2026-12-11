@@ -78,7 +78,7 @@ func CheckStaleness(in StalenessInput) error {
 
 	if latest, ok := latestCountedRun(in.Runs); ok {
 		if in.Now.Add(clockSkew).Before(latest) {
-			return stale("the latest scheduled run is dated %s, in the future", latest.Format(time.RFC3339))
+			return stale("the latest scheduled run is dated %s, in the future: the check ran at %s", latest.Format(time.RFC3339), in.Now.Format(time.RFC3339))
 		}
 
 		if in.Now.Sub(latest) > threshold {
@@ -98,7 +98,7 @@ func CheckStaleness(in StalenessInput) error {
 	}
 
 	if in.Now.Add(clockSkew).Before(oldest) {
-		return stale("no scheduled run, and the commit that added the schedule is dated %s, in the future", oldest.Format(time.RFC3339))
+		return stale("no scheduled run, and the commit that added the schedule is dated %s, in the future: the check ran at %s", oldest.Format(time.RFC3339), in.Now.Format(time.RFC3339))
 	}
 
 	if in.Now.Sub(oldest) > threshold {

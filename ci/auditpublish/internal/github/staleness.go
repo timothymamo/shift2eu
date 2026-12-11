@@ -15,12 +15,22 @@ import (
 
 // ErrStalenessInput is an input of the staleness check that cannot be read
 // as the check reads it: a file that is missing, over the cap or malformed, a
-// shallow-clone answer that is neither true nor false. The check fails closed on it: a schedule of unknown age is
-// never called alive.
+// state that is no one state word, a shallow-clone answer that is neither
+// true nor false. The check fails closed on it: a schedule of unknown age is
+// never called alive. Its text names the input, never the input's content.
 var ErrStalenessInput = errors.New("staleness input unreadable")
 
-// maxStalenessInput caps each file the staleness check reads.
+// maxStalenessInput caps each file the staleness check reads but the state.
 const maxStalenessInput = 8 << 20
+
+// maxStateInput caps the state file: one word of at most maxStateWord
+// characters and its newline fit well inside it.
+const maxStateInput = 64
+
+// maxStateWord is the longest state word the check reads: the workflows API
+// spells a state in lower-case letters and underscores, as active or
+// disabled_inactivity, far below it.
+const maxStateWord = 40
 
 // StalenessFiles are the files the staleness subcommand reads, each written by
 // the caller's own gh or git (a process substitution's /dev/fd path does): the
@@ -51,7 +61,7 @@ type StalenessFiles struct {
 func ReadStaleness(f StalenessFiles) (publish.StalenessInput, error) {
 	var in publish.StalenessInput
 
-	shallow, err := readStalenessFile(f.Shallow, "the shallow-clone answer")
+	shallow, err := readStalenessFile(f.Shallow, "the shallow-clone answer", maxStalenessInput)
 	if err != nil {
 		return in, err
 	}
@@ -64,27 +74,30 @@ func ReadStaleness(f StalenessFiles) (publish.StalenessInput, error) {
 		return in, fmt.Errorf("staleness: the shallow-clone answer is neither true nor false: %w", ErrStalenessInput)
 	}
 
-	workflow, err := readStalenessFile(f.Workflow, "the workflow file")
+	workflow, err := readStalenessFile(f.Workflow, "the workflow file", maxStalenessInput)
 	if err != nil {
 		return in, err
 	}
 
-	state, err := readStalenessFile(f.State, "the workflow's state")
+	state, err := readStalenessFile(f.State, "the workflow's state (-state)", maxStateInput)
 	if err != nil {
 		return in, err
 	}
 
-	runs, err := readStalenessFile(f.Runs, "the workflow's runs")
+	runs, err := readStalenessFile(f.Runs, "the workflow's runs", maxStalenessInput)
 	if err != nil {
 		return in, err
 	}
 
-	added, err := readStalenessFile(f.Added, "the schedule's commit dates")
+	added, err := readStalenessFile(f.Added, "the schedule's commit dates", maxStalenessInput)
 	if err != nil {
 		return in, err
 	}
 
-	in.WorkflowState = strings.TrimSpace(string(state))
+	if in.WorkflowState, err = parseState(state); err != nil {
+		return in, err
+	}
+
 	in.HasScheduleTrigger = HasScheduleTrigger(workflow)
 
 	if in.Runs, err = parseWorkflowRuns(runs); err != nil {
@@ -98,10 +111,28 @@ func ReadStaleness(f StalenessFiles) (publish.StalenessInput, error) {
 	return in, nil
 }
 
-// readStalenessFile reads path, capped at maxStalenessInput: a file over the
-// cap is refused, never truncated. A pipe is read too, since the caller's
-// process substitution hands one.
-func readStalenessFile(path, what string) ([]byte, error) {
+// parseState reads the state file as one word of the workflows API's shape,
+// ^[a-z_]{1,40}$, after one trailing newline is removed: the core names a
+// state that is not active as it reads it, so the file is never passed
+// through. An empty read is returned as "", which the core names as such;
+// every other shape is refused, its content never echoed (rule 3).
+func parseState(data []byte) (string, error) {
+	word := strings.TrimSuffix(string(data), "\n")
+	if word == "" {
+		return "", nil
+	}
+
+	if len(word) > maxStateWord || strings.ContainsFunc(word, func(r rune) bool { return (r < 'a' || r > 'z') && r != '_' }) {
+		return "", fmt.Errorf("staleness: the workflow's state (-state) is no one state word of the workflows API: %w", ErrStalenessInput)
+	}
+
+	return word, nil
+}
+
+// readStalenessFile reads path, capped at limit bytes: a file over the cap is
+// refused, never truncated. A pipe is read too, since the caller's process
+// substitution hands one.
+func readStalenessFile(path, what string, limit int64) ([]byte, error) {
 	if path == "" {
 		return nil, fmt.Errorf("staleness: %s: no path: %w", what, ErrStalenessInput)
 	}
@@ -112,14 +143,14 @@ func readStalenessFile(path, what string) ([]byte, error) {
 		return nil, fmt.Errorf("staleness: %s: not readable: %w", what, ErrStalenessInput)
 	}
 
-	data, readErr := io.ReadAll(io.LimitReader(file, maxStalenessInput+1))
+	data, readErr := io.ReadAll(io.LimitReader(file, limit+1))
 	closeErr := file.Close()
 
 	if readErr != nil || closeErr != nil {
 		return nil, fmt.Errorf("staleness: %s: not readable: %w", what, ErrStalenessInput)
 	}
 
-	if len(data) > maxStalenessInput {
+	if int64(len(data)) > limit {
 		return nil, fmt.Errorf("staleness: %s: over the cap: %w", what, ErrStalenessInput)
 	}
 

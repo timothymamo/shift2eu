@@ -2373,16 +2373,27 @@ var auditToolchains = []string{"local", "go${gomod_go}"}
 // or a job's, and its value, quoted or not.
 var auditToolchainEnvKey = mustCompile(`^\s*["']?GOTOOLCHAIN["']?\s*:\s*["']?([^\s"'#]*)`)
 
+// auditJobEnvEntryDepth is the indent of a job-level env: entry (jobs:, the
+// job's key, env:, the entry, two spaces each); a step's env: entry sits
+// deeper.
+const auditJobEnvEntryDepth = 6
+
 // checksToolchain refuses a GOTOOLCHAIN on a checks job line that is neither
 // of auditToolchains, and an env: entry that sets GOTOOLCHAIN to anything but
 // local: the entry sets it for every go command of its step, and an env:
 // value is no shell, so go${gomod_go} there would be the literal text, never
-// go.mod's Go.
+// go.mod's Go. The refusal names the env: the entry stands in: the job's, an
+// entry at auditJobEnvEntryDepth, or a step's, any entry deeper.
 func (a *auditReader) checksToolchain(num int, line, trimmed string) {
 	if m := auditToolchainEnvKey.FindStringSubmatch(line); m != nil {
 		if m[1] != "local" {
-			a.r.fail("line %d: the checks job's env: sets GOTOOLCHAIN: %s (%q), want local: one Go in the job, go.mod's, never auto, which lets go/packages' GO111MODULE=off probe read another Go, "+
-				"nor a version written out, which Renovate cannot move with go.mod's go line (issue #944)", num, m[1], trimmed)
+			where := "the checks job's env:"
+			if len(line)-len(strings.TrimLeft(line, " ")) > auditJobEnvEntryDepth {
+				where = "a checks step's env:"
+			}
+
+			a.r.fail("line %d: %s sets GOTOOLCHAIN: %s (%q), want local: one Go in the job, go.mod's, never auto, which lets go/packages' GO111MODULE=off probe read another Go, "+
+				"nor a version written out, which Renovate cannot move with go.mod's go line (issue #944)", num, where, m[1], trimmed)
 		}
 
 		return
