@@ -586,8 +586,8 @@ personal token limited to this repository, and put it back into the VM's `daemon
 **7. Add the AI reviewer** (milestone 4): create the reviewer App, the `ai-review` environment, its three
 secrets (the App's client ID and key, and your Claude subscription token from `claude setup-token`, made
 on your own machine, never in the VM) and, at repository level, its variable, as
-[The AI reviewer](#the-ai-reviewer) says, with
-the check after each of its steps, then approve and merge milestone 4.
+[The AI reviewer](#the-ai-reviewer) says, with the check after each of its steps, then approve and merge
+milestone 4.
 
 ```bash
 # Mac, host clone; <n> is the next pull request
@@ -835,11 +835,11 @@ gh api repos/timothymamo/shift2eu/environments/ai-review/secrets --jq '.secrets[
 # PASS: exactly AI_REVIEWER_APP_CLIENT_ID, AI_REVIEWER_APP_PRIVATE_KEY and CLAUDE_CODE_OAUTH_TOKEN
 gh api repos/timothymamo/shift2eu/actions/secrets --jq '.secrets[].name'
 # PASS: none of the three secrets' names and no ANTHROPIC_API_KEY (the release-tag skill checks the same before every release)
-gh api repos/timothymamo/shift2eu/actions/variables --jq '.variables[].name'
-# PASS: AI_REVIEW_REQUEST_CHANGES set to false or true, or not set (unset means comments only); none of the three secrets' names and no ANTHROPIC_API_KEY
+gh api repos/timothymamo/shift2eu/actions/variables --jq '.variables[] | "\(.name)=\(.value)"'
+# PASS: AI_REVIEW_REQUEST_CHANGES is true or false (any letter case) or not set (unset means comments only); none of the three secrets' names and no ANTHROPIC_API_KEY among the names
 ```
 
-Set up before issue #949, the variable is the environment's. Move it once, after the merge of issue
+A variable set up before issue #949 is the environment's. Move it once, after the merge of issue
 #949's pull request, with the `gh variable set` line above (`--body` its old value) and then delete the
 environment's copy. Until the move, the reviewer posts `COMMENT` whatever the environment's old value was,
 and a leftover environment copy is ignored (the caller reads only the repository variable):
@@ -887,8 +887,8 @@ annotation (`AI review failed`).
 From the next run, a blocking finding (severity `blocker`, or any `prompt-injection` finding) makes the
 review `REQUEST_CHANGES`; a later push whose review finds nothing blocking dismisses the reviewer's own
 earlier change request, never anyone else's. You can always dismiss its change request yourself. Set the
-variable back to `false` to go back to comments. Only `true`, in any letter case, turns it on; any other value or an unset
-variable posts COMMENT, with no failing run.
+variable back to `false` to go back to comments. Only `true`, in any letter case, turns it on; any other
+value or an unset variable posts COMMENT, with no failing run.
 
 **Rolling back.** Disable the workflow (Actions → AI review → Disable workflow, or
 `gh workflow disable ai-review.yml --repo timothymamo/shift2eu`). It is never a required check, so

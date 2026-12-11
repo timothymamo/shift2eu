@@ -107,8 +107,8 @@ itself, never edits the release PR, and never creates, moves or deletes a tag.
    (`actions/secrets` and `actions/variables`) must list none of `AI_REVIEWER_APP_CLIENT_ID`,
    `AI_REVIEWER_APP_PRIVATE_KEY`, `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`: if one is listed,
    report it and stop. A 403 on any of these reads is a maintainer check you could not make: say so in
-   the report and go on. The
-   `ai-review` environment not existing at all (404) means the reviewer is not set up yet: say so and go
+   the report and go on.
+   The `ai-review` environment not existing at all (404) means the reviewer is not set up yet: say so and go
    on; it gates no release.
    **The rulesets' bypass lists after the switch.** The agents App's token cannot read `bypass_actors`
    (it needs Administration write, which the App never gets): GitHub leaves the field out,

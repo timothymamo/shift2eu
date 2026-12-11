@@ -205,8 +205,8 @@ claude -p --model claude-sonnet-5-5 --output-format json --safe-mode --tools ""
   is blocking and the switch is on; `COMMENT` otherwise. The switch is the variable
   `AI_REVIEW_REQUEST_CHANGES` of the `ai-review` environment: `true` turns it on; unset, empty or `false`
   keeps it off, the default; any other value fails the run, so a typo is seen, not read as either
-  (superseded by the 2026-12-11 amendment: a repository variable, and only `true` turns it on). With
-  the switch off a blocking finding is still marked **blocking** in the review, and the summary says the
+  (superseded by the 2026-12-11 amendment: a repository variable; `true` in any letter case turns it
+  on, and no value fails the run). With the switch off a blocking finding is still marked **blocking** in the review, and the summary says the
   review would have requested changes.
 - **Blocking** means a finding of severity `blocker` (the review skill's word; the prompt keeps it for a
   correctness problem, a broken architecture rule or a security issue of severity high or critical), or
@@ -398,9 +398,9 @@ the trigger option below are the levers.
   | `AI_REVIEW_REQUEST_CHANGES` | variable | `ai-review` environment (superseded by the 2026-12-11 amendment: repository) | `true` lets the reviewer request changes; default off |
 
   No repository-level secret or variable holds any of them (superseded by the 2026-12-11 amendment:
-  `AI_REVIEW_REQUEST_CHANGES` is a repository variable; the three secrets stay the environment's). The PRD says the App's ID is a secret: its
-  client ID is not sensitive, but it is kept a secret of the environment so that everything the reviewer
-  needs is in one place no other workflow reads.
+  `AI_REVIEW_REQUEST_CHANGES` is a repository variable; the three secrets stay the environment's). The
+  PRD says the App's ID is a secret: its client ID is not sensitive, but it is kept a secret of the
+  environment so that everything the reviewer needs is in one place no other workflow reads.
 - **The program's environment**, set by the workflow on the one step that runs it:
 
   | Variable | From |
@@ -841,9 +841,10 @@ variable** since this amendment, no longer the `ai-review` environment's: an env
 `vars` only in a job that names the environment, and a job that calls a reusable workflow cannot name one,
 so the caller's `${{ vars.AI_REVIEW_REQUEST_CHANGES == 'true' }}` would read the environment's variable as
 unset and stay off for good. A variable is no secret, so repository level costs nothing. Only `true`, in
-any letter case (GitHub's `==` compares strings case-insensitively), turns change requests on; any other value, or none, posts `COMMENT` without failing the run (the caller hands
-agent-ci a boolean, so the earlier refusal of a mistyped value is gone). The `ai-review` environment, the guard that
-skips drafts, forks and pull requests into any branch but the default one, the concurrency that cancels a
+any letter case (GitHub's `==` compares strings case-insensitively), turns change requests on; any
+other value, or none, posts `COMMENT` without failing the run (the caller hands agent-ci a boolean, so
+the earlier refusal of a mistyped value is gone). The `ai-review` environment, the guard that skips
+drafts, forks and pull requests into any branch but the default one, the concurrency that cancels a
 review in progress, and the CLI's pin and install are the called job's, so the caller sets none of them.
 GitHub names the check after the caller's job and the called one: **`review / AI review`**. It stays
 advice and never a required check. `test/lint/aireviewworkflow_test.go` pins the caller's shape.
