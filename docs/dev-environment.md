@@ -2027,9 +2027,13 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   refused too (issue #955): any command whose text names `GOFLAGS` after `read `, `printf ... -v`,
   `declare `, `typeset `, `local `, `eval ` or `xargs ` (`read GOFLAGS <<<"$F"`, `printf -v GOFLAGS -- "$F"`,
   `declare -gx GOFLAGS="$F"`, `f(){ local -x GOFLAGS="$F"; ...; }`, `xargs -I{} env GOFLAGS={} go test`),
-  `GOFLAGS` as a loop variable (`for GOFLAGS in ...`, `select GOFLAGS in ...`, exported under allexport),
-  an append or a default (`GOFLAGS+=`, `${GOFLAGS:=...}`), an assignment with an expansion anywhere in its
-  value (`GOFLAGS=$F`, `GOFLAGS="$F"`, `GOFLAGS=-x$F`, `` GOFLAGS=`cat f` ``, `GOFLAGS=$(cat f)`), and the
+  `GOFLAGS` as a loop variable (`for GOFLAGS` or `select GOFLAGS` followed by anything, a space, `;` or a
+  newline: `for GOFLAGS in ...`, `for GOFLAGS; do`, whose values come from `"$@"`, exported under
+  allexport; any text naming `for GOFLAGS` or `select GOFLAGS` is refused too, such as a commit message
+  "docs for GOFLAGS": pass such text by file), an append or a default (`GOFLAGS+=`, `${GOFLAGS:=...}`), a
+  `GOFLAGS=` with a `$` or a backtick anywhere after it, in its value or later on the line (`GOFLAGS=$F`,
+  `GOFLAGS="$F"`, `GOFLAGS=-x$F`, `` GOFLAGS=`cat f` ``, `GOFLAGS=$(cat f)`, and also
+  `GOFLAGS=-mod=mod go test ./... | tee "$LOG"`), and the
   shell's allexport, which exports every later assignment and every sourced file's: `set -a` (also `-ae`,
   `-ax`), the quoted `set '-a'` and `set "-a"`, any text naming `allexport` (`set -o allexport`,
   `bash -o allexport`, `shopt -os allexport`, `SHELLOPTS=allexport`), a shell started with it (`bash -a`,
@@ -2062,9 +2066,10 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   class ADR 0052 accepts; so do a quoted subcommand (`go 'env' -w`), a `GOENV` or `XDG_CONFIG_HOME` that
   points the go command at another env file, a function or alias whose text names no `go env`
   (`f(){ go "$@"; }; GOFLAGS=-w f env CC=x`), a shell profile (`~/.bashrc`, `~/.profile`) edited to export
-  `GOFLAGS`, `GOENV` or `XDG_CONFIG_HOME`, allexport switched on by an option cluster, which no `*` glob can
-  tell from the `a` of `pipefail` in `set -euo pipefail` (`set -ua && ...`, `set -eau;`, `set -eua ;`,
-  `set +e -a;`, `set -euax`, `set -eao pipefail`, `bash -xae -c`), followed by a setter that names none of
+  `GOFLAGS`, `GOENV` or `XDG_CONFIG_HOME`, allexport switched on by an option spelling or cluster, which no
+  `*` glob can tell from the `a` of `pipefail` in `set -euo pipefail` (`set -ua && ...`, `set -e -a;`,
+  `set -u -a;`, `set -x -a;`, `set -euo -a;`, `set -eau;`, `set -eua ;`, `set +e -a;`, `set -euax`,
+  `set -eao pipefail`, `bash -xae -c`), followed by a setter that names none of
   the refused words (a sourced file, a plain assignment without an expansion), a script or sourced file that sets and exports `GOFLAGS` itself (`bash x.sh`,
   `. ./x.env` with an `export` inside: the file's text, not the line's), a `GOFLAGS` name or builtin split
   by quotes or an expansion (`read GO''FLAGS`, `decl''are`, `$'GOFLAGS'`, `${N}`), a value assembled with
