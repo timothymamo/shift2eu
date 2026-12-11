@@ -1696,6 +1696,73 @@ var auditChecksumBreakages = []struct {
 	}},
 }
 
+// Issue #944's anchors: the checks job reads go.mod's Go once, puts the toolchain
+// that go line fetched first on PATH and switches nothing after it, then holds
+// govulncheck to that Go with a self-test and with the GO111MODULE=off go list
+// probe go/packages itself uses. Each anchor is exactly as the fixture writes it,
+// so a case that mistypes one fails in mutate.
+const (
+	// auditGoInstallGovulncheck is the install of the pinned govulncheck: (c) and
+	// (d) below come after it, since a go install pkg@version looks its module's
+	// deprecation up through the proxy and cannot run once GOTOOLCHAIN=local and
+	// GOPROXY=off hold.
+	auditGoInstallGovulncheck = "          go install \"golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}\"\n"
+
+	// auditGoroot reads the GOROOT of the toolchain go.mod's go line names, the
+	// one the install fetched, and the guard checks that the go the pin puts on
+	// PATH reports exactly go.mod's Go: the runner image's own preinstalled Go is
+	// one it cannot be.
+	auditGoroot = "          goroot=\"$(GOTOOLCHAIN=\"go${gomod_go}\" go env GOROOT)\"\n"
+
+	auditToolchainGuard = "          if [ \"$(GOTOOLCHAIN=local \"${goroot}/bin/go\" env GOVERSION)\" != \"go${gomod_go}\" ]; then\n" +
+		"            echo \"::error title=Audit checks::the go on PATH is not go.mod's go${gomod_go}: see runbook step 11\"\n" +
+		"            exit 1\n" +
+		"          fi\n"
+
+	// auditGorootPath puts that toolchain first on PATH, and auditToolchainEnv
+	// makes every later go command in the job run it: GOTOOLCHAIN=local switches
+	// no toolchain, so the go a step runs is the go the probe and govulncheck
+	// run, and no older one the runner image holds.
+	auditGorootPath    = "          echo \"${goroot}/bin\" >> \"${GITHUB_PATH}\"\n"
+	auditToolchainEnv  = "          echo \"GOTOOLCHAIN=local\" >> \"${GITHUB_ENV}\"\n"
+	auditSelfTestMkdir = "          mkdir -p \"${RUNNER_TEMP}/results/govulncheck\"\n"
+
+	// auditSelfTest is the source scan's exact command, its stdout thrown away and
+	// its stderr in the results directory: run once here, where a govulncheck that
+	// cannot load the checkout's packages with go.mod's Go fails the run with a
+	// message of its own, rather than writing no verdict in row 3.
+	auditSelfTest = "          GOFLAGS=-mod=readonly GOPROXY=off timeout 5m govulncheck -format json ./... > /dev/null 2> \"${RUNNER_TEMP}/results/govulncheck/selftest.stderr\" || rc=$?\n"
+
+	// auditReleaseTagsProbe is the probe go/packages makes to read the go it runs
+	// with: with GO111MODULE=off no toolchain switch happens, so the release tags
+	// are the go on PATH's, and the last of them is that go's language version
+	// go1.<minor>. auditReleaseTagsGuard refuses any other, which is the Go an
+	// older preinstalled go reports and the one that cannot load go.mod's
+	// standard library.
+	auditReleaseTagsProbe = "          tags=\"$(GO111MODULE=off go list -e -f '{{context.ReleaseTags}}' -- unsafe)\"\n"
+)
+
+var (
+	// auditSelfTestError and auditReleaseTagsError are the two probes' ::error
+	// lines, each naming runbook step 11: a branch that names none says neither
+	// what failed nor how to recover it (PRD #175, a failed run is visible).
+	auditSelfTestError = "            echo \"::error title=Audit checks::govulncheck could not load the checkout's packages with go.mod's Go: see runbook step 11\"\n"
+
+	// auditSelfTestBranch is the self-test's failure branch, whole.
+	auditSelfTestBranch = "          if [ \"${rc}\" -ne 0 ]; then\n" +
+		auditSelfTestError +
+		"            exit 1\n" +
+		"          fi\n"
+
+	auditReleaseTagsError = "            echo \"::error title=Audit checks::the GO111MODULE=off probe reports another Go than go.mod's go${gomod_minor}: see runbook step 11\"\n"
+
+	// auditReleaseTagsGuard is the probe's last-tag check, whole.
+	auditReleaseTagsGuard = "          if [ \"${tags##* }\" != \"go${gomod_minor}]\" ]; then\n" +
+		auditReleaseTagsError +
+		"            exit 1\n" +
+		"          fi\n"
+)
+
 // auditWorkflowCase is one case of TestAuditWorkflow: a mutation of the accepted
 // shape, and the part of a message it must draw.
 type auditWorkflowCase struct {
@@ -2721,6 +2788,137 @@ func TestAuditWorkflow(t *testing.T) {
 			name:     "a later Go command without GOPROXY",
 			workflow: mutate(t, acceptedWorkflow, auditActionlint, "GOFLAGS=-mod=readonly go run ./ci/claudecodepin\n"),
 			wantIn:   "GOPROXY",
+		},
+
+		// Issue #944: the source scan's govulncheck loads the module with go/packages, and x/tools probes the go
+		// version with a GO111MODULE=off go list that switches no toolchain, so it reports the runner image's own
+		// preinstalled Go and not the go1.27.5 that go.mod's go line fetches, whose standard library that Go then
+		// cannot load. The checks job reads go.mod's Go, puts the toolchain it fetched first on PATH, switches no
+		// toolchain after it, and holds both govulncheck and the probe to that one Go. Each part is missing or in
+		// the wrong place here, and each case names the part it takes away.
+		{
+			name:     "no GOROOT of go.mod's Go read in the install step",
+			workflow: mutate(t, acceptedWorkflow, auditGoroot, ""),
+			wantIn:   "GOROOT",
+		},
+		{
+			name:     "no guard on the go the toolchain pin puts on PATH",
+			workflow: mutate(t, acceptedWorkflow, auditToolchainGuard, ""),
+			wantIn:   "GOVERSION",
+		},
+		{
+			name:     "no append of the pinned go's bin to GITHUB_PATH",
+			workflow: mutate(t, acceptedWorkflow, auditGorootPath, ""),
+			wantIn:   "GITHUB_PATH",
+		},
+		{
+			name:     "GOTOOLCHAIN=local not written to GITHUB_ENV",
+			workflow: mutate(t, acceptedWorkflow, auditToolchainEnv, ""),
+			wantIn:   "GITHUB_ENV",
+		},
+		{
+			// A go install pkg@version looks the module's deprecation up through the proxy, which the pin's
+			// GOTOOLCHAIN=local and the module download's GOPROXY=off stop: the append comes after the install.
+			name:     "the pinned go's bin appended to GITHUB_PATH before the govulncheck install",
+			workflow: mutate(t, withoutStep(auditGorootPath), auditGoInstallGovulncheck, auditGorootPath+auditGoInstallGovulncheck),
+			wantIn:   "govulncheck",
+		},
+		{
+			name:     "GOTOOLCHAIN=local written to GITHUB_ENV before the govulncheck install",
+			workflow: mutate(t, withoutStep(auditToolchainEnv), auditGoInstallGovulncheck, auditToolchainEnv+auditGoInstallGovulncheck),
+			wantIn:   "govulncheck",
+		},
+		{
+			name:     "no self-test of the source scan",
+			workflow: mutate(t, acceptedWorkflow, auditSelfTest, ""),
+			wantIn:   "selftest",
+		},
+		{
+			// The self-test runs the scan's exact command, which reads the module: -scan package scans the
+			// packages alone and -scan module the requirements alone, and neither reaches a symbol.
+			name: "the self-test scanning packages",
+			workflow: mutate(t, acceptedWorkflow, auditSelfTest,
+				strings.Replace(auditSelfTest, "-format json", "-scan package -format json", 1)),
+			wantIn: "-scan",
+		},
+		{
+			name: "the self-test scanning modules",
+			workflow: mutate(t, acceptedWorkflow, auditSelfTest,
+				strings.Replace(auditSelfTest, "-format json", "-scan module -format json", 1)),
+			wantIn: "-scan",
+		},
+		{
+			// The findings are thrown away: the self-test asks whether govulncheck loads the module at all, and a
+			// report on stdout is one the log would hold and row 3's results journal none of.
+			name: "the self-test's stdout on the terminal",
+			workflow: mutate(t, acceptedWorkflow, auditSelfTest,
+				strings.Replace(auditSelfTest, " > /dev/null", "", 1)),
+			wantIn: "/dev/null",
+		},
+		{
+			name: "the self-test's stdout to a file",
+			workflow: mutate(t, acceptedWorkflow, auditSelfTest,
+				strings.Replace(auditSelfTest, " > /dev/null", " > \"${RUNNER_TEMP}/results/govulncheck/selftest.json\"", 1)),
+			wantIn: "/dev/null",
+		},
+		{
+			// The stderr is the tool's own account of a load that failed, so it goes where the report's other
+			// tool output goes: the run's results directory, never the log.
+			name: "the self-test's stderr outside the results directory",
+			workflow: mutate(t, acceptedWorkflow, auditSelfTest,
+				strings.Replace(auditSelfTest, "${RUNNER_TEMP}/results/govulncheck/selftest.stderr", "${RUNNER_TEMP}/selftest.stderr", 1)),
+			wantIn: "selftest.stderr",
+		},
+		{
+			name:     "no failure branch on the self-test",
+			workflow: mutate(t, acceptedWorkflow, auditSelfTestBranch, ""),
+			wantIn:   "runbook step 11",
+		},
+		{
+			name:     "the self-test's failure branch naming no runbook step",
+			workflow: mutate(t, acceptedWorkflow, auditSelfTestError, strings.Replace(auditSelfTestError, ": see runbook step 11", "", 1)),
+			wantIn:   "runbook step 11",
+		},
+		{
+			name:     "the toolchain guard's failure branch naming no runbook step",
+			workflow: mutate(t, acceptedWorkflow, auditToolchainGuard, strings.Replace(auditToolchainGuard, ": see runbook step 11", "", 1)),
+			wantIn:   "runbook step 11",
+		},
+		{
+			// The probe go/packages makes, run directly: without it nothing holds the go the scan runs to
+			// go.mod's Go outside the install step's own GOTOOLCHAIN.
+			name:     "no GO111MODULE=off probe of the release tags",
+			workflow: mutate(t, acceptedWorkflow, auditReleaseTagsProbe, ""),
+			wantIn:   "ReleaseTags",
+		},
+		{
+			name:     "no guard on the release tags' last tag",
+			workflow: mutate(t, acceptedWorkflow, auditReleaseTagsGuard, ""),
+			wantIn:   "go${gomod_minor}]",
+		},
+		{
+			name:     "the release tags' guard naming no runbook step",
+			workflow: mutate(t, acceptedWorkflow, auditReleaseTagsError, strings.Replace(auditReleaseTagsError, ": see runbook step 11", "", 1)),
+			wantIn:   "runbook step 11",
+		},
+		{
+			// One Go in the checks job: GOTOOLCHAIN=local, or go.mod's Go when the install fetches it. auto
+			// switches to whatever go.mod names but lets the probe read another Go, and a version written out
+			// here is one Renovate cannot move with go.mod's line.
+			name:     "GOTOOLCHAIN=auto in the checks job",
+			workflow: mutate(t, acceptedWorkflow, auditSelfTestMkdir, auditSelfTestMkdir+"          GOTOOLCHAIN=auto go env GOVERSION\n"),
+			wantAll:  []string{"GOTOOLCHAIN", "auto"},
+		},
+		{
+			name:     "a literal Go version in GOTOOLCHAIN",
+			workflow: mutate(t, acceptedWorkflow, auditSelfTestMkdir, auditSelfTestMkdir+"          GOTOOLCHAIN=go1.27.5 go env GOVERSION\n"),
+			wantAll:  []string{"GOTOOLCHAIN", "go1.27.5"},
+		},
+		{
+			name: "a literal Go version as the toolchain the GOROOT is read with",
+			workflow: mutate(t, acceptedWorkflow, auditGoroot,
+				strings.Replace(auditGoroot, "\"go${gomod_go}\"", "\"go1.27.5\"", 1)),
+			wantIn: "go1.27.5",
 		},
 
 		// The image digest is trusted only after gh attestation verify accepted
