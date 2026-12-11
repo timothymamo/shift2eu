@@ -218,8 +218,9 @@ func auditRuleNamed(t *testing.T, rules []check.DepguardRule, name string) check
 
 // TestTheAuditsLibraryImportsTheSharedLauncher pins the other half of how the
 // audit reaches the CLI: ci/internal/claudecode's own importer rule names the
-// two callers the ADR gives it, the AI reviewer's library and the audit's, so
-// the audit's import is not refused and no other package may make it.
+// audit's library, its one caller since the AI reviewer's library went with
+// ci/aireview (issue #949), so the audit's import is not refused and no other
+// package may make it.
 func TestTheAuditsLibraryImportsTheSharedLauncher(t *testing.T) {
 	t.Parallel()
 
@@ -232,10 +233,8 @@ func TestTheAuditsLibraryImportsTheSharedLauncher(t *testing.T) {
 
 	rule := auditRuleNamed(t, rules, launcherImportersRule)
 
-	for _, scope := range []string{"!**/ci/aireview/internal/review/**", notTheLibraryScope} {
-		if !slices.Contains(rule.Files, scope) {
-			t.Errorf("the depguard rule %s holds %v, want it to except %s: that package is one of the two callers of the shared launcher (ADR 0040)", launcherImportersRule, rule.Files, scope)
-		}
+	if !slices.Contains(rule.Files, notTheLibraryScope) {
+		t.Errorf("the depguard rule %s holds %v, want it to except %s: the audit's library is the launcher's caller (ADR 0040)", launcherImportersRule, rule.Files, notTheLibraryScope)
 	}
 }
 

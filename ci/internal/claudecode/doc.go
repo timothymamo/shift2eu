@@ -1,10 +1,12 @@
-// Package claudecode is the launcher of the Claude Code CLI that the CI tools
-// ask a model through (ADR 0033, ADR 0040's model-job amendment, issue
-// #277): one run of `claude -p` on the maintainer's Claude subscription, with
-// the model, the built-in tools, the effort, a settings file, a permission mode
-// (default or dontAsk only), an appended system prompt, safe mode, the working
-// directory, HOME, extra environment entries, PATH and a streamed transcript
-// as parameters. Every one's zero value is the AI reviewer's launch: no tools.
+// Package claudecode is the launcher of the Claude Code CLI that the scheduled
+// audit's library, ci/internal/audit, asks a model through (ADR 0040's
+// model-job amendment, issue #277): one run of `claude -p` on the
+// maintainer's Claude subscription, with the model, the built-in tools, the
+// effort, a settings file, a permission mode (default or dontAsk only), an
+// appended system prompt, safe mode, the working directory, HOME, extra
+// environment entries, PATH and a streamed transcript as parameters. Every
+// one's zero value is the plain launch, no tools, which the AI reviewer used
+// until it moved to timothymamo/agent-ci (issue #949, ADR 0033's amendment).
 //
 // By default a run gets an empty working directory and an empty HOME of its
 // own; the trusted system prompt is always in a file of its own - in a

@@ -75,7 +75,7 @@ func fixture(t *testing.T, name string) string {
 func pinFile(t *testing.T, integrity string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "claude-code.yaml")
-	content := "# The Claude Code CLI the AI reviewer and the audit run (ADR 0040).\n" +
+	content := "# The Claude Code CLI the scheduled audit runs (ADR 0040).\n" +
 		"# renovate: datasource=npm depName=@anthropic-ai/claude-code-linux-x64\n" +
 		"version: 2.1.330\n" +
 		"integrity: " + integrity + "\n"

@@ -6,9 +6,10 @@
 //
 // .github/claude-code.yaml is the one pin of the CLI, which every workflow
 // that installs it reads (ADR 0040's model-job amendment, issue #277).
-// Renovate bumps its version: line but cannot bump its integrity: line, and a
-// bump's own AI review runs main's copy of the workflow, so a stale integrity
-// would show only after the merge. The workflow
+// Renovate bumps its version: line but cannot bump its integrity: line, and the
+// scheduled audit installs from main's copy, so a stale integrity would show
+// only after the merge. (The AI review installed it too until it moved to
+// agent-ci, issue #949.) The workflow
 // .github/workflows/claude-code-pin.yml runs this program on every pull
 // request that changes the pin.
 //

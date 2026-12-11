@@ -1433,7 +1433,7 @@ jobs:
           # Unpacked here and installed root-owned into /srv/audit/tools by the wrapper's step, once
           # /srv/audit is made: every later step runs age from there, by its path.
           tar -C "${dl}" -xzf "${dl}/age.tar.gz" age/age
-          # The script is shared with the AI reviewer and its own errors name no runbook step, so the
+          # The script is generic (the AI reviewer ran it too until issue #949) and its own errors name no runbook step, so the
           # workflow wraps it: a CLI that does not install is a pin the pin check holds to the registry's
           # integrity, or a managed policy on the runner image (runbook step 11, the CLI's two lines).
           if ! .github/scripts/install-claude-code.sh "${RUNNER_TEMP}/claude-code" "@anthropic-ai/claude-code-linux-x64@${CLAUDE_CODE_PIN_VERSION}" "${CLAUDE_CODE_PIN_INTEGRITY}"; then

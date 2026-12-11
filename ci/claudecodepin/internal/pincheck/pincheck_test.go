@@ -50,7 +50,7 @@ const (
 // may leave a line out, write it twice or change its value.
 func pinFile(lines ...string) string {
 	var b strings.Builder
-	b.WriteString("# The Claude Code CLI the AI reviewer and the audit run (ADR 0040).\n")
+	b.WriteString("# The Claude Code CLI the scheduled audit runs (ADR 0040).\n")
 
 	for _, line := range lines {
 		b.WriteString(line + "\n")

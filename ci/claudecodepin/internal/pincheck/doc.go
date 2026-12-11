@@ -18,8 +18,8 @@
 // naming the command that prints the published one when the integrity is
 // stale.
 //
-// The check assumes the wiring test/lint's claudecodeinstall_test.go and
-// aireviewworkflow_test.go pin: every workflow that runs
+// The check assumes the wiring test/lint's claudecodeinstall_test.go pins:
+// every workflow that runs
 // .github/scripts/install-claude-code.sh reads this file in a step before it
 // and hands the two values to the script, so the pair checked here is the
 // pair installed.
