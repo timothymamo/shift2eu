@@ -131,12 +131,14 @@ type piPatternShapeException struct {
 	why  string // why the entry is accepted today: why the rule's finding is a false positive for that pattern
 }
 
-// piPatternShapeExceptions are the findings the two lists are accepted with today (issue #939): six findings of five
+// piPatternShapeExceptions are the findings the two lists are accepted with today (issue #939): seven findings of six
 // patterns, each of them found while the shape check replaced the measured one, and each a false positive of a rule for
 // the pattern that holds it rather than a cost node measures: the two compgen-arm findings of patterns[5], the `/proc`
-// run of patterns[9], the bounded `t` cluster of patterns[43], the option cluster of reviewerPatterns[0], and the
-// `${...}` run of reviewerPatterns[12]. Each says why it is a false positive, with the pair the probe measured (a node
-// run under .scratch/, never a committed test: no default test reads a clock).
+// run of patterns[9], the `systemctl ... show ... otelcol` pair of patterns[37], the bounded `t` cluster of
+// patterns[43], the option cluster of reviewerPatterns[0], and the `${...}` run of reviewerPatterns[12]. Each says why
+// it is a false positive, with the pair the probe measured (a node run under .scratch/, never a committed test: no
+// default test reads a clock); patterns[37]'s says too why the rewrite the rule asks for costs a verdict, an exact one
+// needing a word-level complement the lists' bounds cannot hold.
 //
 // The four findings node measured super-linearly are not recorded here: the `[A-Za-z]*e[A-Za-z]*` flag cluster of
 // patterns[6] and the same cluster in reviewerPatterns[0]'s config arm, the `[A-Za-z]*t[A-Za-z]*` cluster of
@@ -161,6 +163,12 @@ var piPatternShapeExceptions = []piPatternShapeException{
 		rule: piPatternShapeUnanchored,
 		at:   "[^\\t\\n\\f\\r /]*",
 		why:  "the `pro[^/\\s]*` run before the `/+` of the `/proc` path: the run can consume the `pro` the start is pinned to, so the rule reads every start position of a command of `pro`s as one scanning to the end. node measures the pattern linear there, 0.012 ms at 8 KiB against 0.048 ms at 32 KiB (a scratch probe), since the engine refuses the shape by the `/environ` literal it must find: a false positive of the rule",
+	},
+	{
+		name: "patterns[37]",
+		rule: piPatternShapeMultipliedRuns,
+		at:   "[^\\n&;\\|]{0,512} ... [\\t ] ... show ... \\b ... [^\\n&;\\|]{0,512}",
+		why:  "the `systemctl ... show ... otelcol` pair, a false positive of the rule for this pattern (round 5 of issue #957, finding AI): the `[\\t ]show\\b` literal between the two runs has to match after every split of the first, so a start tries at most the ` show` words its own 512-byte window holds and never the 513 times 513 splits the rule counts. node measures the pattern linear over the command of that shape, 17 ms at 8 KiB against 71 ms at 32 KiB of `systemctl show ` repeated (a scratch probe, round 5 of issue #957): a bounded constant per start, not a cost that grows faster than the command. An exact linear rewrite does not fit the lists' bounds either (a group repeat of at most eight, Go's repeat count of at most 1000), since it needs a word-level complement of `[\\t ]show\\b`, and the one bounded rewrite found, a `\\w`-delimited chain, stops refusing `systemctl -w -w -w -w -w -w -w -w -w show otelcol`, a command the pattern must still read. The finding is accepted with this record and the pattern is not rewritten (issue #957)",
 	},
 	{
 		name: "patterns[43]",
@@ -221,9 +229,9 @@ func TestPiPatternShapeExceptionsAreRecorded(t *testing.T) {
 		entries[entry.name] = entry.pattern
 	}
 
-	// The count is the decision this test records: five patterns of the two lists hold six findings today, and a new one is
+	// The count is the decision this test records: six patterns of the two lists hold seven findings today, and a new one is
 	// a shape to fix in .pi/deny-env-printing.json rather than a line to add here.
-	if want := 6; len(piPatternShapeExceptions) != want {
+	if want := 7; len(piPatternShapeExceptions) != want {
 		t.Errorf("piPatternShapeExceptions holds %d entries, and the two lists hold %d findings today: a new exception is a decision to record in this test and an issue to fix the pattern, and an entry that is gone has to leave the list (issue #939)",
 			len(piPatternShapeExceptions), want)
 	}
