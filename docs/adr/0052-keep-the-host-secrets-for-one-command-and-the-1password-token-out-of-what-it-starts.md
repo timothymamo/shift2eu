@@ -201,3 +201,21 @@ the switch on the host) are milestone 2.
   `vm-up`, `vm-create`, `vm-telemetry-key`, `vm-pi-tester`, `agents-token*`), `dev/agents-app-token.sh` and
   `dev/lima.yaml` moved to agents-host, the repository the VM is now built from, and were removed from this
   repository, with the Makefile's `OP_UNSET_ARGS` filter. The decision stands; it is now held in agents-host.
+- Amended (2026-12-11, issue #955): `.claude/settings.json` also refuses a `GOFLAGS` that a shell sets and
+  exports without `GOFLAGS=<hook>` or `export` on the line, so that an allowed `go test`, `go build` or
+  `go vet` cannot read `-exec`, `-toolexec` or `-vettool` from its environment: `GOFLAGS` named after
+  `read`, `printf -v`, `declare`, `typeset`, `local` or `eval`, a `GOFLAGS=` whose value starts with `$` or
+  a backtick, and allexport (`set -a`, a `set` cluster ending in `a` before `;`, any `allexport`, a shell
+  started with `-a`, `BASH_ENV`); `docs/dev-environment.md` lists the rules and their false refusals. These
+  stay out of reach and are this ADR's accepted bypass class ("The bypasses it accepts"), since no glob over
+  the command line follows what the shell evaluates or what a file holds:
+  - an allexport cluster that no `*` glob can tell from `set -euo pipefail` (the `a` of `pipefail`): a
+    cluster with no `;` behind it (`set -ua && ...`, `set -euax`, `set -eao pipefail`) or with the `a`
+    mid-way in a shell's (`bash -xae -c`), followed by a plain assignment or a sourced file that never names
+    one of the builtins above;
+  - a value assembled with quotes inside the assignment (`GOFLAGS=-e"x"ec=x`), and the name or the builtin
+    split or produced by the shell (`read GO''FLAGS`, `decl''are`, `$'...'`, `${...}`, `$(...)`);
+  - a script or sourced file that sets and exports `GOFLAGS` itself (`bash x.sh`, `. ./x.env`): its text is
+    the file's, not the command line's;
+  - a function or alias whose text names none of the builtins, and a shell profile edited to export
+    `GOFLAGS`.
