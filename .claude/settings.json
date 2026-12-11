@@ -84,6 +84,7 @@
       "Bash(*GOFLAGS*-w=*)",
       "Bash(*GOFLAGS*-u=*)",
       "Bash(*GOFLAGS*go *env *)",
+      "Bash(*go *env *GOFLAGS*=*)",
       "Bash(*export *GOFLAGS*)",
       "Bash(*go *env *-w *)",
       "Bash(*go *env *-u *)",

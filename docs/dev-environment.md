@@ -1994,9 +1994,15 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   `go env -u` and their `=` spellings (`go env -w=true`, `go env -u=1`: both flags take a boolean), also behind
   go's `-C` (`go -C . env -w CC=x`, `go -C=dir env -u GOFLAGS`) and carried by `GOFLAGS`, which `go env`
   applies to its own `-w` and `-u`, bare or with `=` (`GOFLAGS=-w go env CC=x`,
-  `GOFLAGS=-w=true go env CC=x`): any `go env` whose command line names `GOFLAGS` before it is refused, and so
-  is an `export` of `GOFLAGS` (`export GOFLAGS=-w; go env CC=x`; `go env GOFLAGS`, `go env GOENV`,
-  `go env GOPATH`, `go env -json`, `GOFLAGS=-mod=mod go test ./...` and `go version` stay unrefused), any
+  `GOFLAGS=-w=true go env CC=x`): any `go env` whose command's text names `GOFLAGS` before it, or an
+  assignment to `GOFLAGS` after it (a function's body carries the carrier too, as bash exports a temporary
+  assignment to a function's commands: `f(){ go env CC=x; }; GOFLAGS='-w' f`, also with `GOFLAGS+=`), is
+  refused, and so is an `export` of `GOFLAGS` (`export GOFLAGS=-w; go env CC=x`; `go env GOFLAGS`,
+  `go env GOENV`, `go env GOPATH`, `go env -json`, `GOFLAGS=-mod=mod go test ./...` and `go version` stay
+  unrefused; a `GOFLAGS` split by a quote or a backslash is ADR 0052's class). Claude Code's Bash tool keeps
+  no exported variable from one call to the next, so the export rule is belt and braces for a chained
+  command; a `declare -x` or `typeset -x` of `GOFLAGS` is the accepted class rather than ruled (the printing
+  rules above refuse only a command that starts with either). Any
   command naming `daemon.env`, `.config/dot-agent-deck`, `telegram.env`, `shift2eu-notify` or the go
   command's env file `.config/go/env` (so `cp`, `tee` or a `>>` redirect cannot write it) or expanding a
   `$..._API_KEY` or `$..._TOKEN`, reading `/proc`,
@@ -2019,7 +2025,9 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   boundary: an allowed `go test` or `make test` still runs code the agent writes, and a quote pair with a
   character inside the flag, `$'...'`, a variable or a command substitution still reaches the flag, the bypass
   class ADR 0052 accepts; so do a quoted subcommand (`go 'env' -w`), a `GOENV` or `XDG_CONFIG_HOME` that
-  points the go command at another env file, and the env file's path written another way: `~/.config//go/env`
+  points the go command at another env file, a function or alias whose text names no `go env`
+  (`f(){ go "$@"; }; GOFLAGS=-w f env CC=x`), a shell profile (`~/.bashrc`, `~/.profile`) edited to export
+  `GOFLAGS`, `GOENV` or `XDG_CONFIG_HOME`, and the env file's path written another way: `~/.config//go/env`
   (a pattern could reach that spelling, and the list accepts it), while a write relative to a `cd`
   (`cd ~/.config/go && ... env`) is beyond any pattern list (a tab between words is refused: the CLI
   collapses tabs and runs of whitespace to one space before it matches, issue #830). Because the rules read a
@@ -2030,8 +2038,9 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   `go ` and then a hook's letters, a quote pair or a backslash, in a quoted argument or a later piped or
   chained command: `cargo test -exec`, `git commit -m "... go test -exec"`, `gh pr create --body "..."`,
   `dot-agent-deck work-done --task "... go env -w ..."`, `rg -n "go env -w CC=x" docs/`,
-  `go env | sort -u f`, `go env GOMODCACHE && wc -w f`, and a harmless `GOFLAGS` before a `go env` or in an
-  `export`: `GOFLAGS=-mod=mod go env GOPATH`, `export GOFLAGS=-mod=mod`. Run the same test or build through
+  `go env | sort -u f`, `go env GOMODCACHE && wc -w f`, and a harmless `GOFLAGS` before a `go env`, after
+  it or in an `export`: `GOFLAGS=-mod=mod go env GOPATH`, `go env GOPATH; GOFLAGS=-mod=mod go test ./...`,
+  `export GOFLAGS=-mod=mod`. Run the same test or build through
   `make` or rewrite the pattern, and pass such text by file: `git commit -F <file>`,
   `gh pr create --body-file <file>`, `dot-agent-deck work-done --task-file <file>`, a pattern file for `rg -f`.
   `-extld` also refuses `-extldflags`, on purpose: that flag can choose the linker too. No allow rule may
