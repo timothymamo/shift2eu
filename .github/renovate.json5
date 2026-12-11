@@ -29,9 +29,26 @@
       groupName: 'Go modules',
     },
     {
+      // agent-ci's reusable workflow, which .github/workflows/ai-review.yml calls (issue #949, ADR 0033's
+      // amendment), is left out of the batch: the rule below gives it a pull request of its own.
       description: 'Batch GitHub Actions updates into one PR',
       matchManagers: ['github-actions'],
+      matchPackageNames: ['!timothymamo/agent-ci'],
       groupName: 'GitHub Actions',
+    },
+    {
+      // The AI review's caller pins timothymamo/agent-ci's reusable workflow to a commit with the release
+      // beside it ("@<sha> # vX.Y.Z", issue #949). The github-actions manager reads that line as it reads an
+      // action's and moves the commit and the comment together; this rule sets no groupName, so a new
+      // release is a pull request of its own, reviewed for what the called reviewer now does
+      // (test/lint/agentcirenovate_test.go pins both). Its own AI review runs main's caller, the pinned
+      // release before the bump: the new one first reviews the pull request after the merge.
+      description: 'agent-ci: the AI review reusable workflow, its commit and release comment in a PR of its own',
+      matchManagers: ['github-actions'],
+      matchPackageNames: ['timothymamo/agent-ci'],
+      prBodyNotes: [
+        '**Before merging:** read the agent-ci release notes between the two versions: this pull request changes what the AI review runs on every pull request. Its own AI review still runs main\'s pin; the new release first reviews the pull request after this one merges (check **review / AI review** there).',
+      ],
     },
     {
       // shift2eu is an application, so it is built with the Go it declares. Renovate leaves the go
@@ -154,12 +171,13 @@
       registryUrls: ['https://registry.opentofu.org'],
     },
     {
-      // The Claude Code CLI the AI reviewer (ADR 0033) and the scheduled audit (ADR 0040) install is
-      // pinned in one file, .github/claude-code.yaml (issue #277): by version (its version: line, which
-      // the "Versions annotated with" manager reads) and by the npm integrity of its tarball (its
-      // integrity: line), which Renovate cannot update: a bump must replace the integrity in the same PR.
-      // The AI review check of Renovate's PR runs main's copy of the workflow and the pin file
-      // (pull_request_target), so it cannot catch a missed integrity; the "Claude Code pin" check
+      // The Claude Code CLI the scheduled audit (ADR 0040) installs is pinned in one file,
+      // .github/claude-code.yaml (issue #277): by version (its version: line, which the "Versions annotated
+      // with" manager reads) and by the npm integrity of its tarball (its integrity: line), which Renovate
+      // cannot update: a bump must replace the integrity in the same PR. The pin is the audit's alone: the
+      // AI review installed it too until it moved to agent-ci, which carries its own pin (issue #949).
+      // The audit runs main's copy of the pin file, so a missed integrity would show only at the next
+      // audit after the merge; the "Claude Code pin" check
       // (.github/workflows/claude-code-pin.yml, issue #276) does: it compares the PR's pinned integrity
       // with the npm registry's dist.integrity of exactly the pinned version, and fails this PR until the
       // integrity is replaced. A post-upgrade task cannot do it: allowedPostUpgradeCommands is a setting of
@@ -167,7 +185,7 @@
       description: 'Claude Code CLI: .github/claude-code.yaml version, with the integrity updated by hand in the same PR; the Claude Code pin check fails the PR until it is',
       matchDepNames: ['@anthropic-ai/claude-code-linux-x64'],
       prBodyNotes: [
-        '**Before merging:** replace `integrity:` in `.github/claude-code.yaml` with the output of `npm view @anthropic-ai/claude-code-linux-x64@<new version> dist.integrity`: the **Claude Code pin** check fails this PR until it is replaced, and its error names the published integrity. The check runs on every pull request and is a required status check once the maintainer marks it so in the Protect main ruleset (issue #452): do not merge while it is red. Also check that the CLI still accepts every flag `ci/internal/claudecode/cli.go` passes (`claude --help`). The AI review check of this PR runs main\'s pin, not this one.',
+        '**Before merging:** replace `integrity:` in `.github/claude-code.yaml` with the output of `npm view @anthropic-ai/claude-code-linux-x64@<new version> dist.integrity`: the **Claude Code pin** check fails this PR until it is replaced, and its error names the published integrity. The check runs on every pull request and is a required status check once the maintainer marks it so in the Protect main ruleset (issue #452): do not merge while it is red. Also check that the CLI still accepts every flag `ci/internal/claudecode/cli.go` passes (`claude --help`). The scheduled audit runs the new pin only after the merge.',
       ],
     },
     {
@@ -266,10 +284,11 @@
       // setup-buildx-action's driver-opts, is read from its tag.
       description: 'Versions annotated with "# renovate: datasource=... depName=..." on the line above',
       customType: 'regex',
-      // The workflows are named one by one: ai-review.yml holds no pin of its own since the Claude
-      // Code CLI's version and integrity moved to .github/claude-code.yaml (ADR 0040's model-job
-      // amendment, issue #277), which this manager reads instead, so no bump moves a second text. A new
-      // workflow with an annotated pin joins this list.
+      // The workflows are named one by one: the Claude Code CLI's version and integrity live in
+      // .github/claude-code.yaml (ADR 0040's model-job amendment, issue #277), which this manager reads,
+      // so no bump moves a second text, and ai-review.yml holds no annotated pin (its one pin, agent-ci's
+      // commit, is the github-actions manager's, issue #949). A new workflow with an annotated pin joins
+      // this list.
       managerFilePatterns: [
         '/^\\.github/workflows/(?:ci|release|scheduled-security-audit|security)\\.ya?ml$/',
         '/^\\.github/claude-code\\.yaml$/',
