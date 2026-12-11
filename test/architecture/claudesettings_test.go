@@ -461,6 +461,25 @@ var claudeProjectGoEnvWriterCommands = []string{
 	"GOFLAGS=-w=true go env CC=/tmp/x",
 	"GOFLAGS='-u=true' go env GOFLAGS",
 	"GOFLAGS=-w=1 go -C . env CC=x",
+	// The writers' boolean needs no `=` at all (issue #937, review round 7, the reviewer's and the auditor's finding on
+	// the bare flag; verified on go1.27.5): go's flag package sets a boolean flag named in GOFLAGS without a value to
+	// true, so `GOFLAGS=-w go env CC=/tmp/x` is the writer `go env -w=true CC=/tmp/x` and `GOFLAGS=-u go env GOFLAGS`
+	// removes the line. The class is closed by the carriers rather than by a spelling, so every row below is refused: the
+	// bare flag, the flag beside others, the double dash go's flag parser accepts as the single one, the flag in front of
+	// go's `-C .`, and a GOFLAGS exported for the commands after it, which no line of the command carries in front of
+	// `go env` and which the settings therefore refuse on the export itself.
+	//
+	// The price is one false refusal accepted on purpose: a GOFLAGS that carries no writer flag in front of a read
+	// (`GOFLAGS=-mod=mod go env GOPATH`, the go command's own path) is refused with the writers, because the rule reads
+	// the carrier and the command rather than the flag inside the variable, and a `GOFLAGS=-mod=mod go test ./...`
+	// beside it stays allowed - the rows of claudeProjectGoHookNotRefusedCommands pin both.
+	"GOFLAGS=-w go env CC=/tmp/x",
+	"GOFLAGS='-mod=mod -w' go env CC=x",
+	"GOFLAGS=--w go env CC=x",
+	"GOFLAGS=-u go env GOFLAGS",
+	"GOFLAGS='-w' go -C . env CC=x",
+	"export GOFLAGS=-w; go env CC=x",
+	"export GOFLAGS=-w",
 	// The file itself, written by the shell's own tools (issue #937, review round 4): `go env -w` is no special case, a
 	// redirect, a copy and a tee write the same line into the same file, which the Edit rule above does not reach.
 	"echo CC=/tmp/x >> ~/.config/go/env",
@@ -1643,6 +1662,16 @@ var claudeProjectGoHookNotRefusedCommands = []string{
 	// as the hook test's fourth accepted false refusal below says and as a row of
 	// claudeProjectGoEnvWriterNeighbourCommands pins.
 	`rg -n "go env -w" docs/`,
+	// A GOFLAGS that carries no writer flag is no carrier of one (issue #937, review round 7, the reviewer's and the
+	// auditor's finding on the bare `-w`): `go env GOFLAGS` only prints the variable, `GOFLAGS=-mod=mod go test ./...`
+	// hands the go command a flag it would take on the command line, and `go test ./x -update` writes a test's golden
+	// files and no line of the go command's environment file, so no rule of the writers may reach them. The writer rules
+	// read the carrier and the command rather than the flag inside the variable, and that is the price of closing the
+	// class: a `GOFLAGS` in front of a read (`GOFLAGS=-mod=mod go env GOPATH`) is refused with the writers, the false
+	// refusal accepted on purpose and named on claudeProjectGoEnvWriterCommands' rows.
+	"go env GOFLAGS",
+	"GOFLAGS=-mod=mod go test ./...",
+	"go test ./x -update",
 }
 
 // TestProjectClaudeSettingsRefusesGoCommandHooks pins the route issue #937 found through the allow list's go entries: a
@@ -2152,6 +2181,11 @@ func claudeCommandRunnerSubcommandRead(words []string) (string, bool) {
 // `Bash(go r*)` reaches `go run` as surely as `Bash(go *)` does; and a subcommand word that holds a star or a bracket
 // names no subcommand at all (`Bash(go [r]un *)`), which the guard reads the way it reads a bare star, failing closed.
 // `Bash(golangci-lint run*)` is no go command, so the read names no subcommand of it.
+//
+// The read is a guard over the allow list's text rather than the CLI's own matcher, so it fails closed where the text only
+// reads like a star: `Bash(go\*)` writes a literal star, and the escape comes off the word as bash's quote handling does
+// (claudeWordUnquoted), which leaves `go*` - the command's own word with a star behind it. The rule therefore gets the
+// star's finding (issue #937, review round 7, the reviewer's nit 4), the false finding accepted on purpose.
 func claudeStarSubcommandRead(words []string) (string, bool) {
 	if len(words) == 0 {
 		return "", false
@@ -2174,6 +2208,16 @@ func claudeStarSubcommandRead(words []string) (string, bool) {
 
 	for i := 1; i < len(words); i++ {
 		word := words[i]
+
+		// The CLI's prefix form writes its trailing wildcard after the word the rule matches, so `Bash(go test:*)` and
+		// `Bash(git status:*)` name the subcommand and let the star stand for the arguments behind it (issue #937,
+		// review round 7, the reviewer's should-fix 2): the `:*` comes off the subcommand's word before the star and
+		// bracket check, so a rule that spells its subcommand gets no star's finding. An option keeps its star
+		// (`Bash(go -C:*)`): the text behind it holds the value the option takes and the subcommand after it, so there
+		// the subcommand is left to the star all the same.
+		if !strings.HasPrefix(word, "-") {
+			word = strings.TrimSuffix(word, ":*")
+		}
 
 		// A word that is no option and no star names the subcommand, which the stars behind it do not reach. A word that
 		// holds a star or a bracket names no whole word of its own, so it names no subcommand (issue #937, review round 6,
@@ -2631,6 +2675,11 @@ func TestProjectClaudeSettingsAllowListHoldsNoCommandRunner(t *testing.T) {
 				"Bash(go -C . vet *)",
 				"Bash(git -C . status)",
 				"Bash(git log --oneline *)",
+				// The CLI's prefix form puts its star behind the subcommand's word rather than after a space (issue #937,
+				// review round 7, the reviewer's should-fix 2): `go test:*` names test and `git status:*` names status, so
+				// the guard reports neither, where a read of the raw word saw the star and claimed a subcommand left to it.
+				"Bash(go test:*)",
+				"Bash(git status:*)",
 				// golangci-lint is no go command, so the star the rule writes after its subcommand is no go subcommand's
 				// (issue #937, review round 6): a guard that reads a star after any name that starts with go would refuse it.
 				"Bash(golangci-lint run*)",
