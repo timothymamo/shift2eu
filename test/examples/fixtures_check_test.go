@@ -614,8 +614,9 @@ var publicOpenSourceOwners = []string{
 	"golangci",
 	// The scheduled audit's pinned tools (PRD #175, ADR 0040), whose releases
 	// the audit workflow's accepted shape downloads: gitleaks, zizmor, age
-	// (FiloSottile) and actionlint (rhysd).
-	"gitleaks", "zizmorcore", "FiloSottile", "rhysd",
+	// (FiloSottile), actionlint (rhysd), scorecard (ossf, the Open Source
+	// Security Foundation) and trivy (aquasecurity).
+	"gitleaks", "zizmorcore", "FiloSottile", "rhysd", "ossf", "aquasecurity",
 	// The OpenTelemetry project, whose Collector release (otelcol-contrib) the
 	// dev VM installs (PRD #646, ADR 0053).
 	"open-telemetry",

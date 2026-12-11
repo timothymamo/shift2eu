@@ -5188,11 +5188,11 @@ func auditRequireNewRefusal(t *testing.T, accepted, got, wantAny []string, what 
 // want is empty fails too: every message holds the empty string, and such a case would pass for any new
 // refusal at all (issue #941). It takes a testing.TB rather than a *testing.T so that
 // TestAuditRequireNewRefusalOfGuardsItsWant can hold both of its guards with a fake.
-func auditRequireNewRefusalOf(t testing.TB, accepted, got, want []string, what string) {
-	t.Helper()
+func auditRequireNewRefusalOf(tb testing.TB, accepted, got, want []string, what string) {
+	tb.Helper()
 
 	if len(want) == 0 {
-		t.Fatalf("%s: want holds no string, so the case cannot fail: name the want text the rule states (issue #941)", what)
+		tb.Fatalf("%s: want holds no string, so the case cannot fail: name the want text the rule states (issue #941)", what)
 
 		return
 	}
@@ -5202,11 +5202,11 @@ func auditRequireNewRefusalOf(t testing.TB, accepted, got, want []string, what s
 	// #847's review finding S3).
 	for _, w := range want {
 		if w == "" {
-			t.Fatalf("%s: want holds an empty string, so the case cannot fail: name the want text the rule states, and check the wants map's key (issue #847's review finding S3)", what)
+			tb.Fatalf("%s: want holds an empty string, so the case cannot fail: name the want text the rule states, and check the wants map's key (issue #847's review finding S3)", what)
 		}
 	}
 
-	fresh := auditFreshNewMessages(t, accepted, got, want, what)
+	fresh := auditFreshNewMessages(tb, accepted, got, want, what)
 
 	for _, m := range fresh {
 		holds := true
@@ -5224,7 +5224,7 @@ func auditRequireNewRefusalOf(t testing.TB, accepted, got, want []string, what s
 		}
 	}
 
-	t.Errorf("AuditWorkflow() = %q, want one message holding every one of %q: %s is no shape the audit's workflow takes (ADR 0040, issue #847)", fresh, want, what)
+	tb.Errorf("AuditWorkflow() = %q, want one message holding every one of %q: %s is no shape the audit's workflow takes (ADR 0040, issue #847)", fresh, want, what)
 }
 
 // auditRecordingTB is a testing.TB that records the first failure a helper draws
@@ -5328,8 +5328,8 @@ func auditRequireNoWordOf(t *testing.T, messages, want, wantNot []string, what s
 // auditFreshNewMessages returns the messages got draws that accepted does not, compared without their line
 // numbers, and fails when got draws none: the comparison auditRequireNewRefusal and
 // auditRequireNewRefusalOf share, with the sentence each of them names the case in.
-func auditFreshNewMessages(t testing.TB, accepted, got, wantAny []string, what string) []string {
-	t.Helper()
+func auditFreshNewMessages(tb testing.TB, accepted, got, wantAny []string, what string) []string {
+	tb.Helper()
 
 	seen := make(map[string]bool, len(accepted))
 
@@ -5346,7 +5346,7 @@ func auditFreshNewMessages(t testing.TB, accepted, got, wantAny []string, what s
 	}
 
 	if len(fresh) == 0 {
-		t.Fatalf("AuditWorkflow() draws no message the accepted shape does not, want one naming %v: %s is no shape the audit's workflow takes (ADR 0040, issue #836)", wantAny, what)
+		tb.Fatalf("AuditWorkflow() draws no message the accepted shape does not, want one naming %v: %s is no shape the audit's workflow takes (ADR 0040, issue #836)", wantAny, what)
 	}
 
 	return fresh
