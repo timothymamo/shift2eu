@@ -34,9 +34,10 @@ const (
 	// gapThresholdName is the one constant the report's gap line is stated in.
 	gapThresholdName = "GapThresholdDays"
 
-	// gapThresholdDays is the value the constant must have while the workflow
-	// has no schedule trigger: the longest month, 31 days, plus 7 days of
-	// slack, for the monthly cron the ADR records.
+	// gapThresholdDays is the value the pinned constant must have: the longest
+	// month, 31 days, plus 7 days of slack, for the monthly cron the ADR
+	// records. TestAuditScheduleGapThreshold holds it to at least the workflow's
+	// own longest gap plus 7 days, which this literal meets exactly.
 	gapThresholdDays = 38
 )
 
@@ -530,29 +531,86 @@ func TestGapThresholdIsPinnedOnce(t *testing.T) {
 	}
 }
 
-// TestAuditWorkflowHasNoScheduleTrigger pins the other half of the constant's
-// check: while the audit's workflow has no schedule trigger, the threshold is
-// the literal above; milestone 3, which adds the trigger, replaces it with the
-// cron-derived check the PRD states. It also pins that no other workflow runs
-// the audit's publish program. The workflow does not exist yet, which is the
-// "no trigger" case: the PRD's fifth pull request adds it.
-func TestAuditWorkflowHasNoScheduleTrigger(t *testing.T) {
+// TestAuditScheduleGapThreshold holds the audit's schedule trigger, the one
+// pinned constant and the two skills' staleness checks to each other (PRD #175
+// milestone 3, ADR 0040, "The cadence and the values derived from it"): the
+// workflow's cron is one this check can read, GapThresholdDays is at least the
+// longest gap between two consecutive dates that cron names plus 7 days of
+// slack, and both the release-tag and the dispatch skill's staleness check
+// state that same number. A cron the parser cannot read, a constant too small
+// for it, or a skill that states another number or none, fails make check.
+func TestAuditScheduleGapThreshold(t *testing.T) {
 	t.Parallel()
 
-	workflowsDir := filepath.Join(repositoryRoot(t), ".github", "workflows")
+	root := repositoryRoot(t)
 
-	if err := checkAuditWorkflows(t, workflowsDir); err != nil {
+	workflow, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(auditWorkflow)))
+	if err != nil {
+		t.Fatalf("read %s: %v; the audit's schedule trigger is what the gap threshold is derived from", auditWorkflow, err)
+	}
+
+	crons, err := scheduleCrons(workflow)
+
+	longest := 0
+
+	if err != nil {
+		t.Errorf("%s's schedule trigger holds no cron this check can read (%v): the gap threshold is derived from the cron the ADR records (PRD #175 milestone 3, ADR 0040)", auditWorkflow, err)
+	} else {
+		for _, expr := range crons {
+			gap, err := cronGapDays(expr)
+			if err != nil {
+				t.Fatalf("%s's cron %q is no form this check supports (%v): the parser reads M H D * * with D a single day of the month from 1 to 28, and M H * * W with W a single day number from 0 to 6, and nothing else (PRD #175 milestone 3)", auditWorkflow, expr, err)
+			}
+
+			longest = max(longest, gap)
+		}
+	}
+
+	threshold := gapThreshold(t)
+
+	if err == nil {
+		if want := longest + 7; threshold < want {
+			t.Errorf("%s is %d, want at least %d: the cron %q names a gap of %d days, and the threshold is that gap plus 7 days of slack for a late or delayed run (PRD #175 milestone 3, ADR 0040)",
+				gapThresholdName, threshold, want, strings.Join(crons, ", "), longest)
+		}
+	}
+
+	paths := []string{
+		filepath.Join(root, ".claude", "skills", "release-tag", "PROJECT.md"),
+		filepath.Join(root, ".claude", "skills", "dispatch", "PROJECT.md"),
+	}
+
+	if err := checkSkillStaleness(paths, threshold); err != nil {
 		t.Error(err)
 	}
 }
 
-// TestCheckAuditWorkflows pins the wiring of the audit's workflow check: the
-// rule over the workflow the audit is published by is stated for a workflows
-// directory, and read whatever the directory holds. The named workflow's
-// absence is the "no trigger" case only for that workflow; it is no reason to
-// stop before the workflows that run the publish program, since a report
-// published by a workflow the check never reads skips the gap check (ADR 0040).
-func TestCheckAuditWorkflows(t *testing.T) {
+// gapThreshold returns GapThresholdDays as the publish core declares it, failing
+// unless it is declared once, as an integer literal: the value every other
+// check of the schedule is stated in (PRD #175 milestone 3, ADR 0040).
+func gapThreshold(t *testing.T) int {
+	t.Helper()
+
+	declarations, files := gapDeclarations(t)
+	if files == 0 || len(declarations) != 1 {
+		t.Fatalf("%s is declared %d times in %s, want exactly once as an integer literal:\n%s",
+			gapThresholdName, len(declarations), auditPublishPackage, formatDeclarations(declarations))
+	}
+
+	value, err := strconv.Atoi(declarations[0].literal)
+	if err != nil {
+		t.Fatalf("%s is declared as %q, want an integer literal: the threshold is one pinned constant", gapThresholdName, declarations[0].literal)
+	}
+
+	return value
+}
+
+// TestCheckOnlyTheAuditWorkflowPublishes pins the wiring of the audit's other
+// workflow check: no workflow but the audit's own names the audit's publish
+// program, whether or not a schedule sits behind it, since a report published by
+// a workflow the check never reads skips the gap check (ADR 0040). The named
+// workflow's absence is no reason to stop before the others.
+func TestCheckOnlyTheAuditWorkflowPublishes(t *testing.T) {
 	t.Parallel()
 
 	const (
@@ -571,8 +629,8 @@ func TestCheckAuditWorkflows(t *testing.T) {
 		// workflows are the directory's files, keyed by their slash-separated
 		// names.
 		workflows map[string]string
-		// wantErrContains is the base name of the workflow the error must
-		// name, empty when no error is wanted.
+		// wantErrContains is the name of the workflow the error must name,
+		// empty when no error is wanted.
 		wantErrContains string
 	}{
 		{
@@ -581,21 +639,15 @@ func TestCheckAuditWorkflows(t *testing.T) {
 			wantErrContains: "other.yml",
 		},
 		{
-			// The check's existing rule, which this wiring must keep: any
-			// workflow but the audit's own that names the publish program is a
-			// failure, whether or not a schedule sits behind it.
+			// Any workflow but the audit's own that names the publish program is
+			// a failure, whether or not a schedule sits behind it.
 			name:            "another workflow runs the publish program with no schedule",
 			workflows:       map[string]string{"other.yml": "on:\n  workflow_dispatch:\n" + publishing},
 			wantErrContains: "other.yml",
 		},
 		{
-			name:            "the audit's workflow holds a schedule trigger",
-			workflows:       map[string]string{filepath.Base(auditWorkflow): scheduledPublishing},
-			wantErrContains: filepath.Base(auditWorkflow),
-		},
-		{
-			name:      "the audit's workflow holds no schedule trigger",
-			workflows: map[string]string{filepath.Base(auditWorkflow): "on:\n  workflow_dispatch:\n" + publishing},
+			name:      "the audit's workflow alone, with the publish program",
+			workflows: map[string]string{filepath.Base(auditWorkflow): scheduledPublishing},
 		},
 		{
 			name:      "no workflows at all",
@@ -606,9 +658,9 @@ func TestCheckAuditWorkflows(t *testing.T) {
 			workflows: map[string]string{"ci.yml": unrelated},
 		},
 		{
-			name: "the audit's workflow with no schedule trigger and an unrelated workflow",
+			name: "the audit's workflow with an unrelated workflow",
 			workflows: map[string]string{
-				filepath.Base(auditWorkflow): "on:\n  workflow_dispatch:\n" + publishing,
+				filepath.Base(auditWorkflow): scheduledPublishing,
 				"ci.yml":                     unrelated,
 			},
 		},
@@ -618,60 +670,542 @@ func TestCheckAuditWorkflows(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			err := checkAuditWorkflows(t, writeWorkflows(t, tc.workflows))
+			err := checkOnlyTheAuditWorkflowPublishes(t, writeWorkflows(t, tc.workflows))
 
 			switch {
 			case tc.wantErrContains == "":
 				if err != nil {
-					t.Fatalf("checkAuditWorkflows() = %v, want no error", err)
+					t.Fatalf("checkOnlyTheAuditWorkflowPublishes() = %v, want no error", err)
 				}
 			case err == nil:
-				t.Fatalf("checkAuditWorkflows() = nil, want an error naming %s", tc.wantErrContains)
+				t.Fatalf("checkOnlyTheAuditWorkflowPublishes() = nil, want an error naming %s", tc.wantErrContains)
 			case !strings.Contains(err.Error(), tc.wantErrContains):
-				t.Errorf("checkAuditWorkflows() = %v, want an error naming the offending workflow %s", err, tc.wantErrContains)
+				t.Errorf("checkOnlyTheAuditWorkflowPublishes() = %v, want an error naming the offending workflow %s", err, tc.wantErrContains)
 			}
 		})
 	}
 }
 
-// checkAuditWorkflows checks a workflows directory against the rule over the
-// workflow the audit is published by, and returns every breach joined, nil
-// when there is none: the audit's own workflow holds no schedule trigger while
-// GapThresholdDays is the literal, and no other workflow names the publish
-// program, whether or not a schedule sits behind it. A missing audit workflow
-// is the "no trigger" case for that file alone: the other workflows are read
-// all the same, since a report published by a workflow the check never reads
-// skips the gap check (ADR 0040).
-func checkAuditWorkflows(t *testing.T, dir string) error {
+// checkOnlyTheAuditWorkflowPublishes returns every workflow in dir but the
+// audit's own that names the audit's publish program, joined, nil when there is
+// none: the audit's report is published by its own workflow alone, and one that
+// ran the same program would publish a report the gap check never sees (ADR
+// 0040). A missing audit workflow is no reason to stop: the other workflows are
+// read all the same.
+func checkOnlyTheAuditWorkflowPublishes(t *testing.T, dir string) error {
 	t.Helper()
-
-	auditName := filepath.Base(auditWorkflow)
 
 	var breaches []error
 
-	workflow, err := os.ReadFile(filepath.Join(dir, auditName))
-
-	switch {
-	case err == nil:
-		if hasScheduleTrigger(workflow) {
-			breaches = append(breaches, fmt.Errorf("%s holds a schedule trigger, want none while %s is the literal %d: milestone 3 adds the trigger and changes this check to the cron's longest gap plus 7 days",
-				auditName, gapThresholdName, gapThresholdDays))
-		}
-	case errors.Is(err, fs.ErrNotExist):
-		// No audit workflow yet: no trigger, and the scan below still runs.
-	default:
-		t.Fatalf("read %s: %v", auditName, err)
-	}
-
-	// The audit's report is published by the audit's own workflow alone: one
-	// that ran the same program with no schedule behind it would publish a
-	// report the gap check never sees (ADR 0040).
 	for _, name := range workflowsRunningThePublishProgram(t, dir) {
-		breaches = append(breaches, fmt.Errorf("%s runs the audit's publish program (it names %s), want %s alone to run it: a report published with no schedule behind it skips the gap check",
-			name, auditPublishProgram, auditName))
+		breaches = append(breaches, fmt.Errorf("%s runs the audit's publish program (it names %s), want %s alone to run it: a report published by another workflow skips the gap check",
+			name, auditPublishProgram, filepath.Base(auditWorkflow)))
 	}
 
 	return errors.Join(breaches...)
+}
+
+// auditCronItem matches one item of the schedule trigger's block sequence: a
+// - cron: mapping, its value a quoted or a plain scalar.
+var auditCronItem = regexp.MustCompile(`^- cron:[ \t]+(.+)$`)
+
+// scheduleCrons returns the cron expressions of a workflow's schedule trigger.
+// It reads the plain block form alone, the one the audit workflow writes: a
+// top-level on: key whose block holds a schedule: key, whose block holds one
+// - cron: item per line and nothing else. Everything else is an error - no
+// schedule trigger at all, a schedule trigger with no cron, a flow mapping, a
+// scalar schedule, a cron item in another shape - so that the gap check never
+// passes over a schedule it cannot read.
+func scheduleCrons(workflow []byte) ([]string, error) {
+	text := strings.TrimPrefix(string(workflow), "\xef\xbb\xbf")
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+
+	if strings.ContainsAny(text, otherLineBreaks) {
+		return nil, errors.New("the workflow holds a line break YAML reads and this reader does not")
+	}
+
+	if !hasScheduleTrigger([]byte(text)) {
+		return nil, errors.New("the workflow has no schedule trigger")
+	}
+
+	lines := strings.Split(text, "\n")
+
+	root, on := -1, -1
+
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+
+		if root < 0 {
+			root = lineIndent(line)
+		}
+
+		if lineIndent(line) == root && trimmed == "on:" {
+			on = i
+
+			break
+		}
+	}
+
+	if on < 0 {
+		return nil, errors.New("the workflow's on: key is no plain block mapping this reader reads")
+	}
+
+	schedule := -1
+
+	for i := on + 1; i < blockEnd(lines, on, root); i++ {
+		trimmed := strings.TrimSpace(lines[i])
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+
+		if trimmed == "schedule:" {
+			schedule = i
+
+			break
+		}
+	}
+
+	if schedule < 0 {
+		return nil, errors.New("the workflow's on: block holds no schedule: key this reader reads")
+	}
+
+	var crons []string
+
+	for i := schedule + 1; i < blockEnd(lines, schedule, lineIndent(lines[schedule])); i++ {
+		trimmed := strings.TrimSpace(lines[i])
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+
+		item := auditCronItem.FindStringSubmatch(trimmed)
+		if item == nil {
+			return nil, fmt.Errorf("the schedule block holds %q, want one - cron: item per line and nothing else", trimmed)
+		}
+
+		expr, err := cronScalar(strings.TrimSpace(item[1]))
+		if err != nil {
+			return nil, err
+		}
+
+		crons = append(crons, expr)
+	}
+
+	if len(crons) == 0 {
+		return nil, errors.New("the schedule trigger holds no cron")
+	}
+
+	return crons, nil
+}
+
+// blockEnd returns the index of the first line after start that is no comment
+// or blank and sits at or left of indent, which is the end of the block the
+// line at start opens; len(lines) when no line does.
+func blockEnd(lines []string, start, indent int) int {
+	for i := start + 1; i < len(lines); i++ {
+		trimmed := strings.TrimSpace(lines[i])
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+
+		if lineIndent(lines[i]) <= indent {
+			return i
+		}
+	}
+
+	return len(lines)
+}
+
+// lineIndent returns the indent of a line: its leading spaces.
+func lineIndent(line string) int {
+	return len(line) - len(strings.TrimLeft(line, " "))
+}
+
+// cronScalar returns a cron item's value: a single- or double-quoted scalar's
+// content, or a plain scalar that holds no quote and no comment.
+func cronScalar(value string) (string, error) {
+	switch {
+	case strings.HasPrefix(value, "'"):
+		if len(value) < 2 || !strings.HasSuffix(value, "'") || strings.Contains(value[1:len(value)-1], "'") {
+			return "", fmt.Errorf("the cron %q is no single-quoted scalar this reader reads", value)
+		}
+
+		return value[1 : len(value)-1], nil
+	case strings.HasPrefix(value, `"`):
+		if len(value) < 2 || !strings.HasSuffix(value, `"`) || strings.ContainsAny(value[1:len(value)-1], `"\\`) {
+			return "", fmt.Errorf("the cron %q is no double-quoted scalar this reader reads", value)
+		}
+
+		return value[1 : len(value)-1], nil
+	case strings.ContainsAny(value, "'\"#"):
+		return "", fmt.Errorf("the cron %q is no plain scalar this reader reads", value)
+	default:
+		return value, nil
+	}
+}
+
+// cronGapDays returns the longest gap, in days, between two consecutive dates the
+// cron names: 31 for a day of the month, since no month is longer, and 7 for a
+// day of the week. Only the two forms of PRD #175 milestone 3 are read - M H D * *
+// with D a single day of the month from 1 to 28, and M H * * W with W a single
+// day number from 0 to 6 - and every other form or value is an error: a range, a
+// list, a step, a month field other than *, a day of the month past 28, a day of
+// the week past 6, or a name.
+func cronGapDays(expr string) (int, error) {
+	fields := strings.Fields(expr)
+	if len(fields) != 5 || strings.Join(fields, " ") != expr {
+		return 0, fmt.Errorf("%q is not a five-field cron", expr)
+	}
+
+	if !cronNumber(fields[0], 0, 59) {
+		return 0, fmt.Errorf("%q's minute is no plain number from 0 to 59", expr)
+	}
+
+	if !cronNumber(fields[1], 0, 23) {
+		return 0, fmt.Errorf("%q's hour is no plain number from 0 to 23", expr)
+	}
+
+	if fields[3] != "*" {
+		return 0, fmt.Errorf("%q's month field is %q, want *, the only month field this check reads", expr, fields[3])
+	}
+
+	switch {
+	case fields[2] != "*" && fields[4] != "*":
+		return 0, fmt.Errorf("%q sets the day of the month and the day of the week both, want exactly one", expr)
+	case fields[2] != "*":
+		if !cronNumber(fields[2], 1, 28) {
+			return 0, fmt.Errorf("%q's day of the month is no plain number from 1 to 28, the day every month has", expr)
+		}
+
+		return 31, nil
+	case fields[4] != "*":
+		if !cronNumber(fields[4], 0, 6) {
+			return 0, fmt.Errorf("%q's day of the week is no plain number from 0 to 6", expr)
+		}
+
+		return 7, nil
+	default:
+		return 0, fmt.Errorf("%q names no day of the month and no day of the week", expr)
+	}
+}
+
+// cronNumber reports whether field is a plain decimal number in lo..hi: a
+// range, a list, a step or a name is no number.
+func cronNumber(field string, lo, hi int) bool {
+	for _, c := range field {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+
+	n, err := strconv.Atoi(field)
+
+	return err == nil && n >= lo && n <= hi
+}
+
+// stalenessDays matches the number of days a staleness line states.
+var stalenessDays = regexp.MustCompile(`more than ([0-9]+) days`)
+
+// checkSkillStaleness reports an error unless each of paths states the audit
+// schedule's staleness check with threshold days: a line that holds "staleness"
+// holds "more than <threshold> days", and every "more than <n> days" on a line
+// that holds "staleness" states that same number. A skill that states another
+// number, or none, drifts from the publish core's one constant unseen (PRD #175
+// milestone 3, ADR 0040).
+func checkSkillStaleness(paths []string, threshold int) error {
+	var breaches []error
+
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			breaches = append(breaches, fmt.Errorf("read %s: %w", path, err))
+
+			continue
+		}
+
+		stated := false
+
+		for i, line := range strings.Split(string(data), "\n") {
+			if !strings.Contains(strings.ToLower(line), "staleness") {
+				continue
+			}
+
+			for _, m := range stalenessDays.FindAllStringSubmatch(line, -1) {
+				if m[1] != strconv.Itoa(threshold) {
+					breaches = append(breaches, fmt.Errorf(`%s:%d states "more than %s days", want %d: the staleness check is stated in %s, the publish core's one constant`,
+						path, i+1, m[1], threshold, gapThresholdName))
+
+					continue
+				}
+
+				stated = true
+			}
+		}
+
+		if !stated {
+			breaches = append(breaches, fmt.Errorf(`%s holds no staleness line stating "more than %d days": the release-tag and dispatch skills' staleness check names runbook step 9 and fails when the audit's schedule is stale (PRD #175 milestone 3, ADR 0040)`,
+				path, threshold))
+		}
+	}
+
+	return errors.Join(breaches...)
+}
+
+// TestScheduleCrons pins the reader of the audit workflow's schedule trigger:
+// the plain block form and its comments and quotes are read, and every form or
+// item it cannot read is an error rather than a schedule that passes unseen.
+func TestScheduleCrons(t *testing.T) {
+	t.Parallel()
+
+	const (
+		head = "name: Scheduled security audit\non:\n"
+		tail = "jobs: {}\n"
+	)
+
+	tests := []struct {
+		name     string
+		workflow string
+		want     []string
+		// wantErr is a part of the error the case must draw, empty when the
+		// crons are read.
+		wantErr string
+	}{
+		{
+			name:     "the monthly cron",
+			workflow: head + "  workflow_dispatch:\n  schedule:\n    - cron: '17 4 3 * *'\n" + tail,
+			want:     []string{"17 4 3 * *"},
+		},
+		{
+			name:     "a weekly cron",
+			workflow: head + "  schedule:\n    - cron: '0 3 * * 1'\n  workflow_dispatch:\n" + tail,
+			want:     []string{"0 3 * * 1"},
+		},
+		{
+			name:     "two crons, double-quoted, with comments about them",
+			workflow: head + "  # The schedule.\n  schedule:\n    # The first.\n    - cron: \"17 4 3 * *\"\n    # The second.\n    - cron: '0 3 * * 1'\n" + tail,
+			want:     []string{"17 4 3 * *", "0 3 * * 1"},
+		},
+		{
+			name:     "an unquoted cron",
+			workflow: head + "  schedule:\n    - cron: 17 4 3 * *\n" + tail,
+			want:     []string{"17 4 3 * *"},
+		},
+		{
+			name:     "no schedule trigger",
+			workflow: head + "  workflow_dispatch:\n" + tail,
+			wantErr:  "no schedule trigger",
+		},
+		{
+			name:     "a schedule trigger with no cron",
+			workflow: head + "  schedule:\n    # The cron comes later.\n" + tail,
+			wantErr:  "no cron",
+		},
+		{
+			name:     "a cron without the dash",
+			workflow: head + "  schedule:\n    cron: '17 4 3 * *'\n" + tail,
+			wantErr:  "cron",
+		},
+		{
+			name:     "a second key beside the cron",
+			workflow: head + "  schedule:\n    - cron: '17 4 3 * *'\n      timezone: UTC\n" + tail,
+			wantErr:  "cron",
+		},
+		{
+			name:     "a flow schedule",
+			workflow: head + "  workflow_dispatch:\n  schedule: [{cron: '17 4 3 * *'}]\n" + tail,
+			wantErr:  "schedule",
+		},
+		{
+			name:     "a cron under jobs",
+			workflow: head + "  workflow_dispatch:\njobs:\n  audit:\n    steps:\n      - run: echo \"- cron: '17 4 3 * *'\"\n",
+			wantErr:  "no schedule trigger",
+		},
+		{
+			// A file with no on: key at all is one the matcher above reads as
+			// holding a schedule, so this reader refuses it rather than pass it.
+			name:     "an empty workflow",
+			workflow: "",
+			wantErr:  "on:",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := scheduleCrons([]byte(tc.workflow))
+
+			switch {
+			case tc.wantErr != "":
+				if err == nil {
+					t.Fatalf("scheduleCrons() = %v, want an error naming %q", got, tc.wantErr)
+				}
+
+				if !strings.Contains(err.Error(), tc.wantErr) {
+					t.Errorf("scheduleCrons() = %v, want an error naming %q", err, tc.wantErr)
+				}
+			case err != nil:
+				t.Fatalf("scheduleCrons() = %v, want the crons %v", err, tc.want)
+			default:
+				if diff := cmp.Diff(tc.want, got); diff != "" {
+					t.Errorf("scheduleCrons() mismatch (-want +got):\n%s", diff)
+				}
+			}
+		})
+	}
+}
+
+// TestCronGapDays pins the gap a cron names: the two forms the PRD supports and
+// their gap, and an error for every other form or value.
+func TestCronGapDays(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		expr    string
+		want    int
+		wantErr bool
+	}{
+		{name: "the monthly cron", expr: "17 4 3 * *", want: 31},
+		{name: "the last day of the month the PRD supports", expr: "59 23 28 * *", want: 31},
+		{name: "the first day of the month", expr: "0 0 1 * *", want: 31},
+		{name: "a weekly cron", expr: "0 3 * * 1", want: 7},
+		{name: "Sunday", expr: "0 3 * * 0", want: 7},
+		{name: "Saturday", expr: "0 3 * * 6", want: 7},
+		{name: "a day of the month past 28", expr: "0 3 29 * *", wantErr: true},
+		{name: "the 31st", expr: "0 3 31 * *", wantErr: true},
+		{name: "the 0th", expr: "0 3 0 * *", wantErr: true},
+		{name: "a day of the week past 6", expr: "0 3 * * 7", wantErr: true},
+		{name: "a day of the week by name", expr: "0 3 * * MON", wantErr: true},
+		{name: "a month field", expr: "0 3 * 1 *", wantErr: true},
+		{name: "both days", expr: "0 3 3 * 1", wantErr: true},
+		{name: "a range", expr: "0 3 1-5 * *", wantErr: true},
+		{name: "a list", expr: "0 3 1,15 * *", wantErr: true},
+		{name: "a step", expr: "*/15 * * * *", wantErr: true},
+		{name: "a step on the day of the week", expr: "0 3 * * */2", wantErr: true},
+		{name: "a minute past 59", expr: "60 3 3 * *", wantErr: true},
+		{name: "an hour past 23", expr: "0 24 3 * *", wantErr: true},
+		{name: "no day of either kind", expr: "0 3 * * *", wantErr: true},
+		{name: "four fields", expr: "17 4 3 *", wantErr: true},
+		{name: "six fields", expr: "17 4 3 * * *", wantErr: true},
+		{name: "a double space", expr: "17  4 3 * *", wantErr: true},
+		{name: "empty", expr: "", wantErr: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := cronGapDays(tc.expr)
+
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("cronGapDays(%q) = %d, want an error: the check supports M H D * * with D 1..28 and M H * * W with W 0..6, and nothing else", tc.expr, got)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("cronGapDays(%q) = %v, want %d", tc.expr, err, tc.want)
+			}
+
+			if got != tc.want {
+				t.Errorf("cronGapDays(%q) = %d, want %d: the longest gap between two consecutive dates the cron names", tc.expr, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestCheckSkillStaleness pins the skill-text check: each skill must state the
+// staleness check with the threshold's number, a line that states another number
+// is refused, and a mention of another number on a line that names no staleness
+// check is no staleness line at all.
+func TestCheckSkillStaleness(t *testing.T) {
+	t.Parallel()
+
+	const (
+		releaseTag = "release-tag/PROJECT.md"
+		dispatch   = "dispatch/PROJECT.md"
+	)
+
+	stated := "- The staleness check fails when the latest counted run is more than 38 days old (runbook step 9).\n"
+
+	tests := []struct {
+		name string
+		// files are the two skills, keyed by their slash-separated names.
+		files map[string]string
+		// wantErrContains is the name of the file the error must name, empty
+		// when no error is wanted.
+		wantErrContains string
+	}{
+		{
+			name:  "both skills state the staleness check with the threshold",
+			files: map[string]string{releaseTag: stated, dispatch: stated},
+		},
+		{
+			name:  "the threshold in a sentence with more words after the number",
+			files: map[string]string{releaseTag: "Its staleness check fails more than 38 days after the last run.\n", dispatch: stated},
+		},
+		{
+			name:            "the dispatch skill states another number",
+			files:           map[string]string{releaseTag: stated, dispatch: "- The staleness check fails when the run is more than 30 days old.\n"},
+			wantErrContains: dispatch,
+		},
+		{
+			name:            "the release-tag skill states no staleness check",
+			files:           map[string]string{releaseTag: "# No staleness check yet.\n", dispatch: stated},
+			wantErrContains: releaseTag,
+		},
+		{
+			name: "a staleness line with the threshold and a second one with another number",
+			files: map[string]string{
+				releaseTag: stated + "- A delayed staleness check fails after more than 45 days.\n",
+				dispatch:   stated,
+			},
+			wantErrContains: releaseTag,
+		},
+		{
+			name:            "an empty skill",
+			files:           map[string]string{releaseTag: stated, dispatch: ""},
+			wantErrContains: dispatch,
+		},
+		{
+			// A number of days another check states is no staleness line: the
+			// check reads the lines that name the staleness check alone.
+			name: "another number on a line that names no staleness check",
+			files: map[string]string{
+				releaseTag: stated + "- The report flags a gap more than 30 days older than the previous one.\n",
+				dispatch:   stated,
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := writeWorkflows(t, tc.files)
+
+			err := checkSkillStaleness([]string{
+				filepath.Join(dir, filepath.FromSlash(releaseTag)),
+				filepath.Join(dir, filepath.FromSlash(dispatch)),
+			}, gapThresholdDays)
+
+			switch {
+			case tc.wantErrContains == "":
+				if err != nil {
+					t.Fatalf("checkSkillStaleness() = %v, want no error", err)
+				}
+			case err == nil:
+				t.Fatalf("checkSkillStaleness() = nil, want an error naming %s", tc.wantErrContains)
+			case !strings.Contains(err.Error(), tc.wantErrContains):
+				t.Errorf("checkSkillStaleness() = %v, want an error naming %s", err, tc.wantErrContains)
+			}
+		})
+	}
 }
 
 // writeWorkflows writes the workflows into a fresh temporary directory and
