@@ -70,9 +70,10 @@ import (
 // digestPinGlobs are the files whose digests this test derives by glob, whatever the configuration says: the
 // workflows, where ci.yml's, release.yml's and the scheduled audit's pins live; .github/'s own YAML files,
 // .github/claude-code.yaml among them; the Makefile, its mk/*.mk includes, where the container image pins
-// moved (docs/adr/0057); and the two dev/ scripts make lint-core runs (docs/adr/0057). The rest of the file set is derived from the configuration itself: every repository file a customManager capturing a
-// currentDigest scans, which is how infra/tofu.yaml's release assets and infra/site/container.tf's image join
-// them (digestPinnedFiles).
+// moved (docs/adr/0057); and the two dev/ scripts make lint-core runs (docs/adr/0057). The rest of the file set
+// is derived from the configuration itself: every repository file a customManager capturing a currentDigest
+// scans, which is how infra/tofu.yaml's release assets and infra/site/container.tf's image join them
+// (digestPinnedFiles).
 var digestPinGlobs = []string{
 	".github/workflows/*.yaml",
 	".github/workflows/*.yml",
@@ -556,7 +557,7 @@ func (p digestPin) digestFindings(captures []digestCapture) []string {
 		return []string{fmt.Sprintf("%s:%d: no customManager that scans %s captures the %s %s under its annotation as currentDigest, so Renovate never bumps it: a matchString that reads the %s annotation above it must capture the digest as currentDigest and the version beside it as currentValue (CLAUDE.md rule 7, issue #942)",
 			p.file, p.line, p.file, p.kind, p.digest, p.annotation)}
 	case 1:
-		if readers[0].version == p.version {
+		if versionText(readers[0].version) == p.version {
 			return nil
 		}
 
@@ -631,7 +632,7 @@ func (p digestPin) debFindings(captures []digestCapture) []string {
 	var readers []digestCapture
 
 	for _, capture := range captures {
-		if capture.hasVersion && rangesOverlap(capture.versionAt, len(capture.version), p.versionAt, len(p.version)) {
+		if p.captureReadsVersion(capture) {
 			readers = append(readers, capture)
 		}
 	}
@@ -647,6 +648,27 @@ func (p digestPin) debFindings(captures []digestCapture) []string {
 	}
 
 	return findings
+}
+
+// captureReadsVersion reports whether a capture's currentValue group reads this .deb's version: its group's
+// byte range overlaps the version's own and the text it holds is that version. Both are needed. A group that
+// captures a prefix of the value — `[0-9.]+` over `0.9.0-1ubuntu0.3` — covers part of its range, but Renovate
+// would bump the prefix alone and leave the rest behind, so it reads no version the digest belongs to; a group
+// that holds the same text at another offset reads another variable's version. The comparison is on the text,
+// with the quotes a match may capture it with trimmed, so a reader is the version and not merely a value.
+func (p digestPin) captureReadsVersion(capture digestCapture) bool {
+	if !capture.hasVersion || !rangesOverlap(capture.versionAt, len(capture.version), p.versionAt, len(p.version)) {
+		return false
+	}
+
+	return versionText(capture.version) == p.version
+}
+
+// versionText trims the quotes and spacing a match may capture a version's value with, so a comparison with
+// the pin's own version compares texts and not their spelling: a group that starts at the value's quote and
+// one that starts at its first character hold the same version.
+func versionText(text string) string {
+	return strings.Trim(strings.TrimSpace(text), `"'`)
 }
 
 // digestManagerNames lists the customManagers that matched, so a finding names the rules a reader finds in
@@ -882,6 +904,42 @@ func TestDigestPinAudit(t *testing.T) {
 		},
 	})
 
+	// A rule that reads the .deb's version down to its numeric prefix, `[0-9.]+` over `0.9.0-1ubuntu0.3`: its
+	// group covers part of the version's text, but Renovate would bump "0.9.0" alone and leave "-1ubuntu0.3"
+	// behind, so it reads no version the digest belongs to. The other two pins stay read, by a rule that reads
+	// the container image's annotated value on its own.
+	debVersionPrefix := []renovateManager{
+		digestFixtureManagers()[0],
+		{
+			description:  "fixture: the container image's annotated value",
+			filePatterns: []string{`/^\.github/workflows/ci\.yml$/`},
+			matchStrings: []string{
+				`# renovate: datasource=docker depName=(?<depName>\S+)\s+BUILDKIT_VERSION:\s*"?(?<currentValue>[^"\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})`,
+			},
+		},
+		{
+			description:  "fixture: the .deb's version, read down to its numeric prefix",
+			filePatterns: []string{`/^\.github/workflows/ci\.yml$/`},
+			matchStrings: []string{
+				`# renovate: datasource=deb depName=bubblewrap\s+BUBBLEWRAP_VERSION:\s*"?(?<currentValue>[0-9.]+)`,
+			},
+		},
+	}
+
+	// A rule that reads the release asset's version down to a prefix, `v[0-9]+\.[0-9]+` over "v0.12.0": its
+	// group still covers the digest, so the pin is read, but the text it reads as the version is not the one
+	// the annotation names, and a bump would move the digest away from it.
+	releaseVersionPrefix := []renovateManager{
+		{
+			description:  "fixture: the release asset's SHA-256, the version read down to a prefix",
+			filePatterns: []string{`/^\.github/workflows/ci\.yml$/`},
+			matchStrings: []string{
+				`# renovate: datasource=(?<datasource>github-release-attachments) depName=(?<depName>\S+) digestVersion=(?<currentValue>v[0-9]+\.[0-9]+)\.[0-9]+\s+\S+:\s*"(?<currentDigest>[a-f0-9]{64})"`,
+			},
+		},
+		digestFixtureManagers()[1],
+	}
+
 	// The release asset's annotation above a prose line of its own, over a .deb digest: the nearest
 	// annotation is the release asset's, so the value is that class and one rule must read it, where the line
 	// directly above it used to make it a .deb's and let it through.
@@ -995,6 +1053,20 @@ func TestDigestPinAudit(t *testing.T) {
 			document: document,
 			findings: 1,
 			want:     []string{"2 customManager matches capture the version beside the .deb digest", `"fixture: the .deb's version, read again"`},
+		},
+		{
+			name:     "a rule captures the .deb's version down to its numeric prefix",
+			managers: debVersionPrefix,
+			document: document,
+			findings: 1,
+			want:     []string{"no customManager captures the version beside the .deb digest"},
+		},
+		{
+			name:     "a rule captures the release asset's version down to a prefix",
+			managers: releaseVersionPrefix,
+			document: document,
+			findings: 1,
+			want:     []string{"reads the version beside it as \"v0.12\", want \"v0.12.0\""},
 		},
 		{
 			name:     "the .deb's version annotation removed",
