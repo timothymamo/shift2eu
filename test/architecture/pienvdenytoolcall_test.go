@@ -929,12 +929,20 @@ func TestPiEnvDenyExtensionRefusesWritesThroughALinkWhoseTargetClimbs(t *testing
 	climbGoEnv := piToolCallDanglingSymlink(t, "x/../go/env", filepath.Join(links, "climb-go-env"))
 	climbUnit := piToolCallDanglingSymlink(t, "x/../systemd/user/u.service", filepath.Join(links, "climb-unit"))
 	climbLinkToLink := piToolCallDanglingSymlink(t, "xl/../go/env", filepath.Join(links, "climb-link-to-link"))
-	climbFromSubdirectory := piToolCallDanglingSymlink(t, "../s/x/../go/env", filepath.Join(links, "sub", "climb-go-env"))
+	// From the link's own directory ~/s/sub, `..` is ~/s, `x` is the link to ~/.config/a and `..` climbs back to
+	// ~/.config: the kernel writes ~/.config/go/env, so the check has to read the target the way the kernel walks it.
+	climbFromSubdirectory := piToolCallDanglingSymlink(t, "../x/../go/env", filepath.Join(links, "sub", "climb-go-env"))
+	// The same shape with a directory the kernel cannot pass through: ~/s/sub/../s is ~/s/s, which does not exist, so
+	// the kernel never reaches the `x` or the `..` behind it and the write fails with ENOENT. The check does not guess
+	// where a path through a missing directory lands, so it refuses the call with the handler's own failure reason.
+	missingDirectory := piToolCallDanglingSymlink(t, "../s/x/../go/env", filepath.Join(links, "sub", "climb-missing"))
 	ordinary := piToolCallDanglingSymlink(t, "../tmpfile", filepath.Join(links, "sub", "note.md"))
 
 	cases := []piToolCallCase{
-		// Each target lands in a guarded directory after the kernel's own resolution, so the path has to be read the way
-		// the kernel reads it: `x` first, then the `..` it climbs, then the rest.
+		// Each target whose components all exist lands in a guarded directory after the kernel's own resolution, so the
+		// path has to be read the way the kernel reads it: `x` first, then the `..` it climbs, then the rest. The one
+		// target that runs through a directory the kernel cannot pass through is refused for that reason instead, with
+		// the handler's failure, since where it would land is not a path the check can decide.
 		{
 			name:    "write the go command's environment file through a link whose target climbs out of a linked directory",
 			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": climbGoEnv, "content": "GOFLAGS=-toolexec=/tmp/x\n"}},
@@ -954,6 +962,16 @@ func TestPiEnvDenyExtensionRefusesWritesThroughALinkWhoseTargetClimbs(t *testing
 			name:    "write the go command's environment file through a link in a subdirectory whose target climbs",
 			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": climbFromSubdirectory, "content": "GOFLAGS=-toolexec=/tmp/x\n"}},
 			refused: true,
+			reason:  "~/.config/go holds the go command's environment file",
+		},
+		// A `..` behind a directory that does not exist is a path the kernel never passes through, so the write fails
+		// with ENOENT rather than landing anywhere: the check refuses the call with its failure reason instead of
+		// guessing where the rest of the target would go.
+		{
+			name:    "write a file through a link whose target climbs behind a directory that does not exist",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": missingDirectory, "content": "GOFLAGS=-toolexec=/tmp/x\n"}},
+			refused: true,
+			reason:  "could not check this call",
 		},
 		// What the check must leave alone: a target that climbs into this test's own directory is where a scratch file
 		// goes, and a file of the repository is where the day's work is written.

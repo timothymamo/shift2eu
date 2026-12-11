@@ -297,6 +297,17 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 		"cp /tmp/e \"$(\n go env GOENV)\"",
 		"go env GOENV | xargs cp /tmp/e",
 		"go env GOENV | xargs -I{} cp /tmp/e {}",
+		// The substitution arm's blank budget, refused side (round 6 of issue #957): the arm reads up to nine runs
+		// joined by up to eight blanks, so eight blanks - nine words - between the `$(` and the go word are read, and
+		// the `go env GOENV` behind them is the printer the copy reads the path from. The tenth word needs a ninth
+		// blank, and that row is in the accepted limits below.
+		"cp /tmp/e $(a b c d e f g h i go env GOENV)",
+		// The go command's own options, up to the four both arms read (round 6 of issue #957): each is an option and
+		// at most one unquoted value, so four options before `env` are read, and the arms' options are the shape
+		// `patterns[59]` reads. The two spellings here are the substitution arm and the pipe arm of the same bound,
+		// whose fifth option and quoted value are the allowed rows in the accepted limits below.
+		"cp /tmp/e $(go -C a -C b -C c -C d env GOENV)",
+		"go -C a -C b -C c -C d env GOENV | xargs cp /tmp/e",
 		// The pipe arm's two redirections (round 5's audit, finding AL): `2>&1` and `>&2` are one redirection each,
 		// and the pipe arm's run between GOENV and the `|` stopped at the redirection's `&` as the segment rule does,
 		// so the copy behind the pipe stood where no pattern looked - while bash reads the path `go env GOENV`
@@ -492,14 +503,28 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 		// table with the ADR's list amended.
 		"go env 'x;y' GOENV | xargs cp /tmp/e",
 		"cp /tmp/e $(go env '(' GOENV)",
-		// The substitution arm's word budget (round 6 of issue #957; ADR 0044's "stays open" list, which names it):
-		// the arm reads up to eight words between the `$(` and the go word, so a substitution that puts more than
-		// eight before it - here ten, where any one of them could be a package or a value - hides the `go env GOENV`
-		// it holds from every pattern of a linear shape, while bash runs the go command and hands the copy the path it
-		// prints. The budget is the bound of a shape the check accepts, so this row stays allowed and pins it as
-		// finding E's 600 bytes do: a later rewrite that does refuse the command moves its row to the refused table
-		// consciously, with ADR 0044's list amended, rather than by a pattern widening under this test.
+		// The substitution arm's blank budget (round 6 of issue #957; ADR 0044's "stays open" list, which names it):
+		// the arm reads up to nine runs between the `$(` and the go word, joined by up to eight blanks, so a
+		// substitution that puts nine words before the go word - eight blanks between them - is still refused, while
+		// one that puts ten or more there, where any of them could be a package or a value, is not: the blanks are
+		// what the arm counts, so a ninth blank hides the `go env GOENV` the substitution holds from every pattern of
+		// a linear shape, and a doubled blank counts twice. Bash runs the go command all the same and hands the copy
+		// the path it prints. Ten words before the go word is that first spelling the arm does not read; the budget is
+		// the bound of a shape the check accepts, so this row stays allowed and pins it as finding E's 600 bytes do:
+		// a later rewrite that does refuse the command moves its row to the refused table consciously, with ADR
+		// 0044's list amended, rather than by a pattern widening under this test.
 		"cp /tmp/e $(a b c d e f g h i j go env GOENV)",
+		// The option budget of that arm and of the pipe arm (round 6 of issue #957; ADR 0044's round 6 list and its
+		// "stays open" list): both arms read the go command's own options with `patterns[59]`'s shape, up to four of
+		// them, each an option and at most one unquoted value - so a value holding a blank, as `-C "/a b"` writes
+		// one, and a fifth option each stand where the arm reads no option and then look for the word `env` after
+		// them, and neither is found. Bash runs both as plainly as the four-option form: the go command changes into
+		// the directory and prints the env file's path for the copy behind the pipe or the substitution. The four
+		// options the arms do read stay refused in the table above, so the bound is pinned from both sides.
+		`cp /tmp/e $(go -C "/a b" env GOENV)`,
+		"cp /tmp/e $(go -C a -C b -C c -C d -C e env GOENV)",
+		`go -C "/a b" env GOENV | xargs cp /tmp/e`,
+		"go -C a -C b -C c -C d -C e env GOENV | xargs cp /tmp/e",
 	}
 
 	piEnvDenyUniqueRows(t, "the commands both of pi's roles refuse for the go command's hooks (issue #957)", refused)
