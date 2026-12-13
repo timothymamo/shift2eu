@@ -13,45 +13,61 @@
 // bumps.
 //
 // A packageRule is read the way Renovate reads one. Its matchers are ANDed, and a key the rule does not set
-// matches everything. The matcher keys it reads are matchDepNames and matchPackageNames (both against the
-// pin's depName, which is a regex customManager's packageName too), matchDatasources, matchFileNames and
-// matchManagers. Every key whose name starts with match or exclude selects something in Renovate, which
+// matches everything. The matcher keys it reads are matchDepNames, read against the pin's depName;
+// matchPackageNames, read against the packageName the pin's manager captures as a named group when it captures
+// one and its depName otherwise; matchDatasources; matchFileNames; and matchManagers. Every key whose name
+// starts with match or exclude selects something in Renovate, which
 // migrates the exclude* keys to negations, so a key this test does not read — matchUpdateTypes or
 // matchDepTypes, say — is never silently ignored: on a disabling rule it is a finding, because a rule whose
 // disabling this check cannot read is one whose disabling it cannot see, and an enabling rule that holds one
 // is left out of the fold, which can only keep a dependency disabled that the rule would have enabled. A key
 // that is no matcher, description and groupName among them, selects nothing and so changes no verdict. A
-// customManagers entry is `customType: 'regex'`, which Renovate runs as the manager custom.regex, so a
-// disabling rule that names matchManagers matches a pin exactly when it names custom.regex, whose legacy name
-// regex Renovate still migrates and this check reads as the same manager.
+// customManagers entry is `customType: 'regex'`, which Renovate runs as the manager regex — the key the entry's
+// own configuration sits under — and a matcher sees that manager as custom.regex, so a disabling rule that
+// names matchManagers matches a pin exactly when it names custom.regex, whose legacy name regex Renovate still
+// migrates and this check reads as the same manager.
 //
-// An entry of a matcher list is an exact name, a glob in which ** crosses the file path's segments, or a
-// /regular expression/, the case-insensitive form /re/i included, and a leading ! negates it. A negated entry
-// that matches wins over the positives, and a list of negations alone selects every value none of them
-// excludes. The entry * alone is everything and !* nothing. The name matchers fold case, and so does
-// matchFileNames, as Renovate's minimatch does; only ignorePaths and includePaths are case-sensitive.
+// An entry of a matcher list is an exact name, a glob, or a /regular expression/, the case-insensitive form
+// /re/i included, and a leading ! negates it. A glob's ** crosses path segments only as a whole segment, and
+// is a * anywhere else. A negated entry that matches wins over the positives, and a list of negations alone
+// selects every value none of them excludes. Renovate short-circuits the un-negated * alone, which is
+// everything, and no other entry: !* is a negated minimatch glob, whose * crosses no /, so it matches — and
+// then excludes — every value without a / and selects every value that holds one. A glob this check cannot
+// read exactly is a finding rather than a guess: a character class, a brace, an extglob (the characters (,
+// ) and |) and the escape \. The name matchers fold case, and so does matchFileNames, as Renovate's minimatch
+// does; only ignorePaths and includePaths are case-sensitive.
 //
 // The packageRules are folded in document order, the last one that sets enabled and selects the dependency
 // deciding its state, as Renovate merges them.
 //
-// The top-level ways a pin is switched off, and nothing else, are: enabled: false; an enabledManagers list
+// The ways this check reads a pin switched off, and nothing else, are: enabled: false; an enabledManagers list
 // that names neither custom.regex nor regex, an empty list filtering nothing; a manager-level regex object
 // with enabled: false, and the ignorePaths, ignoreDeps and includePaths inside that object, read as at the
 // top level; a customManagers entry with enabled: false, which switches off the pins its matches read; an
 // ignorePaths entry that is a substring of the pin's file or a glob that matches it; an includePaths list, when
 // non-empty, that names no file of the pin; an ignoreDeps entry equal to the dependency's name, which Renovate
-// compares exactly; Renovate's default ignorePaths, **/node_modules/** and **/bower_components/**, which apply
-// with no extends at all; and the further ignorePaths of the :ignoreModulesAndTests preset, **/vendor/**,
-// **/examples/**, **/__tests__/**, **/test/**, **/tests/**, **/__fixtures__/**, **/.mise/locks/** and
-// **/.config/mise/locks/**, when extends names that preset or the config:recommended, config:best-practices or
-// config:base preset that includes it, as a list or as a bare string, which Renovate coerces. The custom.regex
-// object disables nothing, since Renovate reads the manager under its regex name.
+// compares exactly, at the top level or inside a packageRule that selects the dependency, where it reads the
+// list before it looks the dependency up; a digest, pin, pinDigest, major, minor or patch object with
+// enabled: false, at the top level, inside the manager-level regex object or inside a packageRule that selects
+// the pin, which switches off that update type, a digest pin's update being a digest's or a version's; a
+// packageRule that sets force, which this check cannot read and so reports when it selects a pin; Renovate's
+// default ignorePaths, **/node_modules/** and **/bower_components/**, which apply with no extends at all; and
+// the further ignorePaths of the :ignoreModulesAndTests preset, **/vendor/**, **/examples/**,
+// **/__tests__/**, **/test/**, **/tests/**, **/__fixtures__/**, **/.mise/locks/** and
+// **/.config/mise/locks/**, when extends names that preset or the config:recommended or config:best-practices
+// preset that includes it, as a list or as a bare string, which Renovate coerces. The custom.regex object
+// disables nothing, since Renovate reads the manager under its regex name.
 //
-// What it does not read: any other preset's settings, which are not expanded; glob character classes and
-// braces, which are findings; and the hosted app's own repository settings, which live outside the file. A
-// setting whose value it cannot read — an enabled that is neither true nor false, a matcher held as a bare
-// string, an ignoreDeps or includePaths that is no array of strings, an extends that is neither — is a finding
-// rather than a guess.
+// What it does not read: any other preset's settings, which are not expanded — the presets not in the list
+// above, and one that brings config:recommended in under another name, config:js-app and config:js-lib among
+// them; allowedVersions and ignoreVersions, which pin a dependency to a version range this check does not
+// evaluate; the ignorePaths, includePaths, ignoreDeps and packageRules set on a customManagers entry, which
+// Renovate reads as that entry's own configuration rather than the manager's; glob character classes, braces,
+// extglobs and escapes, which are findings; and the hosted app's own repository settings, which live outside
+// the file. A setting whose value it cannot read — an enabled that is neither true nor false, a matcher held as
+// a bare string, an ignoreDeps or includePaths that is no array of strings, an extends that is neither, a
+// packageRules or customManagers that is no array, a force, a packageRules key inside the manager-level regex
+// object — is a finding rather than a guess.
 //
 // An exception is only an exception when it holds a reason. A dependency the configuration disables whose
 // exception holds an empty reason keeps its finding for the disabling and gets the one for the empty reason,
@@ -105,11 +121,11 @@ func disabledExceptionKey(file, depName string) string {
 const renovatePresetFixtureFile = "examples/pinned/ci.yml"
 
 // TestNoPinnedDigestIsDisabledByTheRenovateConfiguration pins that every dependency the digest audit finds a
-// pin of is one Renovate still updates: no packageRule with enabled: false and no ignoreDeps entry of
-// .github/renovate.json5 disables it, and every exception the test holds names a dependency the
-// configuration disables and says why it may stay stale (CLAUDE.md rule 7, issue #981). The second half
-// proves the check reads the tree's dependencies rather than none: a rule that sets no matcher at all
-// disables every one of them, so it must find every pin.
+// pin of is one Renovate still updates: none of the ways this file's header lists switches a pin's dependency
+// off in .github/renovate.json5, and every exception the test holds names a dependency the configuration
+// disables and says why it may stay stale (CLAUDE.md rule 7, issue #981). The second half proves the check
+// reads the tree's dependencies rather than none: a rule that sets no matcher at all disables every one of
+// them, so it must find every pin.
 func TestNoPinnedDigestIsDisabledByTheRenovateConfiguration(t *testing.T) {
 	t.Parallel()
 
@@ -229,6 +245,18 @@ func TestDigestDisabledFindings(t *testing.T) {
 	}
 
 	bothFiles := map[string]string{digestFixtureFile: document, secondFixtureFile: document}
+
+	// The container image's annotation is read a second time by a manager that captures a packageName beside the
+	// depName, the two differing: Renovate hands a packageName group to matchPackageNames in place of the
+	// depName, so a rule that names the one and one that names the other select the dependency differently
+	// (issue #981).
+	packageNameManagers := append(digestFixtureManagers(), renovateManager{
+		description:  "fixture: the container image's package name beside its depName",
+		filePatterns: []string{`/^\.github/workflows/ci\.yml$/`},
+		matchStrings: []string{
+			`# renovate: datasource=(?<datasource>docker) depName=(?<packageName>\S+)/(?<depName>\S+)\s+\S+:\s*"?(?<currentValue>[^"\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})"?`,
+		},
+	})
 
 	cases := []struct {
 		name       string
@@ -752,12 +780,16 @@ func TestDigestDisabledFindings(t *testing.T) {
 			config: `{
 	packageRules: [
 		{
-			description: 'fixture: no dependency is disabled',
+			description: 'fixture: every dependency whose name holds a path is disabled',
 			matchDepNames: ['!*'],
 			enabled: false,
 		},
 	],
 }`,
+			// Renovate short-circuits only the un-negated *, so !* is a negated minimatch glob: it excludes a
+			// name without a / and so selects the two that hold one.
+			findings: 2,
+			want:     []string{"the dependency koalaman/shellcheck", "the dependency moby/buildkit", "fixture: every dependency whose name holds a path is disabled"},
 		},
 		{
 			name: "a disabling rule that names the pin's file in another case",
@@ -920,6 +952,160 @@ func TestDigestDisabledFindings(t *testing.T) {
 }`,
 			findings: 1,
 			want:     []string{"fixture: the container image is disabled sometimes", "enabled holds sometimes"},
+		},
+		// A glob this check does not read exactly is a finding rather than a guess: an extglob's characters are
+		// no part of the minimatch syntax it reads, and a guess would match them as literals.
+		{
+			name:     "an ignorePaths entry holding an extglob this test cannot read",
+			config:   "{ ignorePaths: ['.github/workflows/+(ci|release).yml'] }",
+			findings: 1,
+			want:     []string{"ignorePaths", "cannot read"},
+		},
+		{
+			name: "a disabling rule whose dep list holds an extglob this test cannot read",
+			config: `{
+	packageRules: [
+		{
+			description: 'fixture: the moby images are disabled',
+			matchDepNames: ['moby/@(buildkit|buildx)'],
+			enabled: false,
+		},
+	],
+}`,
+			findings: 1,
+			want:     []string{"matchDepNames", "cannot read"},
+		},
+		// ** is a globstar only as a whole path segment; beside another character it is a *, which crosses no /.
+		{
+			name: "a globstar that is no whole path segment names no dependency",
+			config: `{
+	packageRules: [
+		{
+			description: 'fixture: the docker datasource is disabled',
+			matchDatasources: ['docker'],
+			enabled: false,
+		},
+		{
+			description: 'fixture: every moby image is enabled again',
+			matchDepNames: ['moby**'],
+			enabled: true,
+		},
+	],
+}`,
+			findings: 1,
+			want:     []string{"the dependency moby/buildkit", "fixture: the docker datasource is disabled"},
+		},
+		// An update-type object with enabled: false switches that update off, so the pin it would bump stays:
+		// at the top level, in the manager-level regex object, and in a packageRule that selects the pin.
+		{
+			name:     "a top-level digest object that sets enabled: false",
+			config:   "{ digest: { enabled: false } }",
+			findings: 3,
+			want:     []string{"the dependency koalaman/shellcheck", "the dependency moby/buildkit", "the dependency bubblewrap", "digest.enabled: false"},
+		},
+		{
+			name: "a packageRule that switches one update type off",
+			config: `{
+	packageRules: [
+		{
+			description: 'fixture: major updates of the container image are disabled',
+			matchDepNames: ['moby/buildkit'],
+			major: { enabled: false },
+		},
+	],
+}`,
+			findings: 1,
+			want:     []string{"the dependency moby/buildkit", "major.enabled: false"},
+		},
+		{
+			name:     "an update-type setting inside the manager-level regex object",
+			config:   "{ regex: { pinDigest: { enabled: false } } }",
+			findings: 3,
+			want:     []string{"the dependency moby/buildkit", "pinDigest.enabled: false"},
+		},
+		// Renovate applies a packageRule's ignoreDeps before it looks the dependency up, so a rule that selects
+		// the pin and holds its depName switches it off with no enabled set at all.
+		{
+			name: "a packageRule whose ignoreDeps names the dependency",
+			config: `{
+	packageRules: [
+		{
+			description: 'fixture: the .deb dependency is ignored',
+			matchDatasources: ['deb'],
+			ignoreDeps: ['bubblewrap'],
+		},
+	],
+}`,
+			findings: 1,
+			want:     []string{"the dependency bubblewrap", "ignoreDeps"},
+		},
+		// force is no setting this check reads: a rule that sets it selects pins it cannot account for.
+		{
+			name: "a packageRule that sets force",
+			config: `{
+	packageRules: [
+		{
+			description: 'fixture: digest updates are switched off',
+			matchUpdateTypes: ['digest'],
+			force: { enabled: false },
+		},
+	],
+}`,
+			findings: 1,
+			want:     []string{"force", "cannot read"},
+		},
+		// A setting of the wrong shape is a finding rather than a guess, a list that is no array and a setting
+		// set where Renovate reads no such thing among them.
+		{
+			name:     "a packageRules that is no array",
+			config:   "{ packageRules: { enabled: false } }",
+			findings: 1,
+			want:     []string{"packageRules", "cannot read"},
+		},
+		{
+			name:     "a customManagers that is no array",
+			config:   "{ customManagers: { customType: 'regex' } }",
+			findings: 1,
+			want:     []string{"customManagers", "cannot read"},
+		},
+		{
+			name:     "a packageRules key inside the manager-level regex object",
+			config:   "{ regex: { packageRules: [] } }",
+			findings: 1,
+			want:     []string{"packageRules", "cannot read"},
+		},
+		// A manager's packageName group is what matchPackageNames reads, in place of the depName it sits
+		// beside: a rule that names the package name selects the dependency and one that names the depName does
+		// not.
+		{
+			name: "a disabling rule that names the dependency's package name",
+			config: `{
+	packageRules: [
+		{
+			description: 'fixture: the container image package is disabled',
+			matchDatasources: ['docker'],
+			matchPackageNames: ['moby'],
+			enabled: false,
+		},
+	],
+}`,
+			managers: packageNameManagers,
+			findings: 1,
+			want:     []string{"the dependency buildkit", "is disabled by the packageRule"},
+		},
+		{
+			name: "a disabling rule that names the depName where the manager captures a package name",
+			config: `{
+	packageRules: [
+		{
+			description: 'fixture: the container image is disabled by its depName',
+			matchDatasources: ['docker'],
+			matchPackageNames: ['buildkit'],
+			enabled: false,
+		},
+	],
+}`,
+			managers: packageNameManagers,
 		},
 	}
 
