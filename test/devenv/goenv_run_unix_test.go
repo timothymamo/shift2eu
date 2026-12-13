@@ -9,8 +9,8 @@
 //
 // The run uses a makefile of its own that includes the go pack, so it pins the export and nothing else of the pack: a
 // recipe prints what its shell was given, a stand-in go prints what it was started with, and a sub-make prints the
-// same again, since an exported variable has to reach it through MAKEFLAGS as well. The clone has no go.mod, so the
-// pack pins no toolchain and nothing is fetched.
+// same again: the pack's export reaches the sub-make through the environment, and the command-line value of the third
+// case through MAKEFLAGS. The clone has no go.mod, so the pack pins no toolchain and nothing is fetched.
 
 package devenv_test
 

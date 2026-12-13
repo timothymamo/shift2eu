@@ -984,6 +984,13 @@ var claudeProjectAllowedCommands = []string{
 	"grep GOENV docs",
 	"rg -n GOENV docs/",
 	"git log -S GOENV --oneline",
+	// The reads of the other variable the rules for GOENV's own file must leave alone (issue #977, review round 1): a
+	// search for the name and an `echo` of the value print a path, and neither assigns one, so no rule written for the
+	// assignment (`Bash(*XDG_CONFIG_HOME*=*)`) may reach them. `echo $HOME` is the same read of the variable beside it,
+	// which no rule refuses.
+	"rg XDG_CONFIG_HOME docs/",
+	"echo $XDG_CONFIG_HOME",
+	"echo $HOME",
 }
 
 // claudeProjectRefusedCommands are the commands the deny list has to reach, whatever the path to the CLI, the quote
@@ -1842,9 +1849,23 @@ var claudeProjectGoHookSetCommands = []string{
 // through a file (`git commit -F <file>`), and one row below pins that text as an accepted false refusal.
 //
 // The rest of the block is one rule per shell spelling that sets and exports it without an `=` on the line: `read
-// GOENV`, `printf -v GOENV`, `declare`, `typeset` and `local` with `-x`, `eval`, and `xargs` for a runner that puts
-// the value in the go command's environment. The value then comes from a variable or a sourced file, which no glob
-// can read, and the rules of issue #937 reach none of them. The loop rules take anything after the name, as issue
+// GOENV`, `printf -v GOENV`, `declare`, `typeset` and `local` with `-x`, `eval`, `mapfile`, `readarray` and `getopts`
+// for the builtins that assign the name with no `=` on the line, and `xargs` for a runner that puts the value in the
+// go command's environment. The value then comes from a variable or a sourced file, which no glob can read, and the
+// rules of issue #937 reach none of them.
+//
+// The review's round 1 found the family beside them (issue #977): a command that removes GOENV, or moves the default
+// file's own directory, needs no assignment at all. A shell that drops GOENV (`unset`, `env -u`, `go env -u`) leaves
+// the go command reading its default file, and `XDG_CONFIG_HOME=...` moves that file into a directory of the role's
+// own - `$XDG_CONFIG_HOME/go/env` - so the two together point the go command at a file the role wrote while no word of
+// the command is a `GOENV=`. `Bash(*unset *GOENV*)`, `Bash(*-u *GOENV*)`, `Bash(*-u*GOENV*)`, `Bash(*--unset*GOENV*)`
+// and `Bash(*XDG_CONFIG_HOME*=*)` refuse them, and `Bash(*mapfile *GOENV*)`, `Bash(*readarray *GOENV*)` and
+// `Bash(*getopts *GOENV*)` the builtins that assign the name without an `=` of their own. A `HOME=` alone is inert
+// beside a GOENV the VM sets, and no `Bash(*HOME*=*)` rule is written for it: it would refuse every command that names
+// a home of its own, and the removal it would have to be paired with is refused on its own (issue #977, review round
+// 1, the auditor's and the reviewer's finding).
+//
+// The loop rules take anything after the name, as issue
 // #955's do: a loop with no `in` list takes its values from `"$@"` and a `select` from the menu, and allexport
 // exports the variable. The allexport block itself is GOENV-neutral - `set -a`, `set '-a'`, `set "-a"`, any
 // `allexport`, a shell started with `-a`, `-ac` or `-a -c`, and `BASH_ENV` refuse every assignment and every sourced
@@ -1867,8 +1888,44 @@ var claudeProjectGoEnvSetCommands = []string{
 	"GOENV=`cat .scratch/goenv` go test ./...",
 	// A runner that feeds the value sets it in the go command's environment, and the line names `GOENV` after no
 	// `GOENV=` of its own (issue #955's `xargs` row, with the variable this issue cares about): the assignment rule
-	// reaches the `{}` in `GOENV={}`, so no rule for xargs is needed here where issue #955 needed one.
+	// reaches the `{}` in `GOENV={}`, so this row needs no xargs rule here, where issue #955 needed one. The rule
+	// `Bash(*xargs *GOENV*)` is kept for parity with issue #955 only: no row of this table depends on it (issue #977).
 	`cat .scratch/f | xargs -I{} env GOENV={} go test ./...`,
+	// The removal and the relocation the review's round 1 found (issue #977), which need no assignment of GOENV at all:
+	// a shell that drops the variable leaves the go command reading its default file, so `unset`, `unset -v`, `env -u`,
+	// `env -uGOENV`, `env --unset=GOENV` and the go command's own `go env -u` are the spellings of the removal, each
+	// refused by its own rule. Two of the six are refused today by a rule written for another issue, and the rows stay
+	// so that the variable's own rules have to reach their spellings whatever becomes of those: `Bash(env *)` refuses
+	// every `env` with an argument whatever it names (ADR 0044), which covers the three `env` rows, and issue #937's
+	// writer rule `Bash(*go *env *-u *)` covers `go env -u GOENV`. The two `unset` rows were refused by nothing.
+	`unset GOENV; go test ./...`,
+	`unset -v GOENV`,
+	`env -u GOENV go test ./...`,
+	`env -uGOENV go test ./...`,
+	`env --unset=GOENV go test ./...`,
+	`go env -u GOENV`,
+	// The removal and the relocation in one command, which is the bypass the review found whole: no word of it is a
+	// `GOENV=`, and each half is refused on its own. `HOME=` beside a removal is the same relocation through the other
+	// variable the go command reads its default file from - `$HOME/.config/go/env` - and the removal is what the rules
+	// above refuse; no `Bash(*HOME*=*)` rule is written, because it would refuse every command that names a home of its
+	// own without a GOENV in sight.
+	`XDG_CONFIG_HOME=/tmp/x env -u GOENV go test ./...`,
+	`XDG_CONFIG_HOME=/tmp/x; unset GOENV; go test ./...`,
+	`HOME=/tmp/h env -u GOENV go build ./...`,
+	// GOENV through the other variable alone: with no GOENV to read, the go command's default file is
+	// `$XDG_CONFIG_HOME/go/env`, so an assignment of XDG_CONFIG_HOME points it at a file of the role's own as surely as
+	// a GOENV does - in front of a command, after an `export`, beside other words. One rule, `Bash(*XDG_CONFIG_HOME*=*)`,
+	// refuses the assignment; the reads of the variable beside it (`rg XDG_CONFIG_HOME docs/`, `echo $XDG_CONFIG_HOME`)
+	// stay rows of claudeProjectAllowedCommands.
+	`XDG_CONFIG_HOME=/tmp/x go test ./...`,
+	`export XDG_CONFIG_HOME=/tmp/x`,
+	// The builtins that assign the variable with no `=` on the line, beside the `read` and `printf -v` rows below:
+	// `mapfile` and `readarray` put a file's lines into the variable the line names, and `getopts` assigns the option it
+	// parses to its second word, so each sets GOENV from text no glob can read. `Bash(*mapfile *GOENV*)`,
+	// `Bash(*readarray *GOENV*)` and `Bash(*getopts *GOENV*)` refuse them (issue #977, review round 1).
+	`mapfile GOENV < .scratch/f`,
+	`readarray GOENV < .scratch/f`,
+	`getopts a GOENV`,
 	// The builtins that set and export a variable without an `=` on the line, each with the value left to a variable
 	// or a sourced file, so the assignment rule reaches none of them and the rule for the builtin alone refuses it.
 	`read GOENV <<<"$F"; go test ./...`,

@@ -9,7 +9,9 @@
 // history event (zshhistory_test.go, issue #335), the Makefile's dev-script
 // and recipe-comment conventions (makefile_test.go, issues #242, #337 and
 // #437), the targets make test, make test-browser, make site-programs and make
-// worktree run, the files the Protect main gate rests on (gatefiles_test.go;
+// worktree run, that `mk/lang.mk` exports `GOENV=off`, so every go command
+// make runs reads no go env file (`goenv_run_unix_test.go`, issue #977), the
+// files the Protect main gate rests on (gatefiles_test.go;
 // the gate check itself, make gate-check, runs agents-host's script since
 // issue #918), the deck's role commands in .dot-agent-deck.toml: every
 // role's model and the pi roles' commands word for word with their agent line
