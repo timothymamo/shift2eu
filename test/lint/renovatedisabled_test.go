@@ -697,6 +697,22 @@ func TestDigestDisabledFindings(t *testing.T) {
 			findings: 1,
 			want:     []string{"the dependency koalaman/shellcheck"},
 		},
+		// Renovate runs a customManagers entry as the custom manager its customType names, and only a regex
+		// entry's matches are the pins this audit reads: a jsonata entry that shares a regex entry's description
+		// and sets enabled: false is a manager of its own, so it switches none of these pins off.
+		{
+			name: "a disabled customManagers entry of another customType sharing a regex entry's description",
+			config: `{
+	customManagers: [
+		{
+			description: 'fixture: SHA-256 of a GitHub release asset',
+			customType: 'jsonata',
+			matchStrings: ['# renovate: datasource=(?<datasource>github-release-attachments) depName=(?<depName>\\S+) digestVersion=(?<currentValue>\\S+)\\s+\\S+:\\s*"(?<currentDigest>[a-f0-9]{64})"'],
+			enabled: false,
+		},
+	],
+}`,
+		},
 		{
 			name:     "ignorePaths names the pin's file",
 			config:   "{ ignorePaths: ['**/*.yml'] }",
