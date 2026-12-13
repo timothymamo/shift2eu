@@ -56,33 +56,34 @@ func (p *Previous) PublicFindings() []PreviousFinding {
 	return out
 }
 
-// StillOpen reports whether result, the run's own, still holds the previous
-// report's finding fp open: one of result's findings has the plain
-// fingerprint fp and either the run places it private, or it has no dismissal
-// and fp is no row of the previous report's False positives section. A
-// finding the run places private counts whatever its dismissal and the
-// previous report's False positives, as the report carries the previous
-// public row open and the run adds no False positives row of its own (ADR
-// 0040, "The carried row"; the previous report's False positives rows are
-// carried forward unchanged); a dismissal, or a previous False positives row,
-// suppresses only a finding the run keeps public. For a previous new or open
-// row, a finding the result lacks is the report's fixed row (a previous fixed
-// row gets no row at all). It returns false for a nil or unparsed Previous.
-// The issue plan reads it, so a run files no issue for a finding its own
+// OpenFindings returns the previous report's findings-table rows the run
+// files an issue for: every new or open row of in.Previous whose fingerprint
+// the run's own report, derived from in by the same plan RenderReport renders,
+// holds open, in the previous table's order. The report holds a fingerprint
+// open when it writes it new or open in its findings or needs-investigation
+// table and lists it under no False positives row, or carries its public row
+// open for a finding the run places private, whatever the False positives
+// (ADR 0040, "The carried row"). So a run files no issue for a finding its own
 // report marks fixed, or lists under False positives without carrying its
-// public row open (issue #945).
-func (p *Previous) StillOpen(fp Fingerprint, result Result) bool {
-	if p == nil || !p.parsed {
-		return false
+// public row open (issues #945 and #952). It returns nothing for a nil
+// Previous, and refuses whatever RenderReport refuses.
+func OpenFindings(in ReportInput) ([]PreviousFinding, error) {
+	p, err := newPlan(in)
+	if err != nil {
+		return nil, err
 	}
 
-	for _, f := range result.Findings {
-		if PlainFingerprint(f.Rule, f.File, f.Sink) == fp {
-			return Place(f).Private() || (f.Dismissal == "" && !p.isFalsePositive(fp))
+	open := p.heldOpen()
+
+	var out []PreviousFinding
+
+	for _, f := range in.Previous.PublicFindings() {
+		if (f.Status == statusNew || f.Status == statusOpen) && open[f.Fingerprint] {
+			out = append(out, f)
 		}
 	}
 
-	return false
+	return out, nil
 }
 
 // unescapeCell undoes TableCell for a cell escapedCell accepted: the run of

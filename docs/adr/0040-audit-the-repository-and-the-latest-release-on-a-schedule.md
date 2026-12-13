@@ -646,8 +646,16 @@ entry point; the core adds:
   API keys), `-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----` (the App's PEM key and any other),
   `gh[pousr]_[A-Za-z0-9]{36,}` and `github_pat_[A-Za-z0-9_]{22,}` (GitHub tokens; no `\b`, so a letter
   written before the prefix, `Xghp_…`, hides nothing),
-  `(?i)AGE-SECRET-KEY-1[0-9A-Z]{58}` (the model and publish keys' private halves), the fingerprint key's
-  own bytes, and, over decoded bytes only, a DER private key's start, `\x30(\x82..|\x81.|[\x00-\x7f])\x02\x01[\x00\x01]`.
+  `(?i)AGE-SECRET-KEY-(?:PQ-)?1[0-9A-Z]{58}` (the model and publish keys' private halves, in both forms
+  age writes: the legacy X25519 `AGE-SECRET-KEY-1...` identity and the post-quantum hybrid
+  `AGE-SECRET-KEY-PQ-1...` identity that `age-keygen` makes by default from age v1.4.0, whose data part is
+  the same 58 characters; issue #947),
+  the fingerprint key's own bytes, and, over decoded bytes only, a DER private key's start,
+  `\x30(\x82..|\x81.|[\x00-\x7f])\x02\x01[\x00\x01]`.
+  At this writing, gitleaks v8.30.1, the version the audit pins: its bundled `age-secret-key` rule reads
+  only the legacy form, `AGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}`, and the publish step
+  runs gitleaks with no `--config`, so the age pattern above is the only rule that names the
+  post-quantum form; check it on every bump of the pin.
 - **The encoded-token check**, over the whole text: every maximal run of at least 16 base64 or base64url
   characters (`=` padding included, `/` included) is decoded with the standard and the URL alphabet,
   padded and raw, dropping one trailing character when the length leaves 1 over 4; every maximal run of
@@ -1218,12 +1226,15 @@ table's order; the first refused issue stops the run with the report already pub
   **Amended 2026-12-11 (issue #945): no issue for a previous finding the run reports fixed.** *Cause.*
   Run 48635250486 filed #923 to #935 for the thirteen public findings of `2026-11-26-45844850567.md`
   while its own report, `2026-12-10-48635250486.md`, marked all thirteen fixed, and the maintainer
-  closed each by hand. *Decision.* `PlanIssues` also takes the run's own result: a previous `new` or
-  `open` finding gets an issue only if the result still holds it open (`publish.(*Previous).StillOpen`):
-  the result has a finding with that plain fingerprint that the run places private, whatever its
-  dismissal or the previous report's False positives, or that has no dismissal while the previous
-  report does not list the fingerprint under False positives; a nil or unparsed previous report files
-  nothing. The bot-issue match above is unchanged. For a previous `new` or `open` row the outcomes are
+  closed each by hand. *Decision.* `PlanIssues` takes the run's report input (its result, run, private
+  state and previous report) and files only the findings `publish.OpenFindings` returns: the previous
+  `new` or `open` rows whose fingerprint the run's own report holds open, derived by the same plan that
+  renders the report (issue #952: one source of truth, where a parallel rule, `StillOpen`, had been
+  kept in step with the plan by a test). The report holds a fingerprint open when it writes it `new` or
+  `open` in its findings or needs-investigation table and lists it under no False positives row, or
+  carries its public row open for a finding the run places private, whatever the False positives; a
+  nil previous report files nothing, and an unparsed one is refused, as the report's rendering refuses
+  it. The bot-issue match above is unchanged. For a previous `new` or `open` row the outcomes are
   exactly these, one answer each: the run's report marks it `fixed` (the result lacks it): no issue;
   the run carries it open (placed private, whatever its dismissal or the previous report's False
   positives, "The carried row": the run adds no False positives row of its own, and the previous
@@ -1236,7 +1247,13 @@ table's order; the first refused issue stops the run with the report already pub
   (a previous `fixed` row) is filed one report later, by the next run, since only previous `new` and
   `open` rows are filed. A regressed finding the run places private gets no public row and no issue,
   as the report carries only the previous rows that are not `fixed` (older than this amendment; its
-  tracking is the private path). An issue already open for a finding the run reports fixed or a false
+  tracking is the private path). On that path it is filed exactly as a first private finding: a new
+  draft security advisory (`Audit status: new`), since `publish.PrivateFindings` never reads the previous
+  report, while the report says only "private findings: handled privately"; this ADR's existing rules
+  are the only exceptions, an earlier maintainer-closed advisory without the `not reproduced` mark
+  dismissing the recurrence and a refused creation failing the job (outcome 5). Issue #951 pins this
+  with a test (`TestPublishFilesAPrivateRegressionAsANewDraft`, `ci/auditpublish/internal/github`). An
+  issue already open for a finding the run reports fixed or a false
   positive is left for the maintainer to close: closing it would be a new write, needing a new row of
   the endpoint table and a decision of its own, not taken. *Trust.* The run's own model result, not
   only the merged previous report, now withholds an issue, at publish time, before its report's pull
