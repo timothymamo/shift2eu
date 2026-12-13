@@ -775,7 +775,10 @@ func digestPinnedFiles(t *testing.T, root string, managers []renovateManager) ma
 // out: bin/ and .cache/ wherever they sit, a nested fixture's build output and cache as well as the root's,
 // and not only the root's (issue #981). digestPinnedFiles lists every file a manager capturing a currentDigest
 // scans, whatever the file holds; the fixture manager scans every file, so the list is exactly what the walk
-// keeps. The pin each file holds only gives that manager's currentDigest group something to capture.
+// keeps. The pin each file holds only gives that manager's currentDigest group something to capture. The
+// walk's own pruning is pinned by TestTheRepositoryWalkListsOnlyTheRepositorysOwnFiles in
+// aireviewrenovate_test.go; this test pins that digestPinnedFiles uses that walk rather than a listing of its
+// own.
 func TestDigestPinnedFilesPrunesBuildOutputAtAnyDepth(t *testing.T) {
 	t.Parallel()
 
