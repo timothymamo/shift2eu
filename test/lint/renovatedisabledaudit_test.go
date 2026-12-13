@@ -3,95 +3,25 @@
 // own sources (lib/util/string-match.ts, lib/util/package-rules, lib/workers/repository/extract/file-match.ts,
 // lib/config/presets/internal/default.preset.ts).
 //
-// What the check reads, and nothing more:
+// The settings the check reads, and the ones it does not, are listed once, in the header of
+// renovatedisabled_test.go: that header is the one source of truth for them, and this file follows it.
 //
-//   - packageRules that set enabled, folded in document order into the dependency's final state, the last
-//     matching rule that sets enabled deciding it, as Renovate merges them; an update-type object's enabled
-//     folds the same way, name by name, onto the baseline the top level's and then the manager-level regex
-//     object's update-type objects set, so a matching digest: { enabled: true } lifts a top-level, a
-//     manager-level or an earlier rule's digest: { enabled: false } for the dependency it selects alone, and
-//     only the names still false are reported. A rule's matchers are
-//     matchDepNames (read against the pin's depName), matchPackageNames (read against the packageName the
-//     pin's manager captures as a named group, and the depName when it captures none), matchDatasources,
-//     matchManagers (against custom.regex, the exact entry "regex" being its legacy name, which Renovate
-//     migrates; a negated !regex is not migrated and excludes nothing)
-//     and matchFileNames (against the pin's file). The keys are ANDed and a key the rule does not set matches
-//     everything. Every other key whose name starts with match or exclude (Renovate migrates the exclude* keys
-//     to negations) is a matcher this check does not read: on a disabling rule it is a finding, and an
-//     enabling rule holding one is left out of the fold, which can only keep a dependency disabled that the
-//     rule would have enabled.
-//   - a packageRule's other ways to switch the pins it selects off, whatever enabled it sets: a digest, pin,
-//     pinDigest, major, minor or patch object with enabled: false, which switches that update type off (a
-//     digest pin's update is a digest's or a version's, so any of them counts), and an ignoreDeps that names
-//     the depName exactly, which Renovate applies before it looks the dependency up. A packageRule that sets
-//     force, extends or a nested packageRules is a finding whether or not it selects a pin: this check cannot
-//     read what it forces, expand the preset or fold the nested rules. A packageRules entry that is no object
-//     is a finding naming its index.
-//   - a packageRule that sets overrideDatasource, overrideDepName or overridePackageName, whose matchers this
-//     check all reads and which selects a pin: the pin is then looked up as a dependency this check does not
-//     read, so it is a finding naming the key and the pin. A rule that also holds a matcher key this check
-//     does not read is judged by the matchers it does read: an unread key can only narrow what the rule
-//     selects, since Renovate requires every matcher to match, so each pin the read matchers select is a
-//     finding naming the pin and the key (the rule may rename it), and the rule takes no part in the fold;
-//     the real configuration's OpenTofu rule (matchDepTypes) passes because its matchManagers names terraform,
-//     which selects none of the custom-manager pins. A rule holding a matcher this check reads by key but
-//     whose value or an entry of which it cannot read (matchDepNames: ['/i']) is one finding naming the
-//     rule, since which pins it selects cannot be read. An override* set at the top level or in the
-//     manager-level regex object renames the dependency of every pin the configuration reads, so each pin
-//     is a finding naming the key.
-//   - a matcher entry as Renovate's matchRegexOrGlob reads it: the un-negated * alone is everything, and no
-//     other entry is short-circuited, so !* is a negated minimatch glob, whose * crosses no /, selecting
-//     every value that holds a /; /re/ and /re/i are regular expressions, the second case-insensitive;
-//     anything else is a minimatch glob (dot: true, nocase: true), an exact name included, whose ** is a
-//     globstar only as a whole path segment and a * anywhere else; a leading ! negates the entry. A negated
-//     entry that matches wins over the positives, and a list of negations alone selects every value none of
-//     them excludes. Every matcher folds case, matchFileNames included. These are findings rather than
-//     guesses: a body that still starts with ! after the first (!!x), in a matcher or a path entry, which
-//     minimatch reads as x since it toggles every leading !, a shape this check refuses and so only
-//     over-reports; an un-negated entry that starts with #, which minimatch reads as a comment matching
-//     nothing (in an enabling rule it leaves the rule out of the fold, so it selects nothing), while !#x,
-//     minimatch testing for a comment before it cuts the !, is the negated literal glob #x, read as such and
-//     selecting every other value; and an entry
-//     Renovate's isRegexMatch takes for a regular expression this check does not read: a bare /, // or //i,
-//     whose expression is empty and matches every value, and /i, which Renovate reads as the expression i.
-//   - the dependency of each pin from the named groups of the match that reads it. A match that captures a
-//     packageName and a datasource and no depName names the dependency by the packageName, as Renovate's
-//     normalizeDepNames makes the depName; a match that captures neither name, or no datasource, is a
-//     finding naming the pin. So is every match of a manager that sets depNameTemplate, packageNameTemplate
-//     or datasourceTemplate, whether or not it captures the group: Renovate's createDependency applies the
-//     template after the match, in place of the group, and this check does not expand templates. A
-//     versioningTemplate or extractVersionTemplate names no part of the dependency and is not read.
-//   - the ways this check reads outside packageRules: enabled: false; a non-empty enabledManagers that names
-//     neither custom.regex nor regex; the manager-level regex object (config[managerName], and a regex
-//     customManagers entry runs as the manager regex) with enabled: false, and its own ignorePaths,
-//     includePaths, ignoreDeps and update-type objects, read as at the top level; a customManagers entry of
-//     customType regex with enabled: false, which disables the pins its matches read (entries are told apart
-//     by description, the key the audit's captures carry); ignorePaths, an entry ignoring a file it is a
-//     substring of (a negated entry's text too, its ! included, as Renovate tests every entry) or a
-//     minimatch glob (dot: true, case-sensitive) that matches it; a non-empty includePaths,
-//     which keeps only the files an entry equals or matches by the same glob; ignoreDeps, an exact list of
-//     names; a top-level digest, pin, pinDigest, major, minor or patch object, the baseline of the update-type
-//     fold above; Renovate's
-//     default ignorePaths (**/node_modules/** and **/bower_components/**), which always apply; and the
-//     further ignorePaths of the :ignoreModulesAndTests preset when extends, a list or a bare string, names
-//     config:recommended, config:best-practices or :ignoreModulesAndTests. An extends at the top level,
-//     in the manager-level regex object or in a regex customManagers entry that names :disableRenovate,
-//     :disableDigestUpdates, :disableDomain or :disableHost is a finding, the preset not being expanded; so
-//     is a customManagers entry that is no object, named by its index.
+// The file holds the reader's helpers, in the order a reading runs:
 //
-// What it does not read: the 'custom.regex' object, which Renovate reads as no manager's configuration;
-// allowedVersions and ignoreVersions, which hold a dependency to a range this check does not evaluate; the
-// dependency an override* names, in a packageRule, at the top level or in the manager-level regex object,
-// and the value a customManager's template expands to, all findings as above;
-// the ignorePaths, includePaths, ignoreDeps and packageRules set on a customManagers entry, and any setting on
-// one but enabled; a preset that brings config:recommended in under another name (config:js-app and
-// config:js-lib among them) and every preset not named above, whose settings are not expanded; glob
-// character classes, braces, extglobs ((, ) and |) and escapes (\), which are findings; a value of the wrong
-// shape (an enabled neither true nor false, a list that is no array of strings, an extends neither a string
-// nor such an array, a packageRules or customManagers that is no array or holds an entry that is no object, a
-// packageRules key inside the manager-level regex object or inside a packageRule), which is a finding rather
-// than a guess; and the hosted app's own repository
-// settings, which live outside the file.
+//   - entry parsing (parseRenovateMatcherEntry, parseRenovatePathEntry, renovateGlob and their helpers)
+//     compiles a matcher, ignorePaths or includePaths entry into a renovateEntry, as Renovate's
+//     matchRegexOrGlob and minimatch read it;
+//   - rule reading (renovateSettingRules, renovateReadRule, renovateUpdateTypes) reads the packageRules into
+//     renovateSettingRules: their matchers, the enabled they set and their update-type objects;
+//   - switch reading (readRenovateSwitches, readDisabledCustomManagers) reads every switch outside
+//     packageRules into renovateSwitches, whose reasons name the switches that turn one dependency off;
+//   - digestDependencies names each pin's dependency from the customManager match that reads it, and
+//     digestDisabledFindings folds the rules onto the switches for each dependency and checks the result,
+//     with the exception list, into the findings.
+//
+// The contract every helper keeps: what it cannot read exactly — a shape, a value or a setting — is a
+// cannot-read finding, never a guess, so the check can only over-report, never pass a pin Renovate would
+// leave stale.
 package lint_test
 
 import (
@@ -1108,8 +1038,9 @@ func mustRenovatePaths(texts []string) []renovateEntry {
 }
 
 // readDisabledCustomManagers returns the descriptions of the customManagers entries of customType regex that
-// set enabled: false, with a finding per such entry whose enabled cannot be read and one for a customManagers
-// that is no array. An entry of another customType reads no pin the audit finds, so it disables none, even
+// set enabled: false, with a finding per such entry whose enabled cannot be read or whose extends cannot be
+// read or names a preset that switches updating off, one per entry that is no object and one for a customManagers that is no
+// array. An entry of another customType reads no pin the audit finds, so it disables none, even
 // when it shares a regex entry's description.
 func readDisabledCustomManagers(doc map[string]any) (map[string]bool, []string) {
 	disabled := map[string]bool{}
