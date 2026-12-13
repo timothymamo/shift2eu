@@ -1,6 +1,15 @@
 # PRD #646: Observability of the agent setup with Honeycomb
 
-**Status:** Draft; all 12 decisions accepted by the maintainer, 2026-11-26
+**Status:** In progress: milestones 1 to 3 merged (PRs #749, #759, #768); the checks in Honeycomb that are
+the maintainer's are not recorded here, and M1.6's measured week is open; milestones 4 to 6 not started. All 12
+decisions accepted by the maintainer, 2026-11-26.
+
+**Where it lives now (2026-12-10):** the VM and its host tooling moved to agents-host (issue #916, PR #917):
+`dev/lima.yaml`, `dev/otelcol.yaml`, the telemetry and machine-metrics switches, `make vm-telemetry-key`,
+`make vm-machine-metrics` and their `test/devenv` tests left this repository. What stays here is the deny
+rules (`.claude/settings.json`, `.pi/deny-env-printing.json`, pinned by `test/architecture`), CLAUDE.md rule
+3, ADR 0053 and `docs/dev-environment.md`'s Observability section. The ingest key is the item `honeycomb` in
+the vault `agents-host-shift2eu` (PRD #730, `docs/dev-environment.md`, Secrets from 1Password).
 **Issue:** #646
 **ADR:** [0053](../docs/adr/0053-send-the-agents-telemetry-to-honeycomb-through-a-local-collector.md) (milestone 1)
 
@@ -309,37 +318,49 @@ does not reach resource attributes or span events). `test/devenv` checks both le
 
 ## Acceptance criteria
 
-- [ ] Given the VM provisioned from `dev/lima.yaml` without a key file, when it boots, then the deck runs
+- [x] Given the VM provisioned from `dev/lima.yaml` without a key file, when it boots, then the deck runs
   as before (no `telemetry.conf` drop-in, so no `OTEL_*` variable reaches the daemon or an agent), the
-  Collector is installed but not started, and nothing is sent anywhere.
+  Collector is installed but not started, and nothing is sent anywhere. *Done in PR #749: the unit's
+  `ConditionPathExists=`, and the telemetry switch writing the drop-in only while the key file exists,
+  pinned by `test/devenv`'s `otelcol_test.go` and `telemetryswitch_test.go`; both moved to agents-host
+  with the provisioning (PR #917).*
 - [ ] Given the key file in place, when the maintainer follows the runbook's check, then an `agent.run`
   span, a `claude_code.api_request` event, a `pi.model_usage` record, a `deck.run.cpu.time` point and a
   `system.cpu.time` point for the VM appear in Honeycomb, all joined by `deck.run.id` where they belong
-  to a run.
+  to a run. *Open: the maintainer's check in Honeycomb; not recorded as done.*
 - [ ] Given a week of data, when the queries of `docs/observability-queries.md` run, then each question of
-  the Problem section has an answer.
+  the Problem section has an answer. *Open: milestone 5; the file does not exist yet.*
 - [ ] Given any event or data point in Honeycomb, then it holds no `user.email`, no account id, no prompt
   or response text, no tool input, no path under `/Users` or the VM user's home, and its `host.name` is
-  one of the fixed names.
+  one of the fixed names. *Open: the trim is in the Collector's configuration and was pinned by
+  `test/devenv`'s `otelcolconfig_test.go` (PR #749, the workspace mount's label in PR #768); what arrives in
+  Honeycomb is the maintainer's check, not recorded as done.*
 - [ ] Given `make check`, then `test/devenv` fails when a pin loses its checksum or Renovate comment, when
   the Collector would listen beyond `127.0.0.1`, when a content switch or an `x-honeycomb-team` value
   appears in the provisioning, or when the deny rules stop covering the key file in either agent.
-- [ ] Given an agent in a deck pane, when it tries to read the key file or print the Collector's
-  configuration or environment, then the deny rules refuse it.
+  *Held by this repository's `make check` from PR #749 until PR #917 moved the provisioning and those
+  `test/devenv` tests to agents-host; this repository's `make check` now holds only the deny rules
+  (`test/architecture`). Whether agents-host's checks hold the rest is outside this repository.*
+- [x] Given an agent in a deck pane, when it tries to read the key file or print the Collector's
+  configuration or environment, then the deny rules refuse it. *Done in PR #749: `.claude/settings.json`
+  and `.pi/deny-env-printing.json`, pinned by `test/architecture`'s `claudesettings_test.go` and
+  `pienvdeny_test.go`, on main.*
 - [ ] Given the runbook's "turn it off" (remove the key file, then `make deck-restart`, which stops the
   `otelcol` service, removes the `telemetry.conf` drop-in and restarts the daemon, and with it every
   agent; decision 4), when the maintainer follows it, then the Collector is stopped, nothing leaves the
   VM, and the agents start without `OTEL_*` variables. (`ConditionPathExists` alone only keeps a stopped
-  Collector from starting; it does not stop a running one.)
+  Collector from starting; it does not stop a running one.) *Open: the switch that does this came with PR
+  #749 (now in agents-host); the maintainer's run of it is not recorded as done.*
 - [ ] Given a month of data, then Honeycomb's usage page shows events and data points under the daily
   targets, and the trigger of milestone 5 has not fired since it was set to 80 % of the daily target.
+  *Open: milestone 5.*
 
 ## Milestones
 
 Each ships as one PR, smallest first. Milestones 2 to 4 and 6 each add a signal, so each can be stopped
 after.
 
-1. [ ] **M1: the local Collector, the deck and the agents.** ADR; `otelcol-contrib` pinned and
+1. [x] **M1: the local Collector, the deck and the agents.** ADR; `otelcol-contrib` pinned and
    provisioned as the `otelcol` system service with the OTLP receiver, the trim, batching and the
    Honeycomb exporter; the daemon's `telemetry.conf` drop-in pointing the daemon (and so Claude Code and
    Pi) at `http://127.0.0.1:4318` with `OTEL_METRICS_INCLUDE_ACCOUNT_UUID=false`, which provisioning
@@ -359,13 +380,24 @@ after.
      `print-config`, in Claude Code and in pi.
    - M1.6 After a week, the dispatcher records the measured events and data points a day in this PRD,
      replacing the estimate.
-2. [ ] **M2: per-run resources.** `dot-agent-deck-collector` installed from the pinned deck release
+
+   *Merged in PR #749 (2026-11-29), with ADR 0053. Done there: M1.1, M1.3a, M1.4 and M1.5, and M1.3's trim
+   in the Collector's configuration, pinned by `test/devenv` (moved to agents-host with the provisioning, PR
+   #917) and, for M1.5, by `test/architecture` on main. Open: M1.2 and M1.3 as seen in Honeycomb, the
+   maintainer's check, not recorded as done; M1.6, no measured week recorded (The signals and the estimate
+   still holds the estimate).*
+2. [x] **M2: per-run resources.** `dot-agent-deck-collector` installed from the pinned deck release
    (checksum-checked), as a user service sending to the local Collector at the interval of decision 8.
    - M2.1 `deck.run.cpu.time`, `deck.run.memory.pss`, `deck.run.cgroup.*` and
      `deck.worktree.disk.usage` arrive, joined to runs by `deck.run.id`; no path is sent.
    - M2.2 A deck upgrade by Renovate upgrades the collector with it (same `param:`), and `test/devenv`
      pins that.
-3. [ ] **M3: the VM's machine metrics.** The `hostmetrics` receiver at 60 s with the scrapers, filesystems
+
+   *Merged in PR #759 (2026-11-29). Done there: M2.2 (the collector's download uses the deck's own version
+   `param:`, which `test/devenv` read; moved to agents-host, PR #917) and M2.1's "no path is sent" (no
+   `--send-worktree-paths`). Open: M2.1's points arriving in Honeycomb, the maintainer's check, not
+   recorded as done.*
+3. [x] **M3: the VM's machine metrics.** The `hostmetrics` receiver at 60 s with the scrapers, filesystems
    and interface named above.
    - M3.1 CPU, memory, load, paging, root and workspace filesystem, disk I/O and network points arrive under
      `host.name=vm-shift2eu`; no mount point or device name holds a user name.
@@ -377,6 +409,10 @@ after.
      flowing. The setting, `/etc/shift2eu/machine-metrics` (default on), survives a reboot, a re-provision and
      `make deck-restart`; the Collector's configuration is rendered from `dev/otelcol.yaml` per the setting and
      validated before every restart (the maintainer's decision of 2026-11-29, PR #768, ADR 0053).
+
+   *Merged in PR #768 (2026-11-30). Done there: M3.3 (`make vm-machine-metrics`, now agents-host's, PR
+   #917) and M3.1's mount point and device rewritten to `workspace` in the Collector's configuration. Open:
+   M3.1's points arriving in Honeycomb and M3.2's query, the maintainer's check, not recorded as done.*
 4. [ ] **M4 (optional): the Mac host and Lima.** `otelcol-contrib` for macOS as a LaunchAgent on the Mini,
    host metrics only, sending to the VM's Collector through Lima's port forward (decision 9), so the Mac
    holds no key; Lima's processes through the `process` scraper limited to `limactl`'s names, with no
