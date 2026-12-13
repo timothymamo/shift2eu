@@ -255,7 +255,11 @@ the switch on the host) are milestone 2.
   `exec -a x -c`; `Bash(*env - *)` for `env`'s lone dash, `Bash(*env -*i*)` for `env -i`, a flag cluster
   holding `i` (`env -vi`), `-i` after other flags (`env -u FOO -i`), `--ignore-environment` and its
   abbreviations (`env --ignore-e`) and `env -S'-i ...'`, wherever `env` stands on the line (behind
-  `command`, `timeout 60`, `xargs`); `Bash(*--reset-env*)` for `setpriv --reset-env`), after which a `HOME`
+  `command`, `timeout 60`, `xargs`); `Bash(*env -* - *)` for a lone dash after other flags
+  (`env -u FOO - HOME=...`, `env -v - HOME=...`), which GNU and uutils `env` read as `-i`;
+  `Bash(*env *-S*- *)` for a lone dash inside `-S` (`env -S'- HOME=...'`); `Bash(*--reset-env*)` for
+  `setpriv --reset-env` and `Bash(*setpriv *--res*)` for its abbreviations, which getopt_long accepts
+  (`setpriv --res`, `setpriv --reset-e`)), after which a `HOME`
   beside it moves the default file, and assigning `XDG_CONFIG_HOME`
   (`Bash(*XDG_CONFIG_HOME*=*)`). A `HOME` assignment is not refused, since a rule for it would refuse every
   command that names a home of its own: where `GOENV` is absent (a CI runner, a laptop), a role's own
@@ -265,16 +269,23 @@ the switch on the host) are milestone 2.
   message, any text holding `exec -c`, `exec -` and later a `c` before a space, `exec -a ` and later
   ` -c`, `env - ` (a lone dash after any word ending in `env`), `env -` and any later `i`, also in a later
   command (`printenv -i`, `rg "env -i" docs/`, `go env -json GOROOT && git status`,
-  `rg "env -json" docs/ | grep -i goroot`), any text holding `--reset-env` (`rg -- --reset-env docs/`),
-  and any text holding `XDG_CONFIG_HOME` and later a `=`, also in a later command
-  (`rg XDG_CONFIG_HOME docs/ && go test -run=TestX ./...`); such text goes by file or by a narrower command.
+  `rg "env -json" docs/ | grep -i goroot`, and a package path ending in `env` before flags:
+  `go test ./test/devenv -run TestPins`, which runs as `go test -run TestPins ./test/devenv` or under
+  `make test`), any text holding `env -` and later ` - ` (`go env -json | cat - out.txt`), `env `
+  and later `-S` and `- ` (`go env GOPATH && git log -S foo -- docs/`), any text holding `--reset-env`
+  (`rg -- --reset-env docs/`), any text holding `setpriv ` and later `--res`
+  (`man setpriv | grep -- --res`), and any text holding `XDG_CONFIG_HOME` and later a `=`, also in a later
+  command (`rg XDG_CONFIG_HOME docs/ && go test -run=TestX ./...`); such text goes by file or by a narrower
+  command.
   `go env -json`, `go env -json GOENV`, `find . -type f -exec wc -c {} +`,
   `find . -name '*.go' -exec grep -c GOENV {} +`, `rg XDG_CONFIG_HOME docs/`, `echo $XDG_CONFIG_HOME` and
   `echo $HOME` stay allowed; a wider `Bash(*env -*)` would refuse `go env -json`, and a wider
   `Bash(*exec *-c *)` the `find ... -exec wc -c` reads, so neither is used. Claude Code's matcher collapses
   runs of spaces and tabs before it matches (issue #830), so the rules written with one space also refuse
   the two-space and tab spellings. Out of reach, as for `GOFLAGS`: the name or the builtin split or
-  produced by the shell (`GO''ENV=x`, `$'GOENV'`, `uns''et GOENV`, `e''xec -c`, `e''nv -i`), a script or
+  produced by the shell (`GO''ENV=x`, `$'GOENV'`, `uns''et GOENV`, `e''xec -c`, `e''nv -i`), a quoted
+  flag, which the shell unquotes after the matcher has read the text (`command env "-i"`,
+  `command env '-i'`, `env "-"`), so no rule written for the unquoted flag can refuse it, a script or
   sourced file that sets and exports `GOENV`, removes it or assigns `XDG_CONFIG_HOME`, a function or alias
   whose text names neither, a shell profile edited to export them, and a runner that clears or replaces
   the environment under another name: an interpreter's exec with an environment of its own
