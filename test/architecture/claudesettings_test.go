@@ -988,6 +988,10 @@ var claudeProjectAllowedCommands = []string{
 	// (`Bash(*env*)`) would refuse those reads too, which is why these rows stay.
 	"go env -json",
 	"go env GOPATH GOMODCACHE",
+	// The workaround for the false refusal beside them (issue #977, the round-4 review): the same go command with its
+	// flags in front of the package path, so no ` -` follows the `env` that path ends in and no rule written for the
+	// cleared environment reaches it.
+	"go test -run TestMakeRecipesAndSubMakesSeeGoEnvOff ./test/devenv",
 	// The ordinary read beside them (issue #977): the rules for `setpriv --reset-env` and for the `set` options name
 	// their own flags, so a rule widened to the letters `set -` or to `-s` must not reach the diff stat the roles run.
 	"git diff --stat",
@@ -1978,6 +1982,24 @@ var claudeProjectGoEnvSetCommands = []string{
 	`nice env -i HOME=/tmp/h go test ./...`,
 	`timeout 60 env - HOME=/tmp/h go test ./...`,
 	`setpriv --reset-env go test ./...`,
+	// The cleared environment in the spellings the round-4 review found refused by nothing (issue #977), each one a
+	// spelling the rules above read past: GNU and uutils `env` take a lone `-` operand as `-i` whatever flag stood
+	// before it, so `env -u FOO - ...` and `env -v - ...` clear with the dash as a later word, where `Bash(*env - *)`
+	// asks for the dash right after `env ` and `Bash(*env -*i*)` reads the second row only for a later `i`, which
+	// neither row holds. `env -S` splits its own argument into the words `env` runs, so the dash that clears can stand
+	// inside that string (`-S'- HOME=/tmp/h ...'`) with a flag's letter in front of it and no `i` behind it. And
+	// `setpriv` accepts `--reset-env` cut short, so `--res` and `--reset-e` clear the environment where
+	// `Bash(*--reset-env*)` reads no abbreviation - the VM's `setpriv` runs it, which is where the review verified it.
+	// The rules these rows expect are `Bash(*env -* - *)` (an `env` flag, then the lone `-` as a later word),
+	// `Bash(*env *-S*- *)` (the cleared word inside `-S`'s string) and `Bash(*setpriv *--res*)` (the flag behind the
+	// command's own word, cut short or whole). The widest of the three, `Bash(*env -* - *)`, leaves the allowed reads
+	// above alone: each needs a ` - ` after an earlier `env -`, and `go env -json` and `go env GOPATH GOMODCACHE`
+	// hold none.
+	`command env -u FOO - HOME=/tmp/h go test ./...`,
+	`nice env -v - HOME=/tmp/h go test ./...`,
+	`command env -S'- HOME=/tmp/h go test ./...'`,
+	`setpriv --res HOME=/tmp/h go test ./...`,
+	`setpriv --reset-e HOME=/tmp/h go test ./...`,
 	// The whitespace spellings of the two rules above (issue #977's round-3 audit, the low finding): Claude Code reads
 	// every run of two or more spaces and every tab as one space in the rule and in the command
 	// (claudeCollapseWhitespace, the pinned 2.1.336), so the space-written rules `Bash(*exec -c*)` and
@@ -2033,6 +2055,13 @@ var claudeProjectGoEnvSetCommands = []string{
 	// wide, and its own allowed row names no GOFLAGS).
 	`rg -n "GOENV=" docs/`,
 	`printf -v msg '%s' GOENV`,
+	// The false refusal the cleared environment's rules accept on purpose (issue #977, the round-4 review):
+	// `Bash(*env -*i*)` reads the package path that ends in `env` and the ` -run` after it, so the go command's own
+	// library test, written with its flags behind the path, is refused although it runs nothing but the go command.
+	// The remedy is the workaround row of claudeProjectAllowedCommands: the flags go in front of the path
+	// (`go test -run TestMakeRecipesAndSubMakesSeeGoEnvOff ./test/devenv`), where no ` -` follows the `env` the path
+	// ends in.
+	`go test ./test/devenv -run TestMakeRecipesAndSubMakesSeeGoEnvOff`,
 }
 
 // claudeProjectGoHookPathCommands returns the same hook flags with the go command named by its path, which no rule written
