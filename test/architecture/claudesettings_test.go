@@ -995,11 +995,12 @@ var claudeProjectAllowedCommands = []string{
 	"rg -n GOENV docs/",
 	"git log -S GOENV --oneline",
 	// The `find` commands the rules for the cleared environment (`exec -c`, `env -i`) must leave alone (issue #977, the
-	// auditor's finding on round 2): each runs another command on what it walks and names no clearing at all, so a
-	// rule widened to the `exec` predicate's own letters (`Bash(*exec -*)`) or to the word `env` anywhere on the line
-	// (`Bash(*env *)`) would refuse them and stop the searches the roles run. `find . -type f -exec wc -c {} +` prints
-	// sizes and `find . -name '*.go' -exec grep -c GOENV {} +` counts the name in the sources; neither starts a shell
-	// with a cleared environment and neither assigns anything.
+	// auditor's finding on round 2): each runs another command on what it walks and names no clearing of its own.
+	// `Bash(*exec -*)` asks for the dash right after the predicate, so it reaches neither; the loose
+	// `Bash(*exec * -c*)` (or `Bash(*exec *-c *)`) would, reading any word as the predicate's own and then the `-c` of
+	// `wc -c` as the flag, which is why the rules read the dash as the flag's start. `find . -type f -exec wc
+	// -c {} +` prints sizes and `find . -name '*.go' -exec grep -c GOENV {} +` counts the name in the sources;
+	// neither starts a shell with a cleared environment and neither assigns anything.
 	"find . -type f -exec wc -c {} +",
 	"find . -name '*.go' -exec grep -c GOENV {} +",
 	// The reads of the other variable the rules for GOENV's own file must leave alone (issue #977, review round 1): a
@@ -1939,42 +1940,48 @@ var claudeProjectGoEnvSetCommands = []string{
 	// is a `GOENV=` and no `unset` stands on the line. `exec -c` clears the environment the exec'd command runs in and
 	// `env -i` the same behind a runner. `Bash(*exec -c*)` refuses the flag as `-c` and glued as `-cl`, its `exec -c`
 	// being the start of both, `Bash(*exec -*c *)` the flag in a cluster behind another option (`-lc`), and
-	// `Bash(*exec -a * -c*)` the same behind `-a`'s argument; `Bash(*env -i*)` and
-	// `Bash(*env *--ignore-environment*)` refuse the two spellings of the clearing behind `env`. No rule of the file
-	// refuses any of these rows today: `command env -i ...` starts with no `env` word, so `Bash(env *)` reaches none
-	// of the `env` ones, and no rule names `exec`'s `-c` at all.
+	// `Bash(*exec -a * -c*)` the same behind `-a`'s argument, which `Bash(*exec -*c *)` misses when the `c` is glued
+	// to a letter (`exec -a x -cl ...`); `Bash(*env -*i*)` refuses the `-i` and the
+	// `--ignore-environment` alike. `Bash(env *)` reaches none of the `command env` rows, whose `env` is not the
+	// line's first word, and no rule named `exec`'s `-c` before 96b2bd60 (issue #977, round 3): these rules refuse
+	// them now.
 	`exec -c bash -c 'HOME=/tmp/h go test ./...'`,
 	`exec -c go test ./...`,
 	`exec -lc go test ./...`,
 	`exec -cl go test ./...`,
 	`exec -a x -c go test ./...`,
+	`exec -a x -cl go test ./...`,
 	`(exec -c /bin/bash -c "HOME=/tmp/h go test ./...")`,
 	`command env -i go test ./...`,
 	`command env -i HOME=/tmp/h go test ./...`,
 	`command env --ignore-environment go test ./...`,
-	// The same clearing in the spellings the auditor's round 3 found refused by nothing (issue #977): `env` is not
-	// always the line's first word (`command env ...`, `nice env ...`, `timeout 60 env ...`), so `Bash(env *)` names
-	// no word of them, and the flag that clears comes in clusters and cut short: `env -` clears with the dash alone,
-	// `-vi` and `-iv` spell the same `-i` beside `-v`, `-u FOO -i` unsets a variable beside it, `--ignore-e` is
-	// `--ignore-environment` cut short, `env -S'...'` splits the string into the arguments that clear, and
+	// The same clearing in the spellings the auditor's round 3 found refused by nothing (issue #977), each refused now
+	// by one of the three rules this block names: `env` is not always the line's first word (`command env ...`,
+	// `nice env ...`, `timeout 60 env ...`), so `Bash(env *)` names no word of them, and the flag that clears comes
+	// in clusters and cut short: `env -` clears with the dash alone, `-vi` and `-iv` spell the same `-i` beside `-v`,
+	// `-u FOO -i` unsets a variable beside it, `--ignore-e` and `--ignore-env` are `--ignore-environment` cut short,
+	// `env -S'...'` and `env -S '...'` split the string into the arguments that clear, and
 	// `setpriv --reset-env` clears with no `env` on the line at all. The rules stay narrow: `Bash(*env - *)`
 	// refuses the dash that is a word of its own and leaves the `go env -json` reads alone, and `Bash(*env -*i*)`
-	// the clusters that spell the `-i` (its `-vi`, `-iv`, `-u FOO -i`, `-S'-i ...'` and the cut `--ignore-e`),
-	// while `Bash(*--reset-env*)` reaches `setpriv`'s flag. A rule written as `Bash(*env -)` refuses none of them,
-	// since it reads no `*` past the dash. Each row names a spelling a rule has to reach, not a rule.
+	// the clusters that spell the `-i` (its `-vi`, `-iv`, `-u FOO -i`, `-S'-i ...'`, `-S '-i ...'` and the cut
+	// `--ignore-e` and `--ignore-env`), while `Bash(*--reset-env*)` reaches `setpriv`'s flag. A rule written as
+	// `Bash(*env -)` refuses none of them, since it reads no `*` past the dash. Each row names a spelling a rule has
+	// to reach, not a rule.
 	`command env - HOME=/tmp/h go test ./...`,
 	`command env -vi HOME=/tmp/h go test ./...`,
 	`command env -iv HOME=/tmp/h go test ./...`,
 	`command env -u FOO -i HOME=/tmp/h go test ./...`,
 	`command env --ignore-e HOME=/tmp/h go test ./...`,
+	`command env --ignore-env go test ./...`,
 	`command env -S'-i HOME=/tmp/h go test ./...'`,
+	`command env -S '-i go test ./...'`,
 	`nice env -i HOME=/tmp/h go test ./...`,
 	`timeout 60 env - HOME=/tmp/h go test ./...`,
 	`setpriv --reset-env go test ./...`,
 	// The whitespace spellings of the two rules above (issue #977's round-3 audit, the low finding): Claude Code reads
 	// every run of two or more spaces and every tab as one space in the rule and in the command
 	// (claudeCollapseWhitespace, the pinned 2.1.336), so the space-written rules `Bash(*exec -c*)` and
-	// `Bash(*env -i*)` refuse these rows as surely as their one-space siblings. A rule written with two spaces or a
+	// `Bash(*env -*i*)` refuse these rows as surely as their one-space siblings. A rule written with two spaces or a
 	// tab refuses nothing the one-space rule does not, which is why the rows pin the matcher's normalisation and not
 	// a rule of their own.
 	`exec  -c go test ./...`,
