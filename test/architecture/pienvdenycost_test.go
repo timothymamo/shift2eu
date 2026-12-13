@@ -18,7 +18,11 @@
 // of alternatives that can match the same text, `(a|a)*` and `(a|b|ab)*`, read from the pattern's source so that the form
 // the parser merges the branches into cannot hide it (piPatternShapeAmbiguous); two unbounded repeats that can split
 // the same text, `a*a*` and `x(.*)(.*)y`, read through the groups around them and through a bounded repeat of two or more
-// over its own body, `(a+){8}` (piPatternShapeAdjacent); and a pattern
+// over its own body, `(a+){8}` (piPatternShapeAdjacent); two bounded runs of one class in sequence whose numbers of
+// lengths multiply past 4096, `[^a]{0,512}[ \t][^a]{0,512}`, the product of bounded runs that is a constant to every
+// rule above while it is seconds to the engine pi runs, read through the `?` groups and the captures around the runs
+// (piPatternShapeMultipliedRuns, round 5's audit, finding AI, and round 6's audit, finding L1, and review, finding BC,
+// issue #957); and a pattern
 // the checker cannot read (piPatternShapeUnreadable). Each rule's reasoning is written down at piPatternShape's rules
 // and pinned, accepted and refused, by TestPiPatternSuperLinearShapes (pienvdenycostgrowth_test.go).
 //
@@ -31,7 +35,9 @@
 // measurement behind its reason (a scratch probe, never a test: no default test reads a clock, CLAUDE.md's Testing).
 // The growth commands the timing check ran are still pinned, as the answer the lists give them at their full 32 KiB
 // length (TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes, pienvdenyreviewer_test.go), so a pattern rewritten
-// into another shape that refuses or allows another command still fails a test.
+// into another shape that refuses or allows another command still fails a test. The pipe arm of patterns[62] cost
+// seconds over a command of `go env GOENV ` repeated to the bound, and the rule that refuses that shape reads it
+// statically, as the runs whose lengths multiply (piPatternShapeMultipliedRuns, round 5's audit, finding AI).
 //
 // This is no decision procedure for node's backtracking, and it does not claim to be one. Each rule reads the shapes its
 // own doc and the rows of TestPiPatternSuperLinearShapes name, and it says nothing about a shape those rows do not hold:
@@ -65,8 +71,8 @@ type piCostCase struct {
 //
 // An exception is one finding and not one pattern or one rule: piPatternShapeExceptions names the entry of the file, the
 // rule, and the sub-expression the finding prints, so a new super-linear shape in a pattern that already holds an
-// exception fails here instead of riding on the recorded one. Each reason says whether node measures that shape growing
-// with the command's square or the rule is a false positive for that pattern, and
+// exception fails here instead of riding on the recorded one. Each recorded reason says why the rule's finding is a
+// false positive for that pattern, with the node measurement behind it, and
 // TestPiPatternShapeExceptionsAreRecorded pins the whole finding list of every excepted pattern. Until issue #939 a
 // pattern was exempted from the measured check whole, by an entry of piPatternCostExceptions with a ceiling of its own;
 // that escape hatch is gone.
@@ -120,22 +126,29 @@ func TestPiEnvDenyPatternsHaveNoSuperLinearShape(t *testing.T) {
 // the command's length and which a 32 KiB command can still reach, and the fix is the one the patterns' own rows of issue
 // #815 wrote: a bounded run, a bounded group repeat, or a mandatory delimiter between the two repeats.
 type piPatternShapeException struct {
-	name string // the entry of the file the exception is for, as piEnvDenyEntries names it: patterns[6], reviewerPatterns[0]
+	name string // the entry of the file the exception is for, as piEnvDenyEntries names it: patterns[5], reviewerPatterns[0]
 	rule string // the rule piPatternSuperLinearShapes refuses the entry by
 	at   string // the sub-expression the finding prints, as piPatternShape.at holds it: the finding accepted, not its rule
-	why  string // why the entry is accepted today, and whether node measures its shape growing with the command's square
+	why  string // why the entry is accepted today: why the rule's finding is a false positive for that pattern, or, where node measures it slow, the measurement and the reason it is accepted anyway
 }
 
-// piPatternShapeExceptions are the findings the two lists are accepted with today (issue #939): ten findings of eight
-// patterns, each of them found while the shape check replaced the measured one, and each left in the list because the fix
-// is a change to .pi/deny-env-printing.json, which this issue does not make. Four of them node measures super-linearly:
-// the `[A-Za-z]*e[A-Za-z]*` flag cluster of patterns[6] and the same cluster in reviewerPatterns[0]'s config arm, the
-// `[A-Za-z]*t[A-Za-z]*` cluster of reviewerPatterns[24]'s status arm, and the run after reviewerPatterns[9]'s options,
-// each named with the pair the probe measured (they are the findings issue #959 tracks, the fourth included). The other six
-// are false positives of a rule for that pattern, and each says why: the two compgen-arm findings of patterns[5], the
-// `/proc` run of patterns[9], the bounded `t` cluster of patterns[43], the option cluster of reviewerPatterns[0], and the
-// `${...}` run of reviewerPatterns[12]. Every reason carries the pair the probe measured (a node run under .scratch/,
-// never a committed test: no default test reads a clock).
+// piPatternShapeExceptions are the findings the two lists are accepted with today (issue #939): eight findings of seven
+// patterns, each of them found while the shape check replaced the measured one, and each accepted with the reason its
+// pattern keeps it: the two compgen-arm findings of patterns[5], the `/proc` run of patterns[9], the
+// `systemctl ... show ... otelcol` pair of patterns[37], the bounded `t` cluster of patterns[43], the option cluster of
+// reviewerPatterns[0], the `${...}` run of reviewerPatterns[12] and the option run of the `hash ... -p` pattern,
+// reviewerPatterns[22]. Most are false positives of a rule for the pattern that holds it rather than a cost node
+// measures; reviewerPatterns[12]'s is not, and says so, with the reason it is accepted anyway (round 6 of issue #957).
+// Each says why with the node measurement behind it (a node run under .scratch/, never a committed test: no default test
+// reads a clock); patterns[37]'s and reviewerPatterns[22]'s say too why the rewrite the rule asks for costs a verdict,
+// an exact one needing a word-level complement or a byte-level one that the lists' bounds cannot hold.
+//
+// The four findings node measured super-linearly and issue #959 rewrites are not recorded here: the `[A-Za-z]*e[A-Za-z]*`
+// flag cluster of
+// patterns[6] and the same cluster in reviewerPatterns[0]'s config arm, the `[A-Za-z]*t[A-Za-z]*` cluster of
+// reviewerPatterns[24]'s status arm, and the run after reviewerPatterns[9]'s options. Issue #959 rewrites those four
+// patterns so that their cost over the commands the 32 KiB cases pin grows at most linearly, and
+// TestPiEnvDenyPatternsHaveNoSuperLinearShape refuses the list again if one of the four shapes comes back.
 var piPatternShapeExceptions = []piPatternShapeException{
 	{
 		name: "patterns[5]",
@@ -150,22 +163,22 @@ var piPatternShapeExceptions = []piPatternShapeException{
 		why:  "the same compgen arm, `compgen[ \\t]+.*[ \\t]-A`: the blanks and the dot star are two unbounded repeats with nothing between them, so the rule reads the star as one the blanks can split. node measures the pattern linear over the command of that shape, 0.01 ms at 8 KiB against 0.05 ms at 32 KiB of `compgen ` and a run of a's, 0.01 ms against 0.05 ms of `compgen ` and a run of a's and `-A` (a scratch probe): the `-A` literal the arm must find bounds each attempt, so this is a false positive of the rule, not a slow pattern",
 	},
 	{
-		name: "patterns[6]",
-		rule: piPatternShapeAdjacent,
-		at:   "[A-Za-z]* ... e ... [A-Za-z]*",
-		why:  "the `ps` flag run `[A-Za-z]*e[A-Za-z]*`, whose `e` the first run can consume: a command of e's gives every split of that run a second run that scans to the end before the terminator refuses it, and node measures the pattern at 16 times its 8 KiB cost on 32 KiB (34.5 ms against 559 ms, a scratch probe). Write the first run so that it cannot consume the letter, `[A-DF-Za-df-z]*e[A-Za-z]*`, and the finding is gone (issue #959)",
-	},
-	{
 		name: "patterns[9]",
 		rule: piPatternShapeUnanchored,
 		at:   "[^\\t\\n\\f\\r /]*",
 		why:  "the `pro[^/\\s]*` run before the `/+` of the `/proc` path: the run can consume the `pro` the start is pinned to, so the rule reads every start position of a command of `pro`s as one scanning to the end. node measures the pattern linear there, 0.012 ms at 8 KiB against 0.048 ms at 32 KiB (a scratch probe), since the engine refuses the shape by the `/environ` literal it must find: a false positive of the rule",
 	},
 	{
+		name: "patterns[37]",
+		rule: piPatternShapeMultipliedRuns,
+		at:   "[^\\n&;\\|]{0,512} ... [\\t ] ... show ... \\b ... [^\\n&;\\|]{0,512}",
+		why:  "the `systemctl ... show ... otelcol` pair, a false positive of the rule for this pattern (round 5 of issue #957, finding AI): the `[\\t ]show\\b` literal between the two runs has to match after every split of the first, so a start tries at most the ` show` words its own 512-byte window holds and never the 513 times 513 splits the rule counts. node measures the pattern linear over the command of that shape, 17 ms at 8 KiB against 71 ms at 32 KiB of `systemctl show ` repeated (a scratch probe, round 5 of issue #957): a bounded constant per start, not a cost that grows faster than the command. An exact linear rewrite does not fit the lists' bounds either (a group repeat of at most eight, Go's repeat count of at most 1000), since it needs a word-level complement of `[\\t ]show\\b`, and the one bounded rewrite found, a `\\w`-delimited chain, stops refusing `systemctl -w -w -w -w -w -w -w -w -w show otelcol`, a command the pattern must still read. The finding is accepted with this record and the pattern is not rewritten (issue #957)",
+	},
+	{
 		name: "patterns[43]",
 		rule: piPatternShapeAdjacent,
 		at:   "[A-Za-z]* ... t ... [A-Za-z]*",
-		why:  "the token flag's `-[A-Za-z]*t[A-Za-z]*`, a false positive of the rule for this pattern: the cluster is the pattern's last item, so the first `t` a split finds ends the attempt in a match, and a segment over 512 bytes matches the `{513}` branch instead of the cluster, so no split of the cluster is tried against the text after it. node measures the pattern at 3 times its 8 KiB cost on 32 KiB (0.01 ms against 0.02 ms on `gh auth status -` and a run of t's, a scratch probe). The reviewer's gh pattern holds the same cluster with a terminator after it that every split must still match, and there node measures 16 times (issue #959)",
+		why:  "the token flag's `-[A-Za-z]*t[A-Za-z]*`, a false positive of the rule for this pattern: the cluster is the pattern's last item, so the first `t` a split finds ends the attempt in a match, and a segment over 512 bytes matches the `{513}` branch instead of the cluster, so no split of the cluster is tried against the text after it. node measures the pattern at 3 times its 8 KiB cost on 32 KiB (0.01 ms against 0.02 ms on `gh auth status -` and a run of t's, a scratch probe). The reviewer's gh auth status pattern holds the same cluster with a terminator after it that every split must still match, and there node measures 16 times: that cluster's first run is the one issue #959 rewrote, where this one stays as it is, since no split of it costs anything",
 	},
 	{
 		name: "reviewerPatterns[0]",
@@ -174,28 +187,16 @@ var piPatternShapeExceptions = []piPatternShapeException{
 		why:  "the option cluster `-[A-Za-z]*[dDmMcCfut]\\S*`, a false positive of the rule: the class letter the two runs split is not the text the second run then scans, `\\S*` being every non-blank byte, so a command that repeats the cluster costs one scan per occurrence, and node measures the pattern at 4 times its 8 KiB cost on 32 KiB (0.12 ms against 0.49 ms on `-ad` repeated, 0.17 against 0.66 ms on `-aC` repeated, a scratch probe)",
 	},
 	{
-		name: "reviewerPatterns[0]",
-		rule: piPatternShapeAdjacent,
-		at:   "[A-Za-z]* ... e ... [A-Za-z]*",
-		why:  "the config arm's `-[A-Za-z]*e[A-Za-z]*`, the same e cluster as patterns[6]: a command of e's after `git config -` gives every split of the first run a second run that scans to the end, and node measures the pattern at 16 times its 8 KiB cost on 32 KiB (37.1 ms against 597 ms, a scratch probe). Write the first run so that it cannot consume the e (issue #959)",
-	},
-	{
-		name: "reviewerPatterns[9]",
-		rule: piPatternShapeUnanchored,
-		at:   "[^\\t\\n\\f\\r \"&-\\);<>\\\\`\\|]*",
-		why:  "the run after the pattern's command word and its options, `git['\"\\\\]*(-|...)` then `[^-\\s;&|()<>`'\"\\\\]*`: the guard is one separator byte and the `git` word and the `-` after it are bytes the run can consume, so a command of `$git-` repeated gives every `$` a scan to the end of a segment that holds no quote or brace. node measures the pattern quadratic there, 10.7 ms at 8 KiB, 44.1 ms at 16 KiB, 176 ms at 32 KiB and 746 ms at 64 KiB (a scratch probe): a shape the merged pins of the guard's other paths hid until the rule read them per path, and one the pattern's rewrite has to close as the three above (issue #959)",
-	},
-	{
 		name: "reviewerPatterns[12]",
 		rule: piPatternShapeUnanchored,
 		at:   "[^\\n\\}]*",
-		why:  "the `\\$\\{` arm's `[^\\n\\}]*` inside a `${...}`: the run can consume the `{` the start is pinned to, so the rule reads every expansion of a command of `${a`s as one scanning to the next `}`. node measures the pattern linear there, 0.24 ms at 8 KiB against 0.93 ms at 32 KiB of `${a` repeated (a scratch probe), the `${...}` it must find bounding each scan: a false positive of the rule",
+		why:  "the `\\$\\{` arm's `[^\\n\\}]` run inside a `${...}`: the run can consume the `{` the start is pinned to, so the rule reads every expansion of a command of `${`s as one scanning to the next `}`. This one is not a false positive: node measures the pattern quadratic there, 18 ms at 8 KiB against 32 KiB of `${` repeated at a cost that varies with the machine, 230 to 380 ms in one round's run and 518 to 1044 ms in the other's (round 6's audit and review of issue #957, scratch probes), and the growth is the square of the command's length. It is accepted with that measured, and not as linear: the extension refuses a command over 32 KiB unread, so 32 KiB bounds the input, and the measured cost there is about half a second to a second per command, bounded by that cap; and no verdict-preserving rewrite exists in Go's `regexp`, which has no lookahead: `\\{[^{}\\n]*\\}` stops refusing `${a{b}`, and a `{0,512}` bound around the run stops refusing a longer expansion, both commands the arm must still read. The finding is accepted with this record and the pattern is not rewritten (issue #939, round 6 of issue #957)",
 	},
 	{
-		name: "reviewerPatterns[24]",
-		rule: piPatternShapeAdjacent,
-		at:   "[A-Za-z]* ... t ... [A-Za-z]*",
-		why:  "the status arm's `-[A-Za-z]*t[A-Za-z]*`, the same cluster in the reviewer's gh auth status pattern: a command of t's after `gh auth status -` gives every split of the first run a second run that scans to the end before `($|[^A-Za-z0-9_-])` refuses it, and node measures the pattern at 16 times its 8 KiB cost on 32 KiB (36.4 ms against 590 ms, a scratch probe). Write the first run so that it cannot consume the t (issue #959)",
+		name: "reviewerPatterns[22]",
+		rule: piPatternShapeMultipliedRuns,
+		at:   "[^\\n&;\\|]{0,512} ... [\\t ] ... [\"'\\\\]* ... - ... [\"'A-Z\\\\a-z]{0,16}",
+		why:  "the `hash ... -p` pattern's optional 512-byte run before the quoted `-` cluster, a false positive of the rule (round 6 of issue #957): the run holds every byte the cluster's `[\"'A-Z\\\\a-z]{0,16}` can take, so the rule counts the 513 splits of the run times the 17 lengths of the cluster, while every split but the run's own length needs a `[\\t ]` and a `-` right after it and ends the attempt where it finds none. node measures the pattern linear over the command of that shape, `hash -` and a run of a's repeated: best of three, 0.83 ms at 8 KiB against 3.0 ms at 32 KiB, the worst input found, about four times the 8 KiB cost. An exact linear rewrite does not fit the lists' bounds either: every byte of the `-` cluster's text is a byte the 512-byte run takes, so no delimiter can stand between them, and a delimited chain of at most eight levels stops refusing a `-p` after more than eight dashes or words, a command the pattern must still read. The finding is accepted with this record and the pattern is not rewritten (issue #957)",
 	},
 }
 
@@ -221,7 +222,7 @@ func piPatternShapeExceptionFor(name, rule, at string) (piPatternShapeException,
 // bound it is not.
 //
 // The rows pin each excepted pattern's whole finding list, not only the one entry of it, with cmp.Diff: an exception is
-// one finding, so a shape added beside a recorded one - a second adjacent pair in patterns[6], say - has to be recorded
+// one finding, so a shape added beside a recorded one - a second adjacent pair in patterns[5], say - has to be recorded
 // too, and a shape the entry's pattern no longer makes has to leave the list (issue #939).
 func TestPiPatternShapeExceptionsAreRecorded(t *testing.T) {
 	t.Parallel()
@@ -238,9 +239,9 @@ func TestPiPatternShapeExceptionsAreRecorded(t *testing.T) {
 		entries[entry.name] = entry.pattern
 	}
 
-	// The count is the decision this test records: eight patterns of the two lists hold ten findings today, and a new one is
+	// The count is the decision this test records: seven patterns of the two lists hold eight findings today, and a new one is
 	// a shape to fix in .pi/deny-env-printing.json rather than a line to add here.
-	if want := 10; len(piPatternShapeExceptions) != want {
+	if want := 8; len(piPatternShapeExceptions) != want {
 		t.Errorf("piPatternShapeExceptions holds %d entries, and the two lists hold %d findings today: a new exception is a decision to record in this test and an issue to fix the pattern, and an entry that is gone has to leave the list (issue #939)",
 			len(piPatternShapeExceptions), want)
 	}
@@ -363,6 +364,36 @@ type piPatternShape struct {
 //     along one path, its last branch's repeat against its first branch's, so one branch's repeat is never paired with
 //     another branch's (a blind spot below). Each finding names the text between the two repeats, so two pairs whose
 //     text between differs are two findings, while two pairs that print the same are one (the limit below).
+//   - piPatternShapeMultipliedRuns: two or more bounded runs of one class in sequence, whose numbers of lengths multiply
+//     past 4096, `[^a]{0,512}[ \t][^a]{0,512}` and the substitution arm of patterns[62]: a bounded run costs a constant of
+//     the pattern at one start position, and the constant is the run's own length, but two of them with no byte between
+//     them that either cannot consume have a split point the engine may set anywhere, so one start position tries as
+//     many splits as their lengths multiply rather than as many as one run's length - over a command of n start
+//     positions that is n times the product, seconds where the pattern reads as a constant per start position. The
+//     rule reads the runs through the groups around them and the text between them item by item: a bounded run is a
+//     repeat of a fixed or a variable count, `{512}`, `{0,512}`, `{2,8}`, or the `?` of one, over a character class or
+//     the dot - one class, so that its bytes are what a split of it takes, and the class the one the captures around
+//     the body hold, `([^a]){0,512}` being the run `[^a]{0,512}` (round 6's review, finding BC) - and the text between
+//     two of them keeps the sequence only where it is on every path (a part that can match nothing is skipped) and where
+//     consume is one the run before it can consume too: a literal one of the runs cannot take is a delimiter the
+//     sequences end at, as the `a` of `[^a]{0,512}a[^a]{0,512}` is, since the second run then stops at it and no split
+//     of the first crosses it. Two runs whose classes share no byte end the sequence as a delimiter does: the
+//     expensive splits are the ones a run's bytes can take from the next run's. A repeat with a fixed count contributes
+//     one length and no choice of its own, `[^a]{512}` being no variable split, and a sequence is read as a product only
+//     where two of its runs have a choice to make: a fixed run beside one variable run is one window, whatever the fixed
+//     run's length. The limit is 4096, eight 512-byte runs' worth of lengths: it is 512 times 8, the widest run the two
+//     lists write, 512, beside the widest group repeat the other rules here accept, eight, so a product at or under it is
+//     no more than a start position's work the shapes the list already writes give it - the 4 096 bytes one run of a
+//     group repeat bounded at eight over a 512-byte run reads, and the rows of the list that are accepted today. A
+//     product above it is a start position's work beyond that, and the extension still answers commands of 32 KiB, which
+//     is where the constant of those runs was measured; round 5's audit measured the small case of the shape, a 512-byte
+//     run beside the `?` of one class, at 1026 lengths a start position, and the maintainer set the limit at 4096 rather
+//     than 512 for it. A `?` over a group whose body holds such runs is no skippable atom to the rule: the group may be
+//     skipped or may consume exactly what its runs consume, so the runs inside it are runs of the sequence around it,
+//     the text before the group meeting the text after it where the group consumed nothing - the substitution arm of
+//     patterns[62] is the shape, whose first two runs stand in `(...)?` groups (round 6's audit, finding L1), and a `?`
+//     over a cluster, whose body holds no run of one class, stays the one atom it was. The rule reads no run inside a
+//     group that a bounded repeat repeats (the blind spots below).
 //
 // Within the shapes they read, the rules err toward refusing rather than toward passing: a finding says the shape can grow
 // faster than the command, never that it does on every command, and a shape they do not read is no claim at all - the
@@ -386,8 +417,17 @@ type piPatternShape struct {
 //     branch's, though the split between them is as free: quadratic in node.
 //  5. a bounded repeat of a large constant count over a body with variable parts, `((a|ab){100}){100}`: the rules read
 //     the one split two iterations of a bounded repeat are between, and no polynomial a constant count multiplies.
-//  6. cost that is linear and slow together, the absolute budget of the measured check: nothing here reads a time.
-//  7. every shape the rows of TestPiPatternSuperLinearShapes do not hold.
+//  6. cost that is linear and slow together: a single bounded run costs its length a start position, and nothing here
+//     reads a time, so a list that is slow and linear together is bounded by no test since issue #939 removed the
+//     measured check's budget (CLAUDE.md, Testing: no default test reads a clock). The one way two bounded runs make
+//     that cost grow faster than the command - their lengths multiplying, which is how the pipe arm of patterns[62]
+//     cost seconds - is the multiplied-runs rule's, and a product of at most 4096 lengths a start position stays a
+//     constant of the pattern, as one 512-byte run does:
+//  7. a class run inside a group a bounded repeat repeats, `([^a]{0,100}){0,8}`: the rule reads a repeated group as one
+//     atom of the concat it stands in, and a concat inside the group of one run, so the eight rounds the group's count
+//     gives the run are no product it multiplies (round 5's audit, finding AI, named the pipe arm's three runs, which
+//     stand in no repeated group).
+//  8. every shape the rows of TestPiPatternSuperLinearShapes do not hold.
 //
 // The report's one limit, and no exemption: two pairs that hold the same two repeats and the same text between them are
 // one finding, since the finding names the pair and not where in the pattern it stands (piPatternAdjacentAt), so an
@@ -402,6 +442,11 @@ const (
 	piPatternShapeNested     = "an unbounded repeat inside another unbounded repeat"
 	piPatternShapeAmbiguous  = "an unbounded repeat of alternatives that can match the same text"
 	piPatternShapeAdjacent   = "two unbounded repeats that can split the same text"
+	// piPatternShapeMultipliedRuns is the shape two bounded runs make together, not one of them alone: the product of
+	// their lengths is what a start position tries, so the rule needs the pair and not the run (round 5's audit,
+	// finding AI, issue #957). Its limit is 512 times 8, the widest run beside the widest group repeat either list
+	// writes.
+	piPatternShapeMultipliedRuns = "bounded runs in sequence whose lengths multiply past 4096"
 )
 
 // piPatternShapeRules are the rules a finding can carry, in the order piPatternSuperLinearShapes reports them, for the
@@ -414,6 +459,7 @@ func piPatternShapeRules() []string {
 		piPatternShapeNested,
 		piPatternShapeAmbiguous,
 		piPatternShapeAdjacent,
+		piPatternShapeMultipliedRuns,
 	}
 }
 
@@ -443,6 +489,11 @@ func piPatternSuperLinearShapes(pattern string) []piPatternShape {
 	for _, group := range piPatternAmbiguousAlternatives(pattern) {
 		checker.addAt(piPatternShapeAmbiguous, group)
 	}
+
+	// The bounded runs a start position reads one after another: each is a constant of the pattern, and two whose
+	// lengths multiply past piPatternMultipliedChoices are a product of two constants that is the command's cost per
+	// start position.
+	checker.walkMultipliedRuns(re)
 
 	if len(checker.findings) == 0 {
 		return nil
@@ -770,6 +821,174 @@ func (c *piPatternShapeChecker) walkPairs(items []*syntax.Regexp) {
 	}
 }
 
+// piPatternMultipliedChoices is the largest number of ways one start position may split the text between the bounded
+// runs of one sequence, the product of the numbers of lengths the runs can take: 4096, which is 512 times 8 - the widest
+// run either list writes, one 512-byte run, beside the widest group repeat the other rules here accept, eight - so a
+// product at or under it is no more than the start position's work the shapes the list already writes give it, while a
+// product above it is work beyond the 512-byte window every other rule here accepts as one start position's constant
+// (piPatternShapeMultipliedRuns, round 5's audit, finding AI, issue #957).
+const piPatternMultipliedChoices = 4096
+
+// walkMultipliedRuns reads every concat of re, and every concat a group, an alternation or a repeat holds, for the
+// sequences of bounded runs whose lengths multiply past piPatternMultipliedChoices (piPatternShapeMultipliedRuns, round
+// 5's audit, finding AI, issue #957). The runs are read through the groups around them, as the adjacency rule reads its
+// repeats: a bounded run inside a capture is a run of the concat the capture stands in, and a `?` group's runs are runs
+// of the sequence around it (piPatternRunSequence, round 6's audit, finding L1).
+func (c *piPatternShapeChecker) walkMultipliedRuns(re *syntax.Regexp) {
+	if re.Op == syntax.OpConcat {
+		c.walkBoundedRuns(piPatternRunSequence(piPatternConcatItems(re)))
+	}
+
+	for _, sub := range re.Sub {
+		c.walkMultipliedRuns(sub)
+	}
+}
+
+// walkBoundedRuns reads one run of a concat's sub-expressions for the sequences of bounded runs it holds, and reports each
+// whose lengths multiply past piPatternMultipliedChoices.
+//
+// A sequence grows with a bounded run whose class shares a byte with the run before it, so that a split of one run's text
+// is a split of the other's; the text between the two runs keeps it only where that text can be skipped, or where every
+// byte it can consume is one the run before it can consume too. Any other part ends the sequence: a text the run cannot
+// take has to be consumed before the next run, so the next run stops at it and no split of the run before it crosses that
+// text, and two runs whose classes share no byte cannot split one another's text.
+func (c *piPatternShapeChecker) walkBoundedRuns(items []*syntax.Regexp) {
+	var (
+		sequence []*syntax.Regexp // the sequence's runs and the text between them, in the pattern's order
+		runs     int
+		variable int // the runs of the sequence whose count leaves more than one length
+		choices  = 1
+		last     piPatternBytes
+		between  []*syntax.Regexp // the text read since the sequence's last run
+	)
+
+	finish := func() {
+		if variable >= 2 && choices > piPatternMultipliedChoices {
+			c.addAt(piPatternShapeMultipliedRuns, piPatternMultipliedRunsAt(sequence))
+		}
+
+		sequence, runs, variable, choices, last, between = nil, 0, 0, 1, piPatternBytes{}, nil
+	}
+
+	for _, item := range items {
+		lengths, set, ok := piPatternBoundedRunChoices(item)
+		if ok {
+			if runs > 0 && (!piPatternTextKeepsRuns(between, last) || !set.intersects(last)) {
+				finish()
+			}
+
+			sequence = append(append(sequence, between...), item)
+			between = nil
+			runs++
+			if lengths > 1 {
+				variable++
+			}
+
+			choices = piPatternMultipliedBy(choices, lengths)
+			last = set
+
+			continue
+		}
+
+		// The text before the sequence's first run is no text between two runs.
+		if runs == 0 {
+			continue
+		}
+
+		if !piPatternTextKeepsRuns([]*syntax.Regexp{item}, last) {
+			finish()
+
+			continue
+		}
+
+		between = append(between, item)
+	}
+
+	finish()
+}
+
+// piPatternTextKeepsRuns reports whether a text a concat reads between two bounded runs keeps them one sequence: a text
+// that can match nothing leaves the second run where the first one stops, and a text whose every byte the run before it
+// can consume too is one the first run may take instead, so the split between the two runs is free either way.
+func piPatternTextKeepsRuns(text []*syntax.Regexp, run piPatternBytes) bool {
+	for _, item := range text {
+		if piPatternNullable(item) {
+			continue
+		}
+
+		if !piPatternBytesOf(item).subsetOf(run) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// piPatternMultipliedBy returns the product of one sequence's numbers of lengths and the next run's, holding the value
+// above piPatternMultipliedChoices instead of multiplying it further: the sequence is refused for any product over the
+// limit, and a long sequence of runs must not overflow the count it is refused by.
+func piPatternMultipliedBy(choices, lengths int) int {
+	if choices > piPatternMultipliedChoices {
+		return choices
+	}
+
+	return choices * lengths
+}
+
+// piPatternBoundedRunChoices returns the number of lengths re can take at one start position, the bytes of the text it
+// consumes, and whether re is a bounded run of one class: a repeat of a fixed or a variable count over a character class
+// or the dot, `[^a]{0,512}`, `[^a]{512}` and `[^a]{2,8}`, or the `?` of one, `[^a]?`. A repeat over anything else - the
+// body of a cluster such as the option groups of `patterns[59]` - is no one class, and a run of it is no split of one
+// text; a repeat with no upper bound is the rules above this one's.
+func piPatternBoundedRunChoices(re *syntax.Regexp) (int, piPatternBytes, bool) {
+	var body *syntax.Regexp
+
+	switch re.Op {
+	case syntax.OpQuest:
+		body = re.Sub[0]
+	case syntax.OpRepeat:
+		if re.Max < 0 {
+			return 0, piPatternBytes{}, false
+		}
+
+		body = re.Sub[0]
+	default:
+		return 0, piPatternBytes{}, false
+	}
+
+	// A capture around the body is what it holds: `([^a]){0,512}` is the run `[^a]{0,512}`, the class's bytes being the
+	// text a split of it takes either way (round 6's review, finding BC, issue #957).
+	for body.Op == syntax.OpCapture {
+		body = body.Sub[0]
+	}
+
+	switch body.Op {
+	case syntax.OpCharClass, syntax.OpAnyChar, syntax.OpAnyCharNotNL:
+		// One class: a split of the run at any of its bytes is a split of one text, which the rules above read.
+	default:
+		return 0, piPatternBytes{}, false
+	}
+
+	if re.Op == syntax.OpQuest {
+		// The `?`: none of the class's bytes or one of them.
+		return 2, piPatternBytesOf(body), true
+	}
+
+	return re.Max - re.Min + 1, piPatternBytesOf(body), true
+}
+
+// piPatternMultipliedRunsAt spells the finding about one sequence of bounded runs: its runs and the text between them in
+// the pattern's order, so that the failure names the runs whose lengths multiply and what stands between two of them.
+func piPatternMultipliedRunsAt(sequence []*syntax.Regexp) string {
+	spelled := make([]string, 0, len(sequence))
+
+	for _, item := range sequence {
+		spelled = append(spelled, item.String())
+	}
+
+	return strings.Join(spelled, " ... ")
+}
+
 // piPatternAdjacentAt spells the finding about one pair of repeats: the two repeats and the text between them as
 // regexp/syntax prints its sub-expressions, so that two pairs whose repeats print the same are two findings and not one
 // where the text between them differs. The finding has to name the pair it is about: `[A-Za-z]*e[A-Za-z]*x[A-Za-z]*`
@@ -841,6 +1060,48 @@ func piPatternHoldsBlockingLiteral(re *syntax.Regexp, consumable piPatternBytes)
 	}
 
 	return false
+}
+
+// piPatternRunSequence returns one concat's items with the runs a `?` group holds spliced in where the group stands: a
+// `?` may consume nothing, so the text before its group meets the text after it, and it may consume exactly what its
+// body's runs consume, so those runs are runs of the sequence around it (round 6's audit, finding L1, issue #957). A `?`
+// of one class is a run of its own (piPatternBoundedRunChoices), and a `?` of a cluster, whose body holds no run of one
+// class, is the one atom it was: both stand where they are.
+func piPatternRunSequence(items []*syntax.Regexp) []*syntax.Regexp {
+	sequence := make([]*syntax.Regexp, 0, len(items))
+
+	for _, item := range items {
+		body, ok := piPatternOptionalRunGroup(item)
+		if !ok {
+			sequence = append(sequence, item)
+
+			continue
+		}
+
+		sequence = append(sequence, piPatternRunSequence(piPatternUnwrapped(body))...)
+	}
+
+	return sequence
+}
+
+// piPatternOptionalRunGroup returns the body of a `?` group whose runs belong to the sequence around it, and whether
+// item is one: a `?` over a group that holds a bounded run of one class.
+func piPatternOptionalRunGroup(re *syntax.Regexp) (*syntax.Regexp, bool) {
+	if re.Op != syntax.OpQuest || (re.Sub[0].Op != syntax.OpCapture && re.Sub[0].Op != syntax.OpConcat) {
+		return nil, false
+	}
+
+	body := re.Sub[0]
+
+	if !slices.ContainsFunc(piPatternUnwrapped(body), func(sub *syntax.Regexp) bool {
+		_, _, ok := piPatternBoundedRunChoices(sub)
+
+		return ok
+	}) {
+		return nil, false
+	}
+
+	return body, true
 }
 
 // piPatternConcatItems returns the sub-expressions of one concat in the order the pattern reads them, each group

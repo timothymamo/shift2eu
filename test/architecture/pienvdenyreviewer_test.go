@@ -475,6 +475,13 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		"git config --rename-section x y",
 		"git config --edit",
 		"git config -e",
+		// An uppercase E in the option cluster (issue #957's review round 2, finding A): the run in front of the
+		// letter the arm looks for is there to leave that letter out of it, and the letter is the lowercase e - a
+		// class that left uppercase E out too refuses none of these, which the reviewer's list refused before issue
+		// #959 rewrote the shape.
+		"git config -Ee",
+		"git config -Ee x",
+		"git config -REe",
 		"git config --global --unset user.name",
 		"git config --local --unset user.name",
 		"git config -f file --unset user.name",
@@ -1939,6 +1946,25 @@ func TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 		{name: "a quoted bash path repeated", command: piCommandAtTheLimit(`"/bin/bash" -c `)},
 		{name: "a quoted timeout path repeated", command: piCommandAtTheLimit(`"/usr/bin/timeout" 5 `)},
 		{name: "gh auth status and a token cluster repeated", command: piCommandAtTheLimit("gh auth status -th ")},
+		// The four inputs the four super-linear shapes of issue #959 were measured on, each at the bound so that the
+		// rewrite of the pattern that reads it keeps the answer this list gave the input before the rewrite: the two
+		// letter runs whose letter the first unbounded run of the cluster could consume (the `ps` flag run of
+		// patterns[6] and the config arm of reviewerPatterns[0]), the `t` run of reviewerPatterns[24]'s status arm, and
+		// the `$git-` run reviewerPatterns[9]'s segment pattern scanned from every `$`. Each command ends in a character
+		// the pattern's terminator refuses, which is the shape node measured: a run the engine splits at every letter
+		// before it gives up, not a run that matches.
+		{name: "ps and a run of e's", command: "ps " + strings.Repeat("e", piMaxCommandLength-4) + "1"},
+		{name: "git config and a run of e's", command: "git config -" + strings.Repeat("e", piMaxCommandLength-13) + "1"},
+		{name: "gh auth status and a run of t's", command: "gh auth status -" + strings.Repeat("t", piMaxCommandLength-17) + "1"},
+		{name: "a dollar and a dashed git word repeated", command: piCommandAtTheLimit("$git-")},
+		// The two commands that reach patterns[62]'s pipe arm without an earlier pattern stopping the lists first (round
+		// 5's audit, finding AI, issue #957): patterns[47] refuses `go env GOENV ` repeated, and it reads no escaped
+		// `env` word, so these are the spellings a command of the arm's own words is allowed in - and they are allowed,
+		// which is the answer the arm's rewrite must keep. They pin the answer and no time (the shape check reads the
+		// arm's cost, pienvdenycost_test.go), at the bound the extension still matches, where the arm used to cost
+		// seconds: a rewrite that refused either spelling moves its row.
+		{name: "an escaped env word and GOENV repeated", command: piCommandAtTheLimit(`go \env GOENV `)},
+		{name: "an escaped env word and GOENV repeated with tabs", command: piCommandAtTheLimit("go \\env\tGOENV\t")},
 	}
 
 	// refused are the cases of the table below the lists refuse, by name: the answer the extension gives that command,
@@ -1957,6 +1983,7 @@ func TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 		"a braced expansion after the git word",
 		"a dashed git word",
 		"a dollar after the git word",
+		"a dollar and a dashed git word repeated",
 		"a dollar and a quote repeated",
 		"a git word and a backslash repeated",
 		"a git word and a double quote repeated",
@@ -1975,6 +2002,7 @@ func TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 		"gh agent-task repeated",
 		"gh at repeated",
 		"gh auth repeated",
+		"gh auth status and a run of t's",
 		"gh auth status and a token cluster repeated",
 		"gh auth status repeated",
 		"gh codespace repeated",
@@ -1997,6 +2025,7 @@ func TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 		"git config --global repeated",
 		"git config --unset repeated",
 		"git config and a quote",
+		"git config and a run of e's",
 		"git credential repeated",
 		"git diff --output= repeated",
 		"git fsck and an abbreviated option",

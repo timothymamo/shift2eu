@@ -17,6 +17,15 @@
 // three shapes those rules have to keep accepting, `(a{1,8}b)+`, `(?:'a?')*` and `(?:'[^']*'){0,8}`. The check reads no
 // clock: the verdict is a property of the pattern alone, so the same table decides the same way on any machine and under
 // any load, which the measured check could not (CLAUDE.md, Testing; issues #866, #893 and #939).
+//
+// Round 5's audit named the shape no rule read: two bounded runs in sequence, each a constant of the pattern on its own,
+// whose lengths multiply into a start position's cost past one 512-byte window - the pipe arm of patterns[62], which cost
+// 2.5 to 4 seconds over a command of `go env GOENV ` repeated to the 32 KiB bound (a scratch probe). The rows pin the
+// rule at both ends of its limit, 4096 lengths a start position, 512 times 8: the pipe arm as round 4 wrote it,
+// two runs of one class in sequence, a bounded run beside a bounded repeat just over the limit, and a run beside the `?`
+// of one class are refused, while the option reading of patterns[59] followed by one run, one run alone, two runs
+// separated by a literal neither can consume, a fixed run beside one variable run and a bounded run beside a bounded
+// repeat exactly at the limit are accepted (issue #957).
 package architecture_test
 
 import (
@@ -395,6 +404,61 @@ func TestPiPatternSuperLinearShapes(t *testing.T) {
 			name:    "a bounded run then an unbounded one",
 			pattern: `(^|[\n;&|])[^\n;&|]{512}[^\n;&|]*x`,
 			why:     "the fixed 512 bytes are a constant of the pattern, not a factor of the command's length, and the star after them stops at the guard byte as the row above it does: the cost is linear with a constant of 512 per start position, which the bound on a command's length holds",
+		},
+		{
+			name:    "two bounded runs of one class in sequence",
+			pattern: `^[^a]{0,512}[ \t][^a]{0,512}$`,
+			why:     "each run is a constant of the pattern at one start position, and a product of two constants is a constant too - but it is 513 times 513, a start position's work beyond the 512 bytes one run's window holds, and a command of 32 KiB gives the engine as many start positions as it has occurrences of the word before them. The blank between the two runs is a byte both classes hold, so the first run may take it and the second may read it again: the split point is free, and the engine tries each one (round 5's audit, finding AI, the shape the pipe arm of patterns[62] had)",
+			want:    []string{piPatternShapeMultipliedRuns},
+		},
+		{
+			name:    "a bounded run and the question of one class",
+			pattern: `^[^a]{0,512}[^b]?$`,
+			why:     "the `?` of one class is a bounded run of two lengths, and beside a 513-length window it multiplies to 1026: under the limit of 4096 one start position's product of lengths stays a constant of the pattern, as one 512-byte run's 513 lengths do, so the small case of the shape is accepted (the list's `find` arm holds one, round 5's audit's finding; the limit is the maintainer's call, and the row pins where it stands)",
+		},
+		{
+			name:    "a bounded run and a bounded repeat of one class just over the limit",
+			pattern: `^[^a]{0,512}[^b]{0,8}$`,
+			why:     "513 lengths beside 9 is 4617, past the limit of 4096 lengths one start position may split a text into: the two runs' classes share every byte, so the split point between them is free and the engine tries each one, and the row is what keeps the limit from growing without a refused row to hold it",
+			want:    []string{piPatternShapeMultipliedRuns},
+		},
+		{
+			name:    "a bounded run and a bounded repeat of one class at the limit",
+			pattern: `^[^a]{0,511}[^b]{0,7}$`,
+			why:     "512 lengths beside 8 is exactly 4096, the limit itself: the rule refuses a product past 4096 and not one at it, so a start position's work is held to the 4096 lengths the widest run of the list and its group repeat, 512 times 8, already give it",
+		},
+		{
+			name:    "the substitution arm of the list's go env GOENV pattern",
+			pattern: "(\\$\\(|`|<\\()([^)`]{0,512}[\\s/;&|(])?['\"\\\\]*g['\"\\\\]*o[$'\"\\\\]*[ \\t]([^\\n;&|()`]{0,512}[ \\t])?['\"\\\\]*e[$'\"\\\\]*n[$'\"\\\\]*v[$'\"\\\\]*[ \\t][^\\n;&|()`]{0,512}G[$'\"\\\\]*O[$'\"\\\\]*E[$'\"\\\\]*N[$'\"\\\\]*V\\b",
+			why:     "patterns[62]'s substitution arm as round 6 found it: its first two 512-byte runs stand in `(...)?` groups, which the rule read as atoms it could skip, while the arm may consume exactly what they hold - so the three runs of one class are one sequence, 513 lengths three times over, over a hundred million ways for one start position to split the text, and node measured the arm at 139 ms and the whole entry at 265 ms over `$(go env ` repeated to 32 KiB (round 6's audit, finding L1). The arm is refused here and the row stays after the rewrite, as the pipe arm's does: a run that comes back into a `?` group fails here rather than in a command the agent waits on",
+			want:    []string{piPatternShapeMultipliedRuns},
+		},
+		{
+			name:    "a bounded run whose class is one capture deep",
+			pattern: `^[^a]{0,512}([^a]){0,512}$`,
+			why:     "the second run's class sits in a capture, `([^a]){0,512}`, which is the run `[^a]{0,512}`: a rule that read only a repeat whose body is the class itself saw a repeat of a group there and no run at all, while node splits the text between the two runs as freely as it does between two bare ones - 21 s at 32 KiB with no capture in the way of the second run (round 6's review, finding BC). The row holds the capture's own bytes as the split's text, and the first run's class takes every one of them",
+			want:    []string{piPatternShapeMultipliedRuns},
+		},
+		{
+			name:    "the pipe arm of the list's go env GOENV pattern",
+			pattern: "(^|[\\s;&|()`{=/])['\"\\\\]*g['\"\\\\]*o[$'\"\\\\]*[ \\t]([^\\n;&|()`]{0,512}[ \\t])?['\"\\\\]*e[$'\"\\\\]*n[$'\"\\\\]*v[$'\"\\\\]*[ \\t][^\\n;&|()`]{0,512}G[$'\"\\\\]*O[$'\"\\\\]*E[$'\"\\\\]*N[$'\"\\\\]*V\\b[^\\n;&|()`]{0,512}\\|",
+			why:     "patterns[62]'s pipe arm as round 4 wrote it: the two 512-byte runs after the words the arm looks for can each consume `GOENV` and the blanks around it, and the run before `env` reads them too, so a command of `go env GOENV ` repeated to 32 KiB cost the pattern 2 473 to 4 074 ms in node (round 5's audit, finding AI) while every rule above read the arm as a constant per start position. The row is the arm and not the whole entry: a rewrite of the substitution arm leaves it as it is, and the entry's own shape is pinned here once",
+			want:    []string{piPatternShapeMultipliedRuns},
+		},
+		{
+			name:    "option reading of the go env shape followed by one free run",
+			pattern: `(^|[\s;&|])['"\\]*g['"\\]*o[$'"\\]*([ \t]+-\S*([ \t]+[^-\s;&|()]\S*)?){0,4}[ \t]+[^\n;&|'"]{0,512}GOENV`,
+			why:     "the shape patterns[59] reads the go command's options in, followed by one run of the 512-byte window the list writes: the option group repeats a cluster rather than one class, so the rule reads no run of it, and the one run after the blanks has no second run beside it to multiply with - this is the row that keeps the rule from refusing the shape the pipe arm is rewritten into",
+		},
+		{
+			name:    "one bounded run",
+			pattern: `\bsystemctl\b[^\n;&|]{0,512}otelcol`,
+			why:     "the shape most of the list's patterns read a word in: a 512-byte window is the constant one start position pays, and 513 lengths of one run are within the 512 bytes the rules accept as that constant - the row is what keeps the rule from refusing every pattern that stays under 512 bytes a start position",
+		},
+		{
+			name:    "two bounded runs separated by a literal neither can consume",
+			pattern: `^[^a]{0,512}a[^a]{0,512}$`,
+			why:     "the `a` between the two runs is a byte neither class holds, so the second run stops before every `a` and no split of the first run crosses it: the text is split at the literal's positions and not at one of the run's own, as the delimiter of the adjacency rule holds its two repeats",
 		},
 		{
 			name:    "a bounded repeat of a shape with a letter after it",
