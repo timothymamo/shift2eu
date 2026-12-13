@@ -96,9 +96,10 @@
 // neither a depName nor a packageName, or names no datasource, is a finding, and so is a manager that sets any
 // of the three on a match that reads a pin, whether or not the group is captured; the ignorePaths,
 // includePaths, ignoreDeps and packageRules set on a customManagers entry, which Renovate reads as that entry's
-// own configuration rather than the manager's, and any other setting on one but the entry's enabled and
-// extends, the switches this check reads there; Renovate's override* keys are packageRules options, so an
-// entry that sets one is a setting this check does not read; glob character classes, braces, extglobs and
+// own configuration rather than the manager's, and any other switch on one — a setting that could turn a pin
+// off — but the entry's enabled and extends, the only switches this check reads there; Renovate's override*
+// keys are packageRules options, so an entry that sets one is a setting this check does not read; glob
+// character classes, braces, extglobs and
 // escapes, which are findings; and the hosted app's own repository settings, which live outside the file. A
 // setting whose value it cannot read — an enabled that is neither true nor false, a matcher held as a bare
 // string, an ignoreDeps or includePaths that is no array of strings, an extends that is neither, a packageRules
