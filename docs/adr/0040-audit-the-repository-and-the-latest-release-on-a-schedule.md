@@ -4259,7 +4259,9 @@ no longer to be checked: round I read them from its source.
   check also holds `--skip-version-check`, so no scan asks for trivy's latest version.
 - **The checksum guards** (round C). Every tool download's checksum check, in all three jobs, is `if !
   echo "${<TOOL>_SHA256}  <file>" | sha256sum --check --strict -; then`, an `::error` naming the tool,
-  its job and runbook step 11, and `exit 1`: a failed run names its cause.
+  its job and runbook step 11, and `exit 1`: a failed run names its cause. *Amended for issue #941:* the
+  downloads the check holds are derived from every step's curls, not only the listed tools; see "Amendment:
+  the download list is derived from the curls (issue #941, 2026-12-11)".
 
 **Review round E of PR 5c (2026-11-24).** The rest of PRD #175's "A failed run is visible" and the
 checks job's own time budget, each held by `check.AuditWorkflow` and a case of its test:
@@ -5320,7 +5322,9 @@ reads or names it any more (`vm-tools.yml`, the VM's own check, aside):
   counterpart any more. Its authenticity now rests on the asset hash Renovate takes from the release
   and on the review of the PR that moves it, whose note asks to compare it with the digest GitHub
   lists for the `cosign-linux-amd64` asset. `COSIGN_VERSION` is held equal to `release.yml`'s
-  `cosign-release` by a test in `test/architecture`.
+  `cosign-release` by a test in `test/architecture`. *Amended 2026-12-11 (issue #943):* it is signature-verified
+  again, by `.github/workflows/cosign-pin.yml`; see "Amendment: COSIGN_SHA256 is checked against cosign's signed
+  release".
 - **Supply-chain reads.** The `git diff` of the dependency files no longer lists `dev/lima.yaml`: it
   covers `go.mod`, `go.sum`, `tools/`, `Dockerfile`, the workflows, the Claude Code pin and
   `infra/tofu.yaml`.
@@ -5500,3 +5504,126 @@ reviewer, the audit is now their one user: `claude-code-launcher-importers` name
 launcher's forbidigo groups are renamed `claude-code-launcher-env` and `claude-code-launcher-one-process`, and
 `claude-code-pin.yml` no longer watches `ai-review.yml` and now watches the scheduled audit's workflow, which reads
 the pin and runs the installer. agent-ci pins its own CLI. The decision stands.
+
+## Amendment: the download list is derived from the curls (issue #941, 2026-12-11)
+
+*Context.* `check.AuditWorkflow` held a checksummed download only for the four tools its hand list names
+(gitleaks, osv-scanner, zizmor, actionlint), so a curl added for any other file in any step could go unguarded
+and pass the check.
+
+*Decision.* The check derives the downloads from the workflow itself:
+
+- **Every curl the check reads is a download.** A curl that writes a double-quoted file (`-o`, a short-flag group
+  ending in `o`, or `--output`) is one the check can read; the file is read only up to the curl's own command's
+  end, the next unquoted `;`, `&`, `|`, `(` or `)` outside a `$( )` (a `$( )` whose `$` is unquoted or inside
+  double quotes is a command of the curl's own: the scan passes it, nested parentheses included, and goes on
+  after its `)`), so a later command's `-o` (`tar -o`) is not the curl's, while a `-o` or `-O` after a
+  `"$(...)"` is. A `\` that is not single-quoted escapes the byte after it, outside quotes, and in double
+  quotes too, so a `\$(` (a literal `$` inside double quotes) opens no `$( )` and an `-O` after it is still
+  the curl's. A download it cannot read is refused: a curl with no double-quoted output flag of its own (an
+  unquoted or single-quoted target, a redirect, a pipe), a second output flag in the same command, `-O`, `-:`,
+  `-K` (also inside a short-flag group, past any digit (`-0` to `-4`, `-6`) or `-#`), `--remote-name`,
+  `--remote-name-all`, `--next`, `--output-dir` or `--config`, whole or abbreviated (curl takes any
+  unambiguous prefix of a long option; the check refuses every prefix of one of those names at least as long
+  as `--rem`, `--nex`, `--output-` or `--con`, which also refuses spellings curl itself finds ambiguous), any
+  `--expand-` option (`--expand-output` writes a second file; every one takes its
+  value from curl's variables, so the prefix is refused whatever follows it, abbreviated down to `--expa`),
+  with or without `-o`, a `$(` that never closes on the line (the check cannot tell where the curl's command
+  ends, so it fails closed), two downloads on one logical line, a line holding a backtick or an ANSI-C quote
+  `$'`, or `wget`. `-K` and `--config` read more options from a file the check cannot see. Any command chained
+  after the curl on its own logical line runs before the next line's guard, whatever it names, and is refused
+  as a guard after the step uses the file, or as no guard at all when none follows.
+- **Limits.** The rule reads curl and wget spelt as a command word, bare, escaped (`\curl`) or by absolute path
+  (`/usr/bin/curl`), outside quoted text. `$CURL`, `bash -c "curl ..."`, `gh release download`, `python3 -c` with urllib, a flag written
+  escaped or quoted (`\-O`, `"-O"`), which is not read as a flag, and similar deliberate spellings are not seen. That is accepted: the rule holds honest edits of one reviewed workflow, and
+  the maintainer's review of the PR covers the rest. Some honest shapes fail closed instead: a trailing comment,
+  or a trailing `;` or `; then`, on the curl's line is read as a chained use and refused (its message speaks of a
+  use before the guard, which is misleading, but the check never passes such a line), so `if ! curl ...; then`
+  is not accepted; write the curl on a line of its own and guard it on the next.
+- **A `\` continuation is read as one command**, so flags split over lines are still seen.
+- **The guard is the next command line after the curl**, at the curl's indentation, and names the same file:
+  `if ! echo "${<TOOL>_SHA256}  <file>" | sha256sum --check --strict -; then`, with its `::error`, `exit 1` and
+  `fi`. Neither a guard further down, after a use of the file, nor one in an enclosing block slips past: the
+  first is refused as a guard after the step uses the file, the second as a guard in another block (one at any
+  other indentation than the curl's). The file is the double-quoted value of the one output flag that is no
+  part of a quoted value nor of a `$( )` (`-H "X-y: -o"` holds none), and curl or wget counts only as a command word outside
+  quoted text, so an `echo "::error ..."` that names curl is no download, while a curl inside `"$( )"` is one.
+- **The messages name the step**, so a red check says where the unguarded download is.
+
+*The hand list stays.* The four tools' list holds what the derived rule cannot: that the curl exists at all (a
+step that drops a tool's download is refused by name) and the pin's name (`GITLEAKS_SHA256` for gitleaks; the
+derived rule does not infer the pin from the file). Its guard half overlaps the derived rule, so one missing
+guard of a listed tool draws two messages; that is accepted as the price of keeping both rules simple. The
+`gh api` zips stay under their digest rule. The decision stands.
+
+## Amendment: COSIGN_SHA256 is checked against cosign's signed release (issue #943, 2026-12-11)
+
+*Context.* Since issue #916, `COSIGN_SHA256` in the scheduled audit rested only on the hash Renovate takes from
+the release and on the review of the PR that moves it ("cosign's digest is no longer signature-verified"
+above). cosign is the tool the audit verifies the release's signatures with, so a wrong binary would weaken
+every later check of the run.
+
+*Decision.* A workflow of its own, `.github/workflows/cosign-pin.yml` ("Cosign pin", job "Verify the cosign
+pin"), checks the pin. It reads `COSIGN_VERSION` and `COSIGN_SHA256` from the audit's workflow, never from a
+second copy, and refuses a key that is missing, set on more than one line, or not a tag like `v1.2.3` and a
+lowercase 64-digit hex digest. Then:
+
+1. It downloads the release's `cosign_checksums.txt` and its Sigstore bundle,
+   `cosign_checksums.txt.sigstore.json`, and verifies them with `cosign verify-blob --bundle` against the
+   identity sigstore/cosign's installation documentation names: `keyless@projectsigstore.iam.gserviceaccount.com`,
+   issuer `https://accounts.google.com`. cosign's releases are signed from Google Cloud Build, not from a GitHub
+   workflow (the v3.1.6 bundle's certificate holds that address and issuer and no repository or tag), so the
+   GitHub-workflow identity the task first suggested does not exist. The cosign that verifies comes from
+   `sigstore/cosign-installer`, pinned by digest as `infra-tools.yml` and `release.yml` pin it, which checks the
+   cosign it installs: never the binary under test. The verifier is the installer's default cosign (v3.1.5 at
+   installer v4.1.4, commit `881c63bd87e38389154debd8331404ce7ca8a3ab`, its `action.yml`'s `cosign-release`
+   default read at that commit); a Renovate bump of the installer moves that default with it. It only
+   authenticates the bundle.
+2. Because the certificate names no tag, the signed file must hold exactly one line for
+   `cosign-linux-amd64_<version>_linux_amd64.sbom.json`, so the signed checksums file of another release cannot
+   vouch for the pin, and its one line for exactly `cosign-linux-amd64` must equal `COSIGN_SHA256`.
+3. It downloads the asset from the tag, requires its SHA-256 to equal the pin, and runs
+   `gh release verify-asset <version> <asset> -R sigstore/cosign`: GitHub's signed release attestation that a
+   file of this digest is an asset of the release at that tag (sigstore/cosign publishes one; it is a release
+   attestation, not build provenance, so `gh attestation verify` with a signer workflow does not apply).
+
+Every download is `curl -fsSL --proto '=https' --tlsv1.2` with timeouts and retries into a fresh directory under
+`RUNNER_TEMP`, and the job holds `contents: read` alone under a workflow-level `permissions: {}`.
+
+*Triggers.* The job runs on every pull request, not only on those that change the pin, on a push to `main` that
+changes either workflow, and weekly (Mondays 06:00 UTC, with the Security workflow). A `paths:`-filtered
+`pull_request` trigger reports nothing on the PRs outside its paths, and a required check that never reports
+blocks them, so only an unfiltered trigger lets the maintainer make "Verify the cosign pin" a required status
+check, as `infra-tools.yml` did for OpenTofu's pins (issue #422). It takes well under a minute. The weekly run
+catches an asset replaced under a tag already pinned. Whether to make "Verify the cosign pin" a required check
+stays the maintainer's decision, not this amendment's; until then, a Renovate PR that moves cosign fails a visible
+check when the new digest is not the one cosign signed.
+
+*Limit: a pull request runs its own copy.* On `pull_request` GitHub runs the PR's own `cosign-pin.yml`, so a PR
+that edits the check could make it pass (the same limit as the Claude Code pin check, ADR 0033 as amended by
+issue #452). `test/architecture`'s `TestCosignPinWorkflow` holds the workflow's invariants on its text with
+comments stripped: one `run:` step under `set -euo pipefail`, every check tied to its own `exit 1` branch, the
+`verify-blob` command equal to its exact text (bundle, identity, issuer and file, so a chained `|| true`, an added
+flag such as `--insecure-ignore-tlog` or another argument is refused), no `exit 0` and no unquoted `|| true` or
+`|| :` anywhere in the script (the one `|| true` inside the `"$(...)"` that reads a pin's lines is allowed,
+because the guard right after it reads that result), no `set +e`, `set +o errexit` or `set +o pipefail` (any
+`set` that turns an option off (`set +...`, also after other options as in `set -u +e`; `set +x` included) is
+refused, wherever it stands), no `if:` and no `continue-on-error`, every checkout without persisted
+credentials, the schedule trigger, and the installer pinned by commit SHA with no `cosign-release` override.
+Its scan of the words the shell runs takes quoted spans out, and a backslash outside quotes escapes the byte
+after it, so a `\"` opens no quoted span that could hide a `|| true` after it. It also refuses copies of the
+file weakened in each of those ways, so an edit that breaks one fails `make check` unless the test changes
+too, which shows in the PR's diff; the maintainer's review of the PR covers the rest. *Limits:* other green
+tails, such as `|| /bin/true`, `|| sleep 0` or `exit  0` (two spaces), and an escaped `\set +e`, are not
+seen. That is accepted: every guard line of the script is pinned to its exact text, and the maintainer
+reviews the file.
+
+*Proof.* The step's script was run outside Actions against the real v3.1.6 release: it passes for the current
+pin, and fails with a wrong digest (another asset's, from the same signed file), with `COSIGN_VERSION` set to
+v3.1.5 while the digest stays v3.1.6's, with a malformed version, with an uppercase digest, and with the key set
+twice.
+
+*Consequences.* A PR that moves `COSIGN_SHA256` to a digest the release did not sign fails "Verify the cosign
+pin". The check trusts sigstore's Google signing identity and GitHub's release attestations; if a later cosign
+release stops publishing the bundle, the versioned SBOM line or the release attestation, the job fails closed and
+this amendment is revisited. The decision stands.
