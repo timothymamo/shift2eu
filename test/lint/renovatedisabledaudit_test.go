@@ -29,9 +29,11 @@
 //     is a finding naming its index.
 //   - a packageRule that sets overrideDatasource, overrideDepName or overridePackageName, whose matchers this
 //     check all reads and which selects a pin: the pin is then looked up as a dependency this check does not
-//     read, so it is a finding naming the key and the pin. A rule that also holds a matcher this check does
-//     not read is left out of the fold, as an unread enabling rule is, and is no finding, which is why the
-//     real configuration's OpenTofu rule (matchDepTypes) passes.
+//     read, so it is a finding naming the key and the pin. A rule that also holds a matcher key this check
+//     does not read is left out of the fold, as an unread enabling rule is, and is no finding, which is why
+//     the real configuration's OpenTofu rule (matchDepTypes) passes; a rule holding a matcher this check
+//     reads by key but whose value or an entry of which it cannot read (matchDepNames: ['/i']) is one
+//     finding naming the rule, since which pins it selects cannot be read.
 //   - a matcher entry as Renovate's matchRegexOrGlob reads it: the un-negated * alone is everything, and no
 //     other entry is short-circuited, so !* is a negated minimatch glob, whose * crosses no /, selecting
 //     every value that holds a /; /re/ and /re/i are regular expressions, the second case-insensitive;
@@ -41,8 +43,10 @@
 //     them excludes. Every matcher folds case, matchFileNames included. These are findings rather than
 //     guesses: a body that still starts with ! after the first (!!x), in a matcher or a path entry, which
 //     minimatch reads as x since it toggles every leading !, a shape this check refuses and so only
-//     over-reports; a body that starts with # once un-negated, which minimatch reads as a comment matching
-//     nothing (in an enabling rule it leaves the rule out of the fold, so it selects nothing); and an entry
+//     over-reports; an un-negated entry that starts with #, which minimatch reads as a comment matching
+//     nothing (in an enabling rule it leaves the rule out of the fold, so it selects nothing), while !#x,
+//     minimatch testing for a comment before it cuts the !, is the negated literal glob #x, read as such and
+//     selecting every other value; and an entry
 //     Renovate's isRegexMatch takes for a regular expression this check does not read: a bare /, // or //i,
 //     whose expression is empty and matches every value, and /i, which Renovate reads as the expression i.
 //   - the dependency of each pin from the named groups of the match that reads it. A match that captures a
@@ -286,15 +290,16 @@ func renovateGlob(body string, fold bool) (*regexp.Regexp, error) {
 }
 
 // renovateUnreadEntryPrefix refuses an entry whose body still starts with ! after the first one is cut (!!x), and
-// one whose un-negated body starts with #. Minimatch toggles every leading !, so it reads !!x as x, a shape
-// this check does not follow: refusing it only over-reports. Minimatch reads a pattern that starts with # as
-// a comment, which matches nothing, so reading #x as the glob it looks like would be a guess.
+// an un-negated entry that starts with #. Minimatch toggles every leading !, so it reads !!x as x, a shape
+// this check does not follow: refusing it only over-reports. Minimatch reads a raw pattern that starts with #
+// as a comment, which matches nothing, so reading #x as the glob it looks like would be a guess; it tests that
+// before it cuts a leading !, so !#x is no comment but the negated literal glob #x, read as such.
 func renovateUnreadEntryPrefix(text, body string, negated bool) error {
 	if negated && strings.HasPrefix(body, "!") {
 		return fmt.Errorf("the entry %q is negated twice, which this test does not read", text)
 	}
 
-	if strings.HasPrefix(body, "#") {
+	if !negated && strings.HasPrefix(body, "#") {
 		return fmt.Errorf("the entry %q is a minimatch comment, which matches nothing and which this test does not read", text)
 	}
 
@@ -729,33 +734,73 @@ func renovateSettingRules(doc map[string]any) ([]renovateSettingRule, []string) 
 		}
 
 		// A rule whose matchers do not all read is left out of the fold, an overriding one too: it is a
-		// finding only when it disables the pins it selects.
+		// finding when it disables the pins it selects, and an overriding rule is one, naming the rule, when
+		// a matcher entry it holds cannot be read; an unread matcher key leaves it finding-free.
 		if !set && len(updateTypes) == 0 && !rule.disables() && len(rule.overrides) == 0 {
 			continue
 		}
 
-		matchers, unreadMatchers := renovateReadRule(object, rule)
-		if len(unreadMatchers) == 0 {
+		matchers, unreadKeys, unreadEntries := renovateReadRule(object, rule)
+		if len(unreadKeys) == 0 && len(unreadEntries) == 0 {
 			rule.matchers = matchers
 			rules = append(rules, rule)
 
 			continue
 		}
 
-		if rule.disables() {
-			findings = append(findings, unreadMatchers...)
+		switch {
+		case rule.disables():
+			findings = append(findings, unreadKeys...)
+			findings = append(findings, renovateUnreadEntryFindings(rule, unreadEntries)...)
+		case len(rule.overrides) > 0 && len(unreadEntries) > 0:
+			findings = append(findings, renovateUnreadOverrideFinding(rule, unreadEntries))
 		}
 	}
 
 	return rules, findings
 }
 
-// renovateReadRule reads the matchers of a packageRule that sets enabled or switches pins off, and returns a
-// finding for each it cannot read.
-func renovateReadRule(object map[string]any, rule renovateSettingRule) ([]renovateMatcher, []string) {
+// renovateUnreadEntry is a matcher this check reads by its key whose value or one of whose entries it cannot
+// read.
+type renovateUnreadEntry struct {
+	key string
+	err error
+}
+
+// renovateUnreadEntryFindings returns a finding for each matcher of a disabling rule whose entries this check
+// cannot read.
+func renovateUnreadEntryFindings(rule renovateSettingRule, entries []renovateUnreadEntry) []string {
+	findings := make([]string, 0, len(entries))
+
+	for _, entry := range entries {
+		findings = append(findings, fmt.Sprintf("%s: the packageRule %q sets %s, and this test cannot read its %s: %v, so which pins it disables cannot be checked: write the matcher as an array of exact names, globs or /regular expressions/ (CLAUDE.md rule 7, issue #981)",
+			renovateConfigPath, rule.description, rule.disabling(), entry.key, entry.err))
+	}
+
+	return findings
+}
+
+// renovateUnreadOverrideFinding returns the one finding of a rule that sets an override* and holds matcher
+// entries this check cannot read: which pins it selects, and so renames, cannot be read, so the rule is the
+// finding rather than each pin.
+func renovateUnreadOverrideFinding(rule renovateSettingRule, entries []renovateUnreadEntry) string {
+	reasons := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		reasons = append(reasons, fmt.Sprintf("its %s: %v", entry.key, entry.err))
+	}
+
+	return fmt.Sprintf("%s: the packageRule %q sets %s, and this test cannot read %s, so which pins it renames, and so whether a rule disables the dependency Renovate looks them up as, cannot be checked: write the matcher as an array of exact names, globs or /regular expressions/ (CLAUDE.md rule 7, issue #981)",
+		renovateConfigPath, rule.description, strings.Join(rule.overrides, ", "), strings.Join(reasons, "; "))
+}
+
+// renovateReadRule reads the matchers of a packageRule that sets enabled, switches pins off or overrides the
+// dependency, and returns a finding for each matcher key it does not read and, apart, each matcher it reads
+// by key whose value it cannot read.
+func renovateReadRule(object map[string]any, rule renovateSettingRule) ([]renovateMatcher, []string, []renovateUnreadEntry) {
 	var (
-		matchers []renovateMatcher
-		unread   []string
+		matchers      []renovateMatcher
+		unread        []string
+		unreadEntries []renovateUnreadEntry
 	)
 
 	description, disabling := rule.description, rule.disabling()
@@ -786,8 +831,7 @@ func renovateReadRule(object map[string]any, rule renovateSettingRule) ([]renova
 
 		entries, err := parseRenovateEntries(object[key], parseRenovateMatcherEntry, rewrite)
 		if err != nil {
-			unread = append(unread, fmt.Sprintf("%s: the packageRule %q sets %s, and this test cannot read its %s: %v, so which pins it disables cannot be checked: write the matcher as an array of exact names, globs or /regular expressions/ (CLAUDE.md rule 7, issue #981)",
-				renovateConfigPath, description, disabling, key, err))
+			unreadEntries = append(unreadEntries, renovateUnreadEntry{key: key, err: err})
 
 			continue
 		}
@@ -795,7 +839,7 @@ func renovateReadRule(object map[string]any, rule renovateSettingRule) ([]renova
 		matchers = append(matchers, renovateMatcher{key: key, entries: entries})
 	}
 
-	return matchers, unread
+	return matchers, unread, unreadEntries
 }
 
 // renovatePaths is one ignorePaths or includePaths list, read: where it comes from, as the words a finding
@@ -1280,7 +1324,7 @@ func digestDependencies(t *testing.T, managers []renovateManager, files map[stri
 		for _, pin := range pins {
 			for _, reader := range pin.dependencyReaders(captures) {
 				if set := templates[reader.manager]; len(set) > 0 {
-					findings = append(findings, fmt.Sprintf("%s:%d: this test cannot read the dependency of the %s %s: the customManager %q's match reads it and sets %s, which Renovate applies after the match in place of the captured group and which this test does not expand, so whether the configuration disables it cannot be checked: capture the depName and the datasource as named groups instead (CLAUDE.md rule 7, issue #981)",
+					findings = append(findings, fmt.Sprintf("%s:%d: this test cannot read the dependency of the %s %s: the customManager %q's match reads it and sets %s, which Renovate applies after the match in place of the captured group and which this test does not expand, so whether the configuration disables it cannot be checked: remove the template, or read the dependency from the captured groups alone (CLAUDE.md rule 7, issue #981)",
 						pin.file, pin.line, pin.kind, pin.digest, reader.manager, strings.Join(set, ", ")))
 
 					continue
