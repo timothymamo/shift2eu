@@ -2121,7 +2121,17 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   shell's command. `read -r` loops, `printf -v` of another name, `set -e`, `set -u`, `set -x`,
   `set -euo pipefail` (also `set -euo pipefail; ls testdata; go test ./...`), `bash -c`,
   `bash -euo pipefail -c`, `sh -c` and `bash dev/tofu.sh` stay allowed. A role that needs a `GOFLAGS` writes
-  it on the go command's own line, with no expansion in it (`GOFLAGS=-mod=mod go test ./...`). Any
+  it on the go command's own line, with no expansion in it (`GOFLAGS=-mod=mod go test ./...`). Setting
+  `GOENV`, which names the go env file the go command reads at every start, is refused in every spelling
+  the `GOFLAGS` rules cover (issue #977): every role runs go as the same user, so a role that points `GOENV`
+  at a file of its own gives every allowed `go test`, `go build` and `go vet` that file's
+  `GOFLAGS=-toolexec=...`. Unlike `GOFLAGS`, no assignment to `GOENV` is harmless, so any text holding
+  `GOENV` and later a `=` is refused (`GOENV=/tmp/x go build ./...`, `env GOENV=...`, `export GOENV=...`,
+  `GOENV+=`, `${GOENV:=...}`, `xargs -I{} env GOENV={}`), and so is `GOENV` after `export `, `read `,
+  `printf ... -v`, `declare `, `typeset `, `local `, `eval ` or `xargs `, or after `for ` or `select ` as a
+  loop variable. `go env GOENV` and `go env -json GOENV` stay allowed. Every make target runs its go commands
+  with `GOENV=off` (`mk/lang.mk`, an exported override no environment or command line changes), so make
+  reads and writes no go env file even where the VM's empty, root-owned one is absent (CI, a laptop). Any
   command naming `daemon.env`, `.config/dot-agent-deck`, `telegram.env`, `shift2eu-notify` or the go
   command's env file `.config/go/env` (so `cp`, `tee` or a `>>` redirect cannot write it) or expanding a
   `$..._API_KEY` or `$..._TOKEN`, reading `/proc`,
@@ -2143,8 +2153,10 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   has them, including the dispatch worktrees the deck creates. The go hook denies are defence in depth, not a
   boundary: an allowed `go test` or `make test` still runs code the agent writes, and a quote pair with a
   character inside the flag, `$'...'`, a variable or a command substitution still reaches the flag, the bypass
-  class ADR 0052 accepts; so do a quoted subcommand (`go 'env' -w`), a `GOENV` or `XDG_CONFIG_HOME` that
-  points the go command at another env file, a function or alias whose text names no `go env`
+  class ADR 0052 accepts; so do a quoted subcommand (`go 'env' -w`), an `XDG_CONFIG_HOME` that points the
+  go command at another env file, a `GOENV` whose name is split or produced by the shell (`GO''ENV=x`,
+  `$'GOENV'`) or that a script or sourced file sets and exports itself (`. ./x.env` with an `export`
+  inside; issue #977, held for make by its `GOENV=off` and in the VM by the root-owned file), a function or alias whose text names no `go env`
   (`f(){ go "$@"; }; GOFLAGS=-w f env CC=x`), a shell profile (`~/.bashrc`, `~/.profile`) edited to export
   `GOFLAGS`, `GOENV` or `XDG_CONFIG_HOME`, allexport switched on by an option spelling or cluster, which no
   `*` glob can tell from the `a` of `pipefail` in `set -euo pipefail` (`set -ua && ...`, `set -e -a;`,
@@ -2175,7 +2187,12 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   (`GOFLAGS=-mod=mod go test ./... | tee "$LOG"`), any text holding `set -a`, `set '-a` or `set "-a`
   (`git reset -a`) or naming `allexport` or `BASH_ENV`, any text holding `sh -a`, that is any word ending in
   `sh` before ` -a...` (`ssh -a`, `git stash -a`, `git stash push -a`, `./bin/push -addr :8080`), and one
-  that holds `sh -` and later `a -c` or `ac ` (`bash -c 'go test -a -count=1 ./...'`, `sh -c 'ls mac x'`).
+  that holds `sh -` and later `a -c` or `ac ` (`bash -c 'go test -a -count=1 ./...'`, `sh -c 'ls mac x'`);
+  and, for issue #977's rules, any text holding `GOENV` and later a `=` anywhere on the line, also in a
+  later command (`rg -n "GOENV=" docs/`, `go env GOENV && go test -run=TestX ./...`), and any text naming
+  `GOENV` after the letters `export `, `read `, `declare `, `typeset `, `local `, `eval `, `printf `,
+  `xargs `, `for ` or `select ` (`git commit -m "thread GOENV"`, `GOTOOLCHAIN=local go env GOENV`,
+  `printf -v msg '%s' GOENV`).
   Run the same test or build through
   `make` or rewrite the pattern, and pass such text by file: `git commit -F <file>`,
   `gh pr create --body-file <file>`, `dot-agent-deck work-done --task-file <file>`, a pattern file for `rg -f`.

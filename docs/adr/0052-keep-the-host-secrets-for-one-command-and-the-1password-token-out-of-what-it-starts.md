@@ -230,3 +230,24 @@ the switch on the host) are milestone 2.
     the file's, not the command line's;
   - a function or alias whose text names none of the builtins, and a shell profile edited to export
     `GOFLAGS`.
+- Amended (2026-12-13, issue #977): every role runs go as the same user, so a go env file one role writes,
+  or one it points `GOENV` at, hands its `GOFLAGS=-toolexec=...` or `-exec=...` to every other role's go
+  command. Three layers hold it. In the VM, agents-host points `GOENV` at an empty, root-owned file for every
+  role, so `go env -w` fails and a written `~/.config/go/env` is never read (the maintainer's change). In this
+  repository, `mk/lang.mk` exports `GOENV=off` as an override, so every recipe, sub-make and go command make
+  runs reads and writes no go env file, whatever the environment or the command line says, also where the
+  VM's file is absent (CI, a laptop); nothing make runs needs one. And `.claude/settings.json` refuses
+  setting `GOENV` in a role's own command, in the spellings issue #955's `GOFLAGS` rules cover: since no
+  `GOENV` but the default is harmless, one rule, `Bash(*GOENV*=*)`, refuses every assignment (in front of a
+  command, behind `env` or `export`, `GOENV+=`, `${GOENV:=...}`, `xargs ... env GOENV={}`), and one rule
+  each refuses `GOENV` after `export `, `read `, `printf ... -v`, `declare `, `typeset `, `local `, `eval `
+  and `xargs `, and as a `for` or `select` loop variable; allexport is already refused by issue #955's rules.
+  `go env GOENV` and `go env -json GOENV` stay allowed. The rule for the assignment is wide on purpose and
+  refuses any text holding `GOENV` and later a `=`, also in a later command (`rg -n "GOENV=" docs/`,
+  `go env GOENV && go test -run=TestX ./...`), and the setter rules any text naming `GOENV` after their
+  words (`GOTOOLCHAIN=local go env GOENV`, `printf -v msg '%s' GOENV`, a commit message "thread GOENV"):
+  such text goes by file. Out of reach, as for `GOFLAGS`: the name split or produced by the shell
+  (`GO''ENV=x`, `$'GOENV'`), a script or sourced file that sets and exports it, a function or alias whose
+  text names neither, a shell profile edited to export it, and an `XDG_CONFIG_HOME` that moves the default
+  env file. Such a bypass changes the go command of the command that sets it; the shared file every role's go
+  command reads is the VM's root-owned one, which no role can write, and make's go commands read none.
