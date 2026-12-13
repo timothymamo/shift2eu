@@ -770,8 +770,9 @@ func digestPinnedFiles(t *testing.T, root string, managers []renovateManager) ma
 
 // TestDigestPinnedFilesPrunesBuildOutputAtAnyDepth pins which files the walk behind digestPinnedFiles leaves
 // out: bin/ and .cache/ wherever they sit, a nested fixture's build output and cache as well as the root's,
-// and not only the root's (issue #981). The fixture tree's pins are all the same form, so the files the
-// audit derives are exactly the ones the walk hands its managers.
+// and not only the root's (issue #981). digestPinnedFiles lists every file a manager capturing a currentDigest
+// scans, whatever the file holds; the fixture manager scans every file, so the list is exactly what the walk
+// keeps. The pin each file holds only gives that manager's currentDigest group something to capture.
 func TestDigestPinnedFilesPrunesBuildOutputAtAnyDepth(t *testing.T) {
 	t.Parallel()
 
