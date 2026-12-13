@@ -19,8 +19,9 @@
   line by line, refuses a node that is no regular file and holds the publish job to the
   steps-within-job rule (2026-12-03); PRD #175 milestone 3 enables the schedule, adds the staleness
   check and the cron-derived gap check, and issue #634 narrows the App token to four `permission-*`
-  inputs again (2026-12-11, the amendment at the end of this record)
-- Date: 2026-11-21, amended 2026-11-22 to 2026-12-03 and 2026-12-11
+  inputs again (2026-12-11); issue #984 reverts that narrowing, as the amendment documented, after the
+  first run with it could not write the report's branch (2026-12-13, the note under that amendment)
+- Date: 2026-11-21, amended 2026-11-22 to 2026-12-03, 2026-12-11 and 2026-12-13
 - Amended by [ADR 0057](0057-split-the-makefile-into-the-template-core-and-mk-files.md) (2026-12-10):
   `tools/go.mod` is gone, so actionlint is a pinned release and rows 2 and 3 no longer touch `tools/`
   (the amendment at the end of this record)
@@ -292,7 +293,9 @@ such input) with `permission-contents`, `permission-pull-requests` and `permissi
 `write`, and the check could go back to an exact allow list of those four inputs. *Amended 2026-12-11
 (issue #634):* that follow-up is now taken; see "Amendment: the schedule, the staleness check and the
 App token's four permissions" at the end of this record, which supersedes this paragraph's first
-sentence.
+sentence. *Amended 2026-12-13 (issue #984):* the follow-up is reverted, and this paragraph holds again
+as written: with the four inputs, the first run could not write the report's branch (the note under
+that amendment).
 
 What those permissions also allow, beyond what the audit needs, and what narrows each:
 
@@ -3895,8 +3898,9 @@ result it refuses has no write token minted for it; the App token step asks for 
 input, so the token inherits exactly the App's grants of Decision 1, and holds no `owner` or
 `repositories` input, so it is scoped to this repository alone (issue #632, amended 2026-11-26; it held
 four, `contents`, `pull-requests`, `issues` and `security-events`, until the first full run failed on the
-last; since 2026-12-11, issue #634, it asks for `contents`, `pull-requests`, `issues` and
-`repository-advisories`, each `write`: the amendment at the end of this record); the publish step alone
+last; from 2026-12-11, issue #634, it asked for `contents`, `pull-requests`, `issues` and
+`repository-advisories`, each `write`, until issue #984 reverted that on 2026-12-13: the amendment at
+the end of this record and its note); the publish step alone
 holds the App's token and `AUDIT_FINGERPRINT_KEY`.
 
 **Time budget:** checks 180 minutes (340 since review round D of PR 5c, 355 since round E, below, 358 since issue #944's self-test took the scan's 8 minutes), model 210 (120 until issue #836, 198 until issue #847, 205 until issue #863; its model step 90, around the preflight's 10-minute and
@@ -5428,6 +5432,20 @@ four-required rule of `appPermissions` refuses every `permission-*` input again,
 amendment); and in `test/architecture/internal/check/testdata/auditworkflow/valid.yml` and
 `auditworkflow_test.go`, the same four lines and the cases that pin them. Decision 1's paragraph "The
 token asks for no permission of its own" then holds again as written.
+
+*Note, 2026-12-13 (issue #984): the answer, and the revert applied.* GitHub's token API accepted all
+four inputs, `repository_advisories` included: the maintainer's first run after this amendment, run
+49137905240, minted the token, passed the checks before the write and wrote the report's blob, tree and
+commit, and then creating the report's branch (`POST .../git/refs`,
+`security-audit/2026-12-13-49137905240`) was refused ("writing the report's branch"; the status is not
+logged, by design). Run 48779973249 (2026-12-11), with the full installation token, had published
+normally. The documented revert above was therefore applied, exactly: the mint step asks for no
+`permission-*` input, `check.AuditWorkflow` refuses every one again (the key still lower-cased before
+the prefix check, so a case variant is refused by that rule), and Decision 1's paragraph "The token
+asks for no permission of its own" holds again; this amendment's paragraph on the four permissions is
+history. The likely factor, unverified: the `security-audit/*` branch ruleset and the App's bypass of
+it, which the narrowed token may not carry. Narrowing the token again needs that answered first, by a
+run that can test it.
 
 ## Amendment: the checks job runs go.mod's Go alone, and the source scan tests itself (issue #944, 2026-12-11)
 

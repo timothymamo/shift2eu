@@ -2486,12 +2486,9 @@ jobs:
             exit 1
           fi
       # The audit App's token, minted here alone, for this repository alone (no
-      # owner: or repositories: input). It asks for exactly the four permissions
-      # the report needs, each write, and no other, so the token holds no more
-      # than the report's writes even if the App is granted more (ADR 0040,
-      # Decision 1; issue #634). If GitHub's token API refuses one of them, the
-      # fallback is ADR 0040's one documented revert: drop the four
-      # permission-* lines here and in check.AuditWorkflow's allow list.
+      # owner: or repositories: input). It asks for no permission-* input: the
+      # token inherits exactly the App's installation permissions, which the
+      # App's own setup bounds (ADR 0040, Decision 1; issues #632 and #984).
       - name: Mint the audit App's token
         timeout-minutes: 5
         id: app
@@ -2499,10 +2496,6 @@ jobs:
         with:
           client-id: ${{ vars.AUDIT_APP_CLIENT_ID }}
           private-key: ${{ secrets.AUDIT_APP_PRIVATE_KEY }}
-          permission-contents: write
-          permission-pull-requests: write
-          permission-issues: write
-          permission-repository-advisories: write
       - name: Publish the report
         timeout-minutes: 20
         env:
