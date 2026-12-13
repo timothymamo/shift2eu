@@ -246,8 +246,19 @@ the switch on the host) are milestone 2.
   refuses any text holding `GOENV` and later a `=`, also in a later command (`rg -n "GOENV=" docs/`,
   `go env GOENV && go test -run=TestX ./...`), and the setter rules any text naming `GOENV` after their
   words (`GOTOOLCHAIN=local go env GOENV`, `printf -v msg '%s' GOENV`, a commit message "thread GOENV"):
-  such text goes by file. Out of reach, as for `GOFLAGS`: the name split or produced by the shell
-  (`GO''ENV=x`, `$'GOENV'`), a script or sourced file that sets and exports it, a function or alias whose
-  text names neither, a shell profile edited to export it, and an `XDG_CONFIG_HOME` that moves the default
-  env file. Such a bypass changes the go command of the command that sets it; the shared file every role's go
+  such text goes by file. `XDG_CONFIG_HOME` and `HOME` move the default go env file only when `GOENV` is
+  unset. The VM sets `GOENV`, and further rules refuse removing it (`Bash(*unset *GOENV*)`,
+  `Bash(*-u *GOENV*)`, `Bash(*-u*GOENV*)` and `Bash(*--unset*GOENV*)` for `unset`, `env -u` and
+  `env --unset`; `Bash(*mapfile *GOENV*)` and `Bash(*readarray *GOENV*)`, which reassign it and drop its
+  export; `Bash(*getopts *GOENV*)`, which assigns it with no `=`) and assigning `XDG_CONFIG_HOME`
+  (`Bash(*XDG_CONFIG_HOME*=*)`). A `HOME` assignment is not refused, since a rule for it would refuse every
+  command that names a home of its own: where `GOENV` is absent (a CI runner, a laptop), a role's own
+  command can still move the default file through `HOME`, and make's `GOENV=off` holds for make there.
+  These rules refuse some ordinary text on purpose: any `-u` before `GOENV` (`sort -u GOENV.txt`,
+  `git log -u -S GOENV`), any `unset`, `mapfile`, `readarray` or `getopts` before it, also in a
+  commit message, and any text holding `XDG_CONFIG_HOME` and later a `=`, also in a later command
+  (`rg XDG_CONFIG_HOME docs/ && go test -run=TestX ./...`); `rg XDG_CONFIG_HOME docs/`,
+  `echo $XDG_CONFIG_HOME` and `echo $HOME` stay allowed. Out of reach, as for `GOFLAGS`: the name split or
+  produced by the shell (`GO''ENV=x`, `$'GOENV'`), a script or sourced file that sets and exports it, a
+  function or alias whose text names neither, and a shell profile edited to export it. Such a bypass changes the go command of the command that sets it; the shared file every role's go
   command reads is the VM's root-owned one, which no role can write, and make's go commands read none.
