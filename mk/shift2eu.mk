@@ -49,12 +49,12 @@ export TEST_BROWSER_CLI
 # 3.2.57, the release macOS ships as /bin/bash, pinned by tag and digest. Renovate updates the digest through the
 # comment above it, and its packageRule for bash keeps the tag on 3.2: a newer bash tests nothing macOS runs.
 # renovate: datasource=docker depName=bash
-BASH32_IMAGE := bash:3.2.57@sha256:2556c2da19c32c1614d318645c73a7bf64d38be21cf69e98e3ca51f053983719
+BASH32_IMAGE := bash:3.2.57@sha256:c96e207d53f6a1cd1758e53319fb534940b0715547f0db50b498e36db743015a
 # The headless Chromium make test-browser runs the site's smoke test in (PRD #297 milestone 2, docs/adr/0036),
 # pinned by tag and digest; Renovate updates both through the comment above it. CI's browser job runs make
 # test-browser too, so this is the one copy of the pin.
 # renovate: datasource=docker depName=chromedp/headless-shell
-HEADLESS_SHELL := chromedp/headless-shell:161.0.8198.0@sha256:c63c2657b82b26c70d617ba2fa164a40e4105b63addf67a4e01d99ed845cea55
+HEADLESS_SHELL := chromedp/headless-shell:161.0.8212.0@sha256:ca060e1eff9381b0b81280c49a60a609850aafc7037dfcc33093622d31eeccf3
 
 ##@ shift2eu
 

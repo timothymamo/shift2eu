@@ -221,6 +221,23 @@ func issuePrevious(t *testing.T) (previous *publish.Previous, result publish.Res
 	return second, result, planFingerprint(openFinding), planFingerprint(fixedFinding), planFingerprint(informationalFinding)
 }
 
+// issueInput returns the report input PlanIssues reads: the run's own result
+// and the previous report, for the fixture run, under the private state the
+// result's placements set (the state changes no row the plan holds open).
+func issueInput(t *testing.T, previous *publish.Previous, result publish.Result) publish.ReportInput {
+	t.Helper()
+
+	state := publish.PrivateNone
+
+	for _, f := range result.Findings {
+		if publish.Place(f).Private() {
+			state = publish.PrivateHandled
+		}
+	}
+
+	return publish.ReportInput{Result: result, Run: fixtureRun(t), Private: state, Previous: previous}
+}
+
 // planFingerprint returns the fingerprint a result's finding has, as the plan
 // computes it.
 func planFingerprint(f map[string]any) publish.Fingerprint {
@@ -309,7 +326,7 @@ func TestPlanIssuesFilesOneIssuePerUnmatchedOpenFingerprint(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			issues, err := github.PlanIssues(previous, result, tc.existing, fixtureRun(t))
+			issues, err := github.PlanIssues(issueInput(t, previous, result), tc.existing)
 			if err != nil {
 				t.Fatalf("PlanIssues = %v, want no error", err)
 			}
@@ -329,7 +346,7 @@ func TestPlanIssuesRendersEachIssue(t *testing.T) {
 
 	previous, result, open, _, informational := issuePrevious(t)
 
-	issues, err := github.PlanIssues(previous, result, nil, fixtureRun(t))
+	issues, err := github.PlanIssues(issueInput(t, previous, result), nil)
 	if err != nil {
 		t.Fatalf("PlanIssues = %v, want no error", err)
 	}
@@ -360,7 +377,7 @@ func TestPlanIssuesRendersEachIssue(t *testing.T) {
 func TestPlanIssuesWithoutAPreviousReportFilesNothing(t *testing.T) {
 	t.Parallel()
 
-	issues, err := github.PlanIssues(nil, fixtureResult(t, fixtureFinding("G301", "low", "hardening")), nil, fixtureRun(t))
+	issues, err := github.PlanIssues(issueInput(t, nil, fixtureResult(t, fixtureFinding("G301", "low", "hardening"))), nil)
 	if err != nil {
 		t.Fatalf("PlanIssues(nil) = %v, want no error", err)
 	}
@@ -447,7 +464,7 @@ func TestPlanIssuesFilesNothingForTheFindingsTheRunReportsFixed(t *testing.T) {
 		}
 	}
 
-	issues, err := github.PlanIssues(&previous, result, nil, fixtureRun(t))
+	issues, err := github.PlanIssues(issueInput(t, &previous, result), nil)
 	if err != nil {
 		t.Fatalf("PlanIssues = %v, want no error", err)
 	}
@@ -545,7 +562,7 @@ func TestPlanIssuesFilesTheFindingsTheRunStillReports(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			issues, err := github.PlanIssues(previous, tc.result, tc.existing, fixtureRun(t))
+			issues, err := github.PlanIssues(issueInput(t, previous, tc.result), tc.existing)
 			if err != nil {
 				t.Fatalf("PlanIssues = %v, want no error", err)
 			}
@@ -599,7 +616,7 @@ func TestPlanIssuesFilesNothingForAFindingTheRunDismisses(t *testing.T) {
 				t.Fatalf("the previous report's public findings = %+v, want one new row", held)
 			}
 
-			issues, err := github.PlanIssues(tc.previous, tc.result, nil, fixtureRun(t))
+			issues, err := github.PlanIssues(issueInput(t, tc.previous, tc.result), nil)
 			if err != nil {
 				t.Fatalf("PlanIssues = %v, want no error", err)
 			}
@@ -660,7 +677,7 @@ func TestPlanIssuesFilesTheFindingTheRunPlacesPrivateWhateverTheFalsePositives(t
 				t.Fatalf("the previous report's public findings = %+v, want one new row", held)
 			}
 
-			issues, err := github.PlanIssues(previous, tc.result, nil, fixtureRun(t))
+			issues, err := github.PlanIssues(issueInput(t, previous, tc.result), nil)
 			if err != nil {
 				t.Fatalf("PlanIssues = %v, want no error", err)
 			}
@@ -706,7 +723,7 @@ func TestPlanIssuesLeavesTheIssueOfAFindingTheRunFixedAlone(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			issues, err := github.PlanIssues(previous, fixtureResult(t), tc.existing, fixtureRun(t))
+			issues, err := github.PlanIssues(issueInput(t, previous, fixtureResult(t)), tc.existing)
 			if err != nil {
 				t.Fatalf("PlanIssues = %v, want no error", err)
 			}

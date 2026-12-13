@@ -459,7 +459,8 @@ Time and failures:
   The ADR gives the budget (for example checks 180 minutes, with 10 per fuzz target and 60 for dynamic
   testing; model 120; publish 30). A check that times out is recorded in the report's limits, and the run
   still publishes what it has. *(Unticked in PR 5c's review round D, ticked in round F: the checks job's
-  budget is 355 minutes (its steps add up to 348, plus 5 of set-up), every step's own timeouts and loop
+  budget is 355 minutes (its steps add up to 348, plus 5 of set-up; 358 and 351 since issue #944's
+  self-test, ADR 0040), every step's own timeouts and loop
   budget stay below its `timeout-minutes`, and since round F every tool run of the checks job, rows 3 to
   5's included, is under a timeout of its own that records the check as timed out, which the check
   holds; ADR 0040, Review round F of PR 5c.)*
@@ -473,7 +474,10 @@ Time and failures:
   round F: every workflow step that can fail with one of these causes ends with an `::error` naming the
   kind and runbook step 10 or 11, the install step's included since round F, but an expired or revoked
   token and the usage limit still share the model step's one line, because the launcher prints one
-  constant class for a failed model run; ADR 0040, Review round F of PR 5c.)*
+  constant class for a failed model run; ADR 0040, Review round F of PR 5c.) *(2026-12-11, issue #956: still
+  open for that one point. Since PR #594 (issue #590) the sandbox preflight names a token that is not
+  logged in, invalid or expired apart from the usage limit, but the model step's launcher line still cannot
+  tell them apart, as runbook step 10 in `docs/dev-environment.md` says.)*
 - [x] The maintainer's runbook (below) is in `docs/dev-environment.md`, with a check after each step. It
   names no cadence and links to `docs/security/README.md` where it refers to it.
 
@@ -486,24 +490,39 @@ Time and failures:
 
   No other branch, tag, release, package, comment, setting or new label changes, and no issue is opened
   (no earlier report is merged yet). The PR body records the run's URL.
-- [ ] The report states the `main` SHA, the release tag, the tool versions and the model. It lists every
+  - *Still open:* run 48635250486 opened issues #923 to #935, which this box says no run opens; PR #950
+    (issue #945) fixed the filing of issues for findings the run reports fixed, and the next manual run
+    shows whether the box holds.
+- [x] The report states the `main` SHA, the release tag, the tool versions and the model. It lists every
   check with "run", "findings" or "not run (why)", as the publish script derives them (milestone 2).
-- [ ] `.github/workflows/scheduled-security-audit.yml` triggers on `schedule` and `workflow_dispatch`
+  *(Run 48635250486's report, `docs/security/audits/2026-12-10-48635250486.md`, merged as PR #922: its
+  Scope names commit 6eebf412, release v0.19.0, eleven tool versions and the model, and its Coverage
+  lists every check as run, findings or not run with the reason.)*
+- [x] `.github/workflows/scheduled-security-audit.yml` triggers on `schedule` and `workflow_dispatch`
   **only**: milestone 3 adds the `schedule` trigger (the box below says when) beside milestone 2's
   `workflow_dispatch`, which still takes no `inputs:`, and no other trigger; the guard condition, the
   environment and the checkouts stay as milestone 2's trigger box sets them, and the `test/architecture`
-  check then holds both triggers.
+  check then holds both triggers. *(Milestone 3's PR, `feat/175-m3-audit-schedule`: `check.AuditWorkflow`
+  holds exactly the two triggers and the one cron; ADR 0040, amendment 2026-12-11.)*
 - [ ] After the maintainer has reviewed and merged that report, the `schedule` trigger is enabled: monthly,
   with the cron `17 4 3 * *` (04:17 UTC on the 3rd of each month; GitHub evaluates cron in UTC), which
   the ADR records. The cron is the only place the schedule is set, and no name carries the cadence: no
   file, job, step, skill, secret, label or branch name. A later cadence change renames nothing and edits
-  the **values derived from the cadence**, all listed here: the cron; the 38-day gap threshold, in the
+  the **values derived from the cadence**, all listed here: the cron, and its copies in the checker
+  (`auditScheduleCron` in `test/architecture/internal/check/auditworkflow.go`), its fixture
+  (`test/architecture/internal/check/testdata/auditworkflow/valid.yml`) and its tests' accepted
+  workflow (`auditScheduleTrigger` and `auditCron` in `auditworkflow_test.go`, and the cron its doc
+  comment of the accepted shape spells), and the comment above
+  `GapThresholdDays` in `ci/auditpublish/internal/publish/vocabulary.go`; the 38-day gap threshold, in the
   staleness check and in the publish script's gap flag; Decision 7's delay; the ADR; and the cadence text
   in `docs/security/README.md`, the one user-facing text that states it (`SECURITY.md`, the skill, the
   report template and the runbook link to it, milestones 1 and 2). The second scheduled run's report
   marks each earlier public finding as fixed, still open or regressed, says whether private findings
   exist, and its publish job opens the `security` issues for the first report's public findings.
-- [ ] GitHub silently disables a public repository's scheduled workflows after 60 days without repository
+  - *Still open:* the schedule goes live with milestone 3's PR's merge, but this box also needs the second
+    scheduled run's report: earlier findings marked fixed, still open or regressed, the private-findings
+    line, and the issues for the first report's public findings.
+- [x] GitHub silently disables a public repository's scheduled workflows after 60 days without repository
   activity, and a skipped schedule fails nothing. So a **staleness check**, in the `release-tag` skill's
   checks and the `dispatch` skill's flow, names runbook step 9 and fails when:
   - the workflow's state (`gh workflow view scheduled-security-audit.yml`, or the workflows API) is not
@@ -524,12 +543,16 @@ Time and failures:
   gap when the previous report is more than 38 days older, computed by the publish script from the date
   part of the names in `docs/security/audits/` that match `YYYY-MM-DD-<run_id>.md` only (`TEMPLATE.md`
   and any other file are ignored).
-- [ ] The gap threshold is **one pinned constant** of the publish script. A check in `test/architecture`
+  *(Milestone 3's PR, `feat/175-m3-audit-schedule`: `publish.CheckStaleness`, run as `go run
+  ./ci/auditpublish staleness` by both skills, and `TestCheckStaleness` with both sides of 38 days, a
+  shallow clone and dates in the future; ADR 0040, amendment 2026-12-11.)*
+- [x] The gap threshold is **one pinned constant** of the publish script. A check in `test/architecture`
   fails `make check` unless it is at least the longest gap between two consecutive dates the workflow's
   cron names plus 7 days, and unless the staleness check in the `release-tag` and `dispatch` skills
   states the same number of days. The check supports the cron forms `M H D * *` (D a single day of the
   month from 1 to 28, so every month has it) and `M H * * W` (W a single day number from 0, Sunday, to
-  6), and fails `make check` on any other form or value.
+  6), and fails `make check` on any other form or value. *(Milestone 3's PR, `feat/175-m3-audit-schedule`:
+  `TestAuditScheduleGapThreshold` in `test/architecture`; ADR 0040, amendment 2026-12-11.)*
 
 ## What a run does
 
@@ -626,7 +649,7 @@ PoCs go only into the encrypted results or an advisory, never into `testdata/`.
    ADR (what is known before PRD #161 milestone 4), `SECURITY.md`, `docs/security/README.md`,
    `docs/security/audits/TEMPLATE.md`, the docs index, and `TestIndexListsEveryPage` accepting a
    sub-index, with its test. No workflow yet. Depends on nothing; can merge before PRD #161 milestone 4.
-2. [ ] **The workflow, its three jobs, the pinned tools and their checks.** `scheduled-security-audit.yml`
+2. [x] **The workflow, its three jobs, the pinned tools and their checks.** `scheduled-security-audit.yml`
    with `workflow_dispatch` only (no `schedule` yet), the Claude Code
    launcher, settings, hardening step, sandbox preflight (all six probes, on every run) and wrapper and
    their tests, the two encrypted hand-offs, the publish script and its fake-`gh` tests (keyed private
@@ -642,9 +665,20 @@ PoCs go only into the encrypted results or an advisory, never into `testdata/`.
    preliminaries (no workflow), 5b the workflow frame, the hand-offs, a minimal checks job and the model
    and publish jobs, 5c the rest of the checks job. Step 7 is the merge of PR 5c
    (`feat/175-m2-audit-checks-job`), which makes the audit live; step 8 comes after it.
+   *Done (issue #956): the required path check (PR #475), the launcher, wrapper and sandbox preflight (PR
+   #486), the publish core and program (PRs #491, #502, #518, #529), PR 5a (PR #539), PR 5b (PR #549) and
+   PR 5c (PR #565, merged 2026-11-25: runbook step 7, the audit live). The audit has run and published
+   twice by `workflow_dispatch`: run 45844850567, report
+   `docs/security/audits/2026-11-26-45844850567.md` (PR #657), and run 48635250486, report
+   `docs/security/audits/2026-12-10-48635250486.md` (PR #922). One criterion above stays open in part:
+   "A failed run is visible" (the model step's line cannot tell an expired token from the usage limit).*
 3. [ ] **First run, then the schedule.** One manual run against the latest release, its report PR merged
    by the maintainer, then a PR that adds the `schedule` trigger, the staleness check and the check of the
    gap threshold against the cron (and moves this PRD to `prds/done/`). Depends on 2 and runbook step 8.
+   *Progress:* the first manual run's report is merged (run 48635250486, PR #922); milestone 3's PR
+   (`feat/175-m3-audit-schedule`) adds the schedule, the staleness check and the gap-threshold check.
+   Still open: a manual run that opens no issue (after PR #950) and the second scheduled run's report,
+   so this PRD stays in `prds/`.
 
 Security-sensitive throughout: **every milestone's PR runs the `security-audit` skill**, and the
 workflow, settings, launcher, wrapper and publish script get the AI reviewer of PRD #161 milestone 4 like

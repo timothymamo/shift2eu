@@ -25,9 +25,10 @@ import (
 // and check.ReleaseWorkflow do, and refuses what it does not follow rather than
 // guess at it. What it must hold:
 //
-//   - on: is a plain block whose only trigger is workflow_dispatch:, with no
-//     inputs:. No schedule (milestone 3 adds it), no push, pull_request,
-//     pull_request_target, workflow_run or issue_comment.
+//   - on: is a plain block whose triggers are workflow_dispatch:, with no
+//     inputs:, and one schedule entry, the cron 17 4 3 * *: no other trigger,
+//     so no push, pull_request, pull_request_target, workflow_run or
+//     issue_comment (PRD #175 milestone 3, ADR 0040).
 //   - The one guard condition, textually identical in every job's if: and in
 //     the concurrency group:
 //     github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
@@ -100,10 +101,12 @@ import (
 //   - Every Go command after the step that runs go mod download carries
 //     GOFLAGS=-mod=readonly GOPROXY=off.
 //   - The generate GitHub App token step is in the publish job alone, pinned to
-//     a commit, with no permission-* input at all: the installation token
-//     inherits exactly the App's installation permissions, which the App's own
-//     setup pins, and a permission the App does not hold fails the mint (issue
-//     #632). It runs after the checks job and before the publish step.
+//     a commit, and asks for exactly the four permissions the report needs, each
+//     write: contents, pull requests, issues and repository advisories. No other
+//     permission-* input, and no other value, is accepted, and the key is
+//     lower-cased before the permission- prefix check, so a case variant is
+//     refused by that rule itself (issue #634). A missing one is refused too.
+//     It runs after the checks job and before the publish step.
 //   - The publish job verifies the image's provenance attestation with
 //     gh attestation verify, its --signer-workflow release.yml and its
 //     --source-ref refs/tags/<tag>, before the step that trusts the digest, and
@@ -190,8 +193,8 @@ import (
 //     calls many times must hold a budget of its own, and then the step's bound
 //     is that budget plus one call's timeouts: row 15's read_api is 12 minutes
 //     plus one read's 2, 14 of its 15, however many reads it makes. The checks
-//     job's steps add up to 348, with the job's 5 minutes of set-up and post
-//     steps inside its 355.
+//     job's steps add up to 351, with the job's 5 minutes of set-up and post
+//     steps inside its 358.
 //   - Every step that can fail with a cause the box lists ends with an
 //     `::error title=Audit <job>::<kind>: see runbook step <N>` line on that
 //     failure, naming no secret and no finding's detail: the hardening step's
@@ -291,14 +294,23 @@ const (
 	auditConcurrencyGroup = "  group: ${{ " + auditGuard + " && 'scheduled-security-audit' || format('skipped-{0}', github.run_id) }}\n"
 	auditCancelProgress   = "  cancel-in-progress: false\n"
 	auditDispatchTrigger  = "  workflow_dispatch:\n"
-	auditCheckoutPin      = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1"
-	auditCheckoutUses     = "        uses: " + auditCheckoutPin + "\n"
-	auditCheckoutRef      = "          ref: ${{ github.sha }}\n"
-	auditNoCredentials    = "          persist-credentials: false\n"
-	auditArtifactUpload   = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2"
-	auditChecksIf         = "    timeout-minutes: 355\n    if: ${{ " + auditGuard + " }}\n"
-	auditModelIf          = "    timeout-minutes: 210\n    if: ${{ " + auditGuard + " }}\n"
-	auditPublishIf        = "    timeout-minutes: 90\n    if: ${{ " + auditGuard + " }}\n"
+	// auditScheduleTrigger is the one schedule trigger, its comment above it, and
+	// auditCron is its one entry: the check holds the cron to that one value, so
+	// a case that removes, doubles or changes it is a case of its own.
+	auditScheduleTrigger = "  # Monthly, 04:17 UTC on the 3rd: the only place the cadence is set and the\n" +
+		"  # only trigger that is no dispatch (PRD #175 milestone 3, ADR 0040, \"The\n" +
+		"  # cadence and the values derived from it\").\n" +
+		"  schedule:\n" +
+		auditCron
+	auditCron           = "    - cron: '17 4 3 * *'\n"
+	auditCheckoutPin    = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1"
+	auditCheckoutUses   = "        uses: " + auditCheckoutPin + "\n"
+	auditCheckoutRef    = "          ref: ${{ github.sha }}\n"
+	auditNoCredentials  = "          persist-credentials: false\n"
+	auditArtifactUpload = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2"
+	auditChecksIf       = "    timeout-minutes: 358\n    if: ${{ " + auditGuard + " }}\n"
+	auditModelIf        = "    timeout-minutes: 210\n    if: ${{ " + auditGuard + " }}\n"
+	auditPublishIf      = "    timeout-minutes: 90\n    if: ${{ " + auditGuard + " }}\n"
 	// auditChecksPermissions is the checks job's permissions block, whose comment
 	// no other job shares: the five read scopes rows 6 to 15 read GitHub with
 	// (PR 5c, issue #660). No packages scope, because the image is pulled
@@ -670,9 +682,15 @@ const (
 		"            --source-ref \"refs/tags/${tag}\" \\\n" +
 		"            --deny-self-hosted-runners\n"
 	// auditAppPrivateKey is the App token step's private-key input line, the line
-	// the cases that give the step a permission-* input append to: the step asks
-	// for none of its own (issue #632).
+	// the cases that add a permission-* input append to: the step asks for exactly
+	// the four permissions the report needs, each write (issue #634).
 	auditAppPrivateKey = "          private-key: ${{ secrets.AUDIT_APP_PRIVATE_KEY }}\n"
+	// auditAppPermission* are those four permission-* inputs, each write, the
+	// exact set the publish job's token asks for (issue #634).
+	auditAppPermissionContents   = "          permission-contents: write\n"
+	auditAppPermissionPullReqs   = "          permission-pull-requests: write\n"
+	auditAppPermissionIssues     = "          permission-issues: write\n"
+	auditAppPermissionAdvisories = "          permission-repository-advisories: write\n"
 	// auditAppTokenStep is the publish job's App token step.
 	auditAppTokenStep = "      - name: Mint the audit App's token\n" +
 		"        timeout-minutes: 5\n" +
@@ -680,10 +698,15 @@ const (
 		"        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0\n" +
 		"        with:\n" +
 		"          client-id: ${{ vars.AUDIT_APP_CLIENT_ID }}\n" +
-		"          # The App's key, read from the environment alone. The step asks for no\n" +
-		"          # permission-* input: the token inherits exactly the App's installation\n" +
-		"          # permissions, which the App's own setup pins (issue #632).\n" +
-		auditAppPrivateKey
+		"          # The App's key, read from the environment alone. The step asks for\n" +
+		"          # exactly the four permissions the report needs, each write, and no\n" +
+		"          # other: the token can do no more than the App's own installation\n" +
+		"          # grants allow (issue #634).\n" +
+		auditAppPrivateKey +
+		auditAppPermissionContents +
+		auditAppPermissionPullReqs +
+		auditAppPermissionIssues +
+		auditAppPermissionAdvisories
 	// auditGitleaksStdin is the publish job's second guard: gitleaks over the text
 	// it is about to send, through the stdin subcommand.
 	auditGitleaksStdin = "          gitleaks stdin --ignore-gitleaks-allow --redact --no-banner < \"${RUNNER_TEMP}/result.json\"\n"
@@ -1673,6 +1696,75 @@ var auditChecksumBreakages = []struct {
 	}},
 }
 
+// Issue #944's anchors: the checks job reads go.mod's Go once, puts the toolchain
+// that go line fetched first on PATH and switches nothing after it, then holds
+// govulncheck to that Go with a self-test and with the GO111MODULE=off go list
+// probe go/packages itself uses. Each anchor is exactly as the fixture writes it,
+// so a case that mistypes one fails in mutate.
+const (
+	// auditGoInstallGovulncheck is the install of the pinned govulncheck: (c) and
+	// (d) below come after it, since a go install pkg@version looks its module's
+	// deprecation up through the proxy and cannot run once GOTOOLCHAIN=local and
+	// GOPROXY=off hold.
+	auditGoInstallGovulncheck = "          go install \"golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}\"\n"
+
+	// auditGoroot reads the GOROOT of the toolchain go.mod's go line names, the
+	// one the install fetched, and the guard checks that the go the pin puts on
+	// PATH reports exactly go.mod's Go: the runner image's own preinstalled Go is
+	// one it cannot be.
+	auditGoroot = "          goroot=\"$(GOTOOLCHAIN=\"go${gomod_go}\" go env GOROOT)\"\n"
+
+	auditToolchainGuard = "          if [ \"$(GOTOOLCHAIN=local \"${goroot}/bin/go\" env GOVERSION)\" != \"go${gomod_go}\" ]; then\n" +
+		"            echo \"::error title=Audit checks::the go on PATH is not go.mod's go${gomod_go}: see runbook step 11\"\n" +
+		"            exit 1\n" +
+		"          fi\n"
+
+	// auditGorootPath puts that toolchain first on PATH, and auditToolchainEnv
+	// makes every later go command in the job run it: GOTOOLCHAIN=local switches
+	// no toolchain, so the go a step runs is the go the probe and govulncheck
+	// run, and no older one the runner image holds.
+	auditGorootPath    = "          echo \"${goroot}/bin\" >> \"${GITHUB_PATH}\"\n"
+	auditToolchainEnv  = "          echo \"GOTOOLCHAIN=local\" >> \"${GITHUB_ENV}\"\n"
+	auditSelfTestMkdir = "          mkdir -p \"${RUNNER_TEMP}/results/govulncheck\"\n"
+
+	// auditSelfTest is the source scan's exact command, its stdout thrown away and
+	// its stderr in the results directory: run once here, where a govulncheck that
+	// cannot load the checkout's packages with go.mod's Go fails the run with a
+	// message of its own, rather than writing no verdict in row 3. Its timeout is
+	// the scan's own 8 minutes (row 3), so a self-test that hangs can never outlast
+	// the check it stands in for.
+	auditSelfTest = "          GOFLAGS=-mod=readonly GOPROXY=off timeout 8m govulncheck -format json ./... > /dev/null 2> \"${RUNNER_TEMP}/results/govulncheck/selftest.stderr\" || rc=$?\n"
+
+	// auditReleaseTagsProbe is the probe go/packages makes to read the go it runs
+	// with: with GO111MODULE=off no toolchain switch happens, so the release tags
+	// are the go on PATH's, and the last of them is that go's language version
+	// go1.<minor>. auditReleaseTagsGuard refuses any other, which is the Go an
+	// older preinstalled go reports and the one that cannot load go.mod's
+	// standard library.
+	auditReleaseTagsProbe = "          tags=\"$(GO111MODULE=off go list -e -f '{{context.ReleaseTags}}' -- unsafe)\"\n"
+)
+
+var (
+	// auditSelfTestError and auditReleaseTagsError are the two probes' ::error
+	// lines, each naming runbook step 11: a branch that names none says neither
+	// what failed nor how to recover it (PRD #175, a failed run is visible).
+	auditSelfTestError = "            echo \"::error title=Audit checks::govulncheck could not load the checkout's packages with go.mod's Go: see runbook step 11\"\n"
+
+	// auditSelfTestBranch is the self-test's failure branch, whole.
+	auditSelfTestBranch = "          if [ \"${rc}\" -ne 0 ]; then\n" +
+		auditSelfTestError +
+		"            exit 1\n" +
+		"          fi\n"
+
+	auditReleaseTagsError = "            echo \"::error title=Audit checks::the GO111MODULE=off probe reports another Go than go.mod's go${gomod_minor}: see runbook step 11\"\n"
+
+	// auditReleaseTagsGuard is the probe's last-tag check, whole.
+	auditReleaseTagsGuard = "          if [ \"${tags##* }\" != \"go${gomod_minor}]\" ]; then\n" +
+		auditReleaseTagsError +
+		"            exit 1\n" +
+		"          fi\n"
+)
+
 // auditWorkflowCase is one case of TestAuditWorkflow: a mutation of the accepted
 // shape, and the part of a message it must draw.
 type auditWorkflowCase struct {
@@ -1681,6 +1773,15 @@ type auditWorkflowCase struct {
 	// wantIn is a part of a message the check must return for the case, and
 	// the accepted shape does not draw; "" means no message at all.
 	wantIn string
+	// wantAll is every part of one message the check must draw for the case and
+	// the accepted shape does not, all in that one message, so that a case cannot
+	// pass for another rule's refusal of the same line (issue #634's case
+	// variants, which the permission rule itself refuses).
+	wantAll []string
+	// wantNot are the words the message the case's wantAll names must not hold:
+	// a rule that names the place an entry stands may spell it two ways, and a
+	// case pins the one its line is in.
+	wantNot []string
 }
 
 // TestAuditWorkflowAcceptsTheAcceptedShape pins that the accepted fixture draws
@@ -1750,6 +1851,13 @@ func auditFresh(t *testing.T, accepted, got []string) []string {
 	}
 
 	return out
+}
+
+// auditToolchainEnvEntry returns the step-level env: entry, the key line and its
+// value's line, that sets GOTOOLCHAIN to value: the env: form of the shell
+// assignment the toolchain rule already reads.
+func auditToolchainEnvEntry(value string) string {
+	return "        env:\n          GOTOOLCHAIN: " + value + "\n"
 }
 
 // TestAuditWorkflowWhyIDsMatchThePublishCore pins the checks job's closed list of
@@ -1882,6 +1990,19 @@ func TestAuditWorkflow(t *testing.T) {
 	// model job anchor on.
 	const auditModelUpload = "      - name: Upload the model's ciphertext\n"
 
+	// auditGoModulesStepHead is the checks job's "Download the Go modules" step
+	// as far as its name: the step before it ends with the install step's one
+	// GOTOOLCHAIN write, and the model job's step of the same name follows another
+	// step, so the two lines name the checks job's step alone. The cases that give
+	// that step an env: entry anchor on it, before its timeout-minutes: the
+	// reader takes a step's keys by name, in whatever order they stand.
+	const auditGoModulesStepHead = auditToolchainEnv + "      - name: Download the Go modules\n"
+
+	// auditChecksJobHead is the checks job's opening, its key and its name line:
+	// the case that gives the job an env: entry anchors on it, the job's env: at
+	// the indent of its keys and the entry one level deeper.
+	const auditChecksJobHead = "  checks:\n    name: Checks\n"
+
 	tests := []auditWorkflowCase{
 		// The accepted shape, and the reading that must not depend on the line
 		// ends.
@@ -1917,11 +2038,24 @@ func TestAuditWorkflow(t *testing.T) {
 			wantIn:   "issue_comment",
 		},
 		{
-			// The schedule is milestone 3's: until then a cron trigger runs the
-			// audit before the checks job is complete, and nothing reports that.
-			name:     "a schedule trigger",
-			workflow: mutate(t, acceptedWorkflow, auditDispatchTrigger, auditDispatchTrigger+"  schedule:\n    - cron: \"0 3 * * 1\"\n"),
+			// The schedule is the second and last trigger (PRD #175 milestone 3):
+			// without it the audit runs only when the maintainer starts it by
+			// hand, and a dead schedule passes unseen.
+			name:     "no schedule trigger",
+			workflow: mutate(t, acceptedWorkflow, auditScheduleTrigger, ""),
 			wantIn:   "schedule",
+		},
+		{
+			// The schedule holds exactly one entry: a second date the cron names
+			// is no cadence the gap threshold accounts for.
+			name:     "a second cron",
+			workflow: mutate(t, acceptedWorkflow, auditCron, auditCron+auditCron),
+			wantIn:   "cron",
+		},
+		{
+			name:     "another cron value",
+			workflow: mutate(t, acceptedWorkflow, auditCron, "    - cron: '0 3 * * 1'\n"),
+			wantIn:   "cron",
 		},
 		{
 			name: "inputs on the dispatch",
@@ -1935,7 +2069,7 @@ func TestAuditWorkflow(t *testing.T) {
 		// the owner. A weaker guard in one place opens exactly that path.
 		{
 			name:     "another guard in the checks job",
-			workflow: mutate(t, acceptedWorkflow, auditChecksIf, "    timeout-minutes: 355\n    if: ${{ always() }}\n"),
+			workflow: mutate(t, acceptedWorkflow, auditChecksIf, "    timeout-minutes: 358\n    if: ${{ always() }}\n"),
 			wantIn:   "guard",
 		},
 		{
@@ -2091,12 +2225,12 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "a job without a timeout",
-			workflow: mutate(t, acceptedWorkflow, "    timeout-minutes: 355\n", ""),
+			workflow: mutate(t, acceptedWorkflow, "    timeout-minutes: 358\n", ""),
 			wantIn:   "timeout-minutes",
 		},
 		{
 			name:     "a job timeout at GitHub's limit",
-			workflow: mutate(t, acceptedWorkflow, "    timeout-minutes: 355\n", "    timeout-minutes: 360\n"),
+			workflow: mutate(t, acceptedWorkflow, "    timeout-minutes: 358\n", "    timeout-minutes: 360\n"),
 			wantIn:   "timeout-minutes",
 		},
 
@@ -2206,7 +2340,7 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "github.token in the checks job's env",
-			workflow: mutate(t, acceptedWorkflow, "    timeout-minutes: 355\n", "    timeout-minutes: 355\n    env:\n      GH_TOKEN: ${{ github.token }}\n"),
+			workflow: mutate(t, acceptedWorkflow, "    timeout-minutes: 358\n", "    timeout-minutes: 358\n    env:\n      GH_TOKEN: ${{ github.token }}\n"),
 			wantIn:   "github.token",
 		},
 		{
@@ -2216,10 +2350,11 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 
 		// The App's token is minted in the publish job alone, from its own client
-		// ID and key, and asks for no permission-* input at all: the installation
-		// token inherits exactly the App's installation permissions, which the
-		// App's own setup pins. A permission the App does not hold fails the mint
-		// (run 45780739586), so no permission is asked for here (issue #632).
+		// ID and key, and asks for exactly the four permissions the report needs,
+		// each write: contents, pull requests, issues and repository advisories
+		// (issue #634). A missing one, one more, another value or another case is
+		// refused: GitHub Actions reads an input's name without regard to case,
+		// so the key is lower-cased before the permission- prefix check.
 		{
 			name:     "no App token step",
 			workflow: withoutStep(auditAppTokenStep),
@@ -2231,52 +2366,58 @@ func TestAuditWorkflow(t *testing.T) {
 			wantIn:   "create-github-app-token@v3.4.0",
 		},
 		{
-			name:     "a security-events permission on the App token",
-			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          permission-security-events: write\n"),
-			wantIn:   "permission-security-events",
-		},
-		{
-			// Any value: the permission is refused for being asked for, not for
-			// how much of it the step asks.
-			name:     "a read security-events permission on the App token",
-			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          permission-security-events: read\n"),
-			wantIn:   "permission-security-events",
-		},
-		{
-			name:     "a repository-advisories permission on the App token",
-			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          permission-repository-advisories: write\n"),
-			wantIn:   "permission-repository-advisories",
-		},
-		{
-			name:     "a contents permission on the App token",
-			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          permission-contents: write\n"),
+			name:     "no contents permission on the App token",
+			workflow: mutate(t, acceptedWorkflow, auditAppPermissionContents, ""),
 			wantIn:   "permission-contents",
 		},
 		{
-			name:     "a pull-requests permission on the App token",
-			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          permission-pull-requests: write\n"),
+			name:     "no pull-requests permission on the App token",
+			workflow: mutate(t, acceptedWorkflow, auditAppPermissionPullReqs, ""),
 			wantIn:   "permission-pull-requests",
 		},
 		{
-			name:     "an issues permission on the App token",
-			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          permission-issues: write\n"),
+			name:     "no issues permission on the App token",
+			workflow: mutate(t, acceptedWorkflow, auditAppPermissionIssues, ""),
 			wantIn:   "permission-issues",
+		},
+		{
+			name:     "no repository-advisories permission on the App token",
+			workflow: mutate(t, acceptedWorkflow, auditAppPermissionAdvisories, ""),
+			wantIn:   "permission-repository-advisories",
+		},
+		{
+			name:     "a security-events permission on the App token",
+			workflow: mutate(t, acceptedWorkflow, auditAppPermissionContents, auditAppPermissionContents+"          permission-security-events: write\n"),
+			wantIn:   "permission-security-events",
+		},
+		{
+			// A permission is write and nothing else: read and admin are no
+			// shape of it, whatever the App's own grants allow.
+			name:     "a read contents permission on the App token",
+			workflow: mutate(t, acceptedWorkflow, auditAppPermissionContents, "          permission-contents: read\n"),
+			wantIn:   "permission-contents",
+		},
+		{
+			name:     "an admin contents permission on the App token",
+			workflow: mutate(t, acceptedWorkflow, auditAppPermissionContents, "          permission-contents: admin\n"),
+			wantIn:   "permission-contents",
 		},
 		{
 			// GitHub Actions reads an input's name without regard to case, and the
 			// action upper-cases it into INPUT_PERMISSION-CONTENTS, so this key asks
-			// for the permission just as permission-contents does: it must stay
-			// refused even if yamlread ever takes an upper-case key as written.
+			// for the permission just as permission-contents does. The check
+			// lower-cases the key before its permission- prefix check, so the
+			// permission rule itself refuses it (issue #634).
 			name:     "an upper-case contents permission on the App token",
-			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          PERMISSION-CONTENTS: write\n"),
-			wantIn:   "PERMISSION-CONTENTS",
+			workflow: mutate(t, acceptedWorkflow, auditAppPermissionContents, "          PERMISSION-CONTENTS: write\n"),
+			wantAll:  []string{"PERMISSION-CONTENTS", "permission-"},
 		},
 		{
 			// The same input in another case: the name is read without regard to
-			// case, so Permission-contents asks for the permission too.
+			// case, so Permission-Contents asks for the permission too.
 			name:     "a mixed-case contents permission on the App token",
-			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          Permission-contents: write\n"),
-			wantIn:   "Permission-contents",
+			workflow: mutate(t, acceptedWorkflow, auditAppPermissionContents, "          Permission-Contents: write\n"),
+			wantAll:  []string{"Permission-Contents", "permission-"},
 		},
 		{
 			name:     "the App token step in the model job",
@@ -2317,7 +2458,7 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "a job output",
-			workflow: mutate(t, acceptedWorkflow, "    timeout-minutes: 355\n", "    timeout-minutes: 355\n    outputs:\n      tag: ${{ steps.record.outputs.tag }}\n"),
+			workflow: mutate(t, acceptedWorkflow, "    timeout-minutes: 358\n", "    timeout-minutes: 358\n    outputs:\n      tag: ${{ steps.record.outputs.tag }}\n"),
 			wantIn:   "outputs",
 		},
 		{
@@ -2673,6 +2814,182 @@ func TestAuditWorkflow(t *testing.T) {
 			name:     "a later Go command without GOPROXY",
 			workflow: mutate(t, acceptedWorkflow, auditActionlint, "GOFLAGS=-mod=readonly go run ./ci/claudecodepin\n"),
 			wantIn:   "GOPROXY",
+		},
+
+		// Issue #944: the source scan's govulncheck loads the module with go/packages, and x/tools probes the go
+		// version with a GO111MODULE=off go list that switches no toolchain, so it reports the runner image's own
+		// preinstalled Go and not the go1.27.5 that go.mod's go line fetches, whose standard library that Go then
+		// cannot load. The checks job reads go.mod's Go, puts the toolchain it fetched first on PATH, switches no
+		// toolchain after it, and holds both govulncheck and the probe to that one Go. Each part is missing or in
+		// the wrong place here, and each case names the part it takes away.
+		{
+			name:     "no GOROOT of go.mod's Go read in the install step",
+			workflow: mutate(t, acceptedWorkflow, auditGoroot, ""),
+			wantIn:   "GOROOT",
+		},
+		{
+			name:     "no guard on the go the toolchain pin puts on PATH",
+			workflow: mutate(t, acceptedWorkflow, auditToolchainGuard, ""),
+			wantIn:   "GOVERSION",
+		},
+		{
+			name:     "no append of the pinned go's bin to GITHUB_PATH",
+			workflow: mutate(t, acceptedWorkflow, auditGorootPath, ""),
+			wantIn:   "GITHUB_PATH",
+		},
+		{
+			name:     "GOTOOLCHAIN=local not written to GITHUB_ENV",
+			workflow: mutate(t, acceptedWorkflow, auditToolchainEnv, ""),
+			wantIn:   "GITHUB_ENV",
+		},
+		{
+			// A go install pkg@version looks the module's deprecation up through the proxy, which the pin's
+			// GOTOOLCHAIN=local and the module download's GOPROXY=off stop: the append comes after the install.
+			name:     "the pinned go's bin appended to GITHUB_PATH before the govulncheck install",
+			workflow: mutate(t, withoutStep(auditGorootPath), auditGoInstallGovulncheck, auditGorootPath+auditGoInstallGovulncheck),
+			wantIn:   "govulncheck",
+		},
+		{
+			name:     "GOTOOLCHAIN=local written to GITHUB_ENV before the govulncheck install",
+			workflow: mutate(t, withoutStep(auditToolchainEnv), auditGoInstallGovulncheck, auditToolchainEnv+auditGoInstallGovulncheck),
+			wantIn:   "govulncheck",
+		},
+		{
+			name:     "no self-test of the source scan",
+			workflow: mutate(t, acceptedWorkflow, auditSelfTest, ""),
+			wantIn:   "selftest",
+		},
+		{
+			// The self-test runs the scan's exact command, which reads the module: -scan package scans the
+			// packages alone and -scan module the requirements alone, and neither reaches a symbol.
+			name: "the self-test scanning packages",
+			workflow: mutate(t, acceptedWorkflow, auditSelfTest,
+				strings.Replace(auditSelfTest, "-format json", "-scan package -format json", 1)),
+			wantIn: "-scan",
+		},
+		{
+			name: "the self-test scanning modules",
+			workflow: mutate(t, acceptedWorkflow, auditSelfTest,
+				strings.Replace(auditSelfTest, "-format json", "-scan module -format json", 1)),
+			wantIn: "-scan",
+		},
+		{
+			// The findings are thrown away: the self-test asks whether govulncheck loads the module at all, and a
+			// report on stdout is one the log would hold and row 3's results journal none of.
+			name: "the self-test's stdout on the terminal",
+			workflow: mutate(t, acceptedWorkflow, auditSelfTest,
+				strings.Replace(auditSelfTest, " > /dev/null", "", 1)),
+			wantIn: "/dev/null",
+		},
+		{
+			name: "the self-test's stdout to a file",
+			workflow: mutate(t, acceptedWorkflow, auditSelfTest,
+				strings.Replace(auditSelfTest, " > /dev/null", " > \"${RUNNER_TEMP}/results/govulncheck/selftest.json\"", 1)),
+			wantIn: "/dev/null",
+		},
+		{
+			// The stderr is the tool's own account of a load that failed, so it goes where the report's other
+			// tool output goes: the run's results directory, never the log.
+			name: "the self-test's stderr outside the results directory",
+			workflow: mutate(t, acceptedWorkflow, auditSelfTest,
+				strings.Replace(auditSelfTest, "${RUNNER_TEMP}/results/govulncheck/selftest.stderr", "${RUNNER_TEMP}/selftest.stderr", 1)),
+			wantIn: "selftest.stderr",
+		},
+		{
+			name:     "no failure branch on the self-test",
+			workflow: mutate(t, acceptedWorkflow, auditSelfTestBranch, ""),
+			wantIn:   "runbook step 11",
+		},
+		{
+			name:     "the self-test's failure branch naming no runbook step",
+			workflow: mutate(t, acceptedWorkflow, auditSelfTestError, strings.Replace(auditSelfTestError, ": see runbook step 11", "", 1)),
+			wantIn:   "runbook step 11",
+		},
+		{
+			name:     "the toolchain guard's failure branch naming no runbook step",
+			workflow: mutate(t, acceptedWorkflow, auditToolchainGuard, strings.Replace(auditToolchainGuard, ": see runbook step 11", "", 1)),
+			wantIn:   "runbook step 11",
+		},
+		{
+			// The probe go/packages makes, run directly: without it nothing holds the go the scan runs to
+			// go.mod's Go outside the install step's own GOTOOLCHAIN.
+			name:     "no GO111MODULE=off probe of the release tags",
+			workflow: mutate(t, acceptedWorkflow, auditReleaseTagsProbe, ""),
+			wantIn:   "ReleaseTags",
+		},
+		{
+			name:     "no guard on the release tags' last tag",
+			workflow: mutate(t, acceptedWorkflow, auditReleaseTagsGuard, ""),
+			wantIn:   "go${gomod_minor}]",
+		},
+		{
+			name:     "the release tags' guard naming no runbook step",
+			workflow: mutate(t, acceptedWorkflow, auditReleaseTagsError, strings.Replace(auditReleaseTagsError, ": see runbook step 11", "", 1)),
+			wantIn:   "runbook step 11",
+		},
+		{
+			// One Go in the checks job: GOTOOLCHAIN=local, or go.mod's Go when the install fetches it. auto
+			// switches to whatever go.mod names but lets the probe read another Go, and a version written out
+			// here is one Renovate cannot move with go.mod's line.
+			name:     "GOTOOLCHAIN=auto in the checks job",
+			workflow: mutate(t, acceptedWorkflow, auditSelfTestMkdir, auditSelfTestMkdir+"          GOTOOLCHAIN=auto go env GOVERSION\n"),
+			wantAll:  []string{"GOTOOLCHAIN", "auto"},
+		},
+		{
+			name:     "a literal Go version in GOTOOLCHAIN",
+			workflow: mutate(t, acceptedWorkflow, auditSelfTestMkdir, auditSelfTestMkdir+"          GOTOOLCHAIN=go1.27.5 go env GOVERSION\n"),
+			wantAll:  []string{"GOTOOLCHAIN", "go1.27.5"},
+		},
+		{
+			// The one Go of the checks job holds a step's env: as it holds a shell assignment: an env: entry
+			// sets GOTOOLCHAIN for every go command of the step, so auto there is the same second Go the
+			// assignment form is refused for (issue #944). The refusal names the step's env:, never the job's:
+			// a maintainer reading it looks at the step the entry stands in.
+			name:     "GOTOOLCHAIN: auto in a checks step's env:",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesStepHead, auditGoModulesStepHead+auditToolchainEnvEntry("auto")),
+			wantAll:  []string{"GOTOOLCHAIN", "auto", "step"},
+		},
+		{
+			name:     "a literal Go version in a checks step's env: GOTOOLCHAIN",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesStepHead, auditGoModulesStepHead+auditToolchainEnvEntry("go1.27.5")),
+			wantAll:  []string{"GOTOOLCHAIN", "go1.27.5", "step"},
+		},
+		{
+			// A flow mapping sets the same variable for the step, in the one line an env: entry's block form
+			// spells over two: it is no shape that sets a toolchain the check accepts, so it is refused (issue
+			// #944).
+			name:     "GOTOOLCHAIN: auto in a checks step's env: flow mapping",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesStepHead, auditGoModulesStepHead+"        env: { GOTOOLCHAIN: auto }\n"),
+			wantAll:  []string{"GOTOOLCHAIN", "auto"},
+		},
+		{
+			name:     "GOTOOLCHAIN: auto beside another variable in a checks step's env: flow mapping",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesStepHead, auditGoModulesStepHead+"        env: {GOFLAGS: x, GOTOOLCHAIN: auto}\n"),
+			wantAll:  []string{"GOTOOLCHAIN", "auto"},
+		},
+		{
+			// local is the value the install step writes to GITHUB_ENV and every later step runs under: a
+			// step's own env: entry that names it switches no toolchain, so the check holds it to no
+			// refusal.
+			name:     "GOTOOLCHAIN: local in a checks step's env:",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesStepHead, auditGoModulesStepHead+auditToolchainEnvEntry("local")),
+		},
+		{
+			// A job-level env: sets GOTOOLCHAIN for every step of the checks job, so
+			// auto there is the same second Go the step's env: and the shell assignment
+			// are refused for (issue #944). The refusal names the checks job's env:,
+			// never a step's: a maintainer reading it looks at the job the entry stands
+			// in.
+			name:     "GOTOOLCHAIN: auto in the checks job's env:",
+			workflow: mutate(t, acceptedWorkflow, auditChecksJobHead, auditChecksJobHead+"    env:\n      GOTOOLCHAIN: auto\n"),
+			wantAll:  []string{"GOTOOLCHAIN", "auto", "the checks job's env:"},
+			wantNot:  []string{"a checks step's env:"},
+		},
+		{
+			name: "a literal Go version as the toolchain the GOROOT is read with",
+			workflow: mutate(t, acceptedWorkflow, auditGoroot,
+				strings.Replace(auditGoroot, "\"go${gomod_go}\"", "\"go1.27.5\"", 1)),
+			wantIn: "go1.27.5",
 		},
 
 		// The image digest is trusted only after gh attestation verify accepted
@@ -3698,8 +4015,8 @@ func TestAuditWorkflow(t *testing.T) {
 			wantIn:   "hostile-inventories",
 		},
 		{
-			// The checks job's steps add up to 348 minutes: with the job's 5 minutes
-			// of set-up and post steps they stay within its 355, and a step raised by
+			// The checks job's steps add up to 351 minutes: with the job's 5 minutes
+			// of set-up and post steps they stay within its 358, and a step raised by
 			// 17 puts them past it.
 			name:     "a checks step adding up past the job's timeout",
 			workflow: mutate(t, acceptedWorkflow, "      - name: Check the image's runtime settings\n        timeout-minutes: 13\n", "      - name: Check the image's runtime settings\n        timeout-minutes: 30\n"),
@@ -4662,6 +4979,13 @@ func TestAuditWorkflow(t *testing.T) {
 
 			got := check.AuditWorkflow([]byte(tc.workflow))
 
+			if len(tc.wantAll) > 0 {
+				auditRequireNewRefusalOf(t, accepted, got, tc.wantAll, tc.name)
+				auditRequireNoWordOf(t, got, tc.wantAll, tc.wantNot, tc.name)
+
+				return
+			}
+
 			if tc.wantIn == "" {
 				if len(got) != 0 {
 					t.Errorf("AuditWorkflow() = %q, want no message", got)
@@ -4781,6 +5105,41 @@ func auditRequireNewRefusalOf(t *testing.T, accepted, got, want []string, what s
 	}
 
 	t.Errorf("AuditWorkflow() = %q, want one message holding every one of %q: %s is no shape the audit's workflow takes (ADR 0040, issue #847)", fresh, want, what)
+}
+
+// auditRequireNoWordOf fails when a message that holds every word of want also
+// holds one of wantNot: the rule's message a case pins names one place, and a
+// second place's wording in it would tell the maintainer to look elsewhere.
+// Messages that hold no want are other rules' refusals of the case's line, and
+// say nothing of the place it pins.
+func auditRequireNoWordOf(t *testing.T, messages, want, wantNot []string, what string) {
+	t.Helper()
+
+	if len(wantNot) == 0 {
+		return
+	}
+
+	for _, m := range messages {
+		holds := true
+
+		for _, w := range want {
+			if !strings.Contains(m, w) {
+				holds = false
+
+				break
+			}
+		}
+
+		if !holds {
+			continue
+		}
+
+		for _, not := range wantNot {
+			if strings.Contains(m, not) {
+				t.Errorf("AuditWorkflow() = %q, want no %q in the message holding %q: %s names one place, and that is no other's (issue #944)", m, not, want, what)
+			}
+		}
+	}
 }
 
 // auditFreshNewMessages returns the messages got draws that accepted does not, compared without their line

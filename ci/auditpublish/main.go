@@ -42,6 +42,10 @@ const usageText = "usage: auditpublish artifacts -job model|publish -gh <path> -
 	"       auditpublish image -result <path> -gh <path> -tmp <dir>\n" +
 	"       auditpublish publish -result <path> -reports <dir> -gh <path> -gitleaks <path> -tmp <dir>\n"
 
+// stalenessUsage is what a staleness command line the run cannot parse writes
+// to stderr: the skills' subcommand, apart from the workflow's usage text.
+const stalenessUsage = "usage: auditpublish staleness -workflow <path> -state <path> -runs <path> -added <path> -shallow <path>\n"
+
 // publishServerURL is the one GITHUB_SERVER_URL the image and publish
 // subcommands accept: the report, the commit message and the pull request
 // name the run's URL on it, and an attestation's workflow names it.
@@ -69,14 +73,26 @@ type outcomeFunc func(error) (string, int)
 // one line goes; it returns the exit code. A test passes its own lookup and
 // clock. It reads exactly the variables the package's documentation names.
 //
-// It first asks for AUDIT_APP_PRIVATE_KEY, AUDIT_MODEL_PRIVATE_KEY,
-// AUDIT_PUBLISH_PRIVATE_KEY and CLAUDE_CODE_OAUTH_TOKEN, and refuses a run in
-// whose environment any is set at all (configuration invalid, exit 9) before
-// it reads anything else. Then it opens the step summary and runs the one
-// subcommand its first argument names: artifacts, image or publish. Its one
-// line goes to stdout and is appended to the step summary, whatever the
-// outcome (finish).
+// The staleness subcommand, the skills' check, runs first and alone: it reads
+// no variable, writes no step summary, prints its own one line to stdout and
+// exits 0 (alive), 1 (stale or unknown) or 9 (a command line it cannot use).
+//
+// Every other run first asks for AUDIT_APP_PRIVATE_KEY,
+// AUDIT_MODEL_PRIVATE_KEY, AUDIT_PUBLISH_PRIVATE_KEY and
+// CLAUDE_CODE_OAUTH_TOKEN, and refuses a run in whose environment any is set
+// at all (configuration invalid, exit 9) before it reads anything else. Then
+// it opens the step summary and runs the one subcommand its first argument
+// names: artifacts, image or publish. Its one line goes to stdout and is
+// appended to the step summary, whatever the outcome (finish).
 func run(ctx context.Context, args []string, lookup func(string) (string, bool), now func() time.Time, stdout, stderr io.Writer) int {
+	// The staleness check is the skills' (PRD #175 milestone 3), never a
+	// workflow step's: it holds no token and reads no variable, so it is
+	// dispatched before the secret-name refusal, which configures none of what
+	// it does.
+	if len(args) > 0 && args[0] == "staleness" {
+		return staleness(args[1:], now, stdout, stderr)
+	}
+
 	for _, name := range secretVariables {
 		if _, set := lookup(name); set {
 			return finish(stdout, openSummary(lookup), github.ArtifactsOutcome, configError(publish.CheckSecretSet))
@@ -371,6 +387,56 @@ func publishRun(ctx context.Context, args []string, lookup func(string) (string,
 	}
 
 	return published, nil
+}
+
+// The staleness subcommand's lines: alive, and the line a stale schedule or
+// an unreadable input prints before the core's or the reader's reason. Exit 0
+// is alive, 1 is stale or unknown, 9 a command line it cannot use.
+const (
+	stalenessAlive   = "audit schedule alive"
+	stalenessUnknown = "audit schedule unknown, so failed closed: see runbook step 9: "
+)
+
+// staleness is the staleness subcommand (PRD #175 milestone 3, ADR 0040, "The
+// staleness check"): it reads the five files its flags name, written by the
+// caller's own gh and git, asks the core whether the audit's schedule is
+// alive at now, and prints one line: stalenessAlive, the core's error, or
+// stalenessUnknown and the reason an input could not be read. It holds no
+// token, starts no program and opens no connection.
+func staleness(args []string, now func() time.Time, stdout, stderr io.Writer) int {
+	flags, err := parseFlags("staleness", args, "workflow", "state", "runs", "added", "shallow")
+	if err != nil {
+		_, _ = io.WriteString(stderr, stalenessUsage)
+		o := publish.OutcomeOf(configError(publish.CheckUsage))
+		_, _ = io.WriteString(stdout, o.Summary()+"\n")
+
+		return o.Code()
+	}
+
+	in, err := github.ReadStaleness(github.StalenessFiles{
+		Workflow: flags["workflow"],
+		State:    flags["state"],
+		Runs:     flags["runs"],
+		Added:    flags["added"],
+		Shallow:  flags["shallow"],
+	})
+	if err != nil {
+		_, _ = io.WriteString(stdout, stalenessUnknown+err.Error()+"\n")
+
+		return 1
+	}
+
+	in.Now = now().UTC()
+
+	if err := publish.CheckStaleness(in); err != nil {
+		_, _ = io.WriteString(stdout, err.Error()+"\n")
+
+		return 1
+	}
+
+	_, _ = io.WriteString(stdout, stalenessAlive+"\n")
+
+	return 0
 }
 
 // openSummary opens GITHUB_STEP_SUMMARY for appending, and returns nil when

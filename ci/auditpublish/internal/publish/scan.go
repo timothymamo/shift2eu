@@ -38,8 +38,10 @@ var tokenPatterns = []*regexp.Regexp{
 	// prefix hides nothing.
 	regexp.MustCompile(`gh[pousr]_[A-Za-z0-9]{36,}`),
 	regexp.MustCompile(`github_pat_[A-Za-z0-9_]{22,}`),
-	// The model and publish keys' private halves.
-	regexp.MustCompile(`(?i)AGE-SECRET-KEY-1[0-9A-Z]{58}`),
+	// The model and publish keys' private halves: the legacy X25519 identity
+	// and age v1.4.0's post-quantum hybrid default, whose data part is as
+	// long (issue #947).
+	regexp.MustCompile(`(?i)AGE-SECRET-KEY-(?:PQ-)?1[0-9A-Z]{58}`),
 }
 
 // ScanPublic scans a public text, the report or a pull request's or an

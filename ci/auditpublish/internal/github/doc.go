@@ -45,8 +45,8 @@
 // It publishes (Publish): it reads the result and the previous merged report
 // (LoadResult, LoadPrevious), checks the release, lists the audit App's
 // issues (ListAuditIssues) and plans one issue per unmatched open finding of
-// the previous report that the run's own result still holds open
-// (PlanIssues; issue #945), lists the repository's security
+// the previous report that the run's own report holds open
+// (PlanIssues over publish.OpenFindings; issues #945 and #952), lists the repository's security
 // advisories (ListAuditAdvisories, at most ten pages by the Link header's
 // after cursor) and plans each private finding's draft advisory against the
 // audit App's own drafts and closed advisories (PlanAdvisories: update,
@@ -72,6 +72,14 @@
 // core, validates, places, renders and scans; this package reads GitHub, files
 // what the core built and returns errors of the core's classes, which never
 // carry an API response, a finding's text or a count of private findings.
+//
+// It reads the staleness check's inputs (ReadStaleness, PRD #175 milestone
+// 3): files the caller's own gh and git wrote, a process substitution's pipe
+// included, each capped; it runs nothing for them, and refuses an input it
+// cannot read, a shallow-clone answer other than exactly true or false and a
+// state that is no one state word of the workflows API included, with
+// ErrStalenessInput, so the check fails closed. A shallow clone itself it
+// hands to the core, which decides it.
 //
 // It reads no environment variable: what it needs of the step's environment,
 // gh's token included, reaches it in its Config from ci/auditpublish.
