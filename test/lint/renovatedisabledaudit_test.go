@@ -30,10 +30,15 @@
 //   - a packageRule that sets overrideDatasource, overrideDepName or overridePackageName, whose matchers this
 //     check all reads and which selects a pin: the pin is then looked up as a dependency this check does not
 //     read, so it is a finding naming the key and the pin. A rule that also holds a matcher key this check
-//     does not read is left out of the fold, as an unread enabling rule is, and is no finding, which is why
-//     the real configuration's OpenTofu rule (matchDepTypes) passes; a rule holding a matcher this check
-//     reads by key but whose value or an entry of which it cannot read (matchDepNames: ['/i']) is one
-//     finding naming the rule, since which pins it selects cannot be read.
+//     does not read is judged by the matchers it does read: an unread key can only narrow what the rule
+//     selects, since Renovate requires every matcher to match, so each pin the read matchers select is a
+//     finding naming the pin and the key (the rule may rename it), and the rule takes no part in the fold;
+//     the real configuration's OpenTofu rule (matchDepTypes) passes because its matchManagers names terraform,
+//     which selects none of the custom-manager pins. A rule holding a matcher this check reads by key but
+//     whose value or an entry of which it cannot read (matchDepNames: ['/i']) is one finding naming the
+//     rule, since which pins it selects cannot be read. An override* set at the top level or in the
+//     manager-level regex object renames the dependency of every pin the configuration reads, so each pin
+//     is a finding naming the key.
 //   - a matcher entry as Renovate's matchRegexOrGlob reads it: the un-negated * alone is everything, and no
 //     other entry is short-circuited, so !* is a negated minimatch glob, whose * crosses no /, selecting
 //     every value that holds a /; /re/ and /re/i are regular expressions, the second case-insensitive;
@@ -76,7 +81,8 @@
 //
 // What it does not read: the 'custom.regex' object, which Renovate reads as no manager's configuration;
 // allowedVersions and ignoreVersions, which hold a dependency to a range this check does not evaluate; the
-// dependency an override* names, and the value a customManager's template expands to, both findings as above;
+// dependency an override* names, in a packageRule, at the top level or in the manager-level regex object,
+// and the value a customManager's template expands to, all findings as above;
 // the ignorePaths, includePaths, ignoreDeps and packageRules set on a customManagers entry, and any setting on
 // one but enabled; a preset that brings config:recommended in under another name (config:js-app and
 // config:js-lib among them) and every preset not named above, whose settings are not expanded; glob
@@ -435,7 +441,9 @@ func (u renovateUpdateType) String() string {
 
 // renovateSettingRule is a packageRule that sets enabled or an update type's enabled, or switches the pins
 // it selects off another way, read: its description, whether it sets enabled and to what, the update-type
-// settings it sets enabled on, the names its ignoreDeps holds, and its matchers.
+// settings it sets enabled on, the names its ignoreDeps holds, the override* keys it sets, its matchers and
+// the matcher keys it sets that this check does not read. A rule with unread keys is an overriding rule judged
+// by its read matchers alone, an upper bound of what it selects: it takes no part in the fold.
 type renovateSettingRule struct {
 	description string
 	setsEnabled bool
@@ -444,6 +452,7 @@ type renovateSettingRule struct {
 	ignoreDeps  []string
 	overrides   []string
 	matchers    []renovateMatcher
+	unreadKeys  []string
 }
 
 // renovateOverrideSettings are the packageRule keys that rename the dependency a rule selects: Renovate then
@@ -537,6 +546,21 @@ func renovateLegacyManagerName(text string) string {
 // every exclude* key, which Renovate migrates to a negation.
 func renovateIsMatcherKey(key string) bool {
 	return strings.HasPrefix(key, "match") || strings.HasPrefix(key, "exclude")
+}
+
+// renovateUnreadMatcherKeys returns the matcher keys of a packageRule this check does not read, sorted.
+func renovateUnreadMatcherKeys(object map[string]any) []string {
+	var keys []string
+
+	for key := range object {
+		if renovateIsMatcherKey(key) && !slices.Contains(renovateDisablingMatchers, key) {
+			keys = append(keys, key)
+		}
+	}
+
+	sort.Strings(keys)
+
+	return keys
 }
 
 // renovateUnreadRuleSettings are the packageRule keys this check cannot read, which it reports whether or not
@@ -650,13 +674,16 @@ func renovateUpdateTypes(object map[string]any) ([]renovateUpdateType, error) {
 	return settings, nil
 }
 
-// renovateSettingRules returns the packageRules that set enabled or an update type's enabled, or switch the
-// pins they select off another way (an ignoreDeps), in document order, with one finding per disabling rule
-// whose matchers this check cannot read: a matcher key it does not read, a matcher value that is no array of
-// strings, or an entry that does not read. An enabling rule it cannot read is left out, which can only keep a
-// dependency disabled that the rule would have enabled, so the check reports more, never less. A
-// packageRules that is no array, an entry that is no object, a rule that sets force, extends or a nested
-// packageRules, and a rule whose settings do not read are findings too.
+// renovateSettingRules returns, in document order, the packageRules that set enabled or an update type's
+// enabled, switch the pins they select off another way (an ignoreDeps), or set an override*, with findings
+// for what it cannot read: one per unread matcher of a disabling rule (a matcher key it does not read, a
+// matcher value that is no array of strings, or an entry that does not read), and one naming a rule that sets
+// an override* and holds a matcher entry it cannot read. An overriding rule beside a matcher key it does not
+// read is returned with that key noted and its read matchers, which bound what it selects, since an unread
+// key can only narrow it; it takes no part in the fold. An enabling rule it cannot read is left out, which
+// can only keep a dependency disabled that the rule would have enabled, so the check reports more, never
+// less. A packageRules that is no array, an entry that is no object, a rule that sets force, extends or a
+// nested packageRules, and a rule whose settings do not read are findings too.
 func renovateSettingRules(doc map[string]any) ([]renovateSettingRule, []string) {
 	value, present := doc["packageRules"]
 
@@ -727,15 +754,13 @@ func renovateSettingRules(doc map[string]any) ([]renovateSettingRule, []string) 
 			ignoreDeps:  ignoreDeps,
 		}
 
-		for _, key := range renovateOverrideSettings {
-			if _, ok := object[key]; ok {
-				rule.overrides = append(rule.overrides, key)
-			}
-		}
+		rule.overrides = renovateOverrideKeys(object)
 
-		// A rule whose matchers do not all read is left out of the fold, an overriding one too: it is a
-		// finding when it disables the pins it selects, and an overriding rule is one, naming the rule, when
-		// a matcher entry it holds cannot be read; an unread matcher key leaves it finding-free.
+		// A rule whose matchers do not all read is left out of the fold: it is a finding when it disables the
+		// pins it selects, and an overriding rule is one, naming the rule, when a matcher entry it holds cannot
+		// be read. An overriding rule beside a matcher key this check does not read is judged by the matchers
+		// it does read: an unread key can only narrow what the rule selects, since Renovate requires every
+		// matcher to match, so the read matchers bound the pins it may rename.
 		if !set && len(updateTypes) == 0 && !rule.disables() && len(rule.overrides) == 0 {
 			continue
 		}
@@ -754,6 +779,10 @@ func renovateSettingRules(doc map[string]any) ([]renovateSettingRule, []string) 
 			findings = append(findings, renovateUnreadEntryFindings(rule, unreadEntries)...)
 		case len(rule.overrides) > 0 && len(unreadEntries) > 0:
 			findings = append(findings, renovateUnreadOverrideFinding(rule, unreadEntries))
+		case len(rule.overrides) > 0:
+			rule.matchers = matchers
+			rule.unreadKeys = renovateUnreadMatcherKeys(object)
+			rules = append(rules, rule)
 		}
 	}
 
@@ -896,10 +925,33 @@ type renovateSwitches struct {
 	ignorePaths    []renovatePaths
 	includePaths   []renovatePaths
 	ignoreDeps     []renovateIgnoreDeps
+	overrides      []renovateObjectOverrides
+}
+
+// renovateObjectOverrides are the override* keys the top level or the manager-level regex object sets, which
+// rename the dependency of every pin the configuration reads: where they are set, as the words naming the
+// object in a finding, and the keys.
+type renovateObjectOverrides struct {
+	label string
+	keys  []string
+}
+
+// renovateOverrideKeys returns the override* keys an object sets, in renovateOverrideSettings' order.
+func renovateOverrideKeys(object map[string]any) []string {
+	var keys []string
+
+	for _, key := range renovateOverrideSettings {
+		if _, ok := object[key]; ok {
+			keys = append(keys, key)
+		}
+	}
+
+	return keys
 }
 
 // readRenovateSwitches reads the switches outside packageRules, with one finding per value this check cannot
-// read.
+// read; an override* set at the top level or in the manager-level regex object is kept, so that each pin it
+// renames is a finding of its own.
 func readRenovateSwitches(doc map[string]any) (renovateSwitches, []string) {
 	var (
 		switches renovateSwitches
@@ -912,6 +964,10 @@ func readRenovateSwitches(doc map[string]any) (renovateSwitches, []string) {
 	unread := func(setting string, err error) {
 		findings = append(findings, fmt.Sprintf("%s: this test cannot read %s: %v, so whether it switches a pinned dependency off cannot be checked (CLAUDE.md rule 7, issue #981)",
 			renovateConfigPath, setting, err))
+	}
+
+	if keys := renovateOverrideKeys(doc); len(keys) > 0 {
+		switches.overrides = append(switches.overrides, renovateObjectOverrides{label: "the top level", keys: keys})
 	}
 
 	if enabled, _, err := renovateEnabled(doc); err != nil {
@@ -945,6 +1001,10 @@ func readRenovateSwitches(doc map[string]any) (renovateSwitches, []string) {
 				for _, setting := range settings {
 					managerUpdateTypes = append(managerUpdateTypes, renovateBaseUpdateType{setting: setting, of: " of the manager-level regex object"})
 				}
+			}
+
+			if keys := renovateOverrideKeys(object); len(keys) > 0 {
+				switches.overrides = append(switches.overrides, renovateObjectOverrides{label: "the manager-level regex object", keys: keys})
 			}
 
 			if _, ok := object["packageRules"]; ok {
@@ -1189,11 +1249,34 @@ func digestDisabledFindings(t *testing.T, doc map[string]any, exceptions map[str
 	findings = append(findings, depFindings...)
 
 	for _, dep := range deps {
-		// A rule that overrides the dependency's name or datasource and selects the pin hands the later rules a
-		// dependency the pin does not name, one this check does not read: the pin is a finding, and no fold.
+		// An override* at the top level or in the manager-level regex object renames the dependency of every pin
+		// the configuration reads, so Renovate looks the pin up as a dependency this check does not read: the
+		// pin is a finding, and no fold.
+		if len(switches.overrides) > 0 {
+			for _, overrides := range switches.overrides {
+				findings = append(findings, fmt.Sprintf("%s:%d: this test cannot read the dependency of the %s %s (%s, datasource %s): %s of %s sets %s, so Renovate looks the pin up as a dependency this test does not read, and whether the configuration disables it cannot be checked: set the override in a packageRule that selects no pin (CLAUDE.md rule 7, issue #981)",
+					dep.file, dep.line, dep.kind, dep.digest, dep.depName, dep.datasource, overrides.label, renovateConfigPath, strings.Join(overrides.keys, ", ")))
+			}
+
+			continue
+		}
+
+		// A rule that overrides the dependency's name or datasource and selects the pin, so Renovate looks the
+		// pin up as a dependency this check does not read: the pin is a finding, and no fold. A rule beside a
+		// matcher key this check does not read is judged by its read matchers, which bound what it selects, so
+		// the pin may be renamed.
 		if i := slices.IndexFunc(rules, func(rule renovateSettingRule) bool { return len(rule.overrides) > 0 && rule.selects(dep) }); i >= 0 {
+			rule := rules[i]
+
+			if len(rule.unreadKeys) > 0 {
+				findings = append(findings, fmt.Sprintf("%s:%d: this test cannot read the dependency of the %s %s (%s, datasource %s): the packageRule %q sets %s and matches with %s, no matcher this test reads, and the matchers it does read select the pin, so the rule may rename it to a dependency this test does not read, and whether the configuration disables it cannot be checked: narrow the rule's read matchers so they select no pin, or name the pin in no override (CLAUDE.md rule 7, issue #981)",
+					dep.file, dep.line, dep.kind, dep.digest, dep.depName, dep.datasource, rule.description, strings.Join(rule.overrides, ", "), strings.Join(rule.unreadKeys, ", ")))
+
+				continue
+			}
+
 			findings = append(findings, fmt.Sprintf("%s:%d: this test cannot read the dependency of the %s %s (%s, datasource %s): the packageRule %q selects it and sets %s, so Renovate looks the pin up as a dependency this test does not read, and whether the configuration disables it cannot be checked: narrow the rule so it selects no pin, or name the pin in no override (CLAUDE.md rule 7, issue #981)",
-				dep.file, dep.line, dep.kind, dep.digest, dep.depName, dep.datasource, rules[i].description, strings.Join(rules[i].overrides, ", ")))
+				dep.file, dep.line, dep.kind, dep.digest, dep.depName, dep.datasource, rule.description, strings.Join(rule.overrides, ", ")))
 
 			continue
 		}
@@ -1213,7 +1296,8 @@ func digestDisabledFindings(t *testing.T, doc map[string]any, exceptions map[str
 		}
 
 		for i := range rules {
-			if !rules[i].selects(dep) {
+			// A rule read by its read matchers alone, an upper bound, takes no part in the fold.
+			if len(rules[i].unreadKeys) > 0 || !rules[i].selects(dep) {
 				continue
 			}
 
