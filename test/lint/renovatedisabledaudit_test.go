@@ -6,10 +6,13 @@
 // What the check reads, and nothing more:
 //
 //   - packageRules that set enabled, folded in document order into the dependency's final state, the last
-//     matching rule that sets enabled deciding it, as Renovate merges them. A rule's matchers are
+//     matching rule that sets enabled deciding it, as Renovate merges them; an update-type object's enabled
+//     folds the same way, name by name, so a later matching digest: { enabled: true } lifts an earlier
+//     digest: { enabled: false }. A rule's matchers are
 //     matchDepNames (read against the pin's depName), matchPackageNames (read against the packageName the
 //     pin's manager captures as a named group, and the depName when it captures none), matchDatasources,
-//     matchManagers (against custom.regex, an entry "regex" being its legacy name, which Renovate migrates)
+//     matchManagers (against custom.regex, the exact entry "regex" being its legacy name, which Renovate
+//     migrates; a negated !regex is not migrated and excludes nothing)
 //     and matchFileNames (against the pin's file). The keys are ANDed and a key the rule does not set matches
 //     everything. Every other key whose name starts with match or exclude (Renovate migrates the exclude* keys
 //     to negations) is a matcher this check does not read: on a disabling rule it is a finding, and an
@@ -19,36 +22,51 @@
 //     pinDigest, major, minor or patch object with enabled: false, which switches that update type off (a
 //     digest pin's update is a digest's or a version's, so any of them counts), and an ignoreDeps that names
 //     the depName exactly, which Renovate applies before it looks the dependency up. A packageRule that sets
-//     force is a finding: this check cannot read what it forces.
+//     force, extends or a nested packageRules is a finding whether or not it selects a pin: this check cannot
+//     read what it forces, expand the preset or fold the nested rules. A packageRules entry that is no object
+//     is a finding naming its index.
 //   - a matcher entry as Renovate's matchRegexOrGlob reads it: the un-negated * alone is everything, and no
 //     other entry is short-circuited, so !* is a negated minimatch glob, whose * crosses no /, selecting
 //     every value that holds a /; /re/ and /re/i are regular expressions, the second case-insensitive;
 //     anything else is a minimatch glob (dot: true, nocase: true), an exact name included, whose ** is a
 //     globstar only as a whole path segment and a * anywhere else; a leading ! negates the entry. A negated
 //     entry that matches wins over the positives, and a list of negations alone selects every value none of
-//     them excludes. Every matcher folds case, matchFileNames included.
+//     them excludes. Every matcher folds case, matchFileNames included. A body that still starts with ! after
+//     the first (!!x), in a matcher or a path entry, and an entry Renovate's isRegexMatch takes for a regular
+//     expression with no expression (a bare /, //, /i or //i) are findings rather than guesses.
+//   - the dependency of each pin from the named groups of the match that reads it: a match that captures no
+//     depName or no datasource, which a depNameTemplate or datasourceTemplate fills in after the match, is a
+//     finding naming the pin, since this check does not expand templates.
 //   - the ways this check reads outside packageRules: enabled: false; a non-empty enabledManagers that names
 //     neither custom.regex nor regex; the manager-level regex object (config[managerName], and a regex
 //     customManagers entry runs as the manager regex) with enabled: false, and its own ignorePaths,
 //     includePaths, ignoreDeps and update-type objects, read as at the top level; a customManagers entry of
 //     customType regex with enabled: false, which disables the pins its matches read (entries are told apart
 //     by description, the key the audit's captures carry); ignorePaths, an entry ignoring a file it is a
-//     substring of or a minimatch glob (dot: true, case-sensitive) that matches it; a non-empty includePaths,
+//     substring of (a negated entry's text too, its ! included, as Renovate tests every entry) or a
+//     minimatch glob (dot: true, case-sensitive) that matches it; a non-empty includePaths,
 //     which keeps only the files an entry equals or matches by the same glob; ignoreDeps, an exact list of
 //     names; a top-level digest, pin, pinDigest, major, minor or patch object with enabled: false; Renovate's
 //     default ignorePaths (**/node_modules/** and **/bower_components/**), which always apply; and the
 //     further ignorePaths of the :ignoreModulesAndTests preset when extends, a list or a bare string, names
-//     config:recommended, config:best-practices or :ignoreModulesAndTests.
+//     config:recommended, config:best-practices or :ignoreModulesAndTests. An extends at the top level,
+//     in the manager-level regex object or in a regex customManagers entry that names :disableRenovate,
+//     :disableDigestUpdates, :disableDomain or :disableHost is a finding, the preset not being expanded; so
+//     is a customManagers entry that is no object, named by its index.
 //
 // What it does not read: the 'custom.regex' object, which Renovate reads as no manager's configuration;
-// allowedVersions and ignoreVersions, which hold a dependency to a range this check does not evaluate; the
+// allowedVersions and ignoreVersions, which hold a dependency to a range this check does not evaluate;
+// overrideDatasource, overrideDepName and overridePackageName, which Renovate applies before the later rules
+// are matched and this check leaves alone (the real configuration sets them, so they are no finding); the
+// depNameTemplate and datasourceTemplate of a customManager, which it does not expand; the
 // ignorePaths, includePaths, ignoreDeps and packageRules set on a customManagers entry, and any setting on
 // one but enabled; a preset that brings config:recommended in under another name (config:js-app and
 // config:js-lib among them) and every preset not named above, whose settings are not expanded; glob
 // character classes, braces, extglobs ((, ) and |) and escapes (\), which are findings; a value of the wrong
 // shape (an enabled neither true nor false, a list that is no array of strings, an extends neither a string
-// nor such an array, a packageRules or customManagers that is no array, a packageRules key inside the
-// manager-level regex object), which is a finding rather than a guess; and the hosted app's own repository
+// nor such an array, a packageRules or customManagers that is no array or holds an entry that is no object, a
+// packageRules key inside the manager-level regex object or inside a packageRule), which is a finding rather
+// than a guess; and the hosted app's own repository
 // settings, which live outside the file.
 package lint_test
 
@@ -164,7 +182,13 @@ func parseRenovateMatcherEntry(text string) (renovateEntry, error) {
 		return entry, nil
 	}
 
-	if expr, ok := renovateEntryRegexp(body); ok {
+	if err := renovateNegatedTwice(text, body, negated); err != nil {
+		return entry, err
+	}
+
+	if expr, ok, err := renovateEntryRegexp(body); err != nil {
+		return entry, err
+	} else if ok {
 		re, err := regexp.Compile(expr)
 		if err != nil {
 			return entry, fmt.Errorf("the regular expression %q does not compile: %w", body, err)
@@ -191,6 +215,10 @@ func parseRenovateMatcherEntry(text string) (renovateEntry, error) {
 func parseRenovatePathEntry(text string) (renovateEntry, error) {
 	body, negated := strings.CutPrefix(text, "!")
 	entry := renovateEntry{text: text, negated: negated}
+
+	if err := renovateNegatedTwice(text, body, negated); err != nil {
+		return entry, err
+	}
 
 	re, err := renovateGlob(body, false)
 	if err != nil {
@@ -243,22 +271,42 @@ func renovateGlob(body string, fold bool) (*regexp.Regexp, error) {
 	return regexp.MustCompile(expr.String()), nil
 }
 
+// renovateNegatedTwice refuses an entry whose body still starts with ! after the first one is cut (!!x):
+// Renovate toggles the ! once and its string-match files the rest as a negative pattern all the same, a
+// reading this check does not follow.
+func renovateNegatedTwice(text, body string, negated bool) error {
+	if negated && strings.HasPrefix(body, "!") {
+		return fmt.Errorf("the entry %q is negated twice, which this test does not read", text)
+	}
+
+	return nil
+}
+
 // renovateEntryRegexp returns the regular expression an entry written as /re/ or /re/i holds, and false for
-// an entry that is no regular expression.
-func renovateEntryRegexp(body string) (string, bool) {
-	if len(body) < 2 || body[0] != '/' {
-		return "", false
+// an entry that is no regular expression. Renovate's isRegexMatch takes every body that starts with / and
+// ends with / or /i for a regular expression, whatever its length, so a bare /, // or /i (and //i) is one
+// too: this check refuses those rather than guess at their empty or missing expression.
+func renovateEntryRegexp(body string) (string, bool, error) {
+	if !strings.HasPrefix(body, "/") || (!strings.HasSuffix(body, "/") && !strings.HasSuffix(body, "/i")) {
+		return "", false, nil
 	}
 
-	if len(body) >= 3 && strings.HasSuffix(body, "/i") {
-		return "(?i)" + body[1:len(body)-2], true
+	var expr string
+
+	switch {
+	case len(body) >= 3 && strings.HasSuffix(body, "/i"):
+		expr = body[1 : len(body)-2]
+		if expr != "" {
+			return "(?i)" + expr, true, nil
+		}
+	case len(body) >= 2 && strings.HasSuffix(body, "/"):
+		expr = body[1 : len(body)-1]
+		if expr != "" {
+			return expr, true, nil
+		}
 	}
 
-	if strings.HasSuffix(body, "/") {
-		return body[1 : len(body)-1], true
-	}
-
-	return "", false
+	return "", false, fmt.Errorf("the entry %q is a regular expression with no expression, which this test does not read", body)
 }
 
 // parseRenovateEntries reads a list of entries with parse: the value must be an array of strings, and each
@@ -344,21 +392,46 @@ func renovateMatcherValue(key string, dep digestDependency) string {
 	}
 }
 
-// renovateSettingRule is a packageRule that sets enabled or switches the pins it selects off another way,
-// read: its description, whether it sets enabled and to what, the update-type settings it switches off (as
-// "digest.enabled: false"), the names its ignoreDeps holds, and its matchers.
+// renovateUpdateType is one update-type object that sets enabled, read: its name (digest, pin, ...) and the
+// value it sets.
+type renovateUpdateType struct {
+	name    string
+	enabled bool
+}
+
+// String names the setting as a finding does, "digest.enabled: false".
+func (u renovateUpdateType) String() string {
+	return fmt.Sprintf("%s.enabled: %t", u.name, u.enabled)
+}
+
+// renovateSettingRule is a packageRule that sets enabled or an update type's enabled, or switches the pins
+// it selects off another way, read: its description, whether it sets enabled and to what, the update-type
+// settings it sets enabled on, the names its ignoreDeps holds, and its matchers.
 type renovateSettingRule struct {
 	description string
 	setsEnabled bool
 	enabled     bool
-	updateTypes []string
+	updateTypes []renovateUpdateType
 	ignoreDeps  []string
 	matchers    []renovateMatcher
 }
 
 // disables reports whether the rule switches the pins it selects off in any way.
 func (r renovateSettingRule) disables() bool {
-	return (r.setsEnabled && !r.enabled) || len(r.updateTypes) > 0 || len(r.ignoreDeps) > 0
+	return (r.setsEnabled && !r.enabled) || len(r.disabledUpdateTypes()) > 0 || len(r.ignoreDeps) > 0
+}
+
+// disabledUpdateTypes returns the update-type settings of the rule that set enabled: false.
+func (r renovateSettingRule) disabledUpdateTypes() []string {
+	var names []string
+
+	for _, updateType := range r.updateTypes {
+		if !updateType.enabled {
+			names = append(names, updateType.String())
+		}
+	}
+
+	return names
 }
 
 // disabling names the ways the rule switches the pins it selects off, for a finding about a matcher this
@@ -370,7 +443,7 @@ func (r renovateSettingRule) disabling() string {
 		ways = append(ways, "enabled: false")
 	}
 
-	ways = append(ways, r.updateTypes...)
+	ways = append(ways, r.disabledUpdateTypes()...)
 
 	if len(r.ignoreDeps) > 0 {
 		ways = append(ways, "ignoreDeps")
@@ -416,18 +489,14 @@ func renovateEnabled(object map[string]any) (enabled, set bool, err error) {
 }
 
 // renovateLegacyManagerName rewrites a matchManagers entry that names custom.regex by its legacy name, as
-// Renovate's migration does.
+// Renovate's MatchManagersMigration does: it renames the exact entry regex alone, so a negated !regex stays
+// !regex and excludes nothing.
 func renovateLegacyManagerName(text string) string {
-	body, negated := strings.CutPrefix(text, "!")
-	if body != renovateLegacyRegexManager {
-		return text
+	if text == renovateLegacyRegexManager {
+		return renovateCustomRegexManager
 	}
 
-	if negated {
-		return "!" + renovateCustomRegexManager
-	}
-
-	return renovateCustomRegexManager
+	return text
 }
 
 // renovateIsMatcherKey reports whether a packageRule key selects something in Renovate: every match* key, and
@@ -436,11 +505,98 @@ func renovateIsMatcherKey(key string) bool {
 	return strings.HasPrefix(key, "match") || strings.HasPrefix(key, "exclude")
 }
 
-// renovateDisabledUpdateTypes returns the update-type objects of one object (the top level, the manager-level
-// regex object or a packageRule) that set enabled: false, each as "<name>.enabled: false", in the order of
+// renovateUnreadRuleSettings are the packageRule keys this check cannot read, which it reports whether or not
+// the rule selects a pin: force, whose forced settings it does not evaluate; extends, a preset expansion it
+// does not do; and a nested packageRules, whose rules it does not fold.
+var renovateUnreadRuleSettings = []string{"force", "extends", "packageRules"}
+
+// renovateUnreadRuleKeys returns the keys of renovateUnreadRuleSettings a packageRule sets, in that order.
+func renovateUnreadRuleKeys(object map[string]any) []string {
+	var keys []string
+
+	for _, key := range renovateUnreadRuleSettings {
+		if _, ok := object[key]; ok {
+			keys = append(keys, key)
+		}
+	}
+
+	return keys
+}
+
+// renovateDisablingPresets are the presets that switch updating off for a reason of their own, which this
+// check reports rather than expands wherever an extends names one.
+var renovateDisablingPresets = []string{
+	":disableRenovate",
+	":disableDigestUpdates",
+	":disableDomain",
+	":disableHost",
+}
+
+// renovateDisablingPreset returns the first extends entry that names one of renovateDisablingPresets, by its
+// short name or its default: name, with or without arguments.
+func renovateDisablingPreset(presets []string) (string, bool) {
+	for _, preset := range presets {
+		name, _, _ := strings.Cut(preset, "(")
+		if rest, ok := strings.CutPrefix(name, "default:"); ok {
+			name = ":" + rest
+		}
+
+		if slices.Contains(renovateDisablingPresets, name) {
+			return preset, true
+		}
+	}
+
+	return "", false
+}
+
+// renovateExtendsFinding reads the extends of one object (the top level, the manager-level regex object or a
+// regex customManagers entry) and returns a finding when its value cannot be read or names a preset of
+// renovateDisablingPresets, with the presets it names.
+func renovateExtendsFinding(object map[string]any, label string) ([]string, string) {
+	value, ok := object["extends"]
+	if !ok {
+		return nil, ""
+	}
+
+	presets, err := parseRenovateExtends(value)
+	if err != nil {
+		return nil, fmt.Sprintf("%s: this test cannot read %sextends: %v, so whether it switches a pinned dependency off cannot be checked (CLAUDE.md rule 7, issue #981)",
+			renovateConfigPath, label, err)
+	}
+
+	if preset, ok := renovateDisablingPreset(presets); ok {
+		return presets, fmt.Sprintf("%s: this test cannot read %sextends: it names the preset %s, which switches updating off and which this test does not expand, so which pins it switches off cannot be checked (CLAUDE.md rule 7, issue #981)",
+			renovateConfigPath, label, preset)
+	}
+
+	return presets, ""
+}
+
+// renovateDisabledUpdateTypes returns the update-type objects of one object (the top level or the
+// manager-level regex object) that set enabled: false, each as "<name>.enabled: false", in the order of
 // renovateUpdateTypeSettings, and an error for the first one this check cannot read.
 func renovateDisabledUpdateTypes(object map[string]any) ([]string, error) {
+	settings, err := renovateUpdateTypes(object)
+	if err != nil {
+		return nil, err
+	}
+
 	var names []string
+
+	for _, setting := range settings {
+		if !setting.enabled {
+			names = append(names, setting.String())
+		}
+	}
+
+	return names, nil
+}
+
+// renovateUpdateTypes returns the update-type objects of one object that set enabled, true or false, in the
+// order of renovateUpdateTypeSettings, and an error for the first one this check cannot read. A packageRule's
+// settings fold in document order by name, as enabled does.
+func renovateUpdateTypes(object map[string]any) ([]renovateUpdateType, error) {
+	var settings []renovateUpdateType
 
 	for _, name := range renovateUpdateTypeSettings {
 		value, ok := object[name]
@@ -453,26 +609,26 @@ func renovateDisabledUpdateTypes(object map[string]any) ([]string, error) {
 			return nil, fmt.Errorf("%s holds %T, no object", name, value)
 		}
 
-		enabled, _, err := renovateEnabled(setting)
+		enabled, set, err := renovateEnabled(setting)
 		if err != nil {
 			return nil, fmt.Errorf("%s's %w", name, err)
 		}
 
-		if !enabled {
-			names = append(names, name+".enabled: false")
+		if set {
+			settings = append(settings, renovateUpdateType{name: name, enabled: enabled})
 		}
 	}
 
-	return names, nil
+	return settings, nil
 }
 
-// renovateSettingRules returns the packageRules that set enabled or switch the pins they select off another
-// way (an update-type object with enabled: false, an ignoreDeps), in document order, with one finding per
-// disabling rule whose matchers this check cannot read: a matcher key it does not read, a matcher value that
-// is no array of strings, or an entry that does not read. An enabling rule it cannot read is left out, which
-// can only keep a dependency disabled that the rule would have enabled, so the check reports more, never
-// less. A packageRules that is no array, a rule that sets force and a rule whose settings do not read are
-// findings too.
+// renovateSettingRules returns the packageRules that set enabled or an update type's enabled, or switch the
+// pins they select off another way (an ignoreDeps), in document order, with one finding per disabling rule
+// whose matchers this check cannot read: a matcher key it does not read, a matcher value that is no array of
+// strings, or an entry that does not read. An enabling rule it cannot read is left out, which can only keep a
+// dependency disabled that the rule would have enabled, so the check reports more, never less. A
+// packageRules that is no array, an entry that is no object, a rule that sets force, extends or a nested
+// packageRules, and a rule whose settings do not read are findings too.
 func renovateSettingRules(doc map[string]any) ([]renovateSettingRule, []string) {
 	value, present := doc["packageRules"]
 
@@ -491,17 +647,22 @@ func renovateSettingRules(doc map[string]any) ([]renovateSettingRule, []string) 
 			renovateConfigPath, description, err))
 	}
 
-	for _, entry := range entries {
+	for i, entry := range entries {
 		object, ok := entry.(map[string]any)
 		if !ok {
+			findings = append(findings, fmt.Sprintf("%s: this test cannot read the packageRules entry %d: it holds %T, no object, so whether it switches a pinned dependency off cannot be checked (CLAUDE.md rule 7, issue #981)",
+				renovateConfigPath, i, entry))
+
 			continue
 		}
 
 		description := renovateRuleDescription(object)
 
-		if _, ok := object["force"]; ok {
-			findings = append(findings, fmt.Sprintf("%s: the packageRule %q sets force, which this test cannot read, so which pins it switches off cannot be checked: set what it forces without force (CLAUDE.md rule 7, issue #981)",
-				renovateConfigPath, description))
+		if unreadKeys := renovateUnreadRuleKeys(object); len(unreadKeys) > 0 {
+			for _, key := range unreadKeys {
+				findings = append(findings, fmt.Sprintf("%s: the packageRule %q sets %s, which this test cannot read, so which pins it switches off cannot be checked: write the rule without %s (CLAUDE.md rule 7, issue #981)",
+					renovateConfigPath, description, key, key))
+			}
 
 			continue
 		}
@@ -513,7 +674,7 @@ func renovateSettingRules(doc map[string]any) ([]renovateSettingRule, []string) 
 			continue
 		}
 
-		updateTypes, err := renovateDisabledUpdateTypes(object)
+		updateTypes, err := renovateUpdateTypes(object)
 		if err != nil {
 			unread(description, err)
 
@@ -538,7 +699,7 @@ func renovateSettingRules(doc map[string]any) ([]renovateSettingRule, []string) 
 			ignoreDeps:  ignoreDeps,
 		}
 
-		if !set && !rule.disables() {
+		if !set && len(updateTypes) == 0 && !rule.disables() {
 			continue
 		}
 
@@ -614,10 +775,11 @@ type renovatePaths struct {
 }
 
 // ignores returns the first entry that leaves the file out: Renovate ignores a file when an entry is a
-// substring of its path or a glob that matches it, a negated glob matching every file it does not.
+// substring of its path or a glob that matches it, a negated glob matching every file it does not. Renovate
+// runs the substring test on every entry, a negated one's text, its ! included, too.
 func (p renovatePaths) ignores(file string) (string, bool) {
 	for _, entry := range p.entries {
-		if !entry.negated && strings.Contains(file, entry.text) {
+		if strings.Contains(file, entry.text) {
 			return entry.text, true
 		}
 
@@ -711,6 +873,10 @@ func readRenovateSwitches(doc map[string]any) (renovateSwitches, []string) {
 				unread("the manager-level regex object's packageRules", errors.New("Renovate reads no packageRules there"))
 			}
 
+			if _, finding := renovateExtendsFinding(object, "the manager-level regex object's "); finding != "" {
+				findings = append(findings, finding)
+			}
+
 			findings = append(findings, switches.readPathSettings(object, " of the manager-level regex object", "the manager-level regex object's ")...)
 		}
 	}
@@ -731,18 +897,16 @@ func readRenovateSwitches(doc map[string]any) (renovateSwitches, []string) {
 
 	switches.ignorePaths = append(switches.ignorePaths, renovatePaths{of: " of Renovate's default ignorePaths", entries: mustRenovatePaths(renovateDefaultIgnorePaths)})
 
-	if value, ok := doc["extends"]; ok {
-		presets, err := parseRenovateExtends(value)
-		if err != nil {
-			unread("the top-level extends", err)
-		}
+	presets, extendsFinding := renovateExtendsFinding(doc, "the top-level ")
+	if extendsFinding != "" {
+		findings = append(findings, extendsFinding)
+	}
 
-		if i := slices.IndexFunc(presets, func(preset string) bool { return slices.Contains(renovateIgnoreModulesAndTestsPresets, preset) }); i >= 0 {
-			switches.ignorePaths = append(switches.ignorePaths, renovatePaths{
-				of:      fmt.Sprintf(" of the :ignoreModulesAndTests preset, which extends brings in by naming %s", presets[i]),
-				entries: mustRenovatePaths(renovateIgnoreModulesAndTestsPaths),
-			})
-		}
+	if i := slices.IndexFunc(presets, func(preset string) bool { return slices.Contains(renovateIgnoreModulesAndTestsPresets, preset) }); i >= 0 {
+		switches.ignorePaths = append(switches.ignorePaths, renovatePaths{
+			of:      fmt.Sprintf(" of the :ignoreModulesAndTests preset, which extends brings in by naming %s", presets[i]),
+			entries: mustRenovatePaths(renovateIgnoreModulesAndTestsPaths),
+		})
 	}
 
 	return switches, findings
@@ -820,9 +984,12 @@ func readDisabledCustomManagers(doc map[string]any) (map[string]bool, []string) 
 
 	var findings []string
 
-	for _, entry := range entries {
+	for i, entry := range entries {
 		object, ok := entry.(map[string]any)
 		if !ok {
+			findings = append(findings, fmt.Sprintf("%s: this test cannot read the customManagers entry %d: it holds %T, no object, so whether it switches a pinned dependency off cannot be checked (CLAUDE.md rule 7, issue #981)",
+				renovateConfigPath, i, entry))
+
 			continue
 		}
 
@@ -831,6 +998,10 @@ func readDisabledCustomManagers(doc map[string]any) (map[string]bool, []string) 
 		}
 
 		description, _ := object["description"].(string)
+
+		if _, finding := renovateExtendsFinding(object, fmt.Sprintf("the customManagers entry %q's ", description)); finding != "" {
+			findings = append(findings, finding)
+		}
 
 		enabled, _, err := renovateEnabled(object)
 		if err != nil {
@@ -936,13 +1107,19 @@ func digestDisabledFindings(t *testing.T, doc map[string]any, exceptions map[str
 
 	disabled := map[string]bool{}
 
-	for _, dep := range digestDependencies(t, managers, files) {
+	deps, depFindings := digestDependencies(t, managers, files)
+	findings = append(findings, depFindings...)
+
+	for _, dep := range deps {
 		by := switches.reasons(dep)
 
-		// The last matching rule that sets enabled decides, as Renovate merges packageRules in order.
-		// An update-type object with enabled: false or an ignoreDeps that names the dependency switches it off
-		// in every rule that selects it.
+		// The last matching rule that sets enabled decides, as Renovate merges packageRules in order, and so
+		// does the last matching rule that sets an update type's enabled, name by name. An ignoreDeps that
+		// names the dependency switches it off in every rule that selects it.
 		var last *renovateSettingRule
+
+		lastUpdateTypes := map[string]*renovateSettingRule{}
+		updateTypeStates := map[string]bool{}
 
 		for i := range rules {
 			if !rules[i].selects(dep) {
@@ -953,12 +1130,19 @@ func digestDisabledFindings(t *testing.T, doc map[string]any, exceptions map[str
 				last = &rules[i]
 			}
 
-			for _, name := range rules[i].updateTypes {
-				by = append(by, fmt.Sprintf("is disabled by %s of the packageRule %q", name, rules[i].description))
+			for _, updateType := range rules[i].updateTypes {
+				lastUpdateTypes[updateType.name] = &rules[i]
+				updateTypeStates[updateType.name] = updateType.enabled
 			}
 
 			if slices.Contains(rules[i].ignoreDeps, dep.depName) {
 				by = append(by, fmt.Sprintf("is disabled by the ignoreDeps of the packageRule %q, which names it", rules[i].description))
+			}
+		}
+
+		for _, name := range renovateUpdateTypeSettings {
+			if rule, ok := lastUpdateTypes[name]; ok && !updateTypeStates[name] {
+				by = append(by, fmt.Sprintf("is disabled by %s of the packageRule %q", renovateUpdateType{name: name}, rule.description))
 			}
 		}
 
@@ -1005,9 +1189,11 @@ func digestDisabledFindings(t *testing.T, doc map[string]any, exceptions map[str
 
 // digestDependencies returns the dependency of every pin the digest audit finds, in file order: the depName
 // and datasource of each customManager match that reads it — a release asset's or a container image's digest,
-// or a .deb's version beside its digest — and the manager whose match it is. A pin no match reads, or whose
-// match captures no depName, names no dependency here: the audit's own findings already cover it.
-func digestDependencies(t *testing.T, managers []renovateManager, files map[string]string) []digestDependency {
+// or a .deb's version beside its digest — and the manager whose match it is. A pin no match reads names no
+// dependency here: the audit's own findings already cover it. A match that reads a pin but captures no
+// depName or no datasource, which a depNameTemplate or datasourceTemplate fills in after the match, is a
+// finding naming the pin: this check does not expand templates, so it cannot read which dependency that is.
+func digestDependencies(t *testing.T, managers []renovateManager, files map[string]string) ([]digestDependency, []string) {
 	t.Helper()
 
 	names := make([]string, 0, len(files))
@@ -1017,7 +1203,10 @@ func digestDependencies(t *testing.T, managers []renovateManager, files map[stri
 
 	sort.Strings(names)
 
-	var deps []digestDependency
+	var (
+		deps     []digestDependency
+		findings []string
+	)
 
 	for _, name := range names {
 		file := newDigestFile(name, files[name])
@@ -1027,7 +1216,10 @@ func digestDependencies(t *testing.T, managers []renovateManager, files map[stri
 
 		for _, pin := range pins {
 			for _, reader := range pin.dependencyReaders(captures) {
-				if reader.depName == "" {
+				if reader.depName == "" || reader.datasource == "" {
+					findings = append(findings, fmt.Sprintf("%s:%d: this test cannot read the dependency of the %s %s: the customManager %q's match reads it but captures no depName or no datasource (a depNameTemplate or datasourceTemplate fills it in, which this test does not expand), so whether the configuration disables it cannot be checked: capture the depName and the datasource as named groups (CLAUDE.md rule 7, issue #981)",
+						pin.file, pin.line, pin.kind, pin.digest, reader.manager))
+
 					continue
 				}
 
@@ -1045,7 +1237,7 @@ func digestDependencies(t *testing.T, managers []renovateManager, files map[stri
 		}
 	}
 
-	return deps
+	return deps, findings
 }
 
 // dependencyReaders returns the matches that name the pin's dependency: for a .deb pin the ones that read
