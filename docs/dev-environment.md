@@ -2186,7 +2186,7 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   `GOENV=off`), a `GOENV`
   whose name or builtin is split or produced by the shell (`GO''ENV=x`, `$'GOENV'`, `uns''et GOENV`,
   `e''xec -c`, `e''nv -i`), a quoted flag, which the shell unquotes after the rules have read the text
-  (`command env "-i"`, `command env '-i'`, `env "-"`), so no rule for the unquoted flag can refuse it,
+  (`command env "-i"`, `command env '-i'`, `command env "-"`), so no rule for the unquoted flag can refuse it,
   a script or sourced file that sets and exports `GOENV`, removes it or assigns
   `XDG_CONFIG_HOME` itself (`. ./x.env` with an `export` inside; issue #977, held for make by its
   `GOENV=off` and in the VM by the root-owned file), a function or alias whose text names no `go env`
@@ -2230,7 +2230,8 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   a space, `exec -a ` and later ` -c`, `env - `, `env -` and any later `i`, also in a later command
   (`printenv -i`, `rg "env -i" docs/`, `go env -json GOROOT && git status`,
   `rg "env -json" docs/ | grep -i goroot`, and a package path ending in `env` before flags:
-  `go test ./test/devenv -run TestPins`; put the flags first, `go test -run TestPins ./test/devenv`, or
+  `go test ./test/devenv -run TestMakeRecipesAndSubMakesSeeGoEnvOff`; put the flags first,
+  `go test -run TestMakeRecipesAndSubMakesSeeGoEnvOff ./test/devenv`, or
   run `make test`), any text holding `env -` and later ` - ` (`go env -json | cat - out.txt`), `env ` and
   later `-S` and `- ` (`go env GOPATH && git log -S foo -- docs/`), any text holding `--reset-env`
   (`rg -- --reset-env docs/`), any text holding `setpriv ` and later `--res`

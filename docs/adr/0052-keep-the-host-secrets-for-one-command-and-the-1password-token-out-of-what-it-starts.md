@@ -270,7 +270,8 @@ the switch on the host) are milestone 2.
   ` -c`, `env - ` (a lone dash after any word ending in `env`), `env -` and any later `i`, also in a later
   command (`printenv -i`, `rg "env -i" docs/`, `go env -json GOROOT && git status`,
   `rg "env -json" docs/ | grep -i goroot`, and a package path ending in `env` before flags:
-  `go test ./test/devenv -run TestPins`, which runs as `go test -run TestPins ./test/devenv` or under
+  `go test ./test/devenv -run TestMakeRecipesAndSubMakesSeeGoEnvOff`, which runs as
+  `go test -run TestMakeRecipesAndSubMakesSeeGoEnvOff ./test/devenv` or under
   `make test`), any text holding `env -` and later ` - ` (`go env -json | cat - out.txt`), `env `
   and later `-S` and `- ` (`go env GOPATH && git log -S foo -- docs/`), any text holding `--reset-env`
   (`rg -- --reset-env docs/`), any text holding `setpriv ` and later `--res`
@@ -285,7 +286,7 @@ the switch on the host) are milestone 2.
   the two-space and tab spellings. Out of reach, as for `GOFLAGS`: the name or the builtin split or
   produced by the shell (`GO''ENV=x`, `$'GOENV'`, `uns''et GOENV`, `e''xec -c`, `e''nv -i`), a quoted
   flag, which the shell unquotes after the matcher has read the text (`command env "-i"`,
-  `command env '-i'`, `env "-"`), so no rule written for the unquoted flag can refuse it, a script or
+  `command env '-i'`, `command env "-"`), so no rule written for the unquoted flag can refuse it, a script or
   sourced file that sets and exports `GOENV`, removes it or assigns `XDG_CONFIG_HOME`, a function or alias
   whose text names neither, a shell profile edited to export them, and a runner that clears or replaces
   the environment under another name: an interpreter's exec with an environment of its own
