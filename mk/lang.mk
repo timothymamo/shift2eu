@@ -47,7 +47,9 @@ export GOTOOLCHAIN
 # the same where that file is absent (CI, a laptop). It is an override, so no value of the caller's, from the
 # environment or the command line, reaches a recipe, and exported, so it reaches every recipe, sub-make, the
 # scripts under dev/ and the go commands ci/sitebuild runs. Nothing make runs needs a go env file: what it sets for
-# the go command, it sets in the environment (GOTOOLCHAIN above, make lint's GOFLAGS).
+# the go command, it sets in the environment (GOTOOLCHAIN above, make lint's GOFLAGS). The cost for a caller: a
+# setting a developer keeps in a go env file (GOPROXY, GOPRIVATE, GOFLAGS, GOMODCACHE) no longer reaches make's go
+# commands; put it in the environment instead.
 override GOENV := off
 export GOENV
 
