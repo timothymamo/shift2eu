@@ -981,6 +981,16 @@ var claudeProjectAllowedCommands = []string{
 	// GOFLAGS` row does.
 	"go env GOENV",
 	"go env -json GOENV",
+	// The rest of the reads the rules for the cleared environment must leave alone (issue #977, the auditor's
+	// finding on round 3): a rule for the dash that clears has to read it as a word of its own (`Bash(*env - *)`),
+	// and none of these holds one - `go env -json` and `go env GOPATH GOMODCACHE` print the go command's own
+	// configuration and paths, where the dash starts the flag `-json`. A rule widened to the name alone
+	// (`Bash(*env*)`) would refuse those reads too, which is why these rows stay.
+	"go env -json",
+	"go env GOPATH GOMODCACHE",
+	// The ordinary read beside them (issue #977): the rules for `setpriv --reset-env` and for the `set` options name
+	// their own flags, so a rule widened to the letters `set -` or to `-s` must not reach the diff stat the roles run.
+	"git diff --stat",
 	"grep GOENV docs",
 	"rg -n GOENV docs/",
 	"git log -S GOENV --oneline",
@@ -1942,6 +1952,34 @@ var claudeProjectGoEnvSetCommands = []string{
 	`command env -i go test ./...`,
 	`command env -i HOME=/tmp/h go test ./...`,
 	`command env --ignore-environment go test ./...`,
+	// The same clearing in the spellings the auditor's round 3 found refused by nothing (issue #977): `env` is not
+	// always the line's first word (`command env ...`, `nice env ...`, `timeout 60 env ...`), so `Bash(env *)` names
+	// no word of them, and the flag that clears comes in clusters and cut short: `env -` clears with the dash alone,
+	// `-vi` and `-iv` spell the same `-i` beside `-v`, `-u FOO -i` unsets a variable beside it, `--ignore-e` is
+	// `--ignore-environment` cut short, `env -S'...'` splits the string into the arguments that clear, and
+	// `setpriv --reset-env` clears with no `env` on the line at all. The rules stay narrow: `Bash(*env - *)`
+	// refuses the dash that is a word of its own and leaves the `go env -json` reads alone, and `Bash(*env -*i*)`
+	// the clusters that spell the `-i` (its `-vi`, `-iv`, `-u FOO -i`, `-S'-i ...'` and the cut `--ignore-e`),
+	// while `Bash(*--reset-env*)` reaches `setpriv`'s flag. A rule written as `Bash(*env -)` refuses none of them,
+	// since it reads no `*` past the dash. Each row names a spelling a rule has to reach, not a rule.
+	`command env - HOME=/tmp/h go test ./...`,
+	`command env -vi HOME=/tmp/h go test ./...`,
+	`command env -iv HOME=/tmp/h go test ./...`,
+	`command env -u FOO -i HOME=/tmp/h go test ./...`,
+	`command env --ignore-e HOME=/tmp/h go test ./...`,
+	`command env -S'-i HOME=/tmp/h go test ./...'`,
+	`nice env -i HOME=/tmp/h go test ./...`,
+	`timeout 60 env - HOME=/tmp/h go test ./...`,
+	`setpriv --reset-env go test ./...`,
+	// The whitespace spellings of the two rules above (issue #977's round-3 audit, the low finding): Claude Code reads
+	// every run of two or more spaces and every tab as one space in the rule and in the command
+	// (claudeCollapseWhitespace, the pinned 2.1.336), so the space-written rules `Bash(*exec -c*)` and
+	// `Bash(*env -i*)` refuse these rows as surely as their one-space siblings. A rule written with two spaces or a
+	// tab refuses nothing the one-space rule does not, which is why the rows pin the matcher's normalisation and not
+	// a rule of their own.
+	`exec  -c go test ./...`,
+	"exec\t-c go test ./...",
+	`command env  -i go test ./...`,
 	// GOENV through the other variable alone: with no GOENV to read, the go command's default file is
 	// `$XDG_CONFIG_HOME/go/env`, so an assignment of XDG_CONFIG_HOME points it at a file of the role's own as surely as
 	// a GOENV does - in front of a command, after an `export`, beside other words. One rule, `Bash(*XDG_CONFIG_HOME*=*)`,
