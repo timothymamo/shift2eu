@@ -2130,9 +2130,12 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   `GOENV+=`, `${GOENV:=...}`, `xargs -I{} env GOENV={}`), and so is `GOENV` after `export `, `read `,
   `printf ... -v`, `declare `, `typeset `, `local `, `eval ` or `xargs `, or after `for ` or `select ` as a
   loop variable. `go env GOENV` and `go env -json GOENV` stay allowed. `XDG_CONFIG_HOME` and `HOME` move the
-  default go env file only when `GOENV` is unset: the VM sets it, and removing it is refused too (`GOENV`
-  after `unset `, a `-u` such as `env -u`, `--unset`, `mapfile ` or `readarray `, which reassign it and drop
-  its export, or `getopts `), and so is any text holding `XDG_CONFIG_HOME` and later a `=`. A `HOME`
+  default go env file only when `GOENV` is unset: the VM sets it, and removing it by name is refused too
+  (`GOENV` after `unset `, a `-u` such as `env -u`, `env -uGOENV` or `env --unset=GOENV`, `mapfile ` or
+  `readarray `, which reassign it and drop its export, or `getopts `), so is removing it with the whole
+  environment, after which a `HOME` beside it moves the default file (`exec -c`, `exec -lc`, `exec -a x -c`,
+  `env -i` and `env --ignore-environment`, also behind `command`), and so is any text holding
+  `XDG_CONFIG_HOME` and later a `=`. A `HOME`
   assignment is not refused, since a rule for it would refuse every command that names a home of its own:
   where `GOENV` is absent (a CI runner, a laptop), a role's own command can still move the default file
   through `HOME`, and make's `GOENV=off` holds for make there. `rg XDG_CONFIG_HOME docs/`,
@@ -2163,10 +2166,12 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   boundary: an allowed `go test` or `make test` still runs code the agent writes, and a quote pair with a
   character inside the flag, `$'...'`, a variable or a command substitution still reaches the flag, the bypass
   class ADR 0052 accepts; so do a quoted subcommand (`go 'env' -w`), a `HOME` that moves the default
-  go env file where `GOENV` is absent (a CI runner, a laptop; with the VM's `GOENV` it is inert, and
-  removing `GOENV` is refused), a `GOENV` whose name is split or produced by the shell (`GO''ENV=x`,
-  `$'GOENV'`) or that a script or sourced file sets and exports itself (`. ./x.env` with an `export`
-  inside; issue #977, held for make by its `GOENV=off` and in the VM by the root-owned file), a function or alias whose text names no `go env`
+  go env file where `GOENV` is absent (a CI runner, a laptop; with the VM's `GOENV` it is inert, since
+  removing `GOENV` by name and clearing the environment with `exec -c` or `env -i` are refused), a `GOENV`
+  whose name or builtin is split or produced by the shell (`GO''ENV=x`, `$'GOENV'`, `uns''et GOENV`,
+  `e''xec -c`), a script or sourced file that sets and exports `GOENV`, removes it or assigns
+  `XDG_CONFIG_HOME` itself (`. ./x.env` with an `export` inside; issue #977, held for make by its
+  `GOENV=off` and in the VM by the root-owned file), a function or alias whose text names no `go env`
   (`f(){ go "$@"; }; GOFLAGS=-w f env CC=x`), a shell profile (`~/.bashrc`, `~/.profile`) edited to export
   `GOFLAGS`, `GOENV` or `XDG_CONFIG_HOME`, allexport switched on by an option spelling or cluster, which no
   `*` glob can tell from the `a` of `pipefail` in `set -euo pipefail` (`set -ua && ...`, `set -e -a;`,
@@ -2203,8 +2208,11 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   `GOENV` after the letters `export `, `read `, `declare `, `typeset `, `local `, `eval `, `printf ... -v`,
   `xargs `, `for `, `select `, `unset `, `mapfile `, `readarray `, `getopts `, `--unset` or any `-u`
   (`git commit -m "thread GOENV"`, `GOTOOLCHAIN=local go env GOENV`, `printf -v msg '%s' GOENV`,
-  `sort -u GOENV.txt`, `git log -u -S GOENV`), and any text holding `XDG_CONFIG_HOME` and later a `=`,
-  also in a later command (`rg XDG_CONFIG_HOME docs/ && go test -run=TestX ./...`).
+  `sort -u GOENV.txt`, `git log -u -S GOENV`), any text holding `exec -c`, `exec -` and later a `c` before
+  a space, `exec -a ` and later ` -c`, `env -i` (`printenv -i`, `rg "env -i" docs/`) or `env ` and later
+  `--ignore-environment`, and any text holding `XDG_CONFIG_HOME` and later a `=`, also in a later command
+  (`rg XDG_CONFIG_HOME docs/ && go test -run=TestX ./...`); `find . -type f -exec wc -c {} +` and
+  `find . -name '*.go' -exec grep -c GOENV {} +` stay allowed.
   Run the same test or build through
   `make` or rewrite the pattern, and pass such text by file: `git commit -F <file>`,
   `gh pr create --body-file <file>`, `dot-agent-deck work-done --task-file <file>`, a pattern file for `rg -f`.
