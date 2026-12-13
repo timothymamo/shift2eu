@@ -247,18 +247,26 @@ the switch on the host) are milestone 2.
   `go env GOENV && go test -run=TestX ./...`), and the setter rules any text naming `GOENV` after their
   words (`GOTOOLCHAIN=local go env GOENV`, `printf -v msg '%s' GOENV`, a commit message "thread GOENV"):
   such text goes by file. `XDG_CONFIG_HOME` and `HOME` move the default go env file only when `GOENV` is
-  unset. The VM sets `GOENV`, and further rules refuse removing it (`Bash(*unset *GOENV*)`,
-  `Bash(*-u *GOENV*)`, `Bash(*-u*GOENV*)` and `Bash(*--unset*GOENV*)` for `unset`, `env -u` and
-  `env --unset`; `Bash(*mapfile *GOENV*)` and `Bash(*readarray *GOENV*)`, which reassign it and drop its
-  export; `Bash(*getopts *GOENV*)`, which assigns it with no `=`) and assigning `XDG_CONFIG_HOME`
+  unset. The VM sets `GOENV`, and further rules refuse removing it by name (`Bash(*unset *GOENV*)` for
+  `unset`, `Bash(*-u*GOENV*)` for `env -u`, `env -uGOENV` and `env --unset=GOENV`;
+  `Bash(*mapfile *GOENV*)` and `Bash(*readarray *GOENV*)`, which reassign it and drop its export;
+  `Bash(*getopts *GOENV*)`, which assigns it with no `=`), removing it with the whole environment
+  (`Bash(*exec -c*)`, `Bash(*exec -*c *)` and `Bash(*exec -a * -c*)` for `exec -c`, `exec -lc` and
+  `exec -a x -c`; `Bash(*env -i*)` and `Bash(*env *--ignore-environment*)` for `env -i`, also behind
+  `command`), after which a `HOME` beside it moves the default file, and assigning `XDG_CONFIG_HOME`
   (`Bash(*XDG_CONFIG_HOME*=*)`). A `HOME` assignment is not refused, since a rule for it would refuse every
   command that names a home of its own: where `GOENV` is absent (a CI runner, a laptop), a role's own
   command can still move the default file through `HOME`, and make's `GOENV=off` holds for make there.
   These rules refuse some ordinary text on purpose: any `-u` before `GOENV` (`sort -u GOENV.txt`,
-  `git log -u -S GOENV`), any `unset`, `mapfile`, `readarray` or `getopts` before it, also in a
-  commit message, and any text holding `XDG_CONFIG_HOME` and later a `=`, also in a later command
-  (`rg XDG_CONFIG_HOME docs/ && go test -run=TestX ./...`); `rg XDG_CONFIG_HOME docs/`,
-  `echo $XDG_CONFIG_HOME` and `echo $HOME` stay allowed. Out of reach, as for `GOFLAGS`: the name split or
-  produced by the shell (`GO''ENV=x`, `$'GOENV'`), a script or sourced file that sets and exports it, a
-  function or alias whose text names neither, and a shell profile edited to export it. Such a bypass changes the go command of the command that sets it; the shared file every role's go
-  command reads is the VM's root-owned one, which no role can write, and make's go commands read none.
+  `git log -u -S GOENV`), any `unset`, `mapfile`, `readarray` or `getopts` before it, also in a commit
+  message, any text holding `exec -c`, `exec -` and later a `c` before a space, `exec -a ` and later
+  ` -c`, `env -i` (`printenv -i`, `rg "env -i" docs/`) or `env ` and later `--ignore-environment`, and any
+  text holding `XDG_CONFIG_HOME` and later a `=`, also in a later command
+  (`rg XDG_CONFIG_HOME docs/ && go test -run=TestX ./...`); `find . -type f -exec wc -c {} +`,
+  `find . -name '*.go' -exec grep -c GOENV {} +`, `rg XDG_CONFIG_HOME docs/`, `echo $XDG_CONFIG_HOME` and
+  `echo $HOME` stay allowed. Out of reach, as for `GOFLAGS`: the name or the builtin split or produced by
+  the shell (`GO''ENV=x`, `$'GOENV'`, `uns''et GOENV`, `e''xec -c`), a script or sourced file that sets and
+  exports `GOENV`, removes it or assigns `XDG_CONFIG_HOME`, a function or alias whose text names neither,
+  and a shell profile edited to export them. Such a bypass changes the go command of the command that sets
+  it; the shared file every role's go command reads is the VM's root-owned one, which no role can write, and
+  make's go commands read none.

@@ -17,6 +17,10 @@
   the same installed wrapper, whose first argument names the role (issue #779; see "Amendment: the wrapper
   serves the tester and the reviewer", and
   [ADR 0054](0054-run-the-reviewer-on-deepseek-the-releaser-on-haiku-and-the-ai-reviewer-on-sonnet.md))
+- Amended: 2026-12-13, the three layers that keep a go env file to one role (the VM's root-owned `GOENV` file,
+  `mk/lang.mk`'s `GOENV=off` and `.claude/settings.json`'s rules refusing setting, removing or clearing `GOENV`)
+  are recorded in [ADR 0052](0052-keep-the-host-secrets-for-one-command-and-the-1password-token-out-of-what-it-starts.md)'s
+  issue #977 amendment (issue #977)
 
 ## Context
 
