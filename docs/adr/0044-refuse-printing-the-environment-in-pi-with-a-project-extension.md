@@ -344,9 +344,10 @@ Consequences of the amendment:
   itself, since nothing but those patterns protects it. Separating them needs a separate uid or the egress
   stage.
 - The patterns are lexical, and a single bash command can still get past them: by quoting or globbing a
-  folder name the patterns do not foresee (`~/.conf''ig/shi*`), or through a symlink, since the file tools'
-  checks resolve `~`, `..` and the working directory but not symlinks (no `realpath`, round 3's audit,
-  finding N-2; left as is, a second layer). A login shell with a fresh environment drops the marker without
+  folder name the patterns do not foresee (`~/.conf''ig/shi*`), or through a symlink, since the read, grep and
+  find tools' checks resolve `~`, `..` and the working directory but not symlinks (no `realpath`, round 3's
+  audit, finding N-2; left as is, a second layer). The write and edit tools do resolve links for
+  `~/.config/go` and the systemd user directories (issue #957, rounds 3 and 6 below). A login shell with a fresh environment drops the marker without
   naming it (`exec -c bash -l`, `sudo -i`, `su -l`, `ssh localhost`): the common spellings are refused,
   others are not: `ssh localhost`, `sudo -u <the same user> bash -l`, a GNU long-option abbreviation
   (`env --ignore`, `su --log`), an option after the operand (`su x -l`) or after an option with a value
@@ -840,7 +841,9 @@ not hold, and patterns that took seconds on a command of the length the extensio
   `'g'` repeated 10.8 s, `systemctl ` repeated 0.62 s, `systemctl ${` repeated 0.55 s, `make ` repeated 0.13 s;
   outside the test, `&` repeated 30.5 s and `"`, `;`, a backtick, `(` or `{` repeated 17 to 20 s. After it, on a
   machine at load average 38 on 8 CPUs: 87 to 136 ms, 33 to 42 ms, 33 to 35 ms, 56 to 80 ms, 62 to 72 ms and 11 to
-  15 ms, and 49 to 121 ms for the separators outside the test.
+  15 ms, and 49 to 121 ms for the separators outside the test. *Superseded by the 2026-12-11 amendment (issue
+  #939) below: the test is `TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes`, which holds each command's
+  answer and no time, and the cost bound is a static shape check.*
 - **Why it was quadratic, and the fix.** Each pattern is tried from every position, and an attempt that starts at
   a separator walked on to the end of the line:
   - the command word's path prefix `(\S*/)?` read every following non-space character looking for a `/`. It is
@@ -976,7 +979,8 @@ still allowed and claims of `reviewerReason` and this record the list did not ho
   32 ms, `systemctl ` 46 ms, `systemctl ${` 45 ms, `make ` 10 ms, `&` 54 ms, `(` 52 ms, `)` 55 ms, `{` 38 ms, a
   backtick 38 ms, `;` 54 ms, `|` 38 ms, `$(` 29 ms, `""` 49 ms, `sudo ` 23 ms, `git ` 13 ms, `find -exec `
   16 ms, `jq ` 15 ms, `cat ` 12 ms, `otelcol ` 7 ms, `find -exec env ` 22 ms, `$'` 26 ms and `x=` 7 ms: the
-  slowest is under a sixth of the 1000 ms bound. No group repeat exceeds eight.
+  slowest is under a sixth of the 1000 ms bound. No group repeat exceeds eight. *Superseded as a bound by the
+  2026-12-11 amendment (issue #939) below; the figures stay as measured.*
 - **What `reviewerReason` claims.** The list guards the bash tool only. A file write through pi's edit or write
   tool is the reviewer's prompt's to prevent, and `reviewerReason` now says so instead of claiming the list
   keeps the working tree unwritten; it also says that the list matches patterns and so misses some spellings
@@ -1061,7 +1065,8 @@ it is in `reviewerPatterns` and `reviewerReason`, in `.pi/deny-env-printing.json
   `cat ` 9 ms, `make ` 8 ms, `git -` 7 ms, `otelcol ` 5 ms, `git branch ` 4 ms, `x=` 4 ms, `git branch -- `
   4 ms, `git branch --no-` 3 ms, `git branch --merged ` 3 ms, `git branch --abbrev ` 3 ms,
   `git branch --merged main ` 3 ms, `gh repo -R o/r ` 2 ms: the slowest is about a twentieth of the 1000 ms
-  bound. No group repeat exceeds eight. The new shapes (`'/git-`, `git-`, `git -`, `git branch -- `,
+  bound (*superseded as a bound by the 2026-12-11 amendment, issue #939, below; the figures stay as measured*).
+  No group repeat exceeds eight. The new shapes (`'/git-`, `git-`, `git -`, `git branch -- `,
   `git branch --no-`, `git branch --merged `, `git branch --abbrev `, `git branch --merged main `,
   `gh repo -R o/r `) were measured once, by hand: they are not inputs of the 32 KB cost test, so no test
   fails if a later pattern makes one of them slow.
@@ -1516,7 +1521,7 @@ below: the status token pattern is linear now, and its 512-character bound is th
     beside a subscript scanner bounded at 512 characters. Measured at 32 KiB, both lists, Node 26.13.1, the
     most of three runs: `git ` 178 ms (still the slowest), `gh at ` 81 ms, `${BASH_CMDS[` 9 ms,
     `BASH_ALIASES[` 3 ms; `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes` passes with the bound
-    unchanged.
+    unchanged. *Superseded as a bound by the 2026-12-11 amendment (issue #939) below.*
   - `reviewerReason` names each of these, and the sixth round's accepted false refusals below.
   - *Accepted false refusals, sixth round.* For the reviewer: a quoted word of letters and dashes right after
     one of those git group verbs and its options, even a value or a read (`git config -f 'file' --list`,
@@ -1532,7 +1537,8 @@ below: the status token pattern is linear now, and its 512-character bound is th
     is still the costliest (62 ms of `git `); the two new patterns cost at most 8 ms (`hash ` and `alias `
     repeated), the widened git, gh and eight-option patterns at most 2 ms on any input (`git -c `). A first draft of the alias and hash patterns let a quote
     open their match and took 1.4 s on a line of single quotes; their leading class now leaves quotes out.
-    The slowest input is about a ninth of the 1000 ms bound; no group repeat exceeds eight.
+    The slowest input is about a ninth of the 1000 ms bound; no group repeat exceeds eight. *Superseded as a
+    bound by the 2026-12-11 amendment (issue #939) below; the figures stay as measured.*
   - *Still open after issue #815's sixth round* (allowed for the reviewer, no row; each is rated low by the
     final audit because it writes no ref, pull request or VM state, or needs a spelling no review uses, and
     keeping it unmade is the prompt's rule; the general list above, *Still open, and why*, holds too: plain
@@ -1598,7 +1604,8 @@ below: the status token pattern is linear now, and its 512-character bound is th
     74 ms, `git config '` 74 ms, `gh auth ` 65 ms, `gh auth -h x ` 38 ms, `git credential ` 35 ms,
     `git credential -x ` 29 ms, `git -c x credential ` 27 ms, `hash ` 10 ms, `${BASH_CMDS[` 8 ms,
     `BASH_CMDS["]"` 6 ms, `hash -"r` 6 ms. The three patterns this round changes or adds cost at most 8 ms
-    on any of them (`hash ` repeated); no group repeat exceeds eight.
+    on any of them (`hash ` repeated); no group repeat exceeds eight. *Superseded as a bound by the 2026-12-11
+    amendment (issue #939) below; the figures stay as measured.*
   - *Still open after issue #815's seventh round* (allowed for the reviewer, no row; the sixth round's list
     above holds as written):
     - A `hash` cluster with more than sixteen letters, quotes or backslashes before its `p`
@@ -1642,6 +1649,7 @@ below: the status token pattern is linear now, and its 512-character bound is th
     `gh auth status -h x ` 205 ms, `gh auth status ` 144 ms, `make ` 140 ms, `"/usr/bin/git" ` 102 ms,
     `"/` 78 ms, `"/usr/bin/make" ` 31 ms, `"/usr/bin/" ` 27 ms, `'/usr/` 23 ms, `\/` 12 ms. The credential
     pattern costs at most 30 ms on any of them (`gh auth status ` repeated); no group repeat exceeds eight.
+    *Superseded as a bound by the 2026-12-11 amendment (issue #939) below; the figures stay as measured.*
   - *Still open after issue #815's eighth round* (allowed for the reviewer, no row; the sixth and seventh
     rounds' lists above hold as written; both rated low by the last audit):
     - A `BASH_CMDS` or `BASH_ALIASES` subscript over 512 characters inside `${…}`
@@ -1685,7 +1693,8 @@ below: the status token pattern is linear now, and its 512-character bound is th
     80 ms (the shared gh-token pattern 46 ms of it), `gh auth ` 59 ms, `"` 43 ms, single quotes 43 ms,
     `"/bin/bash" -c ` 37 ms, `'"\` 29 ms, `gh auth status -th ` 24 ms, `sudo ` 20 ms, `"bash" -c ` 18 ms,
     `"/usr/bin/sudo" -u x ` 12 ms, `"/usr/bin/timeout" 5 ` 9 ms, `"/usr/bin/xargs" -a f ` 8 ms. No group repeat
-    exceeds eight.
+    exceeds eight. *Superseded as a bound by the 2026-12-11 amendment (issue #939) below; the figures stay as
+    measured.*
   - *Still open after issue #815's ninth round*: no further fix round (the maintainer's stopping rule, 2026-12-02:
     a regex deny list never reaches zero gaps). The sixth, seventh and eighth rounds' lists above hold as written.
     - L1, brace-built commands such as `{/usr/bin/git,push}`: refused by the brace patterns, no gap; noted only.
@@ -1716,7 +1725,8 @@ below: the status token pattern is linear now, and its 512-character bound is th
   66 ms, `gh api x '|' ` 64 ms, `git log '--output' ` 41 ms, every other input 11 ms or less (`read -d '' `
   11 ms, `read -p ` 4 ms, `read ` 3 ms, `printf -v ` 2 ms). The three patterns this round changes or adds
   cost at most 28 ms on any of them; the slowest input is still about a seventh of the 1000 ms bound. No
-  group repeat exceeds eight, and no repeat inside a repeated group exceeds 120.
+  group repeat exceeds eight, and no repeat inside a repeated group exceeds 120. *Superseded as a bound by the
+  2026-12-11 amendment (issue #939) below; the figures stay as measured.*
 - **Measured at the limit, final audit.** Every input of
   `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes` (69) and twelve shapes the final audit's patterns
   read, both lists, Node 26.13.1, the most of three runs at load average 0.3 to 2.6 on 8 CPUs: `git {`
@@ -1728,7 +1738,8 @@ below: the status token pattern is linear now, and its 512-character bound is th
   512 characters from each `git` or `gh` word and then steps back over them, so it is the costliest pattern
   of both lists on a line of git words; the slowest input is about a seventh of the 1000 ms bound. No group
   repeat exceeds eight, and no repeat inside a repeated group exceeds 120 (Go's RE2 refuses a nested count
-  above 1000, which is why the brace pattern's runs between quoted strings stop at 120).
+  above 1000, which is why the brace pattern's runs between quoted strings stop at 120). *Superseded as a bound
+  by the 2026-12-11 amendment (issue #939) below; the figures stay as measured.*
 - **Measured at the limit, third round.** Every input of
   `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes` (62) and fifteen shapes the third round's
   patterns read, both lists, Node 26.13.1, the most of three runs at load average 0.7 to 2.2 on 8 CPUs: `;`
@@ -1737,7 +1748,8 @@ below: the status token pattern is linear now, and its 512-character bound is th
   31 ms, `git -x ` 31 ms, `git -c ` 30 ms, `git a ` 30 ms, `gh a ` 30 ms, `$(` 30 ms, `"$x" ` 28 ms,
   `git ''` 27 ms, `git "x" ` 26 ms, `git 'x' ` 26 ms, `gh co ` 25 ms, `gh cs ` 25 ms, every other input
   24 ms or less (`make v''` 14 ms, `git ${u}` 15 ms, `git a''` 18 ms, `''$x ` 19 ms, `HOME` 3 ms, `export `
-  2 ms). The slowest is about a seventeenth of the 1000 ms bound; no group repeat exceeds eight.
+  2 ms). The slowest is about a seventeenth of the 1000 ms bound; no group repeat exceeds eight. *Superseded as
+  a bound by the 2026-12-11 amendment (issue #939) below; the figures stay as measured.*
 - **Measured at the limit, second round.** Every input of
   `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes` (56) and ten shapes the second round's patterns
   read, both lists, Node 26.13.1, the most of three runs at load average 4.4 to 7 on 8 CPUs: single quotes
@@ -1752,7 +1764,8 @@ below: the status token pattern is linear now, and its 512-character bound is th
   `$GOROOT/` 3 ms). The slowest is about a twentieth of the 1000 ms bound, as before the round; no group
   repeat exceeds eight. `reviewerReason` names the new verbs, the `HOME` and `XDG_CONFIG_HOME` assignments,
   the brace in git's verb, the accepted false refusals (`git clone`, `git init`, `gh attestation download`, any
-  `HOME=` or `XDG_CONFIG_HOME=`), and that a `$VAR/path` command word stays allowed.
+  `HOME=` or `XDG_CONFIG_HOME=`), and that a `$VAR/path` command word stays allowed. *The 1000 ms bound and its
+  test are superseded by the 2026-12-11 amendment (issue #939) below; the figures stay as measured.*
 - **Measured at the limit, first round.** Every input of `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes`, both
   lists, Node 26.13.1, one run at load average 1.6 on 8 CPUs: `;` 50 ms, `&` 50 ms, `(` 48 ms, `)` 48 ms,
   `""` 37 ms, `"` 36 ms, `systemctl ` 34 ms, `systemctl ${` 34 ms, `|` 34 ms, `{` 34 ms, a backtick 33 ms,
@@ -1765,6 +1778,7 @@ below: the status token pattern is linear now, and its 512-character bound is th
   shapes the new patterns read: `{ ` 41 ms, `{a` 25 ms, `e{` 25 ms, `git -C x ` 25 ms, `{a,` 14 ms, `$'x`
   13 ms, `git log x ` 13 ms, `git archive x ` 10 ms, `git hash-object x ` 8 ms, `git config x ` 6 ms,
   `gh pr -R x ` 5 ms. The slowest is about a twentieth of the 1000 ms bound. No group repeat exceeds eight.
+  *Superseded as a bound by the 2026-12-11 amendment (issue #939) below; the figures stay as measured.*
 
 ## Amendment (2026-12-02, issues #819 and #830): pi starts offline, and Claude Code's tab handling is pinned
 
@@ -1806,6 +1820,10 @@ below: the status token pattern is linear now, and its 512-character bound is th
   rounds stay as written. A round that closes or opens a form updates the table with it.
 
 ## Amendment (2026-12-04, issue #866): the 32 KB cost check measures CPU time relative to a reference, and growth
+
+*Superseded by the 2026-12-11 amendment (issue #939) below: no default test measures time, the reference units,
+the per-case bound of 40 units, the per-pattern growth check and `piPatternCostExceptions` are gone, and the cost
+bound is a static shape check with `piPatternShapeExceptions`. Kept as the record of what was measured.*
 
 The rounds above hold both lists at "1000 ms per command" of wall clock over 32 KB. A linear list reached that
 under load with no pattern changed (1090 to 1325 ms), so `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes`
@@ -1857,7 +1875,13 @@ segment past the bound is refused whole, the convention the reviewer list's git 
   `gh auth status ` repeated, which matches at once through `{513}`; there the unbounded pattern was judged and grew
   about fifteenfold (15.3 recorded, 15.6 re-measured). The second matches nothing: `gh auth status`, 160 ` -a` and a
   `;`, repeated, a segment of 481 characters, so it covers the path that backtracks without a match. The bounded
-  pattern costs microseconds in both, stays below that floor, and is not judged.
+  pattern costs microseconds in both, stays below that floor, and is not judged. *Superseded by the 2026-12-11
+  amendment (issue #939) below: `piPatternCostExceptions`, `TestPiPatternCostExceptionsAreInTheList` and
+  `TestPiGhAuthStatusTokenPatternIsLinear` are removed. The regression guard is now a pair of rows in
+  `TestPiPatternSuperLinearShapes` (the pre-#880 pattern refused as unanchored, today's not), and patterns[43] does
+  carry one shape exception, an adjacency finding in its token flag cluster that the rule reads but node measures
+  bounded, since the cluster is the pattern's last item and a segment over 512 bytes matches the `{513}` branch:
+  no longer "no exception".*
 - **Rows.** `TestPiEnvDenyListRefusesPrintingTheEnvironment` holds the bound's edges: the flag after a run of 512 (`-t`,
   `--show-token`, `-ht`) and of 513 (`-t`), and the bare segment of 513 and 600 characters. Three refused rows pin the
   first branch's own cap: `-t` after a run of 509 characters, `--show-token` after 499 and `-ht` after 508, each a
@@ -1867,6 +1891,10 @@ segment past the bound is refused whole, the convention the reviewer list's git 
 After the merge the maintainer runs `make vm-pi-tester`, since the installed copy of the list changes.
 
 ## Amendment (2026-12-05, issue #893): the reference's own growth is a median held between 2 and 8
+
+*Superseded by the 2026-12-11 amendment (issue #939) below: the reference, its growth check and
+`TestPiReferenceGrowthIsLinear` are removed with the measured check. Kept as the record of why the measurement
+failed under load.*
 
 The check of the 2026-12-04 amendment (issue #866) refuses a node on which the reference `(?:'){400}x` does not grow
 about fourfold from 8 KB to 32 KB, with an upper bound of 6. That bound failed `make check` on the VM at 6.21, twice,
@@ -1917,3 +1945,493 @@ update path is now agents-host's: after a merge that changes either refusal file
 merged files into agents-host's copies and runs `make vm-pi-tester` in the project's host folder,
 `~/agents/shift2eu/host`, or rebuilds the VM (CLAUDE.md, Multi-agent workflow; issue #918). The decision
 stands.
+
+## Amendment (2026-12-11, issue #939): a static shape bound replaces the measured cost check
+
+The cost check of the 2026-12-04 and 2026-12-05 amendments (issues #866 and #893) measured every pattern of both
+lists of `.pi/deny-env-printing.json`, `patterns` and `reviewerPatterns`, in node, in CPU time relative to a
+reference match. It failed `make check` twice under load with no pattern changed (issues #866 and #893), and
+CLAUDE.md's Testing section forbids a default test that depends on time. The bound is now a static check of each
+pattern's shape, read with Go's `regexp/syntax` and no clock (`test/architecture/pienvdenycost_test.go`, its
+self-tests in `pienvdenycostgrowth_test.go`). The 32 KB measurement passages of the rounds above and the 1000 ms
+bound they cite stay as the record of what was measured; they no longer describe a check.
+
+- **The rules.** `TestPiEnvDenyPatternsHaveNoSuperLinearShape` refuses, in every pattern of both lists:
+  - *unanchored*: an unbounded repeat a match can reach without a guard, so each start position's attempt can scan
+    to the end. A guard is `^` or a mandatory atom before the repeat with a byte the repeat cannot consume; an atom
+    the start was pinned to but the run can take whole (`git.*token`) is none. The pins are read per alternation
+    path: one branch's guard covers its own attempts only, so `(zy|xq)[^x]*w` is refused for its `zy` path whatever
+    the `xq` path's `x` refuses, and `^(zy|xq)[^x]*w` is accepted;
+  - *nullable*: an unbounded repeat of a body that can match nothing, `(a?)*`;
+  - *nested*: an unbounded repeat inside another one, `(a+)+`, or a variable-length part anywhere in an unbounded
+    repeat's body (a bounded repeat of a variable count, `{1,8}`, or a `?` on a mandatory atom), `(a{1,8})+`,
+    `(a(a{1,8}))+`, `(?:a?a)*`, unless a mandatory atom before or after that part is one its bytes cannot consume
+    (`(a{1,8}b)+` and `('a?')+` are accepted): such a delimiter holds one variable part, delimited from the next
+    iteration, since every iteration then ends (or begins) at a byte the part cannot take; two variable parts of one
+    iteration that can split the same bytes are outside it (blind spot 2 below). A fixed count such as `{512}` is no
+    variable length;
+  - *ambiguous*: an unbounded repeat of alternatives whose first bytes can be the same byte, `(a|a)*`, `(a|ab)*`,
+    read from the pattern's source so the parser's merged form cannot hide a duplicate branch. The group read is
+    the one a quantifier follows or any group an enclosing repeated group holds, so `((a|a))*` and `(x(a|a))*` are
+    refused as `(a|a)*` is;
+  - *adjacent*: two unbounded repeats the same text can be split between with no delimiter between them, read
+    through captures, concatenations and alternation branches, and not through a `?` or a bounded repeat, which the
+    rule takes as one atom (blind spot 3 below). Only a mandatory literal on every path of the text between the two
+    repeats, one of whose bytes the second repeat cannot consume, is a delimiter: an alternation needs it in each
+    branch, and a nullable part holds none (`^[^\n]*x(ya|b)[^y]*z` is refused). A bounded repeat with a maximum of
+    two or more reads its body against itself, since its last iteration ends where the next starts, so `(a+){8}`
+    and `(?:a+){2}` are refused as `a*a*` is (`(?:'[^']*'){0,8}` and the lists' own `){0,8}` groups pass); it reads
+    that body along one path, its last branch's repeat against its first branch's, so one branch's repeat is never
+    paired with another branch's (blind spot 4 below). The text between the two repeats is part of the finding's
+    key, so two pairs whose text between differs are two findings, while two identical pairs, the same two repeats
+    and the same text between them, are one (the limit below);
+  - *unreadable*: a pattern the parser cannot read, refused rather than assumed cheap;
+  - *multiplied runs* (added by round 5 of issue #957, finding AI): two or more bounded runs of one class (a repeat
+    of a fixed or a variable count over a character class or the dot, or the `?` of one) in sequence, whose numbers
+    of lengths multiply past 4096, `[^a]{0,512}[ \t][^a]{0,512}`: one start position tries as many splits as the
+    product, not one run's length. The text between two runs keeps them one sequence where it can be skipped or
+    where every byte it can consume is one the run before it can consume too; a literal the run before it cannot
+    take, or a run whose class shares no byte with it, ends the sequence. A fixed count is no choice, so a product
+    needs two variable runs. The limit, 4096, is 512 times 8: the widest run the lists write beside the widest group
+    repeat the other rules accept. The rule reads no run inside a group a bounded repeat repeats, `([^a]{0,100}){0,8}`
+    (a blind spot of its own), and it bounds the one way bounded runs grow faster than the command; a list that is
+    linear and slow stays unbounded (blind spot 6).
+
+  `TestPiPatternSuperLinearShapes` pins each rule on both sides with patterns of its own, every refused row
+  measured in node under `.scratch/` when it was added (no committed test reads a clock).
+- **The exceptions.** Each exception is one finding (the entry, the rule and the sub-expression the finding
+  prints), recorded in `piPatternShapeExceptions` with its reason and the node measurement behind it (a scratch
+  probe, never a test). `TestPiPatternShapeExceptionsAreRecorded` pins the list at ten findings of eight
+  patterns and each excepted pattern's whole finding list, so a new shape in an excepted pattern fails instead of
+  riding on the recorded one, and a finding that is gone has to leave the list. Four are measured super-linear
+  (quadratic) in node:
+  1. `patterns[6]`, adjacent, the `ps` flag run `[A-Za-z]*e[A-Za-z]*`: about sixteen times its 8 KiB cost at
+     32 KiB, about 0.56 s.
+  2. `reviewerPatterns[0]`, adjacent, the config arm's `-[A-Za-z]*e[A-Za-z]*` cluster: about sixteen times, about
+     0.6 s at 32 KiB.
+  3. `reviewerPatterns[9]`, unanchored, the run after the `git` word and its `(-|options)` group: a command of
+     `$git-` repeated gives every `$` a scan to the end, about 0.18 s at 32 KiB and 0.75 s at 64 KiB. The per-path
+     reading of the unanchored rule found it; the merged pins of the guard's other paths had hidden it.
+  4. `reviewerPatterns[24]`, adjacent, the status arm's `-[A-Za-z]*t[A-Za-z]*` cluster: about sixteen times, about
+     0.6 s at 32 KiB.
+
+  Six are false positives of a rule for that pattern, each linear or bounded in node:
+  5. `patterns[5]`, two findings in the compgen arm, unanchored at its `.*` and adjacent between its blanks and
+     that `.*`: the `-A` literal the arm must find bounds each attempt.
+  6. `patterns[9]`, unanchored, the `pro[^/\s]*` run of the `/proc` path.
+  7. `patterns[43]`, adjacent, the token flag's `t` cluster: the cluster is the pattern's last item, so the first
+     `t` a split finds ends the attempt in a match, and a segment over 512 bytes matches the `{513}` branch instead
+     of the cluster, so no split of the cluster is tried against the text after it (issue #880). The reviewer's gh
+     pattern holds the same cluster with a terminator after it that every split must still match (item 4).
+     This replaces the 2026-12-05 amendment's "no exception" for the pattern.
+  8. `reviewerPatterns[0]`, adjacent, the option cluster `-[A-Za-z]*[dDmMcCfut]\S*`.
+  9. `reviewerPatterns[12]`, unanchored, the `[^\n\}]*` run inside a `${...}`.
+
+  The exact `at` key of each finding is the one `piPatternShapeExceptions` holds; this record names the shapes, not
+  the keys. The four quadratic findings were not caught by the measured check either; follow-up issue #959 tracks
+  them. The three clusters are fixed by writing the first run so that it cannot consume the letter
+  (`[A-DF-Za-df-z]*e[A-Za-z]*`), and `reviewerPatterns[9]`'s run needs a guard its bytes cannot consume; each is a
+  change to `.pi/`, which this issue does not make. A new exception is a decision to record here. *Superseded for
+  items 1 to 4 by the 2026-12-11 amendment (issues #959 and #957) below: the four patterns are rewritten linearly,
+  and the list holds the six false positives only.*
+- **The answers at 32 KB.** The growth commands stay as match and no-match cases in
+  `TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes` (renamed from
+  `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes`), each answered at its full length by Go's `regexp` and by
+  node's `RegExp`, which must agree with each other and with the pinned answer: the verdict only, no clock. The node
+  half skips as the other node checks do.
+- **Removed.** `TestPiQuadraticPatternCheckRefusesAQuadraticPattern`, `TestPiPatternCostExceptionsAreInTheList`,
+  `TestPiGhAuthStatusTokenPatternIsLinear` (its #866 regression guard is now a pair of rows in
+  `TestPiPatternSuperLinearShapes`: the pre-#880 `gh auth status` pattern refused as unanchored, today's not),
+  `TestPiPatternCostRoundsIsOdd`, `TestPiReferenceGrowthIsLinear`, the reference units and `piPatternCostExceptions`,
+  which `piPatternShapeExceptions` replaces.
+- **What the check is, and is not.** The checker is not a decision procedure for node's backtracking. The rules
+  and the rows of `TestPiPatternSuperLinearShapes` are the specification of what it decides; a pattern outside them
+  can still be super-linear and pass. Within the shapes it reads it over-approximates: a finding says the cost can
+  grow faster than the command, never that it does on every command, which is why the false positives above are
+  recorded rather than removed. The shapes known to be outside the rules, as the test file lists them, each with
+  its reason:
+  1. a variable length the parser leaves neither as a `?` nor as a bounded repeat of a variable count: an
+     alternation whose branches differ in length and in first byte does not appear so, because its branches pin
+     the iteration's start byte, which makes the shape linear again (an alternation whose branches can start with
+     the same byte is the ambiguous rule's);
+  2. two variable parts of one iteration of an unbounded repeat that can split the same bytes, `^(?:'a?a?')*$` and
+     `^(?:xa?[ab]?)*$`: the delimiter the nested rule reads ends the iteration and not the split inside it, so an
+     iteration with k>1 ways to split a run gives k^n paths over n iterations, exponential in node;
+  3. an unbounded repeat under a `?` or under a bounded repeat of any count whose body's edge meets a run outside
+     it, `^(a+)?a+!` and `^(?:ba+){0,8}a+!`: the adjacent rule reads the group above the repeat as one atom, so it
+     pairs no repeat inside it with the one beside it, and the split between the two runs is free: quadratic in
+     node, about 16 times the cost for 4 times the length;
+  4. an alternation body of a bounded repeat of two or more, `^(?:a+|b+){2}$`: the rule reads one path through that
+     body, its last branch's repeat against its first branch's, so one branch's repeat is never paired with another
+     branch's, though the split between them is as free: quadratic in node;
+  5. a bounded repeat of a large constant count over a body with variable parts, `((a|ab){100}){100}`: the rules
+     read the one split two iterations of a bounded repeat are between, and no polynomial a constant count
+     multiplies;
+  6. cost that is linear and slow together, the absolute budget of the measured check: nothing here reads a time;
+  7. every shape the rows of `TestPiPatternSuperLinearShapes` do not hold.
+
+  The report has one limit, and it is no exemption: two pairs that hold the same two repeats and the same text
+  between them are one finding, since the finding names the pair and not where in the pattern it stands
+  (`piPatternAdjacentAt`), so an extra identical pair is understated. An excepted pattern's pinned finding list
+  still changes when a pair of a different text appears (`^[A-Za-z]*e[A-Za-z]*e[A-Za-z]*$` makes three pairs and
+  gives two findings, the two at the e's being one, and `^[A-Za-z]*e[A-Za-z]*x[A-Za-z]*$` gives three), so no
+  pattern is accepted because one of its pairs repeats another. The two rows of `TestPiPatternSuperLinearShapes`
+  that name those patterns pin both counts. A shape found later outside the rules is a row and a rule to add, not a claim the check already made.
+- **What is lost.** The absolute cost bound of a whole list over one command (40 reference units, about a second),
+  which bounded a list that is linear but slow; and the engine's own run of a shape the checker accepts: a shape it
+  reads as linear is not measured in node.
+
+## Amendment (2026-12-11, issues #959 and #957): the four quadratic shapes are rewritten, and the go command's hooks are refused
+
+**Issue #959.** The four findings the 2026-12-11 amendment (issue #939) recorded as measured super-linear are
+gone: each pattern is rewritten so that the shape check accepts it with no exception, and every verdict the lists
+gave before stays (the row tables of `test/architecture/pienvdeny*_test.go` and four new 32 KiB cases, `ps ` and a
+run of e's, `git config -` and a run of e's, `gh auth status -` and a run of t's, `$git-` repeated, each with the
+answer the list gave it before the rewrite).
+
+- `patterns[6]`, the `ps` flag run: `[A-Za-z]*e[A-Za-z]*` becomes `[A-Za-df-z]*e[A-Za-z]*`. The first run takes
+  every letter but the lowercase `e` it looks for (uppercase `E` included: `ps Ee`, `ps auxEe` stay refused), so the
+  split is the first `e` and nothing else; the language is the same.
+- `reviewerPatterns[0]`, the config arm: `-[A-Za-z]*e[A-Za-z]*` becomes `-[A-Za-df-z]*e[A-Za-z]*`, the same
+  rewrite (`git config -Ee`, `git config -REe` stay refused). The option cluster's finding of the same pattern stays
+  an exception (a false positive).
+- `reviewerPatterns[24]`, the gh auth status arm: `-[A-Za-z]*t[A-Za-z]*` becomes `-[A-Za-su-z]*t[A-Za-z]*`.
+- `reviewerPatterns[9]`, the run after the git word and its `(-|options)` group: `[^-\s;&|()<>`'"\\]*` becomes
+  `[^-\s;&|()<>`'"\\]{0,512}`. The run must still cross a `$` (`git comm$'it'` stays refused), so excluding the
+  bytes a match can start with would lose rows; bounding it caps each start's scan at 512 bytes. The bound is not
+  free: a word of more than 512 such bytes before the quote it looks for is no longer read, and one command the
+  unbounded run refused is now allowed by every pattern, `git -c;a=b` followed by 513 `a`s and a quote (the other
+  git patterns stop at the `;`). Nothing a git command needs is that long, and the quote it reads for is a spelling
+  of a git word, not a write of its own; the residue is accepted with this record.
+
+`piPatternShapeExceptions` holds seven findings of six patterns, all false positives: the six this rewrite leaves,
+and `patterns[37]`'s, which round 5 below accepts. *Eight findings of seven patterns since round 6 below, which adds
+`reviewerPatterns[22]`'s and records `reviewerPatterns[12]`'s as quadratic and accepted, not a false positive.*
+
+**Issue #957.** An allowed `go test`, `go build`, `go vet` or `go run` runs a program of the command's choosing
+when it carries `-exec`, `-toolexec`, `-vettool`, or the linker's `-extld` or `-extar` behind `-ldflags`, and the
+go command's environment file (`go env -w`, `go env -u`, `~/.config/go/env` by default) carries such a flag to every
+later go command through a `GOFLAGS` line: the same route issue #937 closed in Claude Code's rules (PR #954). Both
+roles run go commands, so five patterns join `patterns`, which the tester and the reviewer both apply (the reviewer
+adds `reviewerPatterns`), and the extension refuses the write tools under `~/.config/go`. *Six since round 3:
+`patterns[62]`, the computed path, joins them (rounds 3 and 4 below).*
+
+The flag's spelling. Between the letters of a flag, of `env` and of the names `GOFLAGS`, `GOENV` and
+`XDG_CONFIG_HOME`, and after the dash, the patterns take any run of quotes, backslashes and `$`
+(`[$'"\\]*`), so `-'exec'`, `-"exec"`, `-e''xec`, `-\exec`, `--exec`, the ANSI-C `-$'exec'` and `-w$''`, and
+`GO\FLAGS=`, `GO''FLAGS=`, `GO"FLAGS"=` are each read as the word bash makes of them. A bare `$` between letters
+(`-e$xec`, an expansion) is refused with them, an accepted false refusal: no role writes one.
+
+The segment. The flag is looked for in a segment of the line after the go word (or the `GOFLAGS=`, or `go env`), and
+a blank, `=`, quote, `{` or `,` stands before its dash, so a brace expansion (`{-exec,x}`, `x{,-exec}`,
+`GOFLAGS={-toolexec=x,}`, `go env {-w,CC=x}`) is read as the words bash expands it into. The segment is up to 512
+bytes that hold no newline, separator or quote, then up to eight pieces, each a quoted string of up to 512 bytes (a
+quoted `|`, `;` or `&` inside it included, `go test -run 'A|B' -exec x`) or a backslash-newline (*or, since rounds 3
+and 4 below, a redirection: `2>&1`, `&>`, `>|`*), followed by up to
+512 more such bytes, then optionally the start of a quoted string read up to 512 bytes inside it (the flag inside a
+quoted value: `-ldflags='-linkmode=external -extld=./x'`, `GOFLAGS='-mod=mod -toolexec=x'`). The pieces nest as
+optional groups, `(piece(piece(...)?)?)?`, rather than repeat: each piece starts with a quote the bytes before it
+cannot hold (a backslash-newline is pinned by the newline, which they cannot hold either), and every repeat is
+bounded, so each start position reads at most a fixed number of bytes, and no group repeat exceeds the bound of
+eight that `TestPiEnvDenyListPatternsCannotBacktrackWithoutBound` holds (Go's own parser also refuses a nested
+repeat count over 1000, so a `{0,8}` around a `{0,512}` is no regular expression there). An unquoted separator still
+ends the segment, so `go env GOMODCACHE && wc -w f` and `go build ./... && find . -exec grep x {} +` stay allowed.
+
+- `patterns[57]`, the hook flags on a go command: the word `go` after a command boundary, a `=` (an assignment's
+  value) or a `/` (the go command by its path: `/usr/local/go/bin/go`), quotes or a backslash around its letters
+  allowed, then the segment and one or two dashes and the flag's letters. `X=1 go test -exec x` matches at the `go`.
+  `-extld` and `-extar` are read like the others, so `-ldflags=-extld=x`, `-ldflags '-extar=x'` and
+  `-ldflags='-linkmode=external -extld=./x'` are refused; the prefix match refuses `-extldflags` too, an accepted
+  false refusal.
+- `patterns[58]`, a `GOFLAGS` value: `GOFLAGS=` (`+=`, a quoted or backslashed name too) followed, within the
+  segment, by one of the same flags or by `-w` or `-u` standing alone, the boolean the go command's flag package
+  sets from `GOFLAGS`, so `GOFLAGS=-w go env CC=x` is `go env -w=true CC=x`. The writer flag ends at the end of the
+  line, a blank, `=`, `;`, `&`, `|`, `)`, `,` or `}`, so `export GOFLAGS=-w; go env CC=x` is refused (round 2's
+  review, finding I). Before the dash this pattern also takes `;`, `&` or `|` (inside a quoted value:
+  `GOFLAGS='-mod=mod|-toolexec=x'`, which the go command itself reads as one `-mod` value, refused as a precaution).
+  `export GOFLAGS=-vettool=x` and `GOFLAGS=-toolexec=x make test` are refused as plainly.
+- `patterns[59]`, the writers: the go command as above, up to four of its own options (`-C dir`, `-C=dir`), the
+  word `env`, then the segment and a `-w` or `-u` (one or two dashes) ending as in `patterns[58]`:
+  `go env -w CC=x`, `go env -u GOFLAGS`, `go env -w=true CC=x`, `go -C . env -w CC=x`, and `go env` with a backslash-newline before its `-w`.
+- `patterns[60]`, the file: `.config`, up to eight path segments of up to 100 bytes, then `go`, `/` or `.` runs and
+  `env` (quotes, backslashes and `$` between letters), so a tee, a redirect or a cp into `~/.config/go/env`,
+  `$HOME/.config/go/env`, `~/.config/go/../go/env`, `~/.config/x/../go/env`, `~/.config/go/e"nv"` or
+  `~/.con\fig/go/env` is refused (round 2's audit, finding H), and a read of it too, an accepted false refusal.
+  *Superseded by round 3 (finding N) below: the pattern reads the directory `~/.config/go` itself, not `env`.*
+- `patterns[61]`, the file moved: an assignment to `GOENV` or `XDG_CONFIG_HOME` (`=` or `+=`, quotes or backslashes
+  in the name, behind `export`, `declare -x` or `env` as plainly), since `GOENV=<file>` points every go command at
+  another env file and `XDG_CONFIG_HOME=<dir>` moves the default one to `<dir>/go/env`, both places no path of the
+  list names (round 2's audit, finding C). `go env GOENV` stays allowed: it reads the path and writes nothing.
+- The extension's write and edit tools: a path under `~/.config/go` is refused, the directory rather than `env`
+  alone, so neither a file beside it nor a later relocation within it is a way in (round 2's audit, finding B; PR
+  #954's `Edit(~/.config/go/env)`). A read of the file stays allowed.
+
+What stays allowed, pinned by the allowed table of `pienvdenygohooks_test.go`: `go test ./...`, `go test -run 'X'
+./pkg`, `go build ./...`, `go vet ./...`, `go env GOPATH`, `go env GOFLAGS`, `go env GOENV`, `go env GOWORK`, `go
+env -json`, `go version`, `make test`, `make check`, `GOFLAGS=-mod=mod go test ./...`, `go test -count=1 -race
+./...`, `go test -json ./...`, `go build -trimpath -ldflags=-s ./...`, `go build -ldflags='-s -w' ./...`, `go build
+-o bin/shift2eu ./cmd/shift2eu`, `golangci-lint run ./...`, `go test -run 'A|B' ./...`, `go doc os/exec`, and a test
+name or package path that holds a hook's letters, `go test -run 'TestX/no-exec' ./...` and `go test
+./foo-exec/...`: the flag is read with its dash after a blank, `=`, quote, `{` or `,`, never as letters inside a
+word, and the writers' rule reads `-w` and `-u` after `go env` in one segment, so `go env GOMODCACHE && wc -w f` is
+two segments and allowed. A quoted argument that holds a blank and a hook flag (`go test -run 'x -exec'`) is
+refused, as it was before the segment learnt quotes: the pattern reads into a quoted string to find a flag inside a
+quoted value. Every new pattern passes the shape check with no exception.
+
+What a regex cannot reach, and stays open:
+
+- the segment's bounds (round 2's audit, finding E): a hook flag behind more than 512 unquoted bytes, behind a
+  quoted string over 512 bytes, or behind more than eight quoted strings, backslash-newlines or redirections (round 4,
+  finding AB: `go test 2>&1 >&2 <&0 >&- 2>&- 1>&2 3>&1 4>&2 5>&1 -exec x ./...`, pinned in `acceptedLimits`), is not
+  read. The
+  bounds are what keeps each pattern linear: the fix that would remove them, reading a hook flag anywhere on a line
+  that names the go command, needs a run from the go word to the flag with no upper bound, which the shape check
+  refuses ("an unbounded repeat over bytes a match can start with": from every `go` the run scans to the end of the
+  line, quadratic over a line of `go`s), and reading the flag token alone, with no go word before it, refuses
+  `find . -exec` in every command. `test/architecture/pienvdenygohooks_test.go` pins a 600-byte `-run` value before
+  `-exec` as an accepted limit, allowed, in a table of its own (`acceptedLimits`) that is read with the allowed
+  rows, so a pattern that grows wide enough to refuse it fails the test, and a fix that does refuse it moves the row
+  to the refused table and amends this list;
+- a `GOFLAGS` set without an assignment the pattern reads, through `read`, `printf -v`, `declare` with a built name
+  or a value assembled from variables (issue #955), and likewise a `GOENV` or `XDG_CONFIG_HOME` set that way;
+- the env file by a path no pattern spells: the `g?` glob in the directory's own name
+  (`printf x > ~/.config/g?/env`), more than eight path segments between `.config` and `go`, and an archive whose
+  member path is the file, unpacked with `-C` above it (`tar -C ~/.config -xf /tmp/go.tar`), which names no path
+  of the file on the command line; the first and the last are pinned as allowed in `acceptedLimits`. The
+  `~/.config/go/en?` and `~/.config/go/e*` globs and a `cd ~/.config/go && printf x > env`, which an earlier
+  version of this list named here as beyond any linear pattern, are refused since round 3: `patterns[60]` reads
+  the directory itself;
+- a hook flag fed through `xargs` or standard input (`printf -- -exec=/tmp/x | xargs go test ./...`), where the
+  flag is no word of the command line, and a glob that matches a file named `-exec` (`go test -exe? ...`);
+- a go command whose word is built by a variable or a substitution (`$g test -exec x`), refused for git and gh by
+  the reviewer's word rules but not by these patterns, and a flag assembled from expansions (`-${x}exec`);
+- the shell spellings the patterns do not read (round 4's audit, finding AC): a brace expansion is read only before
+  the dash, so `go test -{exec,x}` and `go test -ex{e,}c` stay open; an ANSI-C escape of a flag's letters
+  (`$'\055exec'`, `$'-\x65xec'`); a backslash-newline between a flag's letters (one right after the go word is a
+  piece the segment reads, so `go \` and a newline before `test -exec x` is refused); a glob in the go command's
+  path (`/usr/local/go/bin/g? test -exec x`);
+- a path to the env file that bash assembles at run time (round 4's audit, finding Z), as a class: a `cd` into an
+  ancestor (`cd ~/.config && cp x go/env`), a glob in any segment of the path (`~/.conf*/go/env`,
+  `~/.config/go*/env`), a link made earlier (`ln -s ~/.config /tmp/c && cp x /tmp/c/go/env`), an archive unpacked
+  above it (`tar -C ~ -xf go.tar`, `unzip -d ~ go.zip`) and a hard link (`ln ~/.c*g/go/env /tmp/h`, then a write tool
+  call to `/tmp/h`, which no path resolution can tell from an ordinary file). No pattern of a linear shape reads the
+  class, and refusing `.config` alone would still leave the globs open; three of them are pinned as allowed in
+  `acceptedLimits`. The structural fix is outside this repository: point every role's go command at a root-owned,
+  empty env file (`GOENV=/usr/local/lib/shift2eu/go.env`, root:root 0644, set by agents-host in the system profile
+  or the deck's environment), so `go env -w` fails and a written `~/.config/go/env` is never read; a follow-up issue
+  for agents-host proposes it;
+- the env file's path reached through a substitution that holds no `GOENV` (round 4's audit, finding AA):
+  `eval "$(go env)"; cp x "$GOENV"`, where `go env` prints every variable, and `x=GOENV; cp x "$(go env $x)"`, where
+  a variable holds the name. Reading every go command in a substitution would refuse `$(go env GOPATH)` with them;
+  both are pinned as allowed in `acceptedLimits`. The same class holds the path kept anywhere else before it is
+  used (round 5's audit and review, finding AL): in a file (`go env GOENV > /tmp/p; cp /tmp/e "$(cat /tmp/p)"`),
+  in a filtered listing of every variable (`go env | grep GOENV | cut -d= -f2`,
+  `cp /tmp/e "$(go env -json | jq -r .GOENV)"`), and handed on through a process substitution
+  (`go env GOENV > >(xargs cp /tmp/e)`); each is pinned as allowed in `acceptedLimits`. The pipe arm's own bounds
+  stay open too: a `GOENV` behind more than eight `G`s after `env`, or a pipe behind more than eight redirections
+  after it, is not read. So do the go command's own options in both arms of `patterns[62]` (round 6's closing
+  review and audit): `patterns[59]`'s option reading, which both arms use, takes up to four options, each with at
+  most one unquoted value, so an option value with a quoted blank (`go -C "/a b" env GOENV`) and more than four
+  options before `env` (`go -C a -C b -C c -C d -C e env GOENV`), piped on or in a substitution, are not read; the
+  four-option form stays refused. All four are pinned as allowed in `acceptedLimits`, the four-option forms as
+  refused rows beside them. They are the same class as the path held elsewhere: the root-owned env file from
+  agents-host is the real fix;
+- a race between the extension's check and the write (round 4's audit, finding AD): a background bash loop that
+  swaps a link between the realpath and the write tool's open lands the write where the check did not look. It is
+  not closed, and bash reaches the file directly anyway (the run-time paths above);
+- `go generate` and `go run`, which run code of the repository's own by design: they are the roles' work, and the
+  refusal reads flags, not what a package does.
+
+**Round 3 (the review's and the audit's findings N to S).** Each change passes the shape check with no exception,
+and Go and node give every row the same answer.
+
+- The directory (finding N). `patterns[60]` reads `~/.config/go` itself, the scope the extension refuses, instead
+  of `~/.config/go/env`: after `.config` and up to eight segments, the word `go` (quotes, backslashes and `$` between
+  its letters) followed by `/`, or by an optional `.` and the end, a blank, a separator, `(`, `)`, `<`, `>`, a
+  backtick, `,` or `}`. So a copy, move, install, link or `rsync` into the directory (`cp x ~/.config/go/`,
+  `mv x ~/.config/go`, `cp -t ~/.config/go x`, `ln -s x ~/.config/go/`, `cp x ~/.config/go/.`), a
+  `cd ~/.config/go && printf x > env` and a glob after it (`~/.config/go/e*`) are refused, while a directory whose
+  name only begins with `go` (`~/.config/gopls`, `~/.config/go-1.2/x`) is not, and `go env GOENV` names no path.
+  Accepted false refusals: every read of the directory or the file on a command line, `ls ~/.config/go` and
+  `cat ~/.config/go/env` included, since the pattern cannot tell a read from a write; the read tool reads it.
+- The computed path (finding O). A new `patterns[62]`: a `$(` or a backtick, then `go env` (options and quotes as in
+  `patterns[59]`) and `GOENV` within 512 bytes of the same substitution, so `cp x "$(go env GOENV)"`,
+  ``cp x "`go env GOENV`"``, `cat x >> $(go env GOENV)` and `g=$(go env GOENV); cp x $g` are refused. The plain
+  `go env GOENV` stays allowed. *Widened by round 4 (finding AA) below: a substitution is not the only way the path
+  reaches another command.*
+- The redirection (finding P). The piece alternation of `patterns[57]`, `[58]` and `[59]` takes a redirection's
+  `&` too, `[<>]&[0-9-]?` (`2>&1`, `>&2`, `<&-`) or `&>>?`, so the segment no longer ends at it and a hook flag or a
+  writer behind it is read (`go test 2>&1 -exec x`, `go env 2>&1 -w CC=x`, `go test &>/dev/null -exec x`); each
+  redirection counts as one of the eight pieces. The writers' end class in `[58]` and `[59]` adds `<` and `>`, so
+  `go env -w>/dev/null CC=x` and `GOFLAGS=-w>/dev/null go env CC=x` are refused. The redirections the roles run stay
+  allowed: `go test ./... 2>&1`, `go build ./... >/dev/null 2>&1`, `go test ./... 2>&1 | tee /tmp/log`,
+  `make test 2>&1`.
+- The link (finding Q). The extension's write and edit check reads a path twice: as written, and with the links of
+  its deepest existing ancestor resolved by `realpathSync` (the part that does not exist yet joined back on), and
+  compares both with both spellings of each guarded directory, `~/.config/go` and the systemd user directories. So a
+  write of `/tmp/l/env` after `ln -s ~/.config/go /tmp/l`, of `/tmp/c/go/env` after `ln -s ~/.config /tmp/c`, or of
+  a unit through a link to `~/.config/systemd/user` is refused. A path whose ancestor cannot be resolved for a reason
+  other than its absence (a loop, a denied directory) is refused rather than guessed at. The bash list cannot follow
+  a link: `ln -s ~/.config /tmp/c` stays allowed in bash, which is why the check sits in the file tools; a bash
+  write through such a link (`printf x > /tmp/c/go/env`) is refused by `patterns[60]` only where the command still
+  spells `.config` and `go`.
+- The bounds pinned (finding R). Beside the 600-byte unquoted `-run` value, `acceptedLimits` pins ten quoted pieces
+  before the hook flag (two more than the eight the alternation counts) and a 600-byte quoted `-run` value, and the
+  two forms above that stay open, `printf x > ~/.config/g?/env` and `tar -C ~/.config -xf /tmp/go.tar`, all allowed.
+- The assignment's text (finding S). `patterns[61]` is kept as it is: it refuses any text that spells `GOENV=` or
+  `XDG_CONFIG_HOME=`, a search for it included (`rg -n 'GOENV=' docs/`, a commit message naming one), an accepted
+  false refusal. Anchoring it at a command's start would let `env 'GOENV=...'` and its kin through; the list's reason
+  says to search with the grep tool.
+
+**Round 4 (the review's and the audit's findings X to AH), the last round of pattern work.** Each change passes the
+shape check with no exception, Go and node give every row the same answer, and every allowed and `acceptedLimits`
+row stays allowed. What no regex closes is named as a class in the stays-open list above (findings Z, AA, AB, AC and
+AD), not chased spelling by spelling.
+
+- The `>|` redirection (finding Y). The piece alternation of `patterns[57]`, `[58]` and `[59]` takes `>|` beside
+  `[<>]&[0-9-]?` and `&>>?`: to the segment it was a `>` and a pipe, which ended the segment before the flag, while
+  bash reads one clobbering redirection. `go test >|/tmp/o -exec x ./...`, `go vet >| /tmp/o -vettool=x ./...`,
+  `go build >|/tmp/o -ldflags=-extld=x ./...` and `go env >|/tmp/o -w CC=x` are refused; `go test ./... >| /tmp/log`
+  stays allowed.
+- The computed path (finding AA). `patterns[62]` has two arms. The substitution arm starts at `$(`, a backtick or
+  `<(`, then optionally up to 512 bytes that hold no `)` or backtick, ending at a blank (a newline included), `/`,
+  `;`, `&`, `|` or `(`, before the go word: so the go command behind its path, `command`, `env`, `cd /tmp &&`, an
+  assignment, a process substitution (`$(cat <(go env GOENV))`) or a newline after `$(` is read. The pipe arm reads
+  `go env ... GOENV` (the go word as `patterns[57]` reads it) followed on the same segment by `|`, so
+  `go env GOENV | xargs cp x` is refused. `go env GOENV`, `go env GOENV > /tmp/x`, `$(go env GOPATH)`,
+  `$(go env GOMODCACHE)` and `go test $(go list ./... | head -3)` stay allowed. The arm cannot tell what reads the
+  pipe, so a pipeline that only reads the path is refused too (`go env GOENV | wc -l`, round 5's review, finding
+  AN): an accepted false refusal, pinned as refused. *The pipe arm is rewritten by round 5 (finding AI) below for
+  its cost, the substitution arm by round 6 (finding BB).*
+- The dangling link (finding X). The extension's resolution follows a link whose target does not exist yet:
+  `realpathSync` stops at the first component that does not exist, so a component that is missing but is a link
+  (`lstat`) is replaced by its target (`readlink`, resolved against the link's directory) and the walk starts again.
+  So a write through `ln -s ~/.config/go/env /tmp/d` (an absolute or a relative target) or through a dangling link
+  to a missing `~/.config/systemd/user` is refused, and a dangling link to an ordinary path stays allowed. At most
+  40 links are followed (the extension's own cap, Linux's kernel limit); past them, and on a self-referential link,
+  the call is refused with the handler's failure reason. This round resolved a relative target against the link's
+  directory as spelled, which left a dangling link inside a directory reached through a link open; round 5
+  (finding AJ) below closes that case. Hard links and the check-to-write race stay open (the list above).
+- The unresolvable guarded directory (finding AF). A guarded directory's spelling that cannot be resolved (a link
+  loop or a denied directory at `~/.config`) is read as written instead of throwing, which refused every write and
+  edit of the session; the write's own path keeps the strict resolution, and is checked as written first, so
+  `~/.config/go/env` is still refused by its text. An ordinary write with such a `~/.config` is allowed.
+- The rows kept (findings AG and AH). The ten-quoted-pieces comment counts two more than the eight pieces; a
+  self-referential link, a home directory that is itself a link and a read through a link to `~/.config/go` are
+  pinned as they behave already.
+
+**Round 5 (the review's and the audit's findings AI to AP).** The patterns it changed pass the shape check with no new
+exception; the round's one new exception is `patterns[37]`'s (below). Go and node give every row the same answer, and
+every allowed and `acceptedLimits` row stays allowed.
+
+- The pipe arm's cost (finding AI). Round 4's pipe arm held three `{0,512}` runs of one class in a row: before `env`,
+  between `env` and `GOENV`, and between `GOENV` and the pipe. Each could consume the words the next looks for, so
+  an allowed command that never matches cost about 512 times 512 steps a start position: `go env GOENV ` repeated to
+  32 KiB took 3.5 to 4 s in node, `go\tenv\tGOENV\t`, `go go env GOENV `, `go env x GOENV ` and `go \env GOENV `
+  (which `patterns[47]` does not read) the same order. The shape check read it as linear, each run being a constant
+  on its own, so it gains the multiplied-runs rule (the 2026-12-11 amendment, issue #939, above). The arm is
+  rewritten: the options before `env` are read with `patterns[59]`'s shape instead of a free run; the text between
+  `env` and `GOENV` is a chain of up to nine runs that hold no `G`, joined by up to eight `G`s, so the `G` of `GOENV`
+  delimits it from the run after; and the run after `GOENV` is one run to the pipe, joined by up to eight
+  redirection pieces (`[<>]&[0-9-]?`, `&>>?`). A start position now makes up to nine scans to the pipe, one from
+  each `GOENV` it tries: the same inputs take 35 to 46 ms at 32 KiB, four times their 8 KiB cost. `go run env GOENV | x`, read
+  before as a free run between `go` and `env`, is no longer refused, as `patterns[59]` does not refuse
+  `go run env -w`; nor, since `patterns[59]`'s option reading bounds the options, are an option value with a quoted
+  blank (`go -C "/a b" env GOENV | xargs cp /tmp/e`) or more than four options before `env`
+  (`go -C a -C b -C c -C d -C e env GOENV | xargs cp /tmp/e`), while the four-option form stays refused; both are
+  rows of `acceptedLimits` and named in the list above (recorded by round 6's closing review). The substitution arm was kept as it was, read as linear from 11 to 14 ms at 32 KiB on `$(go env `
+  and `$(go go go ` repeated; that measurement missed its worst input, and round 6 (finding BB) below rewrites it.
+- The redirection before the pipe (finding AL). Those redirection pieces read `go env GOENV 2>&1 | xargs cp x` and
+  `go env GOENV >&2 | xargs cp x`, which the run to the pipe stopped at, the `&` being a separator to it. The path
+  kept elsewhere stays open (the list above).
+- The read-only pipeline (finding AN): `go env GOENV | wc -l` is refused, an accepted false refusal (round 4's
+  bullet above).
+- The two `systemctl` patterns the new rule found. `patterns[28]` read up to 512 bytes, a backslash, then up to 512
+  bytes holding no backslash: the first run could consume the backslashes the second run starts after. It now reads
+  up to 512 bytes holding no backslash, the first backslash, then up to 512 bytes of any kind before the verb. The
+  two forms answer alike wherever the segment after `systemctl` is shorter than 512 bytes; a longer one is refused
+  whole by `patterns[54]`, so the list's answer is the same for every command (a node probe of both lists over
+  random and adversarial commands found no difference). `patterns[37]` (`systemctl ... show ... otelcol`) holds the
+  same two-run shape, and its finding is accepted as an exception, the seventh in `piPatternShapeExceptions`; the
+  pattern is unchanged. The rule's finding is a false positive for it: the `[\t ]show\b` literal between the two
+  runs has to match after every split of the first, so a start tries at most the ` show` words its own 512-byte
+  window holds, never the 513 times 513 splits the rule counts. node measures `systemctl show ` repeated at 17 ms
+  at 8 KiB and 71 ms at 32 KiB, a bounded constant per start. No rewrite within the list's bounds (group repeats of
+  at most eight, Go's repeat count of at most 1000) keeps every verdict: an exact one needs a word-level complement
+  of `[\t ]show\b`, and the one bounded rewrite found, a `\w`-delimited chain, stops refusing
+  `systemctl -w -w -w -w -w -w -w -w -w show otelcol`, a command the pattern must still read.
+- The escaped separator (finding AK). The piece alternation of `patterns[57]`, `[58]` and `[59]` takes a backslash
+  before `;`, `&` or `|`, beside the backslash-newline: bash reads it as a literal byte, not as the end of the
+  command, so `go test -run A\|B -exec x ./...`, `go test a\;b -exec x ./...`, `go test \& -exec x ./...`,
+  `go vet x\;y -vettool=x ./...`, `go build a\|b -ldflags=-extld=x ./...` and `GOFLAGS=a\;b\ -toolexec=x go test`
+  are refused; `go test -run A\|B ./...` stays allowed. Each counts as one of the eight pieces.
+- The link inside a linked directory (finding AJ). A dangling link's relative target is resolved against the real
+  path of the link's directory (`realpathSync`), as the kernel does, not against that directory as spelled. So with
+  `ln -s ~/.config/a /tmp/l` and a dangling `../go/env` or `../systemd/user/x.service` in `~/.config/a`, a write to
+  `/tmp/l/d` is refused; before, it was read as `/tmp/go/env` and allowed.
+- The rows (findings AM, AO and AP). The backslash-newline bullet above says that one right after the go word is
+  read; a chain of 41 dangling links to `~/.config/go/env` is refused with the handler's failure reason (the 40-link
+  cap); round 4's dangling-link bullet names the cap as the extension's own and no longer claims more than it closes.
+
+**Round 6 (the review's and the audit's findings BA to BF, L2).** The pattern it changed passes the shape check with no
+new exception. The shape check's new reading of `?` groups adds one exception, `reviewerPatterns[22]`'s (below), and
+`reviewerPatterns[12]`'s is kept with its record corrected: `piPatternShapeExceptions` holds eight findings of seven
+patterns. Go and node give every row the same answer, and every allowed and `acceptedLimits` row stays allowed.
+
+- The link target that climbs (finding BA, the audit's M1). Round 5 resolved a dangling link's target against the
+  real path of the link's directory with `resolve`, which normalises `..` by its text. The kernel follows each
+  component first: with `ln -s ~/.config/a /tmp/s/x` and a dangling `ln -s 'x/../go/env' /tmp/s/d`, a write of
+  `/tmp/s/d` was read as `/tmp/s/go/env` and allowed, while the kernel wrote `~/.config/go/env`; the same held for
+  `x/../systemd/user/u.service`, a link to a link and a link in a subdirectory. The extension now reads the target
+  component by component, as the kernel does: from the link's real directory (or the root, for an absolute target),
+  a `..` is the parent of the real directory reached so far, and a component that exists is resolved with
+  `realpathSync`, so a link among the components is followed. From the first component that does not exist the rest
+  is joined on as written and walked again, which follows a dangling link among them; a `..` after that component
+  refuses the call with the handler's failure reason, since the kernel cannot pass through a missing directory and
+  the check does not guess. A target that climbs into an ordinary directory (`../tmpfile`) stays allowed.
+- The substitution arm's cost (finding BB, the audit's L1). Round 5 kept the arm of `patterns[62]` that starts at
+  `$(`, a backtick or `<(`, measured as linear; its three `{0,512}` runs (before the go word, between `go` and `env`,
+  between `env` and `GOENV`) multiply on its worst input, `$(` and `go env ` repeated to about 1100 bytes, that block
+  repeated: 124 ms for the arm and 245 ms for the pattern at 32 KiB in node, four times their 8 KiB cost but a
+  product of runs per start. The shape check did not see it, the first two runs standing in `?` groups; it now reads a
+  `?` group's runs as runs of the sequence around it (the tester's side of this round). The arm is rewritten as the
+  pipe arm is: the options before `env` are read with `patterns[59]`'s shape, the text between `env` and `GOENV` is
+  the same `G`-delimited chain, and the text from the opener to the go word is a chain of up to nine runs that hold
+  no `)`, backtick or blank, joined by up to eight blanks, so each blank ends a run. The arm counts blanks, not
+  words: nine words before the go word are read, a tenth is not, and a doubled blank counts twice. The same input
+  now takes well under a millisecond for the arm and a few to fifteen milliseconds for the whole pattern at 32 KiB,
+  depending on the machine; the worst input the audit found for the rewritten pattern, `$(` repeated, takes 35 ms.
+  What the arm no longer refuses, as the pipe arm does not: `$(go run x env GOENV)` and `$(go test env GOENV)` (only
+  `go env` prints the path), more than eight blanks between the opener and the go word, more than eight `G`s
+  between `env` and `GOENV`, and, since `patterns[59]`'s option reading bounds the options, an option value with a
+  quoted blank (`$(go -C "/a b" env GOENV)`) or more than four options before `env`
+  (`$(go -C a -C b -C c -C d -C e env GOENV)`); the four-option form stays refused. These are rows of
+  `acceptedLimits` (round 6's closing review and audit), the same class as the path held elsewhere (the list
+  above), which the root-owned env file from agents-host closes.
+- The `hash -p` pattern (`reviewerPatterns[22]`). The new reading of `?` groups finds its `([^\n;&|]{0,512}[ \t])?`
+  run beside the option cluster `-[A-Za-z'"\\]{0,16}p`: 513 lengths times 17. No rewrite keeps every verdict: the
+  cluster's letters are bytes the run before it must take, and a delimited chain (on `-` or on blanks) stops reading
+  a `hash` whose `-p` follows more than eight of them. The pattern is unchanged and the finding recorded as an
+  exception, the eighth in `piPatternShapeExceptions`, citing #957: a false positive of the rule, since every split
+  but the run's own length needs a blank and a `-` right after it, so 513 times 17 is a small constant per start, and
+  only a `hash` word starts one. node measures it linear: `hash -` and a run of a's repeated, the worst input found,
+  takes 0.83 ms at 8 KiB and 3.0 ms at 32 KiB (best of three).
+- The `${` arm of `reviewerPatterns[12]` (finding BF, the audit's L3, from the PR #965 base). `\{[^}\n]*\}` scans to
+  the next `}` from every `${`, so `${` repeated with no `}` costs a scan per occurrence: the pattern is quadratic,
+  not linear as its exception said (that record measured `${a` repeated, which the `}` it must find bounds). node
+  measures `${` repeated at 18 ms at 8 KiB and, at 32 KiB, about half a second to a second depending on the machine
+  (230 to 380 ms and 518 to 1044 ms in two rounds' runs). Neither rewrite keeps every verdict:
+  `\{[^{}\n]*\}` stops reading `${a{b}`, and a bound of 512 stops reading a longer expansion; Go's `regexp` has no
+  lookahead for an exact one. The pattern is unchanged and its exception kept, its record corrected to the measured
+  input, the measurement and the quadratic growth, and accepted for that: the extension refuses a command over
+  32 KiB unread, so the cost stays at about half a second to a second per command, bounded by that 32 KiB cap
+  (issue #939, round 6 of issue #957). Item 9 of
+  the 2026-12-11 amendment's list (issue #939), which counts it among the linear false positives, is superseded
+  here.
+- The quoted separator beside `GOENV` (the audit's L2, accepted). A quoted or escaped `;`, `&`, `|`, `(` or `)`
+  before or after `GOENV` stops both arms of `patterns[62]` (`go env 'x;y' GOENV | xargs cp /tmp/e`,
+  `cp /tmp/e $(go env '(' GOENV)`): the same family as the path kept elsewhere (the list above), and widening the
+  pattern again adds cost for little. Both are rows of `acceptedLimits`.
+- The rows (findings BC and BD). The bounded-run rule unwraps a capture around a run's body; the rule's doc and blind
+  spot 7's example are corrected; `go run env GOENV | xargs cp /tmp/e` and `go test env GOENV | xargs cp /tmp/e` are
+  allowed rows.

@@ -17,8 +17,10 @@
   record the residuals that remain (2026-12-01); issue #627 turns setup-go's cache off, and the
   golangci-lint action's, in every workflow (2026-12-02); issue #847 pins the record and verify steps
   line by line, refuses a node that is no regular file and holds the publish job to the
-  steps-within-job rule (2026-12-03)
-- Date: 2026-11-21, amended 2026-11-22 to 2026-12-03
+  steps-within-job rule (2026-12-03); PRD #175 milestone 3 enables the schedule, adds the staleness
+  check and the cron-derived gap check, and issue #634 narrows the App token to four `permission-*`
+  inputs again (2026-12-11, the amendment at the end of this record)
+- Date: 2026-11-21, amended 2026-11-22 to 2026-12-03 and 2026-12-11
 - Amended by [ADR 0057](0057-split-the-makefile-into-the-template-core-and-mk-files.md) (2026-12-10):
   `tools/go.mod` is gone, so actionlint is a pinned release and rows 2 and 3 no longer touch `tools/`
   (the amendment at the end of this record)
@@ -102,7 +104,12 @@ UTC), enabled only after the first manual run's report is merged (milestone 3). 
 place the schedule is set, and no name carries the cadence: no file, job, step, skill, secret, label or
 branch name. A cadence change edits exactly these values and renames nothing:
 
-- the cron;
+- the cron, and its copies that pin it: `auditScheduleCron` in
+  `test/architecture/internal/check/auditworkflow.go`, the cron of the checker's fixture
+  `test/architecture/internal/check/testdata/auditworkflow/valid.yml`, the tests' accepted workflow's
+  constants `auditScheduleTrigger` and `auditCron` and the cron its doc comment of the accepted shape
+  spells, in `test/architecture/internal/check/auditworkflow_test.go`, and the cron the comment above
+  `GapThresholdDays` names in `ci/auditpublish/internal/publish/vocabulary.go`;
 - the **38-day gap threshold** (the longest month, 31 days, plus 7 days of slack), in the staleness check
   of the `release-tag` and `dispatch` skills and in the publish script's gap flag;
 - Decision 7's delay before a merged report's public findings become issues (up to one cadence);
@@ -282,7 +289,10 @@ publish step, is checked against, so a grant the App holds beyond the table's en
 A possible follow-up, not decided here: once one run can test it, the token could be narrowed again by
 passing `permission-repository-advisories: write` (which the action forwards although it declares no
 such input) with `permission-contents`, `permission-pull-requests` and `permission-issues`, each
-`write`, and the check could go back to an exact allow list of those four inputs.
+`write`, and the check could go back to an exact allow list of those four inputs. *Amended 2026-12-11
+(issue #634):* that follow-up is now taken; see "Amendment: the schedule, the staleness check and the
+App token's four permissions" at the end of this record, which supersedes this paragraph's first
+sentence.
 
 What those permissions also allow, beyond what the audit needs, and what narrows each:
 
@@ -3885,9 +3895,11 @@ result it refuses has no write token minted for it; the App token step asks for 
 input, so the token inherits exactly the App's grants of Decision 1, and holds no `owner` or
 `repositories` input, so it is scoped to this repository alone (issue #632, amended 2026-11-26; it held
 four, `contents`, `pull-requests`, `issues` and `security-events`, until the first full run failed on the
-last); the publish step alone holds the App's token and `AUDIT_FINGERPRINT_KEY`.
+last; since 2026-12-11, issue #634, it asks for `contents`, `pull-requests`, `issues` and
+`repository-advisories`, each `write`: the amendment at the end of this record); the publish step alone
+holds the App's token and `AUDIT_FINGERPRINT_KEY`.
 
-**Time budget:** checks 180 minutes (340 since review round D of PR 5c, 355 since round E, below), model 210 (120 until issue #836, 198 until issue #847, 205 until issue #863; its model step 90, around the preflight's 10-minute and
+**Time budget:** checks 180 minutes (340 since review round D of PR 5c, 355 since round E, below, 358 since issue #944's self-test took the scan's 8 minutes), model 210 (120 until issue #836, 198 until issue #847, 205 until issue #863; its model step 90, around the preflight's 10-minute and
 the audit's 40-minute deadlines), publish 90 (30 until issue #847); every step has its own `timeout-minutes`. *Amended
 2026-12-02 (issue #836):* the model job's steps' own timeouts add up to 193 minutes, past its 120, so
 the job's limit, not a step's, could end a step still within its own and skip every later step, the
@@ -3993,7 +4005,9 @@ started after its 25-minute budget, and the 5-minute pull), the supply-chain rea
 12-minute function budget plus one read's 2 minutes; the reads it did not reach go to
 `read-skipped.txt`). Rounds I and J give each step's bound in seconds (below). The job's steps add up to
 348 minutes, which with 5 minutes for the job's set-up and post steps stays within its 355
-(`test/architecture` holds that sum), and GitHub's own limit is 360.
+(`test/architecture` holds that sum), and GitHub's own limit is 360. *Amended by issue #944:* the Go
+modules step grows from 10 to 13 minutes for its self-test's 8, so the steps add up to 351 within the
+job's 358.
 
 **Pins.** scorecard v5.6.0 (`scorecard_<version>_linux_amd64.tar.gz`), cosign v3.1.5
 (`cosign-linux-amd64`, the version and digest `release.yml` and `dev/lima.yaml` pin, so Renovate's
@@ -4245,7 +4259,9 @@ no longer to be checked: round I read them from its source.
   check also holds `--skip-version-check`, so no scan asks for trivy's latest version.
 - **The checksum guards** (round C). Every tool download's checksum check, in all three jobs, is `if !
   echo "${<TOOL>_SHA256}  <file>" | sha256sum --check --strict -; then`, an `::error` naming the tool,
-  its job and runbook step 11, and `exit 1`: a failed run names its cause.
+  its job and runbook step 11, and `exit 1`: a failed run names its cause. *Amended for issue #941:* the
+  downloads the check holds are derived from every step's curls, not only the listed tools; see "Amendment:
+  the download list is derived from the curls (issue #941, 2026-12-11)".
 
 **Review round E of PR 5c (2026-11-24).** The rest of PRD #175's "A failed run is visible" and the
 checks job's own time budget, each held by `check.AuditWorkflow` and a case of its test:
@@ -5306,7 +5322,9 @@ reads or names it any more (`vm-tools.yml`, the VM's own check, aside):
   counterpart any more. Its authenticity now rests on the asset hash Renovate takes from the release
   and on the review of the PR that moves it, whose note asks to compare it with the digest GitHub
   lists for the `cosign-linux-amd64` asset. `COSIGN_VERSION` is held equal to `release.yml`'s
-  `cosign-release` by a test in `test/architecture`.
+  `cosign-release` by a test in `test/architecture`. *Amended 2026-12-11 (issue #943):* it is signature-verified
+  again, by `.github/workflows/cosign-pin.yml`; see "Amendment: COSIGN_SHA256 is checked against cosign's signed
+  release".
 - **Supply-chain reads.** The `git diff` of the dependency files no longer lists `dev/lima.yaml`: it
   covers `go.mod`, `go.sum`, `tools/`, `Dockerfile`, the workflows, the Claude Code pin and
   `infra/tofu.yaml`.
@@ -5326,6 +5344,158 @@ dependencies diff names `dev/actionlint.sh` and `dev/gitleaks.sh` in place of `t
 `tools/go.sum`. Nothing scans actionlint's or gitleaks's own dependencies any
 more; Renovate's tracking of their releases replaces that (ADR 0057, Consequences). The decision stands.
 
+## Amendment: the schedule, the staleness check and the App token's four permissions (PRD #175 milestone 3, 2026-12-11)
+
+**The schedule is enabled.** The first report the maintainer reviewed and merged is run 48635250486's,
+`docs/security/audits/2026-12-10-48635250486.md` (PR #922). As "The cadence and the values derived from
+it" set out, the workflow now triggers on `schedule`, one entry, `cron: '17 4 3 * *'`, beside the
+`workflow_dispatch` with no inputs, and on nothing else. The guard condition, the environment and the
+checkouts are unchanged: a scheduled run passes the guard through `github.event_name == 'schedule'`.
+`check.AuditWorkflow` (`test/architecture`) holds exactly those two triggers and that one cron.
+
+**The staleness check.** GitHub disables a public repository's scheduled workflows after 60 days without
+activity, and a skipped schedule fails nothing, so the `release-tag` skill's checks and the `dispatch`
+skill's flow run a staleness check, which names runbook step 9 (`docs/dev-environment.md`, "9. Keep the
+schedule alive"). Its decision is the publish core's `CheckStaleness`
+(`ci/auditpublish/internal/publish/staleness.go`, no I/O, no clock): the schedule is stale when the
+workflow's state read was empty or is not `active`, when main's workflow file holds no `schedule`
+trigger, when the latest counted run (a `schedule` run whose conclusion is not `cancelled`: a failed run
+and one in progress count, a `workflow_dispatch` never does) is more than `GapThresholdDays` old, or,
+with no counted run, when the clone is shallow (the commit that added the schedule may be missing), when
+the oldest commit that added the `schedule:` line is more than `GapThresholdDays` old, or there is no
+such commit. A counted run's or that commit's date more than 24 hours past the time the check runs at
+fails too, naming the date as in the future: clock skew up to a day is accepted. A shallow clone with a
+counted run is no failure: the run dates the schedule. It runs as a fourth
+subcommand of the publish program, `go run ./ci/auditpublish staleness -workflow -state -runs -added
+-shallow`, each flag a file the caller's own `gh` and `git` write through a process substitution:
+main's workflow file (`git show origin/main:...`), the workflows API's state, the runs API's answer for
+`event=schedule`, `git log --format=%cI -S'schedule:' origin/main -- <file>`, and `git rev-parse
+--is-shallow-repository`, which must say exactly `true` or `false`. The runs answer is one page,
+`per_page=100`, newest first, on purpose: only the newest counted run decides. Its reader,
+`github.ReadStaleness`, refuses an input it cannot read (missing, over 8 MiB, the state over 64 bytes or
+no one state word, malformed JSON, a run it cannot date, a shallow answer other than `true` or `false`)
+with `ErrStalenessInput`, and the subcommand then fails closed with `audit schedule unknown`. The state
+is read as one word of the workflows API's shape, `^[a-z_]{1,40}$` after one trailing newline is removed
+(`active`, `deleted`, `disabled_fork`, `disabled_inactivity`, `disabled_manually`); an empty file is the
+empty read, which the core names as stale. The reader refuses a state that is no API word, and the core
+names only the API's known states: any other non-empty state fails as stale with a fixed reason, `an
+unknown state`, never its value. *Why:* a state passed through would put whatever another program wrote
+into the line the skills send on; read as one word and named only from the known list, the line holds
+only the API's own vocabulary, and each layer holds that alone. No refusal names an input's content,
+only the input (`the workflow's state (-state)`, `the workflow's runs`, ...): the inputs are other
+programs' output, and a line that echoed them could carry what they should never have printed
+(CLAUDE.md, rule 3). The dates a stale reason names are the parsed times, written again as RFC 3339,
+never the input's text; a date in the future is named beside the time the check ran at. It prints one
+line, `audit schedule alive` (exit 0) or the reason (exit 1), a command line it cannot use exits 9, and
+it never writes a step summary. It is dispatched before the publish program's refusal of the four secret
+names: it reads no variable at all.
+
+*Why this shape and not the proposed GitHub-side client.* The publish program's GitHub side runs `gh`
+with a token its caller passes in `GH_TOKEN` and a fresh configuration directory, and its scope needs a
+run ID and a date. The skills' agents hold no token in their environment, their `gh` is logged in
+through its own configuration, and `.claude/settings.json` denies `gh auth token`, so a subcommand that
+needs `GH_TOKEN` could not run where the skills run, and handing it one would be an agent handling a
+credential (CLAUDE.md, rule 3). Reading files the caller's `gh` and `git` wrote keeps the subcommand
+token-free, process-free and network-free: `ci/auditpublish`'s depguard and forbidigo rules stay as they
+are (it starts no program and reads no variable: the staleness subcommand runs before the four secret
+names' refusal and asks for none), no endpoint is added to the publish table, and a `gh` or `git`
+that fails leaves an empty file, which fails closed. The cost: the commands are the skill's, so the
+skills and runbook step 9 must state them alike; all three do.
+
+**The gap threshold is derived from the cron.** `GapThresholdDays` stays the one integer literal 38.
+`test/architecture`'s `TestAuditScheduleGapThreshold` reads the workflow's schedule crons (the forms
+`M H D * *`, D from 1 to 28, and `M H * * W`, W from 0 to 6, and no other), requires the threshold to be
+at least the longest gap between two consecutive dates they name plus 7 days, and requires a line of
+each skill's `PROJECT.md` that names the staleness check to state "more than 38 days", and no other
+number of days. A cadence change therefore fails `make check` until the threshold and both skills follow.
+
+**The App token asks for four permissions again (issue #634).** The publish job's mint step passes
+`permission-contents`, `permission-pull-requests`, `permission-issues` and
+`permission-repository-advisories`, each `write`, so the token holds what the report needs even if the
+App is later granted more; Decision 1's grants remain its outer bound, and step 9 still re-checks them.
+`check.AuditWorkflow` holds exactly those four inputs with the value `write`, lower-casing each key before
+its `permission-` prefix check, since GitHub Actions reads an input's name without regard to case: a
+missing one, another one, another value or another case is refused. The action declares no
+`permission-repository-advisories` input; it forwards every `permission-*` input it is given
+(`lib/get-permissions-from-inputs.js`), and actionlint accepts the undeclared input. Whether GitHub's
+installation-token API accepts `repository_advisories` cannot be checked offline: the maintainer's first
+run after this change answers it. If GitHub refuses it ("The permissions requested are not granted to
+this installation", as run 45780739586 refused `security_events`), that answer is recorded here, and the
+fallback is issue #632's option (a), one documented revert of exactly these lines: the four
+`permission-*` lines of the mint step in `.github/workflows/scheduled-security-audit.yml`; in
+`test/architecture/internal/check/auditworkflow.go`, `auditAppPermissions` emptied (with it the
+four-required rule of `appPermissions` refuses every `permission-*` input again, as before this
+amendment); and in `test/architecture/internal/check/testdata/auditworkflow/valid.yml` and
+`auditworkflow_test.go`, the same four lines and the cases that pin them. Decision 1's paragraph "The
+token asks for no permission of its own" then holds again as written.
+
+## Amendment: the checks job runs go.mod's Go alone, and the source scan tests itself (issue #944, 2026-12-11)
+
+Run 48635250486's report (`docs/security/audits/2026-12-10-48635250486.md`, finding fp-08a4d30abc14)
+showed row 3's source scan stopped again while loading packages and wrote no verdict, this time loading
+the Go 1.27.5 standard library with govulncheck v1.10.0. The scan's failure was recorded as a limit,
+so a reader who skipped the limits could take the dependencies check for clean.
+
+**The cause.** The runner image's own Go, older than go.mod's, was first on `PATH`, and the job left
+`GOTOOLCHAIN` at `auto`: every module-mode go command switched to go.mod's Go. govulncheck loads the
+module through go/packages (x/tools), which first probes the go on `PATH` for its release tags with
+`GO111MODULE=off go list -e -f '{{context.ReleaseTags}}' -- unsafe`. With modules off the go command
+reads no go.mod and switches no toolchain, so the image's Go answered (go1.26), and go/packages then
+type-checked go1.27.5's standard library as Go 1.26's, which fails.
+
+**Why #658's guards could not see it.** They check `govulncheck -version` (the Go of the go command,
+which switches under `auto`) and `go version` of the binary (the Go that built it, which the install's
+`GOTOOLCHAIN="go${gomod_go}"` sets). Both reported go1.27.5 and were right; neither runs a go command
+with modules off, the one path that did not switch.
+
+**Why a newer govulncheck is no fix.** govulncheck v1.11.0, the release Renovate lists as waiting, was
+measured to fail the same way on the same runner image: the probe is go/packages', not govulncheck's,
+and answers with whatever go is first on `PATH`.
+
+**The fix.** No `actions/setup-go` (it would restore an Actions cache) and no Go version written in the workflow (#658). Row 2's download step, after the govulncheck
+install has fetched go.mod's Go (checksum-verified), reads that toolchain's directory with
+`goroot="$(GOTOOLCHAIN="go${gomod_go}" go env GOROOT)"`, fails the run with an `::error` naming runbook
+step 11 unless `GOTOOLCHAIN=local "${goroot}/bin/go" env GOVERSION` is `go${gomod_go}`, then writes
+`${goroot}/bin` to `$GITHUB_PATH` and `GOTOOLCHAIN=local` to `$GITHUB_ENV`: every later go command of
+the job is go.mod's Go, with or without modules, and switches nothing. Both lines come after the go
+install, which still needs the proxy and a toolchain switch. The sandbox container's `--env
+GOTOOLCHAIN=local` already agreed.
+
+**The self-test and the probe.** The "Download the Go modules" step, after `go mod download` and
+#658's two guards, runs the source scan's exact command once, `GOFLAGS=-mod=readonly GOPROXY=off
+timeout 8m govulncheck -format json ./...`, its timeout the scan's own 8 minutes (row 3), its findings
+to `/dev/null` and its stderr to `${RUNNER_TEMP}/results/govulncheck/selftest.stderr`, which stays on the
+runner: a non-zero exit fails the run with its own `::error` instead of a row 3 with no verdict, and the
+job stops there, so the encrypt and upload steps are skipped and no checks result exists. That
+`::error` line is the whole report; the maintainer reproduces the failure with the same command locally
+on main, fixes it and starts a new `workflow_dispatch` run. It then runs go/packages' probe itself and
+fails the run with an `::error` unless the last release tag is go.mod's language version
+(`go1.<minor>`). The step's timeout is 13 minutes: 1 + 8 + 4, 1 for the `-version` check, 8 for the
+self-test and 4 for the module download and the probes; the checks job's steps then add up to 351, and
+its timeout is 358 (5 minutes of set-up and post steps, 2 to spare below GitHub's 360). Runbook step 11
+says what each of the three new errors means and what to do.
+
+**What holds it.** `check.AuditWorkflow` (`test/architecture/internal/check`) requires, in row 2's
+download step and in that order, the govulncheck go install, the GOROOT read, its guard, the `PATH` line
+and the `GOTOOLCHAIN=local` line; in the modules step, in order, `go mod download`, the self-test as a
+whole line, its failure branch, the minor-version read, the probe and its guard, and it refuses a
+govulncheck with `-scan` there; and in every line of the checks job it refuses a `GOTOOLCHAIN` value
+other than `local` or `go${gomod_go}` (`auto` would let the probe read another Go again, a written-out
+version would not move with go.mod's go line), and an `env:` entry `GOTOOLCHAIN:` other than `local`,
+since an `env:` value is no shell and sets the toolchain for every go command of its step. `TestAuditWorkflow` and its fixture
+`testdata/auditworkflow/valid.yml` pin those rules. In `test/architecture`,
+`TestAuditGoModulesStepAllowsOnlyTheShapesTheStepUses` and
+`TestAuditGoModulesStepTakesTheInstallStepsCheckedValue` hold the modules step to its exact line shapes
+and run it under `set -euo pipefail` with fakes, among them a self-test that cannot load the checkout and
+a probe that answers with another Go, each failing the run with its own `::error`;
+`TestScheduledSecurityAuditWorkflowBuildsGovulncheckWithGoModsGo` and
+`TestAuditGoModGoOncePerJobRejectsALoosenedShapeOrWrite` still refuse a second read of go.mod's Go,
+exempting exactly the probe, which reads no go.mod; and
+`TestAuditGovulncheckScanLinesTakeTheFirstFormatAfterAVersionCheck` holds `govulncheck -version` and its
+guard before the job's first `govulncheck -format` line, now the self-test, with the step named
+`govulncheck` after it. The scheduled audit runs in no pull request check: the proof is a manual run whose
+source scan writes a verdict.
+
 ## Amendment: the Claude Code CLI and its launcher are the audit's alone (issue #949, 2026-12-11)
 
 The AI reviewer moved to agent-ci (`timothymamo/agent-ci`, ADR 0033's amendment) and `ci/aireview` was removed,
@@ -5334,3 +5504,126 @@ reviewer, the audit is now their one user: `claude-code-launcher-importers` name
 launcher's forbidigo groups are renamed `claude-code-launcher-env` and `claude-code-launcher-one-process`, and
 `claude-code-pin.yml` no longer watches `ai-review.yml` and now watches the scheduled audit's workflow, which reads
 the pin and runs the installer. agent-ci pins its own CLI. The decision stands.
+
+## Amendment: the download list is derived from the curls (issue #941, 2026-12-11)
+
+*Context.* `check.AuditWorkflow` held a checksummed download only for the four tools its hand list names
+(gitleaks, osv-scanner, zizmor, actionlint), so a curl added for any other file in any step could go unguarded
+and pass the check.
+
+*Decision.* The check derives the downloads from the workflow itself:
+
+- **Every curl the check reads is a download.** A curl that writes a double-quoted file (`-o`, a short-flag group
+  ending in `o`, or `--output`) is one the check can read; the file is read only up to the curl's own command's
+  end, the next unquoted `;`, `&`, `|`, `(` or `)` outside a `$( )` (a `$( )` whose `$` is unquoted or inside
+  double quotes is a command of the curl's own: the scan passes it, nested parentheses included, and goes on
+  after its `)`), so a later command's `-o` (`tar -o`) is not the curl's, while a `-o` or `-O` after a
+  `"$(...)"` is. A `\` that is not single-quoted escapes the byte after it, outside quotes, and in double
+  quotes too, so a `\$(` (a literal `$` inside double quotes) opens no `$( )` and an `-O` after it is still
+  the curl's. A download it cannot read is refused: a curl with no double-quoted output flag of its own (an
+  unquoted or single-quoted target, a redirect, a pipe), a second output flag in the same command, `-O`, `-:`,
+  `-K` (also inside a short-flag group, past any digit (`-0` to `-4`, `-6`) or `-#`), `--remote-name`,
+  `--remote-name-all`, `--next`, `--output-dir` or `--config`, whole or abbreviated (curl takes any
+  unambiguous prefix of a long option; the check refuses every prefix of one of those names at least as long
+  as `--rem`, `--nex`, `--output-` or `--con`, which also refuses spellings curl itself finds ambiguous), any
+  `--expand-` option (`--expand-output` writes a second file; every one takes its
+  value from curl's variables, so the prefix is refused whatever follows it, abbreviated down to `--expa`),
+  with or without `-o`, a `$(` that never closes on the line (the check cannot tell where the curl's command
+  ends, so it fails closed), two downloads on one logical line, a line holding a backtick or an ANSI-C quote
+  `$'`, or `wget`. `-K` and `--config` read more options from a file the check cannot see. Any command chained
+  after the curl on its own logical line runs before the next line's guard, whatever it names, and is refused
+  as a guard after the step uses the file, or as no guard at all when none follows.
+- **Limits.** The rule reads curl and wget spelt as a command word, bare, escaped (`\curl`) or by absolute path
+  (`/usr/bin/curl`), outside quoted text. `$CURL`, `bash -c "curl ..."`, `gh release download`, `python3 -c` with urllib, a flag written
+  escaped or quoted (`\-O`, `"-O"`), which is not read as a flag, and similar deliberate spellings are not seen. That is accepted: the rule holds honest edits of one reviewed workflow, and
+  the maintainer's review of the PR covers the rest. Some honest shapes fail closed instead: a trailing comment,
+  or a trailing `;` or `; then`, on the curl's line is read as a chained use and refused (its message speaks of a
+  use before the guard, which is misleading, but the check never passes such a line), so `if ! curl ...; then`
+  is not accepted; write the curl on a line of its own and guard it on the next.
+- **A `\` continuation is read as one command**, so flags split over lines are still seen.
+- **The guard is the next command line after the curl**, at the curl's indentation, and names the same file:
+  `if ! echo "${<TOOL>_SHA256}  <file>" | sha256sum --check --strict -; then`, with its `::error`, `exit 1` and
+  `fi`. Neither a guard further down, after a use of the file, nor one in an enclosing block slips past: the
+  first is refused as a guard after the step uses the file, the second as a guard in another block (one at any
+  other indentation than the curl's). The file is the double-quoted value of the one output flag that is no
+  part of a quoted value nor of a `$( )` (`-H "X-y: -o"` holds none), and curl or wget counts only as a command word outside
+  quoted text, so an `echo "::error ..."` that names curl is no download, while a curl inside `"$( )"` is one.
+- **The messages name the step**, so a red check says where the unguarded download is.
+
+*The hand list stays.* The four tools' list holds what the derived rule cannot: that the curl exists at all (a
+step that drops a tool's download is refused by name) and the pin's name (`GITLEAKS_SHA256` for gitleaks; the
+derived rule does not infer the pin from the file). Its guard half overlaps the derived rule, so one missing
+guard of a listed tool draws two messages; that is accepted as the price of keeping both rules simple. The
+`gh api` zips stay under their digest rule. The decision stands.
+
+## Amendment: COSIGN_SHA256 is checked against cosign's signed release (issue #943, 2026-12-11)
+
+*Context.* Since issue #916, `COSIGN_SHA256` in the scheduled audit rested only on the hash Renovate takes from
+the release and on the review of the PR that moves it ("cosign's digest is no longer signature-verified"
+above). cosign is the tool the audit verifies the release's signatures with, so a wrong binary would weaken
+every later check of the run.
+
+*Decision.* A workflow of its own, `.github/workflows/cosign-pin.yml` ("Cosign pin", job "Verify the cosign
+pin"), checks the pin. It reads `COSIGN_VERSION` and `COSIGN_SHA256` from the audit's workflow, never from a
+second copy, and refuses a key that is missing, set on more than one line, or not a tag like `v1.2.3` and a
+lowercase 64-digit hex digest. Then:
+
+1. It downloads the release's `cosign_checksums.txt` and its Sigstore bundle,
+   `cosign_checksums.txt.sigstore.json`, and verifies them with `cosign verify-blob --bundle` against the
+   identity sigstore/cosign's installation documentation names: `keyless@projectsigstore.iam.gserviceaccount.com`,
+   issuer `https://accounts.google.com`. cosign's releases are signed from Google Cloud Build, not from a GitHub
+   workflow (the v3.1.6 bundle's certificate holds that address and issuer and no repository or tag), so the
+   GitHub-workflow identity the task first suggested does not exist. The cosign that verifies comes from
+   `sigstore/cosign-installer`, pinned by digest as `infra-tools.yml` and `release.yml` pin it, which checks the
+   cosign it installs: never the binary under test. The verifier is the installer's default cosign (v3.1.5 at
+   installer v4.1.4, commit `881c63bd87e38389154debd8331404ce7ca8a3ab`, its `action.yml`'s `cosign-release`
+   default read at that commit); a Renovate bump of the installer moves that default with it. It only
+   authenticates the bundle.
+2. Because the certificate names no tag, the signed file must hold exactly one line for
+   `cosign-linux-amd64_<version>_linux_amd64.sbom.json`, so the signed checksums file of another release cannot
+   vouch for the pin, and its one line for exactly `cosign-linux-amd64` must equal `COSIGN_SHA256`.
+3. It downloads the asset from the tag, requires its SHA-256 to equal the pin, and runs
+   `gh release verify-asset <version> <asset> -R sigstore/cosign`: GitHub's signed release attestation that a
+   file of this digest is an asset of the release at that tag (sigstore/cosign publishes one; it is a release
+   attestation, not build provenance, so `gh attestation verify` with a signer workflow does not apply).
+
+Every download is `curl -fsSL --proto '=https' --tlsv1.2` with timeouts and retries into a fresh directory under
+`RUNNER_TEMP`, and the job holds `contents: read` alone under a workflow-level `permissions: {}`.
+
+*Triggers.* The job runs on every pull request, not only on those that change the pin, on a push to `main` that
+changes either workflow, and weekly (Mondays 06:00 UTC, with the Security workflow). A `paths:`-filtered
+`pull_request` trigger reports nothing on the PRs outside its paths, and a required check that never reports
+blocks them, so only an unfiltered trigger lets the maintainer make "Verify the cosign pin" a required status
+check, as `infra-tools.yml` did for OpenTofu's pins (issue #422). It takes well under a minute. The weekly run
+catches an asset replaced under a tag already pinned. Whether to make "Verify the cosign pin" a required check
+stays the maintainer's decision, not this amendment's; until then, a Renovate PR that moves cosign fails a visible
+check when the new digest is not the one cosign signed.
+
+*Limit: a pull request runs its own copy.* On `pull_request` GitHub runs the PR's own `cosign-pin.yml`, so a PR
+that edits the check could make it pass (the same limit as the Claude Code pin check, ADR 0033 as amended by
+issue #452). `test/architecture`'s `TestCosignPinWorkflow` holds the workflow's invariants on its text with
+comments stripped: one `run:` step under `set -euo pipefail`, every check tied to its own `exit 1` branch, the
+`verify-blob` command equal to its exact text (bundle, identity, issuer and file, so a chained `|| true`, an added
+flag such as `--insecure-ignore-tlog` or another argument is refused), no `exit 0` and no unquoted `|| true` or
+`|| :` anywhere in the script (the one `|| true` inside the `"$(...)"` that reads a pin's lines is allowed,
+because the guard right after it reads that result), no `set +e`, `set +o errexit` or `set +o pipefail` (any
+`set` that turns an option off (`set +...`, also after other options as in `set -u +e`; `set +x` included) is
+refused, wherever it stands), no `if:` and no `continue-on-error`, every checkout without persisted
+credentials, the schedule trigger, and the installer pinned by commit SHA with no `cosign-release` override.
+Its scan of the words the shell runs takes quoted spans out, and a backslash outside quotes escapes the byte
+after it, so a `\"` opens no quoted span that could hide a `|| true` after it. It also refuses copies of the
+file weakened in each of those ways, so an edit that breaks one fails `make check` unless the test changes
+too, which shows in the PR's diff; the maintainer's review of the PR covers the rest. *Limits:* other green
+tails, such as `|| /bin/true`, `|| sleep 0` or `exit  0` (two spaces), and an escaped `\set +e`, are not
+seen. That is accepted: every guard line of the script is pinned to its exact text, and the maintainer
+reviews the file.
+
+*Proof.* The step's script was run outside Actions against the real v3.1.6 release: it passes for the current
+pin, and fails with a wrong digest (another asset's, from the same signed file), with `COSIGN_VERSION` set to
+v3.1.5 while the digest stays v3.1.6's, with a malformed version, with an uppercase digest, and with the key set
+twice.
+
+*Consequences.* A PR that moves `COSIGN_SHA256` to a digest the release did not sign fails "Verify the cosign
+pin". The check trusts sigstore's Google signing identity and GitHub's release attestations; if a later cosign
+release stops publishing the bundle, the versioned SBOM line or the release attestation, the job fails closed and
+this amendment is revisited. The decision stands.

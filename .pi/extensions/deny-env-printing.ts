@@ -27,8 +27,12 @@
  * - an edit or write call whose resolved path lies under ~/.config/systemd, ~/.local/share/systemd,
  *   /run/user (or /var/run/user, the same directory through the /var/run symlink) or ~/.config/environment.d,
  *   which set what the user manager runs, the notifier's timer among them (issue #754, ADR 0051); a read of
- *   them stays allowed. The check is lexical, as every path check here is: a symlink made earlier under a name
- *   the list misses is not followed, which is why /var/run/user is named beside /run/user.
+ *   them stays allowed, and the same for ~/.config/go, the go command's environment directory (issue #957). For
+ *   these write checks the path is read twice, as written and with the links of its deepest existing ancestor
+ *   resolved, so a link made earlier to one of the directories is the directory (finding Q), a dangling link
+ *   followed to its target (finding X, at most 40 links); a path whose ancestor cannot be resolved for a reason
+ *   other than its absence is refused, while a guarded directory that cannot be resolved is read as written
+ *   (finding AF). The other checks are lexical.
  *
  * The patterns are data, pinned by test/architecture/pienvdeny_test.go, and are written to the syntax Go's
  * RE2 and JavaScript share (no lookaround, no backreference, no inline flag).
@@ -43,9 +47,9 @@
  * at run time on the module whose behaviour it guards.
  */
 
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
@@ -202,6 +206,117 @@ function resolvePath(path: string, cwd: string): string {
 	return resolve(cwd, expanded);
 }
 
+// realPath resolves the symlinks of a write tool's path (issue #957, round 3's audit, finding Q): the deepest
+// ancestor that exists is resolved with realpathSync and the part below it, which does not exist yet, is joined
+// back on, so a link made earlier to a guarded directory (`ln -s ~/.config/go /tmp/l`, then a write of /tmp/l/env)
+// is read as the directory it points to. A component that does not exist but is a link (a dangling link, round 4's
+// audit, finding X: `ln -s ~/.config/go/env /tmp/d`, then a write of /tmp/d) is replaced by its target, read with
+// readlinkSync and resolved against the real path of the link's directory (round 5's audit, finding AJ: that directory
+// may itself be reached through a link, `ln -s ~/.config/a /tmp/l` and a dangling `../go/env` in it, written as
+// /tmp/l/d), and the walk starts again from there: the write lands where
+// the link points, which realpathSync alone never reports for a target that does not exist yet. At most maxLinkHops
+// links are followed so, as the kernel's own limit does, and the call is refused past them. Only ENOENT walks up one
+// level; any other failure (ELOOP, EACCES, ENOTDIR) throws, and the handler refuses the call rather than guess where
+// the write would land.
+const maxLinkHops = 40;
+
+function errorCode(error: unknown): unknown {
+	return (error as { code?: unknown } | undefined)?.code;
+}
+
+// followLink reads a dangling link's target as the kernel does: component by component, from the directory the link
+// really lives in (round 5's audit, finding AJ: that directory may itself be reached through a link), or from the root
+// for an absolute target. A `..` is the parent of the real directory reached so far, never a lexical step back over
+// the text before it (round 6's audit, finding M1: in `x/../go/env`, with x a link to ~/.config/a, the kernel climbs
+// out of ~/.config/a into ~/.config, where a lexical reading stays beside the link). A component that exists is
+// resolved with realpathSync, so a link among the target's components is followed too. From the first component that
+// does not exist the rest is joined on as written and handed back to realPath's walk, which follows a dangling link
+// among them; a `..` after that component throws, and the handler refuses the call: the kernel cannot pass through a
+// directory that does not exist, so no such write lands, and guessing where it would is not the check's to do.
+function followLink(link: string): string {
+	const target = readlinkSync(link);
+	let base = target.startsWith("/") ? "/" : realpathSync(dirname(link));
+	const parts = target.split("/").filter((part) => part !== "" && part !== ".");
+	for (let i = 0; i < parts.length; i++) {
+		const part = parts[i];
+		if (part === "..") {
+			base = dirname(base);
+			continue;
+		}
+
+		try {
+			base = realpathSync(join(base, part));
+		} catch (error) {
+			if (errorCode(error) !== "ENOENT") {
+				throw error;
+			}
+
+			const rest = parts.slice(i);
+			if (rest.includes("..")) {
+				throw new Error(`the target of ${link} climbs out of ${join(base, part)}, which does not exist`);
+			}
+
+			return join(base, ...rest);
+		}
+	}
+
+	return base;
+}
+
+function realPath(absolute: string): string {
+	const missing: string[] = [];
+	let current = absolute;
+	let hops = 0;
+	for (;;) {
+		try {
+			return join(realpathSync(current), ...missing.reverse());
+		} catch (error) {
+			if (errorCode(error) !== "ENOENT") {
+				throw error;
+			}
+
+			let link = false;
+			try {
+				link = lstatSync(current).isSymbolicLink();
+			} catch (lstatError) {
+				if (errorCode(lstatError) !== "ENOENT") {
+					throw lstatError;
+				}
+			}
+
+			if (link) {
+				hops++;
+				if (hops > maxLinkHops) {
+					throw new Error(`more than ${maxLinkHops} links to follow from ${absolute}`);
+				}
+
+				current = followLink(current);
+				continue;
+			}
+
+			const parent = dirname(current);
+			if (parent === current) {
+				throw error;
+			}
+
+			missing.push(basename(current));
+			current = parent;
+		}
+	}
+}
+
+// safeRealPath resolves a guarded directory's spelling as realPath does, and falls back to the spelling as written when
+// it cannot be resolved (round 4's review, finding AF): a link loop or an unreadable directory at ~/.config would
+// otherwise throw for every write and edit of the session, which the handler refuses, while a write under the
+// directory is still refused by the path's own text and by the target's strict resolution.
+function safeRealPath(directory: string): string {
+	try {
+		return realPath(directory);
+	} catch {
+		return directory;
+	}
+}
+
 // under tells whether absolute is directory or below it. A directory that already ends in `/` (the root,
 // `/`) is its own prefix: appending another `/` would ask for `//`, which no resolved path starts with.
 function under(absolute: string, directory: string): boolean {
@@ -233,6 +348,17 @@ const systemdUserRuntimeDirectories = ["/run/user", "/var/run/user"];
 
 const systemdUserReason =
 	"Refused: ~/.config/systemd, ~/.local/share/systemd, /run/user (and /var/run/user) and ~/.config/environment.d set what the user manager runs, the notifier's timer among them; never write or edit under them. The VM's units come from agents-host (CLAUDE.md, rule 3, issue #754, ADR 0051).";
+
+// The go command's environment directory (issue #957, ADR 0044): `go env GOENV` reports ~/.config/go/env by
+// default, and a `GOFLAGS=-toolexec=...` line written there is a flag of every go command the roles run, so a
+// program of the writer's choosing runs under the allow rule written for the go command's own work. The whole
+// directory is refused, not env alone, so neither a file beside it nor a later relocation within it is a way in.
+// A write or an edit under it is refused; a read changes nothing. The bash list refuses the file's path and its
+// writers on a command line.
+const goEnvHomeDirectory = ".config/go";
+
+const goEnvReason =
+	"Refused: ~/.config/go holds the go command's environment file (go env GOENV), whose GOFLAGS line is a flag of every go command, -toolexec and -exec included; never write or edit under it. Set a flag a task needs on the go command's own command line (CLAUDE.md, rule 3, issue #957, ADR 0044).";
 
 const handlerFailureReason =
 	"Refused: the env-printing refusal could not check this call, so it is refused (CLAUDE.md, rule 3). Report this through dot-agent-deck work-done and stop.";
@@ -330,12 +456,32 @@ export default function (pi: ExtensionAPI) {
 							return { block: true, reason: collectorKeyReason };
 						}
 
-						if (
-							writeTools.has(event.toolName) &&
-							(systemdUserRuntimeDirectories.some((directory) => under(absolute, directory)) ||
-								systemdUserHomeDirectories.some((directory) => under(absolute, join(homedir(), directory))))
-						) {
-							return { block: true, reason: systemdUserReason };
+						if (writeTools.has(event.toolName)) {
+							// Both the path as written and the path its links resolve to, against both spellings of each
+							// guarded directory: a link to the directory is the directory (finding Q), and the home
+							// directory may itself sit behind a link (/tmp on macOS is /private/tmp). A guarded spelling that
+							// cannot be resolved is read as written (finding AF), and the path as written is checked before
+							// its resolution, which throws on a link it cannot follow and so refuses the call (finding X).
+							const guardedReason = (targets: string[]) => {
+								const guarded = (directory: string) => {
+									const spellings = [directory, safeRealPath(directory)];
+									return targets.some((target) => spellings.some((spelling) => under(target, spelling)));
+								};
+
+								if (
+									systemdUserRuntimeDirectories.some(guarded) ||
+									systemdUserHomeDirectories.some((directory) => guarded(join(homedir(), directory)))
+								) {
+									return systemdUserReason;
+								}
+
+								return guarded(join(homedir(), goEnvHomeDirectory)) ? goEnvReason : undefined;
+							};
+
+							const writeReason = guardedReason([absolute]) ?? guardedReason([realPath(absolute)]);
+							if (writeReason !== undefined) {
+								return { block: true, reason: writeReason };
+							}
 						}
 
 						// A grep or find rooted at an ancestor walks into the refused directory.

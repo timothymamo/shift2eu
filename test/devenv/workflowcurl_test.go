@@ -24,6 +24,10 @@ const (
 	// s of 1200 s; the publish job's download step gives gitleaks and age 120 s each, 240 s of 600 s. The test
 	// reads these numbers from the workflow, never from here: this comment only says why they are what they are.
 	auditWorkflow = ".github/workflows/scheduled-security-audit.yml"
+	// cosignPinWorkflow checks the audit's cosign pin against cosign's own signed release (issue #943): it
+	// downloads three files of that release, and its one job's 10 minutes hold the three budgets
+	// (3 x (120 + 60) s = 540 s).
+	cosignPinWorkflow = ".github/workflows/cosign-pin.yml"
 	// workflowDir holds the repository's workflows, every one of which these checks read.
 	workflowDir = ".github/workflows"
 	// defaultJobMinutes is the timeout-minutes GitHub gives a job that names none: a budget counted for a job
@@ -41,10 +45,11 @@ const (
 )
 
 // workflowKnownCurlFiles are the workflows that download with curl today (issue #434's rule, extended to the
-// rest of them by issue #795): the "Infra tools" workflow, ci.yml's lint-shell job and the scheduled security
-// audit. Every workflow file is read, so one added later is checked without this list naming it; each of these
-// must still hold a curl, so a scan that stopped finding them fails instead of passing over nothing.
-var workflowKnownCurlFiles = []string{tofuWorkflow, ciWorkflow, auditWorkflow}
+// rest of them by issue #795): the "Infra tools" workflow, ci.yml's lint-shell job, the scheduled security audit
+// and the check of the audit's cosign pin (issue #943). Every workflow file is read, so one added later is
+// checked without this list naming it; each of these must still hold a curl, so a scan that stopped finding
+// them fails instead of passing over nothing.
+var workflowKnownCurlFiles = []string{tofuWorkflow, ciWorkflow, auditWorkflow, cosignPinWorkflow}
 
 // workflowFiles returns every workflow file of the repository, both .yml and .yaml, sorted: the checks cover a
 // workflow added later without this test naming it (issue #795).

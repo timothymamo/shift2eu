@@ -201,3 +201,32 @@ the switch on the host) are milestone 2.
   `vm-up`, `vm-create`, `vm-telemetry-key`, `vm-pi-tester`, `agents-token*`), `dev/agents-app-token.sh` and
   `dev/lima.yaml` moved to agents-host, the repository the VM is now built from, and were removed from this
   repository, with the Makefile's `OP_UNSET_ARGS` filter. The decision stands; it is now held in agents-host.
+- Amended (2026-12-11, issue #955): beside issue #937's rules in `.claude/settings.json` that refuse a
+  `GOFLAGS=<hook>` on a go command's line, an `export` of `GOFLAGS` and the go command's env file writer
+  `go env -w` (`docs/dev-environment.md`), the file also refuses a `GOFLAGS` that a shell sets and
+  exports without `GOFLAGS=<hook>` or `export` on the line, so that an allowed `go test`, `go build` or
+  `go vet` cannot read `-exec`, `-toolexec` or `-vettool` from its environment: `GOFLAGS` named after
+  `read`, `printf -v`, `declare`, `typeset`, `local`, `eval` or `xargs`, as a `for` or `select` loop
+  variable (`for GOFLAGS` or `select GOFLAGS` followed by anything: a space, `;` or a newline, since a
+  loop with no `in` list takes its values from `"$@"`), `GOFLAGS+=` and `GOFLAGS:=`, a `GOFLAGS=` with a
+  `$` or a backtick anywhere after it, in its value or later on the line (so
+  `GOFLAGS=-mod=mod go test ./... | tee "$LOG"` is refused too), and
+  allexport (`set -a`, `set '-a'`, `set "-a"`, any `allexport`, a shell started with `-a`, `-*a -c` or
+  `-*ac`, `BASH_ENV`); `/usr/bin/env GOFLAGS=-$F` is refused twice, by `Bash(/usr/bin/env*)` and by the
+  expansion rule. The loop rules also refuse any text naming `for GOFLAGS` or `select GOFLAGS`, such as
+  a commit message "docs for GOFLAGS" (pass such text by file), an accepted false refusal.
+  `docs/dev-environment.md` lists the rules and their false refusals. These stay out of
+  reach and are this ADR's accepted bypass class ("The bypasses it accepts"), since no glob over the
+  command line follows what the shell evaluates or what a file holds:
+  - allexport switched on by any spelling other than `set -a`, `set '-a'`/`set "-a"`, `allexport`, a shell
+    started with `-a`, `-*a -c` or `-*ac`, or `BASH_ENV`, that is an option spelling or cluster
+    (`set -ua && ...`, `set -e -a;`, `set -u -a;`, `set -x -a;`, `set -euo -a;`, `set -eau;`,
+    `set -eua ;`, `set +e -a;`, `set -euax`, `set -eao pipefail`, `bash -xae -c`), because no `*`-only
+    glob can name such an `a` without reaching the `a` of `pipefail` in `set -euo pipefail`, followed by any
+    setter that names none of the refused words (a sourced file, a plain assignment without an expansion);
+  - a quoted value assembled with quotes inside the assignment (`GOFLAGS=-e"x"ec=x`), and the name or the builtin
+    split or produced by the shell (`read GO''FLAGS`, `decl''are`, `$'...'`, `${...}`, `$(...)`);
+  - a script or sourced file that sets and exports `GOFLAGS` itself (`bash x.sh`, `. ./x.env`): its text is
+    the file's, not the command line's;
+  - a function or alias whose text names none of the builtins, and a shell profile edited to export
+    `GOFLAGS`.

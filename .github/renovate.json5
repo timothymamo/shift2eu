@@ -107,7 +107,7 @@
       matchDepNames: ['sigstore/cosign'],
       groupName: 'cosign',
       prBodyNotes: [
-        '**Before merging:** `cosign-release` in `.github/workflows/release.yml` and `COSIGN_VERSION` in `.github/workflows/scheduled-security-audit.yml` must both be the new version, and the `COSIGN_SHA256` `digestVersion` there the same; compare the new `COSIGN_SHA256` with the digest GitHub lists for the release\'s `cosign-linux-amd64` asset.',
+        '**Before merging:** `cosign-release` in `.github/workflows/release.yml` and `COSIGN_VERSION` in `.github/workflows/scheduled-security-audit.yml` must both be the new version, and the `COSIGN_SHA256` `digestVersion` there the same. The "Verify the cosign pin" check must be green: it checks the new `COSIGN_SHA256` against the release\'s signed `cosign_checksums.txt` and GitHub\'s release attestation for the `cosign-linux-amd64` asset.',
       ],
     },
     {
@@ -212,8 +212,9 @@
     // The VM's pins and their rule moved to agents-host (issue #916).
     {
       // CI's own pins: cosign, actionlint and gitleaks in the scheduled audit, shellcheck in ci.yml's
-      // lint-shell job. The Lint check's lint-shell job checks shellcheck's amd64 digest on every push, and
-      // the scheduled audit checks cosign's, actionlint's and gitleaks's digests when it next runs.
+      // lint-shell job. The Lint check's lint-shell job checks shellcheck's amd64 digest on every push,
+      // cosign-pin.yml checks cosign's against its signed release on every pull request (issue #943), and
+      // the scheduled audit checks actionlint's and gitleaks's digests when it next runs.
       description: 'CI: cosign, shellcheck, actionlint and gitleaks in the workflows, a release asset changed under an existing tag',
       matchFileNames: ['.github/workflows/ci.yml', '.github/workflows/scheduled-security-audit.yml'],
       matchDepNames: ['sigstore/cosign', 'koalaman/shellcheck', 'rhysd/actionlint', 'gitleaks/gitleaks'],
@@ -222,7 +223,7 @@
       addLabels: ['security-review'],
       automerge: false,
       prBodyNotes: [
-        '**Security review required. Do not merge without investigation.** The asset of an existing release tag changed: the new digest is not a new version. Find out from the upstream project why the asset was replaced, and compare the new digest with the one GitHub lists for the asset. Merge only once that is explained; the "Lint" check (shellcheck) or the next scheduled audit run (cosign, actionlint, gitleaks) is what verifies the new digest.',
+        '**Security review required. Do not merge without investigation.** The asset of an existing release tag changed: the new digest is not a new version. Find out from the upstream project why the asset was replaced, and compare the new digest with the one GitHub lists for the asset. Merge only once that is explained; the "Lint" check (shellcheck), the "Verify the cosign pin" check (cosign) or the next scheduled audit run (actionlint, gitleaks) is what verifies the new digest.',
       ],
     },
     {

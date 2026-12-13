@@ -165,7 +165,31 @@
 // download runs with GOFLAGS=-mod=readonly GOPROXY=off, every tool version has
 // a Renovate comment and every downloaded one a SHA-256, and each tool later
 // steps run by name (gitleaks, osv-scanner, zizmor, actionlint) is fetched by
-// a curl and guarded by its pin (issue #918 item 1). Two ciphertexts
+// a curl and guarded by its pin (issue #918 item 1). Every curl or wget the
+// check reads is a download, with no hand list of tools, read with its \
+// continuations as one command. Refused as unreadable: a curl with no
+// double-quoted output flag of its own (-o, a short-flag group ending in o or
+// --output, read up to the curl's command's end, past any $( ) of its own; a
+// \ that is not single-quoted escapes the byte after it, outside quotes, and in
+// double quotes too, so a \$( opens no $( ) span), a second output flag, -O,
+// -:, -K (also in a short-flag group, past any digit (-0 to -4, -6) or -#),
+// --remote-name, --remote-name-all, --next, --output-dir or --config, whole or
+// abbreviated (any prefix of one of those names of at least --rem, --nex,
+// --output- or --con), any --expand- option (--expand-output and the rest,
+// down to --expa), with or without -o, a $( that never closes on the line, two
+// downloads on one line, a backtick or $' on the line, and wget. For the rest
+// a guard comparing that same file with its pin must be the next command line
+// after the curl, at the curl's own indentation; any command chained after the curl on its line, whatever it
+// names, is a use before that guard (issue #941). Limits: the rule reads curl
+// and wget spelt as a command word, bare, escaped (\curl) or by absolute path,
+// outside quoted text; $CURL, bash -c "curl ...", gh release download, python3
+// -c with urllib, a flag written escaped or quoted (\-O, "-O"), which is not
+// read as a flag, and similar deliberate spellings are not seen, which is
+// accepted because the rule holds honest edits of one reviewed workflow and the
+// maintainer's review covers the rest. Some shapes fail closed: a trailing
+// comment or a trailing ; or ; then on the curl's line is read as a chained use
+// and refused (with a misleading message, never passed), so if ! curl ...; then
+// is not accepted. Two ciphertexts
 // cross, by exact name with a one-day retention. The raw lines also hold the
 // model job free of every check and container, so a document the YAML reader
 // refuses still draws the message that names them, and hold it to

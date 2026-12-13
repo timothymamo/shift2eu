@@ -963,12 +963,13 @@ Fill both in when you make or renew it.
 **1. Create the audit App** `shift2eu-audit`. *Done 2026-11-22.* Install it on this repository only, with
 the permissions Decision 1 settled (Contents, Pull requests, Issues and Repository security advisories
 write, nothing else: no Actions, Attestations, Workflows or Administration), no webhook, and no other
-repository. Make its private key on the App's page and keep it for step 2. These grants are the whole
-bound of the publish job's token: the workflow's mint step asks for no `permission-*` input, so the token
-inherits exactly the installation's permissions (contents, pull_requests, issues, repository_advisories
-write, metadata read), for this repository alone (issue #632, ADR 0040's Decision 1). Grant the App
-nothing more than the check below names; step 9 re-checks the grants and the installation's scope on
-every run.
+repository. Make its private key on the App's page and keep it for step 2. These grants are the outer
+bound of the publish job's token: since milestone 3 the workflow's mint step also asks for exactly
+`permission-contents`, `permission-pull-requests`, `permission-issues` and
+`permission-repository-advisories`, each `write` (issue #634, ADR 0040's Decision 1, amendment
+2026-12-11), so the token holds those four (and metadata read) for this repository alone, even if the App
+is later granted more. A grant the App lacks fails the mint. Grant the App nothing more than the check
+below names; step 9 re-checks the grants and the installation's scope on every run.
 
 ```bash
 # GitHub, the installation's settings page: by hand
@@ -1289,9 +1290,32 @@ gh run list --repo timothymamo/shift2eu --workflow scheduled-security-audit.yml 
 # PASS: 0 (no run in progress); FAIL: wait for it to finish
 ```
 
-**9. Keep the schedule alive** (from milestone 3). If the staleness check fails, look at the workflow's
-state and runs; if GitHub disabled the schedule after 60 days without repository activity, re-enable it
-and start one `workflow_dispatch` run.
+**9. Keep the schedule alive** (from milestone 3). The `release-tag` and `dispatch` skills run the
+staleness check, `go run ./ci/auditpublish staleness` (ADR 0040, amendment 2026-12-11), and send you its
+one line when it fails: the workflow is not active, the read of its state was empty (named as an empty
+read), main's file has no schedule trigger, the latest scheduled run that was not cancelled is more than
+38 days old (with none, the commit that added the schedule is, and a shallow clone fails), such a date
+is more than a day in the future (named beside the time the check ran at), or an input could not be read
+(`audit schedule unknown`): one gh or git could not write, or a state that is no single API word. Run it
+yourself the same way,
+read-only, from a full clone on `main`:
+
+```bash
+# Mac (admin) or the VM, read-only
+git fetch origin main
+F=.github/workflows/scheduled-security-audit.yml
+R=repos/timothymamo/shift2eu/actions/workflows/scheduled-security-audit.yml
+go run ./ci/auditpublish staleness \
+  -workflow <(git show origin/main:$F) \
+  -state <(gh api $R --jq .state) \
+  -runs <(gh api "$R/runs?event=schedule&per_page=100") \
+  -added <(git log --format=%cI -S'schedule:' origin/main -- $F) \
+  -shallow <(git rev-parse --is-shallow-repository)
+# PASS: audit schedule alive (exit 0); FAIL: any other line (exit 1); a command line the program cannot use exits 9
+```
+
+When it fails, look at the workflow's state and runs; if GitHub disabled the schedule after 60 days
+without repository activity, re-enable it and start one `workflow_dispatch` run.
 
 ```bash
 # Mac (admin), as yourself: the action, only when the check below shows the workflow disabled
@@ -1306,13 +1330,13 @@ gh api repos/timothymamo/shift2eu/actions/workflows/scheduled-security-audit.yml
 # PASS, later: the next scheduled run appears at the next date the cron names (ADR 0040 records it)
 ```
 
-On every run, also re-check the audit App's bound: the publish job's token asks for no permission of its
-own and inherits the App's installation grants (issue #632, ADR 0040's Decision 1), so a grant or a
-repository added to the App later reaches the token at once. Step 1 checked them once; these lines check
-them each time. A FAIL is a finding: stop the schedule (`gh workflow disable`) until the App is back to
+On every run, also re-check the audit App's bound: the publish job's token asks for exactly the four
+permissions the report needs (issue #634, ADR 0040's Decision 1), but the installation's grants still
+bound what the mint can hand out, and a repository added to the App later is within its reach. Step 1
+checked them once; these lines check them each time. A FAIL is a finding: stop the schedule (`gh workflow disable`) until the App is back to
 step 1's settings (`gh workflow disable scheduled-security-audit.yml --repo timothymamo/shift2eu`).
-The installation line compares the installation's permissions with the expected five, which are exactly
-what the token inherits, so no check of the App itself is needed; there is none here because
+The installation line compares the installation's permissions with the expected five, which bound what
+the mint can hand out, whatever the step asks for, so no check of the App itself is needed; there is none here because
 `gh api /apps/shift2eu-audit` answers 404 for this private App to your own login (issue #636, as the
 `release-tag` skill records for the two release Apps).
 
@@ -1769,9 +1793,13 @@ gh api repos/timothymamo/shift2eu/rulesets/<audit branches id> --jq '[.bypass_ac
 
 If the publish job failed at `Mint the audit App's token` with `The permissions requested are not granted
 to this installation` (run 45780739586, 2026-11-26, issue #632), the step asked for a permission the App
-does not hold. The step asks for none since issue #632: the token inherits exactly the App's grants
-(contents, pull_requests, issues, repository_advisories write, metadata read; step 1's check), and
-`test/architecture` refuses any `permission-*` input on it. Check step 1's grants, then start the new run.
+does not hold. Since issue #634 the step asks for exactly four, `permission-contents`,
+`permission-pull-requests`, `permission-issues` and `permission-repository-advisories`, all write, and
+`test/architecture` holds it to exactly those four inputs. If the refused permission is
+`repository_advisories`, GitHub's token API does not take it: follow ADR 0040's one documented revert
+(its issue #634 amendment) through a pull request; for any other, the
+App's grants no longer match step 1's (contents, pull_requests, issues, repository_advisories write,
+metadata read): restore them as step 1 says, then start the new run.
 A run that fails there with another error, such as a wrong client ID or key, is step 10's key rotation.
 
 If the publish job failed because it found two App-authored draft advisories with one fingerprint (its
@@ -1812,7 +1840,23 @@ grep -n -A3 'GITLEAKS_VERSION:' .github/workflows/scheduled-security-audit.yml
 If the pin matches the release's checksum file, the release asset changed under the same version: a
 supply-chain finding, not a run to repeat; report it and do not raise the pin by hand. If the pin does not
 match, the pin is wrong: fix it through a pull request to `main` (Renovate moves a version and its digest
-in one PR, CLAUDE.md rule 7), then start the new run. `govulncheck could not be installed within 3
+in one PR, CLAUDE.md rule 7), then start the new run.
+
+**The cosign pin check** (issue #943, ADR 0040's amendment of 2026-12-11). The audit's cosign is trusted
+because its SHA-256 is `COSIGN_SHA256`, so `.github/workflows/cosign-pin.yml` (job **Verify the cosign
+pin**) checks that pin, on every pull request, on a push to `main` that changes it, and weekly. It reads
+`COSIGN_VERSION` and `COSIGN_SHA256` from the audit's workflow, verifies the release's
+`cosign_checksums.txt` with its Sigstore bundle against cosign's signing identity (with the installer's
+default cosign, v3.1.5 at installer v4.1.4, never the binary under test), requires that file's
+line for `cosign-linux-amd64` to equal the pin, downloads the asset and checks its digest and GitHub's
+release attestation (`gh release verify-asset`). A red run means the pin is not what cosign signed: compare
+`COSIGN_SHA256` with the `cosign-linux-amd64` line of the signed `cosign_checksums.txt` of
+`COSIGN_VERSION`, and move the version and its digest together through a Renovate PR, never one without the
+other and never by hand (CLAUDE.md rule 7). If the pin matches the signed file and the check still fails on
+the asset, the asset changed under the tag: report it as a supply-chain finding. Whether to make it a
+required status check is your decision (ADR 0040).
+
+`govulncheck could not be installed within 3
 minutes: see runbook step 11` (`Audit checks`) is a stalled module proxy or Go toolchain fetch: start the
 new run once, and if it stalls again, check the Go module proxy's and the toolchain download's status
 before a third. The model job's install step checks the Claude
@@ -1826,6 +1870,35 @@ this runner; its managed policy would apply ...` is a managed-settings file on t
 log: an `install-claude-code: ... is not ...` line is a malformed value in `.github/claude-code.yaml`, to
 fix through a pull request; an error of `npm pack` is the download itself (no network, no answer from the
 registry): start the new run.
+
+Three `Audit checks` errors hold the checks job to go.mod's Go, which its install step fetched (issue
+#944, ADR 0040's amendment of 2026-12-11). Each means the run would have scanned with another Go, and
+row 3 would have written no verdict:
+
+- `the go on PATH is not go.mod's go<version>: see runbook step 11` (the download step): the toolchain
+  the govulncheck install fetched for go.mod's go line does not report that version, so it is not put
+  first on PATH. Without it, the runner image's own Go, older than go.mod's, would be first on PATH for
+  the rest of the job. Read the step's log for the `go install` and the `go env GOROOT` lines; a
+  toolchain fetch that failed or was cut short is a network fault: start the new run once. If it fails
+  again, compare go.mod's go line with the Go releases at `https://go.dev/dl/`: a go line naming a
+  release that does not exist is fixed through a pull request.
+- `govulncheck could not load the checkout's packages with go.mod's Go: see runbook step 11` (the
+  module-download step's self-test, the source scan's own command run once before row 3): govulncheck
+  failed to load or type-check the module. The job stops at this step, so the encrypt and upload steps
+  are skipped and no checks result exists: this `::error` line is the whole report, and govulncheck's
+  stderr stays on the runner, never in the log or an artifact. Reproduce it on your machine with the
+  same command on main, `GOFLAGS=-mod=readonly GOPROXY=off govulncheck -format json ./... > /dev/null`,
+  with go.mod's Go. Errors naming the standard library (`undefined:`, `requires go1.<n>`) mean
+  govulncheck loaded it with an older Go than go.mod's: check that no step before this one changes
+  `PATH` or `GOTOOLCHAIN`. Any other error is the module's own (a build error on main, a module missing
+  from the download): fix it through a pull request, then start a new `workflow_dispatch` run.
+- `the GO111MODULE=off probe reports another Go than go.mod's go1.<minor>: see runbook step 11` (same
+  step): the step runs the probe go/packages (x/tools, which govulncheck loads the module with) makes, a
+  `go list` with `GO111MODULE=off`, which switches no toolchain, and its release tags do not end with
+  go.mod's language version. A Go older than go.mod's is first on `PATH`, so a later scan would type-check
+  go.mod's standard library as that Go's. Check, as above, that no step changes `PATH` or `GOTOOLCHAIN`,
+  and that the runner image has not moved a Go of its own in front of the toolchain's directory; fix the
+  workflow through a pull request, never by naming a Go version in it (ADR 0040, issue #658).
 
 Two more errors point here, each naming its job: `the run's artifacts are unexpected: see runbook step
 11` (`Audit model` or `Audit publish`) is the artifact check's refusal, the first item below; `the publish
@@ -2030,8 +2103,25 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   `go env GOENV`, `go env GOPATH`, `go env -json`, `GOFLAGS=-mod=mod go test ./...` and `go version` stay
   unrefused; a `GOFLAGS` split by a quote or a backslash is ADR 0052's class). Claude Code's Bash tool keeps
   no exported variable from one call to the next, so the export rule is belt and braces for a chained
-  command; a `declare -x` or `typeset -x` of `GOFLAGS` is the accepted class rather than ruled (the printing
-  rules above refuse only a command that starts with either). Any
+  command. A `GOFLAGS` a shell sets and exports with no `GOFLAGS=<hook>` and no `export` on the line is
+  refused too (issue #955): any command whose text names `GOFLAGS` after `read `, `printf ... -v`,
+  `declare `, `typeset `, `local `, `eval ` or `xargs ` (`read GOFLAGS <<<"$F"`, `printf -v GOFLAGS -- "$F"`,
+  `declare -gx GOFLAGS="$F"`, `f(){ local -x GOFLAGS="$F"; ...; }`, `xargs -I{} env GOFLAGS={} go test`),
+  `GOFLAGS` as a loop variable (`for GOFLAGS` or `select GOFLAGS` followed by anything, a space, `;` or a
+  newline: `for GOFLAGS in ...`, `for GOFLAGS; do`, whose values come from `"$@"`, exported under
+  allexport; any text naming `for GOFLAGS` or `select GOFLAGS` is refused too, such as a commit message
+  "docs for GOFLAGS": pass such text by file), an append or a default (`GOFLAGS+=`, `${GOFLAGS:=...}`), a
+  `GOFLAGS=` with a `$` or a backtick anywhere after it, in its value or later on the line (`GOFLAGS=$F`,
+  `GOFLAGS="$F"`, `GOFLAGS=-x$F`, `` GOFLAGS=`cat f` ``, `GOFLAGS=$(cat f)`, and also
+  `GOFLAGS=-mod=mod go test ./... | tee "$LOG"`), and the
+  shell's allexport, which exports every later assignment and every sourced file's: `set -a` (also `-ae`,
+  `-ax`), the quoted `set '-a'` and `set "-a"`, any text naming `allexport` (`set -o allexport`,
+  `bash -o allexport`, `shopt -os allexport`, `SHELLOPTS=allexport`), a shell started with it (`bash -a`,
+  `sh -ac`, `bash -eua -c`, `bash -e -a -c`) and `BASH_ENV`, the file bash sources before a non-interactive
+  shell's command. `read -r` loops, `printf -v` of another name, `set -e`, `set -u`, `set -x`,
+  `set -euo pipefail` (also `set -euo pipefail; ls testdata; go test ./...`), `bash -c`,
+  `bash -euo pipefail -c`, `sh -c` and `bash dev/tofu.sh` stay allowed. A role that needs a `GOFLAGS` writes
+  it on the go command's own line, with no expansion in it (`GOFLAGS=-mod=mod go test ./...`). Any
   command naming `daemon.env`, `.config/dot-agent-deck`, `telegram.env`, `shift2eu-notify` or the go
   command's env file `.config/go/env` (so `cp`, `tee` or a `>>` redirect cannot write it) or expanding a
   `$..._API_KEY` or `$..._TOKEN`, reading `/proc`,
@@ -2056,7 +2146,15 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   class ADR 0052 accepts; so do a quoted subcommand (`go 'env' -w`), a `GOENV` or `XDG_CONFIG_HOME` that
   points the go command at another env file, a function or alias whose text names no `go env`
   (`f(){ go "$@"; }; GOFLAGS=-w f env CC=x`), a shell profile (`~/.bashrc`, `~/.profile`) edited to export
-  `GOFLAGS`, `GOENV` or `XDG_CONFIG_HOME`, and the env file's path written another way: `~/.config//go/env`
+  `GOFLAGS`, `GOENV` or `XDG_CONFIG_HOME`, allexport switched on by an option spelling or cluster, which no
+  `*` glob can tell from the `a` of `pipefail` in `set -euo pipefail` (`set -ua && ...`, `set -e -a;`,
+  `set -u -a;`, `set -x -a;`, `set -euo -a;`, `set -eau;`, `set -eua ;`, `set +e -a;`, `set -euax`,
+  `set -eao pipefail`, `bash -xae -c`), followed by a setter that names none of
+  the refused words (a sourced file, a plain assignment without an expansion), a script or sourced file that sets and exports `GOFLAGS` itself (`bash x.sh`,
+  `. ./x.env` with an `export` inside: the file's text, not the line's), a `GOFLAGS` name or builtin split
+  by quotes or an expansion (`read GO''FLAGS`, `decl''are`, `$'GOFLAGS'`, `${N}`), a value assembled with
+  quotes inside the assignment (`GOFLAGS=-e"x"ec=x`) and a function or alias whose text names none of the
+  builtins (issue #955), and the env file's path written another way: `~/.config//go/env`
   (a pattern could reach that spelling, and the list accepts it), while a write relative to a `cd`
   (`cd ~/.config/go && ... env`) is beyond any pattern list (a tab between words is refused: the CLI
   collapses tabs and runs of whitespace to one space before it matches, issue #830). Because the rules read a
@@ -2069,7 +2167,16 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   `dot-agent-deck work-done --task "... go env -w ..."`, `rg -n "go env -w CC=x" docs/`,
   `go env | sort -u f`, `go env GOMODCACHE && wc -w f`, and a harmless `GOFLAGS` before a `go env`, after
   it or in an `export`: `GOFLAGS=-mod=mod go env GOPATH`, `go env GOPATH; GOFLAGS=-mod=mod go test ./...`,
-  `export GOFLAGS=-mod=mod`. Run the same test or build through
+  `export GOFLAGS=-mod=mod`; and, for issue #955's rules, any text naming `GOFLAGS` after the letters
+  `read `, `declare `, `typeset `, `local `, `eval `, `printf ` or `xargs ` (`rg -n "read GOFLAGS" docs/`,
+  `git commit -m "thread GOFLAGS"`), the words `for GOFLAGS` or `select GOFLAGS`, followed by anything,
+  any `GOFLAGS+=` or `GOFLAGS:=` (`GOFLAGS+=-mod=mod go test ./...`), any `GOFLAGS=` with a `$` or a
+  backtick anywhere later on the line, also in a later command and with no hook in the variable
+  (`GOFLAGS=-mod=mod go test ./... | tee "$LOG"`), any text holding `set -a`, `set '-a` or `set "-a`
+  (`git reset -a`) or naming `allexport` or `BASH_ENV`, any text holding `sh -a`, that is any word ending in
+  `sh` before ` -a...` (`ssh -a`, `git stash -a`, `git stash push -a`, `./bin/push -addr :8080`), and one
+  that holds `sh -` and later `a -c` or `ac ` (`bash -c 'go test -a -count=1 ./...'`, `sh -c 'ls mac x'`).
+  Run the same test or build through
   `make` or rewrite the pattern, and pass such text by file: `git commit -F <file>`,
   `gh pr create --body-file <file>`, `dot-agent-deck work-done --task-file <file>`, a pattern file for `rg -f`.
   `-extld` also refuses `-extldflags`, on purpose: that flag can choose the linker too. No allow rule may
@@ -2120,6 +2227,15 @@ of `.pi/extensions/deny-env-printing.ts` and the deck's own extension
 `.claude/skills` by `--skill`. The refusal refuses a bash command that prints the environment (the
 patterns in `.pi/deny-env-printing.json`, `env VAR=value cmd` allowed), a command word of any command built by
 a brace expansion or written with ANSI-C or locale quoting (`{env,}`, `$'en'v`, `$"op" read x`; issue #815),
+a go command's hook flags (`-exec`, `-toolexec`, `-vettool`, the linker's `-extld` and `-extar`), carried by GOFLAGS
+too, behind an escaped separator such as `\|` too, and the writers of its environment file (`go env -w`,
+`go env -u`, its directory `~/.config/go` named on a command line, a read included, `$(go env GOENV)` with the go
+command behind up to eight blanks of other words too (a doubled blank counts twice), `go env GOENV` piped on, behind a redirection such as `2>&1` too, an assignment to
+`GOENV` or `XDG_CONFIG_HOME`, its text in a search too; issue #957; a path bash assembles at run time, by a `cd`, a
+glob, a link, an archive or a hard link, or holds elsewhere, in a file or a filtered `go env` listing, stays open,
+and the fix for that class is a root-owned env file from agents-host), a write or edit tool call under
+`~/.config/go` or a systemd user directory, through a link to one too, a dangling link included, one inside a
+directory reached through a link too (a guarded directory that cannot be resolved is read as written),
 and a file tool call on a path
 under `/proc` or `~/.config/dot-agent-deck`, or naming `daemon.env` or that directory
 ([ADR 0044](adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)). That refusal
