@@ -749,6 +749,63 @@ func digestPinnedFiles(t *testing.T, root string, managers []renovateManager) ma
 	return files
 }
 
+// TestDigestPinnedFilesPrunesBuildOutputAtAnyDepth pins which files the walk behind digestPinnedFiles leaves
+// out: bin/ and .cache/ wherever they sit, a nested fixture's build output and cache as well as the root's,
+// and not only the root's (issue #981). The fixture tree's pins are all the same form, so the files the
+// audit derives are exactly the ones the walk hands its managers.
+func TestDigestPinnedFilesPrunesBuildOutputAtAnyDepth(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+
+	// A bare SHA-256 under a name, which the fixture manager reads as currentDigest, so every file the walk
+	// lists is a file the digest audit reads. The digits are no real digest.
+	pin := "PIN_SHA256: \"" + strings.Repeat("a", 64) + "\"\n"
+
+	files := map[string]string{
+		"sub/ordinary.yml":      pin,
+		"sub/deeper/inner.yml":  pin,
+		"sub/bin/pinned.yml":    pin,
+		"sub/.cache/pinned.yml": pin,
+		"bin/pinned.yml":        pin,
+		".cache/pinned.yml":     pin,
+	}
+
+	for rel, body := range files {
+		file := filepath.Join(root, filepath.FromSlash(rel))
+
+		if err := os.MkdirAll(filepath.Dir(file), 0o750); err != nil {
+			t.Fatalf("create the directory of %s: %v", rel, err)
+		}
+
+		if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+			t.Fatalf("write %s: %v", rel, err)
+		}
+	}
+
+	managers := []renovateManager{
+		{
+			description:  "fixture: every file's SHA-256",
+			filePatterns: []string{`/.*/`},
+			matchStrings: []string{`(?<currentDigest>[a-f0-9]{64})`},
+		},
+	}
+
+	var got []string
+
+	for rel := range digestPinnedFiles(t, root, managers) {
+		got = append(got, rel)
+	}
+
+	sort.Strings(got)
+
+	want := []string{"sub/deeper/inner.yml", "sub/ordinary.yml"}
+
+	if !slices.Equal(got, want) {
+		t.Errorf("digestPinnedFiles derived %v, want %v: the walk leaves the build output, bin/, and the cache, .cache/, out by name wherever they sit, so a pin under a nested one is no file the audit reads, and a pin under another directory is (issue #981)", got, want)
+	}
+}
+
 // TestEveryPinnedDigestIsReadByOneRenovateManager pins that the repository's own pins are read: it derives
 // every SHA-256 from the workflows, dev/ and every file a customManager capturing a digest scans, classifies
 // each, and fails on one no manager captures, one two managers capture, one whose match reads another
