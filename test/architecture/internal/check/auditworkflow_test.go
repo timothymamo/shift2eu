@@ -104,8 +104,10 @@ import (
 //   - The generate GitHub App token step is in the publish job alone, pinned to
 //     a commit, with no permission-* input at all: the installation token
 //     inherits exactly the App's installation permissions, which the App's own
-//     setup pins, and a permission the App does not hold fails the mint (issue
-//     #632). It runs after the checks job and before the publish step.
+//     setup bounds rather than the workflow, with runbook step 9 re-checking
+//     that bound by hand, and a permission the App does not hold fails the mint
+//     (issue #632, issue #984). It runs after the checks job and before the
+//     publish step.
 //   - The publish job verifies the image's provenance attestation with
 //     gh attestation verify, its --signer-workflow release.yml and its
 //     --source-ref refs/tags/<tag>, before the step that trusts the digest, and
@@ -693,7 +695,9 @@ const (
 		"          client-id: ${{ vars.AUDIT_APP_CLIENT_ID }}\n" +
 		"          # The App's key, read from the environment alone. The step asks for no\n" +
 		"          # permission-* input: the token inherits exactly the App's installation\n" +
-		"          # permissions, which the App's own setup pins (issue #632).\n" +
+		"          # permissions, which the App's setup bounds and runbook step 9 re-checks\n" +
+		"          # by hand; no step of this workflow enforces that bound (ADR 0040,\n" +
+		"          # Decision 1; issues #632 and #984).\n" +
 		auditAppPrivateKey
 	// auditGitleaksStdin is the publish job's second guard: gitleaks over the text
 	// it is about to send, through the stdin subcommand.
@@ -2051,8 +2055,10 @@ type auditWorkflowCase struct {
 	wantIn string
 	// wantAll is every part of one message the check must draw for the case and
 	// the accepted shape does not, all in that one message, so that a case cannot
-	// pass for another rule's refusal of the same line (issue #634's case
-	// variants, which the permission rule itself refuses).
+	// pass for another rule's refusal of the same line: issue #634's case
+	// variants, whose upper-case key the mapping reader refuses too, and every
+	// permission-* row on the App token, which pins the permission rule itself by
+	// the words it states (issue #984's review).
 	wantAll []string
 	// wantNot are the words the message the case's wantAll names must not hold:
 	// a rule that names the place an entry stands may spell it two ways, and a
@@ -2713,8 +2719,10 @@ func TestAuditWorkflow(t *testing.T) {
 		// The App's token is minted in the publish job alone, from its own client
 		// ID and key, and asks for no permission-* input at all: the installation
 		// token inherits exactly the App's installation permissions, which the
-		// App's own setup pins. A permission the App does not hold fails the mint
-		// (run 45780739586), so no permission is asked for here (issue #632).
+		// App's setup bounds and runbook step 9 re-checks by hand, since no step of
+		// the workflow enforces that bound. A permission the App does not hold fails
+		// the mint (run 45780739586), so no permission is asked for here (issues
+		// #632 and #984).
 		{
 			name:     "no App token step",
 			workflow: withoutStep(auditAppTokenStep),
@@ -2728,49 +2736,50 @@ func TestAuditWorkflow(t *testing.T) {
 		{
 			name:     "a security-events permission on the App token",
 			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          permission-security-events: write\n"),
-			wantIn:   "permission-security-events",
+			wantAll:  []string{"permission-security-events", "the step asks for no permission-* input"},
 		},
 		{
 			// Any value: the permission is refused for being asked for, not for
 			// how much of it the step asks.
 			name:     "a read security-events permission on the App token",
 			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          permission-security-events: read\n"),
-			wantIn:   "permission-security-events",
+			wantAll:  []string{"permission-security-events", "the step asks for no permission-* input"},
 		},
 		{
 			name:     "a repository-advisories permission on the App token",
 			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          permission-repository-advisories: write\n"),
-			wantIn:   "permission-repository-advisories",
+			wantAll:  []string{"permission-repository-advisories", "the step asks for no permission-* input"},
 		},
 		{
 			name:     "a contents permission on the App token",
 			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          permission-contents: write\n"),
-			wantIn:   "permission-contents",
+			wantAll:  []string{"permission-contents", "the step asks for no permission-* input"},
 		},
 		{
 			name:     "a pull-requests permission on the App token",
 			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          permission-pull-requests: write\n"),
-			wantIn:   "permission-pull-requests",
+			wantAll:  []string{"permission-pull-requests", "the step asks for no permission-* input"},
 		},
 		{
 			name:     "an issues permission on the App token",
 			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          permission-issues: write\n"),
-			wantIn:   "permission-issues",
+			wantAll:  []string{"permission-issues", "the step asks for no permission-* input"},
 		},
 		{
 			// GitHub Actions reads an input's name without regard to case: the check
 			// lower-cases the key before its permission- prefix check, so the
-			// permission rule itself refuses a case variant.
+			// permission rule itself refuses a case variant, and the mapping reader's
+			// refusal of the upper-case key is a second message that names no rule.
 			name:     "an upper-case contents permission on the App token",
 			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          PERMISSION-CONTENTS: write\n"),
-			wantIn:   "PERMISSION-CONTENTS",
+			wantAll:  []string{"PERMISSION-CONTENTS", "the step asks for no permission-* input"},
 		},
 		{
 			// The same input in another case: the name is read without regard to
 			// case, so Permission-contents asks for the permission too.
 			name:     "a mixed-case contents permission on the App token",
 			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          Permission-contents: write\n"),
-			wantIn:   "Permission-contents",
+			wantAll:  []string{"Permission-contents", "the step asks for no permission-* input"},
 		},
 		{
 			name:     "the App token step in the model job",
