@@ -278,7 +278,8 @@ which the publish program needs for its draft advisories: the action declares no
 `permission-repository-advisories` input (its inputs are generated from GitHub's `app-permissions`
 schema, which has no `repository_advisories` key), and whether the installation-token API accepts the
 undeclared value the action would still forward cannot be checked offline, while a wrong guess costs
-another failed run. **The trade-off:** the token no longer narrows the App's grants, so the App's
+another failed run (answered 2026-12-13, issue #984: it does; see the note under the issue #634
+amendment). **The trade-off:** the token no longer narrows the App's grants, so the App's
 installation permissions are the token's whole bound; a permission added to the App later reaches the
 token at once. Two bounds hold it instead. The first is the App's grants and installation scope, which
 the maintainer re-checks on every run (`docs/dev-environment.md`, the scheduled audit's step 9: the App's
@@ -5439,12 +5440,13 @@ four inputs, `repository_advisories` included: the maintainer's first run after 
 commit, and then creating the report's branch (`POST .../git/refs`,
 `security-audit/2026-12-13-49137905240`) was refused ("writing the report's branch"; the status is not
 logged, by design). Run 48779973249 (2026-12-11), with the full installation token, had published
-normally. The documented revert above was therefore applied, exactly: the mint step asks for no
-`permission-*` input, `check.AuditWorkflow` refuses every one again (the key still lower-cased before
-the prefix check, so a case variant is refused by that rule), and Decision 1's paragraph "The token
-asks for no permission of its own" holds again; this amendment's paragraph on the four permissions is
-history. The likely factor, unverified: the `security-audit/*` branch ruleset and the App's bypass of
-it, which the narrowed token may not carry. Narrowing the token again needs that answered first, by a
+normally. The documented revert above was therefore applied in substance (`auditAppPermissions`
+removed rather than emptied; the checker keeps #960's lower-cased key read rather than the earlier
+`yamlread.Mapping` form, so a case variant is still refused by the permission rule): the mint step asks
+for no `permission-*` input, `check.AuditWorkflow` refuses every one again, and Decision 1's paragraph
+"The token asks for no permission of its own" holds again; this amendment's paragraph on the four
+permissions is history. The likely factor, unverified: the `security-audit/*` branch ruleset and the
+App's bypass of it, which the narrowed token may not carry. Narrowing the token again needs that answered first, by a
 run that can test it.
 
 ## Amendment: the checks job runs go.mod's Go alone, and the source scan tests itself (issue #944, 2026-12-11)
