@@ -444,19 +444,20 @@ func (f digestFile) debPin(i int, pin digestPin, name string) (digestPin, string
 
 // digestCapture is one match of a customManager's matchString over a file: where it starts, where and what
 // it captures as the version and the digest, and the dependency it names — the depName and datasource its
-// groups capture, empty when it captures none — which a packageRule's matchers are read against (issue
-// #981).
+// groups capture, empty when it captures none, and the packageName a packageName group captures beside the
+// depName — which a packageRule's matchers are read against (issue #981).
 type digestCapture struct {
-	manager    string
-	start      int
-	depName    string
-	datasource string
-	version    string
-	versionAt  int
-	hasVersion bool
-	digest     string
-	digestAt   int
-	hasDigest  bool
+	manager     string
+	start       int
+	depName     string
+	packageName string
+	datasource  string
+	version     string
+	versionAt   int
+	hasVersion  bool
+	digest      string
+	digestAt    int
+	hasDigest   bool
 }
 
 // digestCaptures returns every match of every matchString of every customManager that scans the file.
@@ -477,13 +478,15 @@ func (f digestFile) digestCaptures(t *testing.T, managers []renovateManager) []d
 			digestIndex := re.SubexpIndex("currentDigest")
 			depNameIndex := re.SubexpIndex("depName")
 			datasourceIndex := re.SubexpIndex("datasource")
+			packageNameIndex := re.SubexpIndex("packageName")
 
 			for _, match := range re.FindAllStringSubmatchIndex(f.src, -1) {
 				capture := digestCapture{
-					manager:    manager.description,
-					start:      match[0],
-					depName:    captureGroup(f.src, match, depNameIndex),
-					datasource: captureGroup(f.src, match, datasourceIndex),
+					manager:     manager.description,
+					start:       match[0],
+					depName:     captureGroup(f.src, match, depNameIndex),
+					packageName: captureGroup(f.src, match, packageNameIndex),
+					datasource:  captureGroup(f.src, match, datasourceIndex),
 				}
 
 				if versionIndex >= 0 {
