@@ -83,10 +83,14 @@
 // than expands, wherever the extends sits; allowedVersions and ignoreVersions, which pin a dependency to a
 // version range this check does not evaluate; overrideDatasource, overrideDepName and overridePackageName,
 // which rename the dependency Renovate looks the pin up as, a name this check does not read, so a rule that
-// sets one, whose matchers this check all reads and which selects a pin, is a finding, while a rule whose
-// matcher key it does not read is left out of the fold, as an unread enabling rule is, and is no finding,
-// which is why the real configuration's OpenTofu rule passes, and a rule whose matcher list holds an entry it
-// cannot read is a finding naming the rule, whether or not it disables anything, and the
+// sets one, whose matchers this check all reads and which selects a pin, is a finding, a rule that sets one
+// and holds a matcher list entry it cannot read is a finding naming the rule, whether or not it disables
+// anything, and a rule that sets one beside a matcher key it does not read is judged by the matchers it does
+// read: an unread key can only narrow what the rule selects, since Renovate requires every matcher to match,
+// so those read matchers bound the pins at risk and each pin they select is a finding, which is why the real
+// configuration's OpenTofu rule passes, its matchManagers naming terraform and so selecting none of the
+// custom-manager pins, while an override* set at the top level or in the manager-level regex object renames
+// the dependency of every pin the configuration reads and is a finding for each of them; and the
 // depNameTemplate, packageNameTemplate and datasourceTemplate of a customManager, which fill that field in
 // after the match and so win over the group the matchString captures, so a capture that reads a pin and names
 // neither a depName nor a packageName, or names no datasource, is a finding, and so is a manager that sets any
@@ -1216,8 +1220,9 @@ func TestDigestDisabledFindings(t *testing.T) {
 			want:     []string{"cannot read", "moby/buildkit", "overrideDepName"},
 		},
 		// The real configuration's OpenTofu rule sets its overrides beside matchDepTypes, a matcher key this
-		// check does not read: an unread matcher key leaves the rule out of the fold, as an unread enabling rule
-		// is, and is no finding, so the tree keeps passing (issue #981).
+		// check does not read. An unread key can only narrow what a rule selects, so the matchers it does read
+		// bound the pins at risk: this one's matchManagers names terraform, which selects none of the
+		// custom-manager pins, so the rule is no finding and the tree keeps passing (issue #981).
 		{
 			name: "a rule that overrides the dependency beside a matcher this test cannot read",
 			config: `{
@@ -1231,6 +1236,65 @@ func TestDigestDisabledFindings(t *testing.T) {
 		},
 	],
 }`,
+		},
+		// A rule that sets an override beside a matcher key this check does not read is judged by the matchers it
+		// does read, which can only narrow what it selects and so bound the pins it renames: a fixture pin one of
+		// them selects is a finding naming that pin, even though the rule sets no enabled at all (issue #981).
+		{
+			name: "a rule that overrides the dependency beside a matcher key this test cannot read",
+			config: `{
+	packageRules: [
+		{
+			description: 'fixture: r',
+			matchDepNames: ['moby/buildkit'],
+			matchCurrentVersion: '/.*/',
+			overrideDepName: 'example.com/other',
+		},
+		{
+			description: 'fixture: d',
+			matchDepNames: ['example.com/other'],
+			enabled: false,
+		},
+	],
+}`,
+			findings: 1,
+			want:     []string{"cannot read", "moby/buildkit", "overrideDepName"},
+		},
+		// An override* set at the top level renames the dependency of every pin the configuration reads, so
+		// each of them is behind a name this check cannot follow: one finding per pin, naming the setting
+		// (issue #981).
+		{
+			name: "a top-level override the configuration sets beside a packageRule",
+			config: `{
+	overrideDepName: 'example.com/other',
+	packageRules: [
+		{
+			description: 'fixture: d',
+			matchDepNames: ['example.com/other'],
+			enabled: false,
+		},
+	],
+}`,
+			findings: 3,
+			want:     []string{"cannot read", "overrideDepName", "moby/buildkit", "koalaman/shellcheck", "bubblewrap"},
+		},
+		// The manager-level regex object is read as Renovate reads it, the top level's settings again, so an
+		// override* inside it renames every pin the object's manager reads: one finding per pin, naming the
+		// setting (issue #981).
+		{
+			name: "an override the manager-level regex object sets",
+			config: `{
+	regex: { overrideDepName: 'example.com/other' },
+	packageRules: [
+		{
+			description: 'fixture: d',
+			matchDepNames: ['example.com/other'],
+			enabled: false,
+		},
+	],
+}`,
+			findings: 3,
+			want:     []string{"cannot read", "overrideDepName", "moby/buildkit", "koalaman/shellcheck", "bubblewrap"},
 		},
 		// A setting of the wrong shape is a finding rather than a guess, a list that is no array and a setting
 		// set where Renovate reads no such thing among them.
