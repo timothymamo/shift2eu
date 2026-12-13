@@ -1866,12 +1866,13 @@ var claudeProjectGoHookSetCommands = []string{
 // file's own directory, needs no assignment at all. A shell that drops GOENV (`unset`, `env -u`, `go env -u`) leaves
 // the go command reading its default file, and `XDG_CONFIG_HOME=...` moves that file into a directory of the role's
 // own - `$XDG_CONFIG_HOME/go/env` - so the two together point the go command at a file the role wrote while no word of
-// the command is a `GOENV=`. `Bash(*unset *GOENV*)`, `Bash(*-u *GOENV*)`, `Bash(*-u*GOENV*)`, `Bash(*--unset*GOENV*)`
-// and `Bash(*XDG_CONFIG_HOME*=*)` refuse them, and `Bash(*mapfile *GOENV*)`, `Bash(*readarray *GOENV*)` and
-// `Bash(*getopts *GOENV*)` the builtins that assign the name without an `=` of their own. A `HOME=` alone is inert
-// beside a GOENV the VM sets, and no `Bash(*HOME*=*)` rule is written for it: it would refuse every command that names
-// a home of its own, and the removal it would have to be paired with is refused on its own (issue #977, review round
-// 1, the auditor's and the reviewer's finding).
+// the command is a `GOENV=`. `Bash(*unset *GOENV*)` and `Bash(*-u*GOENV*)` - the one rule behind the `-u` and
+// `--unset` spellings, the two narrower rules it replaced dropped in round 3 - and `Bash(*XDG_CONFIG_HOME*=*)` refuse
+// them, and `Bash(*mapfile *GOENV*)`, `Bash(*readarray *GOENV*)` and `Bash(*getopts *GOENV*)` the builtins that
+// assign the name without an `=` of their own. A `HOME=` alone is inert beside a GOENV the VM sets, and no
+// `Bash(*HOME*=*)` rule is written for it: it would refuse every command that names a home of its own, and the
+// removal it would have to be paired with is refused on its own (issue #977, review round 1, the auditor's and the
+// reviewer's finding).
 //
 // The loop rules take anything after the name, as issue
 // #955's do: a loop with no `in` list takes its values from `"$@"` and a `select` from the menu, and allexport
