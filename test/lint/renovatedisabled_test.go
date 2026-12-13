@@ -96,13 +96,15 @@
 // neither a depName nor a packageName, or names no datasource, is a finding, and so is a manager that sets any
 // of the three on a match that reads a pin, whether or not the group is captured; the ignorePaths,
 // includePaths, ignoreDeps and packageRules set on a customManagers entry, which Renovate reads as that entry's
-// own configuration rather than the manager's; glob character classes, braces, extglobs and escapes, which are
-// findings; and the hosted app's own repository settings, which live outside the file. A setting whose value it
-// cannot read — an enabled that is neither true nor false, a matcher held as a bare string, an ignoreDeps or
-// includePaths that is no array of strings, an extends that is neither, a packageRules or customManagers that
-// is no array, an entry of either that is no object, which the finding names by its index, a force, a
-// packageRules key inside the manager-level regex object, and one inside a packageRule — is a finding rather
-// than a guess.
+// own configuration rather than the manager's, and any other setting on one but the entry's enabled and
+// extends, the switches this check reads there; Renovate's override* keys are packageRules options, so an
+// entry that sets one is a setting this check does not read; glob character classes, braces, extglobs and
+// escapes, which are findings; and the hosted app's own repository settings, which live outside the file. A
+// setting whose value it cannot read — an enabled that is neither true nor false, a matcher held as a bare
+// string, an ignoreDeps or includePaths that is no array of strings, an extends that is neither, a packageRules
+// or customManagers that is no array, an entry of either that is no object, which the finding names by its
+// index, a force, a packageRules key inside the manager-level regex object, and one inside a packageRule — is a
+// finding rather than a guess.
 //
 // An exception is only an exception when it holds a reason. A dependency the configuration disables whose
 // exception holds an empty reason keeps its finding for the disabling and gets the one for the empty reason,
@@ -1176,7 +1178,8 @@ func TestDigestDisabledFindings(t *testing.T) {
 		// A rule that sets no enabled may still select a pin and hold a matcher entry this check cannot read:
 		// whether it selects the pin, and so renames the dependency Renovate looks it up as, cannot be read
 		// either, so the rule is a finding naming it — one per rule, since the rule is what cannot be read, not
-		// one per pin (issue #981). An unread matcher key stays no finding, as the case below pins.
+		// one per pin (issue #981). An unread matcher key is no finding when the matchers this check does read
+		// select no pin, as the OpenTofu case below pins.
 		{
 			name: "a rule that overrides the dependency beside a matcher entry this test cannot read",
 			config: `{
@@ -1258,7 +1261,7 @@ func TestDigestDisabledFindings(t *testing.T) {
 	],
 }`,
 			findings: 1,
-			want:     []string{"cannot read", "moby/buildkit", "overrideDepName"},
+			want:     []string{"cannot read", "moby/buildkit", "overrideDepName", "matchCurrentVersion"},
 		},
 		// An override* set at the top level renames the dependency of every pin the configuration reads, so
 		// each of them is behind a name this check cannot follow: one finding per pin, naming the setting
@@ -1276,7 +1279,7 @@ func TestDigestDisabledFindings(t *testing.T) {
 	],
 }`,
 			findings: 3,
-			want:     []string{"cannot read", "overrideDepName", "moby/buildkit", "koalaman/shellcheck", "bubblewrap"},
+			want:     []string{"cannot read", "overrideDepName", "the top level of .github/renovate.json5", "moby/buildkit", "koalaman/shellcheck", "bubblewrap"},
 		},
 		// The manager-level regex object is read as Renovate reads it, the top level's settings again, so an
 		// override* inside it renames every pin the object's manager reads: one finding per pin, naming the
@@ -1294,7 +1297,7 @@ func TestDigestDisabledFindings(t *testing.T) {
 	],
 }`,
 			findings: 3,
-			want:     []string{"cannot read", "overrideDepName", "moby/buildkit", "koalaman/shellcheck", "bubblewrap"},
+			want:     []string{"cannot read", "overrideDepName", "the manager-level regex object of .github/renovate.json5", "moby/buildkit", "koalaman/shellcheck", "bubblewrap"},
 		},
 		// A setting of the wrong shape is a finding rather than a guess, a list that is no array and a setting
 		// set where Renovate reads no such thing among them.
