@@ -41,10 +41,11 @@
 // ignorePaths entry that is a substring of the pin's file or a glob that matches it; an includePaths list, when
 // non-empty, that names no file of the pin; an ignoreDeps entry equal to the dependency's name, which Renovate
 // compares exactly; Renovate's default ignorePaths, **/node_modules/** and **/bower_components/**, which apply
-// with no extends at all; and the two further ignorePaths of the :ignoreModulesAndTests preset,
-// **/.mise/locks/** and **/.config/mise/locks/**, when extends names that preset or the config:recommended,
-// config:best-practices or config:base preset that includes it, as a list or as a bare string, which Renovate
-// coerces. The custom.regex object disables nothing, since Renovate reads the manager under its regex name.
+// with no extends at all; and the further ignorePaths of the :ignoreModulesAndTests preset, **/vendor/**,
+// **/examples/**, **/__tests__/**, **/test/**, **/tests/**, **/__fixtures__/**, **/.mise/locks/** and
+// **/.config/mise/locks/**, when extends names that preset or the config:recommended, config:best-practices or
+// config:base preset that includes it, as a list or as a bare string, which Renovate coerces. The custom.regex
+// object disables nothing, since Renovate reads the manager under its regex name.
 //
 // What it does not read: any other preset's settings, which are not expanded; glob character classes and
 // braces, which are findings; and the hosted app's own repository settings, which live outside the file. A
