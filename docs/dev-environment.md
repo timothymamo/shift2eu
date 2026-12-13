@@ -175,9 +175,11 @@ into every process started there. So never read 1Password from a direnv hook.
 
 | What | Where |
 |---|---|
-| The items `claude` (`CLAUDE_CODE_OAUTH_TOKEN`) and `deepseek` (`DEEPSEEK_API_KEY`) | The vault `agent-host-shift2eu`, one vault per repository (PRD #730, decision 3) |
-| The service account `<host>-shift2eu` | Read-only (`read_items`) on that vault alone, one per repository and host (decision 4), no expiry (decision 7) |
-| Its token | A mode 0600 file in the host's per-repo config directory, outside the workspace and outside the host clone; never typed on a command line, never in the VM. Its one saved copy is in a vault no service account is granted, never in `agent-host-shift2eu` |
+| The items `claude` (`CLAUDE_CODE_OAUTH_TOKEN`) and `deepseek` (`DEEPSEEK_API_KEY`) | The vault `agents-host-shift2eu`, one vault per repository (PRD #730, decision 3) |
+| The item `telegram`, fields `bot-token` and `chat-id` | The same vault: the notifier's bot token and chat id (#644, [ADR 0051](adr/0051-notify-the-maintainer-through-a-telegram-digest.md)) |
+| The item `honeycomb`, field `credential` | The same vault: the local Collector's Honeycomb ingest key ([Observability](#observability), PRD #646) |
+| The service account `agents-host-crunch-1-shift2eu` | Read-only (`read_items`) on that vault alone, one per repository and host (decision 4), no expiry (decision 7) |
+| Its token | A mode 0600 file in the host's per-repo config directory, outside the workspace and outside the host clone; never typed on a command line, never in the VM. Its one saved copy is the item `agents-host-crunch-1-shift2eu-token` in the vault `agents-host-admin`, which no service account is granted; never in `agents-host-shift2eu` |
 | The env file of references | Your private host-config repository (decision 10): one `NAME=op://<vault>/<item>/<field>` line per secret, names and paths, no value. Never in shift2eu's git or anywhere the VM mounts |
 | The agents App's key | Still a file the mint reads; 1Password holds only its backup, in a vault no service account is granted ([The agents App](#the-agents-app)) |
 
@@ -209,8 +211,8 @@ suspicion: **Rotate Token** on the service account gives a new token with the sa
 permissions, and you choose when the old one stops; **Revoke Token** stops it at once; **View Item Usage
 Report** shows which items it read and when: read it at every rotation
 ([manage service accounts](https://www.1password.dev/service-accounts/manage-service-accounts/)). Save the new
-token in the vault no service account is granted, replace the host's token file (mode 0600, never on a
-command line), and check it:
+token in the item `agents-host-crunch-1-shift2eu-token` of `agents-host-admin`, replace the host's token file
+(mode 0600, never on a command line), and check it:
 
 ```bash
 # Mac, host clone
@@ -230,11 +232,11 @@ DeepSeek key), passed for one command, and put into 1Password once it is back.
 whole account, every service account together, 1,000 reads and writes a day
 ([rate limits](https://www.1password.dev/service-accounts/rate-limits/)). On the host (step 9),
 `op service-account ratelimit` showed exactly those (token read 1000/hour, token write 100/hour, account
-read_write 1000/day), and its counters did not move over three runs of the switch: token read stayed at 0 used, account read_write at 1, with its reset time unchanged. So
-the reads one run uses cannot be measured this way. One run resolves two references, two secrets, a few times
-a week (a rotation, a rebuild, a new variable): far under either limit. What could reach a limit is a loop:
-never run the switch in a retry loop or from a direnv hook. Over a limit `op` fails with 429, for up to an hour
-(the token's limit) or a day (the account's).
+read_write 1000/day), and its counters did not move over three runs of the switch: token read stayed at 0
+used, account read_write at 1, with its reset time unchanged. So the reads one run uses cannot be measured this
+way. One run resolves a handful of references, a few times a week (a rotation, a rebuild, a new variable): far
+under either limit. What could reach a limit is a loop: never run the switch in a retry loop or from a direnv
+hook. Over a limit `op` fails with 429, for up to an hour (the token's limit) or a day (the account's).
 
 ```bash
 # Mac, host clone
@@ -243,13 +245,14 @@ OP_SERVICE_ACCOUNT_TOKEN="$(cat <the token file>)" op service-account ratelimit
 ```
 
 **A new project** needs, from 1Password, all made with your own sign-in on the admin machine: a vault
-`agent-host-<repo>` holding only that project's items; a read-only service account `<host>-<repo>` on that
-vault alone ([get started](https://www.1password.dev/service-accounts/get-started/): its vault access cannot
-change, and its token is shown once), its token in a mode 0600 file in the host's config directory for that
-repository; an env file of the project's references in the host-config repository; and the items themselves (a
-Claude token from `claude setup-token` for that project, a DeepSeek key of its own). Up to 100 service
-accounts are allowed ([service accounts](https://www.1password.dev/service-accounts/)), and a second host gets
-its own, revoked on its own.
+holding only that project's items and a read-only service account on that vault alone, named like shift2eu's
+above; agents-host's `project-vault` and `new-project` make both
+([get started](https://www.1password.dev/service-accounts/get-started/): a service account's vault access
+cannot change, and its token is shown once). It also needs the token in a mode 0600 file in the host's
+config directory for that repository; an env file of the project's references in the host-config repository;
+and the items themselves (a Claude token from `claude setup-token` for that project, a DeepSeek key of its
+own). Up to 100 service accounts are allowed ([service accounts](https://www.1password.dev/service-accounts/)),
+and a second host gets its own, revoked on its own.
 
 ### The agents App
 
