@@ -99,13 +99,12 @@
 // own configuration rather than the manager's, and any other switch on one — a setting that could turn a pin
 // off — but the entry's enabled and extends, the only switches this check reads there; Renovate's override*
 // keys are packageRules options, so an entry that sets one is a setting this check does not read; glob
-// character classes, braces, extglobs and
-// escapes, which are findings; and the hosted app's own repository settings, which live outside the file. A
-// setting whose value it cannot read — an enabled that is neither true nor false, a matcher held as a bare
-// string, an ignoreDeps or includePaths that is no array of strings, an extends that is neither, a packageRules
-// or customManagers that is no array, an entry of either that is no object, which the finding names by its
-// index, a force, a packageRules key inside the manager-level regex object, and one inside a packageRule — is a
-// finding rather than a guess.
+// character classes, braces, extglobs and escapes, which are findings; and the hosted app's own repository
+// settings, which live outside the file. A setting whose value it cannot read — an enabled that is neither
+// true nor false, a matcher held as a bare string, an ignoreDeps or includePaths that is no array of strings,
+// an extends that is neither, a packageRules or customManagers that is no array, an entry of either that is
+// no object, which the finding names by its index, a force, a packageRules key inside the manager-level
+// regex object, and one inside a packageRule — is a finding rather than a guess.
 //
 // An exception is only an exception when it holds a reason. A dependency the configuration disables whose
 // exception holds an empty reason keeps its finding for the disabling and gets the one for the empty reason,
@@ -1103,6 +1102,37 @@ func TestDigestDisabledFindings(t *testing.T) {
 }`,
 			findings: 1,
 			want:     []string{"the dependency moby/buildkit", "fixture: the docker datasource is disabled"},
+		},
+		// A ** beside another character is a * inside one path segment: moby/**kit selects the fixture's
+		// image, since its stars stay within buildkit, while **kit alone selects nothing, since reaching that
+		// name would need a globstar crossing the / and this one is no whole segment. minimatch with dot: true
+		// and nocase: true reads both the same way (issue #981).
+		{
+			name: "a disabling rule whose dep glob holds a globstar inside a path segment",
+			config: `{
+	packageRules: [
+		{
+			description: 'fixture: the container image is disabled',
+			matchDatasources: ['docker'],
+			matchDepNames: ['moby/**kit'],
+			enabled: false,
+		},
+	],
+}`,
+			findings: 1,
+			want:     []string{"the dependency moby/buildkit", "is disabled by the packageRule", "fixture: the container image is disabled"},
+		},
+		{
+			name: "a disabling rule whose dep glob would need a globstar to cross a path segment",
+			config: `{
+	packageRules: [
+		{
+			description: 'fixture: every image whose name ends in kit is disabled',
+			matchDepNames: ['**kit'],
+			enabled: false,
+		},
+	],
+}`,
 		},
 		// An update-type object with enabled: false switches that update off, so the pin it would bump stays:
 		// at the top level, in the manager-level regex object, and in a packageRule that selects the pin.
