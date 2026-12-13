@@ -442,11 +442,15 @@ func (f digestFile) debPin(i int, pin digestPin, name string) (digestPin, string
 		f.rel, i+1, pin.digest, name, versionVar)
 }
 
-// digestCapture is one match of a customManager's matchString over a file: where it starts and where and
-// what it captures as the version and the digest.
+// digestCapture is one match of a customManager's matchString over a file: where it starts, where and what
+// it captures as the version and the digest, and the dependency it names — the depName and datasource its
+// groups capture, empty when it captures none — which a packageRule's matchers are read against (issue
+// #981).
 type digestCapture struct {
 	manager    string
 	start      int
+	depName    string
+	datasource string
 	version    string
 	versionAt  int
 	hasVersion bool
@@ -471,9 +475,16 @@ func (f digestFile) digestCaptures(t *testing.T, managers []renovateManager) []d
 
 			versionIndex := re.SubexpIndex("currentValue")
 			digestIndex := re.SubexpIndex("currentDigest")
+			depNameIndex := re.SubexpIndex("depName")
+			datasourceIndex := re.SubexpIndex("datasource")
 
 			for _, match := range re.FindAllStringSubmatchIndex(f.src, -1) {
-				capture := digestCapture{manager: manager.description, start: match[0]}
+				capture := digestCapture{
+					manager:    manager.description,
+					start:      match[0],
+					depName:    captureGroup(f.src, match, depNameIndex),
+					datasource: captureGroup(f.src, match, datasourceIndex),
+				}
 
 				if versionIndex >= 0 {
 					if at := 2 * versionIndex; at+1 < len(match) && match[at] >= 0 {
@@ -497,6 +508,20 @@ func (f digestFile) digestCaptures(t *testing.T, managers []renovateManager) []d
 	}
 
 	return captures
+}
+
+// captureGroup returns the text a match's group index captured, and an empty text when the expression names
+// no such group (index -1) or the match left it unset.
+func captureGroup(src string, match []int, index int) string {
+	if index < 0 {
+		return ""
+	}
+
+	if at := 2 * index; at+1 < len(match) && match[at] >= 0 {
+		return src[match[at]:match[at+1]]
+	}
+
+	return ""
 }
 
 // digestPinAudit classifies every SHA-256 the files pin and checks that Renovate reads each as its class
@@ -635,13 +660,7 @@ func (p digestPin) debFindings(captures []digestCapture) []string {
 			p.file, p.versionLine, p.versionVar, p.digest, p.versionAnnotation, debDatasource))
 	}
 
-	var readers []digestCapture
-
-	for _, capture := range captures {
-		if p.captureReadsVersion(capture) {
-			readers = append(readers, capture)
-		}
-	}
+	readers := p.dependencyReaders(captures)
 
 	switch len(readers) {
 	case 0:
