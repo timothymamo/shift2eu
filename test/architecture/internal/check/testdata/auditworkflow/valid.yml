@@ -6,12 +6,17 @@ name: Scheduled security audit
 # encrypted results to the model job, which runs the audit in Claude Code's
 # sandbox, whose own encrypted result the publish job files. Only the maintainer
 # starts a run by hand, on main, on a run's first attempt (the guard condition
-# below). The schedule trigger is milestone 3's: this file has none, and
-# test/architecture/auditgap_test.go holds that until then. This fixture is the
+# below). The schedule trigger is milestone 3's, and test/architecture/auditgap_test.go
+# holds its cron to the publish core's gap threshold. This fixture is the
 # accepted shape: every case of TestAuditWorkflow is a mutation of it.
 on:
   # No inputs: a dispatch is the maintainer's, with nothing to fill in.
   workflow_dispatch:
+  # Monthly, 04:17 UTC on the 3rd: the only place the cadence is set and the
+  # only trigger that is no dispatch (PRD #175 milestone 3, ADR 0040, "The
+  # cadence and the values derived from it").
+  schedule:
+    - cron: '17 4 3 * *'
 
 # Nothing through GITHUB_TOKEN writes: the audit App's token files the report.
 permissions: {}
@@ -31,11 +36,11 @@ jobs:
     # unseen.
     runs-on: ubuntu-24.04
     # GitHub ends a job at 360 minutes. The job's own timeout is the ceiling the run's steps stay under:
-    # their timeout-minutes add up to 345, and with the job's 5 minutes of set-up and post steps they stay
-    # within its 355, so a step's own timeout always fires before the job's. A step's timeout firing ends
+    # their timeout-minutes add up to 351, and with the job's 5 minutes of set-up and post steps they stay
+    # within its 358, so a step's own timeout always fires before the job's. A step's timeout firing ends
     # the job, and every later step of it is skipped; that is why no step lets its own timeouts reach its
     # own timeout-minutes.
-    timeout-minutes: 355
+    timeout-minutes: 358
     if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == 1 && (github.event_name == 'schedule' || github.triggering_actor == github.repository_owner) }}
     # Every job runs in the environment whose deployment branch policy is main
     # alone, which holds the two key pairs' public halves.
@@ -156,13 +161,46 @@ jobs:
           fi
           tar -C "${RUNNER_TEMP}" -xzf "${RUNNER_TEMP}/age.tar.gz"
           install -m 0755 "${RUNNER_TEMP}/age/age" "${bin}/age"
+          # go.mod's go line, read in the checkout at run time (issues #687 and #713): the workflow names no Go
+          # version of its own, and every later scan of the module is held to this one.
+          gomod_go="$(GOWORK=off go list -m -f '{{.GoVersion}}')"
           go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
           mv "$(go env GOPATH)/bin/govulncheck" "${bin}/govulncheck"
+          # The Go that built govulncheck decides which standard library it can load, and go/packages (x/tools,
+          # which govulncheck loads the module with) probes the go on PATH with a GO111MODULE=off go list that
+          # switches no toolchain: the runner image's own Go, older than go.mod's, then loads go.mod's standard
+          # library and the source scan writes no verdict (issue #944). So the toolchain the install fetched goes
+          # first on PATH, and every later go command switches nothing.
+          goroot="$(GOTOOLCHAIN="go${gomod_go}" go env GOROOT)"
+          if [ "$(GOTOOLCHAIN=local "${goroot}/bin/go" env GOVERSION)" != "go${gomod_go}" ]; then
+            echo "::error title=Audit checks::the go on PATH is not go.mod's go${gomod_go}: see runbook step 11"
+            exit 1
+          fi
+          echo "${goroot}/bin" >> "${GITHUB_PATH}"
+          echo "GOTOOLCHAIN=local" >> "${GITHUB_ENV}"
       - name: Download the Go modules
-        timeout-minutes: 10
+        timeout-minutes: 13
         run: |
           set -euo pipefail
           go mod download
+          # The self-test (issue #944): the source scan's exact command, its findings thrown away, so that a
+          # govulncheck that cannot load the checkout's packages with go.mod's Go fails the run here, with a
+          # message of its own, instead of writing no verdict in row 3.
+          mkdir -p "${RUNNER_TEMP}/results/govulncheck"
+          rc=0
+          GOFLAGS=-mod=readonly GOPROXY=off timeout 8m govulncheck -format json ./... > /dev/null 2> "${RUNNER_TEMP}/results/govulncheck/selftest.stderr" || rc=$?
+          if [ "${rc}" -ne 0 ]; then
+            echo "::error title=Audit checks::govulncheck could not load the checkout's packages with go.mod's Go: see runbook step 11"
+            exit 1
+          fi
+          # The probe go/packages uses, run directly: with GO111MODULE=off no toolchain switch happens, so
+          # the tags are the go on PATH's, and the last of them is the language version go1.<minor>.
+          gomod_minor="$(printf '%s\n' "${gomod_go}" | cut -d. -f1,2)"
+          tags="$(GO111MODULE=off go list -e -f '{{context.ReleaseTags}}' -- unsafe)"
+          if [ "${tags##* }" != "go${gomod_minor}]" ]; then
+            echo "::error title=Audit checks::the GO111MODULE=off probe reports another Go than go.mod's go${gomod_minor}: see runbook step 11"
+            exit 1
+          fi
       # Rows 3 to 5. A finding is data for the model, not a failure of the job: each tool's output, its
       # stderr and its exit code go to the results directory, and the model triages them. Every tool run is
       # under a timeout of its own that records the check "not run", so that a tool that hangs is the check
@@ -2105,10 +2143,15 @@ jobs:
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.AUDIT_APP_CLIENT_ID }}
-          # The App's key, read from the environment alone. The step asks for no
-          # permission-* input: the token inherits exactly the App's installation
-          # permissions, which the App's own setup pins (issue #632).
+          # The App's key, read from the environment alone. The step asks for
+          # exactly the four permissions the report needs, each write, and no
+          # other: the token can do no more than the App's own installation
+          # grants allow (issue #634).
           private-key: ${{ secrets.AUDIT_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+          permission-repository-advisories: write
       - name: Publish the report
         timeout-minutes: 20
         env:
