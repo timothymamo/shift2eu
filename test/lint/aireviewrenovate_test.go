@@ -620,6 +620,79 @@ func TestParseCustomManagersReadsMatchStringsStrategy(t *testing.T) {
 	}
 }
 
+// TestParseCustomManagersReadsDependencyTemplates pins which of a customManagers entry's
+// templates the reader keeps: the keys that name a field the pin's dependency is read
+// from, renovateDependencyTemplates, in that list's own order whatever order the entry
+// writes them in, and no other key — versioningTemplate and extractVersionTemplate among
+// them, which name no part of the dependency. Renovate's createDependency fills those
+// three fields in after the match, in place of the groups the matchString captures, so an
+// entry that sets one names a dependency the audit cannot read (issue #981).
+func TestParseCustomManagersReadsDependencyTemplates(t *testing.T) {
+	t.Parallel()
+
+	// document wraps one customManagers entry, the shape the configuration holds,
+	// around the templates a case sets.
+	document := func(templates string) string {
+		return `{
+	customManagers: [
+		{
+			description: 'fixture: one entry',
+			managerFilePatterns: ['/^dev/fixture\\.sh$/'],
+			matchStrings: ['(?<currentValue>\\S+)'],` + templates + `
+		},
+	],
+}`
+	}
+
+	cases := []struct {
+		name      string
+		templates string
+		want      []string
+	}{
+		{
+			name: "no template set",
+		},
+		{
+			name:      "the three templates that name a field the dependency is read from",
+			templates: "\ndepNameTemplate: 'bubblewrap',\npackageNameTemplate: 'example.com/bubblewrap',\ndatasourceTemplate: 'deb',",
+			want:      renovateDependencyTemplates,
+		},
+		{
+			name:      "the same three written in another order, which the reader reads in its own",
+			templates: "\ndatasourceTemplate: 'deb',\npackageNameTemplate: 'example.com/bubblewrap',\ndepNameTemplate: 'bubblewrap',",
+			want:      renovateDependencyTemplates,
+		},
+		{
+			name:      "one of the three beside a template that names no part of the dependency",
+			templates: "\nversioningTemplate: 'semver',\ndepNameTemplate: 'bubblewrap',",
+			want:      []string{"depNameTemplate"},
+		},
+		{
+			name:      "only templates of fields that name no part of the dependency",
+			templates: "\nversioningTemplate: 'semver',\nextractVersionTemplate: '^v?(?<version>.*)$',",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			managers, err := parseCustomManagers(document(tc.templates))
+			if err != nil {
+				t.Fatalf("parseCustomManagers: %v", err)
+			}
+
+			if len(managers) != 1 {
+				t.Fatalf("parseCustomManagers read %d managers, want one", len(managers))
+			}
+
+			if got := managers[0].templates; !slices.Equal(got, tc.want) {
+				t.Errorf("parseCustomManagers read the entry's dependency-naming templates as %v, want %v: the audit refuses a dependency a template names, so the reader has to report every template that fills one of the three fields (CLAUDE.md rule 7, issue #981)", got, tc.want)
+			}
+		})
+	}
+}
+
 // json5Strings reads a JSON5 value as the strings an array holds, and refuses
 // anything else.
 func json5Strings(value any) ([]string, error) {

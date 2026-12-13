@@ -37,9 +37,11 @@
 // same reason, although Renovate reads it as the path it is — again an over-report, never a passed pin. So is
 // a bare /, // or /i, which Renovate's isRegexMatch takes for a regular expression whatever its length — / and
 // // its empty expression, which matches every value, and /i the expression i — and this check refuses rather
-// than guess at one. An entry whose un-negated body starts with # is a minimatch comment, which matches
-// nothing, so a shape this check cannot read exactly is refused rather than read as the glob it looks like. A
-// glob's ** crosses path segments only as a whole segment, and is a * anywhere else. A negated entry that
+// than guess at one. An entry whose raw pattern starts with # is a minimatch comment, which matches nothing,
+// so a shape this check cannot read exactly is refused rather than read as the glob it looks like — minimatch
+// tests the comment before it cuts a leading !, so !#x is no comment but the negated literal glob #x, which
+// leaves the name #x out and selects every other one. A glob's ** crosses path segments only as a whole
+// segment, and is a * anywhere else. A negated entry that
 // matches wins over the positives, and a list of negations alone selects every value none of them excludes.
 // Renovate short-circuits the un-negated * alone, which is everything, and no other entry: !* is a negated
 // minimatch glob, whose * crosses no /, so it matches — and then excludes — every value without a / and
@@ -80,14 +82,15 @@
 // :disableRenovate, :disableDigestUpdates, :disableDomain and :disableHost, which this check reports rather
 // than expands, wherever the extends sits; allowedVersions and ignoreVersions, which pin a dependency to a
 // version range this check does not evaluate; overrideDatasource, overrideDepName and overridePackageName,
-// which Renovate applies before the later rules are matched, so a rule that sets one, whose matchers this
-// check all reads and which selects a pin, is a finding — the dependency the later rules see is no longer the
-// one the pin names — while a rule holding a matcher this check does not read is left out of the fold, as an
-// unread enabling rule is, and is no finding, which is why the real configuration's OpenTofu rule passes; the
+// which rename the dependency Renovate looks the pin up as, a name this check does not read, so a rule that
+// sets one, whose matchers this check all reads and which selects a pin, is a finding, while a rule whose
+// matcher key it does not read is left out of the fold, as an unread enabling rule is, and is no finding,
+// which is why the real configuration's OpenTofu rule passes, and a rule whose matcher list holds an entry it
+// cannot read is a finding naming the rule, whether or not it disables anything, and the
 // depNameTemplate, packageNameTemplate and datasourceTemplate of a customManager, which fill that field in
 // after the match and so win over the group the matchString captures, so a capture that reads a pin and names
-// no depName, or names an empty datasource, is a finding, and so is a manager that sets any of the three on a
-// match that reads a pin, whether or not the group is captured; the ignorePaths,
+// neither a depName nor a packageName, or names no datasource, is a finding, and so is a manager that sets any
+// of the three on a match that reads a pin, whether or not the group is captured; the ignorePaths,
 // includePaths, ignoreDeps and packageRules set on a customManagers entry, which Renovate reads as that entry's
 // own configuration rather than the manager's; glob character classes, braces, extglobs and escapes, which are
 // findings; and the hosted app's own repository settings, which live outside the file. A setting whose value it
@@ -116,6 +119,8 @@
 //     datasource, and a manager whose dependency-naming template decides it: "cannot read" and the pin.
 //   - a disabling rule holding a matcher key this test does not read: the key's name and "no matcher this
 //     test reads".
+//   - a rule setting an override and holding a matcher entry this test cannot read: the rule's description
+//     and "cannot read".
 //   - a setting whose value this test cannot read: the setting's name, the value it holds and why that cannot
 //     be read.
 //   - an exception with no reason: "holds no reason" and the dependency's name.
@@ -340,9 +345,6 @@ func TestDigestDisabledFindings(t *testing.T) {
 		files    map[string]string
 		findings int
 		want     []string
-		// wantAny holds groups of words, each of which one finding must mention: a finding may name either the
-		// dependency a rule moves or the setting that makes the rule unreadable.
-		wantAny [][]string
 	}{
 		{
 			name:     "a dependency a packageRule disables",
@@ -1053,6 +1055,14 @@ func TestDigestDisabledFindings(t *testing.T) {
 			findings: 1,
 			want:     []string{"ignorePaths", "cannot read"},
 		},
+		// A path entry whose raw pattern starts with # is a minimatch comment, which names no file, so this
+		// check refuses it rather than read it as the glob it looks like (issue #981).
+		{
+			name:     "an ignorePaths entry holding a minimatch comment",
+			config:   "{ ignorePaths: ['#x'] }",
+			findings: 1,
+			want:     []string{"ignorePaths", "cannot read"},
+		},
 		{
 			name: "a disabling rule whose dep list holds an extglob this test cannot read",
 			config: `{
@@ -1115,6 +1125,19 @@ func TestDigestDisabledFindings(t *testing.T) {
 			findings: 3,
 			want:     []string{"the dependency moby/buildkit", "pinDigest.enabled: false"},
 		},
+		// The manager-level regex object's update-type settings merge over the top level's, so the object's
+		// digest setting lifts a top-level digest: { enabled: false }, and its own disabled one wins over a
+		// top-level enabled: true (issue #981).
+		{
+			name:   "a manager-level regex object's update-type setting that lifts the top-level one",
+			config: "{ digest: { enabled: false }, regex: { digest: { enabled: true } } }",
+		},
+		{
+			name:     "a manager-level regex object's update-type setting that disables what the top level enables",
+			config:   "{ digest: { enabled: true }, regex: { digest: { enabled: false } } }",
+			findings: 3,
+			want:     []string{"the dependency moby/buildkit", "digest.enabled: false", "manager-level regex object"},
+		},
 		// Renovate applies a packageRule's ignoreDeps before it looks the dependency up, so a rule that selects
 		// the pin and holds its depName switches it off with no enabled set at all.
 		{
@@ -1146,10 +1169,33 @@ func TestDigestDisabledFindings(t *testing.T) {
 			findings: 1,
 			want:     []string{"force", "cannot read"},
 		},
-		// Renovate applies overrideDatasource, overrideDepName and overridePackageName before the later rules
-		// are matched, so a rule that sets one, whose matchers this check all reads and which selects a pin,
-		// hands the later rules a dependency the pin does not name: a rule that disables the overridden name
-		// leaves the pin stale, and a check that read the pin's own name would pass it silently (issue #981).
+		// A rule that sets no enabled may still select a pin and hold a matcher entry this check cannot read:
+		// whether it selects the pin, and so renames the dependency Renovate looks it up as, cannot be read
+		// either, so the rule is a finding naming it — one per rule, since the rule is what cannot be read, not
+		// one per pin (issue #981). An unread matcher key stays no finding, as the case below pins.
+		{
+			name: "a rule that overrides the dependency beside a matcher entry this test cannot read",
+			config: `{
+	packageRules: [
+		{
+			description: 'fixture: r',
+			matchDepNames: ['/i'],
+			overrideDepName: 'example.com/other',
+		},
+		{
+			description: 'fixture: d',
+			matchDepNames: ['example.com/other'],
+			enabled: false,
+		},
+	],
+}`,
+			findings: 1,
+			want:     []string{"cannot read", "fixture: r"},
+		},
+		// Renovate's overrideDatasource, overrideDepName and overridePackageName rename the dependency it looks
+		// the pin up as, a name this check does not read: a rule that sets one, whose matchers this check all
+		// reads and which selects a pin, leaves the pin behind a dependency a rule may disable and this check
+		// cannot follow, so it is a finding rather than a silent pass (issue #981).
 		{
 			name: "a rule that overrides the dependency a later rule disables",
 			config: `{
@@ -1167,11 +1213,11 @@ func TestDigestDisabledFindings(t *testing.T) {
 	],
 }`,
 			findings: 1,
-			wantAny:  [][]string{{"moby/buildkit", "overrideDepName"}},
+			want:     []string{"cannot read", "moby/buildkit", "overrideDepName"},
 		},
-		// The real configuration's OpenTofu rule sets its overrides beside matchDepTypes, a matcher this check
-		// does not read: a rule whose matchers it cannot all read is no finding either way, as an unread
-		// enabling rule is left out of the fold, so the tree keeps passing (issue #981).
+		// The real configuration's OpenTofu rule sets its overrides beside matchDepTypes, a matcher key this
+		// check does not read: an unread matcher key leaves the rule out of the fold, as an unread enabling rule
+		// is, and is no finding, so the tree keeps passing (issue #981).
 		{
 			name: "a rule that overrides the dependency beside a matcher this test cannot read",
 			config: `{
@@ -1330,7 +1376,7 @@ func TestDigestDisabledFindings(t *testing.T) {
 	],
 }`,
 			findings: 1,
-			want:     []string{"matchDepNames", "cannot read"},
+			want:     []string{"matchDepNames", "cannot read", "the expression i"},
 		},
 		// minimatch reads an entry whose un-negated body starts with # as a comment, which matches nothing, so
 		// #x selects no pin whatever a glob reading of it would suggest. This check refuses the entry rather
@@ -1349,6 +1395,25 @@ func TestDigestDisabledFindings(t *testing.T) {
 			findings: 1,
 			want:     []string{"matchDepNames", "cannot read"},
 		},
+		// minimatch tests the comment before it cuts a leading !, so !#x is no comment: it is the negated
+		// literal glob of the name #x, which leaves that name out and selects every other one, so the rule
+		// disables all three fixture pins and no finding says the entry cannot be read (issue #981).
+		{
+			name: "a disabling rule whose dep list holds a negated minimatch comment",
+			config: `{
+	packageRules: [
+		{
+			description: 'fixture: every dependency but the comment is disabled',
+			matchDepNames: ['!#x'],
+			enabled: false,
+		},
+	],
+}`,
+			findings: 3,
+			want:     []string{"the dependency koalaman/shellcheck", "the dependency moby/buildkit", "the dependency bubblewrap", "is disabled by the packageRule"},
+		},
+		// This case documents behaviour rather than a fix: it passed before the comment test ran on the raw
+		// pattern, and it pins that an un-negated # body stays a comment, selecting nothing.
 		{
 			name: "a comment entry in an enabling rule does not lift the disabling rule above it",
 			config: `{
@@ -1583,14 +1648,6 @@ func TestDigestDisabledFindings(t *testing.T) {
 			for _, want := range tc.want {
 				if !slices.ContainsFunc(findings, func(finding string) bool { return strings.Contains(finding, want) }) {
 					t.Errorf("no finding mentions %q: %v", want, findings)
-				}
-			}
-
-			for _, group := range tc.wantAny {
-				if !slices.ContainsFunc(findings, func(finding string) bool {
-					return slices.ContainsFunc(group, func(want string) bool { return strings.Contains(finding, want) })
-				}) {
-					t.Errorf("no finding mentions any of %q: %v", group, findings)
 				}
 			}
 		})
