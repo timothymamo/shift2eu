@@ -984,6 +984,14 @@ var claudeProjectAllowedCommands = []string{
 	"grep GOENV docs",
 	"rg -n GOENV docs/",
 	"git log -S GOENV --oneline",
+	// The `find` commands the rules for the cleared environment (`exec -c`, `env -i`) must leave alone (issue #977, the
+	// auditor's finding on round 2): each runs another command on what it walks and names no clearing at all, so a
+	// rule widened to the `exec` predicate's own letters (`Bash(*exec -*)`) or to the word `env` anywhere on the line
+	// (`Bash(*env *)`) would refuse them and stop the searches the roles run. `find . -type f -exec wc -c {} +` prints
+	// sizes and `find . -name '*.go' -exec grep -c GOENV {} +` counts the name in the sources; neither starts a shell
+	// with a cleared environment and neither assigns anything.
+	"find . -type f -exec wc -c {} +",
+	"find . -name '*.go' -exec grep -c GOENV {} +",
 	// The reads of the other variable the rules for GOENV's own file must leave alone (issue #977, review round 1): a
 	// search for the name and an `echo` of the value print a path, and neither assigns one, so no rule written for the
 	// assignment (`Bash(*XDG_CONFIG_HOME*=*)`) may reach them. `echo $HOME` is the same read of the variable beside it,
@@ -1894,10 +1902,12 @@ var claudeProjectGoEnvSetCommands = []string{
 	// The removal and the relocation the review's round 1 found (issue #977), which need no assignment of GOENV at all:
 	// a shell that drops the variable leaves the go command reading its default file, so `unset`, `unset -v`, `env -u`,
 	// `env -uGOENV`, `env --unset=GOENV` and the go command's own `go env -u` are the spellings of the removal, each
-	// refused by its own rule. Two of the six are refused today by a rule written for another issue, and the rows stay
+	// refused by its own rule. Four of the six are refused today by a rule written for another issue, and the rows stay
 	// so that the variable's own rules have to reach their spellings whatever becomes of those: `Bash(env *)` refuses
 	// every `env` with an argument whatever it names (ADR 0044), which covers the three `env` rows, and issue #937's
-	// writer rule `Bash(*go *env *-u *)` covers `go env -u GOENV`. The two `unset` rows were refused by nothing.
+	// writer rule `Bash(*go *env *-u *)` covers `go env -u GOENV`. The two `unset` rows were refused by nothing. The
+	// table pins the refusal and not any particular rule, so the four rows would stay green if the GOENV-specific `-u`
+	// rules went: what a row asks is that some rule of the file refuses it.
 	`unset GOENV; go test ./...`,
 	`unset -v GOENV`,
 	`env -u GOENV go test ./...`,
@@ -1912,6 +1922,25 @@ var claudeProjectGoEnvSetCommands = []string{
 	`XDG_CONFIG_HOME=/tmp/x env -u GOENV go test ./...`,
 	`XDG_CONFIG_HOME=/tmp/x; unset GOENV; go test ./...`,
 	`HOME=/tmp/h env -u GOENV go build ./...`,
+	// The environment cleared without naming GOENV (issue #977, the auditor's finding on round 2): a shell that drops
+	// every variable it inherits drops GOENV with them, so a `HOME=` beside it moves the go command's default file
+	// into a directory of the role's own and the go command reads a file the role wrote while no word of the command
+	// is a `GOENV=` and no `unset` stands on the line. `exec -c` clears the environment the exec'd command runs in and
+	// `env -i` the same behind a runner. `Bash(*exec -c*)` refuses the flag as `-c` and glued as `-cl`, its `exec -c`
+	// being the start of both, `Bash(*exec -*c *)` the flag in a cluster behind another option (`-lc`), and
+	// `Bash(*exec -a * -c*)` the same behind `-a`'s argument; `Bash(*env -i*)` and
+	// `Bash(*env *--ignore-environment*)` refuse the two spellings of the clearing behind `env`. No rule of the file
+	// refuses any of these rows today: `command env -i ...` starts with no `env` word, so `Bash(env *)` reaches none
+	// of the `env` ones, and no rule names `exec`'s `-c` at all.
+	`exec -c bash -c 'HOME=/tmp/h go test ./...'`,
+	`exec -c go test ./...`,
+	`exec -lc go test ./...`,
+	`exec -cl go test ./...`,
+	`exec -a x -c go test ./...`,
+	`(exec -c /bin/bash -c "HOME=/tmp/h go test ./...")`,
+	`command env -i go test ./...`,
+	`command env -i HOME=/tmp/h go test ./...`,
+	`command env --ignore-environment go test ./...`,
 	// GOENV through the other variable alone: with no GOENV to read, the go command's default file is
 	// `$XDG_CONFIG_HOME/go/env`, so an assignment of XDG_CONFIG_HOME points it at a file of the role's own as surely as
 	// a GOENV does - in front of a command, after an `export`, beside other words. One rule, `Bash(*XDG_CONFIG_HOME*=*)`,
