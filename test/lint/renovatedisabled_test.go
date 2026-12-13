@@ -37,16 +37,29 @@ package lint_test
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 )
 
-// renovateDisabledDigestExceptions are the dependencies .github/renovate.json5 may disable while the digest
-// audit still finds their pins, each with the reason it stays pinned and stale. It is empty: the
-// configuration disables no dependency a pin belongs to, and an entry added here without a reason, or for a
-// dependency the configuration no longer disables, is a finding of the test below (issue #981).
+// renovateDisabledDigestExceptions are the pins .github/renovate.json5 may disable while the digest audit
+// still finds them, each keyed by the pin's file and dependency with the reason it stays pinned and stale. It
+// is empty: the configuration disables no dependency a pin belongs to, and an entry added here without a
+// reason, or for a pin the configuration no longer disables, is a finding of the test below (issue #981).
 var renovateDisabledDigestExceptions = map[string]string{}
+
+// disabledExceptionKey keys one entry of renovateDisabledDigestExceptions: the file the pin sits in, one
+// space, then the dependency it belongs to. An exception keyed by the dependency alone would excuse every
+// file's pin of that dependency, so a rule that disables one workflow's dependency would let another
+// workflow's pin go stale (issue #981).
+func disabledExceptionKey(file, depName string) string {
+	return file + " " + depName
+}
+
+// renovatePresetFixtureFile is the pin file of the cases a recommended preset's ignorePaths decides: the path
+// sits under examples/, one of the directories the config:recommended preset leaves out of every update.
+const renovatePresetFixtureFile = "examples/pinned/ci.yml"
 
 // TestNoPinnedDigestIsDisabledByTheRenovateConfiguration pins that every dependency the digest audit finds a
 // pin of is one Renovate still updates: no packageRule with enabled: false and no ignoreDeps entry of
@@ -78,8 +91,16 @@ func TestNoPinnedDigestIsDisabledByTheRenovateConfiguration(t *testing.T) {
 	],
 }`)
 
-	if findings := digestDisabledFindings(t, everything, nil, managers, files); len(findings) == 0 {
-		t.Errorf("digestDisabledFindings reported no finding for a packageRule that disables every dependency, so it derived none of the tree's depNames: the audit's pins are the dependencies this check is about (CLAUDE.md rule 7, issue #981)")
+	// The probe's verdict is one finding per pin the audit classifies: a dependency derived from no pin would
+	// report fewer, and a pin read twice by two managers more.
+	pins, _ := digestPinAudit(t, managers, files)
+
+	if len(pins) == 0 {
+		t.Fatal("digestPinAudit classified none of the tree's pins, so the probe below would compare against nothing (issue #981)")
+	}
+
+	if findings := digestDisabledFindings(t, everything, nil, managers, files); len(findings) != len(pins) {
+		t.Errorf("digestDisabledFindings reported %d findings for a packageRule that disables every dependency, want %d, one per pin digestPinAudit classifies: the audit's pins are the dependencies this check is about, so a check that derived none of them reports nothing and one that derived a dependency twice reports it twice (CLAUDE.md rule 7, issue #981)", len(findings), len(pins))
 	}
 }
 
@@ -133,12 +154,28 @@ func TestDigestDisabledFindings(t *testing.T) {
 	],
 }`
 
+	// nestedManagers returns the fixture's managers as reading rel instead of the fixture's file: the cases a
+	// preset's ignorePaths decides need a pin under one of the directories the preset names, and a manager that
+	// scans no file derives no dependency of it.
+	nestedManagers := func(rel string) []renovateManager {
+		nested := digestFixtureManagers()
+
+		for i := range nested {
+			nested[i].filePatterns = []string{"/^" + regexp.QuoteMeta(rel) + "$/"}
+		}
+
+		return nested
+	}
+
 	cases := []struct {
 		name       string
 		config     string
 		exceptions map[string]string
-		findings   int
-		want       []string
+		// managers and files are the fixture's own, unless the case reads another file.
+		managers []renovateManager
+		files    map[string]string
+		findings int
+		want     []string
 	}{
 		{
 			name:     "a dependency a packageRule disables",
@@ -268,24 +305,24 @@ func TestDigestDisabledFindings(t *testing.T) {
 		{
 			name:       "a disabled dependency the exception names with a reason",
 			config:     disabledRule,
-			exceptions: map[string]string{"moby/buildkit": "fixture: the image stays on v0.35.1 until the site's builder catches up"},
+			exceptions: map[string]string{disabledExceptionKey(digestFixtureFile, "moby/buildkit"): "fixture: the image stays on v0.35.1 until the site's builder catches up"},
 		},
 		{
 			name:       "a disabled dependency whose exception holds no reason",
 			config:     disabledRule,
-			exceptions: map[string]string{"moby/buildkit": ""},
+			exceptions: map[string]string{disabledExceptionKey(digestFixtureFile, "moby/buildkit"): ""},
 			findings:   2,
 			want: []string{
 				"the dependency moby/buildkit", "is disabled by the packageRule",
-				"the exception for moby/buildkit", "holds no reason",
+				disabledExceptionKey(digestFixtureFile, "moby/buildkit"), "holds no reason",
 			},
 		},
 		{
 			name:       "an exception naming no disabled dependency",
 			config:     "{ packageRules: [] }",
-			exceptions: map[string]string{"koalaman/shellcheck": "fixture: no longer disabled"},
+			exceptions: map[string]string{disabledExceptionKey(digestFixtureFile, "koalaman/shellcheck"): "fixture: no longer disabled"},
 			findings:   1,
-			want:       []string{"the exception for koalaman/shellcheck", "names no dependency the configuration disables"},
+			want:       []string{disabledExceptionKey(digestFixtureFile, "koalaman/shellcheck"), "names no dependency the configuration disables"},
 		},
 		{
 			name: "a disabling rule holding a matcher key this test does not read",
@@ -302,13 +339,330 @@ func TestDigestDisabledFindings(t *testing.T) {
 			findings: 1,
 			want:     []string{"matchUpdateTypes", "no matcher this test reads"},
 		},
+		// A matcher's entries are read as Renovate reads them: an exact name, a negated one, a regular expression
+		// (/re/ or /re/i), a glob in which ** crosses the path's segments, and each of those negated, with a
+		// negation that matches winning over the positives and a list of only negations selecting what they leave.
+		{
+			name: "a disabling rule whose dep list only negates another dependency",
+			config: `{
+	packageRules: [
+		{
+			description: 'fixture: another dependency is not disabled',
+			matchDatasources: ['docker'],
+			matchDepNames: ['!example.com/other'],
+			enabled: false,
+		},
+	],
+}`,
+			findings: 1,
+			want:     []string{"the dependency moby/buildkit", "is disabled by the packageRule"},
+		},
+		{
+			name: "a disabling rule that names the dependency by regular expression",
+			config: `{
+	packageRules: [
+		{
+			description: 'fixture: every moby image is disabled',
+			matchDatasources: ['docker'],
+			matchDepNames: ['/^moby\\//'],
+			enabled: false,
+		},
+	],
+}`,
+			findings: 1,
+			want:     []string{"the dependency moby/buildkit", "is disabled by the packageRule"},
+		},
+		{
+			name: "a disabling rule that names the package by glob",
+			config: `{
+	packageRules: [
+		{
+			description: 'fixture: every moby image is disabled',
+			matchDatasources: ['docker'],
+			matchPackageNames: ['moby/*'],
+			enabled: false,
+		},
+	],
+}`,
+			findings: 1,
+			want:     []string{"the dependency moby/buildkit", "is disabled by the packageRule"},
+		},
+		{
+			name: "a disabling rule whose datasource list only negates another datasource",
+			config: `{
+	packageRules: [
+		{
+			description: 'fixture: every datasource but deb is disabled',
+			matchDatasources: ['!deb'],
+			matchDepNames: ['moby/buildkit'],
+			enabled: false,
+		},
+	],
+}`,
+			findings: 1,
+			want:     []string{"the dependency moby/buildkit", "is disabled by the packageRule"},
+		},
+		{
+			name: "a disabling rule whose manager list only negates another manager",
+			config: `{
+	packageRules: [
+		{
+			description: 'fixture: every manager but the GitHub Actions one is disabled',
+			matchManagers: ['!github-actions'],
+			matchDatasources: ['docker'],
+			matchDepNames: ['moby/buildkit'],
+			enabled: false,
+		},
+	],
+}`,
+			findings: 1,
+			want:     []string{"the dependency moby/buildkit", "is disabled by the packageRule"},
+		},
+		{
+			name: "a disabling rule that names the manager by regular expression",
+			config: `{
+	packageRules: [
+		{
+			description: 'fixture: every custom manager is disabled',
+			matchManagers: ['/^custom\\./'],
+			matchDatasources: ['docker'],
+			matchDepNames: ['moby/buildkit'],
+			enabled: false,
+		},
+	],
+}`,
+			findings: 1,
+			want:     []string{"the dependency moby/buildkit", "is disabled by the packageRule"},
+		},
+		{
+			name: "a disabling rule that names the pin's file by a glob through its directories",
+			config: `{
+	packageRules: [
+		{
+			description: 'fixture: every pin of .github is disabled',
+			matchFileNames: ['.github/**'],
+			matchDatasources: ['docker'],
+			matchDepNames: ['moby/buildkit'],
+			enabled: false,
+		},
+	],
+}`,
+			findings: 1,
+			want:     []string{"the dependency moby/buildkit", "is disabled by the packageRule"},
+		},
+		{
+			name: "a disabling rule that names the pin's file by a glob that starts with a directory wildcard",
+			config: `{
+	packageRules: [
+		{
+			description: 'fixture: every workflow is disabled',
+			matchFileNames: ['**/*.yml'],
+			matchDatasources: ['docker'],
+			matchDepNames: ['moby/buildkit'],
+			enabled: false,
+		},
+	],
+}`,
+			findings: 1,
+			want:     []string{"the dependency moby/buildkit", "is disabled by the packageRule"},
+		},
+		{
+			name: "a disabling rule that lists the pin's file and then negates that exact file",
+			config: `{
+	packageRules: [
+		{
+			description: 'fixture: every workflow but this one is disabled',
+			matchFileNames: ['.github/workflows/ci.yml', '!.github/workflows/ci.yml'],
+			matchDatasources: ['docker'],
+			matchDepNames: ['moby/buildkit'],
+			enabled: false,
+		},
+	],
+}`,
+		},
+		{
+			name: "a disabling rule that names another depName beside the pin's package name",
+			config: `{
+	packageRules: [
+		{
+			description: 'fixture: another dependency of the docker datasource is disabled',
+			matchDatasources: ['docker'],
+			matchDepNames: ['example.com/other'],
+			matchPackageNames: ['moby/buildkit'],
+			enabled: false,
+		},
+	],
+}`,
+		},
+		{
+			name: "a disabling rule that holds its matcher as a bare string",
+			config: `{
+	packageRules: [
+		{
+			description: 'fixture: the docker datasource is disabled',
+			matchDatasources: 'docker',
+			enabled: false,
+		},
+	],
+}`,
+			findings: 1,
+			want:     []string{"matchDatasources", "cannot read"},
+		},
+		// Renovate applies the packageRules in document order and the last one that sets enabled decides the
+		// dependency's final state, so a rule that enables a dependency after one that disables it leaves it on.
+		{
+			name: "a disabled dependency a later matching rule enables",
+			config: `{
+	packageRules: [
+		{
+			description: 'fixture: the container image is disabled',
+			matchDatasources: ['docker'],
+			matchDepNames: ['moby/buildkit'],
+			enabled: false,
+		},
+		{
+			description: 'fixture: the container image is enabled again',
+			matchDatasources: ['docker'],
+			matchDepNames: ['moby/buildkit'],
+			enabled: true,
+		},
+	],
+}`,
+		},
+		{
+			name: "a dependency a later matching rule disables",
+			config: `{
+	packageRules: [
+		{
+			description: 'fixture: the container image is enabled',
+			matchDatasources: ['docker'],
+			matchDepNames: ['moby/buildkit'],
+			enabled: true,
+		},
+		{
+			description: 'fixture: the container image is disabled',
+			matchDatasources: ['docker'],
+			matchDepNames: ['moby/buildkit'],
+			enabled: false,
+		},
+	],
+}`,
+			findings: 1,
+			want:     []string{"the dependency moby/buildkit", "is disabled by the packageRule", "fixture: the container image is disabled"},
+		},
+		// The other ways the configuration switches a pin off, each of which leaves it stale.
+		{
+			name:     "a configuration that disables every dependency at the top level",
+			config:   "{ enabled: false }",
+			findings: 3,
+			want:     []string{"the dependency koalaman/shellcheck", "the dependency moby/buildkit", "the dependency bubblewrap"},
+		},
+		{
+			name:     "enabledManagers names no custom manager",
+			config:   "{ enabledManagers: ['gomod', 'github-actions'] }",
+			findings: 3,
+			want:     []string{"the dependency koalaman/shellcheck", "the dependency moby/buildkit", "the dependency bubblewrap"},
+		},
+		{
+			name:   "enabledManagers names the custom regex manager",
+			config: "{ enabledManagers: ['custom.regex'] }",
+		},
+		{
+			name:   "enabledManagers names the custom regex manager by its legacy name",
+			config: "{ enabledManagers: ['regex'] }",
+		},
+		{
+			name:     "the custom regex manager is disabled by its name",
+			config:   "{ 'custom.regex': { enabled: false } }",
+			findings: 3,
+			want:     []string{"the dependency koalaman/shellcheck", "the dependency moby/buildkit", "the dependency bubblewrap"},
+		},
+		{
+			name:     "the custom regex manager is disabled by its legacy name",
+			config:   "{ regex: { enabled: false } }",
+			findings: 3,
+			want:     []string{"the dependency koalaman/shellcheck", "the dependency moby/buildkit", "the dependency bubblewrap"},
+		},
+		{
+			name: "a customManagers entry that reads one of the pins is disabled",
+			config: `{
+	customManagers: [
+		{
+			description: 'fixture: SHA-256 of a GitHub release asset',
+			customType: 'regex',
+			managerFilePatterns: ['/^\\.github/workflows/ci\\.yml$/'],
+			matchStrings: ['# renovate: datasource=(?<datasource>github-release-attachments) depName=(?<depName>\\S+) digestVersion=(?<currentValue>\\S+)\\s+\\S+:\\s*"(?<currentDigest>[a-f0-9]{64})"'],
+			enabled: false,
+		},
+	],
+}`,
+			findings: 1,
+			want:     []string{"the dependency koalaman/shellcheck"},
+		},
+		{
+			name:     "ignorePaths names the pin's file",
+			config:   "{ ignorePaths: ['**/*.yml'] }",
+			findings: 3,
+			want:     []string{"the dependency koalaman/shellcheck", "the dependency moby/buildkit", "the dependency bubblewrap"},
+		},
+		{
+			name:     "ignoreDeps names the pin's dependency by regular expression",
+			config:   "{ ignoreDeps: ['/^moby\\\\//'] }",
+			findings: 1,
+			want:     []string{"the dependency moby/buildkit", "is disabled by ignoreDeps"},
+		},
+		{
+			name:     "ignoreDeps names the pin's dependency by glob",
+			config:   "{ ignoreDeps: ['moby/*'] }",
+			findings: 1,
+			want:     []string{"the dependency moby/buildkit", "is disabled by ignoreDeps"},
+		},
+		{
+			name:     "a pin under a path the recommended preset's ignorePaths names",
+			config:   "{ extends: ['config:recommended'] }",
+			managers: nestedManagers(renovatePresetFixtureFile),
+			files:    map[string]string{renovatePresetFixtureFile: document},
+			findings: 3,
+			want:     []string{"the dependency koalaman/shellcheck", "the dependency moby/buildkit", "the dependency bubblewrap"},
+		},
+		// An exception covers the pin it was written for, keyed by the pin's file and dependency, and only a
+		// reason that holds something makes it one.
+		{
+			name:       "an exception for the dependency in another file",
+			config:     disabledRule,
+			exceptions: map[string]string{disabledExceptionKey("dev/actionlint.sh", "moby/buildkit"): "fixture: written for another file's pin"},
+			findings:   2,
+			want: []string{
+				"the dependency moby/buildkit", "is disabled by the packageRule",
+				disabledExceptionKey("dev/actionlint.sh", "moby/buildkit"), "names no dependency the configuration disables",
+			},
+		},
+		{
+			name:       "a disabled dependency whose exception holds only whitespace",
+			config:     disabledRule,
+			exceptions: map[string]string{disabledExceptionKey(digestFixtureFile, "moby/buildkit"): " "},
+			findings:   2,
+			want: []string{
+				"the dependency moby/buildkit", "is disabled by the packageRule",
+				disabledExceptionKey(digestFixtureFile, "moby/buildkit"), "holds no reason",
+			},
+		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			findings := digestDisabledFindings(t, disabledFixtureDocument(t, tc.config), tc.exceptions, managers, files)
+			caseManagers, caseFiles := managers, files
+			if tc.managers != nil {
+				caseManagers = tc.managers
+			}
+
+			if tc.files != nil {
+				caseFiles = tc.files
+			}
+
+			findings := digestDisabledFindings(t, disabledFixtureDocument(t, tc.config), tc.exceptions, caseManagers, caseFiles)
 
 			if len(findings) != tc.findings {
 				t.Errorf("digestDisabledFindings reported %d findings, want %d: %v", len(findings), tc.findings, findings)
