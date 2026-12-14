@@ -1503,6 +1503,51 @@ var pinnedDepguardRules = []check.DepguardRule{
 		Deny: []string{"os", "syscall"},
 	},
 	{
+		// The PDF/UA check's entry point (PRD #891 milestone 1, ADR 0058): a
+		// main package no root can import, held to the standard packages it
+		// imports and its own library, each exact. os reads the report and the
+		// expected-failure list and exits; it opens no connection and starts no
+		// process.
+		Name:     "pdfua-check-main",
+		ListMode: "strict",
+		Files: []string{
+			"**/ci/pdfuacheck/**",
+			"!**/ci/pdfuacheck/internal/**",
+			"!$test",
+		},
+		Allow: []string{
+			"flag$",
+			"fmt$",
+			"io$",
+			"os$",
+			"github.com/timothymamo/shift2eu/ci/pdfuacheck/internal/ratchet$",
+		},
+		Deny: []string{"os/exec", "net"},
+	},
+	{
+		// The PDF/UA check's library (PRD #891 milestone 1): it parses the
+		// veraPDF report and the expected-failure list it is handed and
+		// compares them. No I/O: named pure standard packages only, without
+		// os, os/exec, syscall or unsafe. Go's internal rule keeps it out of
+		// reach of cmd/ and internal/.
+		Name:     "pdfua-check-library",
+		ListMode: "strict",
+		Files: []string{
+			"**/ci/pdfuacheck/internal/**",
+			"!$test",
+		},
+		Allow: []string{
+			"encoding/json$",
+			"errors$",
+			"fmt$",
+			"path$",
+			"regexp$",
+			"slices$",
+			"strings$",
+		},
+		Deny: []string{"os", "syscall"},
+	},
+	{
 		// The Claude Code pin check's entry point (issue #276, ADR 0033): a main
 		// package no root can import, held to the standard packages it imports and
 		// its own library, each exact. os reads the workflow and exits, net/http

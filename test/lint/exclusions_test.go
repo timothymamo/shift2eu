@@ -32,6 +32,7 @@ var forbidigoTags = []string{
 	claudeCodeLauncherOneProcessTag,
 	siteBuilderEnvTag,
 	inventoryScriptsEnvTag,
+	pdfuaCheckEnvTag,
 	claudeCodePinEnvTag,
 	siteCheckEnvTag,
 	auditExecEnvTag,
@@ -111,6 +112,10 @@ const siteBuilderEnvTag = "site-builder-env"
 // inventoryScriptsEnvTag is the tag of the environment group of the inventory
 // scripts' generator and its guide library (PRD #828, ADR 0056).
 const inventoryScriptsEnvTag = "inventory-scripts-env"
+
+// pdfuaCheckEnvTag is the tag of the environment group of the PDF/UA check
+// and its ratchet library (PRD #891 milestone 1, ADR 0058).
+const pdfuaCheckEnvTag = "pdfua-check-env"
 
 // claudeCodePinEnvTag is the tag of the Claude Code pin check's environment
 // group (issue #276).
@@ -255,6 +260,12 @@ func TestForbidigoExclusionsDropOneGroup(t *testing.T) {
 		// else, _test.go files included.
 		inventoryScriptsEnvTag: {
 			{"path-except": `^ci/(?:inventoryscripts|internal/inventoryguide)/`, "text": groupText(inventoryScriptsEnvTag)},
+		},
+		// The PDF/UA check and its ratchet library (PRD #891 milestone 1):
+		// one rule for every path outside ci/pdfuacheck/, so the group holds
+		// there and nowhere else, _test.go files included.
+		pdfuaCheckEnvTag: {
+			{"path-except": `^ci/pdfuacheck/`, "text": groupText(pdfuaCheckEnvTag)},
 		},
 		// The Claude Code pin check (issue #276): one rule for every path
 		// outside ci/claudecodepin/, so the group holds there and nowhere else,
