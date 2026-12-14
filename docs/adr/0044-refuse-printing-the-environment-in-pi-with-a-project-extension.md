@@ -2218,7 +2218,10 @@ What a regex cannot reach, and stays open:
   ancestor (`cd ~/.config && cp x go/env`), a glob in any segment of the path (`~/.conf*/go/env`,
   `~/.config/go*/env`), a link made earlier (`ln -s ~/.config /tmp/c && cp x /tmp/c/go/env`), an archive unpacked
   above it (`tar -C ~ -xf go.tar`, `unzip -d ~ go.zip`) and a hard link (`ln ~/.c*g/go/env /tmp/h`, then a write tool
-  call to `/tmp/h`, which no path resolution can tell from an ordinary file). No pattern of a linear shape reads the
+  call to `/tmp/h`, which no path resolution can tell from an ordinary file; since the amendment of 2026-12-14
+  (issues #958, #978 and #980, below) the extension compares a write tool's existing target by device and inode
+  with the env file and every other guarded file, which closes the hard link for the write and edit tools, while
+  a bash write of the link and the check-to-write race stay open). No pattern of a linear shape reads the
   class, and refusing `.config` alone would still leave the globs open; three of them are pinned as allowed in
   `acceptedLimits`. The structural fix is outside this repository: point every role's go command at a root-owned,
   empty env file (`GOENV=/usr/local/lib/shift2eu/go.env`, root:root 0644, set by agents-host in the system profile
@@ -2600,3 +2603,51 @@ What stays out of reach:
 - The boundary for all of these is agents-host: an agents' user with no sudo and no writable global prefix, a
   per-role or read-only module and build cache, PATH directories that are root-owned or searched after the
   system's, and a root-owned git configuration and shell profile.
+
+### Round 2 of the review and audit (issues #958 and #978)
+
+One pattern is appended, `patterns[74]`, so every earlier index stays as cited; `patterns[64]`, `[66]` and `[70]`
+to `[72]` are widened or narrowed in place. Each passes the shape check with no new exception: an option cluster
+that names one letter (`-…l`, `-…i`) leaves that letter out of the run before it, so the two runs cannot split
+the same text, and each passes the node timing check.
+
+- `patterns[64]` (round 2's audit, finding L1): the pipe's sink is read behind up to two of `sudo`, `command`,
+  `exec`, `env`, `nice`, `nohup`, `xargs`, `timeout`, `stdbuf` and `setsid`, each with up to four options, numbers
+  or assignments (`| env bash`, `| nice -n 5 bash`, `| xargs -0 bash -c`, `| timeout 5 sh`, `| env A=1 bash`).
+  `| xargs -n1 echo` stays allowed.
+- `patterns[66]` and `patterns[72]` (finding N1): the command word `cp`, `mv`, `ln` or `install` starts at the
+  line's start or after a character that is neither a word character nor `-`, where it started at `\b`, so
+  `ls -ln ~/.bashrc` (a long listing) stays allowed and `/bin/ln`, `x && ln` and `$(ln` are still read.
+- `patterns[70]` (finding S3): `dd`'s `of=` may be quoted (`dd if=f 'of=~/.bashrc'`); `perl`'s `-i` cluster may
+  stand anywhere among up to eight words before and after it, digits in the cluster included (`perl -0777 -pi -e
+  ...`, `perl -pe ... -i ~/.bashrc`, `perl -I lib -pi -e 1 ~/.bashrc`). The cluster is lowercase, so
+  `perl -Mstrict -ne ...` stays allowed.
+- `patterns[71]` (finding S3): the home operand takes the dot segments of `patterns[66]`, so `cp x/.bashrc ~/.`,
+  `cp x/.bashrc ~/x/..` and `cp -t ~/. x/.bashrc` are refused as `cp x/.bashrc ~/` is.
+- `patterns[74]` (findings S2, issue #978): a hard link made by `ln`, `link`, or `cp` with an `l` in a cluster or
+  `--link` (before or after the operand), whose operand names, under a home spelled as for `patterns[66]`, a name
+  starting `.bash`, `.profile`, `.git` or `.config/g`, or any dotted top-level name holding a glob character
+  (`ln ~/.bash* /tmp/`, `cp -l ~/.git* .scratch/`, `ln ~/.config/g* /tmp/`, `ln ~/.c*/g* /tmp/`). `cp ~/.bashrc
+  .scratch/`, `cp -v ~/.bashrc .scratch/` and an `ln` of a repository path (`ln -s ../x .github/y`) stay allowed.
+  `link ~/.bashrc x` and `cp -l ~/.bashrc x` are refused because a bash write of the link (`echo x >> x`) writes
+  the startup file, which the extension's hard-link check, reading only the write and edit tools, never sees.
+
+The write and edit tools (round 2's review, finding 2, and audit, finding S1): a fourth guarded group holds
+`~/.local/state/dot-agent-deck/telemetry/bin` (the first entry of every role's PATH), `~/.local/share/claude` (the
+versions `~/.local/bin/claude` links to) and `~/.local/lib/node_modules` (the npm prefix where pi's `cli.js`, the
+target of `~/.local/bin/pi`, lives), with links followed and hard links compared as for the other groups. A write
+there replaces the program every role starts, and a changed `cli.js` could load without this extension. The rest
+of `~/.local/share` and `~/.local/lib` stays writable. These are a second layer: the real boundary for the agents'
+own programs is agents-host, which installs them root-owned and read-only for the agents' user.
+
+What stays out of reach, added to the list above:
+
+- A hard link deeper than one level under a guarded directory: the check compares only the guarded files and the
+  entries directly under each guarded directory, so a hard link to `~/.local/lib/node_modules/<pkg>/dist/x.js`
+  or `~/.local/share/claude/versions/<v>` is not compared (a write through its path or a symlink is refused).
+- The check-to-write race covers the hard-link check too: a bash `ln` made between the check's `stat` and the
+  tool's write is not seen, as a link made between the path check and the write is not.
+- A hard link made by a spelling `patterns[74]` does not read (a glob not starting with a dot, a variable, a
+  `cd` into the home, another tool such as `python3 -c 'os.link(...)'`) and then written by bash.
+- A download piped into a shell behind a wrapper the sink does not list (`| doas bash`, `| busybox sh`), or
+  through more than two wrappers.

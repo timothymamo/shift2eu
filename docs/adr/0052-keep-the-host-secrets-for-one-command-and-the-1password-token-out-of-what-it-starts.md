@@ -340,9 +340,12 @@ the switch on the host) are milestone 2.
     substitution (`Bash(*sh <(curl*)`, `Bash(*source <(curl*)`, `Bash(*. <(curl*)` and their `wget` twins)
     and `Bash(*sh -c *$(curl*)` with its `wget` twin; since round 1's audit (finding S4), a process
     substitution redirected into a shell or `source` (`Bash(*sh < <(curl*)`, `Bash(*source < <(curl*)` and
-    their `wget` twins), `eval` of a download (`Bash(*eval *$(curl*)`, `Bash(*eval *`curl*)` and their `wget`
+    their `wget` twins), `eval` of a download (`Bash(*eval *$(curl*)`, ``Bash(*eval *`curl*)`` and their `wget`
     twins) and `source` as a pipe's sink (`Bash(*| source *)`, `Bash(*|source *)`). No rule is `*| sh*`:
-    that reaches `| shasum` and `| shellcheck`. `curl -s url | jq .`, `curl -s url | sha256sum`, `wget -qO- url | shellcheck -` and
+    that reaches `| shasum` and `| shellcheck`. Since round 2's audit (finding L1), the shell behind a
+    wrapper as the pipe's sink: for each of `env`, `nice`, `nohup`, `xargs`, `timeout`, `stdbuf` and `setsid`,
+    `Bash(*| <wrapper> *bash*)`, `Bash(*| <wrapper> *sh)` and `Bash(*| <wrapper> *sh *)` and the three `|<wrapper>`
+    twins with no blank (42 rules, `| env bash`, `| nice -n 5 bash`, `| xargs -0 sh -c ...`). `curl -s url | jq .`, `curl -s url | sha256sum`, `wget -qO- url | shellcheck -` and
     `sh -n script.sh` stay allowed.
   - The language installers: `Bash(go install*)`, `Bash(*/go install*)`, after `;`, `&&` or `||`, and
     `Bash(go -C * install*)`; a global npm install (`Bash(npm -g*)`, `Bash(npm --global*)`, `Bash(npm * -g*)`,
@@ -357,7 +360,10 @@ the switch on the host) are milestone 2.
     rule reads.
   - Accepted false refusals: any line that pipes into `sh` or `bash` (`cat x.sh | bash`), a `sh -c` body
     that names `sudo` later on the line, and `npm` with `-g` on a subcommand that installs nothing
-    (`npm ls -g`).
+    (`npm ls -g`); since round 2's review (finding 5), text holding `| source ` or `|source ` (a search for it,
+    `rg -n 'x | source y' docs/`), a wrapper after a pipe with `bash` later on the line or a word ending in `sh`
+    (`find . | xargs grep -l bash`, `ls | xargs wc -l x.sh`). The narrower `Bash(*| source /dev/std*)` was not
+    taken: it leaves `| source /proc/self/fd/0` and `| source -` open.
   - Out of reach: an install word split or quoted (`su''do`, `"apt"-get`), a name built from expansions, an
     installer behind a wrapper with no rule (`env` is refused whole already) or another `go` option spelling
     (`go -C a -C b install`), and the candidates the issue did not decide (`doas`, `npx`, `python3 -m pip`,
@@ -374,28 +380,53 @@ the switch on the host) are milestone 2.
     shell of every role runs them, before any rule reads a command); since round 1's audit of #958,
     `Edit(~/.bash_logout)` (finding N1: every login shell runs it as it ends) and `Edit(~/go/bin/**)` and
     `Edit(~/.local/bin/**)` (finding S7: every role's PATH searches them before `/usr/local/go/bin` and
-    `/usr/bin`, so a file written there runs in place of `go` or `git`).
+    `/usr/bin`, so a file written there runs in place of `go` or `git`); since round 2's review (finding 2)
+    and audit (finding S1), `Edit(~/.local/state/dot-agent-deck/telemetry/bin/**)` (the first entry of every
+    role's PATH), `Edit(~/.local/share/claude/**)` (the versions `~/.local/bin/claude` links to) and
+    `Edit(~/.local/lib/node_modules/**)` (the npm prefix holding pi's `cli.js`, which `~/.local/bin/pi` links
+    to): a write there replaces a program every role starts. These rules are a second layer; the real boundary
+    for the agents' own programs is agents-host, which installs them root-owned and read-only for the agents'
+    user.
   - git's global and system configuration: `Bash(*git *config *--global*)`, `Bash(*git *config *--system*)`,
     `-f` or `--file` naming `.gitconfig` or `.config/git` (four rules), `Bash(*GIT_CONFIG_GLOBAL=*)`,
     `Bash(*GIT_CONFIG_SYSTEM=*)`, a redirect or `tee` into `.gitconfig` or `.config/git/`, and since round 1's
-    review (findings 1 and 2, audit S2) a `cp `, `mv `, `ln `, `sed ` with `-i` or `install ` before
-    `.gitconfig` or `.config/git` (ten rules). `git config core.hooksPath .githooks` (`make git-hooks`) and
-    `git config --get user.name` stay allowed.
-  - The startup files' command-line writers: a `>` before, or a `tee `, `sed ` with `-i`, `cp `, `mv ` or `ln `
+    review (findings 1 and 2, audit S2) a `cp `, `mv `, `sed ` with `-i` or `install ` before
+    `.gitconfig` or `.config/git` (eight rules; `ln` is under the hard links below). `git config core.hooksPath
+    .githooks` (`make git-hooks`) and `git config --get user.name` stay allowed.
+  - The startup files' command-line writers: a `>` before, or a `tee `, `sed ` with `-i`, `cp ` or `mv `
     before, `.bashrc`, `.profile`, `.bash_profile`, `.bash_login` or, since round 1, `.bash_logout` (one rule per
     writer and name), and since round 1 (audit S2, S6) `install ` before each of them, and `dd ` with `of=` and
     `perl ` with an `-i` before each of them and before `.gitconfig` and `.config/git` (`Bash(*dd *of=*.bashrc*)`,
     `Bash(*perl *-*i*.bashrc*)` and their twins). `cat ~/.bashrc`, `rg -n bashrc docs/` and
     `go test ./... > .scratch/log` stay allowed.
+  - Hard links and links (round 2's review, finding 3, and audit, finding S2): a link of the file is another
+    name of it, and a bash write of the link writes the file. Round 1's seven `Bash(*ln *.<name>*)` rules are
+    replaced, since `*ln *` also read `ls -ln ~/.bashrc` (audit N1). `ln` as a command word, at the line's start
+    (`Bash(ln *<name>*)`) or after a blank, `/`, `;`, `&`, `|`, `(`, a backtick or a backslash
+    (`Bash(* ln *<name>*)`, `Bash(*/ln *<name>*)`, ...), and `Bash(*link *<name>*)` and `Bash(*cp *-*l*<name>*)`
+    (`link`, `cp -l`, `cp --link`), for each `<name>` of `.bash`, `.profile`, `.gitconfig`, `~/.git`,
+    `HOME/.git` and `.config/g` (66 rules). The names are prefixes, so a glob that keeps one is refused too
+    (`ln ~/.bash* /tmp/`, `cp -l ~/.git* .scratch/`, `ln ~/.config/g* /tmp/`); `.git` is read only after the
+    home (`~/.git`, `$HOME/.git`), so an `ln` into the repository's `.github/` or `.githooks/` stays allowed.
+    `ls -ln ~/.bashrc` stays allowed.
   - Accepted false refusals: the reads `git config --global --get x` and `--list`, any text naming
-    `config --global` after `git `, a `cp`, `mv` or `ln` that reads a startup file or git's configuration
+    `config --global` after `git `, a `cp` or `mv` that reads a startup file or git's configuration
     (`cp ~/.bashrc .scratch/`, `cp ~/.gitconfig .scratch/`), a `perl` with any `-` option and an `i` before such
-    a name, and a `>` anywhere before such a name on the line.
+    a name, and a `>` anywhere before such a name on the line; since round 2's review (finding 5), `install `
+    or `dd ` with `of=` anywhere before such a name (`rg -n 'install .bashrc' docs/`, `rg -n 'dd of=.bashrc'
+    docs/`), any text holding `link ` before such a name (`unlink ~/.bashrc`, `rg -n 'symlink .bashrc'`), an
+    `ln` of any repository file whose name starts `.bash` or `.profile` (`ln -s x y.bash`), and a `cp` with a
+    `-` and an `l` before such a name (`cp -r internal ~/.bashrc.d/`).
   - Out of reach: the go command's own writes into its caches (`go mod download`, `go build`; and a
     `cp`/`tar` into them, too many writers to list, so no command-line rule names the cache paths and their
     reads stay allowed), a command-line write into `~/go/bin` or `~/.local/bin` (`go build -o ~/go/bin/go`,
     for the same reason), a path held in a variable or reached through a `cd`, an editor run on a startup file,
-    and `~/.git-credentials` (named on the issue, not decided). The repository's own `.git/config` (round 1's
+    and `~/.git-credentials` (named on the issue, not decided). Claude Code's file rules are lexical: an
+    `Edit(...)` rule reads the path the write or edit tool is given, not the file it reaches. A hard link made
+    some way no rule reads (a variable, `cd ~ && ln .bashrc /tmp/h`, a glob that keeps no guarded prefix such as
+    `~/.[bp]*`, another tool such as `python3 -c 'os.link(...)'`) and then written by Claude's file tools
+    (`/tmp/h`) changes the startup file or git's configuration, and no rule refuses it; pi's extension compares
+    the write target's device and inode and refuses it there (ADR 0044). Claude has no such hook. The repository's own `.git/config` (round 1's
     audit, finding S8): the roles of a unit share one clone, so `git config core.hooksPath /tmp/h`,
     `core.fsmonitor` or an alias with a `!` reaches the next role's git; no rule refuses it, since
     `git config core.hooksPath .githooks` (`make git-hooks`) must stay allowed and no narrow rule was obvious,

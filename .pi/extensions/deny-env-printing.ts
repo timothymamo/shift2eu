@@ -31,7 +31,9 @@
  *   for the paths every role shares (issue #978): the go command's module and build caches (~/go/pkg/mod,
  *   ~/.cache/go-build), git's global configuration (~/.gitconfig, ~/.config/git) and the shell startup files
  *   (~/.bashrc, ~/.profile, ~/.bash_profile, ~/.bash_login, ~/.bash_logout) and the directories every role's
- *   shell searches before the system's (~/go/bin, ~/.local/bin, issue #958), each group with its own reason. For
+ *   shell searches before the system's (~/go/bin, ~/.local/bin, issue #958), and the trees that hold the programs
+ *   every role starts (~/.local/state/dot-agent-deck/telemetry/bin, ~/.local/share/claude,
+ *   ~/.local/lib/node_modules, issue #958's round-2 audit), each group with its own reason. For
  *   these write checks the path is read twice, as written and with the links of its deepest existing ancestor
  *   resolved, so a link made earlier to one of the directories is the directory (finding Q), a dangling link
  *   followed to its target (finding X, at most 40 links); a path whose ancestor cannot be resolved for a reason
@@ -403,6 +405,16 @@ const sharedPathGroups: { paths: string[]; reason: string }[] = [
 		paths: ["go/bin", ".local/bin"],
 		reason:
 			"Refused: ~/go/bin and ~/.local/bin come before the system's directories in every role's PATH, so a file written there runs in place of the command it is named after; never write or edit under them. Tools come from agents-host or a pin the repository fetches (CLAUDE.md, rules 3 and 11, issue #958, ADR 0044).",
+	},
+	{
+		// The first PATH entry, the deck's telemetry shims, and the trees the programs in ~/.local/bin link to: the
+		// claude versions and the user's npm prefix, where pi's cli.js lives (issue #958's round-2 audit, finding
+		// S1). A file written there runs as claude, pi or a command every later role's shell resolves. These guards
+		// are a second layer: the real boundary for the agents' own programs is agents-host, which installs them
+		// root-owned and read-only for the agents' user. ~/.local/share and ~/.local/lib stay writable beside them.
+		paths: [".local/state/dot-agent-deck/telemetry/bin", ".local/share/claude", ".local/lib/node_modules"],
+		reason:
+			"Refused: ~/.local/state/dot-agent-deck/telemetry/bin, ~/.local/share/claude and ~/.local/lib/node_modules hold the programs every role starts (the first PATH entry, claude and pi), so a file written there runs in their place; never write or edit under them. The agents' programs come from agents-host (CLAUDE.md, rules 3 and 11, issue #958, ADR 0044).",
 	},
 ];
 

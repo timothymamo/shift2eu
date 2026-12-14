@@ -2169,18 +2169,27 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   `pipx` in any use and `cargo install`), `sudo` in any use (at the start, by its path, after `;`, `&&`,
   `||` or a pipe, in a substitution, behind `command`, `exec`, `nohup`, `nice`, `time`, `timeout`, `xargs`
   or `sh -c`, and behind find's `-exec`, `-execdir`, `-ok` or `-okdir`), a pipe into `sh`, `bash` or
-  `source`, a bare `sh` or `bash` reading standard input, `sh`/`bash`/`source`/`.` of a `<(curl ...)` or
+  `source`, also behind `env`, `nice`, `nohup`, `xargs`, `timeout`, `stdbuf` or `setsid` (`| env bash`), a
+  bare `sh` or `bash` reading standard input, `sh`/`bash`/`source`/`.` of a `<(curl ...)` or
   `<(wget ...)`, as an operand or redirected (`bash < <(curl ...)`), `sh -c "$(curl ...)"`, and `eval` of a
   `$(curl ...)` or `$(wget ...)`; `go get`, `go run pkg@version`, `npm view`, `npm pack`, `dpkg -l`,
   `apt-cache`, `sh -n`, `curl ... | jq`, `curl ... | sha256sum` and every make target stay allowed; and, for
   issue #978, the paths every role shares: `git config` with `--global` or `--system`, or `-f`/`--file`
   naming `.gitconfig` or `.config/git`, a `GIT_CONFIG_GLOBAL=` or `GIT_CONFIG_SYSTEM=` assignment, a
-  redirect, `tee`, `sed -i`, `cp`, `mv`, `ln`, `install`, `dd of=` or `perl -i` naming `.gitconfig`,
-  `.config/git`, `.bashrc`, `.profile`, `.bash_profile`, `.bash_login` or `.bash_logout`, and editing or
-  writing `~/go/pkg/mod/`, `~/.cache/go-build/`, `~/.gitconfig`, `~/.config/git/`, `~/.bashrc`,
-  `~/.profile`, `~/.bash_profile`, `~/.bash_login`, `~/.bash_logout`, `~/go/bin/` or `~/.local/bin/` with
-  the file tools (`git config core.hooksPath .githooks`, `git config --get user.name`, `cat ~/.bashrc` and
-  `go clean -cache` stay allowed), see CLAUDE.md rule 3 and
+  redirect, `tee`, `sed -i`, `cp`, `mv`, `install`, `dd of=` or `perl -i` naming `.gitconfig`,
+  `.config/git`, `.bashrc`, `.profile`, `.bash_profile`, `.bash_login` or `.bash_logout`, an `ln` (as a
+  command word, so `ls -ln ~/.bashrc` stays allowed), `link`, `cp -l` or `cp --link` naming a name that starts
+  `.bash`, `.profile`, `.gitconfig` or `.config/g`, or `.git` after the home (`ln ~/.bash* /tmp/`, a glob
+  included), and editing or writing `~/go/pkg/mod/`, `~/.cache/go-build/`, `~/.gitconfig`, `~/.config/git/`,
+  `~/.bashrc`, `~/.profile`, `~/.bash_profile`, `~/.bash_login`, `~/.bash_logout`, `~/go/bin/`,
+  `~/.local/bin/`, `~/.local/state/dot-agent-deck/telemetry/bin/` (the first PATH entry),
+  `~/.local/share/claude/` or `~/.local/lib/node_modules/` (where the `claude` and `pi` that `~/.local/bin`
+  links to live) with the file tools (`git config core.hooksPath .githooks`, `git config --get user.name`,
+  `cat ~/.bashrc` and `go clean -cache` stay allowed). These file rules are lexical: a hard link to a guarded
+  file made some way no rule reads (a variable, a `cd`, a glob with no guarded prefix, another tool) and then
+  written with the file tools is out of reach in Claude Code, where pi's extension compares device and inode.
+  The real boundary for the agents' own programs and these files is agents-host (root-owned, read-only for the
+  agents' user); see CLAUDE.md rule 3 and
   [ADR 0044](adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)) and the allow rules
   that name no path (the fixed `make` targets, `go test/build/vet`, `golangci-lint run`,
   `dot-agent-deck work-done`, web search and the provider documentation sites) live here, so every checkout
@@ -2256,11 +2265,16 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   (`man setpriv | grep -- --res`), and any text holding `XDG_CONFIG_HOME` and later a `=`, also in a later
   command (`rg XDG_CONFIG_HOME docs/ && go test -run=TestX ./...`); and, for issues #958 and #978, a line
   that pipes anything into `sh` or `bash` (`cat x.sh | bash`), any text holding `sh -c ` and later `sudo `
-  (`git commit -m "bash -c: no sudo here"`), any text holding `cp `, `mv ` or `ln ` and later a startup
+  (`git commit -m "bash -c: no sudo here"`), any text holding `cp ` or `mv ` and later a startup
   file's name or git's configuration (`cp ~/.bashrc .scratch/`, `cp ~/.gitconfig .scratch/`, reads), any text
-  holding `perl ` and later `-`, an `i` and such a name, a `>` anywhere before `.profile` or `.bashrc`, the
-  reads `git config --global --get` and `--list`, `npm` with `-g` on any subcommand (`npm ls -g`), and any
-  text naming `npm_config_global` or `npm_config_location`;
+  holding `perl ` and later `-`, an `i` and such a name, any text holding `install ` or `dd ` and `of=` before
+  such a name (`rg -n 'install .bashrc' docs/`), any text holding `link ` before such a name (`unlink`), a
+  `cp` with a `-` and an `l` before such a name, an `ln` of a repository file named `.bash...` or
+  `.profile...`, a `>` anywhere before `.profile` or `.bashrc`, the reads `git config --global --get` and
+  `--list`, `npm` with `-g` on any subcommand (`npm ls -g`), any text naming `npm_config_global` or
+  `npm_config_location`, any text holding `| source ` or `|source ` (`rg -n 'x | source y' docs/`), and a
+  pipe into `env`, `nice`, `nohup`, `xargs`, `timeout`, `stdbuf` or `setsid` with `bash` later or a word
+  ending in `sh` (`find . | xargs grep -l bash`);
   `go env -json`, `go env -json GOENV`,
   `find . -type f -exec wc -c {} +` and `find . -name '*.go' -exec grep -c GOENV {} +` stay allowed.
   Run the same test or build through
@@ -2326,14 +2340,17 @@ loop, `mapfile`, `readarray`, `getopts` or `unset` naming one, `GOFLAGS+=`, `${G
 allexport in `set -a`, `set -o allexport`, `sh -a` and `BASH_ENV`, `setpriv --reset-env`, `env -S-i` and
 `env --split-string=-i`, and a `GOENV[0]=` subscript; issue #980), the installs and `sudo` of CLAUDE.md rule 11
 at a command's start, behind a wrapper, a path, a quote or find's `-exec` (issue #958), a download piped or
-redirected into a shell or `source`, or run by `eval`, git's global or system configuration written by
+redirected into a shell or `source` (behind `env`, `nice`, `nohup`, `xargs`, `timeout`, `stdbuf` or `setsid` too),
+or run by `eval`, git's global or system configuration written by
 `git config`, and a redirect, `tee`, `sed -i`, `cp`, `mv`, `ln`, `install`, `dd of=` or `perl -i` into a shell
 startup file, `~/.bash_logout`, `~/.gitconfig` or `~/.config/git` (the home spelled `~`, `~<user>`, `$HOME` or
 by its path, with `.` and `x/..` segments too), a `cp`, `mv` or `install` of such a file into the home directory
-itself, and an `ln` naming one (issue #978), a write or edit tool call under `~/.config/go`, a systemd user
+itself, and an `ln`, `link`, `cp -l` or `cp --link` naming one, a glob of one included (`ln ~/.bash* /tmp/`;
+`ls -ln ~/.bashrc` stays allowed; issue #978), a write or edit tool call under `~/.config/go`, a systemd user
 directory, `~/go/pkg/mod`, `~/.cache/go-build`, `~/.gitconfig`, `~/.config/git`, a shell startup or exit file
-(`~/.bashrc`, `~/.profile`, `~/.bash_profile`, `~/.bash_login`, `~/.bash_logout`; issue #978), `~/go/bin` or
-`~/.local/bin` (issue #958), through a link to one too, a dangling link included, one inside a
+(`~/.bashrc`, `~/.profile`, `~/.bash_profile`, `~/.bash_login`, `~/.bash_logout`; issue #978), `~/go/bin`,
+`~/.local/bin`, `~/.local/state/dot-agent-deck/telemetry/bin`, `~/.local/share/claude` or
+`~/.local/lib/node_modules` (issue #958; the real boundary for the agents' own programs is agents-host), through a link to one too, a dangling link included, one inside a
 directory reached through a link too (a guarded directory that cannot be resolved is read as written), and
 through a hard link to one of those files,
 and a file tool call on a path
