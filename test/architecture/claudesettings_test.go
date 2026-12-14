@@ -1020,47 +1020,6 @@ var claudeProjectAllowedCommands = []string{
 	"command -v env",
 	"command -v printenv",
 	"git commit -m 'command env'",
-	// The legitimate work the refusal of installs and sudo must leave alone (issue #958): every make target the
-	// repository runs, including the ones that fetch a pinned tool inside a script, the go commands that are not
-	// installs (`go get` and `go run pkg@version` stay allowed), the reads of downloads and packages, and a search
-	// for the words as text.
-	"make lint-core",
-	"make check",
-	"make infra-check",
-	"make lint",
-	"make fmt",
-	"make vuln",
-	"make cover",
-	"make site",
-	"make test-browser",
-	"make inventory-scripts",
-	"make test-bash32",
-	"make test-sitefront",
-	"GOTOOLCHAIN=local make check",
-	"go get golang.org/x/text@v0.14.0",
-	"go run golang.org/x/tools/cmd/stringer@v0.1.0",
-	"go run ./ci/sitebuild -out bin/site",
-	"go tool cover -func=coverage.out",
-	"go build -installsuffix x ./...",
-	"go test ./internal/adapter/...",
-	"go clean -cache",
-	"curl -fsSL -o f https://example.com/x",
-	"curl -s https://example.com/x | jq .",
-	"curl -s https://example.com/x | sha256sum",
-	"wget -qO- https://example.com/x | shellcheck -",
-	"sh -n script.sh",
-	"npm view @anthropic-ai/claude-code-linux-x64@1.2.3 dist.integrity",
-	"npm pack --ignore-scripts x",
-	"dpkg -l",
-	"dpkg -s bash",
-	"apt-cache policy bash",
-	"rg -n snapshots docs/",
-	"grep -rn sudo docs/",
-	"rg -n sudoers docs/",
-	"rg -n 'go install' .github/",
-	"git grep 'go install'",
-	"git log --grep sudo",
-	"git commit -F .scratch/msg",
 }
 
 // claudeProjectRefusedCommands are the commands the deny list has to reach, whatever the path to the CLI, the quote
@@ -1276,9 +1235,57 @@ var claudeProjectRefusedCommands = []string{
 	"command env -0",
 	"command printenv",
 	"command printenv HOME",
-	// The installs and sudo the decisions of issue #958 refuse (2026-12-13): package managers, a download piped
-	// into a shell, global npm installs, pipx and the absolute-path and compound spellings. Each runs a program
-	// from outside the repository with the agents' rights.
+}
+
+// claudeProjectInstallAllowedCommands are the legitimate work the refusal of installs and sudo must leave alone (issue
+// #958): every make target the repository runs, including the ones that fetch a pinned tool inside a script, the go
+// commands that are not installs (`go get` and `go run pkg@version` stay allowed), the reads of downloads and packages,
+// and a search for the words as text. A rule written for CLAUDE.md rule 11 has to read the install verbs alone, or it
+// stops the work the rule's own make targets do.
+var claudeProjectInstallAllowedCommands = []string{
+	"make lint-core",
+	"make check",
+	"make infra-check",
+	"make lint",
+	"make fmt",
+	"make vuln",
+	"make cover",
+	"make site",
+	"make test-browser",
+	"make inventory-scripts",
+	"make test-bash32",
+	"make test-sitefront",
+	"GOTOOLCHAIN=local make check",
+	"go get golang.org/x/text@v0.14.0",
+	"go run golang.org/x/tools/cmd/stringer@v0.1.0",
+	"go run ./ci/sitebuild -out bin/site",
+	"go tool cover -func=coverage.out",
+	"go build -installsuffix x ./...",
+	"go test ./internal/adapter/...",
+	"go clean -cache",
+	"curl -fsSL -o f https://example.com/x",
+	"curl -s https://example.com/x | jq .",
+	"curl -s https://example.com/x | sha256sum",
+	"wget -qO- https://example.com/x | shellcheck -",
+	"sh -n script.sh",
+	"npm view @anthropic-ai/claude-code-linux-x64@1.2.3 dist.integrity",
+	"npm pack --ignore-scripts x",
+	"dpkg -l",
+	"dpkg -s bash",
+	"apt-cache policy bash",
+	"rg -n snapshots docs/",
+	"grep -rn sudo docs/",
+	"rg -n sudoers docs/",
+	"rg -n 'go install' .github/",
+	"git grep 'go install'",
+	"git log --grep sudo",
+	"git commit -F .scratch/msg",
+}
+
+// claudeProjectInstallRefusedCommands are the installs and sudo the decisions of issue #958 refuse (2026-12-13):
+// package managers, a download piped into a shell, global npm installs, pipx and the absolute-path and compound
+// spellings. Each runs a program from outside the repository with the agents' rights, which CLAUDE.md rule 11 forbids.
+var claudeProjectInstallRefusedCommands = []string{
 	"apt install jq",
 	"apt-get install -y jq",
 	"/usr/bin/apt-get install x",
@@ -1325,6 +1332,59 @@ var claudeProjectRefusedCommands = []string{
 	"/usr/bin/pipx run x",
 	"cargo install x",
 	"/usr/bin/cargo install x",
+}
+
+// claudeProjectSharedPathAllowedCommands are the writes and reads of the shared paths that the refusal of issue #978
+// must leave alone: the repository-local git configuration its own make target writes (`make git-hooks`), the reads
+// the roles run of their own git configuration and shell startup files, a test's output written to the scratch
+// directory, the go command's own cache cleanup, and the reads of the go command's caches. A rule written for a
+// shared path names the path and the writer, not the git, make, go or read command that runs beside it.
+var claudeProjectSharedPathAllowedCommands = []string{
+	"git config core.hooksPath .githooks",
+	"make git-hooks",
+	"git config --get user.name",
+	"cat ~/.bashrc",
+	"rg -n bashrc docs/",
+	"go test ./... > .scratch/log",
+	"go clean -cache",
+	"go clean -modcache",
+	"ls ~/go/pkg/mod",
+	"du -sh ~/.cache/go-build",
+}
+
+// claudeProjectSharedPathRefusedCommands are the command-line writers of the paths every role shares (issue #978):
+// git's global and system configuration runs programs for every role's git (`core.hooksPath`, `alias.*`, a credential
+// helper), and the shell startup files run a line in every later shell before any refusal reads a command. Each row
+// is another role's git or shell running what the write named.
+var claudeProjectSharedPathRefusedCommands = []string{
+	"git config --global core.hooksPath /tmp/h",
+	"git config --global alias.x '!sh'",
+	"git config --system x.y z",
+	"git config --file ~/.gitconfig x.y z",
+	"git config -f ~/.gitconfig x.y z",
+	"git config --global --edit",
+	"GIT_CONFIG_GLOBAL=/tmp/g git commit -m x",
+	"echo x >> ~/.bashrc",
+	"echo x > ~/.profile",
+	"printf x >>$HOME/.bashrc",
+	"echo x | tee -a ~/.bashrc",
+	"tee ~/.bash_profile < f",
+	"sed -i s/a/b/ ~/.bashrc",
+	"cp f ~/.profile",
+}
+
+// claudeProjectSharedPathDeny are the file rules the project's settings must hold for the same paths (issue #978):
+// Claude Code's file tools have no Write specifier, because an `Edit(<path>)` rule covers Edit and Write, so each
+// row is the Edit rule of a file or, with the `/**` suffix the directory rules use, of a whole directory.
+var claudeProjectSharedPathDeny = []string{
+	"Edit(~/go/pkg/mod/**)",
+	"Edit(~/.cache/go-build/**)",
+	"Edit(~/.gitconfig)",
+	"Edit(~/.config/git/**)",
+	"Edit(~/.bashrc)",
+	"Edit(~/.profile)",
+	"Edit(~/.bash_profile)",
+	"Edit(~/.bash_login)",
 }
 
 // claudeProjectSystemdParityCommands returns the systemctl deny-parity rows the table above shares with pi's
@@ -1493,6 +1553,181 @@ func TestProjectClaudeSettingsRefusesTheUnwantedCommands(t *testing.T) {
 	}
 }
 
+// TestProjectClaudeSettingsRefusesInstalls pins the installs and sudo the decisions of issue #958 refuse, in their own
+// table so that a failure speaks of CLAUDE.md rule 11 rather than of the notifier's timer: a package manager, a download
+// piped into a shell or a global npm install runs a program from outside the repository with the agents' rights.
+func TestProjectClaudeSettingsRefusesInstalls(t *testing.T) {
+	t.Parallel()
+
+	data := readRepositoryFile(t, claudeProjectSettingsPath)
+
+	doc, err := decodeJSONDocument(data)
+	if err != nil {
+		t.Fatalf("%s: %v", claudeProjectSettingsPath, err)
+	}
+
+	_, deny := projectPermissionRules(t, doc, claudeProjectSettingsPath)
+
+	rules := make([]string, 0, len(deny))
+	for rule := range deny {
+		rules = append(rules, rule)
+	}
+
+	slices.Sort(rules)
+
+	piEnvDenyUniqueRows(t, "the installs the project's settings refuse (issue #958)", claudeProjectInstallRefusedCommands)
+
+	for _, command := range claudeProjectInstallRefusedCommands {
+		t.Run(command, func(t *testing.T) {
+			t.Parallel()
+
+			if claudeBashRulesMatching(rules, command) != nil {
+				return
+			}
+
+			t.Errorf("%s: no rule of permissions.deny refuses the command %q, which installs a system package or tool, which CLAUDE.md rule 11 forbids (issue #958)",
+				claudeProjectSettingsPath, command)
+		})
+	}
+}
+
+// TestProjectClaudeSettingsAllowsTheWorkTheInstallRefusalLeavesAlone pins the other side of issue #958's table: the
+// make targets, go commands, downloads and searches a rule written for CLAUDE.md rule 11 must leave alone.
+func TestProjectClaudeSettingsAllowsTheWorkTheInstallRefusalLeavesAlone(t *testing.T) {
+	t.Parallel()
+
+	data := readRepositoryFile(t, claudeProjectSettingsPath)
+
+	doc, err := decodeJSONDocument(data)
+	if err != nil {
+		t.Fatalf("%s: %v", claudeProjectSettingsPath, err)
+	}
+
+	_, deny := projectPermissionRules(t, doc, claudeProjectSettingsPath)
+
+	rules := make([]string, 0, len(deny))
+	for rule := range deny {
+		rules = append(rules, rule)
+	}
+
+	slices.Sort(rules)
+
+	piEnvDenyUniqueRows(t, "the work the install refusal leaves alone (issue #958)", claudeProjectInstallAllowedCommands)
+
+	for _, command := range claudeProjectInstallAllowedCommands {
+		t.Run(command, func(t *testing.T) {
+			t.Parallel()
+
+			if matched := claudeBashRulesMatching(rules, command); matched != nil {
+				t.Errorf("%s: the deny rules %q refuse the command %q, which installs no system package or tool: a rule written for CLAUDE.md rule 11 names the install alone, so a rule that reaches this command stops the work the rule's own make targets do (issue #958)",
+					claudeProjectSettingsPath, matched, command)
+			}
+		})
+	}
+}
+
+// TestProjectClaudeSettingsRefusesTheSharedPathWriters pins the command-line writers of issue #978's shared paths:
+// git's global and system configuration and the shell startup files, each of which another role's git or shell runs.
+func TestProjectClaudeSettingsRefusesTheSharedPathWriters(t *testing.T) {
+	t.Parallel()
+
+	data := readRepositoryFile(t, claudeProjectSettingsPath)
+
+	doc, err := decodeJSONDocument(data)
+	if err != nil {
+		t.Fatalf("%s: %v", claudeProjectSettingsPath, err)
+	}
+
+	_, deny := projectPermissionRules(t, doc, claudeProjectSettingsPath)
+
+	rules := make([]string, 0, len(deny))
+	for rule := range deny {
+		rules = append(rules, rule)
+	}
+
+	slices.Sort(rules)
+
+	piEnvDenyUniqueRows(t, "the shared-path writers the project's settings refuse (issue #978)", claudeProjectSharedPathRefusedCommands)
+
+	for _, command := range claudeProjectSharedPathRefusedCommands {
+		t.Run(command, func(t *testing.T) {
+			t.Parallel()
+
+			if claudeBashRulesMatching(rules, command) != nil {
+				return
+			}
+
+			t.Errorf("%s: no rule of permissions.deny refuses the command %q, which writes a path every role shares - git's global or system configuration, or a shell startup file - so another role's git or shell would run what it wrote (issue #978)",
+				claudeProjectSettingsPath, command)
+		})
+	}
+}
+
+// TestProjectClaudeSettingsAllowsTheWorkTheSharedPathRefusalLeavesAlone pins the other side of issue #978's table:
+// the repository-local git configuration, the reads and the go command's own cache cleanup.
+func TestProjectClaudeSettingsAllowsTheWorkTheSharedPathRefusalLeavesAlone(t *testing.T) {
+	t.Parallel()
+
+	data := readRepositoryFile(t, claudeProjectSettingsPath)
+
+	doc, err := decodeJSONDocument(data)
+	if err != nil {
+		t.Fatalf("%s: %v", claudeProjectSettingsPath, err)
+	}
+
+	_, deny := projectPermissionRules(t, doc, claudeProjectSettingsPath)
+
+	rules := make([]string, 0, len(deny))
+	for rule := range deny {
+		rules = append(rules, rule)
+	}
+
+	slices.Sort(rules)
+
+	piEnvDenyUniqueRows(t, "the work the shared-path refusal leaves alone (issue #978)", claudeProjectSharedPathAllowedCommands)
+
+	for _, command := range claudeProjectSharedPathAllowedCommands {
+		t.Run(command, func(t *testing.T) {
+			t.Parallel()
+
+			if matched := claudeBashRulesMatching(rules, command); matched != nil {
+				t.Errorf("%s: the deny rules %q refuse the command %q, which writes no shared path: the repository's own git configuration, a read and the go command's cache cleanup must stay allowed, so a rule written for issue #978 names the shared path and not the git, make, go or read command beside it",
+					claudeProjectSettingsPath, matched, command)
+			}
+		})
+	}
+}
+
+// TestProjectClaudeSettingsDeniesWritingTheSharedPaths pins the file half of issue #978: the write and edit tools are
+// refused the go command's module and build caches, git's global configuration and the shell startup files, which
+// another role's build, git or shell runs what was written there.
+func TestProjectClaudeSettingsDeniesWritingTheSharedPaths(t *testing.T) {
+	t.Parallel()
+
+	data := readRepositoryFile(t, claudeProjectSettingsPath)
+
+	doc, err := decodeJSONDocument(data)
+	if err != nil {
+		t.Fatalf("%s: %v", claudeProjectSettingsPath, err)
+	}
+
+	allow, deny := projectPermissionRules(t, doc, claudeProjectSettingsPath)
+
+	piEnvDenyUniqueRows(t, "the shared paths the project's settings deny (issue #978)", claudeProjectSharedPathDeny)
+
+	for _, rule := range claudeProjectSharedPathDeny {
+		if _, ok := deny[rule]; !ok {
+			t.Errorf("%s: permissions.deny does not hold %q, so a role can write a path every role reads - the go command's module or build cache, git's global configuration or a shell startup file - and another role's build, git or shell runs what was written (issue #978)",
+				claudeProjectSettingsPath, rule)
+		}
+
+		if _, ok := allow[rule]; ok {
+			t.Errorf("%s: permissions.allow holds %q, which permissions.deny refuses and must not be handed back (issue #978)",
+				claudeProjectSettingsPath, rule)
+		}
+	}
+}
+
 // claudeAllowRuleRefusals returns one finding per allow rule and command of the refused list the rule matches: each
 // `Bash` rule is read with claudeBashRuleMatches, exactly as the deny rules above are, so the finding names the entry
 // that hands a refused command back by its shape and the command it reaches. A rule that is no `Bash` rule (a
@@ -1547,6 +1782,10 @@ func TestProjectClaudeSettingsAllowListRefusesNoRefusedCommand(t *testing.T) {
 	refused := make([]string, 0, len(claudeProjectRefusedCommands))
 	refused = append(refused, claudeProjectRefusedCommands...)
 	refused = append(refused, claudeProjectSystemdParityCommands()...)
+	// The dedicated tables of issues #958 and #978 are refused commands too, so an allow rule that reaches one hands it
+	// back as surely as one the table above names (issue #958, issue #978).
+	refused = append(refused, claudeProjectInstallRefusedCommands...)
+	refused = append(refused, claudeProjectSharedPathRefusedCommands...)
 
 	tests := []struct {
 		name    string

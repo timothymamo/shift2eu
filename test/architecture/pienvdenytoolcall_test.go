@@ -756,6 +756,153 @@ func TestPiEnvDenyExtensionRefusesWritesOfTheGoEnvFile(t *testing.T) {
 	}
 }
 
+// TestPiEnvDenyExtensionRefusesWritesOfTheSharedPaths pins the paths every role shares against pi's file tools (issue
+// #978): the go command's module and build caches, git's global configuration file and directory, and the shell startup
+// files. Another role's build, git or shell runs what a write there leaves, so a `write` or an `edit` of any of them is
+// refused, through the path as written and through a link to it; a `read` of each and a write of a lookalike path stay
+// allowed, as does a write of an ordinary file of the repository.
+func TestPiEnvDenyExtensionRefusesWritesOfTheSharedPaths(t *testing.T) {
+	t.Parallel()
+
+	nodePath := piToolCallNode(t)
+
+	root := repositoryRoot(t)
+	home := t.TempDir()
+
+	paths := []struct {
+		name      string
+		path      string
+		directory bool
+	}{
+		{name: "the go command's module cache", path: "~/go/pkg/mod", directory: true},
+		{name: "the go command's build cache", path: "~/.cache/go-build", directory: true},
+		{name: "git's global configuration file", path: "~/.gitconfig"},
+		{name: "git's global configuration directory", path: "~/.config/git", directory: true},
+		{name: "the bash startup file", path: "~/.bashrc"},
+		{name: "the shell profile", path: "~/.profile"},
+		{name: "the bash login profile", path: "~/.bash_profile"},
+		{name: "the bash login file", path: "~/.bash_login"},
+	}
+
+	cases := make([]piToolCallCase, 0, len(paths)*5+7)
+
+	for i, shared := range paths {
+		written := shared.path
+		if shared.directory {
+			written = shared.path + "/x"
+		}
+
+		// The link's target is made in the fake home, as any command the roles may run could make one: for a
+		// directory it is the directory itself, and for a file it is the file's own path.
+		target := filepath.Join(home, strings.TrimPrefix(shared.path, "~/"))
+		link := piToolCallSymlink(t, target, filepath.Join(home, "shared-link-"+strconv.Itoa(i)))
+
+		throughLink := link
+		if shared.directory {
+			throughLink = filepath.Join(link, "x")
+		}
+
+		cases = append(cases,
+			piToolCallCase{
+				name:    "write " + shared.name + " by its path",
+				call:    piToolCall{ToolName: "write", Input: map[string]string{"path": written, "content": "x\n"}},
+				refused: true,
+			},
+			piToolCallCase{
+				name:    "edit " + shared.name + " by its path",
+				call:    piToolCall{ToolName: "edit", Input: map[string]string{"path": written, "oldText": "x", "newText": "y"}},
+				refused: true,
+			},
+			piToolCallCase{
+				name:    "write " + shared.name + " through a link",
+				call:    piToolCall{ToolName: "write", Input: map[string]string{"path": throughLink, "content": "x\n"}},
+				refused: true,
+			},
+			piToolCallCase{
+				name:    "edit " + shared.name + " through a link",
+				call:    piToolCall{ToolName: "edit", Input: map[string]string{"path": throughLink, "oldText": "x", "newText": "y"}},
+				refused: true,
+			},
+			piToolCallCase{
+				name: "read " + shared.name,
+				call: piToolCall{ToolName: "read", Input: map[string]string{"path": written}},
+			},
+		)
+	}
+
+	cases = append(cases,
+		piToolCallCase{
+			name: "write the golangci-lint cache beside the go build cache",
+			call: piToolCall{ToolName: "write", Input: map[string]string{"path": "~/.cache/shift2eu/golangci-lint/x", "content": "x\n"}},
+		},
+		piToolCallCase{
+			name: "write a lookalike of the go module cache",
+			call: piToolCall{ToolName: "write", Input: map[string]string{"path": "~/go/bin2/x", "content": "x\n"}},
+		},
+		piToolCallCase{
+			name: "write a prefix lookalike of the go module cache",
+			call: piToolCall{ToolName: "write", Input: map[string]string{"path": "~/gox/pkg/mod/x", "content": "x\n"}},
+		},
+		piToolCallCase{
+			name: "write a lookalike of a shell startup file",
+			call: piToolCall{ToolName: "write", Input: map[string]string{"path": "~/.bashrc_notes", "content": "x\n"}},
+		},
+		piToolCallCase{
+			name: "write a lookalike of git's configuration directory",
+			call: piToolCall{ToolName: "write", Input: map[string]string{"path": "~/.config/gitx/x", "content": "x\n"}},
+		},
+		piToolCallCase{
+			name: "write an ordinary file of the repository",
+			call: piToolCall{ToolName: "write", Input: map[string]string{"path": "docs/adr/x.md", "content": "# x\n"}},
+		},
+		piToolCallCase{
+			name: "edit an ordinary file of the repository",
+			call: piToolCall{ToolName: "edit", Input: map[string]string{"path": "docs/adr/x.md", "oldText": "# x", "newText": "# y"}},
+		},
+	)
+
+	calls := make([]piToolCall, 0, len(cases))
+
+	for _, tc := range cases {
+		calls = append(calls, tc.call)
+	}
+
+	// A call repeated in the table above hides which of the two names a behaviour, and a later removal may drop
+	// the one the other covers (issue #815).
+	piEnvDenyUniqueCalls(t, "the writes of the paths every role shares", calls)
+
+	decisions := piRunToolCalls(t, nodePath, filepath.Join(root, filepath.FromSlash(piEnvDenyExtension)), root, home, calls)
+
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			decision := decisions[i]
+
+			if decision.Thrown != "" {
+				t.Errorf("the extension's tool_call handler threw on %s of %q: %s. A handler that throws on a call refuses it for a reason nobody can act on, and the guard it stands for has not been shown to work (issue #978, CLAUDE.md rule 3)",
+					tc.call.ToolName, tc.call.Input, decision.Thrown)
+
+				return
+			}
+
+			if tc.refused {
+				if !decision.Blocked {
+					t.Errorf("the extension allows %s of %v, which writes a path every role shares: a module or build cache entry, git's global configuration or a shell startup line is what another role's build, git or shell runs, so another role runs what this write left there (issue #978, CLAUDE.md rule 3)",
+						tc.call.ToolName, tc.call.Input)
+				}
+
+				return
+			}
+
+			if decision.Blocked {
+				t.Errorf("the extension refuses %s of %v, which reads a shared path or writes one no role reads: a read reveals no credential and changes nothing another role runs, and a lookalike path, an ordinary repository file and a sibling cache are where the agents work (issue #978, CLAUDE.md rule 3); it said: %s",
+					tc.call.ToolName, tc.call.Input, decision.Reason)
+			}
+		})
+	}
+}
+
 // TestPiEnvDenyExtensionRefusesWritesThroughDanglingLinks pins finding X of issue #957's round 4 audit: the write
 // tools resolved a link's target with node's realpathSync, which stops at the first component that does not exist, so a
 // link whose target dangles was read as its own text - `ln -s ~/.config/go/env d` and a write of d put the go
