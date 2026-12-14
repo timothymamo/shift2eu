@@ -11,7 +11,8 @@
   issue #918 (the trusted instructions also include `.claude/skills/review-change/PROJECT.md` and
   `.claude/skills/security-audit/PROJECT.md`, read from main's checkout like the skills), 2026-12-10.
   Amended by issue #949 (the reviewer is agent-ci's reusable workflow, `timothymamo/agent-ci`, at a pinned
-  commit; `ci/aireview` is removed; the check is `review / AI review`), 2026-12-11
+  commit; `ci/aireview` is removed; the check is `review / AI review`), 2026-12-11. Amended by issue
+  #1000 (the called workflow's properties are held by a check, `ci/aireviewcall`), 2026-12-14
 - Date: 2026-11-18
 
 ## Context
@@ -880,6 +881,65 @@ Renovate pull request that moves the pin say so, not this ADR. The residual risk
 the review runs code from another repository, pinned by commit, so a change there reaches this repository
 only through a reviewed pin bump. If Settings → Actions → General restricts which actions and reusable
 workflows may run, `timothymamo/agent-ci` and the actions its called job uses must be allowed.
+
+### Amended by issue #1000: the called workflow's properties are held by a check (2026-12-14)
+
+**Problem.** Since issue #949 the review's safety rests on agent-ci's called workflow at the pinned
+commit, and nothing here checked that file: `test/lint/aireviewworkflow_test.go` pins the caller alone. A
+pin bump could move to a called workflow that checks out the pull request, drops the draft or fork guard,
+names no environment or hands a secret to a step before the reviewer is built, and only a reader of the
+bump's diff in agent-ci would see it.
+
+**Decision.** A check of agent-ci's file at the pin, in two packages that follow `ci/claudecodepin`:
+
+- `ci/aireviewcall`, the entry point (depguard `ai-review-call-main`: `bytes`, `errors`, `flag`, `fmt`,
+  `io`, `os`, `strings` and its library; `os/exec` and `net` denied). `pin -caller <file>` prints the
+  commit of the caller's one pin line (the shape the caller's test pins), `check -called <file>` holds
+  the called workflow to the rules below. It reads one file of at most 1 MiB, starts no process, opens no
+  connection and reads no environment variable (forbidigo `ai-review-call-env`, every file under
+  `ci/aireviewcall/`). A pass prints one line and exits 0; a failure, an unreadable or oversized file
+  included, prints one escaped `::error title=AI review called workflow::` line per violation and exits
+  1; a usage error exits 2.
+- `ci/aireviewcall/internal/calledcheck`, the rules, with no I/O (depguard `ai-review-call-library`:
+  `bufio`, `errors`, `fmt`, `regexp`, `slices`, `strings`). It carries its own line reader for the YAML
+  subset a workflow uses, since Go's internal rule keeps `test/internal/yamlread` out of reach.
+
+The rules, each failing closed:
+
+- **checkout-ref.** A checkout with `ref:` or `repository:` holds both, exactly
+  `repository: ${{ job.workflow_repository }}` and `ref: ${{ job.workflow_sha }}` (agent-ci at the
+  called commit); any other is the project's checkout taking a ref or a repository. No step line names
+  `github.event.pull_request.head.`, `github.head_ref`, `refs/pull/` or `pull/${{`: the pull request's
+  code reached another way. The job-level `if:` is outside the steps.
+- **guard.** Every job has an `if:` that, joined and stripped of its outer `${{ }}`, holds no `||` and no
+  parenthesis, and whose `&&` conjuncts include `github.event_name == 'pull_request_target'`,
+  `!github.event.pull_request.draft` and
+  `github.event.pull_request.head.repo.full_name == github.repository`. Other conjuncts can only narrow
+  it.
+- **environment.** Every job names `environment: ai-review`, as a plain scalar.
+- **secret-before-build.** In every job, the build step (`go build` of `./ci/aireview`) and the CLI's
+  install step (`install-claude-code.sh`) are found, and no step up to the later of them holds an
+  expression naming `secrets` (in any case, `secrets.`, `secrets[` or as an argument) or a step's
+  `outputs.token`, or mints an App token; no such expression appears outside the steps either (a job's or
+  the workflow's `env:` reaches every step). A missing build or install step is a violation.
+- **unreadable.** A tab, a second document, a directive, an anchor, an alias, a merge key, a tag, a flow
+  collection (but `permissions: {}`), a duplicate key, a key the reader cannot read, a step key no
+  workflow step has, no jobs, or a job without steps: the first such line is the one violation, and no
+  other rule runs on a file the reader cannot follow.
+
+The workflow `.github/workflows/ai-review-called.yml` runs it: on pull requests into `main` and pushes to
+`main` that change `ai-review.yml`, itself, `ci/aireviewcall/**` or `go.mod`, and weekly. Its one job has
+`contents: read` alone, no secret and no environment; it reads the pin, fetches agent-ci's file at exactly
+that commit with `gh api` and the job's own token (a public read, addressed by commit, so no checksum pin;
+never curl), and runs the check. `test/lint/aireviewcalledworkflow_test.go` pins that workflow's shape.
+The scheduled audit fetches the same file into its results, so the model can trace the caller's safety
+properties too (ADR 0040, the amendment of issues #1000 and #986).
+
+**Consequences.** The check is advice and not a required check, like the review: its `paths:` filter means
+it does not report on every pull request. Making it required would take `claude-code-pin.yml`'s always-run
+pattern (issue #452: the job runs on every pull request and a changes step decides whether to check);
+that is the maintainer's choice. A Renovate bump of agent-ci's pin runs it on the bump's pull request,
+against the new commit's file, before the merge. Today's file, `c247fc5f` (v0.2.1), passes every rule.
 
 ## Alternatives considered
 
