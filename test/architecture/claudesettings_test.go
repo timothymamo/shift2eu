@@ -1607,6 +1607,8 @@ func repoGitConfigWriteCommands() []string {
 		{key: "core.sshCommand", value: "/tmp/h"},
 		{key: "core.editor", value: "/tmp/h"},
 		{key: "core.pager", value: "/tmp/h"},
+		{key: "core.gitProxy", value: "/tmp/h"},
+		{key: "sequence.editor", value: "/tmp/h"},
 		{key: "alias.x", value: "'!sh'"},
 		{key: "filter.x.clean", value: "/tmp/h"},
 		{key: "filter.x.smudge", value: "/tmp/h"},
@@ -1621,6 +1623,12 @@ func repoGitConfigWriteCommands() []string {
 		{key: "credential.https://example.com.helper", value: "/tmp/h"},
 		{key: "include.path", value: "/tmp/x"},
 		{key: "includeIf.gitdir:/tmp/.path", value: "/tmp/x"},
+		{key: "protocol.ext.allow", value: "always"},
+		{key: "protocol.allow", value: "always"},
+		{key: "url.ext::sh.insteadOf", value: "https://github.com/"},
+		{key: "url.https://example.com/.pushInsteadOf", value: "https://github.com/"},
+		{key: "remote.origin.uploadpack", value: "/tmp/h"},
+		{key: "remote.origin.receivepack", value: "/tmp/h"},
 	}
 
 	forms := []string{
@@ -1685,6 +1693,23 @@ func repoGitConfigShellWriteCommands() []string {
 		"git config -e",
 		"git config --local --edit",
 		"git config edit",
+		// The editor opened behind options (issue #999, round 3).
+		"git config --local edit",
+		"git config --worktree edit",
+		"git -C . config --local edit",
+		"git config -f .git/config --edit",
+		"git config --file .git/config --edit",
+		"git config -f .git/config -e",
+		"git config -f .git/config edit",
+		// Section renames reach any key, diff.external included (issue #999, round 3).
+		"git config --rename-section x core",
+		"git config --rename-section x diff",
+		"git config rename-section x core",
+		"git config --local --rename-section x alias",
+		// Remote URLs reach fetch-time programs (issue #999, round 3).
+		"git remote set-url origin 'ext::sh -c x'",
+		"git remote add evil 'ext::sh -c x'",
+		"git remote set-url --push origin ext::sh",
 	)
 }
 
@@ -1703,6 +1728,17 @@ var claudeProjectSharedPathAllowedCommands = []string{
 	"git config --list",
 	"git config --get-regexp alias",
 	"git config --get remote.origin.url",
+	"git config --get core.editor",
+	"git config --get sequence.editor",
+	"git config user.name editor",
+	"git config branch.x.description editor",
+	"git config --get-regexp 'core\\.hooksPath'",
+	"git config --get-regexp 'alias\\.'",
+	"git config --get-regexp 'gpg\\.'",
+	"git config --get-regexp '^url\\.'",
+	"git remote -v",
+	"git remote get-url origin",
+	"git fetch origin",
 	"git config credential.helper",
 	"git config --get credential.helper",
 	"git config --get diff.external",
