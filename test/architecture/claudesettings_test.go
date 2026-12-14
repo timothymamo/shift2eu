@@ -1780,7 +1780,7 @@ var claudeProjectSharedPathAllowedCommands = []string{
 	"git log --oneline -- release-please-config.json && sed -e s/a/b/ x",
 	"git show HEAD:internal/config/config.go | grep -n -e foo",
 	"git diff origin/main...HEAD -- docs/config.md | grep -n -e foo",
-	"git ls-files internal/config.go && find . -name x -exec true {} +",
+	"git ls-files internal/config/doc.go | sed -e s/a/b/",
 	"git config --get-regexp '^remote\\.'",
 	"git remote show origin",
 	"git remote -v",
