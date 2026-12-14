@@ -23,6 +23,18 @@ const (
 	// no rule id may be, because under [extend] useDefault = true a [[rules]]
 	// entry whose id equals a default rule's is merged into that default rule.
 	gitleaksPQRuleID = "age-secret-key-pq"
+
+	// postQuantumAgeKeyPrefix is the constant prefix of a post-quantum age
+	// private key; legacyAgeKeyPrefix is the legacy age private key's. The
+	// keyword check compares against the lower-cased constant prefixes alone:
+	// the body of an invented key is no guide to what a real key holds.
+	postQuantumAgeKeyPrefix        = "AGE-SECRET-KEY-PQ-1"
+	legacyAgeKeyPrefix             = "AGE-SECRET-KEY-1"
+	postQuantumAgeKeyKeywordPrefix = "age-secret-key-pq-1"
+	legacyAgeKeyKeywordPrefix      = "age-secret-key-1"
+
+	// bech32Alphabet is the 32-character Bech32 alphabet age private keys use.
+	bech32Alphabet = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
 )
 
 // tomlEntry is one table header or key/value assignment this check reads from
@@ -78,35 +90,42 @@ func TestDevGitleaksConfigAddsThePostQuantumAgeRule(t *testing.T) {
 	t.Run("reports a post-quantum key only, and a keyword reaches it", func(t *testing.T) {
 		t.Parallel()
 
-		if got := len(postQuantumAgeKeyBody()); got != 58 {
-			t.Fatalf("the invented post-quantum body is %d characters, want 58", got)
+		if got := len(ageKeyBody()); got != 58 {
+			t.Fatalf("the invented age key body is %d characters, want 58", got)
 		}
 
-		for _, problem := range gitleaksPQRuleProblems(gitleaksRules(entries), postQuantumAgeKey(), postQuantumAgeKeyCases()) {
+		for _, problem := range gitleaksPQRuleProblems(gitleaksRules(entries), postQuantumAgeKeyCases()) {
 			t.Errorf("%s %s", gitleaksPQConfigPath, problem)
 		}
 	})
 }
 
-// postQuantumAgeKeyBody is an invented post-quantum age private key's Bech32
-// data part: 52 characters of a 32-byte seed's data plus the 6 characters of the
-// checksum, never a real key. It repeats four letters of the Bech32 alphabet, as
-// ci/auditpublish/internal/publish/scan_test.go does, so no key-shaped literal is
-// committed.
-func postQuantumAgeKeyBody() string {
-	return strings.Repeat("Q9ZR", 14) + "Q9"
+// ageKeyBody is an invented age private key's Bech32 data part: 52 characters
+// of a 32-byte seed's data plus the 6 characters of the checksum, never a real
+// key. It covers the whole Bech32 alphabet, its 32 characters plus its first
+// 26, so a rule that narrows the character class cannot pass, and is built at
+// run time so this file holds no key-shaped literal.
+func ageKeyBody() string {
+	return bech32Alphabet + bech32Alphabet[:58-len(bech32Alphabet)]
 }
 
 // postQuantumAgeKey is the post-quantum age private key the added rule must
 // report.
 func postQuantumAgeKey() string {
-	return "AGE-SECRET-KEY-PQ-1" + postQuantumAgeKeyBody()
+	return postQuantumAgeKeyPrefix + strings.ToUpper(ageKeyBody())
 }
 
 // legacyAgeKey is an invented legacy age private key, which gitleaks' default
 // age-secret-key rule already reports: the added rule must leave it alone.
 func legacyAgeKey() string {
-	return "AGE-SECRET-KEY-1" + strings.Repeat("Q", 58)
+	return legacyAgeKeyPrefix + strings.ToUpper(ageKeyBody())
+}
+
+// lowerCaseLegacyAgeKey is the lower-case legacy age private key gitleaks'
+// case-sensitive default rule misses: the added rule must report it too, so no
+// legacy key goes unreported and each is one finding.
+func lowerCaseLegacyAgeKey() string {
+	return strings.ToLower(legacyAgeKeyPrefix) + ageKeyBody()
 }
 
 // gitleaksRegexCase is one text the added rule's regex is tried on, and whether
@@ -118,16 +137,18 @@ type gitleaksRegexCase struct {
 }
 
 // postQuantumAgeKeyCases returns the texts the added rule's regex is tried on:
-// a post-quantum age private key, upper- and lower-cased, which it must report;
-// a legacy age private key, which gitleaks' default rule reports and it must
+// a post-quantum age private key, upper- and lower-cased, and a lower-case
+// legacy age private key, which it must report; an upper-case legacy age
+// private key, which gitleaks' case-sensitive default rule reports and it must
 // not; and a post-quantum prefix whose body is one character short, which it
 // must not.
 func postQuantumAgeKeyCases() []gitleaksRegexCase {
 	return []gitleaksRegexCase{
 		{name: "a post-quantum age private key", text: postQuantumAgeKey(), want: true},
 		{name: "a lower-cased post-quantum age private key", text: strings.ToLower(postQuantumAgeKey()), want: true},
+		{name: "a lower-cased legacy age private key", text: lowerCaseLegacyAgeKey(), want: true},
 		{name: "a legacy age private key", text: legacyAgeKey(), want: false},
-		{name: "a post-quantum prefix with a 57-character body", text: "AGE-SECRET-KEY-PQ-1" + postQuantumAgeKeyBody()[:57], want: false},
+		{name: "a post-quantum prefix with a 57-character body", text: postQuantumAgeKeyPrefix + strings.ToUpper(ageKeyBody())[:57], want: false},
 	}
 }
 
@@ -187,7 +208,7 @@ func gitleaksConfigProblems(src string) []string {
 				}
 			default:
 				refused[e.section] = true
-				reportLine(e.line, "declares the table %s, want only [extend] and one [[rules]]: [[rules.required]] joins what a rule needs to report, [[rules.allowlists]] and [rules.allowlist] allow findings, and an [extend] sub-table overrides gitleaks' default rules", e.header)
+				reportLine(e.line, "declares the table %s, want only [extend] and one [[rules]] written in the plain one-line form `[extend]` and `[[rules]]`: [[rules.required]] joins what a rule needs to report, [[rules.allowlists]] and [rules.allowlist] allow findings, and an [extend] sub-table overrides gitleaks' default rules", e.header)
 			}
 
 			continue
@@ -221,7 +242,11 @@ func gitleaksConfigProblems(src string) []string {
 				ids = append(ids, value)
 			case "regex":
 				haveRegex = true
-			case "description", "keywords":
+			case "description":
+			case "keywords":
+				if _, ok := tomlStringArrayValue(e.value); !ok {
+					reportLine(e.line, "holds keywords = %s, want the plain one-line form keywords = [\"...\"] on one line without a trailing comma, the only array shape this check reads", e.value)
+				}
 			default:
 				reportLine(e.line, "sets [[rules]] %s, want the rule to hold only id, description, regex and keywords: entropy, secretGroup, path and skipReport each take findings away, and an id naming a default rule overrides it", e.key)
 			}
@@ -264,7 +289,7 @@ func gitleaksConfigProblems(src string) []string {
 func gitleaksProblems(src string) []string {
 	return append(
 		gitleaksConfigProblems(src),
-		gitleaksPQRuleProblems(gitleaksRules(parseGitleaksConfig(src)), postQuantumAgeKey(), postQuantumAgeKeyCases())...,
+		gitleaksPQRuleProblems(gitleaksRules(parseGitleaksConfig(src)), postQuantumAgeKeyCases())...,
 	)
 }
 
@@ -321,13 +346,15 @@ func gitleaksRules(entries []tomlEntry) []gitleaksRule {
 // gitleaksPQRuleID fails to report a post-quantum age private key, and nothing
 // when it reports it (issue #975).
 //
-// Only that rule is read. It must match the post-quantum key and nothing else:
-// gitleaks' default age-secret-key rule already reports a legacy key, so a rule
-// matching one too would report every legacy key twice, and a legacy false
-// positive would need one .gitleaksignore fingerprint per rule id. It must also
-// hold a keyword that appears in the key, because gitleaks prefilters on
-// keywords: a misspelt one silently stops the rule running.
-func gitleaksPQRuleProblems(rules []gitleaksRule, key string, cases []gitleaksRegexCase) []string {
+// Only that rule is read. It must match the post-quantum key, upper- and
+// lower-cased, and the lower-case legacy key, and leave the upper-case legacy
+// key to gitleaks' case-sensitive default age-secret-key rule: a rule matching
+// that one too would report it twice, and a legacy false positive would need
+// one .gitleaksignore fingerprint per rule id. It must also hold keywords that
+// reach both the post-quantum and the lower-case legacy key's constant prefix,
+// because gitleaks prefilters on keywords: a misspelt one silently stops the
+// rule running.
+func gitleaksPQRuleProblems(rules []gitleaksRule, cases []gitleaksRegexCase) []string {
 	var problems []string
 
 	report := func(format string, args ...any) {
@@ -367,11 +394,22 @@ func gitleaksPQRuleProblems(rules []gitleaksRule, key string, cases []gitleaksRe
 	}
 
 	if !rule.haveKeywords || len(rule.keywords) == 0 {
-		report("the rule %q holds no keywords, want one that appears in a post-quantum age private key: gitleaks runs a rule only on text holding one of its keywords", gitleaksPQRuleID)
-	} else if !slices.ContainsFunc(rule.keywords, func(keyword string) bool {
-		return keyword != "" && strings.Contains(strings.ToLower(key), strings.ToLower(keyword))
-	}) {
-		report("the rule %q holds the keywords %q, none of which appears in a post-quantum age private key, want one that does: gitleaks runs a rule only on text holding one of its keywords, so a misspelt one stops the rule running", gitleaksPQRuleID, rule.keywords)
+		report("the rule %q holds no keywords, want keywords that reach both a post-quantum age private key and a lower-case legacy age private key: gitleaks runs a rule only on text holding one of its keywords", gitleaksPQRuleID)
+	} else {
+		reaches := func(prefix string) bool {
+			return slices.ContainsFunc(rule.keywords, func(keyword string) bool {
+				k := strings.ToLower(keyword)
+
+				return k != "" && strings.Contains(prefix, k)
+			})
+		}
+
+		switch {
+		case !reaches(postQuantumAgeKeyKeywordPrefix):
+			report("the rule %q holds the keywords %q, none of which reaches a post-quantum age private key's constant prefix %q, want one that does: gitleaks runs a rule only on text holding one of its keywords, so a misspelt one stops the rule running", gitleaksPQRuleID, rule.keywords, postQuantumAgeKeyKeywordPrefix)
+		case !reaches(legacyAgeKeyKeywordPrefix):
+			report("the rule %q holds the keywords %q, none of which reaches a lower-case legacy age private key's constant prefix %q, want one that does: gitleaks' default age-secret-key rule is case-sensitive, so this rule must also run on the lower-case legacy key", gitleaksPQRuleID, rule.keywords, legacyAgeKeyKeywordPrefix)
+		}
 	}
 
 	return problems
@@ -381,16 +419,16 @@ func gitleaksPQRuleProblems(rules []gitleaksRule, key string, cases []gitleaksRe
 // below: the one shape gitleaksConfigProblems allows.
 const inventedGitleaksExtend = "[extend]\nuseDefault = true\n\n"
 
-// inventedGitleaksRegex matches the post-quantum age key shape only, the regex
-// the repository's rule must hold.
-const inventedGitleaksRegex = "(?i)AGE-SECRET-KEY-PQ-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}"
+// inventedGitleaksRegex matches the post-quantum age key shape and the
+// lower-case legacy age key, the regex the repository's rule must hold.
+const inventedGitleaksRegex = "(?i:AGE-SECRET-KEY-PQ-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58})|age-secret-key-1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58}"
 
 // inventedGitleaksRule returns a [[rules]] table of the shape
 // gitleaksConfigProblems allows and the content gitleaksPQRuleProblems requires,
 // for id: its regex reports postQuantumAgeKey and only that, and its keyword
 // appears in it.
 func inventedGitleaksRule(id string) string {
-	return inventedGitleaksRuleWith(id, inventedGitleaksRegex, `["age-secret-key-"]`)
+	return inventedGitleaksRuleWith(id, inventedGitleaksRegex, `["age-secret-key-pq-", "age-secret-key-1"]`)
 }
 
 // inventedGitleaksRuleWith returns the same table with its regex and keywords
@@ -493,15 +531,57 @@ func TestGitleaksConfigShapeRefusesAnOverride(t *testing.T) {
 		},
 		{
 			name:         "a rule whose regex matches a legacy age key too",
-			src:          inventedGitleaksExtend + inventedGitleaksRuleWith(gitleaksPQRuleID, `(?i)AGE-SECRET-KEY-(?:PQ-)?1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}`, `["age-secret-key-"]`),
+			src:          inventedGitleaksExtend + inventedGitleaksRuleWith(gitleaksPQRuleID, `(?i)AGE-SECRET-KEY-(?:PQ-)?1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}`, `["age-secret-key-pq-", "age-secret-key-1"]`),
 			wantRefused:  true,
 			wantFragment: "matches a legacy age private key",
 		},
 		{
-			name:         "a rule whose regex matches no post-quantum age key",
-			src:          inventedGitleaksExtend + inventedGitleaksRuleWith(gitleaksPQRuleID, `INVENTED-NEVER-MATCHES`, `["age-secret-key-"]`),
+			name:         "a rule whose regex narrows the character class to part of the Bech32 alphabet",
+			src:          inventedGitleaksExtend + inventedGitleaksRuleWith(gitleaksPQRuleID, `(?i)AGE-SECRET-KEY-PQ-1[Q9ZR]{58}`, `["age-secret-key-pq-", "age-secret-key-1"]`),
 			wantRefused:  true,
 			wantFragment: "does not match a post-quantum age private key",
+		},
+		{
+			name:         "a rule whose regex matches no post-quantum age key",
+			src:          inventedGitleaksExtend + inventedGitleaksRuleWith(gitleaksPQRuleID, `INVENTED-NEVER-MATCHES`, `["age-secret-key-pq-", "age-secret-key-1"]`),
+			wantRefused:  true,
+			wantFragment: "does not match a post-quantum age private key",
+		},
+		{
+			name:         "a rule whose keyword is from an invented key's body",
+			src:          inventedGitleaksExtend + inventedGitleaksRuleWith(gitleaksPQRuleID, inventedGitleaksRegex, `["q9zrq9zr"]`),
+			wantRefused:  true,
+			wantFragment: "holds the keywords",
+		},
+		{
+			name:         "a rule whose keywords reach a post-quantum key but not a lower-case legacy key",
+			src:          inventedGitleaksExtend + inventedGitleaksRuleWith(gitleaksPQRuleID, inventedGitleaksRegex, `["age-secret-key-pq-"]`),
+			wantRefused:  true,
+			wantFragment: "lower-case legacy age private key",
+		},
+		{
+			name:         "a table header spelled [[ rules ]]",
+			src:          inventedGitleaksExtend + "[[ rules ]]\nid = \"age-secret-key-pq\"\ndescription = \"an invented rule\"\nregex = '''" + inventedGitleaksRegex + "'''\nkeywords = [\"age-secret-key-pq-\", \"age-secret-key-1\"]\n",
+			wantRefused:  true,
+			wantFragment: "plain one-line form",
+		},
+		{
+			name:         "a keywords array across several lines",
+			src:          inventedGitleaksExtend + inventedGitleaksRuleWith(gitleaksPQRuleID, inventedGitleaksRegex, "[\n  \"age-secret-key-pq-\",\n  \"age-secret-key-1\"\n]"),
+			wantRefused:  true,
+			wantFragment: `keywords = ["..."] on one line`,
+		},
+		{
+			name:         "a keywords array with a trailing comma",
+			src:          inventedGitleaksExtend + inventedGitleaksRuleWith(gitleaksPQRuleID, inventedGitleaksRegex, `["age-secret-key-pq-", "age-secret-key-1",]`),
+			wantRefused:  true,
+			wantFragment: `keywords = ["..."] on one line`,
+		},
+		{
+			name:         "a regex opened as a multi-line string",
+			src:          inventedGitleaksExtend + "[[rules]]\nid = \"age-secret-key-pq\"\ndescription = \"an invented rule\"\nregex = '''\nkeywords = [\"age-secret-key-pq-\", \"age-secret-key-1\"]\n",
+			wantRefused:  true,
+			wantFragment: "holds no regex this check can read",
 		},
 		{
 			name:         "a configuration that only extends the defaults",
@@ -641,17 +721,42 @@ func stripTOMLComment(line string) string {
 
 // tomlStringValue extracts one TOML string literal from value, single- or
 // double-quoted, one line; triple-quoted literals must close on the same line.
+// A value that opens a triple-quoted multi-line string but does not close it is
+// unreadable, never a one-character string.
 func tomlStringValue(value string) (string, bool) {
 	value = strings.TrimSpace(value)
 
-	for _, delim := range []string{"'''", `"""`, "'", `"`} {
+	for _, delim := range []string{"'''", `"""`} {
+		if !strings.HasPrefix(value, delim) {
+			continue
+		}
+
+		if !strings.HasSuffix(value, delim) || len(value) < 2*len(delim) {
+			return "", false
+		}
+
+		inner := value[len(delim) : len(value)-len(delim)]
+
+		if delim == `"""` {
+			unquoted, err := strconv.Unquote(`"` + inner + `"`)
+			if err != nil {
+				return "", false
+			}
+
+			return unquoted, true
+		}
+
+		return inner, true
+	}
+
+	for _, delim := range []string{"'", `"`} {
 		if !strings.HasPrefix(value, delim) || !strings.HasSuffix(value, delim) || len(value) < 2*len(delim) {
 			continue
 		}
 
 		inner := value[len(delim) : len(value)-len(delim)]
 
-		if delim == `"` || delim == `"""` {
+		if delim == `"` {
 			unquoted, err := strconv.Unquote(`"` + inner + `"`)
 			if err != nil {
 				return "", false

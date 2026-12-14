@@ -290,9 +290,10 @@ func TestGitleaksScriptPassesTheRepositoryConfig(t *testing.T) {
 
 // gitleaksWorkflowCommand matches a workflow line that runs gitleaks in one of
 // its scanning subcommands, the ones that report findings: git, stdin, dir,
-// detect and protect. A line that runs dev/gitleaks.sh is no such line: the
-// script runs gitleaks itself and passes --config (issue #975).
-var gitleaksWorkflowCommand = regexp.MustCompile(`\bgitleaks["']?\s+(git|stdin|dir|detect|protect)\b`)
+// detect and protect. Flags may sit between gitleaks and its subcommand
+// (gitleaks --no-banner git .). A line that runs dev/gitleaks.sh is no such
+// line: the script runs gitleaks itself and passes --config (issue #975).
+var gitleaksWorkflowCommand = regexp.MustCompile(`\bgitleaks["']?(?:\s+--?\S+)*\s+(git|stdin|dir|detect|protect)\b`)
 
 // gitleaksConfigOption matches a --config option and its value, as a separate
 // word or with =, quoted or not.
@@ -312,13 +313,19 @@ func gitleaksWorkflowProblems(name, document string) []string {
 			continue
 		}
 
-		option := gitleaksConfigOption.FindStringSubmatch(line)
-
-		switch {
-		case option == nil:
+		options := gitleaksConfigOption.FindAllStringSubmatch(line, -1)
+		if len(options) == 0 {
 			problems = append(problems, fmt.Sprintf("%s line %d runs gitleaks without --config:\n  %s\nwant --config naming the repository's dev/gitleaks.toml so the post-quantum age key rule is loaded (issue #975)", name, i+1, line))
-		case !namesRepositoryGitleaksConfig(option[1]):
-			problems = append(problems, fmt.Sprintf("%s line %d runs gitleaks with --config %q, want the repository's dev/gitleaks.toml, as dev/gitleaks.toml or ${GITHUB_WORKSPACE}/dev/gitleaks.toml (issue #975):\n  %s", name, i+1, option[1], line))
+
+			continue
+		}
+
+		// pflag uses the last --config, so every one on the line must name the
+		// repository's configuration: a second one would override the first.
+		for _, option := range options {
+			if !namesRepositoryGitleaksConfig(option[1]) {
+				problems = append(problems, fmt.Sprintf("%s line %d runs gitleaks with --config %q, want the repository's dev/gitleaks.toml, as dev/gitleaks.toml or ${GITHUB_WORKSPACE}/dev/gitleaks.toml (issue #975):\n  %s", name, i+1, option[1], line))
+			}
 		}
 	}
 
@@ -361,11 +368,12 @@ func TestScheduledAuditWorkflowPassesGitleaksTheRepositoryConfig(t *testing.T) {
 
 // TestWorkflowScansPassGitleaksTheRepositoryConfig extends
 // TestScheduledAuditWorkflowPassesGitleaksTheRepositoryConfig to every workflow:
-// any gitleaks run in any scanning subcommand, in any .github/workflows/*.yml,
-// must pass --config naming dev/gitleaks.toml, because a run without it scans
-// under gitleaks' embedded defaults alone and would not refuse a post-quantum
-// age private key (issue #975). CI's history scan runs dev/gitleaks.sh, which
-// passes the flag itself; TestGitleaksScriptPassesTheRepositoryConfig pins that.
+// any gitleaks run in any scanning subcommand, in any .github/workflows/*.yml
+// or *.yaml (GitHub runs both), must pass --config naming dev/gitleaks.toml,
+// because a run without it scans under gitleaks' embedded defaults alone and
+// would not refuse a post-quantum age private key (issue #975). CI's history
+// scan runs dev/gitleaks.sh, which passes the flag itself;
+// TestGitleaksScriptPassesTheRepositoryConfig pins that.
 func TestWorkflowScansPassGitleaksTheRepositoryConfig(t *testing.T) {
 	t.Parallel()
 
@@ -379,7 +387,7 @@ func TestWorkflowScansPassGitleaksTheRepositoryConfig(t *testing.T) {
 	workflows := 0
 
 	for _, dirent := range dirents {
-		if dirent.IsDir() || !strings.HasSuffix(dirent.Name(), ".yml") {
+		if dirent.IsDir() || (!strings.HasSuffix(dirent.Name(), ".yml") && !strings.HasSuffix(dirent.Name(), ".yaml")) {
 			continue
 		}
 
@@ -393,7 +401,7 @@ func TestWorkflowScansPassGitleaksTheRepositoryConfig(t *testing.T) {
 	}
 
 	if workflows == 0 {
-		t.Fatal(".github/workflows holds no .yml file, want the workflows whose gitleaks runs this test reads")
+		t.Fatal(".github/workflows holds no .yml or .yaml file, want the workflows whose gitleaks runs this test reads")
 	}
 }
 
@@ -423,6 +431,11 @@ func TestGitleaksWorkflowLinesNeedTheRepositoryConfig(t *testing.T) {
 		{name: "gitleaks detect without --config", line: "run: gitleaks detect --redact", wantRefused: true, wantFragment: "without --config"},
 		{name: "gitleaks stdin without --config", line: "run: gitleaks stdin < result.json", wantRefused: true, wantFragment: "without --config"},
 		{name: "gitleaks dir with a configuration of its own", line: "run: gitleaks dir --config ./somebody.toml .", wantRefused: true, wantFragment: `--config "./somebody.toml"`},
+		{name: "gitleaks dir with the repository configuration through =", line: "run: gitleaks dir --config=dev/gitleaks.toml ."},
+		{name: "gitleaks with a flag before the subcommand and the repository configuration", line: "run: gitleaks --no-banner git --config dev/gitleaks.toml ."},
+		{name: "gitleaks with a flag before the subcommand and no --config", line: "run: gitleaks --no-banner git .", wantRefused: true, wantFragment: "without --config"},
+		{name: "gitleaks git with the repository configuration and then another one", line: "run: gitleaks git --config dev/gitleaks.toml --config other.toml .", wantRefused: true, wantFragment: `--config "other.toml"`},
+		{name: "gitleaks git with a configuration of its own through =", line: "run: gitleaks git --config=other.toml .", wantRefused: true, wantFragment: `--config "other.toml"`},
 		{name: "a line that runs dev/gitleaks.sh", line: "run: dev/gitleaks.sh"},
 		{name: "a comment that mentions gitleaks dir", line: "# gitleaks dir . scans a directory"},
 	}
