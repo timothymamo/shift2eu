@@ -40,9 +40,8 @@ every golden PDF, and `ci/pdfuacheck` compares its report with an expected-failu
   is hardened: `--cap-drop ALL`, `--security-opt no-new-privileges`, `--read-only` and the caller's uid and
   gid (`--user`), with one writable path, a `--tmpfs /tmp`, where veraPDF writes its configuration at
   start. A golden path with whitespace or a glob character is refused before the run, since the names are
-  word-split. The directory is
-  removed on every exit, as `test-bash32`'s is. Without docker or nerdctl the target says so and exits
-  non-zero.
+  word-split. The directory is removed on every exit, as `test-bash32`'s is. Without docker or nerdctl the
+  target says so and exits non-zero.
 - **The ratchet.** The list names rules as veraPDF does, `<specification> <clause>-<testNumber>` (such as
   `ISO 14289-1:2014 7.1-3`). The run fails when a golden fails a rule the list does not name, naming the
   file and the rule, and when a listed rule no golden fails any more, saying to remove it. So the list

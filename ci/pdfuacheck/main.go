@@ -23,9 +23,8 @@ func main() {
 }
 
 // run is the program without os.Exit, its arguments and standard streams
-// passed in. The
-// positional arguments are the base names of the goldens the report must
-// cover, no more and no fewer.
+// passed in. The positional arguments are the base names of the goldens the
+// report must cover, no more and no fewer.
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("pdfuacheck", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
