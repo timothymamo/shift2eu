@@ -170,7 +170,7 @@ func TestRun(t *testing.T) {
 				report := testWrite(t, dir, "report.json", testReportJSON(testJobJSON("/data/"+testGolden, ruleTaggedJSON)))
 				list := testWrite(t, dir, "expected-failures.txt", "not a rule\n")
 
-				return []string{"-report", report, "-list", list, testGolden}, "", nil, []string{"line 1"}
+				return []string{"-report", report, "-list", list, testGolden}, "", nil, []string{list, "line 1"}
 			},
 		},
 		{
@@ -187,7 +187,7 @@ func TestRun(t *testing.T) {
 		{
 			name:     "an unknown flag prints the usage",
 			wantCode: 2,
-			prepare: func(t *testing.T, dir string) ([]string, string, []string, []string) {
+			prepare: func(t *testing.T, _ string) ([]string, string, []string, []string) {
 				t.Helper()
 
 				return []string{"-bogus"}, "", nil, []string{"usage:", "-bogus"}
