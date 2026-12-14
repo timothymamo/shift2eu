@@ -2651,3 +2651,18 @@ What stays out of reach, added to the list above:
   `cd` into the home, another tool such as `python3 -c 'os.link(...)'`) and then written by bash.
 - A download piped into a shell behind a wrapper the sink does not list (`| doas bash`, `| busybox sh`), or
   through more than two wrappers.
+
+### Round 3 of the review and audit (issues #958 and #978)
+
+No pattern is added and no index moves; `patterns[64]` and `[74]` are widened in place, each with no new shape
+exception, and each passes the node timing check.
+
+- `patterns[64]`: any blank, a newline included, may follow the pipe (`curl x |` with `env bash` on the next
+  line; the text before the pipe still holds no newline), and a wrapper may be named by its path
+  (`| /usr/bin/env bash`), read with the same path run as the sink's own.
+- `patterns[74]`: the `cp` option that makes a link names `l` or `s` in a cluster (`cp -l`, `cp -s`, `cp -as`), or
+  is a long option starting `--l` or `--sy` (`--link`, `--l`, `--li`, `--symbolic-link`); the run before the
+  letter leaves out both `l` and `s`, so the two runs cannot split the same text. A symbolic link is refused for
+  the same reason as a hard link: a bash write of it writes the startup file.
+- The `perl` window of `patterns[70]` stays as round 2 recorded it: the `-i` cluster is read among up to eight words
+  before and after it, and a `-i` farther away is out of reach.

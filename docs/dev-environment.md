@@ -2180,13 +2180,14 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   `.config/git`, `.bashrc`, `.profile`, `.bash_profile`, `.bash_login` or `.bash_logout`, an `ln` (as a
   command word, so `ls -ln ~/.bashrc` stays allowed), `link`, `cp -l` or `cp --link` naming a name that starts
   `.bash`, `.profile`, `.gitconfig` or `.config/g`, or `.git` after the home (`ln ~/.bash* /tmp/`, a glob
-  included), and editing or writing `~/go/pkg/mod/`, `~/.cache/go-build/`, `~/.gitconfig`, `~/.config/git/`,
+  included; an `ln` after a quote too, `bash -c "ln ~/.bashrc x"`, by the 12 rules `Bash(*"ln *<name>*)` and
+  `Bash(*'ln *<name>*)`; these rules read one line, so an `ln` starting a second line is out of reach), and editing or writing `~/go/pkg/mod/`, `~/.cache/go-build/`, `~/.gitconfig`, `~/.config/git/`,
   `~/.bashrc`, `~/.profile`, `~/.bash_profile`, `~/.bash_login`, `~/.bash_logout`, `~/go/bin/`,
   `~/.local/bin/`, `~/.local/state/dot-agent-deck/telemetry/bin/` (the first PATH entry),
   `~/.local/share/claude/` or `~/.local/lib/node_modules/` (where the `claude` and `pi` that `~/.local/bin`
   links to live) with the file tools (`git config core.hooksPath .githooks`, `git config --get user.name`,
   `cat ~/.bashrc` and `go clean -cache` stay allowed). These file rules are lexical: a hard link to a guarded
-  file made some way no rule reads (a variable, a `cd`, a glob with no guarded prefix, another tool) and then
+  file made some way no rule reads (a variable, `cd ~ && ln .b?shrc /tmp/h`, a glob with no guarded prefix, another tool) and then
   written with the file tools is out of reach in Claude Code, where pi's extension compares device and inode.
   The real boundary for the agents' own programs and these files is agents-host (root-owned, read-only for the
   agents' user); see CLAUDE.md rule 3 and
@@ -2273,8 +2274,10 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   `.profile...`, a `>` anywhere before `.profile` or `.bashrc`, the reads `git config --global --get` and
   `--list`, `npm` with `-g` on any subcommand (`npm ls -g`), any text naming `npm_config_global` or
   `npm_config_location`, any text holding `| source ` or `|source ` (`rg -n 'x | source y' docs/`), and a
-  pipe into `env`, `nice`, `nohup`, `xargs`, `timeout`, `stdbuf` or `setsid` with `bash` later or a word
-  ending in `sh` (`find . | xargs grep -l bash`);
+  pipe into `env`, `nice`, `nohup`, `xargs`, `timeout`, `stdbuf`, `setsid` or a word ending in `/env`
+  (`| /usr/bin/env bash`, the three `Bash(*|*/env ...)` rules) with `bash` later, or a word ending in `sh`
+  followed by a space or the line's end (`find . | xargs grep -l bash`); the pipe rules read one line, so a
+  newline after the pipe is out of reach in Claude (pi reads it);
   `go env -json`, `go env -json GOENV`,
   `find . -type f -exec wc -c {} +` and `find . -name '*.go' -exec grep -c GOENV {} +` stay allowed.
   Run the same test or build through
@@ -2340,12 +2343,13 @@ loop, `mapfile`, `readarray`, `getopts` or `unset` naming one, `GOFLAGS+=`, `${G
 allexport in `set -a`, `set -o allexport`, `sh -a` and `BASH_ENV`, `setpriv --reset-env`, `env -S-i` and
 `env --split-string=-i`, and a `GOENV[0]=` subscript; issue #980), the installs and `sudo` of CLAUDE.md rule 11
 at a command's start, behind a wrapper, a path, a quote or find's `-exec` (issue #958), a download piped or
-redirected into a shell or `source` (behind `env`, `nice`, `nohup`, `xargs`, `timeout`, `stdbuf` or `setsid` too),
+redirected into a shell or `source` (behind `env`, `nice`, `nohup`, `xargs`, `timeout`, `stdbuf` or `setsid` too,
+one named by its path, `| /usr/bin/env bash`, and with a newline after the pipe),
 or run by `eval`, git's global or system configuration written by
 `git config`, and a redirect, `tee`, `sed -i`, `cp`, `mv`, `ln`, `install`, `dd of=` or `perl -i` into a shell
 startup file, `~/.bash_logout`, `~/.gitconfig` or `~/.config/git` (the home spelled `~`, `~<user>`, `$HOME` or
 by its path, with `.` and `x/..` segments too), a `cp`, `mv` or `install` of such a file into the home directory
-itself, and an `ln`, `link`, `cp -l` or `cp --link` naming one, a glob of one included (`ln ~/.bash* /tmp/`;
+itself, and an `ln`, `link`, `cp -l`, `cp --link`, `cp -s` or `cp --symbolic-link` naming one, a glob of one included (`ln ~/.bash* /tmp/`;
 `ls -ln ~/.bashrc` stays allowed; issue #978), a write or edit tool call under `~/.config/go`, a systemd user
 directory, `~/go/pkg/mod`, `~/.cache/go-build`, `~/.gitconfig`, `~/.config/git`, a shell startup or exit file
 (`~/.bashrc`, `~/.profile`, `~/.bash_profile`, `~/.bash_login`, `~/.bash_logout`; issue #978), `~/go/bin`,

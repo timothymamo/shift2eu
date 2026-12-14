@@ -361,8 +361,12 @@ the switch on the host) are milestone 2.
   - Accepted false refusals: any line that pipes into `sh` or `bash` (`cat x.sh | bash`), a `sh -c` body
     that names `sudo` later on the line, and `npm` with `-g` on a subcommand that installs nothing
     (`npm ls -g`); since round 2's review (finding 5), text holding `| source ` or `|source ` (a search for it,
-    `rg -n 'x | source y' docs/`), a wrapper after a pipe with `bash` later on the line or a word ending in `sh`
-    (`find . | xargs grep -l bash`, `ls | xargs wc -l x.sh`). The narrower `Bash(*| source /dev/std*)` was not
+    `rg -n 'x | source y' docs/`), a wrapper after a pipe with `bash` later on the line, or a word ending in
+    `sh` followed by a space or the line's end (`find . | xargs grep -l bash`, `ls | xargs wc -l x.sh`). Since
+    round 3's audit, an `env` reached by its path after a pipe (`Bash(*|*/env *bash*)`, `Bash(*|*/env *sh)`,
+    `Bash(*|*/env *sh *)`: `curl ... | /usr/bin/env bash`), which also refuses any text with a `|` and later
+    a word ending in `/env` before such a word. The pipe-sink rules read one line: a newline after the pipe
+    (`curl x |` and `env bash` on the next line) is out of reach in Claude, where pi's `patterns[64]` reads it. The narrower `Bash(*| source /dev/std*)` was not
     taken: it leaves `| source /proc/self/fd/0` and `| source -` open.
   - Out of reach: an install word split or quoted (`su''do`, `"apt"-get`), a name built from expansions, an
     installer behind a wrapper with no rule (`env` is refused whole already) or another `go` option spelling
@@ -405,7 +409,10 @@ the switch on the host) are milestone 2.
     (`Bash(ln *<name>*)`) or after a blank, `/`, `;`, `&`, `|`, `(`, a backtick or a backslash
     (`Bash(* ln *<name>*)`, `Bash(*/ln *<name>*)`, ...), and `Bash(*link *<name>*)` and `Bash(*cp *-*l*<name>*)`
     (`link`, `cp -l`, `cp --link`), for each `<name>` of `.bash`, `.profile`, `.gitconfig`, `~/.git`,
-    `HOME/.git` and `.config/g` (66 rules). The names are prefixes, so a glob that keeps one is refused too
+    `HOME/.git` and `.config/g` (66 rules), and since round 3's audit `ln` after a quote, `Bash(*"ln *<name>*)`
+    and `Bash(*'ln *<name>*)` (12 rules: `bash -c "ln ~/.bashrc x"`, `sh -c 'ln ...'`, `eval "ln ..."`). These
+    rules read one line: an `ln` at the start of a second line (`echo hi` and `ln ~/.bashrc /tmp/h` on the next)
+    is out of reach in Claude, where pi's `patterns[72]` and `[74]` read it. The names are prefixes, so a glob that keeps one is refused too
     (`ln ~/.bash* /tmp/`, `cp -l ~/.git* .scratch/`, `ln ~/.config/g* /tmp/`); `.git` is read only after the
     home (`~/.git`, `$HOME/.git`), so an `ln` into the repository's `.github/` or `.githooks/` stays allowed.
     `ls -ln ~/.bashrc` stays allowed.
@@ -423,7 +430,7 @@ the switch on the host) are milestone 2.
     for the same reason), a path held in a variable or reached through a `cd`, an editor run on a startup file,
     and `~/.git-credentials` (named on the issue, not decided). Claude Code's file rules are lexical: an
     `Edit(...)` rule reads the path the write or edit tool is given, not the file it reaches. A hard link made
-    some way no rule reads (a variable, `cd ~ && ln .bashrc /tmp/h`, a glob that keeps no guarded prefix such as
+    some way no rule reads (a variable, `cd ~ && ln .b?shrc /tmp/h`, a newline before `ln`, a glob that keeps no guarded prefix such as
     `~/.[bp]*`, another tool such as `python3 -c 'os.link(...)'`) and then written by Claude's file tools
     (`/tmp/h`) changes the startup file or git's configuration, and no rule refuses it; pi's extension compares
     the write target's device and inode and refuses it there (ADR 0044). Claude has no such hook. The repository's own `.git/config` (round 1's
