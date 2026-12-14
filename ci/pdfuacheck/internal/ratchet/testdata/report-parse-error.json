@@ -1,0 +1,63 @@
+{"report":{"buildInformation":{"releaseDetails":[{
+  "id" : "core",
+  "version" : "1.30.4",
+  "buildDate" : 1794229680000
+},{
+  "id" : "validation-model",
+  "version" : "1.30.4",
+  "buildDate" : 1794229860000
+},{
+  "id" : "apps",
+  "version" : "1.30.4",
+  "buildDate" : 1794231600000
+}]},"jobs":[{"itemDetails":{
+  "name" : "/data/broken.pdf",
+  "size" : 38
+},"taskException":{
+  "exception" : "Couldn't parse stream",
+  "type" : "PARSE",
+  "duration" : {
+    "start" : 1797267330058,
+    "finish" : 1797267335110,
+    "difference" : 5052,
+    "duration" : "00:00:05.052"
+  },
+  "exceptionMessage" : "Exception: Couldn't parse stream caused by exception: Document doesn't contain startxref keyword",
+  "executed" : true,
+  "success" : false
+},"processingTime":{
+  "start" : 1797267330058,
+  "finish" : 1797267335110,
+  "difference" : 5052,
+  "duration" : "00:00:05.052"
+}}],"batchSummary":{
+  "duration" : {
+    "start" : 1797267330020,
+    "finish" : 1797267335124,
+    "difference" : 5104,
+    "duration" : "00:00:05.104"
+  },
+  "totalJobs" : 1,
+  "outOfMemory" : 0,
+  "veraExceptions" : 0,
+  "featuresSummary" : {
+    "failedJobCount" : 0,
+    "totalJobCount" : 0,
+    "successfulJobCount" : 0
+  },
+  "repairSummary" : {
+    "failedJobCount" : 0,
+    "totalJobCount" : 0,
+    "successfulJobCount" : 0
+  },
+  "multiJob" : false,
+  "failedEncryptedJobs" : 0,
+  "failedParsingJobs" : 1,
+  "validationSummary" : {
+    "compliantPdfaCount" : 0,
+    "failedJobCount" : 1,
+    "totalJobCount" : 1,
+    "nonCompliantPdfaCount" : 0,
+    "successfulJobCount" : 0
+  }
+}}}

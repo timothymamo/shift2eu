@@ -399,7 +399,9 @@ the switch on the host) are milestone 2.
     `Bash(*GIT_CONFIG_SYSTEM=*)`, a redirect or `tee` into `.gitconfig` or `.config/git/`, and since round 1's
     review (findings 1 and 2, audit S2) a `cp `, `mv `, `sed ` with `-i` or `install ` before
     `.gitconfig` or `.config/git` (eight rules; `ln` is under the hard links below). `git config core.hooksPath
-    .githooks` (`make git-hooks`) and `git config --get user.name` stay allowed.
+    .githooks` (`make git-hooks`) and `git config --get user.name` stay allowed (since the amendment of issue
+    #999 below, `make git-hooks` alone sets the hooks path: the direct `git config core.hooksPath .githooks` is
+    refused with every other hooks path).
   - The startup files' command-line writers: a `>` before, or a `tee `, `sed ` with `-i`, `cp ` or `mv `
     before, `.bashrc`, `.profile`, `.bash_profile`, `.bash_login` or, since round 1, `.bash_logout` (one rule per
     writer and name), and since round 1 (audit S2, S6) `install ` before each of them, and `dd ` with `of=` and
@@ -444,5 +446,182 @@ the switch on the host) are milestone 2.
     audit, finding S8): the roles of a unit share one clone, so `git config core.hooksPath /tmp/h`,
     `core.fsmonitor` or an alias with a `!` reaches the next role's git; no rule refuses it, since
     `git config core.hooksPath .githooks` (`make git-hooks`) must stay allowed and no narrow rule was obvious,
-    and it is a follow-up for the dispatcher. The boundary is agents-host: a per-role or read-only module and
-    build cache, root-owned PATH directories, and a root-owned git configuration and shell profile.
+    and it is a follow-up for the dispatcher (closed by the amendment of issue #999 below). The boundary is
+    agents-host: a per-role or read-only module and build cache, root-owned PATH directories, and a root-owned
+    git configuration and shell profile.
+- Amended (2026-12-14, issue #994): `permissions.allow` no longer holds `WebFetch(domain:raw.githubusercontent.com)`
+  or `WebSearch` (audit report PR #993, finding fp-cfe544042078). raw.githubusercontent.com serves the raw content
+  of every public repository, so anyone can put text there, and a search can surface any page; every role runs
+  unattended in auto mode, so fetched text is a prompt-injection path into a role that can push branches. The
+  three vendor documentation domains stay allowed (`WebFetch(domain:docs.ovhcloud.com)`,
+  `WebFetch(domain:www.ovhcloud.com)`, `WebFetch(domain:www.scaleway.com)`): the catalog units read them, and only
+  the vendor publishes there. What used the two allows: the catalog units' reads of Scaleway's documentation
+  source, `scaleway/docs-content`, cited by commit throughout `internal/adapter/target/scaleway/SOURCES.md`; no
+  skill, PRD or doc instructed a fetch or a search through either allow; before this amendment, only the audit
+  report that raised issue #994 (`docs/security/audits/2026-12-14-49256157950.md`) named the two allow entries. That repository is read through `gh api
+  repos/scaleway/docs-content/contents/<path>?ref=<sha>`, one named repository at a pinned commit with the
+  App's read access, which the `add-cloud-provider` skill now says; a fetch of any other host, or a web search,
+  asks, so an unattended pane stops at the prompt (issue #251) rather than reading what it found.
+  `TestProjectClaudeSettingsAllowListKeepsNoBlanketWebAccess` pins the allow list: no bare `WebFetch`, no
+  `WebSearch` entry, and no `WebFetch(domain:...)` but the three vendor domains. agents-host's template
+  settings take the same change.
+- Amended (2026-12-14, issue #999): the repository's own git configuration is refused in `.claude/settings.json`.
+  Every role of a unit shares one clone, so a key written to `.git/config` or a worktree's `config.worktree`
+  runs a program for the next role's git and the maintainer's.
+  - The command-line writers of the keys that make git run a program, each read as `git`, then `config`, then a
+    fragment of the key and a blank before its value: `Bash(*git *config *ooks* *)` (`core.hooksPath`),
+    `Bash(*git *config *smonitor* *)` (`core.fsmonitor`), `Bash(*git *config *sh*ommand* *)`
+    (`core.sshCommand`), `Bash(*git *config *ditor* *)` (`core.editor`, `sequence.editor` too),
+    `Bash(*git *config *ore.*ager* *)` (`core.pager`), `Bash(*git *config *lias.* *)` (`alias.*`),
+    `Bash(*git *config *ilter.* *)` (`filter.*.clean`, `smudge`, `process`), `Bash(*git *config *extconv* *)`
+    (`diff.*.textconv`), `Bash(*git *config *iff.*ommand* *)` (`diff.*.command`),
+    `Bash(*git *config *redential.*elper* *)` (`credential.helper`, `credential.<url>.helper`) and
+    `Bash(*git *config *nclude* *)` (`include.path`, `includeIf.*.path`). The fragments leave out each word's first
+    letter and the letters after a dot, so the mixed-case spellings git reads alike (`core.HooksPath`,
+    `Core.hookspath`) match too, in every form the issue names: `--local`, `--worktree`, `--add`, `set`,
+    `--replace-all`, `git -C <dir> config`, `git --git-dir=.git config`, `-f .git/config`, `--file .git/config`.
+  - Since the review of round 1 (round 2 of the issue), in the same contiguous range after
+    `Bash(*git *config *nclude* *)`:
+    - two more keys that run a program on every plain `git diff` or signed commit:
+      `Bash(*git *config *iff.*xternal* *)` (`diff.external`) and `Bash(*git *config *pg.*rogram* *)`
+      (`gpg.program`, `gpg.<format>.program`); `gpg.ssh.defaultKeyCommand` is already the
+      `*sh*ommand*` rule's;
+    - git's own editor of the configuration: `Bash(*git *config *-e)` and `Bash(*git *config *-e *)` (`-e`),
+      with the `edit` rules of round 3 below;
+    - a quoted git word or `config` subcommand, which bash unquotes before git reads it:
+      `Bash(*git" *config*)`, `Bash(*git' *config*)` (`"/usr/bin/git" config ...`, `'git' config ...`),
+      `Bash(*git *"config"*)` and `Bash(*git *'config'*)`; a quote or a backslash inside the key is refused
+      only where it falls outside a fragment, since the fragment rules' stars read the text between fragments
+      (`core.hooks""Path` and `core\.hooksPath` match `*ooks* *`), and not where it splits a fragment
+      (`core.hoo''ksPath`): round 4 below refuses an empty quote pair anywhere on a `git ... config` line, and a
+      backslash inside a fragment (`core.hoo\ksPath`) stays out of reach in Claude;
+    - the shell writers of the files, mirroring the `~/.gitconfig` rules of issue #978:
+      `Bash(*>*.git/*config*)`, `Bash(*tee *.git/*config*)`, `Bash(*cp *.git/*config*)`,
+      `Bash(*mv *.git/*config*)`, `Bash(*install *.git/*config*)`, `Bash(*sed *-i*.git/*config*)`,
+      `Bash(*dd *of=*.git/*config*)` and `Bash(*perl *-*i*.git/*config*)`, which reach `.git/config`,
+      `.git/config.worktree` and `.git/worktrees/<name>/config.worktree` relative, through `../../` or absolute.
+  - Since the audit and review of round 2 (round 3 of the issue), after `Bash(*perl *-*i*.git/*config*)` in the
+    same range:
+    - git's editor named as a word, not as a fragment, so a key or a value that only holds `edit` stays allowed
+      (`git config user.name editor`, `git config --get core.editor`): `Bash(*git *config edit*)` (the `edit`
+      subcommand right after `config`, `git config edit --local`: git takes `edit` only as the first word after
+      `config` and rejects `git config --local edit`), `Bash(*git *config * edit)` and
+      `Bash(*git *config * edit *)` (an `edit` word later on the line, which refuses more than git runs) and
+      `Bash(*git *config *--edit*)` (`--edit` behind options: `--local --edit`, `-f .git/config --edit`);
+      they replace round 2's `Bash(*git *config *edit*)`;
+    - every section rename, `Bash(*git *config *rename-section*)` (`--rename-section` and the `rename-section`
+      subcommand): writing `x.external` and renaming `x` to `diff` sets `diff.external` with no fragment rule
+      reading the key;
+    - the programs a fetch or a push starts: `Bash(*git *config *ore.*it*roxy* *)` (`core.gitProxy`),
+      `Bash(*git *config *rotocol* *)` (`protocol.ext.allow`, `protocol.allow`, which let an `ext::` URL run its
+      command), `Bash(*git *config *nstead* *)` (`url.<base>.insteadOf`, `pushInsteadOf`, which rewrite the next
+      fetch's URL into one), `Bash(*git *config *pload*ack* *)` and `Bash(*git *config *eceive*ack* *)`
+      (`remote.<name>.uploadpack`, `receivepack`, and since round 4 the camelCase `uploadPack` and `receivePack`
+      git reads alike, which round 3's `*ploadpack*` and `*eceivepack*` missed);
+    - a remote whose URL runs a program: `Bash(*git *remote *set-url*)` and `Bash(*git *remote *add *)` refuse
+      every `git remote set-url` (`--push` too) and `git remote add`, not only an `ext::` URL, since a rule
+      ending in `ext::*` is the `:*` prefix form, whose star inside the prefix the permissions docs leave
+      unsettled (`TestClaudeSettingsDenyListPrefixFormHoldsNoStar`); pi refused only the `ext::` URL until round 4.
+  - Since the audit and review of round 3 (round 4 of the issue), after `Bash(*git *remote *add *)` in the same
+    range:
+    - an empty quote pair anywhere on a `git ... config` line, which bash removes before git reads the key or the
+      verb: `Bash(*git *config *''*)` and `Bash(*git *config *""*)` (`proto''col.ext.allow`, `inst''eadOf`,
+      `upload''pack`, `core.hoo""ksPath`, `core.ed''itor`, `core.fsmon''itor`, `e''dit`, `--e''dit`,
+      `--rename''-section`);
+    - a write of the remote's URL, which the next fetch or push runs (an `ext::` URL):
+      `Bash(*git *config *emote.*rl* *)` (`remote.<name>.url` and `pushurl`, `Url` and `pushUrl` too); a read without a value,
+      `git config --get remote.origin.url`, stays allowed;
+    - a quoted verb word: `Bash(*git *config *edit'*)`, `Bash(*git *config *edit"*)` (`'edit'`, `"edit"`),
+      `Bash(*git *config *rename'*)` and `Bash(*git *config *rename"*)` (`'rename'-section`); `'rename-section'`
+      is already the `*rename-section*` rule's;
+    - an abbreviated long option, since git takes any unambiguous prefix of one: `Bash(*git *config *--ed*)`
+      (`--ed`, `--edi`) and `Bash(*git *config *--ren*)` (`--ren`, `--rename-sec`).
+    `TestProjectClaudeSettingsDeniesTheRepoGitConfigBashRules` pins the whole range, both ways.
+  - pi reads the same keys in `.pi/deny-env-printing.json`: `patterns[75]` gains `core.gitProxy`, every key ending
+    `.editor` (`sequence.editor` included), `protocol.*`, `url.*.insteadOf` and `pushInsteadOf`,
+    `remote.*.uploadpack` and `receivepack`, and since round 4 `remote.*.url` and `pushurl` (a read without a value
+    stays allowed, since the pattern wants the value after the key) and a quoted key read to its closing quote, so a
+    subsection holding a blank (`"url.ext::sh -c touch x.insteadOf"`, `"remote.a b.uploadpack"`) ends in one of
+    the keys' last words; `patterns[76]` (a quote or a backslash in the key) now wants the blank and the value only
+    a write has, so `git config --get-regexp 'core\.hooksPath'` stays allowed; `patterns[77]` reads the editor and
+    the section rename behind options (`git config edit --local`, `git config --local --edit`,
+    `git config -f .git/config --edit`, `--rename-section`, `rename-section`), and since round 4 with a quote or a
+    backslash anywhere in the verb word (`'edit'`, `e''dit`, `e\dit`, `'rename'-section`, `--rename''-section`)
+    and abbreviated (`--ed`, `--edi`, `--ren`, `--rename-sec`); and `patterns[81]` refuses every `git remote add`
+    or `set-url` since round 4, as Claude does, where it refused only an `ext::` URL before.
+  - The file tools: `Edit(//**/.git/config)`, `Edit(//**/.git/config.worktree)` and
+    `Edit(//**/.git/worktrees/*/config.worktree)`. The `//` makes each an absolute pattern: Claude Code reads a
+    Read or Edit pattern with no leading `/`, `//` or `~/` as relative to the working directory (the permissions
+    docs' path patterns, and the `Read(//proc/**)` and `Edit(//run/user/**)` rules of this file), and the agents
+    run in linked worktrees under `.worktrees/`, so round 1's `Edit(**/.git/config)` never reached the shared
+    `<repo>/.git/config` two directories above the working directory.
+  - Still allowed: `make git-hooks`, the one writer of the hooks path, which runs `git config core.hooksPath
+    .githooks` inside make where no rule reads it (`TestMakefileGitHooksTargetSetsOnlyTheRepositoryHooksPath`
+    pins that recipe to that one line), `make worktree`, a read of a key (`git config core.hooksPath`,
+    `git config credential.helper`, `--get`, `--get diff.external`, `--list`, `--get-regexp alias`), a read of the
+    file (`cat .git/config`, `grep x .git/config`), `git config --unset` (on purpose: it removes a value and runs
+    nothing) and a harmless key (`git config user.name x`, `git config branch.x.description foo`).
+  - Accepted false refusals: any `git ... config` line holding one of the fragments before a later blank, such as
+    `git config --get core.hooksPath 2>/dev/null` or `git config --get core.hooksPath && echo x`, a `--get` with a
+    value pattern, or a harmless key whose value names a fragment (`git config branch.x.description 'alias. y'`);
+    a command whose text names one of these writes, such as a search `rg -n "git config include.path" docs/` or a
+    commit or PR title given inline that holds `git config include.path` (write it with `git commit -F` or
+    `gh pr create --body-file`); a copy from the file, `cp .git/config x`; the shell-writer rules' stars reading
+    across segments of one line, so a writer and `.git/config` in different commands are refused together
+    (`cp f .scratch/ && cat .git/config`, `git log > .scratch/out && cat .git/config`), and the redirect rule
+    refusing an unrelated write under a `.git/` path (`cat x > ../.git/configs.md`); a value of exactly `edit`
+    (`git config user.name edit`) and a read with an `edit` operand (`git config --get-regexp edit`); every
+    `git remote add` and `set-url`, in both agents since round 4 (`git remote add upstream https://...` included);
+    a text or log search that holds `git config`, a key fragment, a blank and another word: in Claude
+    (`rg 'git config protocol.ext' docs`, `git log -S 'git config protocol.ext' --oneline`), and in pi only where
+    a blank also stands before `git` in the searched text (`rg 'run git config protocol.ext' docs`,
+    `git log -S 'run git config protocol.ext' --oneline`); since round 5, a word after `git ... config` that
+    starts with a single-dash cluster holding `e`, in Claude (since round 6) a literal `config` followed by a
+    blank, with no word boundary needed before it, then, later in the command (`*` crosses lines too), a word
+    starting `-e`, `-ze`, `-le`, `-zze`, `-zle`, `-lze` or `-lle`, past a pipe or another command too
+    (`git config --list | grep -ei x`, `git ls-files internal/config && grep -e x f`, `git log myconfig -e x`),
+    the same class the older `*-e *` rule already had, among them a worktree whose path ends in `config` before
+    a blank (`.../x-git-config log`), which makes `git -C <path> log | grep -e x` refused in Claude: run such
+    commands from the worktree as the working directory instead, while a path that only holds `config` with no
+    blank after it (`internal/config/doc.go`, `release-please-config.json`, `docs/config.md`) beside a later
+    `grep -e`, `jq -e` or `sed -e` stays allowed; in pi a single-dash word of `l` and `z`
+    letters, then `e`, among the words of the `git config` command (`git config --get user.name -lexical`), and
+    a pipe with no blank before it after a long option (`git config --list|grep -ei x`, ADR 0044);
+    since round 4 in Claude, an empty
+    quote pair anywhere on a `git ... config` line, a value given as `''` or `""` included
+    (`git config user.name ''`), a `--ed` or `--ren` anywhere after `config`, a word ending `edit'`, `edit"`,
+    `rename'` or `rename"`, and a `remote.` followed by `rl` and a later blank
+    (`git config --get remote.origin.url && echo x`); and in pi a `git config --get` of an `.editor` key or of a `protocol.`, `url.`
+    or `remote.` key with anything after it, as for the other keys, a quoted key with anything after it whose last
+    word is one of the keys' last words (`path`, `command`, `allow`, `url` and the others), and a `config` verb word
+    starting `--ren` or `--ed`.
+  - Out of reach: an all-capital key (`CORE.HOOKSPATH`) or one with a capital inside a fragment
+    (`core.hOoksPath`, `core.hookSPath`): Claude Code's matcher compares letters exactly, where pi's pattern reads
+    every case; beside it, a backslash inside a fragment or a verb word in Claude (`core.hoo\ksPath`, `e\dit`),
+    which bash removes and Claude Code's matcher reads as a letter, where pi reads it; the same for a capitalised
+    path (`.GIT/CONFIG` on a case-insensitive file system); `pager.<cmd>`,
+    `core.askPass` and `merge.<driver>.driver`, in both agents: a pager runs only when git writes to a terminal,
+    which the agents' git never does, `core.askPass` only when git prompts for a credential, and a merge driver only
+    for a path a `.gitattributes` line names, a tracked file the diff shows; other keys not named here;
+    `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n` for one command (they change nothing shared); a key or a
+    path held in a variable or reached through a `cd`; a quote or a backslash inside the `config` word
+    (`co"nfig"`, `co\nfig`); in Claude, a verb or option word split by quotes that its rules do not spell
+    (`git remote 'add' upstream https://example.com/r.git`, `git remote se''t-url origin ...`, the empty-pair rules
+    reading only `git ... config` lines, `git config ed"it"`, `git config --e"dit"`,
+    `git config ren'ame'-section x diff`) and a whole quoted option word (`git config "-ze"`,
+    `git config '-e'`, `git config "-ef"`), which Claude Code's matcher reads literally where pi reads the quotes
+    away and refuses them (a quoted long `--edit`, `git config "--edit"` or `git config '--edit'`, is still
+    refused in Claude, by the `--ed`, `edit"` and `edit'` rules), and a short-option cluster with three or more `l` or `z` letters before its `e`
+    (`git config -zzle`) or a quote inside the cluster (`git config -z'e'`), which pi refuses with any number of
+    them (round 5 refuses `-e`, `-ze`, `-le`, `-zze`, `-zle`, `-lze` and `-lle` at the start of a word after
+    `config` and a blank, whatever follows: `-ef .git/config`, `-ef.git/config`, `-ez`, `-et bool`, `-zef`); and a hard
+    link to the file written with the file tools (pi compares no inode for these files either). The boundary
+    stays agents-host: a per-role clone or a root-owned configuration.
+  - The principle, since round 4 the last round that chases a spelling: these refusals are a second layer that
+    matches a command's text, not what the shell makes of it. A determined shell spelling stays out of reach of
+    both agents: a backslash in Claude, a key or a verb held in a variable, `eval`, a here-string, more than eight
+    options in pi (`patterns[77]`'s and the shared prefix's `{0,8}` bound, ADR 0044), a `-c` given per command
+    (`git -c core.hooksPath=... <cmd>`, which changes nothing shared but runs for that command). A gap of that kind
+    found later is recorded here, not chased with another rule. The gate is the maintainer's review and merge of
+    every pull request, and the agents-host notes, where a per-role clone or a root-owned configuration closes the
+    shared file itself.

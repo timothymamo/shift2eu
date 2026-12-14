@@ -2054,6 +2054,54 @@ linters:
               desc: "the live site check's library reads no file and no environment variable; ci/sitecheck hands it what it reads (PRD #297 milestone 3)"
             - pkg: syscall
               desc: "the live site check's library makes no system call of its own (PRD #297 milestone 3)"
+        # The PDF/UA check (PRD #891 milestone 1, ADR 0058) is no part of the
+        # product: ci/pdfuacheck is a main package, which Go refuses to import,
+        # run by make test-pdfua on veraPDF's report, and its library
+        # ci/pdfuacheck/internal/ratchet is under an internal directory whose
+        # parent is ci/pdfuacheck, so Go's internal rule keeps it out of reach
+        # of cmd/ and internal/. Both are held all the same, each to the
+        # standard packages it imports, ending in $. The entry point reads the
+        # two files its flags name (or the report on stdin), prints the
+        # verdict and exits; it opens no connection and starts no process.
+        pdfua-check-main:
+          list-mode: strict
+          files:
+            - "**/ci/pdfuacheck/**"
+            - "!**/ci/pdfuacheck/internal/**"
+            - "!$test"
+          allow:
+            - flag$
+            - fmt$
+            - io$
+            - os$
+            - github.com/timothymamo/shift2eu/ci/pdfuacheck/internal/ratchet$
+          deny:
+            - pkg: os/exec
+              desc: "the PDF/UA check runs no program; make test-pdfua runs veraPDF (PRD #891)"
+            - pkg: net
+              desc: "the PDF/UA check opens no connection (PRD #891)"
+        # The PDF/UA check's library parses veraPDF's report and the
+        # expected-failure list its entry point hands it and compares them: no
+        # I/O, named pure standard packages only, without os, os/exec, syscall
+        # or unsafe, and no package of the module.
+        pdfua-check-library:
+          list-mode: strict
+          files:
+            - "**/ci/pdfuacheck/internal/**"
+            - "!$test"
+          allow:
+            - encoding/json$
+            - errors$
+            - fmt$
+            - path$
+            - regexp$
+            - slices$
+            - strings$
+          deny:
+            - pkg: os
+              desc: "the PDF/UA check's library reads no file; ci/pdfuacheck hands it the report and the list (PRD #891)"
+            - pkg: syscall
+              desc: "the PDF/UA check's library makes no system call (PRD #891)"
         # The Claude Code pin check (issue #276, ADR 0033) is no part of the
         # product: ci/claudecodepin is a main package, which Go refuses to
         # import, run by .github/workflows/claude-code-pin.yml, and its library
@@ -2910,6 +2958,17 @@ linters:
         - pattern: '^os\.(?:Getenv|LookupEnv|ExpandEnv|Environ|StartProcess|UserHomeDir|UserConfigDir|UserCacheDir|TempDir)$'
           pkg: '^os$'
           msg: 'inventory-scripts-env: the inventory scripts generator and its guide library read no environment variable, locate no home, config, cache or temp directory and start no process; they read the guide and the jq programs and write the scripts (CLAUDE.md rule 3)'
+        # Group pdfua-check-env (PRD #891 milestone 1, ADR 0058): the PDF/UA
+        # check and its ratchet library read no environment variable, start no
+        # process and locate no home, config, cache or temp directory: the
+        # check reads the report and the list its flags name (CLAUDE.md rule
+        # 3). depguard keeps os/exec, net and syscall out of them
+        # (pdfua-check-main, pdfua-check-library). Scope: every file under
+        # ci/pdfuacheck/, _test.go files included; its exclusion rule drops it
+        # everywhere else.
+        - pattern: '^os\.(?:Getenv|LookupEnv|ExpandEnv|Environ|StartProcess|UserHomeDir|UserConfigDir|UserCacheDir|TempDir)$'
+          pkg: '^os$'
+          msg: 'pdfua-check-env: the PDF/UA check and its ratchet library read no environment variable, locate no home, config, cache or temp directory and start no process; they read the veraPDF report and the expected-failure list their flags name (CLAUDE.md rule 3)'
         # Group claude-code-pin-env (issue #276): the Claude Code pin check
         # reads no environment variable, starts no process and locates no home,
         # config, cache or temp directory: it reads the workflow it is told to
@@ -3251,6 +3310,12 @@ linters:
         linters:
           - forbidigo
         text: 'because "inventory-scripts-env: [^"]*"$'
+      # pdfua-check-env: the group holds for every file under ci/pdfuacheck/,
+      # _test.go files included, and nowhere else.
+      - path-except: ^ci/pdfuacheck/
+        linters:
+          - forbidigo
+        text: 'because "pdfua-check-env: [^"]*"$'
       # claude-code-pin-env: the group holds for every file under
       # ci/claudecodepin/, _test.go files included, and nowhere else.
       - path-except: ^ci/claudecodepin/

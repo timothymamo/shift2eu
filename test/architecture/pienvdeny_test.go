@@ -1843,12 +1843,13 @@ var piEnvDenyInstallAllowedCommands = []string{
 	"find . -name '*.go' | xargs gofmt -l",
 }
 
-// piEnvDenySharedPathRefusedCommands are the command-line writers of the paths every role shares (issue #978): git's
-// global and system configuration runs programs for every role's git (`core.hooksPath`, `alias.*`, a credential
-// helper), and the shell startup files run a line in every later shell before any refusal reads a command. Each row is
+// piEnvDenySharedPathRefusedCommands are the command-line writers of the paths every role shares (issues #978, #999):
+// git's global and system configuration runs programs for every role's git (`core.hooksPath`, `alias.*`, a credential
+// helper), the repository's own configuration makes the same keys run a program for every role's git in the shared
+// checkout, and the shell startup files run a line in every later shell before any refusal reads a command. Each row is
 // another role's git or shell running what the write named. The list's `patterns` are the ones tested here; the
 // reviewer's own list refuses several of them already, which is why it is not read beside these rows.
-var piEnvDenySharedPathRefusedCommands = []string{
+var piEnvDenySharedPathRefusedCommands = append([]string{
 	"git config --global core.hooksPath /tmp/h",
 	"git config --global alias.x '!sh'",
 	"git config --system x.y z",
@@ -1942,16 +1943,119 @@ var piEnvDenySharedPathRefusedCommands = []string{
 	"cp --l ~/.bashrc .scratch/rc",
 	"cp --li ~/.gitconfig .scratch/g",
 	"cp -as ~/.bashrc .scratch/rc",
-}
+	// A quote or a backslash inside a git configuration key gets past patterns[75] (issue #999, round 2): bash
+	// removes both before git reads the key, so each spelling is the key the pattern refuses (CLAUDE.md rule 3).
+	`git config core.hooksPath"" /tmp/x`,
+	`git config core.hooksPath'' /tmp/x`,
+	`git config core.hooks""Path /tmp/x`,
+	`git config core.hooks''Path /tmp/x`,
+	`git config core\.hooksPath /tmp/x`,
+	// A quoted git command word or `config` subcommand (issue #999, round 3): bash removes the quotes before git reads
+	// the words, so each spelling is the same write to the repository's git configuration.
+	`git "config" core.hooksPath /tmp/h`,
+	"git 'config' core.hooksPath /tmp/h",
+	`"/usr/bin/git" config core.hooksPath /tmp/h`,
+	"/usr/bin/git config core.hooksPath /tmp/h",
+	// The round-4 findings of issue #999 (issue #994): camelCase keys, empty quote pairs inside a key fragment,
+	// writes of the remote URL, and quoted keys whose subsection holds a space.
+	"git config remote.origin.uploadPack x",
+	"git config remote.origin.receivePack x",
+	`git config proto''col.ext.allow always`,
+	`git config proto""col.ext.allow always`,
+	`git config url.x.inst''eadOf y`,
+	`git config remote.origin.upload''pack x`,
+	`git config core.hoo''ksPath x`,
+	`git config core.hoo""ksPath x`,
+	`git config core.ed''itor x`,
+	`git config core.fsmon''itor x`,
+	"git config remote.origin.url /tmp/repo",
+	"git config --local remote.origin.url /tmp/repo",
+	"git config remote.origin.pushurl /tmp/repo",
+	`git config "url.ext::sh -c touch x.insteadOf" https://github.com/`,
+	`git config 'url.ext::sh -c x.insteadOf' https://github.com/`,
+	`git config "remote.a b.uploadpack" x`,
+	// A backslash inside a key fragment is out of reach of Claude's wildcard rules (issue #999, round 4): pi's
+	// patterns[76] refuses it today, so it is pinned here only.
+	`git config proto\col.ext.allow always`,
+	// The round-4 part B findings (issues #994, #999): a quoted or split verb word, an abbreviated long option and a
+	// remote URL add or set-url that must be refused by both agents.
+	`git config 'edit'`,
+	`git config "edit"`,
+	`git config e''dit`,
+	`git config 'rename-section' x diff`,
+	`git config 'rename'-section x diff`,
+	`git config --local --rename''-section x diff`,
+	`git config --local --e''dit`,
+	"git config --edi",
+	"git config --local --ed",
+	"git config --local --ren x diff",
+	"git config --rename-sec x diff",
+	`git remote add evil 'e''xt::sh'`,
+	`git remote set-url origin e''xt::sh`,
+	"git remote add upstream https://example.com/r.git",
+	// A backslash inside a verb word is out of reach of Claude's wildcard rules (issue #999, round 4): pi refuses
+	// it today, so it is pinned here only.
+	`git config e\dit`,
+}, append(repoGitConfigWriteCommands(), repoGitConfigShellWriteCommands()...)...)
 
 // piEnvDenySharedPathAllowedCommands are the writes and reads of the shared paths that the refusal of issue #978 must
-// leave alone: the repository-local git configuration its own make target writes (`make git-hooks`), the reads the
-// roles run of their own git configuration and shell startup files, a test's output written to the scratch directory,
-// the go command's own cache cleanup, and the reads of the go command's caches.
+// leave alone: the repository's own hooks target (`make git-hooks`, issue #999), the reads the roles run of git's
+// configuration and shell startup files, a test's output written to the scratch directory, the go command's own cache
+// cleanup, and the reads of the go command's caches.
 var piEnvDenySharedPathAllowedCommands = []string{
-	"git config core.hooksPath .githooks",
 	"make git-hooks",
+	"make worktree BRANCH=fix/1-x",
+	"git config core.hooksPath",
+	"git config --get core.hooksPath",
 	"git config --get user.name",
+	"git config user.name",
+	"git config --list",
+	"git config --get-regexp alias",
+	"git config --get remote.origin.url",
+	"git config --get core.editor",
+	"git config --get sequence.editor",
+	"git config user.name editor",
+	"git config branch.x.description editor",
+	"git config --get-regexp 'core\\.hooksPath'",
+	"git config --get-regexp 'alias\\.'",
+	"git config --get-regexp 'gpg\\.'",
+	"git config --get-regexp '^url\\.'",
+	"git config --get-regexp 'remote\\..*\\.uploadpack'",
+	"git config --get protocol.version",
+	"git log --grep=protocol --oneline",
+	// The allowed reads of part B (issue #999, round 4): the reads pinned in both agents and the `git remote show`
+	// read that a refusal of remote writes must leave alone.
+	"git config --get user.email",
+	"git config --list --show-origin",
+	// The short read options beside an editor-cluster refusal (issue #999, round 5): listing and reading the
+	// configuration stays allowed in every spelling that opens no editor.
+	"git config -l",
+	"git config -z -l",
+	"git config --get -z user.name",
+	"git config -lz",
+	// A path that holds `config` and a later `-e...` word beside git's own config word (issue #999, round 6): the
+	// editor-cluster rules read the path as the verb word when no blank follows `config`, so each read stays allowed.
+	"git log -p -- internal/config/doc.go | grep -e foo",
+	"git show HEAD:release-please-config.json | jq -e .packages",
+	"git log --oneline -- release-please-config.json && sed -e s/a/b/ x",
+	"git show HEAD:internal/config/config.go | grep -n -e foo",
+	"git diff origin/main...HEAD -- docs/config.md | grep -n -e foo",
+	"git ls-files internal/config/doc.go | sed -e s/a/b/",
+	"git config --get-regexp '^remote\\.'",
+	"git remote show origin",
+	"git remote -v",
+	"git remote get-url origin",
+	"git fetch origin",
+	"git config credential.helper",
+	"git config --get credential.helper",
+	"git config --get diff.external",
+	"git config branch.x.description foo",
+	"cat .git/config",
+	"grep x .git/config",
+	"git status",
+	"git log",
+	"git commit -F .scratch/msg.txt",
+	"git -C .worktrees/feat-x status",
 	"cat ~/.bashrc",
 	"rg -n bashrc docs/",
 	"go test ./... > .scratch/log",

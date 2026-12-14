@@ -1,0 +1,19 @@
+{"report":{"jobs":[{
+  "itemDetails":{
+    "name":"/data/compliant.pdf",
+    "size":1000
+  },
+  "validationResult":[{
+    "details":{
+      "passedRules":106,
+      "failedRules":0,
+      "passedChecks":1000,
+      "failedChecks":0,
+      "ruleSummaries":[]
+    },
+    "jobEndStatus":"normal",
+    "profileName":"PDF/UA-1 validation profile",
+    "statement":"PDF file is compliant with Validation Profile requirements.",
+    "compliant":true
+  }]
+}]}}
