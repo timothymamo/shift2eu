@@ -220,8 +220,10 @@ as PRD #584 did.
   add a constant of about 50 to 70 KB to every PDF (`report-empty`, 13,440 bytes, to about 70 KB). The
   500-resource PDF of ADR 0049's measurement, 1.6 MB, would grow to about 2.5 to 3 MB. It is made and
   saved locally, and no budget limits it (ADR 0049, *Compression*).
-- **CI time.** One veraPDF container run over twelve PDFs: the image pull (cached on the runner after
-  the first run) and a few seconds per file.
+- **CI time.** One veraPDF container run over twelve PDFs: the ~57 MB image pull and a few seconds per
+  file. GitHub-hosted runners keep no image cache, so every Test job pulls the image from Docker Hub and
+  depends on its availability and pull rate limit; a failed pull fails the job (it fails closed), and the
+  digest keeps the image's integrity.
 
 ## Acceptance criteria
 

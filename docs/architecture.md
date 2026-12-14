@@ -248,7 +248,8 @@ Arrows are imports. They point inwards only:
   JSON report with `test/pdfua/expected-failures.txt`, failing on a rule the list does not name or a
   listed rule no golden fails, so the list only shrinks. Its entry point reads the two files its flags
   name (`pdfua-check-main`, no `os/exec` or `net`); its library **`ci/pdfuacheck/internal/ratchet`**
-  parses and compares what it is handed, with no I/O (`pdfua-check-library`, no `os` or `syscall`).
+  parses and compares what it is handed, with no I/O (`pdfua-check-library`, no `os` or `syscall`);
+  the forbidigo group `pdfua-check-env` refuses every read of the environment in both.
 - **`cmd/shift2eu`** is the CLI's composition root, the only place besides `cmd/shift2eu-web` that
   constructs adapters and injects them (and `ci/sitebuild`, which constructs the three targets only to
   read their catalogs). Its imports are a strict allow list (`composition-root`, issue #101): the

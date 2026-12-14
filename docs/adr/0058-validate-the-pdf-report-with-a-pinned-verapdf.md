@@ -36,7 +36,11 @@ every golden PDF, and `ci/pdfuacheck` compares its report with an expected-failu
   them into a fresh directory from `mktemp -d`, mounts it read-only into a container with
   `--network none`, passes `--nonpdfext` for the e2e goldens' extension, and writes the JSON report
   beside it. veraPDF exits 1 for a file that is not compliant, which the expected failures are, so 0 and
-  1 go on to the verdict; any other status (7 for a file it cannot parse) fails the run. The directory is
+  1 go on to the verdict; any other status (7 for a file it cannot parse) fails the run. The container
+  is hardened: `--cap-drop ALL`, `--security-opt no-new-privileges`, `--read-only` and the caller's uid and
+  gid (`--user`), with one writable path, a `--tmpfs /tmp`, where veraPDF writes its configuration at
+  start. A golden path with whitespace or a glob character is refused before the run, since the names are
+  word-split. The directory is
   removed on every exit, as `test-bash32`'s is. Without docker or nerdctl the target says so and exits
   non-zero.
 - **The ratchet.** The list names rules as veraPDF does, `<specification> <clause>-<testNumber>` (such as
@@ -80,8 +84,10 @@ From PRD #891's decision 2:
 
 - Every pull request now proves that no golden PDF fails a PDF/UA-1 rule it did not fail before, and a
   fix that clears a rule must shrink the list in the same change.
-- CI's Test job pulls a ~57 MB image (cached on the runner after the first run) and spends a few seconds
-  per file.
+- CI's Test job pulls a ~57 MB image and spends a few seconds per file. GitHub-hosted runners keep no
+  image cache, so every Test job pulls it from Docker Hub, and the required check depends on Docker Hub's
+  availability and pull rate limit. It fails closed: a failed pull fails the job, and the digest keeps the
+  image's integrity, so an outage delays a merge but never weakens the check.
 - Renovate proposes veraPDF updates. A newer veraPDF may add or renumber rules; its pull request then
   changes the list, and the change is reviewed like any other.
 - The verdict covers the goldens only. A PDF the goldens do not cover is checked by the Go structural
