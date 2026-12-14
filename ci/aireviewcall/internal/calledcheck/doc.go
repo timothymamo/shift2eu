@@ -24,7 +24,7 @@
 //     at the called commit (${{ job.workflow_repository }} and
 //     ${{ job.workflow_sha }}); any other action named checkout is a
 //     checkout-ref violation, not an action one. Outside the job's if:, a
-//     step (or the job's env:) names the event's payload or the head branch
+//     step names the event's payload or the head branch
 //     (github.event, github.event.*, github.head_ref) only as
 //     github.event.pull_request.number, and only as the value of an env:
 //     variable that no script line of the job names (the review step's
@@ -34,7 +34,7 @@
 //     event file's path (_github_workflow, event.json), or runs gh pr
 //     checkout, gh pr diff, gh pr view or git apply; no script line names git
 //     as a word (agent-ci's file runs none). In a step's expressions (a bare
-//     if: included) and the job's env:, github appears only as
+//     if: and env: included), github appears only as
 //     github.<member>, the member one of event_name, repository, run_id,
 //     run_attempt, server_url and token (event and head_ref held as above):
 //     never bare (toJSON(github)), never github[...] by anything but a quoted
@@ -69,9 +69,16 @@
 //   - unreadable: the document is outside the subset this reader follows: a
 //     tab, a second document, a directive, an anchor, an alias, a merge key, a
 //     tag, a flow collection (but permissions: {}), a duplicate key, a key it
-//     cannot read, a step key a workflow step does not have, a step's uses:
-//     that is a block scalar or a double-quoted scalar with an escape, a with:
-//     that is no block mapping, no jobs, or a job with no steps. Only the
+//     cannot read, a top-level key other than name, on, permissions and jobs,
+//     a job key other than name, if, runs-on, timeout-minutes, environment,
+//     concurrency, permissions and steps (exactly the keys agent-ci's file at
+//     c247fc5f holds: a workflow or job env:, defaults:, container:,
+//     services:, strategy:, ... would reach every step past the step-level
+//     rules), a step key a workflow step does not have, a step's uses: that
+//     is a block scalar or a double-quoted scalar with an escape, a with: or
+//     a step's env: that is no block mapping, a step env: value that is a
+//     block scalar (>, |, with any chomping indicator) or a collection, whose
+//     lines the rules would not scan, no jobs, or a job with no steps. Only the
 //     first such line is reported, and no other rule is run: a document the
 //     reader cannot follow tells it nothing, so it fails closed.
 //

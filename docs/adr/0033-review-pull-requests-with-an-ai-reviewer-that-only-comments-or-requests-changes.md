@@ -918,8 +918,8 @@ the list is reviewed here, which is the intent.
 - **checkout-ref.** An `actions/checkout` with `ref:` or `repository:` holds both, exactly
   `repository: ${{ job.workflow_repository }}` and `ref: ${{ job.workflow_sha }}` (agent-ci at the
   called commit); any other is the project's checkout taking a ref or a repository. Outside the job's
-  `if:` (where the guard's `draft`, `head.repo.full_name` and `base.ref` belong), a step, or the job's
-  `env:`, names the event's payload or the head branch (`github.event`, any `github.event.*`,
+  `if:` (where the guard's `draft`, `head.repo.full_name` and `base.ref` belong), a step names the
+  event's payload or the head branch (`github.event`, any `github.event.*`,
   `github.head_ref`) only as `github.event.pull_request.number`, and that only as the value of an `env:`
   variable no script line of the job names: today the review step's `AI_REVIEW_PR_NUMBER`, which the
   reviewer program reads itself. So `head.*`, `merge_commit_sha`, `github.event.after`,
@@ -929,7 +929,7 @@ the list is reviewed here, which is the intent.
   the event file's path (`_github_workflow`, `event.json`), or runs `gh pr checkout`, `gh pr diff`,
   `gh pr view` or `git apply`. No script line names `git` as a word at all: agent-ci's file at `c247fc5f`
   runs no git command and reads no event file, and its checkouts are `actions/checkout`'s alone (review
-  round 3). In a step's expressions (an `if:` without `${{ }}` included) and the job's `env:`, `github`
+  round 3). In a step's expressions (an `if:` without `${{ }}` and its `env:` included), `github`
   appears only as `github.<member>`, the member one of `event_name`, `repository`, `run_id`,
   `run_attempt`, `server_url` and `token` (an allow-list; `event` and `head_ref` are held as above, and
   `token` is a secret to secret-before-build): so a bare `github`, `toJSON(github)`,
@@ -963,7 +963,7 @@ the list is reviewed here, which is the intent.
   any `steps` reference but `steps.claude-code-pin.outputs.version` and `.integrity` (so
   `toJSON(steps)`, `steps['app']` and `outputs['token']` too), or mints an App token (its `uses:` read
   unquoted and in lower case); no such expression appears outside the steps either (a job's or the
-  workflow's `env:` reaches every step). Expressions are scanned with their single-quoted string literals
+  workflow's `env:`, which would reach every step, is unreadable in any case). Expressions are scanned with their single-quoted string literals
   (`''` an escaped quote) skipped, over as many lines as they run (a block `if: >-` included), so a
   `'}}'` inside one closes none. A job's or a step's `if:` written without `${{ }}` is an expression
   too, scanned whole (so `if: secrets.X != ''` on an early step, or a `secrets` or `steps` conjunct
@@ -972,8 +972,17 @@ the list is reviewed here, which is the intent.
 - **unreadable.** A tab, a second document, a directive, an anchor, an alias, a merge key, a tag, a flow
   collection (but `permissions: {}`), a duplicate key, a key the reader cannot read, a step key no
   workflow step has, a step's `uses:` that is a block scalar or a double-quoted scalar with an escape, a
-  `with:` that is no block mapping, no jobs, or a job without steps: the first such line is the one
-  violation, and no other rule runs on a file the reader cannot follow.
+  `with:` or a step's `env:` that is no block mapping, no jobs, or a job without steps: the first such
+  line is the one violation, and no other rule runs on a file the reader cannot follow. Above the steps
+  the keys are allow-lists too (review round 4): the top level holds only `name`, `on`, `permissions` and
+  `jobs`, and a job only `name`, `if`, `runs-on`, `timeout-minutes`, `environment`, `concurrency`,
+  `permissions` and `steps`, exactly the keys agent-ci's file at `c247fc5f` holds. Any other key is
+  unreadable at its line: a workflow or job `env:` or `defaults:`, a job's `container:`, `services:`,
+  `strategy:`, `outputs:`, `needs:` or `uses:` would reach every step past the step-level rules (a
+  `defaults: run: shell:` rewrites every script, an `env:` names the head sha to every step), and the
+  real file holds none of them. A step `env:` value that is a block scalar (`>`, `|`, with any chomping
+  indicator) or a collection is unreadable too: the rules scan an `env:` value on its entry's line, and
+  the real file holds only inline scalars there.
 
 The workflow `.github/workflows/ai-review-called.yml` runs it: on pull requests into `main` and pushes to
 `main` that change `ai-review.yml`, itself, `ci/aireviewcall/**` or `go.mod`, and weekly. Its one job has

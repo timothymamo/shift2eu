@@ -261,7 +261,7 @@ func Check(called []byte) []Violation {
 		}
 
 		out = append(out, actions(steps)...)
-		out = append(out, checkoutRef(job, steps, raw)...)
+		out = append(out, checkoutRef(steps, raw)...)
 
 		for _, s := range steps {
 			if strings.Contains(usesOf(s), "create-github-app-token") {
@@ -298,10 +298,29 @@ func Check(called []byte) []Violation {
 	return slices.CompactFunc(out, func(a, b Violation) bool { return a.Line == b.Line && a.Rule == b.Rule })
 }
 
-// structure returns the jobs, each a mapping with a sequence of steps whose
-// every item is a mapping of a step's keys, or the first way the document
-// departs from that.
+// topKeys are the keys the called workflow may hold at its top level: exactly
+// those agent-ci's file at c247fc5f holds (allow-list, review round 4, S). An
+// env: or defaults: there would reach every step past the step-level rules, so
+// any other key is unreadable at its line.
+var topKeys = []string{"name", "on", "permissions", "jobs"}
+
+// jobKeys are the keys a job may hold: exactly those agent-ci's job at
+// c247fc5f holds (allow-list, review round 4, T). env:, defaults:, container:,
+// services:, strategy:, outputs:, needs:, uses: and any other key are
+// unreadable at their line: a job env: would reach every step past the
+// step-level rules, and the real job holds none.
+var jobKeys = []string{"name", "if", "runs-on", "timeout-minutes", "environment", "concurrency", "permissions", "steps"}
+
+// structure returns the jobs, each a mapping of jobKeys with a sequence of
+// steps whose every item is a mapping of a step's keys, or the first way the
+// document departs from that; the document holds only topKeys.
 func structure(top []*entry) ([]*entry, *Violation) {
+	for _, e := range top {
+		if !slices.Contains(topKeys, e.key) {
+			return nil, unreadable(e.num, "a top-level key "+e.key+" agent-ci's called workflow does not hold (want only "+strings.Join(topKeys, ", ")+")")
+		}
+	}
+
 	jobs := find(top, "jobs")
 	if jobs == nil || len(jobs.mapping) == 0 {
 		num := 1
@@ -315,6 +334,12 @@ func structure(top []*entry) ([]*entry, *Violation) {
 	for _, job := range jobs.mapping {
 		if job.mapping == nil {
 			return nil, unreadable(job.num, "a job that is no mapping")
+		}
+
+		for _, e := range job.mapping {
+			if !slices.Contains(jobKeys, e.key) {
+				return nil, unreadable(e.num, "a job key "+e.key+" agent-ci's called workflow does not hold (want only "+strings.Join(jobKeys, ", ")+")")
+			}
 		}
 
 		steps := find(job.mapping, "steps")
@@ -336,10 +361,37 @@ func structure(top []*entry) ([]*entry, *Violation) {
 			if bad := stepShape(s); bad != nil {
 				return nil, bad
 			}
+
+			if bad := envShape(find(s.mapping, "env")); bad != nil {
+				return nil, bad
+			}
 		}
 	}
 
 	return jobs.mapping, nil
+}
+
+// envShape refuses a step's env: that is no block mapping, and an
+// entry of it whose value is no inline scalar: a block scalar (>, >-, |, |-)
+// or a nested collection (review round 4, U). The rules scan an env value on
+// its entry's line alone, so a value on other lines would escape them;
+// agent-ci's file at c247fc5f holds none.
+func envShape(env *entry) *Violation {
+	if env == nil {
+		return nil
+	}
+
+	if env.mapping == nil || env.isBlock || env.items != nil {
+		return unreadable(env.num, "an env: that is no block mapping")
+	}
+
+	for _, e := range env.mapping {
+		if e.isBlock || e.mapping != nil || e.items != nil {
+			return unreadable(e.num, "an env: value "+e.key+" that is no inline scalar (a block scalar or a collection), whose lines the rules do not scan")
+		}
+	}
+
+	return nil
 }
 
 // stepShape refuses a step's uses: that is no inline scalar it can read, and
@@ -408,9 +460,9 @@ func actions(steps []*item) []Violation {
 // checkoutRef holds rule checkout-ref's line part over a job's steps: no step
 // line names the pull request's ref or runs a command that fetches, checks
 // out, reads or applies it, and the event's payload is named only as
-// allowedEventRef, as the value of an env: variable (the job's or a step's)
-// that no script line of the job names.
-func checkoutRef(job *entry, steps []*item, raw []string) []Violation {
+// allowedEventRef, as the value of a step's env: variable that no script line
+// of the job names (a job's env: is unreadable, structure's).
+func checkoutRef(steps []*item, raw []string) []Violation {
 	var out []Violation
 
 	var scripts []string
@@ -421,7 +473,7 @@ func checkoutRef(job *entry, steps []*item, raw []string) []Violation {
 		}
 	}
 
-	envLines := envValueLines(find(job.mapping, "env"))
+	envLines := map[int]string{}
 
 	for _, s := range steps {
 		for k, v := range envValueLines(find(s.mapping, "env")) {
@@ -466,15 +518,15 @@ func checkoutRef(job *entry, steps []*item, raw []string) []Violation {
 		}
 	}
 
-	return append(out, githubAndGit(job, steps, raw)...)
+	return append(out, githubAndGit(steps, raw)...)
 }
 
-// githubAndGit holds rule checkout-ref's allow-lists over a job's steps and
-// env (review round 3, L): an expression names github only as github.<member>
+// githubAndGit holds rule checkout-ref's allow-lists over a job's steps
+// (review round 3, L): an expression names github only as github.<member>
 // of allowedGithubMembers (event and head_ref are eventRef's), never bare,
 // never github[...] by anything but a quoted literal, never github.event_path;
 // and no script line names git.
-func githubAndGit(job *entry, steps []*item, raw []string) []Violation {
+func githubAndGit(steps []*item, raw []string) []Violation {
 	var out []Violation
 
 	scan := func(i int, segs []string) {
@@ -489,14 +541,6 @@ func githubAndGit(job *entry, steps []*item, raw []string) []Violation {
 					"%s names %s: an expression names github only as github.<member>, the member one of %s (github.event only as %s)",
 					strings.TrimSpace(raw[i]), strings.TrimSpace(m[0]), strings.Join(allowedGithubMembers, ", "), allowedEventRef)})
 			}
-		}
-	}
-
-	if env := find(job.mapping, "env"); env != nil {
-		for _, e := range env.mapping {
-			var x exprScanner
-
-			scan(e.num-1, x.segments(raw[e.num-1]))
 		}
 	}
 
