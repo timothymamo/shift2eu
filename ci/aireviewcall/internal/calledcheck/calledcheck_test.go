@@ -1,0 +1,607 @@
+package calledcheck_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/timothymamo/shift2eu/ci/aireviewcall/internal/calledcheck"
+)
+
+const (
+	validFixture  = "valid.yml"
+	callerFixture = "caller.yml"
+
+	agentCIPinSHA = "c247fc5fd63a698476cf9d49f511692eae33dddc"
+	pinLine       = "    uses: timothymamo/agent-ci/.github/workflows/ai-review.yml@" + agentCIPinSHA + " # v0.2.1"
+)
+
+func fixture(t *testing.T, name string) string {
+	t.Helper()
+
+	data, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatalf("read %s: %v", name, err)
+	}
+
+	return string(data)
+}
+
+// mutate returns src with old replaced by new, failing unless old occurs exactly
+// once in src.
+func mutate(t *testing.T, src, old, new string) string {
+	t.Helper()
+
+	if n := strings.Count(src, old); n != 1 {
+		t.Fatalf("mutate: %q occurs %d times in the document, want exactly once", old, n)
+	}
+
+	return strings.Replace(src, old, new, 1)
+}
+
+// lineOf returns the line number (1-based) of needle in src, failing unless needle
+// occurs exactly once.
+func lineOf(t *testing.T, src, needle string) int {
+	t.Helper()
+
+	if n := strings.Count(src, needle); n != 1 {
+		t.Fatalf("lineOf: %q occurs %d times in the document, want exactly once", needle, n)
+	}
+
+	return strings.Count(src[:strings.Index(src, needle)], "\n") + 1
+}
+
+func lineOfNth(t *testing.T, src, needle string, n int) int {
+	t.Helper()
+
+	rest := src
+	offset := 0
+
+	for i := 0; i < n; i++ {
+		idx := strings.Index(rest, needle)
+		if idx < 0 {
+			t.Fatalf("lineOfNth: %q occurs fewer than %d times", needle, n)
+		}
+
+		if i == n-1 {
+			return strings.Count(src[:offset+idx], "\n") + 1
+		}
+
+		cursor := idx + len(needle)
+		offset += cursor
+		rest = rest[cursor:]
+	}
+
+	t.Fatal("unreachable")
+
+	return 0
+}
+
+func jobLine(t *testing.T, src string) int {
+	t.Helper()
+
+	return lineOf(t, src, "  review:\n")
+}
+
+// stepBlock returns the lines of the step whose first line is start, up to the
+// next step or the next comment block of a following step.
+func stepBlock(t *testing.T, src, start string) (string, int) {
+	t.Helper()
+
+	lines := strings.Split(src, "\n")
+
+	at := -1
+	for i, line := range lines {
+		if line+"\n" == start || line == strings.TrimSuffix(start, "\n") {
+			at = i
+			break
+		}
+	}
+
+	if at < 0 {
+		t.Fatalf("stepBlock: %q was not found", start)
+	}
+
+	end := len(lines)
+	for i := at + 1; i < len(lines); i++ {
+		if strings.HasPrefix(lines[i], "      - ") || strings.HasPrefix(lines[i], "      #") {
+			end = i
+			break
+		}
+	}
+
+	return strings.Join(lines[at:end], "\n") + "\n", at + 1
+}
+
+func removeStep(t *testing.T, src, start string) string {
+	t.Helper()
+
+	block, _ := stepBlock(t, src, start)
+
+	return mutate(t, src, block, "")
+}
+
+func moveStepBefore(t *testing.T, src, stepStart, beforeStart string) string {
+	t.Helper()
+
+	block, _ := stepBlock(t, src, stepStart)
+	doc := mutate(t, src, block, "")
+
+	if n := strings.Count(doc, beforeStart); n != 1 {
+		t.Fatalf("moveStepBefore: %q occurs %d times, want once", beforeStart, n)
+	}
+
+	return strings.Replace(doc, beforeStart, block+beforeStart, 1)
+}
+
+func TestPin(t *testing.T) {
+	t.Parallel()
+
+	caller := fixture(t, callerFixture)
+
+	tests := []struct {
+		name    string
+		src     string
+		want    string
+		wantErr bool
+	}{
+		{
+			name: "one pin line",
+			src:  caller,
+			want: agentCIPinSHA,
+		},
+		{
+			name:    "no pin",
+			src:     "name: AI review\njobs:\n  review:\n    permissions:\n      contents: read\n",
+			wantErr: true,
+		},
+		{
+			name:    "two pins",
+			src:     mutate(t, caller, pinLine, pinLine+"\n"+pinLine),
+			wantErr: true,
+		},
+		{
+			name:    "a short commit",
+			src:     mutate(t, caller, agentCIPinSHA, agentCIPinSHA[:39]),
+			wantErr: true,
+		},
+		{
+			name:    "no release comment",
+			src:     mutate(t, caller, " # v0.2.1", ""),
+			wantErr: true,
+		},
+		{
+			name:    "a branch",
+			src:     mutate(t, caller, "@"+agentCIPinSHA, "@main"),
+			wantErr: true,
+		},
+		{
+			name:    "a tag",
+			src:     mutate(t, caller, "@"+agentCIPinSHA, "@v0.2.1"),
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := calledcheck.Pin([]byte(tc.src))
+
+			if tc.wantErr {
+				if err == nil {
+					t.Errorf("Pin() = %q, nil; want an error for %s", got, tc.name)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("Pin() error = %v, want %q", err, tc.want)
+			}
+
+			if got != tc.want {
+				t.Errorf("Pin() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCheckValid(t *testing.T) {
+	t.Parallel()
+
+	got := calledcheck.Check([]byte(fixture(t, validFixture)))
+
+	if diff := cmp.Diff([]calledcheck.Violation(nil), got); diff != "" {
+		t.Errorf("Check(valid.yml) returns violations (-want +got):\n%s", diff)
+	}
+}
+
+type checkCase struct {
+	name string
+	doc  func(t *testing.T, src string) string
+	rule string
+	// lines returns the lines a violation of this case may name; every violation
+	// the check returns must have rule and one of these lines, and there must be
+	// at least one violation.
+	lines func(t *testing.T, src string) []int
+}
+
+func markerLines(markers ...string) func(*testing.T, string) []int {
+	return func(t *testing.T, src string) []int {
+		t.Helper()
+
+		out := make([]int, 0, len(markers))
+		for _, marker := range markers {
+			out = append(out, lineOf(t, src, marker))
+		}
+
+		return out
+	}
+}
+
+func jobLines(t *testing.T, src string) []int {
+	t.Helper()
+
+	return []int{jobLine(t, src)}
+}
+
+func firstMarker(marker string) func(*testing.T, string) []int {
+	return func(t *testing.T, src string) []int {
+		t.Helper()
+
+		return []int{lineOfNth(t, src, marker, 1)}
+	}
+}
+
+func checkCases(t *testing.T, src string) []checkCase {
+	t.Helper()
+
+	changed := func(old, new string) func(*testing.T, string) string {
+		return func(t *testing.T, src string) string {
+			t.Helper()
+
+			return mutate(t, src, old, new)
+		}
+	}
+
+	projectPath := "          path: project\n"
+
+	return []checkCase{
+		{
+			name:  "the project checkout given a pull request ref",
+			doc:   changed(projectPath, projectPath+"          ref: ${{ github.event.pull_request.head.sha }}\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          ref: ${{ github.event.pull_request.head.sha }}\n"),
+		},
+		{
+			name:  "the project checkout given a pull request repository",
+			doc:   changed(projectPath, projectPath+"          repository: ${{ github.event.pull_request.head.repo.full_name }}\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          repository: ${{ github.event.pull_request.head.repo.full_name }}\n"),
+		},
+		{
+			name:  "agent-ci's checkout given a moving ref",
+			doc:   changed("          ref: ${{ job.workflow_sha }}\n", "          ref: main\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          ref: main\n"),
+		},
+		{
+			name: "a run that fetches the pull request's head",
+			doc: changed("          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n",
+				"          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n"+
+					"          git fetch origin pull/${{ github.event.pull_request.number }}/head\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          git fetch origin pull/${{ github.event.pull_request.number }}/head\n"),
+		},
+		{
+			name:  "the guard without the draft conjunct",
+			doc:   changed(" && !github.event.pull_request.draft", ""),
+			rule:  "guard",
+			lines: markerLines("    if: >-\n"),
+		},
+		{
+			name:  "the guard without the fork conjunct",
+			doc:   changed("      && github.event.pull_request.head.repo.full_name == github.repository\n", ""),
+			rule:  "guard",
+			lines: markerLines("    if: >-\n"),
+		},
+		{
+			name:  "the guard with || in place of &&",
+			doc:   changed("github.event_name == 'pull_request_target' &&", "github.event_name == 'pull_request_target' ||"),
+			rule:  "guard",
+			lines: markerLines("    if: >-\n"),
+		},
+		{
+			name:  "the guard removed",
+			doc:   changed("    if: >-\n      ${{ github.event_name == 'pull_request_target' && !github.event.pull_request.draft\n      && github.event.pull_request.head.repo.full_name == github.repository\n      && github.event.pull_request.base.ref == github.event.repository.default_branch }}\n", ""),
+			rule:  "guard",
+			lines: jobLines,
+		},
+		{
+			name:  "a parenthesised guard",
+			doc:   changed("${{ github.event_name == 'pull_request_target'", "${{ (github.event_name == 'pull_request_target')"),
+			rule:  "guard",
+			lines: markerLines("    if: >-\n"),
+		},
+		{
+			name:  "the environment removed",
+			doc:   changed("    environment: ai-review\n", ""),
+			rule:  "environment",
+			lines: jobLines,
+		},
+		{
+			name:  "another environment",
+			doc:   changed("    environment: ai-review\n", "    environment: production\n"),
+			rule:  "environment",
+			lines: markerLines("    environment: production\n"),
+		},
+		{
+			name:  "the environment in its mapping form",
+			doc:   changed("    environment: ai-review\n", "    environment:\n      name: ai-review\n"),
+			rule:  "environment",
+			lines: markerLines("    environment:\n"),
+		},
+		{
+			name:  "an expression for the environment",
+			doc:   changed("    environment: ai-review\n", "    environment: ${{ 'ai-review' }}\n"),
+			rule:  "environment",
+			lines: markerLines("    environment: ${{ 'ai-review' }}\n"),
+		},
+		{
+			name: "a secret in the build step's env",
+			doc: changed("          GOTOOLCHAIN: local\n",
+				"          GOTOOLCHAIN: local\n          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n"),
+			rule:  "secret-before-build",
+			lines: firstMarker("          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n"),
+		},
+		{
+			name: "a secret on the install step",
+			doc: changed("          CLAUDE_CODE_PIN_INTEGRITY: ${{ steps.claude-code-pin.outputs.integrity }}\n",
+				"          CLAUDE_CODE_PIN_INTEGRITY: ${{ steps.claude-code-pin.outputs.integrity }}\n          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n"),
+			rule:  "secret-before-build",
+			lines: firstMarker("          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n"),
+		},
+		{
+			name: "the mint step moved above the install step",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				return moveStepBefore(t, src, "      - name: Mint the reviewer App's token\n", "      - name: Install the Claude Code CLI\n")
+			},
+			rule: "secret-before-build",
+			lines: markerLines(
+				"      - name: Mint the reviewer App's token\n",
+				"        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0\n",
+				"          client-id: ${{ secrets.AI_REVIEWER_APP_CLIENT_ID }}\n",
+				"          private-key: ${{ secrets.AI_REVIEWER_APP_PRIVATE_KEY }}\n",
+			),
+		},
+		{
+			name: "a job-level env with a secret",
+			doc: changed("    runs-on: ubuntu-latest\n",
+				"    runs-on: ubuntu-latest\n    env:\n      AUDIT_SECRET: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n"),
+			rule:  "secret-before-build",
+			lines: markerLines("      AUDIT_SECRET: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n"),
+		},
+		{
+			name: "a workflow-level env with a secret",
+			doc: changed("permissions: {}\n",
+				"permissions: {}\nenv:\n  AUDIT_SECRET: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n"),
+			rule:  "secret-before-build",
+			lines: markerLines("  AUDIT_SECRET: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n"),
+		},
+		{
+			name: "toJSON(secrets) in an early step",
+			doc: changed("        run: |\n          if ! [[ \"${CALLED_REPOSITORY}\"",
+				"        run: |\n          # ${{ toJSON(secrets) }}\n          if ! [[ \"${CALLED_REPOSITORY}\""),
+			rule:  "secret-before-build",
+			lines: markerLines("          # ${{ toJSON(secrets) }}\n"),
+		},
+		{
+			name: "the build step removed",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				return removeStep(t, src, "      - name: Build the reviewer from agent-ci\n")
+			},
+			rule:  "secret-before-build",
+			lines: jobLines,
+		},
+		{
+			name: "the install step removed",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				return removeStep(t, src, "      - name: Install the Claude Code CLI\n")
+			},
+			rule:  "secret-before-build",
+			lines: jobLines,
+		},
+	}
+}
+
+func TestCheckMutations(t *testing.T) {
+	t.Parallel()
+
+	src := fixture(t, validFixture)
+
+	for _, tc := range checkCases(t, src) {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			doc := tc.doc(t, src)
+			wantLines := tc.lines(t, doc)
+
+			got := calledcheck.Check([]byte(doc))
+			if len(got) == 0 {
+				t.Fatalf("Check() returned no violation, want one with rule %s at line %v", tc.rule, wantLines)
+			}
+
+			for _, v := range got {
+				if v.Rule != tc.rule {
+					t.Errorf("Check() violation = %+v, want rule %q", v, tc.rule)
+				}
+
+				found := false
+				for _, line := range wantLines {
+					if v.Line == line {
+						found = true
+					}
+				}
+
+				if !found {
+					t.Errorf("Check() violation = %+v, want line one of %v", v, wantLines)
+				}
+
+				if v.Message == "" {
+					t.Errorf("Check() violation = %+v, want a message", v)
+				}
+			}
+		})
+	}
+}
+
+func TestCheckUnreadable(t *testing.T) {
+	t.Parallel()
+
+	src := fixture(t, validFixture)
+
+	tests := []struct {
+		name  string
+		doc   func(t *testing.T, src string) string
+		lines func(t *testing.T, src string) []int
+	}{
+		{
+			name: "an anchor and an alias",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				return mutate(t, src, "          GOFLAGS: -mod=readonly\n          GOPROXY: \"off\"\n",
+					"          GOFLAGS: &flags -mod=readonly\n          GOPROXY: *flags\n")
+			},
+			lines: markerLines("          GOFLAGS: &flags -mod=readonly\n", "          GOPROXY: *flags\n"),
+		},
+		{
+			name: "a tab",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				return mutate(t, src, "    runs-on: ubuntu-latest\n", "\truns-on: ubuntu-latest\n")
+			},
+			lines: markerLines("\truns-on: ubuntu-latest\n"),
+		},
+		{
+			name: "a second document",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				return src + "---\nname: second\n"
+			},
+			lines: markerLines("---\n"),
+		},
+		{
+			name: "a tag",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				return mutate(t, src, "    runs-on: ubuntu-latest\n", "    runs-on: !!str ubuntu-latest\n")
+			},
+			lines: markerLines("    runs-on: !!str ubuntu-latest\n"),
+		},
+		{
+			name: "an unknown step key",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				return mutate(t, src, "      - name: Check which agent-ci commit was called\n",
+					"      - name: Check which agent-ci commit was called\n        unknown-key: x\n")
+			},
+			lines: markerLines("        unknown-key: x\n"),
+		},
+		{
+			name: "a duplicate key",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				return mutate(t, src, "    runs-on: ubuntu-latest\n", "    runs-on: ubuntu-latest\n    runs-on: ubuntu-latest\n")
+			},
+			lines: func(t *testing.T, src string) []int {
+				t.Helper()
+
+				return []int{lineOfNth(t, src, "    runs-on: ubuntu-latest\n", 2)}
+			},
+		},
+		{
+			name: "a flow mapping for a job",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				return mutate(t, src, "  review:\n", "  review: {name: AI review}\n")
+			},
+			lines: markerLines("  review: {name: AI review}\n"),
+		},
+		{
+			name: "a flow mapping for a step",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				return mutate(t, src, "      - name: Review the pull request\n", "      - {name: Review the pull request}\n")
+			},
+			lines: markerLines("      - {name: Review the pull request}\n"),
+		},
+		{
+			name: "no jobs",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				return "name: AI review\non:\n  workflow_call:\n"
+			},
+			lines: nil,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			doc := tc.doc(t, src)
+
+			var wantLines []int
+			if tc.lines != nil {
+				wantLines = tc.lines(t, doc)
+			}
+
+			got := calledcheck.Check([]byte(doc))
+			if len(got) == 0 {
+				t.Fatalf("Check() returned no violation, want an unreadable rule")
+			}
+
+			for _, v := range got {
+				if v.Rule != "unreadable" {
+					t.Errorf("Check() violation = %+v, want rule unreadable", v)
+				}
+
+				if len(wantLines) != 0 {
+					found := false
+					for _, line := range wantLines {
+						if v.Line == line {
+							found = true
+						}
+					}
+
+					if !found {
+						t.Errorf("Check() violation = %+v, want line one of %v", v, wantLines)
+					}
+				}
+
+				if v.Message == "" {
+					t.Errorf("Check() violation = %+v, want a message", v)
+				}
+			}
+		})
+	}
+}
