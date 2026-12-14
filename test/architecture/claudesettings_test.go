@@ -2300,7 +2300,7 @@ var claudeProjectInstallAndSharedPathBashDeny = []string{
 // adds to the file to the table, and moves the last marker to the new last rule.
 const (
 	claudeRepoGitConfigBashDenyFirst = "Bash(*git *config *ooks* *)"
-	claudeRepoGitConfigBashDenyLast  = "Bash(*git *config *--ren*)"
+	claudeRepoGitConfigBashDenyLast  = "Bash(*git *config* -lle*)"
 )
 
 // claudeProjectRepoGitConfigBashDeny are the `Bash` rules the settings file gained for issue #999 (the repository's
@@ -2358,6 +2358,13 @@ var claudeProjectRepoGitConfigBashDeny = []string{
 	`Bash(*git *config *rename"*)`,
 	"Bash(*git *config *--ed*)",
 	"Bash(*git *config *--ren*)",
+	"Bash(*git *config* -e*)",
+	"Bash(*git *config* -ze*)",
+	"Bash(*git *config* -le*)",
+	"Bash(*git *config* -zze*)",
+	"Bash(*git *config* -zle*)",
+	"Bash(*git *config* -lze*)",
+	"Bash(*git *config* -lle*)",
 }
 
 // TestProjectClaudeSettingsDeniesTheInstallAndSharedPathBashRules pins the `Bash` rules the two decisions above added,

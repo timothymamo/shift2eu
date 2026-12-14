@@ -2743,13 +2743,29 @@ of the #979 amendment above.
     option, since git takes any unambiguous prefix of one: `--ed` and `--edi` for `--edit`, and `--ren` followed by
     up to sixteen letters, dashes, quotes or backslashes for `--rename-section` (`--ren`, `--rename-sec`).
   - `patterns[81]` refuses every `git remote add` and `set-url`, whatever the URL, with a quote or a backslash
-    anywhere in the verb word, as Claude Code's `Bash(*git *remote *add *)` and `Bash(*git *remote *set-url*)` do;
-    it refused only an `ext::` URL before. `git remote -v`, `git remote show origin`,
+    anywhere in the verb word; it refused only an `ext::` URL before. Claude Code's `Bash(*git *remote *add *)` and
+    `Bash(*git *remote *set-url*)` refuse the same verbs written plainly: Claude Code's matcher reads a verb word
+    literally, and its only quote rules are the empty pairs `''` and `""` on a `git ... config` line, so a verb or
+    option split by quotes (`git remote 'add' upstream https://example.com/r.git`,
+    `git remote se''t-url origin ...`, `git config ed"it"`, `git config --e"dit"`,
+    `git config ren'ame'-section x diff`) is refused by pi alone and stays out of Claude's reach (ADR 0052). `git remote -v`, `git remote show origin`,
     `git remote get-url origin` and `git fetch origin` stay allowed.
   - Accepted false refusals, added to those above: every `git remote add` and `set-url`
     (`git remote add upstream https://example.com/r.git` included); a quoted key with a value whose last word is
-    one of the last words above, harmless or not; a text or log search that holds `git config` and a key fragment
-    followed by a word (`rg 'git config protocol' docs`, `git log -S 'git config protocol.ext'`).
+    one of the last words above, harmless or not; a text or log search whose searched text holds a blank before
+    `git config`, then a key fragment, a blank and another word (`rg 'run git config protocol.ext' docs`,
+    `git log -S 'run git config protocol.ext' --oneline`); with a quote right before `git` the pattern's leading
+    boundary does not match, so `rg 'git config protocol.ext' docs` stays allowed in pi.
+- Since the review of round 4 (round 5 of the issue), no new index; the list still passes the shape check with its
+  eight exceptions and the node timing check. `patterns[77]` reads `e` inside a single-dash short-option cluster,
+  which git reads letter by letter (git 2.53.0 opens the editor for each): its short branch is now a dash, any
+  `l`, `z`, quote or backslash characters, then `e` and the rest of the word, so `git config -ef .git/config`,
+  `-ef.git/config`, `-ez --local`, `-ze --local`, `-et bool --local`, `-zef .git/config` and `git config --local -ze`
+  are refused. Only `l` and `z` stand before the `e` because `-f` and `-t` take the rest of the cluster as their
+  operand. `git config -l`, `-z -l`, `-lz`, `--get -z user.name` and `--list --show-origin` stay allowed, and a long
+  option (`--get`, `--replace-all`, `--type`) never reaches the branch, which wants a letter after the single dash.
+  Accepted false refusal: a single-dash word of `l` and `z` letters, then `e`, among the `git config` command's
+  words (`git config --get user.name -lexical`).
 - The extension refuses the write and edit tools a path whose last components are `.git/config`,
   `.git/config.worktree` or `.git/worktrees/<name>/config.worktree`, as written (resolved against the working
   directory, dot segments normalised) and with its links resolved, for a reason of its own; the comparison ignores

@@ -2206,7 +2206,10 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   `Bash(*git *config *<fragment>* *)` rules), every `git config --rename-section` or `rename-section` (writing
   `x.external` and renaming `x` to `diff` sets `diff.external`), every `git remote add` or `set-url` (`--push` too,
   in both agents since round 4: a URL can run a program, `ext::`, and a Claude rule ending in `ext::*` is read as
-  the `:*` prefix form), `git config --edit`, `-e` and
+  the `:*` prefix form), `git config --edit`, `-e`, a short-option cluster holding `e`, which git reads letter by
+  letter (`-ef .git/config`, `-ef.git/config`, `-ez`, `-ze`, `-et bool`, `-zef`, `git config --local -ze`; Claude
+  refuses a word starting `-e`, `-ze`, `-le`, `-zze`, `-zle`, `-lze` or `-lle`, pi any number of `l` and `z`
+  before the `e`; `git config -l`, `-z -l`, `-lz` and `--get -z user.name` stay allowed) and
   `git config edit` (git takes `edit` only as the first word after `config`, `git config edit --local`; `--edit`
   behind options too, `git config --local --edit`, `git config -f .git/config --edit`), the verb words quoted or
   split (`'edit'`, `"edit"`, `e''dit`, `'rename'-section`, `--rename''-section`) and the abbreviated long options
@@ -2219,8 +2222,12 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   `git config --get-regexp 'core\.hooksPath'`, `git config --get user.email`, `git config --list --show-origin`,
   `git config --get protocol.version`, `git remote -v`, `git remote show origin`, `git remote get-url origin` and
   `git fetch origin` stay allowed; an all-capital key, or a capital inside a fragment (`core.hOoksPath`,
-  `core.hookSPath`), and a backslash inside a fragment or a verb word (`core.hoo\ksPath`, `e\dit`) are out of
-  reach in Claude, where pi's `patterns[75]` to `[77]` read every case and the backslash; these refusals match a
+  `core.hookSPath`), a backslash inside a fragment or a verb word (`core.hoo\ksPath`, `e\dit`), a verb or option
+  split by quotes that are not an empty pair on a `git ... config` line (`git remote 'add' upstream ...`,
+  `git remote se''t-url origin ...`, `git config ed"it"`, `git config --e"dit"`,
+  `git config ren'ame'-section x diff`) and a short-option cluster with three or more `l` or `z` before its `e` or a
+  quote inside it (`-zzle`, `-z'e'`) are out of reach in Claude, where pi's `patterns[75]` to `[77]` and `[81]` read
+  every case, the backslash, the quotes and the cluster; these refusals match a
   command's text, so a determined shell spelling (a key or a verb held in a variable, `eval`, a here-string, more
   than eight options in pi, a `-c` given per command) stays out of reach in both agents, and the gate is the
   maintainer's review and merge and the agents-host notes; `pager.<cmd>`, `core.askPass` and the merge drivers

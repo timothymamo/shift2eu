@@ -572,8 +572,14 @@ the switch on the host) are milestone 2.
     refusing an unrelated write under a `.git/` path (`cat x > ../.git/configs.md`); a value of exactly `edit`
     (`git config user.name edit`) and a read with an `edit` operand (`git config --get-regexp edit`); every
     `git remote add` and `set-url`, in both agents since round 4 (`git remote add upstream https://...` included);
-    a text or log search that holds `git config` and a key fragment followed by a word
-    (`rg 'git config protocol' docs`, `git log -S 'git config protocol.ext'`); since round 4 in Claude, an empty
+    a text or log search that holds `git config`, a key fragment, a blank and another word: in Claude
+    (`rg 'git config protocol.ext' docs`, `git log -S 'git config protocol.ext' --oneline`), and in pi only where
+    a blank also stands before `git` in the searched text (`rg 'run git config protocol.ext' docs`,
+    `git log -S 'run git config protocol.ext' --oneline`); since round 5, a word after `git ... config` that
+    starts with a single-dash cluster holding `e`, in Claude any word starting `-e`, `-ze`, `-le`, `-zze`, `-zle`,
+    `-lze` or `-lle`, past a pipe too (`git config --list | grep -ei x`), in pi a single-dash word of `l` and `z`
+    letters, then `e`, among the words of the `git config` command (`git config --get user.name -lexical`);
+    since round 4 in Claude, an empty
     quote pair anywhere on a `git ... config` line, a value given as `''` or `""` included
     (`git config user.name ''`), a `--ed` or `--ren` anywhere after `config`, a word ending `edit'`, `edit"`,
     `rename'` or `rename"`, and a `remote.` followed by `rl` and a later blank
@@ -591,7 +597,14 @@ the switch on the host) are milestone 2.
     for a path a `.gitattributes` line names, a tracked file the diff shows; other keys not named here;
     `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n` for one command (they change nothing shared); a key or a
     path held in a variable or reached through a `cd`; a quote or a backslash inside the `config` word
-    (`co"nfig"`, `co\nfig`); and a hard
+    (`co"nfig"`, `co\nfig`); in Claude, a verb or option word split by quotes that its rules do not spell
+    (`git remote 'add' upstream https://example.com/r.git`, `git remote se''t-url origin ...`, the empty-pair rules
+    reading only `git ... config` lines, `git config ed"it"`, `git config --e"dit"`,
+    `git config ren'ame'-section x diff`), which Claude Code's matcher reads literally where pi reads the quotes
+    away and refuses them, and a short-option cluster with three or more `l` or `z` letters before its `e`
+    (`git config -zzle`) or a quote inside the cluster (`git config -z'e'`), which pi refuses with any number of
+    them (round 5 refuses `-e`, `-ze`, `-le`, `-zze`, `-zle`, `-lze` and `-lle` at the start of a word, whatever
+    follows: `-ef .git/config`, `-ef.git/config`, `-ez`, `-et bool`, `-zef`); and a hard
     link to the file written with the file tools (pi compares no inode for these files either). The boundary
     stays agents-host: a per-role clone or a root-owned configuration.
   - The principle, since round 4 the last round that chases a spelling: these refusals are a second layer that
