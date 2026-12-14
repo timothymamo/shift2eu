@@ -1994,6 +1994,30 @@ func TestCheckStructureTreeRejectsAMismatchedEmptySequence(t *testing.T) {
 	}
 }
 
+// TestCheckStructureTreeRejectsASharedMCID pins that an MCID referenced by two
+// structure elements produces exactly one report naming the count, with no
+// duplicate from the per-reference pass.
+func TestCheckStructureTreeRejectsASharedMCID(t *testing.T) {
+	t.Parallel()
+
+	file := openTestPDF(t, buildTaggedPDF(t,
+		"/P << /MCID 0 >> BDC\nEMC",
+		[]string{
+			"<< /Type /StructElem /S /P /P 7 0 R /Pg 3 0 R /K 0 >>",
+			"<< /Type /StructElem /S /P /P 7 0 R /Pg 3 0 R /K 0 >>",
+		},
+		"8 0 R 9 0 R", "8 0 R"))
+
+	failures := recordInvariantFailures(func(tb invariantReporter) { checkStructureTree(tb, file) })
+	if len(failures) != 1 {
+		t.Fatalf("checkStructureTree reported %d failures %q, want exactly one naming the shared MCID", len(failures), failures)
+	}
+
+	if !strings.Contains(failures[0], "referenced by 2 structure elements") {
+		t.Errorf("checkStructureTree failed with %q, want it to name the count of referencing structure elements", failures[0])
+	}
+}
+
 // checkTaggedPDF checks every structural invariant of the tagged PDF (PRD #891
 // milestone 2): the catalog declares the document tagged, English and with a
 // structure tree; every page names its structure parents and standard tab order;
