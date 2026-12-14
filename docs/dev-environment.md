@@ -2549,11 +2549,11 @@ The wrapper:
   the pinned pi release shows up only with a Renovate pi bump. The other agents' keys, the GitHub token
   variables and the telemetry headers are not in pi's environment, so printing it shows only the DeepSeek
   key and the pane variables. Since 2026-12-14 the sandbox pi runs in (below) keeps `daemon.env`, the App's
-  write token file and other processes' `/proc/<pid>/environ` out of its reach; before it, they were readable to
-  pi as the same user, and pi's refusal stays as the second layer: its file tools refuse the App token folder `~/.config/shift2eu` (by path
-  and as an ancestor of a `grep` or `find`; a glob may name it) as they refuse the deck's, and its
-  patterns refuse a command naming that folder, the token or identity file or the marker
-  `SHIFT2EU_PI_TESTER`, or starting a command with a cleared or fresh environment (`env -i`, `env -`,
+  write token file and other processes' `/proc/<pid>/environ` out of its reach; before it, they were readable
+  to pi as the same user, and pi's refusal stays as the second layer: its file tools refuse the App token
+  folder `~/.config/shift2eu` (by path and as an ancestor of a `grep` or `find`; a glob may name it) as they
+  refuse the deck's, and its patterns refuse a command naming that folder, the token or identity file or the
+  marker `SHIFT2EU_PI_TESTER`, or starting a command with a cleared or fresh environment (`env -i`, `env -`,
   `exec -c`, `sudo -i`, `su -l`, `su -`); a program the tester writes and runs can bypass both. In the
   sandbox the tester has no GitHub credential, so its `gh` and `git push` cannot authenticate; the
   reviewer's `gh` reads with a read-only installation token the sandbox puts back when it is there (below).
@@ -2592,8 +2592,10 @@ downloaded earlier would shadow apt's: remove it by hand (`rm -f ~/.pi/agent/bin
 
 Since 2026-12-14 pi starts for the tester and the reviewer in a sandbox (issue #946,
 [ADR 0044](adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)'s amendment of that
-date): `pi-tester.sh` hands over to `pi-enter.sh`, whose last step runs `pi-sandbox.sh` through `sudo -n`. agents-host installs and owns it, root-owned, as `/usr/local/lib/shift2eu/pi-tester/pi-sandbox.sh`;
-this repository holds no copy. It is CLAUDE.md rule 3's first layer for pi, and the refusal above the second.
+date): `pi-tester.sh` hands over to `pi-enter.sh` (installed as `enter/pi`), whose last step runs
+`pi-sandbox.sh` through `sudo -n`. agents-host installs and owns it, root-owned, as
+`/usr/local/lib/shift2eu/pi-tester/pi-sandbox.sh`; this repository holds no copy. It is CLAUDE.md rule 3's
+first layer for pi, and the refusal above the second.
 
 - pi and every program it starts run as the VM's one user, in mount, process-id and IPC namespaces of their
   own, with no-new-privs and every capability dropped: `sudo`, `su` and every other set-user-ID program fail,

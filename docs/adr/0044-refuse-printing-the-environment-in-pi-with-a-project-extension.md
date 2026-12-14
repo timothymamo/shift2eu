@@ -2676,8 +2676,10 @@ token file and other processes' environments stayed readable to a program the te
 and only a separate uid or narrowed egress would change that. A separate account was ruled out (issue #946,
 the maintainer's decision of 2026-12-14: the deck refuses a client of another user, and the workspace share
 keeps no file owners). Since 2026-12-14 pi starts in a sandbox instead, as the same user: `pi-tester.sh`
-hands over to `pi-enter.sh`, whose last step runs `pi-sandbox.sh` through `sudo -n`. agents-host installs and owns it, root-owned, as `/usr/local/lib/shift2eu/pi-tester/pi-sandbox.sh`;
-this repository holds no copy, and a change to it is agents-host's.
+hands over to `pi-enter.sh` (installed as `enter/pi`), whose last step runs `pi-sandbox.sh` through
+`sudo -n`. agents-host installs and owns it, root-owned, as
+`/usr/local/lib/shift2eu/pi-tester/pi-sandbox.sh`; this repository holds no copy, and a change to it is
+agents-host's.
 
 - **The sandbox is the first layer of CLAUDE.md rule 3 for pi; this refusal is the second.** pi and every
   program it starts run in mount, process-id and IPC namespaces of their own, with no-new-privs and every
@@ -2704,8 +2706,8 @@ this repository holds no copy, and a change to it is agents-host's.
 - **What the sandbox does not do.** The workspace share stays writable, all of it, the main checkout's `.git`
   included, so what a pi role writes there (test code, a project setting, `.git/config`) is later read or run
   by roles outside the sandbox. Network egress is not limited. Other panes' terminals under `/dev/pts` stay
-  the user's, so a program pi runs can write to and read from them. The tester and the reviewer share `~/.pi` and the sandbox's Go caches: the sandbox is between pi
-  and the VM user's files, not between the two roles.
+  the user's, so a program pi runs can write to and read from them. The tester and the reviewer share `~/.pi`
+  and the sandbox's Go caches: the sandbox is between pi and the VM user's files, not between the two roles.
 
 The refusal, its lists and the wrapper's checks are unchanged, and the earlier amendments' limits (lexical
 patterns, a program pi writes gets past them) still describe the refusal; what those amendments say about the
