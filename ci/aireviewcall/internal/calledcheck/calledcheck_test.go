@@ -515,11 +515,12 @@ func checkCases(t *testing.T) []checkCase {
 			),
 		},
 		{
-			name: "a job-level env with a secret",
+			name: "a job-level env with a secret is refused as a key the file does not hold",
 			doc: changed("    runs-on: ubuntu-latest\n",
 				"    runs-on: ubuntu-latest\n    env:\n      AUDIT_SECRET: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n"),
-			rule:  "secret-before-build",
-			lines: markerLines("      AUDIT_SECRET: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n"),
+			rule:    "unreadable",
+			altRule: "checkout-ref",
+			lines:   markerLines("    env:\n      AUDIT_SECRET:"),
 		},
 		{
 			name: "a workflow-level env with a secret is refused as a key the file does not hold",
@@ -1376,6 +1377,37 @@ func checkCases(t *testing.T) []checkCase {
 			altRule: "checkout-ref",
 			lines:   markerLines("    services:\n"),
 		},
+		// Keys no deny-list would name: only a fail-closed allow-list refuses them.
+		{
+			name:    "a top-level x-extra key",
+			doc:     changed("permissions: {}\n", "permissions: {}\nx-extra: 1\n"),
+			rule:    "unreadable",
+			altRule: "checkout-ref",
+			lines:   markerLines("x-extra: 1\n"),
+		},
+		{
+			name: "a top-level run-name holding the pull request head's sha",
+			doc: changed("permissions: {}\n",
+				"permissions: {}\nrun-name: ${{ github.event.pull_request.head.sha }}\n"),
+			rule:    "unreadable",
+			altRule: "checkout-ref",
+			lines:   markerLines("run-name: ${{ github.event.pull_request.head.sha }}\n"),
+		},
+		{
+			name:    "a job-level continue-on-error",
+			doc:     changed("    timeout-minutes: 20\n", "    timeout-minutes: 20\n    continue-on-error: true\n"),
+			rule:    "unreadable",
+			altRule: "checkout-ref",
+			lines:   markerLines("    continue-on-error: true\n"),
+		},
+		{
+			name: "a job-level strategy matrix holding the pull request head's sha",
+			doc: changed("    timeout-minutes: 20\n",
+				"    timeout-minutes: 20\n    strategy:\n      matrix:\n        sha:\n          - ${{ github.event.pull_request.head.sha }}\n"),
+			rule:    "unreadable",
+			altRule: "checkout-ref",
+			lines:   markerLines("    strategy:\n"),
+		},
 	}
 }
 
@@ -1397,8 +1429,12 @@ func TestCheckMutations(t *testing.T) {
 			}
 
 			for _, v := range got {
-				if v.Rule != tc.rule && v.Rule != tc.altRule {
-					t.Errorf("Check() violation = %+v, want rule %q", v, tc.rule)
+				if v.Rule != tc.rule && (tc.altRule == "" || v.Rule != tc.altRule) {
+					if tc.altRule != "" {
+						t.Errorf("Check() violation = %+v, want rule %q or %q", v, tc.rule, tc.altRule)
+					} else {
+						t.Errorf("Check() violation = %+v, want rule %q", v, tc.rule)
+					}
 				}
 
 				found := false
@@ -1425,11 +1461,13 @@ func TestCheckUnreadable(t *testing.T) {
 
 	src := fixture(t, validFixture)
 
-	tests := []struct {
+	type unreadableCase struct {
 		name  string
 		doc   func(t *testing.T, src string) string
 		lines func(t *testing.T, src string) []int
-	}{
+	}
+
+	tests := []unreadableCase{
 		{
 			name: "an anchor and an alias",
 			doc: func(t *testing.T, src string) string {
@@ -1648,61 +1686,73 @@ func TestCheckUnreadable(t *testing.T) {
 		},
 
 		// Review round 4 (issues #986, #1000), U: a block-scalar env value at
-		// the job or step level is refused as unreadable at its key's line, so
-		// no env value escapes the line scans.
+		// step level is refused as unreadable at its key's line, so no env
+		// value escapes the line scans.
 		{
-			name: "a job env block scalar holding the pull request head's sha",
+			name: "a step env block scalar holding the pull request head's sha",
 			doc: func(t *testing.T, src string) string {
 				t.Helper()
 
-				doc := mutate(t, src, "    runs-on: ubuntu-latest\n",
-					"    runs-on: ubuntu-latest\n    env:\n      EVT: >-\n        ${{ github.event.pull_request.head.sha }}\n")
-
-				return mutate(t, doc, "      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n",
-					"      - name: Read the job env\n        run: python3 -c 'import sys; print(sys.argv[1])' \"$EVT\"\n"+
-						"      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n")
-			},
-			lines: markerLines("      EVT: >-\n"),
-		},
-		{
-			name: "a job env block scalar holding github.event_path",
-			doc: func(t *testing.T, src string) string {
-				t.Helper()
-
-				doc := mutate(t, src, "    runs-on: ubuntu-latest\n",
-					"    runs-on: ubuntu-latest\n    env:\n      EVT: >-\n        ${{ github.event_path }}\n")
-
-				return mutate(t, doc, "      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n",
-					"      - name: Read the job env\n        run: python3 -c 'import sys; print(sys.argv[1])' \"$EVT\"\n"+
-						"      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n")
-			},
-			lines: markerLines("      EVT: >-\n"),
-		},
-		{
-			name: "a job env block scalar holding github.head_ref",
-			doc: func(t *testing.T, src string) string {
-				t.Helper()
-
-				doc := mutate(t, src, "    runs-on: ubuntu-latest\n",
-					"    runs-on: ubuntu-latest\n    env:\n      EVT: >-\n        ${{ github.head_ref }}\n")
-
-				return mutate(t, doc, "      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n",
-					"      - name: Read the job env\n        run: python3 -c 'import sys; print(sys.argv[1])' \"$EVT\"\n"+
-						"      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n")
-			},
-			lines: markerLines("      EVT: >-\n"),
-		},
-		{
-			name: "a step env block scalar",
-			doc: func(t *testing.T, src string) string {
-				t.Helper()
-
-				return mutate(t, src,
+				doc := mutate(t, src,
 					"          CALLED_SHA: ${{ job.workflow_sha }}\n",
-					"          CALLED_SHA: ${{ job.workflow_sha }}\n          STEP_EVT: >-\n            ${{ github.event.pull_request.head.sha }}\n")
+					"          CALLED_SHA: ${{ job.workflow_sha }}\n          EVT: >-\n            ${{ github.event.pull_request.head.sha }}\n")
+
+				return mutate(t, doc, "      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n",
+					"      - name: Read the step env\n        run: python3 -c 'import sys; print(sys.argv[1])' \"$EVT\"\n"+
+						"      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n")
 			},
-			lines: markerLines("          STEP_EVT: >-\n"),
+			lines: markerLines("          EVT: >-\n"),
 		},
+		{
+			name: "a step env block scalar holding github.event_path",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				doc := mutate(t, src,
+					"          CALLED_SHA: ${{ job.workflow_sha }}\n",
+					"          CALLED_SHA: ${{ job.workflow_sha }}\n          EVT: >-\n            ${{ github.event_path }}\n")
+
+				return mutate(t, doc, "      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n",
+					"      - name: Read the step env\n        run: python3 -c 'import sys; print(sys.argv[1])' \"$EVT\"\n"+
+						"      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n")
+			},
+			lines: markerLines("          EVT: >-\n"),
+		},
+		{
+			name: "a step env block scalar holding github.head_ref",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				doc := mutate(t, src,
+					"          CALLED_SHA: ${{ job.workflow_sha }}\n",
+					"          CALLED_SHA: ${{ job.workflow_sha }}\n          EVT: >-\n            ${{ github.head_ref }}\n")
+
+				return mutate(t, doc, "      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n",
+					"      - name: Read the step env\n        run: python3 -c 'import sys; print(sys.argv[1])' \"$EVT\"\n"+
+						"      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n")
+			},
+			lines: markerLines("          EVT: >-\n"),
+		},
+	}
+
+	for _, header := range []string{">", ">-", "|", "|-", ">+", "|+"} {
+		entry := "          STEP_EVT: " + header + "\n            ${{ github.event.pull_request.head.sha }}\n"
+
+		tests = append(tests, unreadableCase{
+			name: "a step env block scalar with header " + header,
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				doc := mutate(t, src,
+					"          CALLED_SHA: ${{ job.workflow_sha }}\n",
+					"          CALLED_SHA: ${{ job.workflow_sha }}\n"+entry)
+
+				return mutate(t, doc, "      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n",
+					"      - name: Read the step env\n        run: python3 -c 'import sys; print(sys.argv[1])' \"$STEP_EVT\"\n"+
+						"      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n")
+			},
+			lines: markerLines("          STEP_EVT: " + header + "\n"),
+		})
 	}
 
 	for _, tc := range tests {
