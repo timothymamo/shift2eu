@@ -52,6 +52,7 @@ const (
 	pdfValueRef
 	pdfValueArray
 	pdfValueDict
+	pdfValueBoolean
 )
 
 // kindName is the kind as an error message names it.
@@ -71,6 +72,8 @@ func kindName(kind pdfValueKind) string {
 		return "an array"
 	case pdfValueDict:
 		return "a dictionary"
+	case pdfValueBoolean:
+		return "a boolean"
 	default:
 		return "an unknown kind"
 	}
@@ -79,14 +82,15 @@ func kindName(kind pdfValueKind) string {
 // pdfValue is one value: a number, a name, a literal string, an indirect
 // reference, an array or a dictionary.
 type pdfValue struct {
-	kind  pdfValueKind
-	num   int // an integer
-	dec   int // a decimal, in thousandths of a point
-	name  string
-	str   string
-	ref   int // the object number of an indirect reference
-	array []pdfValue
-	dict  pdfDict
+	kind    pdfValueKind
+	num     int // an integer
+	dec     int // a decimal, in thousandths of a point
+	name    string
+	str     string
+	ref     int // the object number of an indirect reference
+	boolean bool
+	array   []pdfValue
+	dict    pdfDict
 }
 
 // pdfDictEntry is one entry of a dictionary.
@@ -172,6 +176,54 @@ func (d pdfDict) mustRef(tb testing.TB, owner, name string) int {
 	return value.ref
 }
 
+// mustBool returns the dictionary's entry name as a boolean.
+func (d pdfDict) mustBool(tb testing.TB, owner, name string) bool {
+	tb.Helper()
+
+	value, ok := d.get(name)
+	if !ok {
+		tb.Fatalf("pdf: %s has no /%s", owner, name)
+	}
+
+	if value.kind != pdfValueBoolean {
+		tb.Fatalf("pdf: %s's /%s is %s, want a boolean", owner, name, kindName(value.kind))
+	}
+
+	return value.boolean
+}
+
+// mustDict returns the dictionary's entry name as a dictionary.
+func (d pdfDict) mustDict(tb testing.TB, owner, name string) pdfDict {
+	tb.Helper()
+
+	value, ok := d.get(name)
+	if !ok {
+		tb.Fatalf("pdf: %s has no /%s", owner, name)
+	}
+
+	if value.kind != pdfValueDict {
+		tb.Fatalf("pdf: %s's /%s is %s, want a dictionary", owner, name, kindName(value.kind))
+	}
+
+	return value.dict
+}
+
+// mustString returns the dictionary's entry name as a literal string.
+func (d pdfDict) mustString(tb testing.TB, owner, name string) string {
+	tb.Helper()
+
+	value, ok := d.get(name)
+	if !ok {
+		tb.Fatalf("pdf: %s has no /%s", owner, name)
+	}
+
+	if value.kind != pdfValueString {
+		tb.Fatalf("pdf: %s's /%s is %s, want a literal string", owner, name, kindName(value.kind))
+	}
+
+	return value.str
+}
+
 // mustArray returns the dictionary's entry name as an array.
 func (d pdfDict) mustArray(tb testing.TB, owner, name string) []pdfValue {
 	tb.Helper()
@@ -227,6 +279,19 @@ type pdfTextRun struct {
 	Text string
 	// Colour is the non-stroking colour the run was drawn in.
 	Colour pdfRGB
+	// Tag is the name of the marked-content sequence that encloses the run, or
+	// the empty string when the run is drawn outside one.
+	Tag string
+	// Artifact is true when the run is inside an /Artifact marked-content
+	// sequence.
+	Artifact bool
+	// Pagination is true when the artifact is a pagination artifact, opened with
+	// /Artifact << /Type /Pagination >> BDC.
+	Pagination bool
+	// MCID is the marked-content identifier of a tagged sequence and HasMCID
+	// reports whether the enclosing sequence is a tagged one.
+	MCID    int
+	HasMCID bool
 }
 
 // pdfRule is one rectangle the content stream paths: the writer's rules (zero
@@ -274,6 +339,11 @@ func (b pdfBox) containsBox(inner pdfBox, tolerance int) bool {
 type pdfShape struct {
 	// Op is the operator that completed the path: "f" or "S".
 	Op string
+	// Artifact is true when the shape is drawn inside an /Artifact
+	// marked-content sequence, and Pagination when that artifact is a pagination
+	// artifact.
+	Artifact   bool
+	Pagination bool
 	// Fill is the non-stroking colour the stream held: the fill of an f and the
 	// colour of the text drawn after it.
 	Fill pdfRGB
@@ -341,16 +411,23 @@ type pdfContent struct {
 	Rules   []pdfRule
 	Shapes  []pdfShape
 	Colours []pdfRGB
+	// MCIDs lists the marked-content identifiers a page's tagged sequences open
+	// with, in content-stream order.
+	MCIDs []int
 }
 
 // pdfPage is one page of the page tree: what its content stream draws.
 type pdfPage struct {
-	num     int
-	content int
-	runs    []pdfTextRun
-	rules   []pdfRule
-	shapes  []pdfShape
-	colours []pdfRGB
+	num              int
+	content          int
+	runs             []pdfTextRun
+	rules            []pdfRule
+	shapes           []pdfShape
+	colours          []pdfRGB
+	mcids            []int
+	structParents    int
+	hasStructParents bool
+	tabs             string
 }
 
 // testPDF is the parsed file.
@@ -362,6 +439,40 @@ type testPDF struct {
 	objects    map[int]*pdfObject
 	order      []*pdfObject
 	pages      []*pdfPage
+	structTree *pdfStructTree
+}
+
+// pdfStructTree is the file's structure tree: its root object, every structure
+// element, the ParentTree's number tree and the root's children.
+type pdfStructTree struct {
+	rootNum       int
+	root          pdfDict
+	parentTreeNum int
+	parentNums    map[int][]int
+	elems         map[int]*pdfStructElem
+	top           []pdfStructKid
+}
+
+// pdfStructElem is one /StructElem object: its role, parent, page, attributes
+// and children.
+type pdfStructElem struct {
+	num     int
+	role    string
+	parent  int
+	page    int
+	hasPage bool
+	attrs   []pdfDict
+	kids    []pdfStructKid
+}
+
+// pdfStructKid is one child of a structure element: either a nested structure
+// element or a marked-content identifier.
+type pdfStructKid struct {
+	isElem  bool
+	elemNum int
+	mcid    int
+	page    int
+	hasPage bool
 }
 
 // object returns the object with the number given.
@@ -684,7 +795,25 @@ func (l *pdfLexer) parseValue() pdfValue {
 
 		return number
 	default:
-		l.fail("want a value the writer emits, found %q; it writes no keyword, boolean, null or hex string", preview(l.data[l.pos:]))
+		if l.has("true") || l.has("false") {
+			wanted := "true"
+			value := true
+
+			if l.has("false") {
+				wanted = "false"
+				value = false
+			}
+
+			l.pos += len(wanted)
+
+			if !l.eof() && !isPDFSpace(l.data[l.pos]) && !isPDFDelimiter(l.data[l.pos]) {
+				l.fail("the boolean %s is followed by %q", wanted, l.data[l.pos])
+			}
+
+			return pdfValue{kind: pdfValueBoolean, boolean: value}
+		}
+
+		l.fail("want a value the writer emits, found %q; it writes no keyword, null or hex string", preview(l.data[l.pos:]))
 	}
 
 	return pdfValue{}
@@ -987,24 +1116,286 @@ func parsePageTree(tb testing.TB, file *testPDF) {
 
 		drawn := parseContentStream(index, content.stream)
 
-		file.pages = append(file.pages, &pdfPage{
+		pageRead := &pdfPage{
 			num:     kid.ref,
 			content: contents,
 			runs:    drawn.Runs,
 			rules:   drawn.Rules,
 			shapes:  drawn.Shapes,
 			colours: drawn.Colours,
-		})
+			mcids:   drawn.MCIDs,
+		}
+
+		if value, ok := page.dict.get("StructParents"); ok {
+			if value.kind != pdfValueInteger {
+				tb.Fatalf("pdf: page %d's /StructParents is %s, want an integer", index+1, kindName(value.kind))
+			}
+
+			pageRead.structParents = value.num
+			pageRead.hasStructParents = true
+		}
+
+		if value, ok := page.dict.get("Tabs"); ok {
+			if value.kind != pdfValueName {
+				tb.Fatalf("pdf: page %d's /Tabs is %s, want a name", index+1, kindName(value.kind))
+			}
+
+			pageRead.tabs = value.name
+		}
+
+		file.pages = append(file.pages, pageRead)
 	}
+
+	parseStructTree(tb, file)
+}
+
+// parseStructTree parses the structure tree when the catalog has a
+// /StructTreeRoot. An untagged file has none, so the reader leaves structTree
+// nil for it and the tagging invariants report the missing structure.
+func parseStructTree(tb testing.TB, file *testPDF) {
+	tb.Helper()
+
+	root := file.trailer.mustRef(tb, "the trailer", "Root")
+	catalog := file.object(tb, root).dict
+
+	value, ok := catalog.get("StructTreeRoot")
+	if !ok {
+		return
+	}
+
+	if value.kind != pdfValueRef {
+		tb.Fatalf("pdf: the catalog's /StructTreeRoot is %s, want an indirect reference", kindName(value.kind))
+	}
+
+	rootObj := file.object(tb, value.ref)
+	if name, ok := rootObj.typeName(); !ok || name != "StructTreeRoot" {
+		tb.Fatalf("pdf: the catalog's /StructTreeRoot names object %d, whose /Type is %q, want /StructTreeRoot", value.ref, name)
+	}
+
+	tree := &pdfStructTree{
+		rootNum:    value.ref,
+		root:       rootObj.dict,
+		parentNums: make(map[int][]int),
+		elems:      make(map[int]*pdfStructElem),
+	}
+
+	// The ParentTree is either an inline dictionary or an indirect object.
+	parentValue, ok := rootObj.dict.get("ParentTree")
+	if !ok {
+		tb.Fatalf("pdf: the structure tree root has no /ParentTree")
+	}
+
+	var parentDict pdfDict
+
+	switch parentValue.kind {
+	case pdfValueDict:
+		parentDict = parentValue.dict
+	case pdfValueRef:
+		parentObj := file.object(tb, parentValue.ref)
+		if parentObj.hasStream {
+			tb.Fatalf("pdf: the /ParentTree object %d is a stream", parentValue.ref)
+		}
+
+		tree.parentTreeNum = parentValue.ref
+		parentDict = parentObj.dict
+	default:
+		tb.Fatalf("pdf: the structure tree root's /ParentTree is %s, want a dictionary or a reference", kindName(parentValue.kind))
+	}
+
+	nums := parentDict.mustArray(tb, "the ParentTree", "Nums")
+	if len(nums)%2 != 0 {
+		tb.Fatalf("pdf: the ParentTree's /Nums holds %d entries, want key/value pairs", len(nums))
+	}
+
+	for i := 0; i < len(nums); i += 2 {
+		key := nums[i]
+		if key.kind != pdfValueInteger {
+			tb.Fatalf("pdf: the ParentTree's /Nums key %d is %s, want an integer", i/2, kindName(key.kind))
+		}
+
+		if _, exists := tree.parentNums[key.num]; exists {
+			tb.Fatalf("pdf: the ParentTree's /Nums lists the key %d twice", key.num)
+		}
+
+		entry := nums[i+1]
+		if entry.kind != pdfValueArray {
+			tb.Fatalf("pdf: the ParentTree's entry for key %d is %s, want an array of structure element references", key.num, kindName(entry.kind))
+		}
+
+		refs := make([]int, 0, len(entry.array))
+		for j, item := range entry.array {
+			if item.kind != pdfValueRef {
+				tb.Fatalf("pdf: the ParentTree entry for key %d holds %s at index %d, want an indirect reference", key.num, kindName(item.kind), j)
+			}
+
+			refs = append(refs, item.ref)
+		}
+
+		tree.parentNums[key.num] = refs
+	}
+
+	for _, obj := range file.order {
+		name, ok := obj.typeName()
+		if !ok || name != "StructElem" {
+			continue
+		}
+
+		elem := parseStructElem(tb, obj)
+		tree.elems[obj.num] = elem
+	}
+
+	if k, ok := rootObj.dict.get("K"); ok {
+		tree.top = parseStructKids(tb, "the structure tree root", k)
+	}
+
+	for _, elem := range tree.elems {
+		for _, kid := range elem.kids {
+			if kid.isElem {
+				if _, ok := tree.elems[kid.elemNum]; !ok {
+					tb.Fatalf("pdf: structure element %d names object %d in its /K, which is no /StructElem", elem.num, kid.elemNum)
+				}
+			}
+		}
+	}
+
+	for _, kid := range tree.top {
+		if !kid.isElem {
+			tb.Fatalf("pdf: the structure tree root's /K holds a marked-content reference, want /StructElem references")
+		}
+
+		if _, ok := tree.elems[kid.elemNum]; !ok {
+			tb.Fatalf("pdf: the structure tree root names object %d in its /K, which is no /StructElem", kid.elemNum)
+		}
+	}
+
+	file.structTree = tree
+}
+
+// parseStructElem parses one /StructElem object.
+func parseStructElem(tb testing.TB, obj *pdfObject) *pdfStructElem {
+	tb.Helper()
+
+	dict := obj.dict
+	owner := fmt.Sprintf("structure element %d", obj.num)
+
+	elem := &pdfStructElem{
+		num:  obj.num,
+		role: dict.mustName(tb, owner, "S"),
+	}
+
+	if value, ok := dict.get("P"); ok {
+		if value.kind != pdfValueRef {
+			tb.Fatalf("pdf: %s's /P is %s, want an indirect reference", owner, kindName(value.kind))
+		}
+
+		elem.parent = value.ref
+	}
+
+	if value, ok := dict.get("Pg"); ok {
+		if value.kind != pdfValueRef {
+			tb.Fatalf("pdf: %s's /Pg is %s, want an indirect reference", owner, kindName(value.kind))
+		}
+
+		elem.page = value.ref
+		elem.hasPage = true
+	}
+
+	if value, ok := dict.get("A"); ok {
+		switch value.kind {
+		case pdfValueDict:
+			elem.attrs = []pdfDict{value.dict}
+		case pdfValueArray:
+			for _, item := range value.array {
+				if item.kind != pdfValueDict {
+					tb.Fatalf("pdf: %s's /A holds %s, want attribute dictionaries", owner, kindName(item.kind))
+				}
+
+				elem.attrs = append(elem.attrs, item.dict)
+			}
+		default:
+			tb.Fatalf("pdf: %s's /A is %s, want a dictionary or an array of dictionaries", owner, kindName(value.kind))
+		}
+	}
+
+	if value, ok := dict.get("K"); ok {
+		elem.kids = parseStructKids(tb, owner, value)
+	}
+
+	return elem
+}
+
+// parseStructKids parses a structure element's or the root's /K value into its
+// children: a nested structure element reference, an integer MCID, a marked-content
+// reference dictionary, or an array of those.
+func parseStructKids(tb testing.TB, owner string, value pdfValue) []pdfStructKid {
+	tb.Helper()
+
+	switch value.kind {
+	case pdfValueArray:
+		var kids []pdfStructKid
+
+		for _, item := range value.array {
+			kids = append(kids, parseStructKids(tb, owner, item)...)
+		}
+
+		return kids
+	case pdfValueRef:
+		return []pdfStructKid{{isElem: true, elemNum: value.ref}}
+	case pdfValueInteger:
+		if value.num < 0 {
+			tb.Fatalf("pdf: %s's /K holds the negative MCID %d", owner, value.num)
+		}
+
+		return []pdfStructKid{{mcid: value.num}}
+	case pdfValueDict:
+		typ, ok := value.dict.get("Type")
+		if !ok || typ.kind != pdfValueName || typ.name != "MCR" {
+			tb.Fatalf("pdf: %s's /K holds a dictionary that is not a marked-content reference (/Type /MCR)", owner)
+		}
+
+		mcidValue, ok := value.dict.get("MCID")
+		if !ok || mcidValue.kind != pdfValueInteger || mcidValue.num < 0 {
+			tb.Fatalf("pdf: %s's /K marked-content reference has no non-negative integer /MCID", owner)
+		}
+
+		kid := pdfStructKid{mcid: mcidValue.num}
+
+		if pg, ok := value.dict.get("Pg"); ok {
+			if pg.kind != pdfValueRef {
+				tb.Fatalf("pdf: %s's /K marked-content reference /Pg is %s, want an indirect reference", owner, kindName(pg.kind))
+			}
+
+			kid.page = pg.ref
+			kid.hasPage = true
+		}
+
+		return []pdfStructKid{kid}
+	default:
+		tb.Fatalf("pdf: %s's /K is %s, want an indirect reference, an integer MCID, a marked-content reference or an array", owner, kindName(value.kind))
+	}
+
+	return nil
+}
+
+// markedSeq is one open marked-content sequence of a content stream.
+type markedSeq struct {
+	tag        string
+	mcid       int
+	hasMCID    bool
+	artifact   bool
+	pagination bool
 }
 
 // parseContentStream parses one content stream into what it draws: its text
 // runs in the colour each was drawn in, the rectangles it paths, the shapes it
 // fills and strokes, and every colour it sets. It checks every token against the
-// writer's fixed operator table (ADR 0049's sixteen operators), every number
-// against its written form, every colour component against 0.000 to 1.000 and
-// every path coordinate against the page. There is no graphics state dictionary,
-// XObject, inline image, array, dictionary or comment.
+// writer's fixed operator table (ADR 0049's sixteen operators plus the tagged
+// PDF's BDC, BMC and EMC), every number against its written form, every colour
+// component against 0.000 to 1.000 and every path coordinate against the page.
+// It also reads the marked-content sequences: BDC with /MCID for tagged text,
+// /Artifact BMC or /Artifact << /Type /Pagination >> BDC for decoration, and EMC
+// to close it. There is no graphics state dictionary, XObject, inline image,
+// comment or array.
 func parseContentStream(page int, stream []byte) pdfContent {
 	lexer := &pdfLexer{data: stream}
 
@@ -1020,6 +1411,7 @@ func parseContentStream(page int, stream []byte) pdfContent {
 		lineWidth int
 		rects     []pdfRule
 		subpaths  []pdfSubpath
+		marked    []markedSeq
 	)
 
 	for {
@@ -1040,8 +1432,10 @@ func parseContentStream(page int, stream []byte) pdfContent {
 			lexer.fail("the content stream holds the sign %q, but neither an integer nor a decimal of the writer has one", c)
 		case c >= '0' && c <= '9':
 			operands = append(operands, lexer.parseNumber())
-		case c == '[' || c == '<' || c == '%':
-			lexer.fail("the content stream holds %q, but the writer's content streams hold only literal strings, numbers, font resource names and its fixed operators",
+		case c == '<':
+			operands = append(operands, lexer.parseValue())
+		case c == '[' || c == '%':
+			lexer.fail("the content stream holds %q, but the writer's content streams hold only literal strings, numbers, names, property-list dictionaries and its fixed operators",
 				preview(stream[lexer.pos:]))
 		default:
 			operator := lexer.parseOperator()
@@ -1089,9 +1483,67 @@ func parseContentStream(page int, stream []byte) pdfContent {
 					lexer.fail("%v", err)
 				}
 
-				content.Runs = append(content.Runs, pdfTextRun{
+				run := pdfTextRun{
 					Page: page, X: x, Y: y, Font: font, Size: size, Text: text, Colour: fill,
-				})
+				}
+
+				if len(marked) == 1 {
+					seq := marked[0]
+					run.Tag = seq.tag
+					run.Artifact = seq.artifact
+					run.Pagination = seq.pagination
+					run.MCID = seq.mcid
+					run.HasMCID = seq.hasMCID
+				}
+
+				content.Runs = append(content.Runs, run)
+			case "BDC":
+				if len(marked) != 0 {
+					lexer.fail("the content stream nests the marked-content sequence /%s inside /%s, but tagged text and artifacts are not nested",
+						operands[0].name, marked[len(marked)-1].tag)
+				}
+
+				tag := operands[0].name
+				props := operands[1].dict
+				seq := markedSeq{tag: tag}
+
+				if tag == "Artifact" {
+					typ, ok := props.get("Type")
+					if !ok || typ.kind != pdfValueName || typ.name != "Pagination" {
+						lexer.fail("the content stream opens /Artifact with BDC without << /Type /Pagination >>")
+					}
+
+					seq.artifact = true
+					seq.pagination = true
+				} else {
+					mcid, ok := props.get("MCID")
+					if !ok || mcid.kind != pdfValueInteger || mcid.num < 0 {
+						lexer.fail("the content stream opens /%s with BDC without a non-negative integer /MCID", tag)
+					}
+
+					seq.mcid = mcid.num
+					seq.hasMCID = true
+					content.MCIDs = append(content.MCIDs, mcid.num)
+				}
+
+				marked = append(marked, seq)
+			case "BMC":
+				if len(marked) != 0 {
+					lexer.fail("the content stream nests the marked-content sequence /%s inside /%s, but tagged text and artifacts are not nested",
+						operands[0].name, marked[len(marked)-1].tag)
+				}
+
+				if operands[0].name != "Artifact" {
+					lexer.fail("the content stream marks /%s with BMC, but the writer marks only /Artifact with BMC", operands[0].name)
+				}
+
+				marked = append(marked, markedSeq{tag: "Artifact", artifact: true})
+			case "EMC":
+				if len(marked) == 0 {
+					lexer.fail("the content stream has an EMC with no BDC or BMC")
+				}
+
+				marked = marked[:len(marked)-1]
 			case "rg", "RG":
 				colour := pdfRGB{R: operands[0].dec, G: operands[1].dec, B: operands[2].dec}
 				content.Colours = append(content.Colours, colour)
@@ -1123,7 +1575,13 @@ func parseContentStream(page int, stream []byte) pdfContent {
 
 				subpaths[len(subpaths)-1].Closed = true
 			case "f", "S":
-				content.Shapes = append(content.Shapes, newShape(operator, fill, stroke, lineWidth, rects, subpaths))
+				shape := newShape(operator, fill, stroke, lineWidth, rects, subpaths)
+				if len(marked) == 1 {
+					shape.Artifact = marked[0].artifact
+					shape.Pagination = marked[0].pagination
+				}
+
+				content.Shapes = append(content.Shapes, shape)
 				rects, subpaths = nil, nil
 			}
 
@@ -1141,6 +1599,10 @@ func parseContentStream(page int, stream []byte) pdfContent {
 
 	if len(rects) > 0 || len(subpaths) > 0 {
 		lexer.fail("the content stream paths a shape it never fills or strokes")
+	}
+
+	if len(marked) > 0 {
+		lexer.fail("the content stream has %d marked-content sequence(s) opened with BDC or BMC and no EMC", len(marked))
 	}
 
 	return content
@@ -1321,6 +1783,171 @@ func buildPagePDF(tb testing.TB, content string) []byte {
 	buf.WriteString(pdfEOFMarker)
 
 	return buf.Bytes()
+}
+
+// TestReaderParsesATaggedMinimalPDF checks the tests' reader against a small
+// tagged file written by hand here, not by the reporter: the catalog keys, the
+// page keys, the marked-content operators BDC, BMC and EMC, the structure tree
+// with an integer MCID kid and a marked-content reference, and the ParentTree.
+func TestReaderParsesATaggedMinimalPDF(t *testing.T) {
+	t.Parallel()
+
+	data := buildTaggedMinimalPDF(t)
+	file := openTestPDF(t, data)
+	checkTaggedPDF(t, file)
+
+	if file.structTree == nil {
+		t.Fatal("the tagged minimal PDF parsed with no structure tree")
+	}
+
+	if len(file.structTree.elems) != 2 {
+		t.Fatalf("the tagged minimal PDF parsed %d structure elements, want 2", len(file.structTree.elems))
+	}
+
+	page := file.pages[0]
+	if !page.hasStructParents || page.structParents != 0 || page.tabs != "S" {
+		t.Errorf("the page's tagging keys are StructParents=%d (present %t), Tabs=%q; want 0, true and S",
+			page.structParents, page.hasStructParents, page.tabs)
+	}
+
+	if len(page.runs) != 2 {
+		t.Fatalf("the page draws %d runs, want 2", len(page.runs))
+	}
+
+	if run := page.runs[0]; run.Text != "Hello" || run.Tag != "H1" || !run.HasMCID || run.MCID != 0 || run.Artifact {
+		t.Errorf("the first run is %+v, want Hello tagged /H1 with MCID 0", run)
+	}
+
+	if run := page.runs[1]; run.Text != "World" || run.Tag != "P" || !run.HasMCID || run.MCID != 1 || run.Artifact {
+		t.Errorf("the second run is %+v, want World tagged /P with MCID 1", run)
+	}
+
+	if len(page.shapes) != 2 {
+		t.Fatalf("the page draws %d shapes, want 2", len(page.shapes))
+	}
+
+	for i, shape := range page.shapes {
+		if !shape.Artifact {
+			t.Errorf("shape %d is not inside an /Artifact sequence: %+v", i, shape)
+		}
+	}
+
+	if page.shapes[0].Pagination || !page.shapes[1].Pagination {
+		t.Errorf("the shapes' pagination flags are %t and %t, want false and true", page.shapes[0].Pagination, page.shapes[1].Pagination)
+	}
+}
+
+// buildTaggedMinimalPDF builds a two-element tagged one-page file of the
+// writer's subset, with its cross-reference offsets computed as it is assembled.
+func buildTaggedMinimalPDF(tb testing.TB) []byte {
+	tb.Helper()
+
+	content := strings.Join([]string{
+		"q",
+		"/Artifact BMC",
+		"0.078 0.129 0.239 rg",
+		"50 100 495 20 re",
+		"f",
+		"EMC",
+		"/Artifact << /Type /Pagination >> BDC",
+		"50 100 495 0 re",
+		"S",
+		"EMC",
+		"/H1 << /MCID 0 >> BDC",
+		"BT",
+		"/F1 9 Tf",
+		"1 0 0 1 50 700 Tm",
+		"(Hello) Tj",
+		"ET",
+		"EMC",
+		"/P << /MCID 1 >> BDC",
+		"BT",
+		"/F1 9 Tf",
+		"1 0 0 1 50 680 Tm",
+		"(World) Tj",
+		"ET",
+		"EMC",
+		"Q",
+	}, "\n")
+
+	objects := []string{
+		"<< /Type /Catalog /Pages 2 0 R /MarkInfo << /Marked true >> /Lang (en-GB) " +
+			"/StructTreeRoot 7 0 R /ViewerPreferences << /DisplayDocTitle true >> >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] " +
+			"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R /StructParents 0 /Tabs /S >>",
+		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+		fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(content), content),
+		"<< /Title (shift2eu migration assessment) >>",
+		"<< /Type /StructTreeRoot /K [8 0 R 9 0 R] /ParentTree 10 0 R >>",
+		"<< /Type /StructElem /S /H1 /P 7 0 R /Pg 3 0 R /K 0 >>",
+		"<< /Type /StructElem /S /P /P 7 0 R /K << /Type /MCR /MCID 1 /Pg 3 0 R >> >>",
+		"<< /Nums [0 [8 0 R 9 0 R]] >>",
+	}
+
+	var buf bytes.Buffer
+
+	buf.WriteString(pdfMagic)
+
+	offsets := make([]int, len(objects)+1)
+	for i, body := range objects {
+		offsets[i+1] = buf.Len()
+		fmt.Fprintf(&buf, "%d 0 obj\n%s\nendobj\n", i+1, body)
+	}
+
+	xrefOffset := buf.Len()
+
+	fmt.Fprintf(&buf, "xref\n0 %d\n", len(objects)+1)
+	buf.WriteString("0000000000 65535 f \n")
+	for i := 1; i <= len(objects); i++ {
+		fmt.Fprintf(&buf, "%010d 00000 n \n", offsets[i])
+	}
+
+	fmt.Fprintf(&buf, "trailer\n<< /Size %d /Root 1 0 R /Info 6 0 R >>\nstartxref\n%d\n",
+		len(objects)+1, xrefOffset)
+	buf.WriteString(pdfEOFMarker)
+
+	return buf.Bytes()
+}
+
+// TestReaderRejectsMalformedMarkedContent pins the reader's strictness over the
+// marked-content operators: an unbalanced or nested sequence, a tagged BDC
+// without /MCID, an Artifact BDC without /Type /Pagination, and a non-Artifact
+// BMC are refused.
+func TestReaderRejectsMalformedMarkedContent(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		stream string
+		want   string
+	}{
+		{name: "an EMC with no sequence", stream: "EMC", want: "EMC with no BDC or BMC"},
+		{name: "an unclosed BMC", stream: "/Artifact BMC", want: "no EMC"},
+		{name: "an unclosed BDC", stream: "/H1 << /MCID 0 >> BDC", want: "no EMC"},
+		{name: "a tagged BDC without /MCID", stream: "/P << >> BDC EMC", want: "without a non-negative integer /MCID"},
+		{name: "an Artifact BDC without /Type /Pagination", stream: "/Artifact << >> BDC EMC", want: "/Type /Pagination"},
+		{name: "a non-Artifact BMC", stream: "/P BMC EMC", want: "marks only /Artifact with BMC"},
+		{name: "a nested tagged BDC", stream: "/P << /MCID 0 >> BDC /P << /MCID 1 >> BDC EMC EMC", want: "nests the marked-content sequence"},
+		{name: "a tagged BDC nested in an artifact", stream: "/Artifact BMC /P << /MCID 0 >> BDC EMC EMC", want: "nests the marked-content sequence"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := checkContentStream(test.stream)
+			if err == nil {
+				t.Errorf("the reader accepted the content stream %q, want it refused", test.stream)
+
+				return
+			}
+
+			if !strings.Contains(err.Error(), test.want) {
+				t.Errorf("the reader refused %q with %v, want a refusal naming %q", test.stream, err, test.want)
+			}
+		})
+	}
 }
 
 // decodeWinAnsi decodes one literal string's bytes as WinAnsiEncoding (ISO
