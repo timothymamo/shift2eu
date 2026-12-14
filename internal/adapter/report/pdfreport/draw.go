@@ -49,7 +49,10 @@ func badge(fit mapping.Fit, count string) seg {
 }
 
 // spanned returns badge b tagged as a Span of its own: one of several
-// visually separate pieces of its paragraph (document.span).
+// visually separate pieces of its paragraph (document.span). A spanned badge
+// must come after all of the paragraph's own text: the paragraph's own
+// sequences are written before its Spans (elemDict), so own text drawn after a
+// Span would be read out of order.
 func spanned(b seg) seg {
 	b.span = true
 

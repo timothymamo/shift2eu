@@ -56,7 +56,9 @@
 // inside one element are each a Span of their own, never joined in its text: a
 // tile's LBody holds its figure and its caption as two Span children, and a
 // workload's "Fit:" paragraph holds its own words, then one Span per fit
-// badge. The types and the /Scope are a fixed set (structRole, structScope),
+// badge. A Span comes after all of its parent's own text, since an element's
+// own sequences are written before its children (elemDict): only then is the
+// tree's text in tree order the content's. The types and the /Scope are a fixed set (structRole, structScope),
 // never a string, so no text of the report becomes a PDF name.
 //
 // The layout builds the elements as it draws (structure.go), and every text

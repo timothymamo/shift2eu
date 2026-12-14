@@ -118,6 +118,13 @@ func (d *document) child(role structRole) *structElem {
 // drawn: one visually separate piece of the leaf, such as a fit badge after a
 // paragraph's own words, so that a reader never joins it to the text before it
 // (PRD #891). Outside a leaf, or for a pagination artifact, it only draws.
+//
+// Precondition: a Span comes after all of its parent leaf's own text.
+// elemDict writes an element's own marked-content sequences before its child
+// elements, so the tree's text in tree order equals the content's text in
+// content order only if no own text of the leaf is drawn after one of its
+// Spans. The tree-text invariant over the goldens and the fuzz inputs catches
+// a caller that breaks it.
 func (d *document) span(draw func()) {
 	if d.leaf == nil || d.artifact {
 		draw()

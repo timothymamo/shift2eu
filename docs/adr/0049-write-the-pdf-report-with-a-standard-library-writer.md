@@ -363,7 +363,10 @@ same positions, in the same fonts and colours, as before.
   `Span` of its own under the element, so a reader does not read "7of 8 resources" or "3 Direct0
   Partial". A summary tile's `LBody` holds its figure and its caption as two `Span` children, figure
   first (the estimate's tile too); a workload's `Fit:` line is a `P` holding its own words "Fit: " and
-  then one `Span` per fit badge. Nothing drawn changes, and no `/ActualText` is added. The goldens'
+  then one `Span` per fit badge. A `Span` comes after all of its parent's own text: the writer lists an
+  element's own marked-content sequences before its child elements, so tree order is content order
+  only under that rule (an ordered list of kids would lift it, and no caller needs one; the tree-text
+  invariant below catches a break). Nothing drawn changes, and no `/ActualText` is added. The goldens'
   structure trees show no other such case: a badge alone in a cell or a label is the element's whole
   text, and wrapped lines keep their spaces.
 - **How the layout carries it.** The layout builds the elements as it draws, and every text run points
@@ -383,9 +386,13 @@ same positions, in the same fonts and colours, as before.
   has no `/Metadata` stream, which carries the PDF/UA identification; with no stream veraPDF reports
   no clause 5 rule) and 7.21.4.1-1 (no embedded font). Milestone 3 adds both.
 - **Measured on 2026-12-14** with `TestWebModuleStaysWithinTheSizeBudget`: the module grows from
-  7,101,423 to 7,164,935 bytes (+63,512), its script from 9,468,596 to 9,553,280 bytes decoded (+84,684;
-  82.1% to 82.8% of the 11 MiB budget) and from 2,652,637 to 2,675,982 bytes gzip-compressed (+23,345;
-  84.3% to 85.1% of the 3 MiB budget), somewhat above the PRD's estimate (+5 to 15 KB gzip, +20 to 40 KB
+  7,101,423 to 7,164,934 bytes (+63,511), its script from 9,468,596 to 9,553,280 bytes decoded (+84,684;
+  82.1% to 82.8% of the 11 MiB budget) and from 2,652,637 to 2,676,668 bytes gzip-compressed (+24,031;
+  84.3% to 85.1% of the 3 MiB budget). Repeated runs on one commit print the same figures, but the
+  gzip-compressed figure moves by a few bytes from commit to commit, even for a change to the docs
+  alone, as the build stamps the commit into the module; earlier commits of the branch measured about
+  700 bytes less (2,675,980 and 2,675,982), most likely because the comments added since shift source
+  lines that the module's line table records. That is somewhat above the PRD's estimate (+5 to 15 KB gzip, +20 to 40 KB
   decoded) and within both budgets. The goldens grow 1.6 to 2.5 times, the structure elements and their
   cross-reference lines most of it:
 

@@ -2,8 +2,9 @@
 
 **Status:** Accepted; the maintainer took every recommendation on 2026-12-05 (see *Decisions*). Milestone 1
 (the validator, `make test-pdfua`,
-[ADR 0058](../docs/adr/0058-validate-the-pdf-report-with-a-pinned-verapdf.md)) and milestone 2 (the
-tagged PDF, ADR 0049 amended) are done in their PRs; milestone 3 is not started.
+[ADR 0058](../docs/adr/0058-validate-the-pdf-report-with-a-pinned-verapdf.md)) is done in its PR.
+Milestone 2 (the tagged PDF, ADR 0049 amended) is done in its PR except for the maintainer's first
+screen-reader check, still open. Milestone 3 is not started.
 **Issue:** #891 (supersedes issue #831, which PRD #584 milestone 3 filed; the PR that completes this PRD
 closes both)
 
@@ -286,7 +287,7 @@ Each milestone ships as one PR, in dependency order.
    list from today's PDFs, and the CI step. A new ADR, *Validate the PDF report with a pinned veraPDF*,
    records the pin, the licence and the list's ratchet. No product change. This milestone first makes
    today's failures visible, so milestones 2 and 3 can show their progress as a shrinking list.
-2. [x] **The tagged PDF** (size: large). The structure model in the layout and the writer. The three
+2. [ ] **The tagged PDF** (size: large). The structure model in the layout and the writer. The three
    operators, the structure and catalog objects. The reader, the invariants, the structure goldens, and
    every PDF golden regenerated. ADR 0049 is amended (operators, object types, *Final answers*: tagged
    PDF done). The first screen-reader check.
