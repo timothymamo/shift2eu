@@ -290,20 +290,22 @@ func TestGitleaksScriptPassesTheRepositoryConfig(t *testing.T) {
 
 // gitleaksWorkflowCommand matches a workflow line that runs gitleaks in one of
 // its scanning subcommands, the ones that report findings: git, stdin, dir,
-// detect and protect. Flags may sit between gitleaks and its subcommand
-// (gitleaks --no-banner git .). A line that runs dev/gitleaks.sh is no such
-// line: the script runs gitleaks itself and passes --config (issue #975).
-var gitleaksWorkflowCommand = regexp.MustCompile(`\bgitleaks["']?(?:\s+--?\S+)*\s+(git|stdin|dir|detect|protect)\b`)
+// detect and protect. Flags may sit between gitleaks and its subcommand, each
+// with or without an argument (gitleaks --no-banner git .,
+// gitleaks --config other.toml git .). A line that runs dev/gitleaks.sh is no
+// such line: the script runs gitleaks itself and passes --config (or -c)
+// (issue #975).
+var gitleaksWorkflowCommand = regexp.MustCompile(`\bgitleaks["']?(?:\s+--?\S+(?:\s+[^-\s]\S*)?)*?\s+(git|stdin|dir|detect|protect)\b`)
 
-// gitleaksConfigOption matches a --config option and its value, as a separate
-// word or with =, quoted or not.
-var gitleaksConfigOption = regexp.MustCompile(`--config(?:=|\s+)["']?([^\s"']+)`)
+// gitleaksConfigOption matches a gitleaks configuration option (--config or
+// -c) and its value, as a separate word or with =, quoted or not.
+var gitleaksConfigOption = regexp.MustCompile(`(?:--config|-c)(?:=|\s+)["']?([^\s"']+)`)
 
 // gitleaksWorkflowProblems returns one problem per line of the workflow document
-// name that runs gitleaks in a scanning subcommand without --config naming the
-// repository's dev/gitleaks.toml (issue #975), and nothing when every line does.
-// It runs on a whole document's text, so the test can feed it invented lines as
-// well as the workflows' own.
+// name that runs gitleaks in a scanning subcommand without --config (or -c)
+// naming the repository's dev/gitleaks.toml (issue #975), and nothing when
+// every line does. It runs on a whole document's text, so the test can feed it
+// invented lines as well as the workflows' own.
 func gitleaksWorkflowProblems(name, document string) []string {
 	var problems []string
 
@@ -315,16 +317,17 @@ func gitleaksWorkflowProblems(name, document string) []string {
 
 		options := gitleaksConfigOption.FindAllStringSubmatch(line, -1)
 		if len(options) == 0 {
-			problems = append(problems, fmt.Sprintf("%s line %d runs gitleaks without --config:\n  %s\nwant --config naming the repository's dev/gitleaks.toml so the post-quantum age key rule is loaded (issue #975)", name, i+1, line))
+			problems = append(problems, fmt.Sprintf("%s line %d runs gitleaks without --config (or -c):\n  %s\nwant --config (or -c) naming the repository's dev/gitleaks.toml so the post-quantum keys in any case and the lower-case legacy keys are reported (issue #975)", name, i+1, line))
 
 			continue
 		}
 
-		// pflag uses the last --config, so every one on the line must name the
-		// repository's configuration: a second one would override the first.
+		// pflag uses the last --config (or -c), so every one on the line must
+		// name the repository's configuration: a second one would override the
+		// first.
 		for _, option := range options {
 			if !namesRepositoryGitleaksConfig(option[1]) {
-				problems = append(problems, fmt.Sprintf("%s line %d runs gitleaks with --config %q, want the repository's dev/gitleaks.toml, as dev/gitleaks.toml or ${GITHUB_WORKSPACE}/dev/gitleaks.toml (issue #975):\n  %s", name, i+1, option[1], line))
+				problems = append(problems, fmt.Sprintf("%s line %d runs gitleaks with --config (or -c) %q, want the repository's dev/gitleaks.toml, as dev/gitleaks.toml or ${GITHUB_WORKSPACE}/dev/gitleaks.toml (issue #975):\n  %s", name, i+1, option[1], line))
 			}
 		}
 	}
@@ -427,15 +430,21 @@ func TestGitleaksWorkflowLinesNeedTheRepositoryConfig(t *testing.T) {
 		{name: "gitleaks dir with the repository configuration", line: "run: gitleaks dir " + config + " ."},
 		{name: "gitleaks detect with the repository configuration", line: "run: gitleaks detect " + config},
 		{name: "gitleaks protect with the repository configuration", line: "run: gitleaks protect " + config},
-		{name: "gitleaks dir without --config", line: "run: gitleaks dir .", wantRefused: true, wantFragment: "without --config"},
-		{name: "gitleaks detect without --config", line: "run: gitleaks detect --redact", wantRefused: true, wantFragment: "without --config"},
-		{name: "gitleaks stdin without --config", line: "run: gitleaks stdin < result.json", wantRefused: true, wantFragment: "without --config"},
-		{name: "gitleaks dir with a configuration of its own", line: "run: gitleaks dir --config ./somebody.toml .", wantRefused: true, wantFragment: `--config "./somebody.toml"`},
+		{name: "gitleaks dir without --config (or -c)", line: "run: gitleaks dir .", wantRefused: true, wantFragment: "without --config (or -c)"},
+		{name: "gitleaks detect without --config (or -c)", line: "run: gitleaks detect --redact", wantRefused: true, wantFragment: "without --config (or -c)"},
+		{name: "gitleaks stdin without --config (or -c)", line: "run: gitleaks stdin < result.json", wantRefused: true, wantFragment: "without --config (or -c)"},
+		{name: "gitleaks dir with a configuration of its own", line: "run: gitleaks dir --config ./somebody.toml .", wantRefused: true, wantFragment: `--config (or -c) "./somebody.toml"`},
 		{name: "gitleaks dir with the repository configuration through =", line: "run: gitleaks dir --config=dev/gitleaks.toml ."},
 		{name: "gitleaks with a flag before the subcommand and the repository configuration", line: "run: gitleaks --no-banner git --config dev/gitleaks.toml ."},
-		{name: "gitleaks with a flag before the subcommand and no --config", line: "run: gitleaks --no-banner git .", wantRefused: true, wantFragment: "without --config"},
-		{name: "gitleaks git with the repository configuration and then another one", line: "run: gitleaks git --config dev/gitleaks.toml --config other.toml .", wantRefused: true, wantFragment: `--config "other.toml"`},
-		{name: "gitleaks git with a configuration of its own through =", line: "run: gitleaks git --config=other.toml .", wantRefused: true, wantFragment: `--config "other.toml"`},
+		{name: "gitleaks with --config before the subcommand and the repository configuration", line: "run: gitleaks --config dev/gitleaks.toml git ."},
+		{name: "gitleaks with -c before the subcommand and the repository configuration", line: "run: gitleaks git -c dev/gitleaks.toml ."},
+		{name: "gitleaks with --config before the subcommand and another configuration", line: "run: gitleaks --config other.toml git .", wantRefused: true, wantFragment: `--config (or -c) "other.toml"`},
+		{name: "gitleaks with -c before the subcommand and another configuration", line: "run: gitleaks -c other.toml git .", wantRefused: true, wantFragment: `--config (or -c) "other.toml"`},
+		{name: "gitleaks with a flag before the subcommand and no --config (or -c)", line: "run: gitleaks --no-banner git .", wantRefused: true, wantFragment: "without --config (or -c)"},
+		{name: "gitleaks git with the repository configuration and then another one", line: "run: gitleaks git --config dev/gitleaks.toml --config other.toml .", wantRefused: true, wantFragment: `--config (or -c) "other.toml"`},
+		{name: "gitleaks git with the repository configuration and then another one through -c", line: "run: gitleaks git --config dev/gitleaks.toml -c other.toml .", wantRefused: true, wantFragment: `--config (or -c) "other.toml"`},
+		{name: "gitleaks git with a configuration of its own through =", line: "run: gitleaks git --config=other.toml .", wantRefused: true, wantFragment: `--config (or -c) "other.toml"`},
+		{name: "gitleaks git with a configuration of its own through -c=", line: "run: gitleaks git -c=other.toml .", wantRefused: true, wantFragment: `--config (or -c) "other.toml"`},
 		{name: "a line that runs dev/gitleaks.sh", line: "run: dev/gitleaks.sh"},
 		{name: "a comment that mentions gitleaks dir", line: "# gitleaks dir . scans a directory"},
 	}

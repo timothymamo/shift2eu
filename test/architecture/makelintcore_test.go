@@ -171,7 +171,8 @@ func TestMakeLintCoreRunsShellcheckActionlintAndGitleaks(t *testing.T) {
 			// a known false positive goes into .gitleaksignore by fingerprint
 			// instead. It also passes --config naming the repository's
 			// dev/gitleaks.toml, resolved from the script's own directory, which adds
-			// the post-quantum age key rule to gitleaks' defaults (issue #975). A run
+			// the post-quantum keys in any case and lower-case legacy keys;
+			// upper-case legacy keys stay with the default rule (issue #975). A run
 			// over the whole object database would read commits no branch reaches; the
 			// order after git is the script's own, so only the set is pinned.
 			wantGitleaks := []string{

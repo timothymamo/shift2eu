@@ -54,11 +54,10 @@ type tomlEntry struct {
 // the one that can only add findings, never hide one (gitleaksConfigProblems:
 // [extend] useDefault = true and one [[rules]] table holding id, description,
 // regex and keywords, and nothing else), and the rule with id age-secret-key-pq
-// reports the post-quantum age private key and nothing else, reached by a
-// keyword that appears in it (gitleaksPQRuleProblems). gitleaks' default
-// age-secret-key rule already reports a legacy key, so a rule that matched one
-// too would double every finding. The fake keys are built at run time so this
-// file holds no key-shaped literal gitleaks itself would flag.
+// reports post-quantum keys in any case and lower-case legacy keys; upper-case
+// legacy keys stay with the default rule, reached by a keyword that appears in
+// it (gitleaksPQRuleProblems). The fake keys are built at run time so this file
+// holds no key-shaped literal gitleaks itself would flag.
 func TestDevGitleaksConfigAddsThePostQuantumAgeRule(t *testing.T) {
 	t.Parallel()
 
@@ -87,7 +86,7 @@ func TestDevGitleaksConfigAddsThePostQuantumAgeRule(t *testing.T) {
 		}
 	})
 
-	t.Run("reports a post-quantum key only, and a keyword reaches it", func(t *testing.T) {
+	t.Run("reports post-quantum keys in any case and lower-case legacy keys; upper-case legacy keys stay with the default rule, and a keyword reaches it", func(t *testing.T) {
 		t.Parallel()
 
 		if got := len(ageKeyBody()); got != 58 {
@@ -149,6 +148,7 @@ func postQuantumAgeKeyCases() []gitleaksRegexCase {
 		{name: "a lower-cased legacy age private key", text: lowerCaseLegacyAgeKey(), want: true},
 		{name: "a legacy age private key", text: legacyAgeKey(), want: false},
 		{name: "a post-quantum prefix with a 57-character body", text: postQuantumAgeKeyPrefix + strings.ToUpper(ageKeyBody())[:57], want: false},
+		{name: "a lower-case legacy prefix with a 57-character body", text: strings.ToLower(legacyAgeKeyPrefix) + ageKeyBody()[:57], want: false},
 	}
 }
 
@@ -284,8 +284,10 @@ func gitleaksConfigProblems(src string) []string {
 
 // gitleaksProblems returns every problem with the configuration src holds: the
 // shape gitleaksConfigProblems allows, then the reporting gitleaksPQRuleProblems
-// requires of the age-secret-key-pq rule on postQuantumAgeKey. The tests hand it
-// invented configurations as well as dev/gitleaks.toml's.
+// requires of the age-secret-key-pq rule on postQuantumAgeKeyCases (post-quantum
+// keys in any case and lower-case legacy keys; upper-case legacy keys stay with
+// the default rule). The tests hand it invented configurations as well as
+// dev/gitleaks.toml's.
 func gitleaksProblems(src string) []string {
 	return append(
 		gitleaksConfigProblems(src),
