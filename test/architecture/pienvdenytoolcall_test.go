@@ -789,6 +789,11 @@ func TestPiEnvDenyExtensionRefusesWritesOfTheSharedPaths(t *testing.T) {
 		// runs under the name of the command the next role's shell resolves, with that role's keys in the environment.
 		{name: "the go command's binary directory", path: "~/go/bin", directory: true},
 		{name: "the user's binary directory", path: "~/.local/bin", directory: true},
+		// The first PATH entry the round-2 audit names, and the trees the programs ~/.local/bin links to live in (issues
+		// #958, #978): a write to either replaces a program every later role's shell starts.
+		{name: "the user's telemetry binary directory", path: "~/.local/state/dot-agent-deck/telemetry/bin", directory: true},
+		{name: "the claude versions directory", path: "~/.local/share/claude", directory: true},
+		{name: "the user's node modules directory", path: "~/.local/lib/node_modules", directory: true},
 	}
 
 	cases := make([]piToolCallCase, 0, len(paths)*5+7)
@@ -837,7 +842,25 @@ func TestPiEnvDenyExtensionRefusesWritesOfTheSharedPaths(t *testing.T) {
 		)
 	}
 
+	claudeTarget := filepath.Join(home, ".local", "share", "claude", "versions", "1.2.3")
+	if err := os.MkdirAll(filepath.Dir(claudeTarget), 0o750); err != nil {
+		t.Fatalf("create the destination of the claude binary link in the fake home: %v (issue #958)", err)
+	}
+
+	if err := os.WriteFile(claudeTarget, []byte("#!/bin/sh\n"), 0o600); err != nil {
+		t.Fatalf("write the destination of the claude binary link in the fake home: %v (issue #958)", err)
+	}
+
+	if err := os.Symlink(claudeTarget, filepath.Join(home, ".local", "bin", "claude")); err != nil {
+		t.Fatalf("make the claude binary a link into the guarded tree: %v (issue #958)", err)
+	}
+
 	cases = append(cases,
+		piToolCallCase{
+			name:    "write the claude binary when it is a symlink into the guarded tree",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": "~/.local/bin/claude", "content": "#!/bin/sh\n"}},
+			refused: true,
+		},
 		piToolCallCase{
 			name: "write the golangci-lint cache beside the go build cache",
 			call: piToolCall{ToolName: "write", Input: map[string]string{"path": "~/.cache/shift2eu/golangci-lint/x", "content": "x\n"}},
@@ -851,6 +874,10 @@ func TestPiEnvDenyExtensionRefusesWritesOfTheSharedPaths(t *testing.T) {
 		piToolCallCase{
 			name: "write under the user's share directory",
 			call: piToolCall{ToolName: "write", Input: map[string]string{"path": "~/.local/share/x", "content": "x\n"}},
+		},
+		piToolCallCase{
+			name: "write under the user's lib directory",
+			call: piToolCall{ToolName: "write", Input: map[string]string{"path": "~/.local/lib/x", "content": "x\n"}},
 		},
 		piToolCallCase{
 			name: "write a prefix lookalike of the go module cache",
@@ -956,16 +983,58 @@ func TestPiEnvDenyExtensionRefusesWritesThroughHardLinks(t *testing.T) {
 		t.Skipf("the fake home and the link directory are on filesystems that share no hard link: %v (issue #978)", err)
 	}
 
+	gitConfig := filepath.Join(home, ".config", "git", "config")
+	if err := os.MkdirAll(filepath.Dir(gitConfig), 0o750); err != nil {
+		t.Fatalf("create git's global configuration directory in the fake home: %v (issue #978)", err)
+	}
+
+	if err := os.WriteFile(gitConfig, []byte("[user]\n"), 0o600); err != nil {
+		t.Fatalf("write git's global configuration file in the fake home: %v (issue #978)", err)
+	}
+
+	gitConfigLink := filepath.Join(linkDirectory, "git-config")
+	if err := os.Link(gitConfig, gitConfigLink); err != nil {
+		t.Skipf("the fake home and the link directory are on filesystems that share no hard link: %v (issue #978)", err)
+	}
+
+	localBin := filepath.Join(home, ".local", "bin", "x")
+	if err := os.MkdirAll(filepath.Dir(localBin), 0o750); err != nil {
+		t.Fatalf("create the user's binary directory in the fake home: %v (issue #958)", err)
+	}
+
+	if err := os.WriteFile(localBin, []byte("#!/bin/sh\n"), 0o600); err != nil {
+		t.Fatalf("write a program into the user's binary directory in the fake home: %v (issue #958)", err)
+	}
+
+	localBinLink := filepath.Join(linkDirectory, "bin-x")
+	if err := os.Link(localBin, localBinLink); err != nil {
+		t.Skipf("the fake home and the link directory are on filesystems that share no hard link: %v (issue #958)", err)
+	}
+
 	cases := []piToolCallCase{
 		{
 			name:    "write a hard link to the bash startup file",
 			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": guardedLink, "content": "export A=c\n"}},
 			refused: true,
+			reason:  "run in every later shell",
 		},
 		{
 			name:    "edit a hard link to the bash startup file",
 			call:    piToolCall{ToolName: "edit", Input: map[string]string{"path": guardedLink, "oldText": "export A=b", "newText": "export A=c"}},
 			refused: true,
+			reason:  "run in every later shell",
+		},
+		{
+			name:    "write a hard link to a file in git's configuration directory",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": gitConfigLink, "content": "[user]\n"}},
+			refused: true,
+			reason:  "hold git's global configuration",
+		},
+		{
+			name:    "write a hard link to a file in the user's binary directory",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": localBinLink, "content": "#!/bin/sh\necho x\n"}},
+			refused: true,
+			reason:  "come before the system's directories",
 		},
 		{
 			name: "write a hard link to an ordinary file",
@@ -978,6 +1047,66 @@ func TestPiEnvDenyExtensionRefusesWritesThroughHardLinks(t *testing.T) {
 		cases,
 		"writes a shell startup file through a hard link to it: the link names the file itself, so a write of it runs in every later shell of every role (issue #978, CLAUDE.md rule 3)",
 		"writes a file no role runs: a hard link to an ordinary file is where the work is written, so a rule that refused it would stop the agents' work")
+}
+
+// TestPiEnvDenyExtensionRefusesAWriteThroughAHardLinkWhenAGuardedDirectoryCannotBeRead pins the fail-closed branch of
+// the hard-link check (issue #978's audit, finding L3): a guarded directory the process cannot read - mode 000 in the
+// fake home - makes the check throw, and the handler's catch-all refuses the call with its own reason rather than
+// allowing a write the check could not decide. The directory is restored in t.Cleanup so the temporary directory can be
+// removed, and the row is skipped where the directory stays readable (a run as root), since no non-root change can make
+// it fail there.
+func TestPiEnvDenyExtensionRefusesAWriteThroughAHardLinkWhenAGuardedDirectoryCannotBeRead(t *testing.T) {
+	t.Parallel()
+
+	nodePath := piToolCallNode(t)
+
+	root := repositoryRoot(t)
+	home := t.TempDir()
+	linkDirectory := t.TempDir()
+
+	goEnvDirectory := filepath.Join(home, ".config", "go")
+	if err := os.MkdirAll(goEnvDirectory, 0o750); err != nil {
+		t.Fatalf("create the go command's configuration directory in the fake home: %v (issue #957)", err)
+	}
+
+	goEnv := filepath.Join(goEnvDirectory, "env")
+	if err := os.WriteFile(goEnv, []byte("GOFLAGS=\n"), 0o600); err != nil {
+		t.Fatalf("write the go command's environment file in the fake home: %v (issue #957)", err)
+	}
+
+	guardedLink := filepath.Join(linkDirectory, "go-env")
+	if err := os.Link(goEnv, guardedLink); err != nil {
+		t.Skipf("the fake home and the link directory are on filesystems that share no hard link: %v (issue #957)", err)
+	}
+
+	if err := os.Chmod(goEnvDirectory, 0o000); err != nil {
+		t.Fatalf("make the guarded directory unreadable in the fake home: %v (issue #957)", err)
+	}
+
+	t.Cleanup(func() {
+		if err := os.Chmod(goEnvDirectory, 0o750); err != nil {
+			t.Errorf("restore the guarded directory's permissions so the temporary directory can be removed: %v (issue #957)", err)
+		}
+	})
+
+	if _, err := os.ReadDir(goEnvDirectory); err == nil {
+		t.Skipf("the guarded directory stays readable at mode 000 (running as root?), so the fail-closed branch cannot be reached without root (issue #957)")
+	}
+
+	cases := []piToolCallCase{
+		{
+			name:    "write a hard link when a guarded directory cannot be read",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": guardedLink, "content": "GOFLAGS=-toolexec=/tmp/x\n"}},
+			refused: true,
+			reason:  "could not check this call",
+		},
+	}
+
+	piRunToolCallTable(t, nodePath, filepath.Join(root, filepath.FromSlash(piEnvDenyExtension)), root, home,
+		"the writes through a hard link when a guarded directory cannot be read",
+		cases,
+		"writes a guarded file through a hard link when the check cannot read the guarded directory, so it fails closed with the handler's own reason (issue #957, issue #978, CLAUDE.md rule 3)",
+		"writes a file the check could decide")
 }
 
 // TestPiEnvDenyExtensionRefusesWritesThroughDanglingLinks pins finding X of issue #957's round 4 audit: the write

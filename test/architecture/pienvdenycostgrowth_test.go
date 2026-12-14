@@ -423,6 +423,17 @@ func TestPiPatternSuperLinearShapes(t *testing.T) {
 			want:    []string{piPatternShapeMultipliedRuns},
 		},
 		{
+			name:    "a non-capturing optional bounded run after a run just over the limit",
+			pattern: `^[^a]{0,900}(?:[^a]{2,5})?$`,
+			why:     "the `?` over the bounded run `[^a]{2,5}` takes the run's four lengths and the empty one, five lengths in all, so the first run's 901 lengths beside them multiply to 4505, past the limit of 4096: a count that dropped the `?`'s empty length would read 4 and count 3604, which is under the limit and accepted (issue #979, round 1's review of #958, finding 5)",
+			want:    []string{piPatternShapeMultipliedRuns},
+		},
+		{
+			name:    "a non-capturing optional bounded run after a run under the limit",
+			pattern: `^[^a]{0,818}(?:[^a]{2,5})?$`,
+			why:     "819 lengths of the first run beside the 5 the `?` over `[^a]{2,5}` takes (0, 2, 3, 4 and 5) is 4095, at or under the limit of 4096, so the row pins the exact count from below too: a count of 6 would read 4914 and refuse it (issue #979, round 1's review of #958, finding 5)",
+		},
+		{
 			name:    "a bounded run and a bounded repeat of one class just over the limit",
 			pattern: `^[^a]{0,512}[^b]{0,8}$`,
 			why:     "513 lengths beside 9 is 4617, past the limit of 4096 lengths one start position may split a text into: the two runs' classes share every byte, so the split point between them is free and the engine tries each one, and the row is what keeps the limit from growing without a refused row to hold it",
