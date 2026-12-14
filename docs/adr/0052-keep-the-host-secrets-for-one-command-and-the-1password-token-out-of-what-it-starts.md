@@ -372,7 +372,10 @@ the switch on the host) are milestone 2.
     installer behind a wrapper with no rule (`env` is refused whole already) or another `go` option spelling
     (`go -C a -C b install`), and the candidates the issue did not decide (`doas`, `npx`, `python3 -m pip`,
     `gem install`, `brew reinstall`, `snap refresh`), and a download fed to a shell through a here-string or
-    a file (`source /dev/stdin <<< "$(curl ...)"`, `curl -o x ... && sh x`). The boundary is agents-host: an
+    a file (`source /dev/stdin <<< "$(curl ...)"`, `curl -o x ... && sh x`), and since round 4's audit a
+    pipe-sink wrapper other than `env` named by its path (`| /usr/bin/nice bash`, and `nohup`, `xargs`,
+    `timeout`, `stdbuf` or `setsid` by their paths: only `env` has the `Bash(*|*/env ...)` path rules), out of
+    reach in Claude, where pi's `patterns[64]` reads it. The boundary is agents-host: an
     agents' user with no sudo and no writable global prefix.
 - Amended (2026-12-14, issue #978): the paths every role shares are refused in `.claude/settings.json`.
   Another role's build, git or shell runs what a write there leaves.
@@ -433,7 +436,11 @@ the switch on the host) are milestone 2.
     some way no rule reads (a variable, `cd ~ && ln .b?shrc /tmp/h`, a newline before `ln`, a glob that keeps no guarded prefix such as
     `~/.[bp]*`, another tool such as `python3 -c 'os.link(...)'`) and then written by Claude's file tools
     (`/tmp/h`) changes the startup file or git's configuration, and no rule refuses it; pi's extension compares
-    the write target's device and inode and refuses it there (ADR 0044). Claude has no such hook. The repository's own `.git/config` (round 1's
+    the write target's device and inode and refuses it there (ADR 0044). Claude has no such hook. Since round 4's
+    audit, a symlink made with `cp -s` (or `cp ... -s`) and a glob that keeps the guarded prefix
+    (`cp -s ~/.bash* .scratch/`, `~/.prof*`, `~/.git*`, `~/.config/g*`), then written through by a redirect,
+    is out of reach in Claude too: the `Bash(*cp *-*l*<name>*)` rules read `-l`, not `-s`; pi's `patterns[74]`
+    refuses it. The repository's own `.git/config` (round 1's
     audit, finding S8): the roles of a unit share one clone, so `git config core.hooksPath /tmp/h`,
     `core.fsmonitor` or an alias with a `!` reaches the next role's git; no rule refuses it, since
     `git config core.hooksPath .githooks` (`make git-hooks`) must stay allowed and no narrow rule was obvious,

@@ -2172,7 +2172,8 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   `source`, also behind `env`, `nice`, `nohup`, `xargs`, `timeout`, `stdbuf` or `setsid` (`| env bash`), a
   bare `sh` or `bash` reading standard input, `sh`/`bash`/`source`/`.` of a `<(curl ...)` or
   `<(wget ...)`, as an operand or redirected (`bash < <(curl ...)`), `sh -c "$(curl ...)"`, and `eval` of a
-  `$(curl ...)` or `$(wget ...)`; `go get`, `go run pkg@version`, `npm view`, `npm pack`, `dpkg -l`,
+  `$(curl ...)` or `$(wget ...)` (a wrapper other than `env` named by its path, `| /usr/bin/nice bash`, is
+  out of reach in Claude; pi reads it); `go get`, `go run pkg@version`, `npm view`, `npm pack`, `dpkg -l`,
   `apt-cache`, `sh -n`, `curl ... | jq`, `curl ... | sha256sum` and every make target stay allowed; and, for
   issue #978, the paths every role shares: `git config` with `--global` or `--system`, or `-f`/`--file`
   naming `.gitconfig` or `.config/git`, a `GIT_CONFIG_GLOBAL=` or `GIT_CONFIG_SYSTEM=` assignment, a
@@ -2189,6 +2190,9 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   `cat ~/.bashrc` and `go clean -cache` stay allowed). These file rules are lexical: a hard link to a guarded
   file made some way no rule reads (a variable, `cd ~ && ln .b?shrc /tmp/h`, a glob with no guarded prefix, another tool) and then
   written with the file tools is out of reach in Claude Code, where pi's extension compares device and inode.
+  So is a symlink made with `cp -s` (or `cp ... -s`) and a glob that keeps the guarded prefix
+  (`cp -s ~/.bash* .scratch/`, `~/.prof*`, `~/.git*`, `~/.config/g*`), then written through by a redirect
+  (pi reads it).
   The real boundary for the agents' own programs and these files is agents-host (root-owned, read-only for the
   agents' user); see CLAUDE.md rule 3 and
   [ADR 0044](adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)) and the allow rules
