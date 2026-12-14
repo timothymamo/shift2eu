@@ -2,8 +2,8 @@
 
 **Status:** In progress: milestones 1 and 2 done (PRs #444 to #565; one criterion of milestone 2, "A failed run
 is visible", stays open in part); milestone 3's PR merged (PR #960, 2026-12-13: the monthly schedule, the
-staleness check and the gap-threshold check), with two of its boxes still open: a manual run that opens no
-issue, and the second scheduled run's report.
+staleness check and the gap-threshold check), with one of its boxes still open: the second scheduled run's
+report.
 **Issue:** #175
 
 **Scope note (2026-11-20):** `shift2eu-server`, the HTTP API, is no longer released (ADR 0037, issue
@@ -680,8 +680,8 @@ PoCs go only into the encrypted results or an advisory, never into `testdata/`.
    gap threshold against the cron (and moves this PRD to `prds/done/`). Depends on 2 and runbook step 8.
    *Progress:* the first manual run's report is merged (run 48635250486, PR #922); milestone 3's PR
    (`feat/175-m3-audit-schedule`, PR #960, merged 2026-12-13) adds the schedule, the staleness check and
-   the gap-threshold check. Still open: a manual run that opens no issue (after PR #950) and the second scheduled run's report,
-   so this PRD stays in `prds/`.
+   the gap-threshold check. A manual run that opens no issue is done (issue #1001). Still open: the second
+   scheduled run's report, so this PRD stays in `prds/`.
 
 Security-sensitive throughout: **every milestone's PR runs the `security-audit` skill**, and the
 workflow, settings, launcher, wrapper and publish script get the AI reviewer of PRD #161 milestone 4 like
