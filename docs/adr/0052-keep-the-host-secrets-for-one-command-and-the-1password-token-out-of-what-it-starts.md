@@ -295,3 +295,154 @@ the switch on the host) are milestone 2.
   two layers that hold: such a bypass changes the go command of the command that makes it; the shared file
   every role's go command reads is the VM's root-owned one, which no role can write without sudo, and
   make's go commands read none (`GOENV=off`).
+- Amended (2026-12-14, issue #989): two gaps in the rules above are closed in `.claude/settings.json`.
+  - The environment printers behind the shell's `command` word. `command` runs the command it names with its
+    arguments, so `command env`, `command env -0`, `command printenv` and `command printenv HOME` print the
+    environment (CLAUDE.md rule 3), and the rules for `env` and `printenv` at the start of a command reach none
+    of them. `Bash(command env)`, `Bash(command env *)`, `Bash(command printenv)` and
+    `Bash(command printenv *)` refuse them, and `Bash(command -p env)`, `Bash(command -p env *)`,
+    `Bash(command -p printenv)` and `Bash(command -p printenv *)` refuse the same run with the default `PATH`.
+    They are start-anchored on purpose: a `*command env*` form would refuse text that only names the words, such
+    as `git commit -m 'command env'`, and `command -v env` and `command -v printenv`, which print where the
+    program stands, stay allowed. Claude Code checks each part of a compound command on its own, so the rules
+    also reach `true && command env`. `builtin env` and `builtin printenv` need no rule: neither is a bash
+    builtin, so `builtin` prints `not a shell builtin` and runs nothing. Out of reach: `command` with any other
+    option spelling or an end-of-options marker before the name (`command -- env`, `command -p -- env`), the
+    name quoted or split (`command "env"`, `command e''nv`), and `command` behind a wrapper the part split does
+    not strip; a rule per spelling would not end, and `Bash(command *env*)` would refuse `command -v env`.
+  - The `GOFLAGS` setters with no `=` on the line, mirroring issue #977's `GOENV` rules:
+    `Bash(*mapfile *GOFLAGS*)` and `Bash(*readarray *GOFLAGS*)`, which put a file's lines into the variable
+    the line names (`mapfile GOFLAGS < f`), and `Bash(*getopts *GOFLAGS*)`, which assigns the option it parses
+    to its second word (`getopts a GOFLAGS`). Like issue #955's setter rules they refuse any text naming
+    `GOFLAGS` after those words, a commit message included, which goes by file; a script or sourced file that
+    runs them stays out of reach, as for the other setters.
+- Amended (2026-12-14, issue #958): CLAUDE.md rule 11's installs and `sudo` are refused in
+  `.claude/settings.json`, as decided on the issue (2026-12-13). Each runs a program from outside the
+  repository with the agents' rights, and a `sudo` reaches what no role's own user can write (the VM's
+  root-owned go env file above among them).
+  - The package managers, start-anchored or behind a path: `Bash(apt)`, `Bash(apt *)`, `Bash(apt-get)`,
+    `Bash(apt-get *)`, `Bash(*/apt *)`, `Bash(*/apt-get *)`; `Bash(dpkg -i*)`, `Bash(dpkg --install*)`,
+    `Bash(dpkg * -i*)`, `Bash(dpkg * --install*)`, `Bash(*/dpkg -i*)`, `Bash(*/dpkg --install*)`;
+    `Bash(snap install*)`, `Bash(*/snap install*)`; `Bash(brew install*)`, `Bash(brew upgrade*)` and their
+    `*/brew` twins. No rule is a bare `*apt*` or `*apt *`: those reach every `internal/adapter/` path and the
+    word `adapt`. `apt-cache`, `dpkg -l`, `dpkg -s` and `rg -n snapshots docs/` stay allowed.
+  - `sudo` in any use: `Bash(sudo)`, `Bash(sudo *)`, `Bash(*/sudo)`, `Bash(*/sudo *)`, after a separator
+    (`Bash(*; sudo *)`, `Bash(*&& sudo *)`, `Bash(*|| sudo *)`, `Bash(*| sudo *)`, `Bash(*|sudo *)`), in a
+    substitution (`Bash(*$(sudo *)`, the backtick twin) and behind the wrappers the part split does not strip
+    (`command`, `exec`, `nohup`, `nice`, `time`, `timeout *`, `xargs`, and `Bash(*sh -c *sudo *)`); behind
+    find's actions, `Bash(*exec sudo *)` reaching `-exec sudo` and, since round 1's audit (finding S3),
+    `Bash(*-execdir sudo *)`, `Bash(*-ok sudo *)` and `Bash(*-okdir sudo *)`.
+    `grep -rn sudo docs/`, `rg -n sudoers docs/` and `git log --grep sudo` stay allowed: no rule reads an
+    argument word.
+  - A download run by a shell: the shell as a pipe's sink (`Bash(*| sh)`, `Bash(*| sh *)`, `Bash(*|sh)`,
+    `Bash(*|sh *)` and the four `bash` twins), a bare shell reading standard input (`Bash(sh)`, `Bash(bash)`,
+    `Bash(sh -)`, `Bash(bash -)`, `Bash(sh -s*)`, `Bash(bash -s*)`, the part a pipe leaves), a process
+    substitution (`Bash(*sh <(curl*)`, `Bash(*source <(curl*)`, `Bash(*. <(curl*)` and their `wget` twins)
+    and `Bash(*sh -c *$(curl*)` with its `wget` twin; since round 1's audit (finding S4), a process
+    substitution redirected into a shell or `source` (`Bash(*sh < <(curl*)`, `Bash(*source < <(curl*)` and
+    their `wget` twins), `eval` of a download (`Bash(*eval *$(curl*)`, ``Bash(*eval *`curl*)`` and their `wget`
+    twins) and `source` as a pipe's sink (`Bash(*| source *)`, `Bash(*|source *)`). No rule is `*| sh*`:
+    that reaches `| shasum` and `| shellcheck`. Since round 2's audit (finding L1), the shell behind a
+    wrapper as the pipe's sink: for each of `env`, `nice`, `nohup`, `xargs`, `timeout`, `stdbuf` and `setsid`,
+    `Bash(*| <wrapper> *bash*)`, `Bash(*| <wrapper> *sh)` and `Bash(*| <wrapper> *sh *)` and the three `|<wrapper>`
+    twins with no blank (42 rules, `| env bash`, `| nice -n 5 bash`, `| xargs -0 sh -c ...`). `curl -s url | jq .`, `curl -s url | sha256sum`, `wget -qO- url | shellcheck -` and
+    `sh -n script.sh` stay allowed.
+  - The language installers: `Bash(go install*)`, `Bash(*/go install*)`, after `;`, `&&` or `||`, and
+    `Bash(go -C * install*)`; a global npm install (`Bash(npm -g*)`, `Bash(npm --global*)`, `Bash(npm * -g*)`,
+    `Bash(npm * --global*)`, `Bash(npm *--location*global*)` and the four `*/npm` twins, which reach
+    `--global=true` too, and since round 1's audit, finding L2, the npm configuration variables that mean the
+    same, `Bash(*npm_config_global*)`, `Bash(*NPM_CONFIG_GLOBAL*)`, `Bash(*npm_config_location*)` and
+    `Bash(*NPM_CONFIG_LOCATION*)`); `Bash(pip install*)`,
+    `Bash(pip3 install*)` and their path twins; `pipx` in any use (`Bash(pipx)`, `Bash(pipx *)` and the path
+    twins); `Bash(cargo install*)`, `Bash(*/cargo install*)`. `go get x@v`, `go run x@v`,
+    `go build -installsuffix x`, `npm view ... dist.integrity`, `npm pack` and every make target stay
+    allowed; no make target runs an install, and the pinned fetches inside `dev/*.sh` are no command line a
+    rule reads.
+  - Accepted false refusals: any line that pipes into `sh` or `bash` (`cat x.sh | bash`), a `sh -c` body
+    that names `sudo` later on the line, and `npm` with `-g` on a subcommand that installs nothing
+    (`npm ls -g`); since round 2's review (finding 5), text holding `| source ` or `|source ` (a search for it,
+    `rg -n 'x | source y' docs/`), a wrapper after a pipe with `bash` later on the line, or a word ending in
+    `sh` followed by a space or the line's end (`find . | xargs grep -l bash`, `ls | xargs wc -l x.sh`). Since
+    round 3's audit, an `env` reached by its path after a pipe (`Bash(*|*/env *bash*)`, `Bash(*|*/env *sh)`,
+    `Bash(*|*/env *sh *)`: `curl ... | /usr/bin/env bash`), which also refuses any text with a `|` and later
+    a word ending in `/env` before such a word. The pipe-sink rules read one line: a newline after the pipe
+    (`curl x |` and `env bash` on the next line) is out of reach in Claude, where pi's `patterns[64]` reads it. The narrower `Bash(*| source /dev/std*)` was not
+    taken: it leaves `| source /proc/self/fd/0` and `| source -` open.
+  - Out of reach: an install word split or quoted (`su''do`, `"apt"-get`), a name built from expansions, an
+    installer behind a wrapper with no rule (`env` is refused whole already) or another `go` option spelling
+    (`go -C a -C b install`), and the candidates the issue did not decide (`doas`, `npx`, `python3 -m pip`,
+    `gem install`, `brew reinstall`, `snap refresh`), and a download fed to a shell through a here-string or
+    a file (`source /dev/stdin <<< "$(curl ...)"`, `curl -o x ... && sh x`), and since round 4's audit a
+    pipe-sink wrapper other than `env` named by its path (`| /usr/bin/nice bash`, and `nohup`, `xargs`,
+    `timeout`, `stdbuf` or `setsid` by their paths: only `env` has the `Bash(*|*/env ...)` path rules), out of
+    reach in Claude, where pi's `patterns[64]` reads it. The boundary is agents-host: an
+    agents' user with no sudo and no writable global prefix.
+- Amended (2026-12-14, issue #978): the paths every role shares are refused in `.claude/settings.json`.
+  Another role's build, git or shell runs what a write there leaves.
+  - The file tools: `Edit(~/go/pkg/mod/**)`, `Edit(~/.cache/go-build/**)` (the go command trusts an
+    extracted module or a build cache entry without checking it again; only the go build cache, never all of
+    `~/.cache`, where golangci-lint keeps its own), `Edit(~/.gitconfig)`, `Edit(~/.config/git/**)` (git's
+    global configuration runs `core.hooksPath`, an alias with `!`, a credential helper for every role's git),
+    and `Edit(~/.bashrc)`, `Edit(~/.profile)`, `Edit(~/.bash_profile)`, `Edit(~/.bash_login)` (every later
+    shell of every role runs them, before any rule reads a command); since round 1's audit of #958,
+    `Edit(~/.bash_logout)` (finding N1: every login shell runs it as it ends) and `Edit(~/go/bin/**)` and
+    `Edit(~/.local/bin/**)` (finding S7: every role's PATH searches them before `/usr/local/go/bin` and
+    `/usr/bin`, so a file written there runs in place of `go` or `git`); since round 2's review (finding 2)
+    and audit (finding S1), `Edit(~/.local/state/dot-agent-deck/telemetry/bin/**)` (the first entry of every
+    role's PATH), `Edit(~/.local/share/claude/**)` (the versions `~/.local/bin/claude` links to) and
+    `Edit(~/.local/lib/node_modules/**)` (the npm prefix holding pi's `cli.js`, which `~/.local/bin/pi` links
+    to): a write there replaces a program every role starts. These rules are a second layer; the real boundary
+    for the agents' own programs is agents-host, which installs them root-owned and read-only for the agents'
+    user.
+  - git's global and system configuration: `Bash(*git *config *--global*)`, `Bash(*git *config *--system*)`,
+    `-f` or `--file` naming `.gitconfig` or `.config/git` (four rules), `Bash(*GIT_CONFIG_GLOBAL=*)`,
+    `Bash(*GIT_CONFIG_SYSTEM=*)`, a redirect or `tee` into `.gitconfig` or `.config/git/`, and since round 1's
+    review (findings 1 and 2, audit S2) a `cp `, `mv `, `sed ` with `-i` or `install ` before
+    `.gitconfig` or `.config/git` (eight rules; `ln` is under the hard links below). `git config core.hooksPath
+    .githooks` (`make git-hooks`) and `git config --get user.name` stay allowed.
+  - The startup files' command-line writers: a `>` before, or a `tee `, `sed ` with `-i`, `cp ` or `mv `
+    before, `.bashrc`, `.profile`, `.bash_profile`, `.bash_login` or, since round 1, `.bash_logout` (one rule per
+    writer and name), and since round 1 (audit S2, S6) `install ` before each of them, and `dd ` with `of=` and
+    `perl ` with an `-i` before each of them and before `.gitconfig` and `.config/git` (`Bash(*dd *of=*.bashrc*)`,
+    `Bash(*perl *-*i*.bashrc*)` and their twins). `cat ~/.bashrc`, `rg -n bashrc docs/` and
+    `go test ./... > .scratch/log` stay allowed.
+  - Hard links and links (round 2's review, finding 3, and audit, finding S2): a link of the file is another
+    name of it, and a bash write of the link writes the file. Round 1's seven `Bash(*ln *.<name>*)` rules are
+    replaced, since `*ln *` also read `ls -ln ~/.bashrc` (audit N1). `ln` as a command word, at the line's start
+    (`Bash(ln *<name>*)`) or after a blank, `/`, `;`, `&`, `|`, `(`, a backtick or a backslash
+    (`Bash(* ln *<name>*)`, `Bash(*/ln *<name>*)`, ...), and `Bash(*link *<name>*)` and `Bash(*cp *-*l*<name>*)`
+    (`link`, `cp -l`, `cp --link`), for each `<name>` of `.bash`, `.profile`, `.gitconfig`, `~/.git`,
+    `HOME/.git` and `.config/g` (66 rules), and since round 3's audit `ln` after a quote, `Bash(*"ln *<name>*)`
+    and `Bash(*'ln *<name>*)` (12 rules: `bash -c "ln ~/.bashrc x"`, `sh -c 'ln ...'`, `eval "ln ..."`). These
+    rules read one line: an `ln` at the start of a second line (`echo hi` and `ln ~/.bashrc /tmp/h` on the next)
+    is out of reach in Claude, where pi's `patterns[72]` and `[74]` read it. The names are prefixes, so a glob that keeps one is refused too
+    (`ln ~/.bash* /tmp/`, `cp -l ~/.git* .scratch/`, `ln ~/.config/g* /tmp/`); `.git` is read only after the
+    home (`~/.git`, `$HOME/.git`), so an `ln` into the repository's `.github/` or `.githooks/` stays allowed.
+    `ls -ln ~/.bashrc` stays allowed.
+  - Accepted false refusals: the reads `git config --global --get x` and `--list`, any text naming
+    `config --global` after `git `, a `cp` or `mv` that reads a startup file or git's configuration
+    (`cp ~/.bashrc .scratch/`, `cp ~/.gitconfig .scratch/`), a `perl` with any `-` option and an `i` before such
+    a name, and a `>` anywhere before such a name on the line; since round 2's review (finding 5), `install `
+    or `dd ` with `of=` anywhere before such a name (`rg -n 'install .bashrc' docs/`, `rg -n 'dd of=.bashrc'
+    docs/`), any text holding `link ` before such a name (`unlink ~/.bashrc`, `rg -n 'symlink .bashrc'`), an
+    `ln` of any repository file whose name starts `.bash` or `.profile` (`ln -s x y.bash`), and a `cp` with a
+    `-` and an `l` before such a name (`cp -r internal ~/.bashrc.d/`).
+  - Out of reach: the go command's own writes into its caches (`go mod download`, `go build`; and a
+    `cp`/`tar` into them, too many writers to list, so no command-line rule names the cache paths and their
+    reads stay allowed), a command-line write into `~/go/bin` or `~/.local/bin` (`go build -o ~/go/bin/go`,
+    for the same reason), a path held in a variable or reached through a `cd`, an editor run on a startup file,
+    and `~/.git-credentials` (named on the issue, not decided). Claude Code's file rules are lexical: an
+    `Edit(...)` rule reads the path the write or edit tool is given, not the file it reaches. A hard link made
+    some way no rule reads (a variable, `cd ~ && ln .b?shrc /tmp/h`, a newline before `ln`, a glob that keeps no guarded prefix such as
+    `~/.[bp]*`, another tool such as `python3 -c 'os.link(...)'`) and then written by Claude's file tools
+    (`/tmp/h`) changes the startup file or git's configuration, and no rule refuses it; pi's extension compares
+    the write target's device and inode and refuses it there (ADR 0044). Claude has no such hook. Since round 4's
+    audit, a symlink made with `cp -s` (or `cp ... -s`) and a glob that keeps the guarded prefix
+    (`cp -s ~/.bash* .scratch/`, `~/.prof*`, `~/.git*`, `~/.config/g*`), then written through by a redirect,
+    is out of reach in Claude too: the `Bash(*cp *-*l*<name>*)` rules read `-l`, not `-s`; pi's `patterns[74]`
+    refuses it. The repository's own `.git/config` (round 1's
+    audit, finding S8): the roles of a unit share one clone, so `git config core.hooksPath /tmp/h`,
+    `core.fsmonitor` or an alias with a `!` reaches the next role's git; no rule refuses it, since
+    `git config core.hooksPath .githooks` (`make git-hooks`) must stay allowed and no narrow rule was obvious,
+    and it is a follow-up for the dispatcher. The boundary is agents-host: a per-role or read-only module and
+    build cache, root-owned PATH directories, and a root-owned git configuration and shell profile.

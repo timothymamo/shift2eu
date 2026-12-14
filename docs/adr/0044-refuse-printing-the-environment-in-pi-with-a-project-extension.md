@@ -2218,7 +2218,10 @@ What a regex cannot reach, and stays open:
   ancestor (`cd ~/.config && cp x go/env`), a glob in any segment of the path (`~/.conf*/go/env`,
   `~/.config/go*/env`), a link made earlier (`ln -s ~/.config /tmp/c && cp x /tmp/c/go/env`), an archive unpacked
   above it (`tar -C ~ -xf go.tar`, `unzip -d ~ go.zip`) and a hard link (`ln ~/.c*g/go/env /tmp/h`, then a write tool
-  call to `/tmp/h`, which no path resolution can tell from an ordinary file). No pattern of a linear shape reads the
+  call to `/tmp/h`, which no path resolution can tell from an ordinary file; since the amendment of 2026-12-14
+  (issues #958, #978 and #980, below) the extension compares a write tool's existing target by device and inode
+  with the env file and every other guarded file, which closes the hard link for the write and edit tools, while
+  a bash write of the link and the check-to-write race stay open). No pattern of a linear shape reads the
   class, and refusing `.config` alone would still leave the globs open; three of them are pinned as allowed in
   `acceptedLimits`. The structural fix is outside this repository: point every role's go command at a root-owned,
   empty env file (`GOENV=/usr/local/lib/shift2eu/go.env`, root:root 0644, set by agents-host in the system profile
@@ -2439,3 +2442,227 @@ patterns. Go and node give every row the same answer, and every allowed and `acc
 - The rows (findings BC and BD). The bounded-run rule unwraps a capture around a run's body; the rule's doc and blind
   spot 7's example are corrected; `go run env GOENV | xargs cp /tmp/e` and `go test env GOENV | xargs cp /tmp/e` are
   allowed rows.
+
+## Amendment (2026-12-14, issue #979): the substitution arm counts words, and the shape check reads a non-capturing `?` run
+
+**The shape check.** The multiplied-runs rule read a `?` group's runs only when the group was a capture or a concat.
+A non-capturing group around one run, `(?:[^a]{0,512})?`, leaves no group node: the parser makes it a `?` directly
+over the repeat, which the rule read as neither a group nor a run of one class, so `^[^a]{0,512}(?:[^a]{0,512})?$`
+was counted as one run of 513 lengths while one start position tries 513 times 513 splits. A `?` over a bounded run
+of one class is now read as that run with its minimum lowered to none: the run's own lengths when its minimum is
+none, and one more, the empty length, when its minimum is one or more (`(?:[^a]{2,5})?` takes 0, 2, 3, 4 and 5;
+round 1's review of #958, finding 5, corrected a count that added the minimum instead). The row
+`TestPiPatternSuperLinearShapes` holds for it is refused. Every pattern of both lists still passes, and the recorded
+exceptions are unchanged.
+
+**The substitution arm of `patterns[62]`.** Round 6 (the amendment above) joined the arm's runs from the opener to
+the go word with one blank each, `\s`, so a doubled blank spent two of its eight joins: the arm counted blanks, not
+words. Each join is now a bounded run of blanks, `\s{1,8}`, and the word after a join is non-empty,
+`[^)`\s]{1,512}`; the first word may still be empty (the go word right after the opener), and the blanks before the
+go word's delimiter are `\s{0,7}[\s/;&|(]`, eight at most. The issue asked for `[ \t]{1,8}`; `\s` is kept instead,
+because `[ \t]` turned the refused row with a newline inside the substitution (`"$(\n go env GOENV)"`) into an
+allowed one, and with `\s` a newline is still a join. The arm reads nine words before the go word whatever the
+blanks between them, up to eight per join; a tenth word, or more than eight blanks in one join, is the arm's bound
+and stays an accepted limit (`cp /tmp/e $(a b c d e f g h i j go env GOENV)` is still an allowed row). Every
+verdict of the refused and allowed tables is unchanged.
+
+The words are non-empty because of round 1's audit of #958 (finding B1). The first rewrite let every word be empty,
+`[^)`\s]{0,512}`, so two joins could meet through a word of length 0, and a run of blanks after `$(` could be split
+among the nine nested `\s{1,8}` joins in a combinatorial number of ways: node, which backtracks, spent about 100 s
+on `"$(" + 40 blanks` repeated to the extension's 32 KiB bound, while the same pattern took milliseconds in Go. With a
+non-empty word between every two joins, a run of blanks belongs to exactly one join, and the same command takes
+under a millisecond. Neither check the package had could see it: Go's tests run the patterns on RE2, which does not
+backtrack, and the shape check reads a blank join and the word class as disjoint classes, never modelling a word
+that matches nothing. `TestPiEnvDenyPatternsFinishWithinTheNodeTimingBudget` (`test/architecture/pienvdenytiming_test.go`)
+now times every pattern of both lists in node on that command, one second each, so this shape fails `make check`
+if it comes back; it is the one test of the package that reads a clock, and it runs its cases one after another so
+that the budget measures the pattern and not the machine's load.
+
+## Amendment (2026-12-14, issues #958, #978 and #980): installs, the shared paths, and the setters with no assignment
+
+Eleven patterns are appended to `patterns`, which both roles read, `patterns[63]` to `patterns[73]`, so every
+earlier index stays as cited above; `patterns[61]` is widened in place. Six came with the first commit and five
+with round 1's review and audit (`patterns[69]` to `[73]`), which also widened `[63]` to `[66]` and `[68]` in place
+and split new writers into patterns of their own rather than add exceptions to the old ones. They mirror the Claude
+Code rules ADR 0052's amendments of the same date record (issues #958 and #978) and the `GOFLAGS` and `GOENV`
+setters PR #964 and PR #988 refuse there (issue #980). Each passes the shape check with no new exception: the long
+one reuses the command-position prefix `patterns[0..7]` already pass with, and the others hold at most one bounded
+run of one class in any sequence. Each also passes the node timing check of the #979 amendment above, and a probe of
+fifteen adversarial commands of 32 KiB (long operand lists, repeated `x/../` segments, repeated wrappers and pipes)
+kept every pattern of both lists under 50 ms.
+
+- `patterns[61]` (issue #957, widened by round 1's audit of #958, finding L3): a `GOENV` or `XDG_CONFIG_HOME`
+  assignment now also with a subscript before the `=` (`GOENV[0]=/tmp/e`, which bash applies to the scalar).
+
+- `patterns[63]` (issue #958, CLAUDE.md rule 11): the command-position prefix of `patterns[1]`, then, at a
+  command's start, behind its wrappers, a path or a quote, one of `apt`, `apt-get`, `sudo`, `pipx`,
+  `snap install`, `brew install` or `upgrade`, `cargo install`, `pip install`, `pip3 install`, `go install`
+  (behind up to four go options, `go -C <dir> install` too), `dpkg` with `-i` in a cluster or `--install` behind
+  up to four options, or `npm` with `-g`, `--global` (`--global=<value>` too) or `--location=global` behind up
+  to eight words. The prefix
+  starts a command at a quote too, so a quoted string that starts with an install word is refused as text
+  (`rg -n 'go install' .github/`, `git commit -m "sudo ..."`), as `env` is: search with the grep tool, commit
+  by file. An unquoted argument word stays allowed (`grep -rn sudo docs/`, `rg -n sudoers docs/`,
+  `git log --grep sudo`), and so do `apt-cache`, `dpkg -l`, `dpkg -s`, `go get`, `go run pkg@version`,
+  `go build -installsuffix`, `go test ./internal/adapter/...`, `npm view` and `npm pack`; `npm` with `-g` on a
+  subcommand that installs nothing (`npm ls -g`) is an accepted false refusal.
+- `patterns[64]` (issue #958): `curl` or `wget`, then within 512 bytes with no `;`, `&` or newline a `|` or `|&`
+  into `sh`, `bash`, `zsh`, `dash`, `ksh`, `source` or `.` (by path too, quoted too, behind up to two of `sudo`,
+  `command` and `exec` with their options); a shell, `source` or `.` reading `<(curl ...)` or `<(wget ...)`, as an
+  operand or redirected (`bash < <(curl ...)`); `sh -c` (or a shell's `-c` cluster) whose body opens with
+  `$(curl` or a backtick; and `eval` with a `$(curl`, `$(wget` or backtick download later in its segment
+  (`eval "$(curl ...)"`). The shell word ends at a word end, so `| sha256sum`, `| shasum` and `| shellcheck -`
+  stay allowed. `[^\n;&]` keeps `|`, so a `tee` or `jq` between the download and the shell is still read.
+- `patterns[65]` (issue #978): `git` (by path too, behind up to eight git options) `config` with `--global`,
+  `--system`, or `-f`/`--file` naming `~/.gitconfig` or a file under `~/.config/git/` (the home spelled as for
+  `patterns[66]` below, dot segments included, or a relative `.gitconfig`), followed by a
+  writing option (`-e`, `--edit`, `--add`, `--replace-all`, `--unset`, `--unset-all`, `--rename-section`,
+  `--remove-section`) or by a name and a value; the subcommand forms (`git config set --global x y`, and
+  `unset`, `edit`, `rename-section`, `remove-section`, `replace-all`); and a `GIT_CONFIG_GLOBAL=` or
+  `GIT_CONFIG_SYSTEM=` assignment. `git config core.hooksPath .githooks`, `git config --get user.name` and
+  `git config --global credential.helper` (a read: a name and no value) stay allowed; `git config --global
+  --get-regexp a b` is an accepted false refusal.
+- `patterns[66]` (issue #978): a redirection (`>`, `>>`, `>|`, `&>`, `&>>`), a `tee` or a `sed` with `-i` or
+  `--in-place` into `~/.bashrc`, `~/.profile`, `~/.bash_profile`, `~/.bash_login`, `~/.bash_logout`,
+  `~/.gitconfig` or under `~/.config/git/`, and a `cp`, `mv`, `ln` or `install` whose last word is one of those
+  files, `~/.config/git` or a path under it, a redirection after it included (`cp f ~/.bashrc >/dev/null`). The
+  home is spelled `~`, `~<user>`, `$HOME`, `${HOME}`, `/home/<user>` or `/root`, quoted or not, and up to four
+  `.` or `<dir>/..` segments may stand between it and the file (`~/./.bashrc`, `~/x/../.bashrc`). `cat ~/.bashrc`,
+  `cp ~/.bashrc .scratch/` (a read: the file is not the last word), `rg -n bashrc docs/` and
+  `go test ./... > .scratch/log` stay allowed.
+- `patterns[67]` (issue #980): `read`, `declare`, `typeset`, `local`, `export`, `readonly`, `eval`, `xargs`,
+  `for`, `select`, `mapfile`, `readarray`, `getopts`, `unset` or `printf -v`, then within 512 bytes the name
+  `GOFLAGS`, `GOENV` or `XDG_CONFIG_HOME`, its letters spelled loosely as `patterns[58]` and `patterns[61]`
+  spell them, not behind a `$` or a `{` (so `export X="$GOFLAGS"` stays allowed); any of the three names
+  followed by `+=` or `:=`; `${NAME=`; and `-u` or `--unset` (glued, `=` or blank) before `GOENV` or
+  `XDG_CONFIG_HOME` (`env -u GOENV`, `env -uGOENV`, `env --unset=GOENV`). Text naming one after those words is
+  refused too (`git commit -m "thread GOFLAGS"`): commit by file.
+- `patterns[68]` (issue #980): allexport (`set` with a `-` cluster holding `a`, quoted too, the word
+  `allexport`, a shell started with a `-` cluster holding `a`, `sh -a -c`, `bash -ac`), `BASH_ENV` named
+  anywhere, `setpriv` with a later `--res` (`--reset-env` and its abbreviations) and `--reset-env` anywhere, and
+  the glued `env -S` forms `patterns[38]` misses (`env -S-i`, `env -S'-i ...'`, `env -S"-"`), and since round 1's
+  audit (finding L1) the long option too (`env --split-string=-i`, `env --split-string -i`). `set -e`,
+  `set -euo pipefail`, `set -x`, `bash -c true`, `sh -n script.sh`, `env -S true` and `setpriv --help` stay
+  allowed. `patterns[38]` itself is unchanged.
+- `patterns[69]` (issue #958, round 1's audit, finding L2): an `npm_config_global` or `npm_config_location`
+  assignment, each letter in either case (`NPM_CONFIG_GLOBAL=true`), a subscript and `+=` included: npm reads
+  them as `--global` and `--location`.
+- `patterns[70]` (issue #978, finding S6): `dd` with an `of=` naming one of the files of `patterns[66]` or a path
+  under `~/.config/git/`, and `perl` with an `-i` in an option cluster behind up to four options (`perl -pi -e
+  ...`, `perl -i.bak ...`) and one of those paths later in its segment, the home spelled as for `patterns[66]`.
+- `patterns[71]` (issue #978, finding S6): `cp`, `mv` or `install` with a home directory alone as one operand (`~`,
+  `~/`, `$HOME`, `~<user>`) and an operand whose last component is one of the startup files or `.gitconfig`, in
+  either order and with up to eight words between them (`cp x/.bashrc ~/`, `cp -t ~ x/.bashrc`): a directory
+  target writes the file under its own name. `cp ~/.bashrc .scratch/` stays allowed.
+- `patterns[72]` (issue #978, finding S5): `ln` naming one of the files of `patterns[66]`, `~/.config/git` or a
+  path under it as any operand, a hard link's source included (`ln ~/.bashrc .scratch/rc`), since a write of
+  the link is a write of the file; `ln -s` of one is refused too, as a link the extension's write check would
+  follow anyway.
+- `patterns[73]` (issue #958, finding S3): `-exec`, `-execdir`, `-ok` or `-okdir` (find's) followed by `sudo`,
+  `apt`, `apt-get` or `pipx`, by path or quoted too (`find . -exec sudo true \;`).
+
+**The write and edit tools (issue #978).** The extension refuses a `write` or an `edit` under `~/go/pkg/mod` and
+`~/.cache/go-build` (the go command's module and build caches), of `~/.gitconfig` and under `~/.config/git`
+(git's global configuration), of `~/.bashrc`, `~/.profile`, `~/.bash_profile`, `~/.bash_login` and, since round
+1's audit of #958 (finding N1), `~/.bash_logout` (the shell startup and exit files), and under `~/go/bin` and
+`~/.local/bin` (finding S7: the directories every role's PATH searches before `/usr/local/go/bin` and `/usr/bin`,
+which the agents' user owns), as it refuses `~/.config/go`: through the path as written and through the path its
+links resolve to, a dangling link and a link inside a linked directory included, against both spellings of each
+guarded path. Each group has its own reason, which cites its issue. A `read` of each stays allowed, and so do
+lookalikes (`~/.bashrc_notes`, `~/.config/gitx/`, `~/gox/pkg/mod/`, `~/go/bin2/`), `~/.local/share/` and
+golangci-lint's cache beside the build cache (`~/.cache/shift2eu/golangci-lint`).
+
+A hard link has a path of its own, so neither its spelling nor its links name the file a write of it changes
+(round 1's audit, finding S5: the worktree and the home share one filesystem). When the target of a `write` or an
+`edit` exists, is a regular file and has more than one link, the extension compares its device and inode with
+those of every guarded file, `~/.config/go`'s entries and every entry directly under a guarded directory, and
+refuses a match for its group's reason. A stat failure other than ENOENT refuses the call. A hard link to an
+ordinary file stays allowed, and a file with one link costs no further stat.
+
+What stays out of reach:
+
+- An install word spelled loosely (`su''do`, `"apt"-get`, `g''o install`), which `patterns[63]` does not spell
+  letter by letter as `patterns[57]` does, an install or setter name built from expansions (`$x install`,
+  `G${x}OFLAGS`), an installer behind a wrapper the prefix does not list (`find -exec` behind `env` or another
+  wrapper too), and the candidates issue #958 did not decide (`doas`, `npx`, `python3 -m pip install`,
+  `gem install`, `brew reinstall`, `snap refresh`). A download fed to a shell through a here-string or a file
+  (`source /dev/stdin <<< "$(curl ...)"`, `curl -o x ... && sh x`).
+- The go caches written by command-line tools: no pattern names `~/go/pkg/mod` or `~/.cache/go-build`, since the
+  go command writes them itself on every build and `go clean -cache` and their reads must stay allowed, and a
+  `cp` or `tar` into them is one of too many writers to list. The hard-link check leaves their entries out too:
+  they hold hundreds of thousands of files. The same holds for `~/go/bin` and `~/.local/bin` on the command line
+  (`go build -o ~/go/bin/go ./x`, `cp x ~/.local/bin/git`): the extension guards only the file tools there.
+- A startup file or `.gitconfig` reached through a `cd` (`cd ~ && echo x >> .bashrc`), a variable or a parameter
+  expansion (`${HOME:-/h}/.bashrc`), a home climbed out of and back into (`~/../<user>/.bashrc`), `cp
+  --target-directory=~`, an editor, and `~/.git-credentials` (named on the issue, not decided).
+- The repository's own `.git/config` (round 1's audit, finding S8): every role of a unit shares one clone, so
+  `git config core.hooksPath /tmp/h`, `core.fsmonitor` or an alias with a `!` run in the next role's git, the
+  cross-role effect #978 refuses for `~/.gitconfig`. No rule here refuses it, since `make git-hooks` runs
+  `git config core.hooksPath .githooks` and must keep working and no narrow pattern was obvious; it is a follow-up
+  for the dispatcher.
+- The boundary for all of these is agents-host: an agents' user with no sudo and no writable global prefix, a
+  per-role or read-only module and build cache, PATH directories that are root-owned or searched after the
+  system's, and a root-owned git configuration and shell profile.
+
+### Round 2 of the review and audit (issues #958 and #978)
+
+One pattern is appended, `patterns[74]`, so every earlier index stays as cited; `patterns[64]`, `[66]` and `[70]`
+to `[72]` are widened or narrowed in place. Each passes the shape check with no new exception: an option cluster
+that names one letter (`-…l`, `-…i`) leaves that letter out of the run before it, so the two runs cannot split
+the same text, and each passes the node timing check.
+
+- `patterns[64]` (round 2's audit, finding L1): the pipe's sink is read behind up to two of `sudo`, `command`,
+  `exec`, `env`, `nice`, `nohup`, `xargs`, `timeout`, `stdbuf` and `setsid`, each with up to four options, numbers
+  or assignments (`| env bash`, `| nice -n 5 bash`, `| xargs -0 bash -c`, `| timeout 5 sh`, `| env A=1 bash`).
+  `| xargs -n1 echo` stays allowed.
+- `patterns[66]` and `patterns[72]` (finding N1): the command word `cp`, `mv`, `ln` or `install` starts at the
+  line's start or after a character that is neither a word character nor `-`, where it started at `\b`, so
+  `ls -ln ~/.bashrc` (a long listing) stays allowed and `/bin/ln`, `x && ln` and `$(ln` are still read.
+- `patterns[70]` (finding S3): `dd`'s `of=` may be quoted (`dd if=f 'of=~/.bashrc'`); `perl`'s `-i` cluster may
+  stand anywhere among up to eight words before and after it, digits in the cluster included (`perl -0777 -pi -e
+  ...`, `perl -pe ... -i ~/.bashrc`, `perl -I lib -pi -e 1 ~/.bashrc`). The cluster is lowercase, so
+  `perl -Mstrict -ne ...` stays allowed.
+- `patterns[71]` (finding S3): the home operand takes the dot segments of `patterns[66]`, so `cp x/.bashrc ~/.`,
+  `cp x/.bashrc ~/x/..` and `cp -t ~/. x/.bashrc` are refused as `cp x/.bashrc ~/` is.
+- `patterns[74]` (findings S2, issue #978): a hard link made by `ln`, `link`, or `cp` with an `l` in a cluster or
+  `--link` (before or after the operand), whose operand names, under a home spelled as for `patterns[66]`, a name
+  starting `.bash`, `.profile`, `.git` or `.config/g`, or any dotted top-level name holding a glob character
+  (`ln ~/.bash* /tmp/`, `cp -l ~/.git* .scratch/`, `ln ~/.config/g* /tmp/`, `ln ~/.c*/g* /tmp/`). `cp ~/.bashrc
+  .scratch/`, `cp -v ~/.bashrc .scratch/` and an `ln` of a repository path (`ln -s ../x .github/y`) stay allowed.
+  `link ~/.bashrc x` and `cp -l ~/.bashrc x` are refused because a bash write of the link (`echo x >> x`) writes
+  the startup file, which the extension's hard-link check, reading only the write and edit tools, never sees.
+
+The write and edit tools (round 2's review, finding 2, and audit, finding S1): a fourth guarded group holds
+`~/.local/state/dot-agent-deck/telemetry/bin` (the first entry of every role's PATH), `~/.local/share/claude` (the
+versions `~/.local/bin/claude` links to) and `~/.local/lib/node_modules` (the npm prefix where pi's `cli.js`, the
+target of `~/.local/bin/pi`, lives), with links followed and hard links compared as for the other groups. A write
+there replaces the program every role starts, and a changed `cli.js` could load without this extension. The rest
+of `~/.local/share` and `~/.local/lib` stays writable. These are a second layer: the real boundary for the agents'
+own programs is agents-host, which installs them root-owned and read-only for the agents' user.
+
+What stays out of reach, added to the list above:
+
+- A hard link deeper than one level under a guarded directory: the check compares only the guarded files and the
+  entries directly under each guarded directory, so a hard link to `~/.local/lib/node_modules/<pkg>/dist/x.js`
+  or `~/.local/share/claude/versions/<v>` is not compared (a write through its path or a symlink is refused).
+- The check-to-write race covers the hard-link check too: a bash `ln` made between the check's `stat` and the
+  tool's write is not seen, as a link made between the path check and the write is not.
+- A hard link made by a spelling `patterns[74]` does not read (a glob not starting with a dot, a variable, a
+  `cd` into the home, another tool such as `python3 -c 'os.link(...)'`) and then written by bash.
+- A download piped into a shell behind a wrapper the sink does not list (`| doas bash`, `| busybox sh`), or
+  through more than two wrappers.
+
+### Round 3 of the review and audit (issues #958 and #978)
+
+No pattern is added and no index moves; `patterns[64]` and `[74]` are widened in place, each with no new shape
+exception, and each passes the node timing check.
+
+- `patterns[64]`: any blank, a newline included, may follow the pipe (`curl x |` with `env bash` on the next
+  line; the text before the pipe still holds no newline), and a wrapper may be named by its path
+  (`| /usr/bin/env bash`), read with the same path run as the sink's own.
+- `patterns[74]`: the `cp` option that makes a link names `l` or `s` in a cluster (`cp -l`, `cp -s`, `cp -as`), or
+  is a long option starting `--l` or `--sy` (`--link`, `--l`, `--li`, `--symbolic-link`); the run before the
+  letter leaves out both `l` and `s`, so the two runs cannot split the same text. A symbolic link is refused for
+  the same reason as a hard link: a bash write of it writes the startup file.
+- The `perl` window of `patterns[70]` stays as round 2 recorded it: the `-i` cluster is read among up to eight words
+  before and after it, and a `-i` farther away is out of reach.

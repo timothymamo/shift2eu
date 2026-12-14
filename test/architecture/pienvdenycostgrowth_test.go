@@ -417,6 +417,23 @@ func TestPiPatternSuperLinearShapes(t *testing.T) {
 			why:     "the `?` of one class is a bounded run of two lengths, and beside a 513-length window it multiplies to 1026: under the limit of 4096 one start position's product of lengths stays a constant of the pattern, as one 512-byte run's 513 lengths do, so the small case of the shape is accepted (the list's `find` arm holds one, round 5's audit's finding; the limit is the maintainer's call, and the row pins where it stands)",
 		},
 		{
+			name:    "a non-capturing optional group of a bounded run after a bounded run",
+			pattern: `^[^a]{0,512}(?:[^a]{0,512})?$`,
+			why:     "the second bounded run stands in a non-capturing `?` group, `(?:[^a]{0,512})?`: the parser leaves no capture around it, so the group's body is the run itself and the group may be skipped or may consume exactly what the run holds, which makes the two runs one sequence around it as the substitution arm of patterns[62]'s `(...)?` groups are (round 6's audit, finding L1). A rule that reads a `?` group only when its body is a capture or a concat sees no second run and counts only the first run's 513 lengths, while one start position tries 513 times 513 splits of the text (issue #979)",
+			want:    []string{piPatternShapeMultipliedRuns},
+		},
+		{
+			name:    "a non-capturing optional bounded run after a run just over the limit",
+			pattern: `^[^a]{0,900}(?:[^a]{2,5})?$`,
+			why:     "the `?` over the bounded run `[^a]{2,5}` takes the run's four lengths and the empty one, five lengths in all, so the first run's 901 lengths beside them multiply to 4505, past the limit of 4096: a count that dropped the `?`'s empty length would read 4 and count 3604, which is under the limit and accepted (issue #979, round 1's review of #958, finding 5)",
+			want:    []string{piPatternShapeMultipliedRuns},
+		},
+		{
+			name:    "a non-capturing optional bounded run after a run under the limit",
+			pattern: `^[^a]{0,818}(?:[^a]{2,5})?$`,
+			why:     "819 lengths of the first run beside the 5 the `?` over `[^a]{2,5}` takes (0, 2, 3, 4 and 5) is 4095, at or under the limit of 4096, so the row pins the exact count from below too: a count of 6 would read 4914 and refuse it (issue #979, round 1's review of #958, finding 5)",
+		},
+		{
 			name:    "a bounded run and a bounded repeat of one class just over the limit",
 			pattern: `^[^a]{0,512}[^b]{0,8}$`,
 			why:     "513 lengths beside 9 is 4617, past the limit of 4096 lengths one start position may split a text into: the two runs' classes share every byte, so the split point between them is free and the engine tries each one, and the row is what keeps the limit from growing without a refused row to hold it",

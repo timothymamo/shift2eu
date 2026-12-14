@@ -2084,7 +2084,8 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
 - **`.claude/settings.json`, checked in.** Permission rules apply on top of the mode: an allow rule skips
   the check, and a deny rule refuses the action. The deny rules (`--no-verify`, force pushes,
   `git branch -D` and `--delete`, see CLAUDE.md rule 8; the commands that print the environment, `env`,
-  `printenv`, bare `set` and `export`, `export -p`, `declare`/`typeset -p`/`-x`, `compgen -v`/`-e`/`-A`,
+  `printenv`, also behind `command` or `command -p` (`command env`, `command printenv HOME`; `command -v env`
+  stays allowed, issue #989), bare `set` and `export`, `export -p`, `declare`/`typeset -p`/`-x`, `compgen -v`/`-e`/`-A`,
   `ps e*`, `make -p`/`--print-data-base`, the go command's hook flags `-exec`, `-toolexec` and `-vettool`
   and the linker's `-extld` and `-extar` (anywhere on a command line that holds `go `: with go named by its
   path, behind an assignment such as `X=1 go test`, behind `GOFLAGS`, and in their cheap shell spellings: a
@@ -2102,8 +2103,10 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   no exported variable from one call to the next, so the export rule is belt and braces for a chained
   command. A `GOFLAGS` a shell sets and exports with no `GOFLAGS=<hook>` and no `export` on the line is
   refused too (issue #955): any command whose text names `GOFLAGS` after `read `, `printf ... -v`,
-  `declare `, `typeset `, `local `, `eval ` or `xargs ` (`read GOFLAGS <<<"$F"`, `printf -v GOFLAGS -- "$F"`,
-  `declare -gx GOFLAGS="$F"`, `f(){ local -x GOFLAGS="$F"; ...; }`, `xargs -I{} env GOFLAGS={} go test`),
+  `declare `, `typeset `, `local `, `eval `, `xargs `, `mapfile `, `readarray ` or `getopts `
+  (`read GOFLAGS <<<"$F"`, `printf -v GOFLAGS -- "$F"`, `declare -gx GOFLAGS="$F"`,
+  `f(){ local -x GOFLAGS="$F"; ...; }`, `xargs -I{} env GOFLAGS={} go test`, `mapfile GOFLAGS < f`,
+  `getopts a GOFLAGS`; the last three issue #989),
   `GOFLAGS` as a loop variable (`for GOFLAGS` or `select GOFLAGS` followed by anything, a space, `;` or a
   newline: `for GOFLAGS in ...`, `for GOFLAGS; do`, whose values come from `"$@"`, exported under
   allexport; any text naming `for GOFLAGS` or `select GOFLAGS` is refused too, such as a commit message
@@ -2158,8 +2161,40 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   `/run/user/<uid>/systemd` (any spelling of the uid), `$XDG_RUNTIME_DIR/systemd` (also
   `"$XDG_RUNTIME_DIR"/systemd`, a quote before the slash: Claude Code by its glob, pi by its pattern) or
   `environment.d`, and editing or writing `~/.config/systemd/`, `~/.local/share/systemd/`, `/run/user/`,
-  `/var/run/user/` (the same directory through the `/var/run` symlink) or `~/.config/environment.d/`, see
-  CLAUDE.md rule 3 and
+  `/var/run/user/` (the same directory through the `/var/run` symlink) or `~/.config/environment.d/`; for
+  CLAUDE.md rule 11 (issue #958), the installs at a command's start or behind a path (`apt`, `apt-get`,
+  `dpkg -i`/`--install`, `snap install`, `brew install`/`upgrade`, `go install`, also `go -C <dir> install`
+  and after `;`, `&&` or `||`, a global `npm` install with `-g`, `--global` or `--location=global`, or an
+  `npm_config_global` or `npm_config_location` variable in either case, `pip install`, `pip3 install`,
+  `pipx` in any use and `cargo install`), `sudo` in any use (at the start, by its path, after `;`, `&&`,
+  `||` or a pipe, in a substitution, behind `command`, `exec`, `nohup`, `nice`, `time`, `timeout`, `xargs`
+  or `sh -c`, and behind find's `-exec`, `-execdir`, `-ok` or `-okdir`), a pipe into `sh`, `bash` or
+  `source`, also behind `env`, `nice`, `nohup`, `xargs`, `timeout`, `stdbuf` or `setsid` (`| env bash`), a
+  bare `sh` or `bash` reading standard input, `sh`/`bash`/`source`/`.` of a `<(curl ...)` or
+  `<(wget ...)`, as an operand or redirected (`bash < <(curl ...)`), `sh -c "$(curl ...)"`, and `eval` of a
+  `$(curl ...)` or `$(wget ...)` (a wrapper other than `env` named by its path, `| /usr/bin/nice bash`, is
+  out of reach in Claude; pi reads it); `go get`, `go run pkg@version`, `npm view`, `npm pack`, `dpkg -l`,
+  `apt-cache`, `sh -n`, `curl ... | jq`, `curl ... | sha256sum` and every make target stay allowed; and, for
+  issue #978, the paths every role shares: `git config` with `--global` or `--system`, or `-f`/`--file`
+  naming `.gitconfig` or `.config/git`, a `GIT_CONFIG_GLOBAL=` or `GIT_CONFIG_SYSTEM=` assignment, a
+  redirect, `tee`, `sed -i`, `cp`, `mv`, `install`, `dd of=` or `perl -i` naming `.gitconfig`,
+  `.config/git`, `.bashrc`, `.profile`, `.bash_profile`, `.bash_login` or `.bash_logout`, an `ln` (as a
+  command word, so `ls -ln ~/.bashrc` stays allowed), `link`, `cp -l` or `cp --link` naming a name that starts
+  `.bash`, `.profile`, `.gitconfig` or `.config/g`, or `.git` after the home (`ln ~/.bash* /tmp/`, a glob
+  included; an `ln` after a quote too, `bash -c "ln ~/.bashrc x"`, by the 12 rules `Bash(*"ln *<name>*)` and
+  `Bash(*'ln *<name>*)`; these rules read one line, so an `ln` starting a second line is out of reach), and editing or writing `~/go/pkg/mod/`, `~/.cache/go-build/`, `~/.gitconfig`, `~/.config/git/`,
+  `~/.bashrc`, `~/.profile`, `~/.bash_profile`, `~/.bash_login`, `~/.bash_logout`, `~/go/bin/`,
+  `~/.local/bin/`, `~/.local/state/dot-agent-deck/telemetry/bin/` (the first PATH entry),
+  `~/.local/share/claude/` or `~/.local/lib/node_modules/` (where the `claude` and `pi` that `~/.local/bin`
+  links to live) with the file tools (`git config core.hooksPath .githooks`, `git config --get user.name`,
+  `cat ~/.bashrc` and `go clean -cache` stay allowed). These file rules are lexical: a hard link to a guarded
+  file made some way no rule reads (a variable, `cd ~ && ln .b?shrc /tmp/h`, a glob with no guarded prefix, another tool) and then
+  written with the file tools is out of reach in Claude Code, where pi's extension compares device and inode.
+  So is a symlink made with `cp -s` (or `cp ... -s`) and a glob that keeps the guarded prefix
+  (`cp -s ~/.bash* .scratch/`, `~/.prof*`, `~/.git*`, `~/.config/g*`), then written through by a redirect
+  (pi reads it).
+  The real boundary for the agents' own programs and these files is agents-host (root-owned, read-only for the
+  agents' user); see CLAUDE.md rule 3 and
   [ADR 0044](adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)) and the allow rules
   that name no path (the fixed `make` targets, `go test/build/vet`, `golangci-lint run`,
   `dot-agent-deck work-done`, web search and the provider documentation sites) live here, so every checkout
@@ -2233,7 +2268,21 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   later `-S` and `- ` (`go env GOPATH && git log -S foo -- docs/`), any text holding `--reset-env`
   (`rg -- --reset-env docs/`), any text holding `setpriv ` and later `--res`
   (`man setpriv | grep -- --res`), and any text holding `XDG_CONFIG_HOME` and later a `=`, also in a later
-  command (`rg XDG_CONFIG_HOME docs/ && go test -run=TestX ./...`); `go env -json`, `go env -json GOENV`,
+  command (`rg XDG_CONFIG_HOME docs/ && go test -run=TestX ./...`); and, for issues #958 and #978, a line
+  that pipes anything into `sh` or `bash` (`cat x.sh | bash`), any text holding `sh -c ` and later `sudo `
+  (`git commit -m "bash -c: no sudo here"`), any text holding `cp ` or `mv ` and later a startup
+  file's name or git's configuration (`cp ~/.bashrc .scratch/`, `cp ~/.gitconfig .scratch/`, reads), any text
+  holding `perl ` and later `-`, an `i` and such a name, any text holding `install ` or `dd ` and `of=` before
+  such a name (`rg -n 'install .bashrc' docs/`), any text holding `link ` before such a name (`unlink`), a
+  `cp` with a `-` and an `l` before such a name, an `ln` of a repository file named `.bash...` or
+  `.profile...`, a `>` anywhere before `.profile` or `.bashrc`, the reads `git config --global --get` and
+  `--list`, `npm` with `-g` on any subcommand (`npm ls -g`), any text naming `npm_config_global` or
+  `npm_config_location`, any text holding `| source ` or `|source ` (`rg -n 'x | source y' docs/`), and a
+  pipe into `env`, `nice`, `nohup`, `xargs`, `timeout`, `stdbuf`, `setsid` or a word ending in `/env`
+  (`| /usr/bin/env bash`, the three `Bash(*|*/env ...)` rules) with `bash` later, or a word ending in `sh`
+  followed by a space or the line's end (`find . | xargs grep -l bash`); the pipe rules read one line, so a
+  newline after the pipe is out of reach in Claude (pi reads it);
+  `go env -json`, `go env -json GOENV`,
   `find . -type f -exec wc -c {} +` and `find . -name '*.go' -exec grep -c GOENV {} +` stay allowed.
   Run the same test or build through
   `make` or rewrite the pattern, and pass such text by file: `git commit -F <file>`,
@@ -2289,12 +2338,29 @@ a brace expansion or written with ANSI-C or locale quoting (`{env,}`, `$'en'v`, 
 a go command's hook flags (`-exec`, `-toolexec`, `-vettool`, the linker's `-extld` and `-extar`), carried by GOFLAGS
 too, behind an escaped separator such as `\|` too, and the writers of its environment file (`go env -w`,
 `go env -u`, its directory `~/.config/go` named on a command line, a read included, `$(go env GOENV)` with the go
-command behind up to eight blanks of other words too (a doubled blank counts twice), `go env GOENV` piped on, behind a redirection such as `2>&1` too, an assignment to
+command behind up to nine other words too, up to eight blanks between two of them (issue #979), `go env GOENV` piped on, behind a redirection such as `2>&1` too, an assignment to
 `GOENV` or `XDG_CONFIG_HOME`, its text in a search too; issue #957; a path bash assembles at run time, by a `cd`, a
 glob, a link, an archive or a hard link, or holds elsewhere, in a file or a filtered `go env` listing, stays open,
-and the fix for that class is a root-owned env file from agents-host), a write or edit tool call under
-`~/.config/go` or a systemd user directory, through a link to one too, a dangling link included, one inside a
-directory reached through a link too (a guarded directory that cannot be resolved is read as written),
+and the fix for that class is a root-owned env file from agents-host), the `GOFLAGS`, `GOENV` and
+`XDG_CONFIG_HOME` setters that name no assignment (`read`, `printf -v`, `declare`, `local`, `eval`, `xargs`, a
+loop, `mapfile`, `readarray`, `getopts` or `unset` naming one, `GOFLAGS+=`, `${GOFLAGS:=...}`, `env -u GOENV`,
+allexport in `set -a`, `set -o allexport`, `sh -a` and `BASH_ENV`, `setpriv --reset-env`, `env -S-i` and
+`env --split-string=-i`, and a `GOENV[0]=` subscript; issue #980), the installs and `sudo` of CLAUDE.md rule 11
+at a command's start, behind a wrapper, a path, a quote or find's `-exec` (issue #958), a download piped or
+redirected into a shell or `source` (behind `env`, `nice`, `nohup`, `xargs`, `timeout`, `stdbuf` or `setsid` too,
+one named by its path, `| /usr/bin/env bash`, and with a newline after the pipe),
+or run by `eval`, git's global or system configuration written by
+`git config`, and a redirect, `tee`, `sed -i`, `cp`, `mv`, `ln`, `install`, `dd of=` or `perl -i` into a shell
+startup file, `~/.bash_logout`, `~/.gitconfig` or `~/.config/git` (the home spelled `~`, `~<user>`, `$HOME` or
+by its path, with `.` and `x/..` segments too), a `cp`, `mv` or `install` of such a file into the home directory
+itself, and an `ln`, `link`, `cp -l`, `cp --link`, `cp -s` or `cp --symbolic-link` naming one, a glob of one included (`ln ~/.bash* /tmp/`;
+`ls -ln ~/.bashrc` stays allowed; issue #978), a write or edit tool call under `~/.config/go`, a systemd user
+directory, `~/go/pkg/mod`, `~/.cache/go-build`, `~/.gitconfig`, `~/.config/git`, a shell startup or exit file
+(`~/.bashrc`, `~/.profile`, `~/.bash_profile`, `~/.bash_login`, `~/.bash_logout`; issue #978), `~/go/bin`,
+`~/.local/bin`, `~/.local/state/dot-agent-deck/telemetry/bin`, `~/.local/share/claude` or
+`~/.local/lib/node_modules` (issue #958; the real boundary for the agents' own programs is agents-host), through a link to one too, a dangling link included, one inside a
+directory reached through a link too (a guarded directory that cannot be resolved is read as written), and
+through a hard link to one of those files,
 and a file tool call on a path
 under `/proc` or `~/.config/dot-agent-deck`, or naming `daemon.env` or that directory
 ([ADR 0044](adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)). That refusal

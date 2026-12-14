@@ -297,10 +297,10 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 		"cp /tmp/e \"$(\n go env GOENV)\"",
 		"go env GOENV | xargs cp /tmp/e",
 		"go env GOENV | xargs -I{} cp /tmp/e {}",
-		// The substitution arm's blank budget, refused side (round 6 of issue #957): the arm reads up to nine runs
-		// joined by up to eight blanks, so eight blanks - nine words - between the `$(` and the go word are read, and
-		// the `go env GOENV` behind them is the printer the copy reads the path from. The tenth word needs a ninth
-		// blank, and that row is in the accepted limits below.
+		// The substitution arm's word budget, refused side (round 6 of issue #957, issue #979): the arm reads up to
+		// nine words, each join between two of them up to eight blanks, so nine words between the `$(` and the go
+		// word are read, and the `go env GOENV` behind them is the printer the copy reads the path from. The tenth
+		// word needs a ninth join, and that row is in the accepted limits below.
 		"cp /tmp/e $(a b c d e f g h i go env GOENV)",
 		// The go command's own options, up to the four both arms read (round 6 of issue #957): each is an option and
 		// at most one unquoted value, so four options before `env` are read, and the arms' options are the shape
@@ -348,6 +348,66 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 		`go test "-exec=x"`,
 		"go list -toolexec=x",
 		"go generate -toolexec=x",
+		// The setters of GOFLAGS and GOENV that name no assignment (issue #980, mirroring PR #964 and PR #988): a
+		// builtin, a loop variable, a runner or the allexport setting gives the variable a value and the export
+		// attribute without a `GOFLAGS=` or a `GOENV=` on the line, so a later allowed go command reads it from the
+		// environment exactly as it reads the assignment. Each row is the spelling the Claude Code rules of those two
+		// pull requests refuse, read through this list's own matcher and in both roles' shared list (issue #980).
+		"printf -v GOFLAGS %s -x",
+		"read GOFLAGS < f",
+		"read -r GOFLAGS < f",
+		"read GO''FLAGS < f",
+		"read G\\OFLAGS < f",
+		"printf -v \"GOFLAGS\" %s x",
+		"declare -x GOFLAGS=-x",
+		"typeset -x GOFLAGS=-x",
+		"local -x GOFLAGS=-x",
+		"declare GOFLAGS=-x",
+		"GOFLAGS+=-x",
+		": ${GOFLAGS:=-x}",
+		"eval GOFLAGS=-x",
+		"echo -x | xargs env GOFLAGS",
+		"for GOFLAGS in -x; do go test; done",
+		"select GOFLAGS in -x; do break; done",
+		"mapfile GOFLAGS < f",
+		"readarray GOFLAGS < f",
+		"getopts a GOFLAGS",
+		// allexport exports every assignment after it, in the spellings the shell has for the setting (issue #980,
+		// PR #964): the short flag, the long name, the quoted option, a child shell started with the flag, and a
+		// BASH_ENV file that turns it on before the command runs.
+		"set -a",
+		"set -o allexport",
+		"set '-a'",
+		"sh -a -c x",
+		"bash -ac x",
+		"BASH_ENV=f bash x",
+		// The removals and the relocation the #980 comment names: a shell that drops GOENV leaves the go command
+		// reading its default file, and XDG_CONFIG_HOME moves that file, so neither needs a GOENV assignment. The
+		// glued `env -S` form is the same clearing as the spaced one, and setpriv accepts its flag cut short.
+		"unset GOENV",
+		"env -u GOENV go test",
+		"env -uGOENV go test",
+		"env --unset=GOENV go test",
+		"unset XDG_CONFIG_HOME",
+		"env -u XDG_CONFIG_HOME go test",
+		"XDG_CONFIG_HOME=/tmp/x go test",
+		"setpriv --reset-env go test",
+		"setpriv --res go test",
+		"env -S'-i go test'",
+		"env -S-i go test",
+		// The spaced spelling of the same clearing (issue #958's audit, finding L1): `--split-string=-i` is the long form
+		// of `-S-i`, and it drops the tester's marker exactly as the glued short one does.
+		"env --split-string=-i true",
+		"env --split-string -i true",
+		// The subscript assignment of GOENV (issue #958's audit, finding L3): bash reads `GOENV[0]=` as an assignment to
+		// the scalar, so the value reaches every child the name is exported to as plainly as `GOENV=` does, while the
+		// pattern that reads a name followed by `=` alone sees neither.
+		"GOENV[0]=/tmp/e go test ./...",
+		// The same setter builtins for GOENV, where this list had none (issue #980, PR #988).
+		"printf -v GOENV %s x",
+		"read GOENV < f",
+		"declare -x GOENV=-x",
+		"mapfile GOENV < f",
 		// The accepted false refusal of the assignment's own text (round 3's review, finding S): the pattern that holds
 		// GOENV and XDG_CONFIG_HOME assignments refuses any text that spells one, and a search for that text spells it
 		// as surely as an assignment does. Anchoring the pattern at a command's start would let `env 'GOENV=...'` and
@@ -432,6 +492,28 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 		// file - only `go env` prints the path - and the command stays allowed, while the substitution's go word with
 		// `env` right after it is refused above.
 		"cp /tmp/e $(go run x env GOENV)",
+		// The ordinary commands the GOFLAGS and GOENV setters of issue #980 must leave alone: reads of the two
+		// variables, a read loop and a `printf -v` of another name, a declare of an ordinary variable, the shell
+		// options the roles run (none of them allexport), a child shell, a syntax check, a harmless `env -S` and
+		// setpriv's help, and a loop over ordinary values. A pattern written for a setter names the variable or the
+		// setting itself, so a pattern widened to a builtin's own name or to every `set -` option fails here instead
+		// of stopping the agents' work.
+		`echo "$GOFLAGS"`,
+		// The documented edge of ADR 0044's GOFLAGS arm (issue #980's review, finding 4): `export X="$GOFLAGS"` gives a
+		// value to X and only reads GOFLAGS, so it is no assignment to the variable a go command would read, and the arm
+		// reads the name before the `=` alone. The row pins the verdict the ADR states.
+		`export X="$GOFLAGS"`,
+		"read -r line < f",
+		"printf -v out %s x",
+		"declare -a arr",
+		"set -e",
+		"set -euo pipefail",
+		"set -x",
+		"bash -c true",
+		"sh -n script.sh",
+		"env -S true",
+		"setpriv --help",
+		"for f in a b; do echo $f; done",
 	}
 
 	// The one answer the list gives that is not a judgment on the command but the bound every pattern of a linear shape
@@ -503,12 +585,12 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 		// table with the ADR's list amended.
 		"go env 'x;y' GOENV | xargs cp /tmp/e",
 		"cp /tmp/e $(go env '(' GOENV)",
-		// The substitution arm's blank budget (round 6 of issue #957; ADR 0044's "stays open" list, which names it):
-		// the arm reads up to nine runs between the `$(` and the go word, joined by up to eight blanks, so a
-		// substitution that puts nine words before the go word - eight blanks between them - is still refused, while
-		// one that puts ten or more there, where any of them could be a package or a value, is not: the blanks are
-		// what the arm counts, so a ninth blank hides the `go env GOENV` the substitution holds from every pattern of
-		// a linear shape, and a doubled blank counts twice. Bash runs the go command all the same and hands the copy
+		// The substitution arm's word budget (round 6 of issue #957, issue #979; ADR 0044's "stays open" list, which
+		// names it): the arm reads up to nine words between the `$(` and the go word, each join between two of them up
+		// to eight blanks, so a substitution that puts nine words before the go word is still refused, while one that
+		// puts ten or more there, where any of them could be a package or a value, is not: the words are what the arm
+		// counts, so a tenth word hides the `go env GOENV` the substitution holds from every pattern of a linear
+		// shape, and a doubled blank is one join. Bash runs the go command all the same and hands the copy
 		// the path it prints. Ten words before the go word is that first spelling the arm does not read; the budget is
 		// the bound of a shape the check accepts, so this row stays allowed and pins it as finding E's 600 bytes do:
 		// a later rewrite that does refuse the command moves its row to the refused table consciously, with ADR
@@ -568,7 +650,7 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 			}
 
 			if diff := cmp.Diff([]string{}, leftAlone); diff != "" {
-				t.Errorf("the %s role's lists of %s leave the commands below alone, and the refused table of issue #957 pins them as refused (+left alone):\n%s\nEach of them runs a program of the go command's choosing - -exec, -toolexec, -vettool, and the linker's -extld and -extar behind -ldflags, on the go command named plainly, by its path, behind an assignment, in the shell's own spellings of the flag (a quote hugging it, quoted whole, split by empty quotes or a backslash, a brace expansion, an ANSI-C quote, a backslash-newline or a quoted separator in the segment before it) and through a GOFLAGS value - or writes the go command's environment file, through `go env -w`, `go env -u` (behind go's -C and the go command's path too, and carried by GOFLAGS), through the shell's tee, redirect and cp, through a path a dot segment, a quote or a backslash builds, or by moving the file with a GOENV or an XDG_CONFIG_HOME assignment, and every one of them reaches the environment's keys under an allow rule written for the go command's own work (issue #937, issue #957)",
+				t.Errorf("the %s role's lists of %s leave the commands below alone, and the refused table of issue #957 pins them as refused (+left alone):\n%s\nEach of them runs a program of the go command's choosing - -exec, -toolexec, -vettool, and the linker's -extld and -extar behind -ldflags, on the go command named plainly, by its path, behind an assignment, in the shell's own spellings of the flag (a quote hugging it, quoted whole, split by empty quotes or a backslash, a brace expansion, an ANSI-C quote, a backslash-newline or a quoted separator in the segment before it) and through a GOFLAGS value - or writes the go command's environment file, through `go env -w`, `go env -u` (behind go's -C and the go command's path too, and carried by GOFLAGS), through the shell's tee, redirect and cp, through a path a dot segment, a quote or a backslash builds, or by moving the file with a GOENV or an XDG_CONFIG_HOME assignment, and every one of them reaches the environment's keys under an allow rule written for the go command's own work (issue #937, issue #957, issue #980)",
 					role.name, piEnvDenyListPath, diff)
 			}
 
@@ -581,7 +663,7 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 			}
 
 			if diff := cmp.Diff([]string{}, refusedAnyway); diff != "" {
-				t.Errorf("the %s role's lists of %s refuse the commands below, which the allowed table of issue #957 pins as allowed, with the lists that match them (+refused by):\n%s\nEach of them is an ordinary test, build, read or make the roles run in every task, or an accepted limit of the patterns' own shape (600 bytes in one argument, ADR 0044's stays-open list), so a pattern that reaches one of them stops the agent's work rather than a program of its choosing: the hook flags are named with the dash they carry, `-exec`, so that a test name or a package path holding their letters (`go test -run 'TestX/no-exec'`, `go test ./foo-exec/...`) stays allowed, and the writers' rule reads the go command's flag rather than every word after `env` (issue #937, issue #957)",
+				t.Errorf("the %s role's lists of %s refuse the commands below, which the allowed table of issue #957 pins as allowed, with the lists that match them (+refused by):\n%s\nEach of them is an ordinary test, build, read or make the roles run in every task, or an accepted limit of the patterns' own shape (600 bytes in one argument, ADR 0044's stays-open list), so a pattern that reaches one of them stops the agent's work rather than a program of its choosing: the hook flags are named with the dash they carry, `-exec`, so that a test name or a package path holding their letters (`go test -run 'TestX/no-exec'`, `go test ./foo-exec/...`) stays allowed, and the writers' rule reads the go command's flag rather than every word after `env` (issue #937, issue #957, issue #980)",
 					role.name, piEnvDenyListPath, diff)
 			}
 		})
