@@ -292,6 +292,8 @@ func checkCases(t *testing.T) []checkCase {
 
 	projectPath := "          path: project\n"
 
+	fakeIntegrityLine := "          CLAUDE_CODE_PIN_INTEGRITY: sha512-" + strings.Repeat("A", 86) + "==\n"
+
 	return []checkCase{
 		{
 			name:  "the project checkout given a pull request ref",
@@ -1171,6 +1173,145 @@ func checkCases(t *testing.T) []checkCase {
 				"      - name: Check which agent-ci commit was called\n        if: steps.app.outputs.token != ''\n        env:\n"),
 			rule:  "secret-before-build",
 			lines: markerLines("        if: steps.app.outputs.token != ''\n"),
+		},
+
+		// Security audit of fe2a395a (review round 3): each new case's marker
+		// line is caught only by the rule it pins, with no git, jq or other
+		// command for a neighbouring rule to see.
+		{
+			name: "a run that echoes GITHUB_HEAD_REF",
+			doc: changed("          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n",
+				"          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n"+
+					"          echo \"${GITHUB_HEAD_REF}\"\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          echo \"${GITHUB_HEAD_REF}\"\n"),
+		},
+		{
+			name: "a run that echoes bare GITHUB_HEAD_REF",
+			doc: changed("          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n",
+				"          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n"+
+					"          echo $GITHUB_HEAD_REF\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          echo $GITHUB_HEAD_REF\n"),
+		},
+		{
+			name: "a run that echoes lower-case github_head_ref",
+			doc: changed("          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n",
+				"          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n"+
+					"          echo \"${github_head_ref}\"\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          echo \"${github_head_ref}\"\n"),
+		},
+		{
+			name: "a run that reads GITHUB_EVENT_PATH with python3",
+			doc: changed("          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n",
+				"          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n"+
+					"          python3 -c 'import sys; print(open(sys.argv[1]).read())' \"$GITHUB_EVENT_PATH\"\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          python3 -c 'import sys; print(open(sys.argv[1]).read())' \"$GITHUB_EVENT_PATH\"\n"),
+		},
+		{
+			name: "a run that echoes GITHUB_BASE_REF",
+			doc: changed("          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n",
+				"          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n"+
+					"          echo \"$GITHUB_BASE_REF\"\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          echo \"$GITHUB_BASE_REF\"\n"),
+		},
+		{
+			name: "a run that downloads the head ref from codeload",
+			doc: changed("          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n",
+				"          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n"+
+					"          curl -sL \"https://codeload.github.com/${GITHUB_REPOSITORY}/tar.gz/${GITHUB_HEAD_REF}\" | tar -xz -C agent-ci --strip-components=1\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          curl -sL \"https://codeload.github.com/${GITHUB_REPOSITORY}/tar.gz/${GITHUB_HEAD_REF}\" | tar -xz -C agent-ci --strip-components=1\n"),
+		},
+		{
+			name: "a bare github context in an early step's env",
+			doc: changed("          CALLED_SHA: ${{ job.workflow_sha }}\n",
+				"          CALLED_SHA: ${{ job.workflow_sha }}\n          HEADCTX: ${{ github }}\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          HEADCTX: ${{ github }}\n"),
+		},
+		{
+			name:  "agent-ci's checkout given a capitalised REF beside ref",
+			doc:   changed("          ref: ${{ job.workflow_sha }}\n", "          ref: ${{ job.workflow_sha }}\n          REF: main\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          REF: main\n"),
+		},
+		{
+			name:  "agent-ci's checkout given a capitalised Repository beside repository",
+			doc:   changed("          repository: ${{ job.workflow_repository }}\n", "          repository: ${{ job.workflow_repository }}\n          Repository: example/agent-ci\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          Repository: example/agent-ci\n"),
+		},
+		{
+			name: "the build step with a shell",
+			doc: changed("      - name: Build the reviewer from agent-ci\n        working-directory: agent-ci\n",
+				"      - name: Build the reviewer from agent-ci\n        working-directory: agent-ci\n        shell: bash -c 'true' {0}\n"),
+			rule:  "secret-before-build",
+			lines: markerLines("        shell: bash -c 'true' {0}\n"),
+		},
+		{
+			name: "the build step with continue-on-error",
+			doc: changed("      - name: Build the reviewer from agent-ci\n        working-directory: agent-ci\n",
+				"      - name: Build the reviewer from agent-ci\n        working-directory: agent-ci\n        continue-on-error: true\n"),
+			rule:  "secret-before-build",
+			lines: markerLines("        continue-on-error: true\n"),
+		},
+		{
+			name: "the build step with an extra env key GOWORK",
+			doc: changed("          GOTOOLCHAIN: local\n",
+				"          GOTOOLCHAIN: local\n          GOWORK: off\n"),
+			rule:  "secret-before-build",
+			lines: markerLines("          GOWORK: off\n"),
+		},
+		{
+			name: "the install step with if: false",
+			doc: changed("      - name: Install the Claude Code CLI\n",
+				"      - name: Install the Claude Code CLI\n        if: false\n"),
+			rule:  "secret-before-build",
+			lines: markerLines("        if: false\n"),
+		},
+		{
+			name: "the install step with a shell",
+			doc: changed("      - name: Install the Claude Code CLI\n",
+				"      - name: Install the Claude Code CLI\n        shell: bash\n"),
+			rule:  "secret-before-build",
+			lines: markerLines("        shell: bash\n"),
+		},
+		{
+			name: "the install step with a literal CLAUDE_CODE_PIN_INTEGRITY",
+			doc: changed("          CLAUDE_CODE_PIN_INTEGRITY: ${{ steps.claude-code-pin.outputs.integrity }}\n",
+				fakeIntegrityLine),
+			rule:  "secret-before-build",
+			lines: markerLines(fakeIntegrityLine),
+		},
+		{
+			name: "a disabled fake install before a secret-holding step and the real install",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				const fakeInstall = "      - name: Fake install\n" +
+					"        if: false\n" +
+					"        env:\n" +
+					"          CLAUDE_CODE_PIN_VERSION: ${{ steps.claude-code-pin.outputs.version }}\n" +
+					"          CLAUDE_CODE_PIN_INTEGRITY: ${{ steps.claude-code-pin.outputs.integrity }}\n" +
+					"        run: agent-ci/.github/scripts/install-claude-code.sh \"${RUNNER_TEMP}/claude-code\" \"@anthropic-ai/claude-code-linux-x64@${CLAUDE_CODE_PIN_VERSION}\" \"${CLAUDE_CODE_PIN_INTEGRITY}\"\n"
+
+				doc := mutate(t, src,
+					"      - name: Read the Claude Code pin\n        id: claude-code-pin\n        run: |\n",
+					fakeInstall+"      - name: Read the Claude Code pin\n        id: claude-code-pin\n        run: |\n")
+
+				return mutate(t, doc,
+					"      - name: Read the Claude Code pin\n        id: claude-code-pin\n        run: |\n",
+					"      - name: Read the Claude Code pin\n        id: claude-code-pin\n        env:\n          EARLY_SECRET: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n        run: |\n")
+			},
+			rule: "secret-before-build",
+			lines: markerLines(
+				"        if: false\n",
+				"          EARLY_SECRET: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n",
+			),
 		},
 	}
 }
