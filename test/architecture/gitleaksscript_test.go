@@ -2,6 +2,7 @@ package architecture_test
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -288,12 +289,41 @@ func TestGitleaksScriptPassesTheRepositoryConfig(t *testing.T) {
 }
 
 // gitleaksWorkflowCommand matches a workflow line that runs gitleaks in one of
-// its scanning subcommands.
-var gitleaksWorkflowCommand = regexp.MustCompile(`\bgitleaks["']?\s+(git|stdin)\b`)
+// its scanning subcommands, the ones that report findings: git, stdin, dir,
+// detect and protect. A line that runs dev/gitleaks.sh is no such line: the
+// script runs gitleaks itself and passes --config (issue #975).
+var gitleaksWorkflowCommand = regexp.MustCompile(`\bgitleaks["']?\s+(git|stdin|dir|detect|protect)\b`)
 
 // gitleaksConfigOption matches a --config option and its value, as a separate
 // word or with =, quoted or not.
 var gitleaksConfigOption = regexp.MustCompile(`--config(?:=|\s+)["']?([^\s"']+)`)
+
+// gitleaksWorkflowProblems returns one problem per line of the workflow document
+// name that runs gitleaks in a scanning subcommand without --config naming the
+// repository's dev/gitleaks.toml (issue #975), and nothing when every line does.
+// It runs on a whole document's text, so the test can feed it invented lines as
+// well as the workflows' own.
+func gitleaksWorkflowProblems(name, document string) []string {
+	var problems []string
+
+	for i, raw := range strings.Split(document, "\n") {
+		line := strings.TrimSpace(raw)
+		if strings.HasPrefix(line, "#") || !gitleaksWorkflowCommand.MatchString(line) {
+			continue
+		}
+
+		option := gitleaksConfigOption.FindStringSubmatch(line)
+
+		switch {
+		case option == nil:
+			problems = append(problems, fmt.Sprintf("%s line %d runs gitleaks without --config:\n  %s\nwant --config naming the repository's dev/gitleaks.toml so the post-quantum age key rule is loaded (issue #975)", name, i+1, line))
+		case !namesRepositoryGitleaksConfig(option[1]):
+			problems = append(problems, fmt.Sprintf("%s line %d runs gitleaks with --config %q, want the repository's dev/gitleaks.toml, as dev/gitleaks.toml or ${GITHUB_WORKSPACE}/dev/gitleaks.toml (issue #975):\n  %s", name, i+1, option[1], line))
+		}
+	}
+
+	return problems
+}
 
 // TestScheduledAuditWorkflowPassesGitleaksTheRepositoryConfig pins that every
 // gitleaks command line of .github/workflows/scheduled-security-audit.yml, the
@@ -306,41 +336,121 @@ func TestScheduledAuditWorkflowPassesGitleaksTheRepositoryConfig(t *testing.T) {
 
 	document := string(readRepositoryFile(t, auditWorkflow))
 	seen := map[string]bool{}
-	invocations := 0
 
-	for i, raw := range strings.Split(document, "\n") {
-		line := strings.TrimSpace(raw)
-		if strings.HasPrefix(line, "#") || !gitleaksWorkflowCommand.MatchString(line) {
-			continue
-		}
-
-		invocations++
-
-		match := gitleaksWorkflowCommand.FindStringSubmatch(line)
-		if len(match) > 1 {
-			seen[match[1]] = true
-		}
-
-		option := gitleaksConfigOption.FindStringSubmatch(line)
-		if option == nil {
-			t.Errorf("%s line %d runs gitleaks without --config:\n  %s\nwant --config naming the repository's dev/gitleaks.toml so the post-quantum age key rule is loaded (issue #975)", auditWorkflow, i+1, line)
-
-			continue
-		}
-
-		if !namesRepositoryGitleaksConfig(option[1]) {
-			t.Errorf("%s line %d runs gitleaks with --config %q, want the repository's dev/gitleaks.toml, as dev/gitleaks.toml or ${GITHUB_WORKSPACE}/dev/gitleaks.toml (issue #975):\n  %s", auditWorkflow, i+1, option[1], line)
-		}
+	for _, problem := range gitleaksWorkflowProblems(auditWorkflow, document) {
+		t.Error(problem)
 	}
 
-	if invocations == 0 {
-		t.Fatalf("%s holds no gitleaks git or gitleaks stdin command line, want the history scan and the stdin scan", auditWorkflow)
+	for _, raw := range strings.Split(document, "\n") {
+		line := strings.TrimSpace(raw)
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+
+		if match := gitleaksWorkflowCommand.FindStringSubmatch(line); match != nil {
+			seen[match[1]] = true
+		}
 	}
 
 	for _, sub := range []string{"git", "stdin"} {
 		if !seen[sub] {
 			t.Errorf("%s holds no `gitleaks %s` command line, want the history scan and the publish job's stdin scan", auditWorkflow, sub)
 		}
+	}
+}
+
+// TestWorkflowScansPassGitleaksTheRepositoryConfig extends
+// TestScheduledAuditWorkflowPassesGitleaksTheRepositoryConfig to every workflow:
+// any gitleaks run in any scanning subcommand, in any .github/workflows/*.yml,
+// must pass --config naming dev/gitleaks.toml, because a run without it scans
+// under gitleaks' embedded defaults alone and would not refuse a post-quantum
+// age private key (issue #975). CI's history scan runs dev/gitleaks.sh, which
+// passes the flag itself; TestGitleaksScriptPassesTheRepositoryConfig pins that.
+func TestWorkflowScansPassGitleaksTheRepositoryConfig(t *testing.T) {
+	t.Parallel()
+
+	dir := filepath.Join(repositoryRoot(t), ".github", "workflows")
+
+	dirents, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read .github/workflows: %v", err)
+	}
+
+	workflows := 0
+
+	for _, dirent := range dirents {
+		if dirent.IsDir() || !strings.HasSuffix(dirent.Name(), ".yml") {
+			continue
+		}
+
+		workflows++
+
+		name := path.Join(".github", "workflows", dirent.Name())
+
+		for _, problem := range gitleaksWorkflowProblems(name, string(readRepositoryFile(t, name))) {
+			t.Error(problem)
+		}
+	}
+
+	if workflows == 0 {
+		t.Fatal(".github/workflows holds no .yml file, want the workflows whose gitleaks runs this test reads")
+	}
+}
+
+// TestGitleaksWorkflowLinesNeedTheRepositoryConfig pins gitleaksWorkflowProblems
+// itself with invented workflow lines: every scanning subcommand is seen, each
+// needs --config naming the repository's dev/gitleaks.toml, while a line that
+// runs dev/gitleaks.sh and a comment that mentions gitleaks need nothing.
+func TestGitleaksWorkflowLinesNeedTheRepositoryConfig(t *testing.T) {
+	t.Parallel()
+
+	const config = "--config dev/gitleaks.toml"
+
+	tests := []struct {
+		name string
+		line string
+		// wantRefused says whether the line must be refused.
+		wantRefused bool
+		// wantFragment is what the refusal must name.
+		wantFragment string
+	}{
+		{name: "gitleaks git with the repository configuration", line: "          timeout 15m gitleaks git " + config + " --redact ."},
+		{name: "gitleaks stdin with the repository configuration", line: "          if ! gitleaks stdin " + config + " < result.json; then"},
+		{name: "gitleaks dir with the repository configuration", line: "run: gitleaks dir " + config + " ."},
+		{name: "gitleaks detect with the repository configuration", line: "run: gitleaks detect " + config},
+		{name: "gitleaks protect with the repository configuration", line: "run: gitleaks protect " + config},
+		{name: "gitleaks dir without --config", line: "run: gitleaks dir .", wantRefused: true, wantFragment: "without --config"},
+		{name: "gitleaks detect without --config", line: "run: gitleaks detect --redact", wantRefused: true, wantFragment: "without --config"},
+		{name: "gitleaks stdin without --config", line: "run: gitleaks stdin < result.json", wantRefused: true, wantFragment: "without --config"},
+		{name: "gitleaks dir with a configuration of its own", line: "run: gitleaks dir --config ./somebody.toml .", wantRefused: true, wantFragment: `--config "./somebody.toml"`},
+		{name: "a line that runs dev/gitleaks.sh", line: "run: dev/gitleaks.sh"},
+		{name: "a comment that mentions gitleaks dir", line: "# gitleaks dir . scans a directory"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			problems := gitleaksWorkflowProblems("a-workflow.yml", tc.line)
+
+			if !tc.wantRefused {
+				if len(problems) != 0 {
+					t.Fatalf("gitleaksWorkflowProblems refused %q, want it accepted: %q", tc.line, problems)
+				}
+
+				return
+			}
+
+			if len(problems) == 0 {
+				t.Fatalf("gitleaksWorkflowProblems accepted %q, want it refused: %s", tc.line, tc.name)
+			}
+
+			if !slices.ContainsFunc(problems, func(problem string) bool {
+				return strings.Contains(problem, tc.wantFragment)
+			}) {
+				t.Errorf("gitleaksWorkflowProblems refused %q with %q, want one problem naming %q", tc.line, problems, tc.wantFragment)
+			}
+		})
 	}
 }
 
