@@ -67,6 +67,12 @@ var lintCoreSources = []string{
 	"dev/shellcheck.sh", "dev/actionlint.sh", "dev/gitleaks.sh",
 }
 
+// lintCoreData are the files those scripts read instead of running, which the
+// copy needs all the same: dev/gitleaks.toml is the one configuration
+// dev/gitleaks.sh hands gitleaks with --config, and gitleaks itself stops on a
+// configuration it cannot read (issue #975).
+var lintCoreData = []string{"dev/gitleaks.toml"}
+
 // pinnedVersion matches a pinned-tool script's version line.
 var pinnedVersion = regexp.MustCompile(`(?m)^version="([^"]*)"$`)
 
@@ -163,10 +169,16 @@ func TestMakeLintCoreRunsShellcheckActionlintAndGitleaks(t *testing.T) {
 			// otherwise silence the rule for that line, so a PR could carry the one
 			// comment that makes the required Lint check pass over its own secret;
 			// a known false positive goes into .gitleaksignore by fingerprint
-			// instead. A run over the whole object database would read commits no
-			// branch reaches; the order after git is the script's own, so only the
-			// set is pinned.
-			wantGitleaks := []string{"git", "--log-opts=HEAD", "--ignore-gitleaks-allow", "--redact", "--no-banner"}
+			// instead. It also passes --config naming the repository's
+			// dev/gitleaks.toml, resolved from the script's own directory, which adds
+			// the post-quantum age key rule to gitleaks' defaults (issue #975). A run
+			// over the whole object database would read commits no branch reaches; the
+			// order after git is the script's own, so only the set is pinned.
+			wantGitleaks := []string{
+				"git",
+				"--config", filepath.Join(work, "dev", "gitleaks.toml"),
+				"--log-opts=HEAD", "--ignore-gitleaks-allow", "--redact", "--no-banner",
+			}
 
 			if len(calls[2].Args) == 0 || calls[2].Args[0] != "git" {
 				t.Errorf("gitleaks's arguments are %q, want them to start with git: it scans a git repository\n", calls[2].Args)
@@ -462,6 +474,17 @@ func lintCoreClone(t *testing.T) string {
 		}
 
 		writeExecutable(t, filepath.Join(work, filepath.FromSlash(rel)), body)
+	}
+
+	for _, rel := range lintCoreData {
+		body, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+
+		if err := os.WriteFile(filepath.Join(work, filepath.FromSlash(rel)), body, 0o600); err != nil { //nolint:gosec // G703: under the test's own temporary directory; rel is one of lintCoreData's fixed paths, never a value from outside
+			t.Fatalf("write %s: %v", rel, err)
+		}
 	}
 
 	for _, tool := range slices.Sorted(maps.Keys(pinnedToolScripts)) {

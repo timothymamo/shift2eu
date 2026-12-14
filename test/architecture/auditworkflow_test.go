@@ -793,12 +793,11 @@ func TestScheduledSecurityAuditWorkflowDecryptsTheModelResultWithTheInstalledAge
 // a path: the result, the reports directory, the two programs the step runs and
 // the run's temporary directory. -job is the one flag whose value is no path.
 var auditPublishPathFlags = map[string]bool{
-	"-result":          true,
-	"-reports":         true,
-	"-gh":              true,
-	"-gitleaks":        true,
-	"-gitleaks-config": true,
-	"-tmp":             true,
+	"-result":   true,
+	"-reports":  true,
+	"-gh":       true,
+	"-gitleaks": true,
+	"-tmp":      true,
 }
 
 // auditInvocation is one auditpublish invocation of the workflow: the line it

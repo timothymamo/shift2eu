@@ -249,7 +249,7 @@ func TestGitleaksScriptPassesTheRepositoryConfig(t *testing.T) {
 	// missing file.
 	config, err := os.ReadFile(filepath.Join(repositoryRoot(t), "dev", "gitleaks.toml"))
 	if err == nil {
-		if err := os.WriteFile(filepath.Join(work, "dev", "gitleaks.toml"), config, 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(work, "dev", "gitleaks.toml"), config, 0o600); err != nil { //nolint:gosec // G703: under the test's own temporary directory; the name is this file's literal path in the sandbox
 			t.Fatalf("write the sandbox's dev/gitleaks.toml: %v", err)
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
