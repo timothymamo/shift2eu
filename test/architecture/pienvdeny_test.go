@@ -1977,6 +1977,25 @@ var piEnvDenySharedPathRefusedCommands = append([]string{
 	// A backslash inside a key fragment is out of reach of Claude's wildcard rules (issue #999, round 4): pi's
 	// patterns[76] refuses it today, so it is pinned here only.
 	`git config proto\col.ext.allow always`,
+	// The round-4 part B findings (issues #994, #999): a quoted or split verb word, an abbreviated long option and a
+	// remote URL add or set-url that must be refused by both agents.
+	`git config 'edit'`,
+	`git config "edit"`,
+	`git config e''dit`,
+	`git config 'rename-section' x diff`,
+	`git config 'rename'-section x diff`,
+	`git config --local --rename''-section x diff`,
+	`git config --local --e''dit`,
+	"git config --edi",
+	"git config --local --ed",
+	"git config --local --ren x diff",
+	"git config --rename-sec x diff",
+	`git remote add evil 'e''xt::sh'`,
+	`git remote set-url origin e''xt::sh`,
+	"git remote add upstream https://example.com/r.git",
+	// A backslash inside a verb word is out of reach of Claude's wildcard rules (issue #999, round 4): pi refuses
+	// it today, so it is pinned here only.
+	`git config e\dit`,
 }, append(repoGitConfigWriteCommands(), repoGitConfigShellWriteCommands()...)...)
 
 // piEnvDenySharedPathAllowedCommands are the writes and reads of the shared paths that the refusal of issue #978 must
@@ -2004,6 +2023,12 @@ var piEnvDenySharedPathAllowedCommands = []string{
 	"git config --get-regexp 'remote\\..*\\.uploadpack'",
 	"git config --get protocol.version",
 	"git log --grep=protocol --oneline",
+	// The allowed reads of part B (issue #999, round 4): the reads pinned in both agents and the `git remote show`
+	// read that a refusal of remote writes must leave alone.
+	"git config --get user.email",
+	"git config --list --show-origin",
+	"git config --get-regexp '^remote\\.'",
+	"git remote show origin",
 	"git remote -v",
 	"git remote get-url origin",
 	"git fetch origin",

@@ -1704,16 +1704,18 @@ func repoGitConfigShellWriteCommands() []string {
 	return append(commands,
 		"git config --edit",
 		"git config -e",
-		"git config --local --edit",
 		"git config edit",
-		// The editor opened behind options (issue #999, round 3).
-		"git config --local edit",
-		"git config --worktree edit",
-		"git -C . config --local edit",
+		// The editor and section rename behind options (issue #999, rounds 3 and 4). These are valid git
+		// invocations: git rejects `edit` or `rename-section` after its options (git config --local edit), so the
+		// rows put the subcommand first or the option form before its operands.
+		"git config edit --local",
+		"git config edit --worktree",
+		"git -C . config edit --local",
+		"git config --local --edit",
 		"git config -f .git/config --edit",
 		"git config --file .git/config --edit",
 		"git config -f .git/config -e",
-		"git config -f .git/config edit",
+		"git config -f .git/config --rename-section x diff",
 		// Section renames reach any key, diff.external included (issue #999, round 3).
 		"git config --rename-section x core",
 		"git config --rename-section x diff",
@@ -1752,6 +1754,12 @@ var claudeProjectSharedPathAllowedCommands = []string{
 	"git config --get-regexp 'remote\\..*\\.uploadpack'",
 	"git config --get protocol.version",
 	"git log --grep=protocol --oneline",
+	// The allowed reads of part B (issue #999, round 4): the reads pinned in both agents and the `git remote show`
+	// read that a refusal of remote writes must leave alone.
+	"git config --get user.email",
+	"git config --list --show-origin",
+	"git config --get-regexp '^remote\\.'",
+	"git remote show origin",
 	"git remote -v",
 	"git remote get-url origin",
 	"git fetch origin",
@@ -1921,6 +1929,22 @@ var claudeProjectSharedPathRefusedCommands = append([]string{
 	`git config "url.ext::sh -c touch x.insteadOf" https://github.com/`,
 	`git config 'url.ext::sh -c x.insteadOf' https://github.com/`,
 	`git config "remote.a b.uploadpack" x`,
+	// The round-4 part B findings (issues #994, #999): a quoted or split verb word, an abbreviated long option and a
+	// remote URL add or set-url that must be refused by both agents.
+	`git config 'edit'`,
+	`git config "edit"`,
+	`git config e''dit`,
+	`git config 'rename-section' x diff`,
+	`git config 'rename'-section x diff`,
+	`git config --local --rename''-section x diff`,
+	`git config --local --e''dit`,
+	"git config --edi",
+	"git config --local --ed",
+	"git config --local --ren x diff",
+	"git config --rename-sec x diff",
+	`git remote add evil 'e''xt::sh'`,
+	`git remote set-url origin e''xt::sh`,
+	"git remote add upstream https://example.com/r.git",
 }, append(repoGitConfigWriteCommands(), repoGitConfigShellWriteCommands()...)...)
 
 // claudeProjectSharedPathDeny are the file rules the project's settings must hold for the same paths (issue #978):
