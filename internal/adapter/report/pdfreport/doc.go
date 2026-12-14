@@ -52,7 +52,12 @@
 // tile, its label then its figure and caption), and tables Table of rows TR,
 // the header row's cells TH with /Scope /Column and the other rows' cells TD.
 // A table row split over pages is one row per page; a table's cells are drawn
-// cell after cell, so each cell's text is read whole.
+// cell after cell, so each cell's text is read whole. Two pieces drawn apart
+// inside one element are each a Span of their own, never joined in its text: a
+// tile's LBody holds its figure and its caption as two Span children, and a
+// workload's "Fit:" paragraph holds its own words, then one Span per fit
+// badge. The types and the /Scope are a fixed set (structRole, structScope),
+// never a string, so no text of the report becomes a PDF name.
 //
 // The layout builds the elements as it draws (structure.go), and every text
 // run points to its element, so runs moved to a new page (moveTail, moveFrom)
@@ -62,7 +67,7 @@
 // of a page numbered from 0 in content order; an element the layout drew no
 // text into, such as an empty table cell, gets an empty sequence, so no
 // element is empty. Every shape is inside the page's one /Artifact BMC
-// sequence. The page header and footer, a heading drawn again on a continued
+// sequence, in the q ... Q block before the text object. The page header and footer, a heading drawn again on a continued
 // page and a table's header row drawn again are pagination artifacts, /Artifact
 // << /Type /Pagination >> BDC ... EMC, and in the structure once or not at all.
 // The structure tree root's /ParentTree is one flat /Nums array keyed by page;

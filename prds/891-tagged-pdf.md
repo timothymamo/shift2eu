@@ -2,8 +2,8 @@
 
 **Status:** Accepted; the maintainer took every recommendation on 2026-12-05 (see *Decisions*). Milestone 1
 (the validator, `make test-pdfua`,
-[ADR 0058](../docs/adr/0058-validate-the-pdf-report-with-a-pinned-verapdf.md)) is done in its PR;
-milestones 2 and 3 are not started.
+[ADR 0058](../docs/adr/0058-validate-the-pdf-report-with-a-pinned-verapdf.md)) and milestone 2 (the
+tagged PDF, ADR 0049 amended) are done in their PRs; milestone 3 is not started.
 **Issue:** #891 (supersedes issue #831, which PRD #584 milestone 3 filed; the PR that completes this PRD
 closes both)
 
@@ -241,22 +241,23 @@ as PRD #584 did.
 
 ### Milestone 2: the tagged PDF
 
-- [ ] Every PDF the CLI writes with `--format pdf`, for a single target and for a comparison, has
+- [x] Every PDF the CLI writes with `--format pdf`, for a single target and for a comparison, has
   these in its catalog: `/MarkInfo << /Marked true >>`, `/Lang (en-GB)`, a `/StructTreeRoot`, and
   `/ViewerPreferences << /DisplayDocTitle true >>`. Every page has `/StructParents` and `/Tabs /S`.
-- [ ] Every text run is inside exactly one marked-content sequence. Every shape is inside an
+- [x] Every text run is inside exactly one marked-content sequence. Every shape is inside an
   `/Artifact` sequence. The page header and footer, a heading drawn again on a continued page and a
   table's header row drawn again are pagination artifacts.
-- [ ] The structure tree's text in tree order is the report's text in reading order. A structure golden
+- [x] The structure tree's text in tree order is the report's text in reading order. A structure golden
   pins it per golden PDF. Headings are `H1` to `H3` with no skipped level. Tables have `TR`, `TH` with
   `/Scope` and `TD`. Lists have `L`, `LI`, `Lbl` and `LBody`.
-- [ ] `make test-pdfua` passes with the expected-failure list reduced to the rules a tagged PDF without
+- [x] `make test-pdfua` passes with the expected-failure list reduced to the rules a tagged PDF without
   embedded fonts or PDF/UA identification fails (font embedding 7.21.4.1, the identification of clause
-  5), and no other rule.
-- [ ] The content streams use exactly ADR 0049's sixteen operators plus `BDC`, `BMC` and `EMC`. The
+  5), and no other rule. veraPDF names the identification `7.1-8`: with no `/Metadata` stream it reports
+  no clause 5 rule, so the list holds `7.1-8` beside `7.21.4.1-1`.
+- [x] The content streams use exactly ADR 0049's sixteen operators plus `BDC`, `BMC` and `EMC`. The
   banned names, the printable-ASCII file, determinism across release targets and the CLI/site parity
   test hold unchanged.
-- [ ] The module stays within both budgets, and the PR records its size before and after, and the
+- [x] The module stays within both budgets, and the PR records its size before and after, and the
   goldens' sizes.
 - [ ] The maintainer's screen-reader check of the bundled examples' PDFs is recorded in the PR.
 
@@ -285,7 +286,7 @@ Each milestone ships as one PR, in dependency order.
    list from today's PDFs, and the CI step. A new ADR, *Validate the PDF report with a pinned veraPDF*,
    records the pin, the licence and the list's ratchet. No product change. This milestone first makes
    today's failures visible, so milestones 2 and 3 can show their progress as a shrinking list.
-2. [ ] **The tagged PDF** (size: large). The structure model in the layout and the writer. The three
+2. [x] **The tagged PDF** (size: large). The structure model in the layout and the writer. The three
    operators, the structure and catalog objects. The reader, the invariants, the structure goldens, and
    every PDF golden regenerated. ADR 0049 is amended (operators, object types, *Final answers*: tagged
    PDF done). The first screen-reader check.

@@ -346,7 +346,9 @@ same positions, in the same fonts and colours, as before.
   (`body`, `paragraph`, the title band, and the contact banner's eyebrow, heading, text and address),
   lists `L` > `LI` > `Lbl` + `LBody` (`item` and the boxes' bullets, and the summary's tile row, one item
   per tile: its label, then its figure and caption) and tables `Table` > `TR` > `TH` / `TD` (`drawTable`;
-  the header row's cells are `TH` with `/Scope /Column`). No figure: every icon, badge shape, box and rule
+  the header row's cells are `TH` with `/Scope /Column`), and inline `Span` for the separate pieces below.
+  The types and the scope are a fixed set in the writer (`structRole`, `structScope`), never a string, so
+  no text of the report can become a PDF name. No figure: every icon, badge shape, box and rule
   is decoration beside a word (*Drawing: the operator set*), so no alt text is needed.
 - **Marked content.** Consecutive runs of one element are one `/<type> << /MCID n >> BDC ... EMC`
   sequence, a page's MCIDs numbered from 0 in content order. Every shape is inside the page's one
@@ -354,8 +356,16 @@ same positions, in the same fonts and colours, as before.
   (`continuedHeading`) and a table's header row drawn again on a continued page are pagination artifacts,
   `/Artifact << /Type /Pagination >> BDC ... EMC`: each heading and header row is in the structure once.
   An element the layout draws no text into, such as an empty table cell, gets an empty sequence, so no
-  element is empty and every row has as many cells as the header row. Sequences never nest, and they lie
-  inside the page's one text object.
+  element is empty and every row has as many cells as the header row. Sequences never nest. The shapes'
+  `/Artifact BMC ... EMC` lies inside the page's `q ... Q` block, before the text object; every other
+  sequence lies inside the page's one text object.
+- **Separate pieces.** Two pieces drawn apart inside one element are never joined in its text: each is a
+  `Span` of its own under the element, so a reader does not read "7of 8 resources" or "3 Direct0
+  Partial". A summary tile's `LBody` holds its figure and its caption as two `Span` children, figure
+  first (the estimate's tile too); a workload's `Fit:` line is a `P` holding its own words "Fit: " and
+  then one `Span` per fit badge. Nothing drawn changes, and no `/ActualText` is added. The goldens'
+  structure trees show no other such case: a badge alone in a cell or a label is the element's whole
+  text, and wrapped lines keep their spaces.
 - **How the layout carries it.** The layout builds the elements as it draws, and every text run points
   to its element: `moveTail` and `moveFrom` move runs to a new page with their structure, and
   `measure`'s document (behind `keepWhole` and the boxes' measuring) builds a tree of its own that
@@ -373,26 +383,26 @@ same positions, in the same fonts and colours, as before.
   has no `/Metadata` stream, which carries the PDF/UA identification; with no stream veraPDF reports
   no clause 5 rule) and 7.21.4.1-1 (no embedded font). Milestone 3 adds both.
 - **Measured on 2026-12-14** with `TestWebModuleStaysWithinTheSizeBudget`: the module grows from
-  7,101,423 to 7,156,627 bytes (+55,204), its script from 9,468,596 to 9,542,204 bytes decoded (+73,608;
-  82.1% to 82.7% of the 11 MiB budget) and from 2,652,637 to 2,669,882 bytes gzip-compressed (+17,245;
-  84.3% to 84.9% of the 3 MiB budget), somewhat above the PRD's estimate (+5 to 15 KB gzip, +20 to 40 KB
+  7,101,423 to 7,164,935 bytes (+63,512), its script from 9,468,596 to 9,553,280 bytes decoded (+84,684;
+  82.1% to 82.8% of the 11 MiB budget) and from 2,652,637 to 2,675,982 bytes gzip-compressed (+23,345;
+  84.3% to 85.1% of the 3 MiB budget), somewhat above the PRD's estimate (+5 to 15 KB gzip, +20 to 40 KB
   decoded) and within both budgets. The goldens grow 1.6 to 2.5 times, the structure elements and their
   cross-reference lines most of it:
 
   | Golden | Before (bytes) | After (bytes) |
   |---|---|---|
-  | `comparison-hostile` | 144,145 | 225,328 |
-  | `comparison-three` | 44,410 | 96,697 |
-  | `comparison-two` | 23,678 | 46,323 |
-  | `report-empty` | 13,440 | 24,408 |
-  | `report-estimates` | 25,803 | 51,441 |
-  | `report-hostile` | 75,302 | 117,990 |
-  | `report-long` | 59,566 | 146,556 |
-  | `report-no-estimates` | 19,037 | 36,928 |
-  | `report-region` | 25,775 | 51,413 |
-  | `report-workloads` | 18,052 | 35,330 |
-  | e2e `assess-all` | 93,231 | 202,352 |
-  | e2e `assess-ovhcloud` | 33,911 | 70,364 |
+  | `comparison-hostile` | 144,145 | 228,493 |
+  | `comparison-three` | 44,410 | 98,833 |
+  | `comparison-two` | 23,678 | 47,747 |
+  | `report-empty` | 13,440 | 25,345 |
+  | `report-estimates` | 25,803 | 53,686 |
+  | `report-hostile` | 75,302 | 119,571 |
+  | `report-long` | 59,566 | 147,273 |
+  | `report-no-estimates` | 19,037 | 38,930 |
+  | `report-region` | 25,775 | 53,658 |
+  | `report-workloads` | 18,052 | 37,326 |
+  | e2e `assess-all` | 93,231 | 205,219 |
+  | e2e `assess-ovhcloud` | 33,911 | 71,313 |
 
 ## Alternatives considered
 
