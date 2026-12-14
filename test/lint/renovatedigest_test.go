@@ -442,17 +442,22 @@ func (f digestFile) debPin(i int, pin digestPin, name string) (digestPin, string
 		f.rel, i+1, pin.digest, name, versionVar)
 }
 
-// digestCapture is one match of a customManager's matchString over a file: where it starts and where and
-// what it captures as the version and the digest.
+// digestCapture is one match of a customManager's matchString over a file: where it starts, where and what
+// it captures as the version and the digest, and the dependency it names — the depName and datasource its
+// groups capture, empty when it captures none, and the packageName a packageName group captures beside the
+// depName — which a packageRule's matchers are read against (issue #981).
 type digestCapture struct {
-	manager    string
-	start      int
-	version    string
-	versionAt  int
-	hasVersion bool
-	digest     string
-	digestAt   int
-	hasDigest  bool
+	manager     string
+	start       int
+	depName     string
+	packageName string
+	datasource  string
+	version     string
+	versionAt   int
+	hasVersion  bool
+	digest      string
+	digestAt    int
+	hasDigest   bool
 }
 
 // digestCaptures returns every match of every matchString of every customManager that scans the file.
@@ -471,9 +476,18 @@ func (f digestFile) digestCaptures(t *testing.T, managers []renovateManager) []d
 
 			versionIndex := re.SubexpIndex("currentValue")
 			digestIndex := re.SubexpIndex("currentDigest")
+			depNameIndex := re.SubexpIndex("depName")
+			datasourceIndex := re.SubexpIndex("datasource")
+			packageNameIndex := re.SubexpIndex("packageName")
 
 			for _, match := range re.FindAllStringSubmatchIndex(f.src, -1) {
-				capture := digestCapture{manager: manager.description, start: match[0]}
+				capture := digestCapture{
+					manager:     manager.description,
+					start:       match[0],
+					depName:     captureGroup(f.src, match, depNameIndex),
+					packageName: captureGroup(f.src, match, packageNameIndex),
+					datasource:  captureGroup(f.src, match, datasourceIndex),
+				}
 
 				if versionIndex >= 0 {
 					if at := 2 * versionIndex; at+1 < len(match) && match[at] >= 0 {
@@ -497,6 +511,20 @@ func (f digestFile) digestCaptures(t *testing.T, managers []renovateManager) []d
 	}
 
 	return captures
+}
+
+// captureGroup returns the text a match's group index captured, and an empty text when the expression names
+// no such group (index -1) or the match left it unset.
+func captureGroup(src string, match []int, index int) string {
+	if index < 0 {
+		return ""
+	}
+
+	if at := 2 * index; at+1 < len(match) && match[at] >= 0 {
+		return src[match[at]:match[at+1]]
+	}
+
+	return ""
 }
 
 // digestPinAudit classifies every SHA-256 the files pin and checks that Renovate reads each as its class
@@ -635,13 +663,7 @@ func (p digestPin) debFindings(captures []digestCapture) []string {
 			p.file, p.versionLine, p.versionVar, p.digest, p.versionAnnotation, debDatasource))
 	}
 
-	var readers []digestCapture
-
-	for _, capture := range captures {
-		if p.captureReadsVersion(capture) {
-			readers = append(readers, capture)
-		}
-	}
+	readers := p.dependencyReaders(captures)
 
 	switch len(readers) {
 	case 0:
@@ -747,6 +769,67 @@ func digestPinnedFiles(t *testing.T, root string, managers []renovateManager) ma
 	}
 
 	return files
+}
+
+// TestDigestPinnedFilesPrunesBuildOutputAtAnyDepth pins which files the walk behind digestPinnedFiles leaves
+// out: bin/ and .cache/ wherever they sit, a nested fixture's build output and cache as well as the root's,
+// and not only the root's (issue #981). digestPinnedFiles lists every file a manager capturing a currentDigest
+// scans, whatever the file holds; the fixture manager scans every file, so the list is exactly what the walk
+// keeps. The pin each file holds only gives that manager's currentDigest group something to capture. The
+// walk's own pruning is pinned by TestTheRepositoryWalkListsOnlyTheRepositorysOwnFiles in
+// aireviewrenovate_test.go; this test pins that digestPinnedFiles uses that walk rather than a listing of its
+// own.
+func TestDigestPinnedFilesPrunesBuildOutputAtAnyDepth(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+
+	// A bare SHA-256 under a name, which the fixture manager reads as currentDigest, so every file the walk
+	// lists is a file the digest audit reads. The digits are no real digest.
+	pin := "PIN_SHA256: \"" + strings.Repeat("a", 64) + "\"\n"
+
+	files := map[string]string{
+		"sub/ordinary.yml":      pin,
+		"sub/deeper/inner.yml":  pin,
+		"sub/bin/pinned.yml":    pin,
+		"sub/.cache/pinned.yml": pin,
+		"bin/pinned.yml":        pin,
+		".cache/pinned.yml":     pin,
+	}
+
+	for rel, body := range files {
+		file := filepath.Join(root, filepath.FromSlash(rel))
+
+		if err := os.MkdirAll(filepath.Dir(file), 0o750); err != nil {
+			t.Fatalf("create the directory of %s: %v", rel, err)
+		}
+
+		if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+			t.Fatalf("write %s: %v", rel, err)
+		}
+	}
+
+	managers := []renovateManager{
+		{
+			description:  "fixture: every file's SHA-256",
+			filePatterns: []string{`/.*/`},
+			matchStrings: []string{`(?<currentDigest>[a-f0-9]{64})`},
+		},
+	}
+
+	var got []string
+
+	for rel := range digestPinnedFiles(t, root, managers) {
+		got = append(got, rel)
+	}
+
+	sort.Strings(got)
+
+	want := []string{"sub/deeper/inner.yml", "sub/ordinary.yml"}
+
+	if !slices.Equal(got, want) {
+		t.Errorf("digestPinnedFiles derived %v, want %v: the walk leaves the build output, bin/, and the cache, .cache/, out by name wherever they sit, so a pin under a nested one is no file the audit reads, and a pin under another directory is (issue #981)", got, want)
+	}
 }
 
 // TestEveryPinnedDigestIsReadByOneRenovateManager pins that the repository's own pins are read: it derives

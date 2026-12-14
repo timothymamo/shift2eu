@@ -252,7 +252,21 @@ type renovateManager struct {
 	// strategy is the entry's matchStringsStrategy, empty when it sets none:
 	// Renovate's default, "any", reads every matchString on its own.
 	strategy string
+	// templates are the dependency-naming templates the entry sets, in the order of
+	// renovateDependencyTemplates: Renovate's createDependency fills those fields in
+	// after the match, in place of the group the matchString captures, so a manager
+	// that sets one names a dependency the templates alone decide (issue #981). It
+	// is empty when the entry sets none, and a template that names no part of the
+	// dependency, versioningTemplate among them, is no part of it either.
+	templates []string
 }
+
+// renovateDependencyTemplates are the customManagers keys whose template fills in a
+// field the pin's dependency is read from: Renovate's createDependency applies them
+// after the match, so a set template wins over the group of the same name (issue
+// #981). A template of another field, versioningTemplate or extractVersionTemplate
+// among them, names no part of the dependency.
+var renovateDependencyTemplates = []string{"depNameTemplate", "packageNameTemplate", "datasourceTemplate"}
 
 // renovateStrategies are the matchStringsStrategy values Renovate reads: every
 // matchString on its own ("any", the default), their matches combined per line
@@ -436,8 +450,9 @@ func renovateCustomManagers(t *testing.T, root string) []renovateManager {
 }
 
 // parseCustomManagers reads the customManagers array of a Renovate JSON5 document:
-// each entry's description, its managerFilePatterns, its matchStrings and its
-// matchStringsStrategy, which stays empty when the entry sets none. It refuses a
+// each entry's description, its managerFilePatterns, its matchStrings, its
+// matchStringsStrategy, which stays empty when the entry sets none, and the
+// dependency-naming templates it sets, renovateDependencyTemplates. It refuses a
 // shape it does not follow rather than guess at it: a document that is no object,
 // a customManagers that is no array of objects, and an entry whose description,
 // managerFilePatterns or matchStrings is missing or of another type, or whose
@@ -487,6 +502,12 @@ func parseCustomManagers(doc string) ([]renovateManager, error) {
 
 		if manager.matchStrings, err = json5Strings(fields["matchStrings"]); err != nil {
 			return nil, fmt.Errorf("customManagers entry %d: matchStrings: %w", i+1, err)
+		}
+
+		for _, key := range renovateDependencyTemplates {
+			if _, ok := fields[key]; ok {
+				manager.templates = append(manager.templates, key)
+			}
 		}
 
 		if raw, ok := fields["matchStringsStrategy"]; ok {
@@ -594,6 +615,79 @@ func TestParseCustomManagersReadsMatchStringsStrategy(t *testing.T) {
 
 			if managers[0].strategy != tc.want {
 				t.Errorf("parseCustomManagers read the entry's matchStringsStrategy as %q, want %q", managers[0].strategy, tc.want)
+			}
+		})
+	}
+}
+
+// TestParseCustomManagersReadsDependencyTemplates pins which of a customManagers entry's
+// templates the reader keeps: the keys that name a field the pin's dependency is read
+// from, renovateDependencyTemplates, in that list's own order whatever order the entry
+// writes them in, and no other key — versioningTemplate and extractVersionTemplate among
+// them, which name no part of the dependency. Renovate's createDependency fills those
+// three fields in after the match, in place of the groups the matchString captures, so an
+// entry that sets one names a dependency the audit cannot read (issue #981).
+func TestParseCustomManagersReadsDependencyTemplates(t *testing.T) {
+	t.Parallel()
+
+	// document wraps one customManagers entry, the shape the configuration holds,
+	// around the templates a case sets.
+	document := func(templates string) string {
+		return `{
+	customManagers: [
+		{
+			description: 'fixture: one entry',
+			managerFilePatterns: ['/^dev/fixture\\.sh$/'],
+			matchStrings: ['(?<currentValue>\\S+)'],` + templates + `
+		},
+	],
+}`
+	}
+
+	cases := []struct {
+		name      string
+		templates string
+		want      []string
+	}{
+		{
+			name: "no template set",
+		},
+		{
+			name:      "the three templates that name a field the dependency is read from",
+			templates: "\ndepNameTemplate: 'bubblewrap',\npackageNameTemplate: 'example.com/bubblewrap',\ndatasourceTemplate: 'deb',",
+			want:      renovateDependencyTemplates,
+		},
+		{
+			name:      "the same three written in another order, which the reader reads in its own",
+			templates: "\ndatasourceTemplate: 'deb',\npackageNameTemplate: 'example.com/bubblewrap',\ndepNameTemplate: 'bubblewrap',",
+			want:      renovateDependencyTemplates,
+		},
+		{
+			name:      "one of the three beside a template that names no part of the dependency",
+			templates: "\nversioningTemplate: 'semver',\ndepNameTemplate: 'bubblewrap',",
+			want:      []string{"depNameTemplate"},
+		},
+		{
+			name:      "only templates of fields that name no part of the dependency",
+			templates: "\nversioningTemplate: 'semver',\nextractVersionTemplate: '^v?(?<version>.*)$',",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			managers, err := parseCustomManagers(document(tc.templates))
+			if err != nil {
+				t.Fatalf("parseCustomManagers: %v", err)
+			}
+
+			if len(managers) != 1 {
+				t.Fatalf("parseCustomManagers read %d managers, want one", len(managers))
+			}
+
+			if got := managers[0].templates; !slices.Equal(got, tc.want) {
+				t.Errorf("parseCustomManagers read the entry's dependency-naming templates as %v, want %v: the audit refuses a dependency a template names, so the reader has to report every template that fills one of the three fields (CLAUDE.md rule 7, issue #981)", got, tc.want)
 			}
 		})
 	}
