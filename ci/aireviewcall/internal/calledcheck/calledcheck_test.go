@@ -1444,6 +1444,49 @@ func checkCases(t *testing.T) []checkCase {
 			rule:  "unreadable",
 			lines: markerLines("          digits, \".\" and \"-\" only, starting with a letter or digit. ${{ github.head_ref }} Empty is the reviewer's default.\n"),
 		},
+
+		// Review round 6 (issues #986, #1000): a double-quoted YAML escape can
+		// spell an expression's bytes without the literal opener, so any backslash
+		// under on: is unreadable at its line.
+		{
+			name: "an input default with a \\x24-escaped expression and a fetch step",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				doc := mutate(t, src,
+					"        required: false\n        default: \"\"\n      own-hosts:\n",
+					"        required: false\n"+`        default: "\x24{{ github.event.pull_request.head.sha }}"`+"\n      own-hosts:\n")
+
+				return mutate(t, doc,
+					"      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n",
+					"      - name: Fetch helpers\n        env:\n          HELPER_REV: ${{ inputs.model }}\n"+
+						"        run: curl -sL \"https://codeload.github.com/${GITHUB_REPOSITORY}/tar.gz/${HELPER_REV}\" | tar -xz -C agent-ci --strip-components=1\n"+
+						"      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n")
+			},
+			rule:  "unreadable",
+			lines: markerLines(`        default: "\x24{{ github.event.pull_request.head.sha }}"` + "\n"),
+		},
+		{
+			name: "an input default with a \\u0024-escaped expression",
+			doc: changed("        required: false\n        default: \"\"\n      own-hosts:\n",
+				"        required: false\n"+`        default: "\u0024{{ github.head_ref }}"`+"\n      own-hosts:\n"),
+			rule:  "unreadable",
+			lines: markerLines(`        default: "\u0024{{ github.head_ref }}"` + "\n"),
+		},
+		{
+			name: "an input default with a \\U00000024-escaped expression",
+			doc: changed("        required: false\n        default: \"\"\n      own-hosts:\n",
+				"        required: false\n"+`        default: "\U00000024{{ github.head_ref }}"`+"\n      own-hosts:\n"),
+			rule:  "unreadable",
+			lines: markerLines(`        default: "\U00000024{{ github.head_ref }}"` + "\n"),
+		},
+		{
+			name: "an input default with a \\x7b-escaped opening brace",
+			doc: changed("        required: false\n        default: \"\"\n      own-hosts:\n",
+				"        required: false\n"+`        default: "$\x7b{ github.head_ref }}"`+"\n      own-hosts:\n"),
+			rule:  "unreadable",
+			lines: markerLines(`        default: "$\x7b{ github.head_ref }}"` + "\n"),
+		},
 	}
 }
 
