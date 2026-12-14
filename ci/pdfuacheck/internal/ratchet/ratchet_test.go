@@ -98,6 +98,14 @@ func batchSummaryJSON(outOfMemory, veraExceptions, failedParsingJobs, failedEncr
 		outOfMemory, veraExceptions, failedParsingJobs, failedEncryptedJobs)
 }
 
+func TestListPath(t *testing.T) {
+	t.Parallel()
+
+	if ratchet.ListPath != "test/pdfua/expected-failures.txt" {
+		t.Errorf("ratchet.ListPath = %q, want %q", ratchet.ListPath, "test/pdfua/expected-failures.txt")
+	}
+}
+
 func TestParseReport(t *testing.T) {
 	t.Parallel()
 

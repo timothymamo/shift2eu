@@ -61,25 +61,27 @@ func TestRun(t *testing.T) {
 		name     string
 		wantCode int
 		// prepare writes the case's fixture files into dir and returns the
-		// run's arguments, its stdin, the exact issue lines it must print on
-		// stdout and substrings its stderr must hold.
+		// run's arguments, its stdin, the exact lines it must print on stdout
+		// and substrings its stderr must hold.
 		prepare func(t *testing.T, dir string) (args []string, stdin string, wantStdoutLines []string, wantStderrContains []string)
 	}{
 		{
 			name:     "a clean run passes with one summary line on stdout",
-			wantCode: exitPassed,
+			wantCode: 0,
 			prepare: func(t *testing.T, dir string) ([]string, string, []string, []string) {
 				t.Helper()
 
 				report := testWrite(t, dir, "report.json", testReportJSON(testJobJSON("/data/"+testGolden, ruleTaggedJSON)))
 				list := testWrite(t, dir, "expected-failures.txt", testRuleTagged+"\n")
 
-				return []string{"-report", report, "-list", list, testGolden}, "", nil, nil
+				return []string{"-report", report, "-list", list, testGolden}, "", []string{
+					"pdfuacheck: passed: 1 golden PDFs checked, 1 expected-failure rules listed, each still failing, no other rule failing",
+				}, nil
 			},
 		},
 		{
 			name:     "an unlisted failing rule and a stale listed rule are problems naming the -list path given",
-			wantCode: exitProblem,
+			wantCode: 1,
 			prepare: func(t *testing.T, dir string) ([]string, string, []string, []string) {
 				t.Helper()
 
@@ -95,7 +97,7 @@ func TestRun(t *testing.T) {
 		},
 		{
 			name:     "a golden named on the command line but missing from the report is a problem",
-			wantCode: exitProblem,
+			wantCode: 1,
 			prepare: func(t *testing.T, dir string) ([]string, string, []string, []string) {
 				t.Helper()
 
@@ -110,7 +112,7 @@ func TestRun(t *testing.T) {
 		},
 		{
 			name:     "naming no golden is a problem",
-			wantCode: exitProblem,
+			wantCode: 1,
 			prepare: func(t *testing.T, dir string) ([]string, string, []string, []string) {
 				t.Helper()
 
@@ -125,7 +127,7 @@ func TestRun(t *testing.T) {
 		},
 		{
 			name:     "a report file that cannot be read is a usage error",
-			wantCode: exitError,
+			wantCode: 2,
 			prepare: func(t *testing.T, dir string) ([]string, string, []string, []string) {
 				t.Helper()
 
@@ -137,7 +139,7 @@ func TestRun(t *testing.T) {
 		},
 		{
 			name:     "a list file that cannot be read is a usage error",
-			wantCode: exitError,
+			wantCode: 2,
 			prepare: func(t *testing.T, dir string) ([]string, string, []string, []string) {
 				t.Helper()
 
@@ -149,7 +151,7 @@ func TestRun(t *testing.T) {
 		},
 		{
 			name:     "a malformed report JSON is a usage error",
-			wantCode: exitError,
+			wantCode: 2,
 			prepare: func(t *testing.T, dir string) ([]string, string, []string, []string) {
 				t.Helper()
 
@@ -161,7 +163,7 @@ func TestRun(t *testing.T) {
 		},
 		{
 			name:     "a malformed list line is a usage error",
-			wantCode: exitError,
+			wantCode: 2,
 			prepare: func(t *testing.T, dir string) ([]string, string, []string, []string) {
 				t.Helper()
 
@@ -173,7 +175,7 @@ func TestRun(t *testing.T) {
 		},
 		{
 			name:     "a missing -report prints the usage",
-			wantCode: exitError,
+			wantCode: 2,
 			prepare: func(t *testing.T, dir string) ([]string, string, []string, []string) {
 				t.Helper()
 
@@ -183,15 +185,37 @@ func TestRun(t *testing.T) {
 			},
 		},
 		{
+			name:     "an unknown flag prints the usage",
+			wantCode: 2,
+			prepare: func(t *testing.T, dir string) ([]string, string, []string, []string) {
+				t.Helper()
+
+				return []string{"-bogus"}, "", nil, []string{"usage:", "-bogus"}
+			},
+		},
+		{
+			name:     "a run without -list reads the repository default list path",
+			wantCode: 2,
+			prepare: func(t *testing.T, dir string) ([]string, string, []string, []string) {
+				t.Helper()
+
+				report := testWrite(t, dir, "report.json", testReportJSON(testJobJSON("/data/"+testGolden, ruleTaggedJSON)))
+
+				return []string{"-report", report, testGolden}, "", nil, []string{"test/pdfua/expected-failures.txt"}
+			},
+		},
+		{
 			name:     "-report - reads the report from stdin",
-			wantCode: exitPassed,
+			wantCode: 0,
 			prepare: func(t *testing.T, dir string) ([]string, string, []string, []string) {
 				t.Helper()
 
 				list := testWrite(t, dir, "expected-failures.txt", testRuleTagged+"\n")
 				stdin := testReportJSON(testJobJSON("/data/"+testGolden, ruleTaggedJSON))
 
-				return []string{"-report", "-", "-list", list, testGolden}, stdin, nil, nil
+				return []string{"-report", "-", "-list", list, testGolden}, stdin, []string{
+					"pdfuacheck: passed: 1 golden PDFs checked, 1 expected-failure rules listed, each still failing, no other rule failing",
+				}, nil
 			},
 		},
 	}
@@ -211,21 +235,17 @@ func TestRun(t *testing.T) {
 			}
 
 			switch tc.wantCode {
-			case exitPassed:
+			case 0:
 				if stderr.Len() != 0 {
 					t.Errorf("stderr = %q, want nothing for a passing run", stderr.String())
 				}
 
-				out := stdout.String()
-				if !strings.HasSuffix(out, "\n") || strings.Count(out, "\n") != 1 {
-					t.Errorf("stdout = %q, want one line ending in a line break", out)
+				want := strings.Join(wantStdoutLines, "\n") + "\n"
+				if stdout.String() != want {
+					t.Errorf("stdout = %q, want %q", stdout.String(), want)
 				}
 
-				if !strings.Contains(out, "passed") {
-					t.Errorf("stdout = %q, want a summary saying the run passed", out)
-				}
-
-			case exitProblem:
+			case 1:
 				want := strings.Join(wantStdoutLines, "\n") + "\n"
 
 				if stdout.String() != want {
@@ -243,7 +263,7 @@ func TestRun(t *testing.T) {
 					}
 				}
 
-			case exitError:
+			case 2:
 				if stdout.Len() != 0 {
 					t.Errorf("stdout = %q, want nothing for a usage error", stdout.String())
 				}
