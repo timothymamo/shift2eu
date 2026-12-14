@@ -2745,10 +2745,13 @@ of the #979 amendment above.
   - `patterns[81]` refuses every `git remote add` and `set-url`, whatever the URL, with a quote or a backslash
     anywhere in the verb word; it refused only an `ext::` URL before. Claude Code's `Bash(*git *remote *add *)` and
     `Bash(*git *remote *set-url*)` refuse the same verbs written plainly: Claude Code's matcher reads a verb word
-    literally, and its only quote rules are the empty pairs `''` and `""` on a `git ... config` line, so a verb or
-    option split by quotes (`git remote 'add' upstream https://example.com/r.git`,
-    `git remote se''t-url origin ...`, `git config ed"it"`, `git config --e"dit"`,
-    `git config ren'ame'-section x diff`) is refused by pi alone and stays out of Claude's reach (ADR 0052). `git remote -v`, `git remote show origin`,
+    literally, and its quote rules spell only the empty pairs `''` and `""` on a `git ... config` line, the quoted
+    `git` and `config` words (`git" `, `git' `, `"config"`, `'config'`) and a trailing quote after `edit` or
+    `rename` (`edit'`, `edit"`, `rename'`, `rename"`), so a verb or option word split by quotes
+    (`git remote 'add' upstream https://example.com/r.git`, `git remote se''t-url origin ...`, `git config ed"it"`,
+    `git config --e"dit"`, `git config ren'ame'-section x diff`) and a whole quoted option word (`git config "-ze"`,
+    `git config '-e'`, `git config "--edit"`) are refused by pi alone and stay out of Claude's reach (ADR 0052).
+    `git remote -v`, `git remote show origin`,
     `git remote get-url origin` and `git fetch origin` stay allowed.
   - Accepted false refusals, added to those above: every `git remote add` and `set-url`
     (`git remote add upstream https://example.com/r.git` included); a quoted key with a value whose last word is
@@ -2765,7 +2768,9 @@ of the #979 amendment above.
   operand. `git config -l`, `-z -l`, `-lz`, `--get -z user.name` and `--list --show-origin` stay allowed, and a long
   option (`--get`, `--replace-all`, `--type`) never reaches the branch, which wants a letter after the single dash.
   Accepted false refusal: a single-dash word of `l` and `z` letters, then `e`, among the `git config` command's
-  words (`git config --get user.name -lexical`).
+  words (`git config --get user.name -lexical`), and a pipe written with no blank before it after a long option,
+  `git config --list|grep -ei x`, since the option word's `-\S*` reads `--list|grep` as one word and the
+  pattern goes on to `-ei`.
 - The extension refuses the write and edit tools a path whose last components are `.git/config`,
   `.git/config.worktree` or `.git/worktrees/<name>/config.worktree`, as written (resolved against the working
   directory, dot segments normalised) and with its links resolved, for a reason of its own; the comparison ignores

@@ -2208,7 +2208,7 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   in both agents since round 4: a URL can run a program, `ext::`, and a Claude rule ending in `ext::*` is read as
   the `:*` prefix form), `git config --edit`, `-e`, a short-option cluster holding `e`, which git reads letter by
   letter (`-ef .git/config`, `-ef.git/config`, `-ez`, `-ze`, `-et bool`, `-zef`, `git config --local -ze`; Claude
-  refuses a word starting `-e`, `-ze`, `-le`, `-zze`, `-zle`, `-lze` or `-lle`, pi any number of `l` and `z`
+  refuses a word starting `-e`, `-ze`, `-le`, `-zze`, `-zle`, `-lze` or `-lle` after `config` and a blank, pi any number of `l` and `z`
   before the `e`; `git config -l`, `-z -l`, `-lz` and `--get -z user.name` stay allowed) and
   `git config edit` (git takes `edit` only as the first word after `config`, `git config edit --local`; `--edit`
   behind options too, `git config --local --edit`, `git config -f .git/config --edit`), the verb words quoted or
@@ -2225,7 +2225,8 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   `core.hookSPath`), a backslash inside a fragment or a verb word (`core.hoo\ksPath`, `e\dit`), a verb or option
   split by quotes that are not an empty pair on a `git ... config` line (`git remote 'add' upstream ...`,
   `git remote se''t-url origin ...`, `git config ed"it"`, `git config --e"dit"`,
-  `git config ren'ame'-section x diff`) and a short-option cluster with three or more `l` or `z` before its `e` or a
+  `git config ren'ame'-section x diff`), a whole quoted option word (`git config "-ze"`, `git config '-e'`,
+  `git config "--edit"`) and a short-option cluster with three or more `l` or `z` before its `e` or a
   quote inside it (`-zzle`, `-z'e'`) are out of reach in Claude, where pi's `patterns[75]` to `[77]` and `[81]` read
   every case, the backslash, the quotes and the cluster; these refusals match a
   command's text, so a determined shell spelling (a key or a verb held in a variable, `eval`, a here-string, more

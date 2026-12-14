@@ -576,9 +576,14 @@ the switch on the host) are milestone 2.
     (`rg 'git config protocol.ext' docs`, `git log -S 'git config protocol.ext' --oneline`), and in pi only where
     a blank also stands before `git` in the searched text (`rg 'run git config protocol.ext' docs`,
     `git log -S 'run git config protocol.ext' --oneline`); since round 5, a word after `git ... config` that
-    starts with a single-dash cluster holding `e`, in Claude any word starting `-e`, `-ze`, `-le`, `-zze`, `-zle`,
-    `-lze` or `-lle`, past a pipe too (`git config --list | grep -ei x`), in pi a single-dash word of `l` and `z`
-    letters, then `e`, among the words of the `git config` command (`git config --get user.name -lexical`);
+    starts with a single-dash cluster holding `e`, in Claude (since round 6, with a blank after `config`) the word
+    `config` standing whole and followed, later on the line, by a word starting `-e`, `-ze`, `-le`, `-zze`,
+    `-zle`, `-lze` or `-lle`, past a pipe or another command too (`git config --list | grep -ei x`,
+    `git ls-files internal/config && grep -e x f`), the same class the older `*-e *` rule already had, while a
+    path that only holds `config` (`internal/config/doc.go`, `release-please-config.json`, `docs/config.md`)
+    beside a later `grep -e`, `jq -e` or `sed -e` stays allowed; in pi a single-dash word of `l` and `z`
+    letters, then `e`, among the words of the `git config` command (`git config --get user.name -lexical`), and
+    a pipe with no blank before it after a long option (`git config --list|grep -ei x`, ADR 0044);
     since round 4 in Claude, an empty
     quote pair anywhere on a `git ... config` line, a value given as `''` or `""` included
     (`git config user.name ''`), a `--ed` or `--ren` anywhere after `config`, a word ending `edit'`, `edit"`,
@@ -600,11 +605,12 @@ the switch on the host) are milestone 2.
     (`co"nfig"`, `co\nfig`); in Claude, a verb or option word split by quotes that its rules do not spell
     (`git remote 'add' upstream https://example.com/r.git`, `git remote se''t-url origin ...`, the empty-pair rules
     reading only `git ... config` lines, `git config ed"it"`, `git config --e"dit"`,
-    `git config ren'ame'-section x diff`), which Claude Code's matcher reads literally where pi reads the quotes
+    `git config ren'ame'-section x diff`) and a whole quoted option word (`git config "-ze"`,
+    `git config '-e'`, `git config "--edit"`), which Claude Code's matcher reads literally where pi reads the quotes
     away and refuses them, and a short-option cluster with three or more `l` or `z` letters before its `e`
     (`git config -zzle`) or a quote inside the cluster (`git config -z'e'`), which pi refuses with any number of
-    them (round 5 refuses `-e`, `-ze`, `-le`, `-zze`, `-zle`, `-lze` and `-lle` at the start of a word, whatever
-    follows: `-ef .git/config`, `-ef.git/config`, `-ez`, `-et bool`, `-zef`); and a hard
+    them (round 5 refuses `-e`, `-ze`, `-le`, `-zze`, `-zle`, `-lze` and `-lle` at the start of a word after
+    `config` and a blank, whatever follows: `-ef .git/config`, `-ef.git/config`, `-ez`, `-et bool`, `-zef`); and a hard
     link to the file written with the file tools (pi compares no inode for these files either). The boundary
     stays agents-host: a per-role clone or a root-owned configuration.
   - The principle, since round 4 the last round that chases a spelling: these refusals are a second layer that
