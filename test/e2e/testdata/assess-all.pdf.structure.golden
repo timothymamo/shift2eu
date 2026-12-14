@@ -13,16 +13,24 @@ Document
   L
     LI
       Lbl: Direct
-      LBody: 6of 11 resources
+      LBody
+        Span: 6
+        Span: of 11 resources
     LI
       Lbl: Partial
-      LBody: 2of 11 resources
+      LBody
+        Span: 2
+        Span: of 11 resources
     LI
       Lbl: None
-      LBody: 3of 11 resources
+      LBody
+        Span: 3
+        Span: of 11 resources
     LI
       Lbl: Estimate
-      LBody: —none of 11 estimated
+      LBody
+        Span: —
+        Span: none of 11 estimated
   H2: Resources
   Table
     TR
@@ -251,16 +259,24 @@ Document
   L
     LI
       Lbl: Direct
-      LBody: 5of 11 resources
+      LBody
+        Span: 5
+        Span: of 11 resources
     LI
       Lbl: Partial
-      LBody: 5of 11 resources
+      LBody
+        Span: 5
+        Span: of 11 resources
     LI
       Lbl: None
-      LBody: 1of 11 resources
+      LBody
+        Span: 1
+        Span: of 11 resources
     LI
       Lbl: Estimate
-      LBody: —none of 11 estimated
+      LBody
+        Span: —
+        Span: none of 11 estimated
   H2: Resources
   Table
     TR
@@ -521,16 +537,24 @@ Document
   L
     LI
       Lbl: Direct
-      LBody: 5of 11 resources
+      LBody
+        Span: 5
+        Span: of 11 resources
     LI
       Lbl: Partial
-      LBody: 3of 11 resources
+      LBody
+        Span: 3
+        Span: of 11 resources
     LI
       Lbl: None
-      LBody: 3of 11 resources
+      LBody
+        Span: 3
+        Span: of 11 resources
     LI
       Lbl: Estimate
-      LBody: —none of 11 estimated
+      LBody
+        Span: —
+        Span: none of 11 estimated
   H2: Resources
   Table
     TR

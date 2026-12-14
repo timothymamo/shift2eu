@@ -8,16 +8,24 @@ Document
   L
     LI
       Lbl: Direct
-      LBody: 0of 0 resources
+      LBody
+        Span: 0
+        Span: of 0 resources
     LI
       Lbl: Partial
-      LBody: 0of 0 resources
+      LBody
+        Span: 0
+        Span: of 0 resources
     LI
       Lbl: None
-      LBody: 0of 0 resources
+      LBody
+        Span: 0
+        Span: of 0 resources
     LI
       Lbl: Estimate
-      LBody: —none of 0 estimated
+      LBody
+        Span: —
+        Span: none of 0 estimated
   H1: Resources
   P: None.
   H1: Required changes

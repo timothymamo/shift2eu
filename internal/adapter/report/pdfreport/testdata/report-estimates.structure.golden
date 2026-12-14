@@ -8,16 +8,24 @@ Document
   L
     LI
       Lbl: Direct
-      LBody: 7of 8 resources
+      LBody
+        Span: 7
+        Span: of 8 resources
     LI
       Lbl: Partial
-      LBody: 0of 8 resources
+      LBody
+        Span: 0
+        Span: of 8 resources
     LI
       Lbl: None
-      LBody: 1of 8 resources
+      LBody
+        Span: 1
+        Span: of 8 resources
     LI
       Lbl: Estimate
-      LBody: €2,535.00per month, 4 of 8 priced
+      LBody
+        Span: €2,535.00
+        Span: per month, 4 of 8 priced
   P: Monthly estimate: €2,535.00 per month for 4 of 8 resources
   H1: Resources
   Table
@@ -99,7 +107,10 @@ Document
       LBody: worker-jobs
   H1: Workloads
   H2: orders
-  P: Fit: 3 Direct0 Partial1 None
+  P: Fit: 
+    Span: 3 Direct
+    Span: 0 Partial
+    Span: 1 None
   P: Monthly estimate: €10.00 per month for 1 of 4 resources, list prices on 2026-11-13, excluding VAT and discounts
   P: Source cost: USD $1,200.00 for 1 of 4 resources
   P: Blockers:
@@ -109,13 +120,19 @@ Document
       Lbl: •
       LBody: queue-jobs: messaging.queue
   H2: shop
-  P: Fit: 3 Direct0 Partial0 None
+  P: Fit: 
+    Span: 3 Direct
+    Span: 0 Partial
+    Span: 0 None
   P: Monthly estimate: €2,525.00 per month for 3 of 3 resources, list prices on 2026-11-13, excluding VAT and discounts
   P: Source cost: EUR €2,415.00 for 2 of 3 resources
   P: Source cost: USD $40.00 for 1 of 3 resources
   P: Blockers: none
   H2: No workload
-  P: Fit: 1 Direct0 Partial0 None
+  P: Fit: 
+    Span: 1 Direct
+    Span: 0 Partial
+    Span: 0 None
   P: Monthly estimate: none of 1 resource could be estimated (no plan large enough), list prices on 2026-11-13, excluding VAT and discounts
   P: Source cost: USD $200.00
   P: Blockers: none

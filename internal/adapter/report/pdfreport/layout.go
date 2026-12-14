@@ -45,7 +45,9 @@ const milli = 1000
 // seg is one piece of a paragraph: the report's own words (prose), which wrap
 // at spaces, a value, already escaped, drawn in Courier and wrapped at the
 // boundaries of its escaped form, or a fit badge, which never wraps. colour,
-// when set, overrides the document's ink for the segment.
+// when set, overrides the document's ink for the segment. span, set on a badge
+// that is one of several visually separate pieces of its paragraph, tags it
+// as a Span of its own (document.span).
 type seg struct {
 	font   font
 	size   int
@@ -53,6 +55,7 @@ type seg struct {
 	value  bool
 	colour colour
 	badge  *fitStyle
+	span   bool
 }
 
 // words returns the report's own words in f at size.
@@ -65,7 +68,8 @@ func value(size int, raw string) seg {
 }
 
 // piece is one Tj of a laid-out line: its offset from the line's start, in
-// whole points, and its text; or, for a badge, the badge drawn there.
+// whole points, and its text; or, for a badge, the badge drawn there, a Span
+// of its own when span is set.
 type piece struct {
 	font   font
 	size   int
@@ -74,6 +78,7 @@ type piece struct {
 	value  bool
 	colour colour
 	badge  *fitStyle
+	span   bool
 }
 
 // textLine is one laid-out line.
@@ -147,7 +152,7 @@ func (lb *lineBuilder) addBadge(s seg) {
 	x := lb.start()
 	line := lb.current()
 	line.pieces = append(line.pieces, piece{
-		font: helveticaBold, size: badgeSize, x: x / milli, text: s.text, badge: s.badge,
+		font: helveticaBold, size: badgeSize, x: x / milli, text: s.text, badge: s.badge, span: s.span,
 	})
 	lb.width = x + w
 }
@@ -646,7 +651,11 @@ func (d *document) drawLineHere(line textLine, x, size int) {
 func (d *document) drawLineAt(line textLine, x, baseline int) {
 	for _, pc := range line.pieces {
 		if pc.badge != nil {
-			d.drawBadge(x+pc.x, baseline, pc.badge, pc.text)
+			if pc.span {
+				d.span(func() { d.drawBadge(x+pc.x, baseline, pc.badge, pc.text) })
+			} else {
+				d.drawBadge(x+pc.x, baseline, pc.badge, pc.text)
+			}
 
 			continue
 		}
@@ -1066,7 +1075,7 @@ func (d *document) drawTable(t table) {
 		if tagged {
 			d.drawRowLines(structure, roleHeader, left, t.widths, header, 0, tallest(header))
 		} else {
-			d.asArtifact(func() { d.drawRowLines(nil, "", left, t.widths, header, 0, tallest(header)) })
+			d.asArtifact(func() { d.drawRowLines(nil, roleHeader, left, t.widths, header, 0, tallest(header)) })
 		}
 
 		d.y -= rowGap
@@ -1190,7 +1199,7 @@ func tallest(row [][]textLine) int {
 // each cell's text is read whole; a row split over pages is one row per page.
 // Without table, a pagination artifact, it draws them line by line across the
 // cells.
-func (d *document) drawRowLines(table *structElem, role string, left int, widths []int, row [][]textLine, from, end int) {
+func (d *document) drawRowLines(table *structElem, role structRole, left int, widths []int, row [][]textLine, from, end int) {
 	if table == nil {
 		for i := from; i < end; i++ {
 			x := left

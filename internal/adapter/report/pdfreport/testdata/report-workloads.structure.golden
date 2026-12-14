@@ -7,13 +7,19 @@ Document
   L
     LI
       Lbl: Direct
-      LBody: 2of 4 resources
+      LBody
+        Span: 2
+        Span: of 4 resources
     LI
       Lbl: Partial
-      LBody: 0of 4 resources
+      LBody
+        Span: 0
+        Span: of 4 resources
     LI
       Lbl: None
-      LBody: 2of 4 resources
+      LBody
+        Span: 2
+        Span: of 4 resources
   H1: Resources
   Table
     TR
@@ -56,7 +62,10 @@ Document
       LBody: orders-2: messaging.queue
   H1: Workloads
   H2: orders
-  P: Fit: 1 Direct0 Partial1 None
+  P: Fit: 
+    Span: 1 Direct
+    Span: 0 Partial
+    Span: 1 None
   P: Blockers:
   P: no offering:
   L
@@ -64,10 +73,16 @@ Document
       Lbl: •
       LBody: orders-2: messaging.queue
   H2: shop
-  P: Fit: 1 Direct0 Partial0 None
+  P: Fit: 
+    Span: 1 Direct
+    Span: 0 Partial
+    Span: 0 None
   P: Blockers: none
   H2: No workload
-  P: Fit: 0 Direct0 Partial1 None
+  P: Fit: 
+    Span: 0 Direct
+    Span: 0 Partial
+    Span: 1 None
   P: Blockers:
   P: not classified:
   L

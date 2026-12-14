@@ -9,13 +9,19 @@ Document
   L
     LI
       Lbl: Direct
-      LBody: 2of 3 resources
+      LBody
+        Span: 2
+        Span: of 3 resources
     LI
       Lbl: Partial
-      LBody: 1of 3 resources
+      LBody
+        Span: 1
+        Span: of 3 resources
     LI
       Lbl: None
-      LBody: 0of 3 resources
+      LBody
+        Span: 0
+        Span: of 3 resources
   H2: Resources
   Table
     TR
@@ -75,13 +81,19 @@ Document
   L
     LI
       Lbl: Direct
-      LBody: 2of 3 resources
+      LBody
+        Span: 2
+        Span: of 3 resources
     LI
       Lbl: Partial
-      LBody: 1of 3 resources
+      LBody
+        Span: 1
+        Span: of 3 resources
     LI
       Lbl: None
-      LBody: 0of 3 resources
+      LBody
+        Span: 0
+        Span: of 3 resources
   H2: Resources
   Table
     TR

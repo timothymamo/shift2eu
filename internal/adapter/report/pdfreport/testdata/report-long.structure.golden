@@ -7,13 +7,19 @@ Document
   L
     LI
       Lbl: Direct
-      LBody: 120of 120 resources
+      LBody
+        Span: 120
+        Span: of 120 resources
     LI
       Lbl: Partial
-      LBody: 0of 120 resources
+      LBody
+        Span: 0
+        Span: of 120 resources
     LI
       Lbl: None
-      LBody: 0of 120 resources
+      LBody
+        Span: 0
+        Span: of 120 resources
   H1: Resources
   Table
     TR

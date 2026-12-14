@@ -5,23 +5,58 @@ import (
 	"strings"
 )
 
-// The standard structure types the tagged PDF uses (ISO 32000-1, 14.8.4): no
-// other type, so the file needs no role map (PRD #891, decided in the PRD).
+// structRole is one of the standard structure types the tagged PDF uses (ISO
+// 32000-1, 14.8.4): no other type, so the file needs no role map (PRD #891,
+// decided in the PRD). It is a fixed set, never a string, so no text of the
+// report can become a PDF name.
+type structRole uint8
+
 const (
-	roleDocument  = "Document"
-	roleParagraph = "P"
-	roleList      = "L"
-	roleListItem  = "LI"
-	roleLabel     = "Lbl"
-	roleListBody  = "LBody"
-	roleTable     = "Table"
-	roleRow       = "TR"
-	roleHeader    = "TH"
-	roleCell      = "TD"
+	roleDocument structRole = iota
+	roleParagraph
+	roleH1
+	roleH2
+	roleH3
+	roleList
+	roleListItem
+	roleLabel
+	roleListBody
+	roleTable
+	roleRow
+	roleHeader
+	roleCell
+	roleSpan
 )
 
-// scopeColumn is the /Scope of a table's header cell: it heads its column.
-const scopeColumn = "Column"
+// roleNames holds each role's PDF name, without its slash.
+var roleNames = [...]string{
+	roleDocument:  "Document",
+	roleParagraph: "P",
+	roleH1:        "H1",
+	roleH2:        "H2",
+	roleH3:        "H3",
+	roleList:      "L",
+	roleListItem:  "LI",
+	roleLabel:     "Lbl",
+	roleListBody:  "LBody",
+	roleTable:     "Table",
+	roleRow:       "TR",
+	roleHeader:    "TH",
+	roleCell:      "TD",
+	roleSpan:      "Span",
+}
+
+// name returns the role's PDF name, slash included.
+func (r structRole) name() string { return "/" + roleNames[r] }
+
+// structScope is the /Scope of a table's header cell, a fixed set like
+// structRole: none, or Column, a cell that heads its column.
+type structScope uint8
+
+const (
+	scopeNone structScope = iota
+	scopeColumn
+)
 
 // structElem is one element of the report's logical structure (ISO 32000-1,
 // 14.7.2): a heading, a paragraph, a list and its parts, a table and its parts,
@@ -33,8 +68,8 @@ const scopeColumn = "Column"
 // measure, keepWhole, moveTail and moveFrom carry the structure with them; a
 // measuring document builds a tree of its own, which nothing writes.
 type structElem struct {
-	role   string
-	scope  string
+	role   structRole
+	scope  structScope
 	parent *structElem
 	kids   []*structElem
 	// drawn counts the runs the layout has drawn into the element, its empty
@@ -44,12 +79,19 @@ type structElem struct {
 
 // headingRole returns the structure type of a heading of the layout's level:
 // H1 to H3, a deeper level drawn as H3, as headingSize draws it.
-func headingRole(level int) string {
-	return "H" + strconv.Itoa(min(max(level, 1), 3))
+func headingRole(level int) structRole {
+	switch {
+	case level <= 1:
+		return roleH1
+	case level == 2:
+		return roleH2
+	default:
+		return roleH3
+	}
 }
 
 // addElem returns a new element of role, appended to parent's children.
-func addElem(parent *structElem, role string) *structElem {
+func addElem(parent *structElem, role structRole) *structElem {
 	e := &structElem{role: role, parent: parent}
 	parent.kids = append(parent.kids, e)
 
@@ -68,8 +110,22 @@ func (d *document) container() *structElem {
 }
 
 // child returns a new element of role under the Document.
-func (d *document) child(role string) *structElem {
+func (d *document) child(role structRole) *structElem {
 	return addElem(d.container(), role)
+}
+
+// span runs draw with its text going into a new Span under the leaf being
+// drawn: one visually separate piece of the leaf, such as a fit badge after a
+// paragraph's own words, so that a reader never joins it to the text before it
+// (PRD #891). Outside a leaf, or for a pagination artifact, it only draws.
+func (d *document) span(draw func()) {
+	if d.leaf == nil || d.artifact {
+		draw()
+
+		return
+	}
+
+	d.into(addElem(d.leaf, roleSpan), draw)
 }
 
 // into runs draw with every text run it draws going into leaf. A leaf that
@@ -90,7 +146,7 @@ func (d *document) into(leaf *structElem, draw func()) {
 
 // tagged runs draw with its text going into a new leaf of role under the
 // current container.
-func (d *document) tagged(role string, draw func()) {
+func (d *document) tagged(role structRole, draw func()) {
 	d.into(d.child(role), draw)
 }
 
@@ -273,10 +329,10 @@ func (t *structTree) elemDict(e *structElem) string {
 		parent = t.nums[e.parent]
 	}
 
-	dict := "<< /Type /StructElem /S /" + e.role + " /P " + ref(parent)
+	dict := "<< /Type /StructElem /S " + e.role.name() + " /P " + ref(parent)
 
-	if e.scope != "" {
-		dict += " /A << /O /Table /Scope /" + e.scope + " >>"
+	if e.scope == scopeColumn {
+		dict += " /A << /O /Table /Scope /Column >>"
 	}
 
 	marks := t.marks[e]

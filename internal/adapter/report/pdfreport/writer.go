@@ -261,7 +261,7 @@ func contentStream(p *page) (string, []*structElem) {
 			if run.artifact {
 				b.WriteString("\n/Artifact << /Type /Pagination >> BDC")
 			} else {
-				b.WriteString("\n/" + elem.role + " << /MCID " + strconv.Itoa(len(mcids)) + " >> BDC")
+				b.WriteString("\n" + elem.role.name() + " << /MCID " + strconv.Itoa(len(mcids)) + " >> BDC")
 				mcids = append(mcids, elem)
 			}
 		}

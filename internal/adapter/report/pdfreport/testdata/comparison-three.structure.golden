@@ -10,13 +10,19 @@ Document
   L
     LI
       Lbl: Direct
-      LBody: 2of 5 resources
+      LBody
+        Span: 2
+        Span: of 5 resources
     LI
       Lbl: Partial
-      LBody: 1of 5 resources
+      LBody
+        Span: 1
+        Span: of 5 resources
     LI
       Lbl: None
-      LBody: 2of 5 resources
+      LBody
+        Span: 2
+        Span: of 5 resources
   H2: Resources
   Table
     TR
@@ -115,13 +121,19 @@ Document
   L
     LI
       Lbl: Direct
-      LBody: 2of 5 resources
+      LBody
+        Span: 2
+        Span: of 5 resources
     LI
       Lbl: Partial
-      LBody: 1of 5 resources
+      LBody
+        Span: 1
+        Span: of 5 resources
     LI
       Lbl: None
-      LBody: 2of 5 resources
+      LBody
+        Span: 2
+        Span: of 5 resources
   H2: Resources
   Table
     TR
@@ -220,13 +232,19 @@ Document
   L
     LI
       Lbl: Direct
-      LBody: 0of 5 resources
+      LBody
+        Span: 0
+        Span: of 5 resources
     LI
       Lbl: Partial
-      LBody: 2of 5 resources
+      LBody
+        Span: 2
+        Span: of 5 resources
     LI
       Lbl: None
-      LBody: 3of 5 resources
+      LBody
+        Span: 3
+        Span: of 5 resources
   H2: Resources
   Table
     TR

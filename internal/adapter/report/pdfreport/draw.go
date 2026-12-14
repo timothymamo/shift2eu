@@ -48,6 +48,14 @@ func badge(fit mapping.Fit, count string) seg {
 	return seg{font: helveticaBold, size: badgeSize, text: text, badge: style}
 }
 
+// spanned returns badge b tagged as a Span of its own: one of several
+// visually separate pieces of its paragraph (document.span).
+func spanned(b seg) seg {
+	b.span = true
+
+	return b
+}
+
 // A badge's geometry, in points: its word's size, the padding at its left, the
 // icon's side and the gap after it, the padding at its right, how far its fill
 // reaches below the baseline and how tall the fill is, and the gap between two
@@ -413,7 +421,8 @@ func (d *document) tileRow(tiles []tile) {
 	top := d.y
 
 	// The row is a list: one item per tile, its label the tile's label and
-	// its body the figure and caption.
+	// its body the figure and the caption, each a Span of its own: they are
+	// drawn apart, so a reader must never join them.
 	list := d.child(roleList)
 
 	for i, t := range tiles {
@@ -432,8 +441,10 @@ func (d *document) tileRow(tiles []tile) {
 			d.drawLineAt(layoutSegs(width-2*tilePad, t.label)[0], inner, label)
 		})
 
-		d.into(addElem(item, roleListBody), func() {
-			figure := label - badgeBelow - tileFigureGap
+		body := addElem(item, roleListBody)
+		figure := label - badgeBelow - tileFigureGap
+
+		d.into(addElem(body, roleSpan), func() {
 			for j, line := range figures[i] {
 				if j > 0 {
 					figure -= tileFigureLead
@@ -441,7 +452,9 @@ func (d *document) tileRow(tiles []tile) {
 
 				d.run(textRun{font: helveticaBold, size: sizes[i], x: inner, y: figure, text: line, colour: t.ink})
 			}
+		})
 
+		d.into(addElem(body, roleSpan), func() {
 			caption := figure - furnitureLeading - 2
 			for _, line := range captions[i] {
 				d.drawLineAt(colourLine(line, mutedColour), inner, caption)
