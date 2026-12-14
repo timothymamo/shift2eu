@@ -2192,18 +2192,31 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   configuration: `git config` with a value for a key that makes git run a program (`core.hooksPath`,
   `core.fsmonitor`, `core.sshCommand`, `core.editor`, `core.pager`, `alias.*`, `filter.*`, `diff.*.textconv`,
   `diff.*.command`, `diff.external`, `gpg.program`, `gpg.<format>.program`, `gpg.ssh.defaultKeyCommand`,
-  `credential.helper`, `credential.<url>.helper`, `include.path`, `includeIf.*.path`; in every form, `--local`,
+  `credential.helper`, `credential.<url>.helper`, `include.path`, `includeIf.*.path`, and the programs a fetch or a
+  push starts: `core.gitProxy`, `protocol.*` (`protocol.ext.allow`, `protocol.allow`), `url.<base>.insteadOf` and
+  `pushInsteadOf`, `remote.<name>.uploadpack` and `receivepack`, and `sequence.editor` in pi, where Claude's
+  `*ditor*` rule already reads it; in every form, `--local`,
   `--worktree`, `--add`, `set`, `--replace-all`, `-C`, `--git-dir`, `-f .git/config`, with a quoted git word or
-  `config` subcommand, and in the mixed-case spellings git reads alike whose capitals fall on a fragment's first
-  letter or after a dot, by the `Bash(*git *config *<fragment>* *)` rules), `git config --edit`, `-e` and
-  `git config edit`, the shell writers of these files (a redirect, `tee`, `cp`, `mv`, `install`, `sed -i`,
+  `config` subcommand, and in the mixed-case spellings git reads alike whose capitals fall on a word's first letter
+  or on the first letter after a dot (e.g. `Core.hooksPath`, `core.HooksPath`), by the
+  `Bash(*git *config *<fragment>* *)` rules), every `git config --rename-section` or `rename-section` (writing
+  `x.external` and renaming `x` to `diff` sets `diff.external`), a `git remote add` or `set-url` (`--push` too)
+  whose URL runs a program (`ext::`: pi refuses that URL alone; Claude refuses every `git remote add` and `set-url`,
+  since a rule ending in `ext::*` is read as the `:*` prefix form), `git config --edit`, `-e` and
+  `git config edit`, behind options and their operands too (`git config --local edit`,
+  `git config -f .git/config --edit`), the shell writers of these files (a redirect, `tee`, `cp`, `mv`, `install`, `sed -i`,
   `dd of=`, `perl -i`), and editing or writing `.git/config`, `.git/config.worktree` or
   `.git/worktrees/*/config.worktree` with the file tools, by the absolute `Edit(//**/.git/...)` rules, since the
   agents work in linked worktrees (`make git-hooks`, `make worktree`, the reads `git config core.hooksPath`,
   `git config --get diff.external`, `git config --list`, `cat .git/config` and `grep x .git/config`, and
-  `git config user.name x` stay allowed; an all-capital key, or one with a capital inside a fragment
-  (`core.hookSPath`), is out of reach in Claude, where pi's `patterns[75]` reads every case; ADR 0052 lists the
-  accepted false refusals). These file rules are lexical: a hard link to a guarded
+  `git config user.name x`, `git config user.name editor`, `git config --get core.editor`,
+  `git config --get-regexp 'core\.hooksPath'`, `git remote -v`, `git remote get-url origin` and `git fetch origin`
+  stay allowed; an all-capital key, or a capital inside a fragment (`core.hOoksPath`, `core.hookSPath`), is out of
+  reach in Claude, where pi's `patterns[75]` reads every case; `pager.<cmd>`, `core.askPass` and the merge drivers
+  `merge.<driver>.driver` stay out of reach in both agents: a pager runs only on a terminal, which the agents' git
+  never has, `core.askPass` only when git prompts for a credential, which the App token's helper answers first, and
+  a merge driver only for a path a `.gitattributes` line names, a tracked file a reviewer sees in the diff; ADR 0052
+  lists the accepted false refusals). These file rules are lexical: a hard link to a guarded
   file made some way no rule reads (a variable, `cd ~ && ln .b?shrc /tmp/h`, a glob with no guarded prefix, another tool) and then
   written with the file tools is out of reach in Claude Code, where pi's extension compares device and inode.
   So is a symlink made with `cp -s` (or `cp ... -s`) and a glob that keeps the guarded prefix

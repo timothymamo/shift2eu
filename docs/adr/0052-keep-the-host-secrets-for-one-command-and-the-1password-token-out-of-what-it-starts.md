@@ -457,8 +457,8 @@ the switch on the host) are milestone 2.
   `WebFetch(domain:www.ovhcloud.com)`, `WebFetch(domain:www.scaleway.com)`): the catalog units read them, and only
   the vendor publishes there. What used the two allows: the catalog units' reads of Scaleway's documentation
   source, `scaleway/docs-content`, cited by commit throughout `internal/adapter/target/scaleway/SOURCES.md`; no
-  skill, PRD or doc instructed a fetch or a search through either allow, and only the audit report that raised
-  issue #994 (`docs/security/audits/2026-12-14-49256157950.md`) names them. That repository is read through `gh api
+  skill, PRD or doc instructed a fetch or a search through either allow; before this amendment, only the audit
+  report that raised issue #994 (`docs/security/audits/2026-12-14-49256157950.md`) named the two allow entries. That repository is read through `gh api
   repos/scaleway/docs-content/contents/<path>?ref=<sha>`, one named repository at a pinned commit with the
   App's read access, which the `add-cloud-provider` skill now says; a fetch of any other host, or a web search,
   asks, so an unattended pane stops at the prompt (issue #251) rather than reading what it found.
@@ -486,8 +486,8 @@ the switch on the host) are milestone 2.
       `Bash(*git *config *iff.*xternal* *)` (`diff.external`) and `Bash(*git *config *pg.*rogram* *)`
       (`gpg.program`, `gpg.<format>.program`); `gpg.ssh.defaultKeyCommand` is already the
       `*sh*ommand*` rule's;
-    - git's own editor of the configuration: `Bash(*git *config *-e)`, `Bash(*git *config *-e *)` and
-      `Bash(*git *config *edit*)` (`--edit`, `-e`, `--local --edit`, the `edit` subcommand);
+    - git's own editor of the configuration: `Bash(*git *config *-e)` and `Bash(*git *config *-e *)` (`-e`),
+      with the `edit` rules of round 3 below;
     - a quoted git word or `config` subcommand, which bash unquotes before git reads it:
       `Bash(*git" *config*)`, `Bash(*git' *config*)` (`"/usr/bin/git" config ...`, `'git' config ...`),
       `Bash(*git *"config"*)` and `Bash(*git *'config'*)`; a quote or a backslash inside the key
@@ -497,7 +497,33 @@ the switch on the host) are milestone 2.
       `Bash(*mv *.git/*config*)`, `Bash(*install *.git/*config*)`, `Bash(*sed *-i*.git/*config*)`,
       `Bash(*dd *of=*.git/*config*)` and `Bash(*perl *-*i*.git/*config*)`, which reach `.git/config`,
       `.git/config.worktree` and `.git/worktrees/<name>/config.worktree` relative, through `../../` or absolute.
+  - Since the audit and review of round 2 (round 3 of the issue), after `Bash(*perl *-*i*.git/*config*)` in the
+    same range:
+    - git's editor named as a word, not as a fragment, so a key or a value that only holds `edit` stays allowed
+      (`git config user.name editor`, `git config --get core.editor`): `Bash(*git *config edit*)` (the `edit`
+      subcommand right after `config`), `Bash(*git *config * edit)` and `Bash(*git *config * edit *)` (`edit`
+      behind options and their operands: `--local edit`, `-f .git/config edit`) and `Bash(*git *config *--edit*)`;
+      they replace round 2's `Bash(*git *config *edit*)`;
+    - every section rename, `Bash(*git *config *rename-section*)` (`--rename-section` and the `rename-section`
+      subcommand): writing `x.external` and renaming `x` to `diff` sets `diff.external` with no fragment rule
+      reading the key;
+    - the programs a fetch or a push starts: `Bash(*git *config *ore.*it*roxy* *)` (`core.gitProxy`),
+      `Bash(*git *config *rotocol* *)` (`protocol.ext.allow`, `protocol.allow`, which let an `ext::` URL run its
+      command), `Bash(*git *config *nstead* *)` (`url.<base>.insteadOf`, `pushInsteadOf`, which rewrite the next
+      fetch's URL into one), `Bash(*git *config *ploadpack* *)` and `Bash(*git *config *eceivepack* *)`
+      (`remote.<name>.uploadpack`, `receivepack`);
+    - a remote whose URL runs a program: `Bash(*git *remote *set-url*)` and `Bash(*git *remote *add *)` refuse
+      every `git remote set-url` (`--push` too) and `git remote add`, not only an `ext::` URL, since a rule
+      ending in `ext::*` is the `:*` prefix form, whose star inside the prefix the permissions docs leave
+      unsettled (`TestClaudeSettingsDenyListPrefixFormHoldsNoStar`); pi refuses only the `ext::` URL.
     `TestProjectClaudeSettingsDeniesTheRepoGitConfigBashRules` pins the whole range, both ways.
+  - pi reads the same keys in `.pi/deny-env-printing.json`: `patterns[75]` gains `core.gitProxy`, every key ending
+    `.editor` (`sequence.editor` included), `protocol.*`, `url.*.insteadOf` and `pushInsteadOf`, and
+    `remote.*.uploadpack` and `receivepack`; `patterns[76]` (a quote or a backslash in the key) now wants the blank
+    and the value only a write has, so `git config --get-regexp 'core\.hooksPath'` stays allowed; `patterns[77]`
+    reads the editor and the section rename behind options and their operands (`git config --local edit`,
+    `git config -f .git/config --edit`, `--rename-section`, `rename-section`); and `patterns[81]` refuses
+    `git remote add` or `set-url` with an `ext::` URL.
   - The file tools: `Edit(//**/.git/config)`, `Edit(//**/.git/config.worktree)` and
     `Edit(//**/.git/worktrees/*/config.worktree)`. The `//` makes each an absolute pattern: Claude Code reads a
     Read or Edit pattern with no leading `/`, `//` or `~/` as relative to the working directory (the permissions
@@ -515,12 +541,21 @@ the switch on the host) are milestone 2.
     value pattern, or a harmless key whose value names a fragment (`git config branch.x.description 'alias. y'`);
     a command whose text names one of these writes, such as a search `rg -n "git config include.path" docs/` or a
     commit or PR title given inline that holds `git config include.path` (write it with `git commit -F` or
-    `gh pr create --body-file`); and a copy from the file, `cp .git/config x`.
+    `gh pr create --body-file`); a copy from the file, `cp .git/config x`; the shell-writer rules' stars reading
+    across segments of one line, so a writer and `.git/config` in different commands are refused together
+    (`cp f .scratch/ && cat .git/config`, `git log > .scratch/out && cat .git/config`), and the redirect rule
+    refusing an unrelated write under a `.git/` path (`cat x > ../.git/configs.md`); a value of exactly `edit`
+    (`git config user.name edit`) and a read with an `edit` operand (`git config --get-regexp edit`); every
+    `git remote add` and `set-url` in Claude; and in pi a `git config --get` of an `.editor` key or of a
+    `protocol.`, `url.` or `remote.` key with anything after it, as for the other keys.
   - Out of reach: an all-capital key (`CORE.HOOKSPATH`) or one with a capital inside a fragment
-    (`core.hookSPath`): Claude Code's matcher compares letters exactly, where pi's pattern reads every case; the
-    same for a capitalised path (`.GIT/CONFIG` on a case-insensitive file system); `pager.<cmd>`, `core.askPass`
-    and `merge.<driver>.driver` (they need a terminal, a prompt or a `.gitattributes` entry) and other keys not
-    named here; `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n` for one command (they change nothing shared); a key or a
-    path held in a variable or reached through a `cd`; a quote inside the `config` word (`co"nfig"`); and a hard
+    (`core.hOoksPath`, `core.hookSPath`): Claude Code's matcher compares letters exactly, where pi's pattern reads
+    every case; the same for a capitalised path (`.GIT/CONFIG` on a case-insensitive file system); `pager.<cmd>`,
+    `core.askPass` and `merge.<driver>.driver`, in both agents: a pager runs only when git writes to a terminal,
+    which the agents' git never does, `core.askPass` only when git prompts for a credential, and a merge driver only
+    for a path a `.gitattributes` line names, a tracked file the diff shows; other keys not named here;
+    `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n` for one command (they change nothing shared); a key or a
+    path held in a variable or reached through a `cd`; a quote or a backslash inside the `config` word
+    (`co"nfig"`, `co\nfig`); and a hard
     link to the file written with the file tools (pi compares no inode for these files either). The boundary
     stays agents-host: a per-role clone or a root-owned configuration.

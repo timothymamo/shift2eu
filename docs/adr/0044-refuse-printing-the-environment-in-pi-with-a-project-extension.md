@@ -2702,8 +2702,10 @@ of the #979 amendment above.
     backslash, or a quote followed by a quote, a letter, a digit or a dot (`core.hooksPath""`,
     `core.hooks''Path`, `core\.hooksPath`): bash removes both before git reads the key, so the key is one
     `patterns[75]` refuses. A quoted whole key (`git config 'user.name' x`) stays allowed.
-  - `patterns[77]`: git's own editor of the configuration, `git ... config` then up to four options and `-e` or
-    `--edit` (`--local --edit` too), or the `edit` subcommand, in any scope.
+  - `patterns[77]`: git's own editor of the configuration and, since round 3, a section rename: `git ... config`,
+    then up to eight options, each with an optional operand as in the `git` prefix (`--local`, `--worktree`,
+    `-f .git/config`, `--file .git/config`), then `-e`, `--edit`, the `edit` subcommand, `--rename-section` or the
+    `rename-section` subcommand, followed by a blank, a separator, a quote, an `=` or the end, in any scope.
   - `patterns[78]`: a quoted git word before `config` (`"/usr/bin/git" config`, `'git' config`) or a quoted
     `config` after git (`git "config"`, `git 'config'`), whatever follows.
   - `patterns[79]`: the shell writers of `.git/config`, `.git/config.worktree` and
@@ -2713,15 +2715,29 @@ of the #979 amendment above.
     `grep x .git/config` stay allowed.
   - `patterns[80]`: `dd ... of=` and `perl` with an `-i` cluster before the same paths, as `patterns[70]` reads
     them for the home's files.
+- Since the audit and review of round 2 (round 3 of the issue), `patterns[75]` also reads the programs a fetch or
+  a push starts and every editor key: `core.gitProxy`, `protocol.<name>.allow` and `protocol.allow` (which let an
+  `ext::` URL run its command), `url.<base>.insteadOf` and `pushInsteadOf` (which rewrite a later fetch's URL into
+  one), `remote.<name>.uploadpack` and `receivepack`, and any key ending in `.editor` (`sequence.editor` too).
+  `patterns[76]` now wants the rest of the key, a blank and a value after the quote or backslash, the way
+  `patterns[75]` wants a value, so a lone read with a quoted regex (`git config --get-regexp 'core\.hooksPath'`,
+  `'alias\.'`, `'gpg\.'`) stays allowed. `patterns[77]` reads the editor behind options and their operands and the
+  section rename, above: writing `x.external` and renaming `x` to `diff` sets `diff.external` with no key pattern
+  reading it. One pattern follows, `patterns[81]`: `git ... remote`, up to four options, `add` or `set-url`, up to
+  eight words (`--push`, the name) and an `ext::` URL, optionally quoted; `git remote -v`, `git remote get-url
+  origin` and `git fetch origin` stay allowed. Every pattern passes the shape check with no new exception (the list
+  keeps its eight) and the node timing check.
 - The extension refuses the write and edit tools a path whose last components are `.git/config`,
   `.git/config.worktree` or `.git/worktrees/<name>/config.worktree`, as written (resolved against the working
   directory, dot segments normalised) and with its links resolved, for a reason of its own; the comparison ignores
   case, for a checkout on a case-insensitive file system. No repository root is known to the extension, so the
   files are found by their path's shape. A read of them stays allowed.
 
-What stays out of reach: `pager.<cmd>`, `core.askPass` and `merge.<driver>.driver` (they need a terminal, a
-prompt or a `.gitattributes` entry) and other keys not named here; a write of the file by a program the patterns
-do not name, or through a path or key held in a variable; a quote inside the `config` word (`co"nfig"`); and a
+What stays out of reach: `pager.<cmd>`, `core.askPass` and `merge.<driver>.driver`: a pager runs only when git
+writes to a terminal, which the agents' git never does, `core.askPass` only when git prompts for a credential, and
+a merge driver only for a path a `.gitattributes` line names, a tracked file the diff shows; other keys not named
+here; a write of the file by a program the patterns do not name, or through a path or key held in a variable; a
+quote or a backslash inside the `config` word (`co"nfig"`, `co\nfig`); and a
 hard link to one of the files written with the file tools (the inode comparison covers the home's guarded paths
 only). `git config --unset` stays allowed on purpose: it removes a value and runs nothing. The boundary stays
 agents-host.
