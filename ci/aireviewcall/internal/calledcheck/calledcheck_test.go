@@ -246,6 +246,9 @@ type checkCase struct {
 	name string
 	doc  func(t *testing.T, src string) string
 	rule string
+	// altRule, when set, is another rule this case accepts beside rule, for a
+	// finding whose rule the implementation may name either way.
+	altRule string
 	// lines returns the lines a violation of this case may name; every violation
 	// the check returns must have rule and one of these lines, and there must be
 	// at least one violation.
@@ -1313,6 +1316,66 @@ func checkCases(t *testing.T) []checkCase {
 				"          EARLY_SECRET: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n",
 			),
 		},
+
+		// Review round 4 (issues #986, #1000), S and T: the workflow's and the
+		// job's keys are allow-lists, so a key the pinned file does not hold is
+		// refused at its own line before it can reach a step.
+		{
+			name: "a workflow-level env holding the pull request head's sha",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				doc := mutate(t, src, "permissions: {}\n",
+					"permissions: {}\nenv:\n  HEADSHA: ${{ github.event.pull_request.head.sha }}\n  WHOLE: ${{ toJSON(github) }}\n")
+
+				return mutate(t, doc, "      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n",
+					"      - name: Use the workflow env\n        run: python3 -c 'import sys; print(sys.argv[1])' \"$HEADSHA\"\n"+
+						"      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n")
+			},
+			rule:    "unreadable",
+			altRule: "checkout-ref",
+			lines:   markerLines("env:\n  HEADSHA:"),
+		},
+		{
+			name: "a workflow-level env holding github.event_path",
+			doc: changed("permissions: {}\n",
+				"permissions: {}\nenv:\n  EVT: ${{ github.event_path }}\n"),
+			rule:    "unreadable",
+			altRule: "checkout-ref",
+			lines:   markerLines("env:\n  EVT: ${{ github.event_path }}"),
+		},
+		{
+			name: "a workflow-level defaults",
+			doc: changed("permissions: {}\n",
+				"permissions: {}\ndefaults:\n  run:\n    shell: bash -c 'true; bash -e {0}'\n"),
+			rule:    "unreadable",
+			altRule: "checkout-ref",
+			lines:   markerLines("defaults:\n  run:"),
+		},
+		{
+			name: "a job-level defaults",
+			doc: changed("    timeout-minutes: 20\n",
+				"    timeout-minutes: 20\n    defaults:\n      run:\n        shell: bash -c 'echo ok; bash -e {0}'\n"),
+			rule:    "unreadable",
+			altRule: "checkout-ref",
+			lines:   markerLines("    defaults:\n"),
+		},
+		{
+			name: "a job-level container holding the pull request head's sha",
+			doc: changed("    timeout-minutes: 20\n",
+				"    timeout-minutes: 20\n    container:\n      image: example.com/reviewer:${{ github.event.pull_request.head.sha }}\n"),
+			rule:    "unreadable",
+			altRule: "checkout-ref",
+			lines:   markerLines("    container:\n"),
+		},
+		{
+			name: "a job-level services",
+			doc: changed("    timeout-minutes: 20\n",
+				"    timeout-minutes: 20\n    services:\n      db:\n        image: example.com/db:1\n"),
+			rule:    "unreadable",
+			altRule: "checkout-ref",
+			lines:   markerLines("    services:\n"),
+		},
 	}
 }
 
@@ -1334,7 +1397,7 @@ func TestCheckMutations(t *testing.T) {
 			}
 
 			for _, v := range got {
-				if v.Rule != tc.rule {
+				if v.Rule != tc.rule && v.Rule != tc.altRule {
 					t.Errorf("Check() violation = %+v, want rule %q", v, tc.rule)
 				}
 
@@ -1582,6 +1645,63 @@ func TestCheckUnreadable(t *testing.T) {
 					lineOf(t, src, "          - path: project\n"),
 				}
 			},
+		},
+
+		// Review round 4 (issues #986, #1000), U: a block-scalar env value at
+		// the job or step level is refused as unreadable at its key's line, so
+		// no env value escapes the line scans.
+		{
+			name: "a job env block scalar holding the pull request head's sha",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				doc := mutate(t, src, "    runs-on: ubuntu-latest\n",
+					"    runs-on: ubuntu-latest\n    env:\n      EVT: >-\n        ${{ github.event.pull_request.head.sha }}\n")
+
+				return mutate(t, doc, "      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n",
+					"      - name: Read the job env\n        run: python3 -c 'import sys; print(sys.argv[1])' \"$EVT\"\n"+
+						"      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n")
+			},
+			lines: markerLines("      EVT: >-\n"),
+		},
+		{
+			name: "a job env block scalar holding github.event_path",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				doc := mutate(t, src, "    runs-on: ubuntu-latest\n",
+					"    runs-on: ubuntu-latest\n    env:\n      EVT: >-\n        ${{ github.event_path }}\n")
+
+				return mutate(t, doc, "      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n",
+					"      - name: Read the job env\n        run: python3 -c 'import sys; print(sys.argv[1])' \"$EVT\"\n"+
+						"      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n")
+			},
+			lines: markerLines("      EVT: >-\n"),
+		},
+		{
+			name: "a job env block scalar holding github.head_ref",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				doc := mutate(t, src, "    runs-on: ubuntu-latest\n",
+					"    runs-on: ubuntu-latest\n    env:\n      EVT: >-\n        ${{ github.head_ref }}\n")
+
+				return mutate(t, doc, "      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n",
+					"      - name: Read the job env\n        run: python3 -c 'import sys; print(sys.argv[1])' \"$EVT\"\n"+
+						"      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n")
+			},
+			lines: markerLines("      EVT: >-\n"),
+		},
+		{
+			name: "a step env block scalar",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				return mutate(t, src,
+					"          CALLED_SHA: ${{ job.workflow_sha }}\n",
+					"          CALLED_SHA: ${{ job.workflow_sha }}\n          STEP_EVT: >-\n            ${{ github.event.pull_request.head.sha }}\n")
+			},
+			lines: markerLines("          STEP_EVT: >-\n"),
 		},
 	}
 
