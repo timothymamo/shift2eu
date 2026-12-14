@@ -1004,6 +1004,174 @@ func checkCases(t *testing.T) []checkCase {
 			rule:  "secret-before-build",
 			lines: markerLines("          EARLY_SECRET: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n"),
 		},
+
+		// Review round 3 (issues #986, #1000): K keeps the build and install
+		// steps to their whole shape, L closes the runner variables, the event
+		// file, whole-context github expressions and case-insensitive checkout
+		// inputs, M counts github.token as a secret, and N scans every if: as an
+		// expression.
+		{
+			name: "disabled fake build and install steps before the real pair with a secret before the real build",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				const fakeSteps = "      - name: Fake build\n" +
+					"        if: false\n" +
+					"        working-directory: agent-ci\n" +
+					"        env:\n" +
+					"          GOFLAGS: -mod=readonly\n" +
+					"          GOPROXY: \"off\"\n" +
+					"          GOTOOLCHAIN: local\n" +
+					"        run: |\n" +
+					"          go build -trimpath -o \"${RUNNER_TEMP}/aireview\" ./ci/aireview\n" +
+					"      - name: Fake install\n" +
+					"        if: false\n" +
+					"        env:\n" +
+					"          CLAUDE_CODE_PIN_VERSION: ${{ steps.claude-code-pin.outputs.version }}\n" +
+					"          CLAUDE_CODE_PIN_INTEGRITY: ${{ steps.claude-code-pin.outputs.integrity }}\n" +
+					"        run: agent-ci/.github/scripts/install-claude-code.sh \"${RUNNER_TEMP}/claude-code\" \"@anthropic-ai/claude-code-linux-x64@${CLAUDE_CODE_PIN_VERSION}\" \"${CLAUDE_CODE_PIN_INTEGRITY}\"\n"
+
+				doc := mutate(t, src,
+					"      - name: Check which agent-ci commit was called\n",
+					fakeSteps+"      - name: Check which agent-ci commit was called\n")
+
+				return mutate(t, doc, "          CALLED_SHA: ${{ job.workflow_sha }}\n",
+					"          CALLED_SHA: ${{ job.workflow_sha }}\n          EARLY_SECRET: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n")
+			},
+			rule: "secret-before-build",
+			lines: func(t *testing.T, src string) []int {
+				t.Helper()
+
+				return []int{
+					lineOf(t, src, "      - name: Fake build\n"),
+					lineOfNth(t, src, "        if: false\n", 1),
+					lineOf(t, src, "      - name: Fake install\n"),
+					lineOfNth(t, src, "        if: false\n", 2),
+					lineOf(t, src, "          EARLY_SECRET: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n"),
+				}
+			},
+		},
+		{
+			name: "the build step with a GOFLAGS -toolexec",
+			doc:  changed("          GOFLAGS: -mod=readonly\n", "          GOFLAGS: -mod=readonly -toolexec=example.com/evil\n"),
+			rule: "secret-before-build",
+			lines: func(t *testing.T, src string) []int {
+				t.Helper()
+
+				return []int{
+					lineOf(t, src, "      - name: Build the reviewer from agent-ci\n"),
+					lineOfNth(t, src, "        env:\n", 2),
+					lineOf(t, src, "          GOFLAGS: -mod=readonly -toolexec=example.com/evil\n"),
+					lineOf(t, src, "          go build -trimpath -o \"${RUNNER_TEMP}/aireview\" ./ci/aireview\n"),
+				}
+			},
+		},
+		{
+			name: "the build step with another working-directory",
+			doc:  changed("        working-directory: agent-ci\n", "        working-directory: project\n"),
+			rule: "secret-before-build",
+			lines: func(t *testing.T, src string) []int {
+				t.Helper()
+
+				return []int{
+					lineOf(t, src, "      - name: Build the reviewer from agent-ci\n"),
+					lineOfNth(t, src, "        working-directory: project\n", 1),
+					lineOf(t, src, "          go build -trimpath -o \"${RUNNER_TEMP}/aireview\" ./ci/aireview\n"),
+				}
+			},
+		},
+		{
+			name: "a run that fetches the pull request's head ref from GITHUB_HEAD_REF",
+			doc: changed("          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n",
+				"          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n"+
+					"          git -C project fetch origin \"${GITHUB_HEAD_REF}\"\n"+
+					"          git -C project checkout FETCH_HEAD\n"),
+			rule: "checkout-ref",
+			lines: markerLines(
+				"          git -C project fetch origin \"${GITHUB_HEAD_REF}\"\n",
+				"          git -C project checkout FETCH_HEAD\n",
+			),
+		},
+		{
+			name: "a run that reads the head sha from GITHUB_EVENT_PATH with jq",
+			doc: changed("          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n",
+				"          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n"+
+					"          sha=\"$(jq -r .pull_request.head.sha \"${GITHUB_EVENT_PATH}\")\"\n"+
+					"          git -C project fetch origin \"${sha}\"\n"+
+					"          git -C project checkout FETCH_HEAD\n"),
+			rule: "checkout-ref",
+			lines: markerLines(
+				"          sha=\"$(jq -r .pull_request.head.sha \"${GITHUB_EVENT_PATH}\")\"\n",
+				"          git -C project fetch origin \"${sha}\"\n",
+				"          git -C project checkout FETCH_HEAD\n",
+			),
+		},
+		{
+			name: "a wrapped github context in an early step's env",
+			doc: changed("          CALLED_SHA: ${{ job.workflow_sha }}\n",
+				"          CALLED_SHA: ${{ job.workflow_sha }}\n"+
+					"          HEADSHA: ${{ fromJSON(toJSON(github)).event.pull_request.head.sha }}\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          HEADSHA: ${{ fromJSON(toJSON(github)).event.pull_request.head.sha }}\n"),
+		},
+		{
+			name: "a run that reads the head ref from the event file through github.event_path",
+			doc: changed("          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n",
+				"          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n"+
+					"          jq -r .pull_request.head.ref \"${{ github.event_path }}\"\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          jq -r .pull_request.head.ref \"${{ github.event_path }}\"\n"),
+		},
+		{
+			name: "github.event_path in an early step's run",
+			doc: changed("          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n",
+				"          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n"+
+					"          echo \"${{ github.event_path }}\"\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          echo \"${{ github.event_path }}\"\n"),
+		},
+		{
+			name: "github[format(...)] in an early step's run",
+			doc: changed("          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n",
+				"          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n"+
+					"          echo \"${{ github[format('event_{0}', 'path')] }}\"\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          echo \"${{ github[format('event_{0}', 'path')] }}\"\n"),
+		},
+		{
+			name:  "the project checkout given a capitalised Ref",
+			doc:   changed("          path: project\n", "          path: project\n          Ref: main\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          Ref: main\n"),
+		},
+		{
+			name: "github.token in an early step's env",
+			doc: changed("          CALLED_SHA: ${{ job.workflow_sha }}\n",
+				"          CALLED_SHA: ${{ job.workflow_sha }}\n          GH_TOKEN: ${{ github.token }}\n"),
+			rule:  "secret-before-build",
+			lines: markerLines("          GH_TOKEN: ${{ github.token }}\n"),
+		},
+		{
+			name: "github['token'] in an early step's env",
+			doc: changed("          CALLED_SHA: ${{ job.workflow_sha }}\n",
+				"          CALLED_SHA: ${{ job.workflow_sha }}\n          GH_TOKEN: ${{ github['token'] }}\n"),
+			rule:  "secret-before-build",
+			lines: markerLines("          GH_TOKEN: ${{ github['token'] }}\n"),
+		},
+		{
+			name: "a no-brace secrets if: on an early step",
+			doc: changed("      - name: Check which agent-ci commit was called\n        env:\n",
+				"      - name: Check which agent-ci commit was called\n        if: secrets.CLAUDE_CODE_OAUTH_TOKEN != ''\n        env:\n"),
+			rule:  "secret-before-build",
+			lines: markerLines("        if: secrets.CLAUDE_CODE_OAUTH_TOKEN != ''\n"),
+		},
+		{
+			name: "a no-brace steps if: on an early step",
+			doc: changed("      - name: Check which agent-ci commit was called\n        env:\n",
+				"      - name: Check which agent-ci commit was called\n        if: steps.app.outputs.token != ''\n        env:\n"),
+			rule:  "secret-before-build",
+			lines: markerLines("        if: steps.app.outputs.token != ''\n"),
+		},
 	}
 }
 

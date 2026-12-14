@@ -2405,9 +2405,10 @@ func TestAuditWorkflow(t *testing.T) {
 	// the indent of its keys and the entry one level deeper.
 	const auditChecksJobHead = "  checks:\n    name: Checks\n"
 
-	// procEnvironPath is the process's environment file, spelt from pieces so no
-	// literal in this test names it (test/lint TestTestTreeNamesNoProcEnviron).
-	procEnvironPath := "/proc/" + "self/environ"
+	// procStatusPath is another path under /proc/, which the supply-chain reads
+	// rule refuses: no literal in this test names the process's environment file
+	// (test/lint TestTestTreeNamesNoProcEnviron).
+	procStatusPath := "/proc/1/status"
 
 	tests := []auditWorkflowCase{
 		// The accepted shape, and the reading that must not depend on the line
@@ -5675,8 +5676,8 @@ func TestAuditWorkflow(t *testing.T) {
 			wantIn:   "${!",
 		},
 		{
-			name:     "the proc self environ file in the supply-chain reads step",
-			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          cat "+procEnvironPath+" > /dev/null\n"),
+			name:     "a proc status path in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          cat "+procStatusPath+" > /dev/null\n"),
 			wantIn:   "/proc/",
 		},
 		{

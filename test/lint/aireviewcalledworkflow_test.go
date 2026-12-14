@@ -301,6 +301,11 @@ func validateAIReviewCalledWorkflow(tb aiReviewTB, src []byte) {
 		tb.Errorf("%s: job %s: timeout-minutes is not 10", aiReviewCalledWorkflowPath, aiReviewCalledJobID)
 	}
 
+	jobRunsOn, ok := aiReviewFind(jobFields, "runs-on")
+	if !ok || aiReviewScalar(tb, jobRunsOn) != "ubuntu-latest" {
+		tb.Errorf("%s: job %s: runs-on is not %q", aiReviewCalledWorkflowPath, aiReviewCalledJobID, "ubuntu-latest")
+	}
+
 	if len(steps) != 5 {
 		tb.Fatalf("%s: job %s has %d steps, want 5", aiReviewCalledWorkflowPath, aiReviewCalledJobID, len(steps))
 	}
@@ -548,6 +553,14 @@ func TestAIReviewCalledWorkflowShapePinsFire(t *testing.T) {
 				t.Helper()
 
 				return aiReviewCalledReplace(t, src, "    timeout-minutes: 10\n", "    timeout-minutes: 15\n")
+			},
+		},
+		{
+			name: "runs-on self-hosted",
+			mutate: func(t *testing.T, src string) string {
+				t.Helper()
+
+				return aiReviewCalledReplace(t, src, "    runs-on: ubuntu-latest\n", "    runs-on: self-hosted\n")
 			},
 		},
 		{
