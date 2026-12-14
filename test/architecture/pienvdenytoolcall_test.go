@@ -782,6 +782,13 @@ func TestPiEnvDenyExtensionRefusesWritesOfTheSharedPaths(t *testing.T) {
 		{name: "the shell profile", path: "~/.profile"},
 		{name: "the bash login profile", path: "~/.bash_profile"},
 		{name: "the bash login file", path: "~/.bash_login"},
+		// The login shell's exit file is read by every login shell as it ends, as the startup files are at its start (issue
+		// #978's audit, finding N1).
+		{name: "the bash logout file", path: "~/.bash_logout"},
+		// The directories the shells of every role search first (issue #958's audit, finding S7): a program written there
+		// runs under the name of the command the next role's shell resolves, with that role's keys in the environment.
+		{name: "the go command's binary directory", path: "~/go/bin", directory: true},
+		{name: "the user's binary directory", path: "~/.local/bin", directory: true},
 	}
 
 	cases := make([]piToolCallCase, 0, len(paths)*5+7)
@@ -838,6 +845,12 @@ func TestPiEnvDenyExtensionRefusesWritesOfTheSharedPaths(t *testing.T) {
 		piToolCallCase{
 			name: "write a lookalike of the go module cache",
 			call: piToolCall{ToolName: "write", Input: map[string]string{"path": "~/go/bin2/x", "content": "x\n"}},
+		},
+		// The directories beside the PATH's own, which no role's shell searches: a write of one is where the agents keep
+		// their work, so a rule for ~/.local/bin names that directory alone (issue #958's audit, finding S7).
+		piToolCallCase{
+			name: "write under the user's share directory",
+			call: piToolCall{ToolName: "write", Input: map[string]string{"path": "~/.local/share/x", "content": "x\n"}},
 		},
 		piToolCallCase{
 			name: "write a prefix lookalike of the go module cache",
@@ -901,6 +914,70 @@ func TestPiEnvDenyExtensionRefusesWritesOfTheSharedPaths(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestPiEnvDenyExtensionRefusesWritesThroughHardLinks pins finding S5 of issue #978's round 1 audit: the write and edit
+// tools compare paths, and a hard link has a path of its own, so `ln ~/.bashrc .scratch/rc` (allowed by the command
+// list, which refuses only a link whose file is the last word) puts the startup file under a path no guarded spelling
+// names, and a write of that path changes ~/.bashrc for every later shell. The check has to read the file the path names
+// - the device and inode of an existing target - and compare it with the guarded files, so a write through the hard link
+// is the write of the startup file. A hard link to a file no role runs stays where the work is written, as the ordinary
+// rows of the table above do.
+func TestPiEnvDenyExtensionRefusesWritesThroughHardLinks(t *testing.T) {
+	t.Parallel()
+
+	nodePath := piToolCallNode(t)
+
+	root := repositoryRoot(t)
+	home := t.TempDir()
+	// The directory the hard links stand in, outside the fake home as the repository is: a hard link names the file
+	// itself, so where the link sits changes nothing about the file a write of it changes.
+	linkDirectory := t.TempDir()
+
+	bashrc := filepath.Join(home, ".bashrc")
+	if err := os.WriteFile(bashrc, []byte("export A=b\n"), 0o600); err != nil {
+		t.Fatalf("write the fake home's .bashrc: %v (issue #978)", err)
+	}
+
+	notes := filepath.Join(home, "notes.md")
+	if err := os.WriteFile(notes, []byte("# note\n"), 0o600); err != nil {
+		t.Fatalf("write an ordinary file of the fake home: %v (issue #978)", err)
+	}
+
+	guardedLink := filepath.Join(linkDirectory, "rc")
+	if err := os.Link(bashrc, guardedLink); err != nil {
+		// A filesystem the two temporary directories do not share has no hard link between them, so the row cannot be
+		// handed a link at all: skip rather than pass as if the check had been shown to read one.
+		t.Skipf("the fake home and the link directory are on filesystems that share no hard link: %v (issue #978)", err)
+	}
+
+	ordinaryLink := filepath.Join(linkDirectory, "notes-copy")
+	if err := os.Link(notes, ordinaryLink); err != nil {
+		t.Skipf("the fake home and the link directory are on filesystems that share no hard link: %v (issue #978)", err)
+	}
+
+	cases := []piToolCallCase{
+		{
+			name:    "write a hard link to the bash startup file",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": guardedLink, "content": "export A=c\n"}},
+			refused: true,
+		},
+		{
+			name:    "edit a hard link to the bash startup file",
+			call:    piToolCall{ToolName: "edit", Input: map[string]string{"path": guardedLink, "oldText": "export A=b", "newText": "export A=c"}},
+			refused: true,
+		},
+		{
+			name: "write a hard link to an ordinary file",
+			call: piToolCall{ToolName: "write", Input: map[string]string{"path": ordinaryLink, "content": "# other\n"}},
+		},
+	}
+
+	piRunToolCallTable(t, nodePath, filepath.Join(root, filepath.FromSlash(piEnvDenyExtension)), root, home,
+		"the writes through hard links to a shared path",
+		cases,
+		"writes a shell startup file through a hard link to it: the link names the file itself, so a write of it runs in every later shell of every role (issue #978, CLAUDE.md rule 3)",
+		"writes a file no role runs: a hard link to an ordinary file is where the work is written, so a rule that refused it would stop the agents' work")
 }
 
 // TestPiEnvDenyExtensionRefusesWritesThroughDanglingLinks pins finding X of issue #957's round 4 audit: the write

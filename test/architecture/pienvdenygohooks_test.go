@@ -395,6 +395,14 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 		"setpriv --res go test",
 		"env -S'-i go test'",
 		"env -S-i go test",
+		// The spaced spelling of the same clearing (issue #958's audit, finding L1): `--split-string=-i` is the long form
+		// of `-S-i`, and it drops the tester's marker exactly as the glued short one does.
+		"env --split-string=-i true",
+		"env --split-string -i true",
+		// The subscript assignment of GOENV (issue #958's audit, finding L3): bash reads `GOENV[0]=` as an assignment to
+		// the scalar, so the value reaches every child the name is exported to as plainly as `GOENV=` does, while the
+		// pattern that reads a name followed by `=` alone sees neither.
+		"GOENV[0]=/tmp/e go test ./...",
 		// The same setter builtins for GOENV, where this list had none (issue #980, PR #988).
 		"printf -v GOENV %s x",
 		"read GOENV < f",
@@ -491,6 +499,10 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 		// setting itself, so a pattern widened to a builtin's own name or to every `set -` option fails here instead
 		// of stopping the agents' work.
 		`echo "$GOFLAGS"`,
+		// The documented edge of ADR 0044's GOFLAGS arm (issue #980's review, finding 4): `export X="$GOFLAGS"` gives a
+		// value to X and only reads GOFLAGS, so it is no assignment to the variable a go command would read, and the arm
+		// reads the name before the `=` alone. The row pins the verdict the ADR states.
+		`export X="$GOFLAGS"`,
 		"read -r line < f",
 		"printf -v out %s x",
 		"declare -a arr",
