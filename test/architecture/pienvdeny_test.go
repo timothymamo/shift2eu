@@ -1843,12 +1843,13 @@ var piEnvDenyInstallAllowedCommands = []string{
 	"find . -name '*.go' | xargs gofmt -l",
 }
 
-// piEnvDenySharedPathRefusedCommands are the command-line writers of the paths every role shares (issue #978): git's
-// global and system configuration runs programs for every role's git (`core.hooksPath`, `alias.*`, a credential
-// helper), and the shell startup files run a line in every later shell before any refusal reads a command. Each row is
+// piEnvDenySharedPathRefusedCommands are the command-line writers of the paths every role shares (issues #978, #999):
+// git's global and system configuration runs programs for every role's git (`core.hooksPath`, `alias.*`, a credential
+// helper), the repository's own configuration makes the same keys run a program for every role's git in the shared
+// checkout, and the shell startup files run a line in every later shell before any refusal reads a command. Each row is
 // another role's git or shell running what the write named. The list's `patterns` are the ones tested here; the
 // reviewer's own list refuses several of them already, which is why it is not read beside these rows.
-var piEnvDenySharedPathRefusedCommands = []string{
+var piEnvDenySharedPathRefusedCommands = append([]string{
 	"git config --global core.hooksPath /tmp/h",
 	"git config --global alias.x '!sh'",
 	"git config --system x.y z",
@@ -1942,16 +1943,29 @@ var piEnvDenySharedPathRefusedCommands = []string{
 	"cp --l ~/.bashrc .scratch/rc",
 	"cp --li ~/.gitconfig .scratch/g",
 	"cp -as ~/.bashrc .scratch/rc",
-}
+}, repoGitConfigWriteCommands()...)
 
 // piEnvDenySharedPathAllowedCommands are the writes and reads of the shared paths that the refusal of issue #978 must
-// leave alone: the repository-local git configuration its own make target writes (`make git-hooks`), the reads the
-// roles run of their own git configuration and shell startup files, a test's output written to the scratch directory,
-// the go command's own cache cleanup, and the reads of the go command's caches.
+// leave alone: the repository's own hooks target (`make git-hooks`, issue #999), the reads the roles run of git's
+// configuration and shell startup files, a test's output written to the scratch directory, the go command's own cache
+// cleanup, and the reads of the go command's caches.
 var piEnvDenySharedPathAllowedCommands = []string{
-	"git config core.hooksPath .githooks",
 	"make git-hooks",
+	"make worktree BRANCH=fix/1-x",
+	"git config core.hooksPath",
+	"git config --get core.hooksPath",
 	"git config --get user.name",
+	"git config user.name",
+	"git config --list",
+	"git config --get-regexp alias",
+	"git config --get remote.origin.url",
+	"git config credential.helper",
+	"git config --get credential.helper",
+	"git config branch.x.description foo",
+	"git status",
+	"git log",
+	"git commit -F .scratch/msg.txt",
+	"git -C .worktrees/feat-x status",
 	"cat ~/.bashrc",
 	"rg -n bashrc docs/",
 	"go test ./... > .scratch/log",
