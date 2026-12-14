@@ -1408,6 +1408,42 @@ func checkCases(t *testing.T) []checkCase {
 			altRule: "checkout-ref",
 			lines:   markerLines("    strategy:\n"),
 		},
+
+		// Review round 5 (issues #986, #1000), V: any expression opener on a
+		// line under on: is unreadable at that line, so no expression there
+		// escapes the step-level rules.
+		{
+			name: "an input default holding the pull request head's sha with a fetch step",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				doc := mutate(t, src,
+					"        required: false\n        default: \"\"\n      own-hosts:\n",
+					"        required: false\n        default: ${{ github.event.pull_request.head.sha }}\n      own-hosts:\n")
+
+				return mutate(t, doc,
+					"      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n",
+					"      - name: Fetch helpers\n        env:\n          HELPER_REV: ${{ inputs.model }}\n"+
+						"        run: curl -sL \"https://codeload.github.com/${GITHUB_REPOSITORY}/tar.gz/${HELPER_REV}\" | tar -xz -C agent-ci --strip-components=1\n"+
+						"      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n")
+			},
+			rule:  "unreadable",
+			lines: markerLines("        default: ${{ github.event.pull_request.head.sha }}\n"),
+		},
+		{
+			name: "an input default holding github.head_ref alone",
+			doc: changed("        required: false\n        default: \"\"\n      own-hosts:\n",
+				"        required: false\n        default: ${{ github.head_ref }}\n      own-hosts:\n"),
+			rule:  "unreadable",
+			lines: markerLines("        default: ${{ github.head_ref }}\n"),
+		},
+		{
+			name: "an input description holding an expression",
+			doc: changed("          digits, \".\" and \"-\" only, starting with a letter or digit. Empty is the reviewer's default.\n",
+				"          digits, \".\" and \"-\" only, starting with a letter or digit. ${{ github.head_ref }} Empty is the reviewer's default.\n"),
+			rule:  "unreadable",
+			lines: markerLines("          digits, \".\" and \"-\" only, starting with a letter or digit. ${{ github.head_ref }} Empty is the reviewer's default.\n"),
+		},
 	}
 }
 
