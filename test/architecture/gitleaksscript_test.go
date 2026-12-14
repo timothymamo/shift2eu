@@ -6,7 +6,9 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -227,6 +229,150 @@ func TestGitleaksScriptNeverHandsGitleaksAConfigFromItsEnvironment(t *testing.T)
 				call.Config, call.ConfigTOML)
 		}
 	}
+}
+
+// TestGitleaksScriptPassesTheRepositoryConfig pins that every gitleaks call
+// dev/gitleaks.sh makes is given --config naming the repository's
+// dev/gitleaks.toml (issue #975): the configuration adds the post-quantum age
+// private key rule to gitleaks' defaults and lives at a non-default path, so a
+// run that leaves --config out would not refuse such a key.
+func TestGitleaksScriptPassesTheRepositoryConfig(t *testing.T) {
+	t.Parallel()
+
+	work, record := gitleaksSandbox(t)
+
+	// The sandbox is a directory of its own, so the config the script passes is
+	// copied beside its copy of the script when it exists in the repository.
+	// When it is missing, the run still reaches the fake gitleaks and this test
+	// fails on the missing --config, while
+	// test/lint's TestDevGitleaksConfigAddsThePostQuantumAgeRule reports the
+	// missing file.
+	config, err := os.ReadFile(filepath.Join(repositoryRoot(t), "dev", "gitleaks.toml"))
+	if err == nil {
+		if err := os.WriteFile(filepath.Join(work, "dev", "gitleaks.toml"), config, 0o600); err != nil {
+			t.Fatalf("write the sandbox's dev/gitleaks.toml: %v", err)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("read dev/gitleaks.toml: %v", err)
+	}
+
+	out, err := runGitleaksScript(t, work, record)
+	if err != nil {
+		t.Fatalf("dev/gitleaks.sh failed: %v\n%s", err, out)
+	}
+
+	calls := readGitleaksCalls(t, record)
+	if len(calls) == 0 {
+		t.Fatal("dev/gitleaks.sh ran gitleaks no time, want it to run gitleaks with --config dev/gitleaks.toml")
+	}
+
+	want := filepath.Join(work, "dev", "gitleaks.toml")
+
+	for i, call := range calls {
+		value, ok := commandFlagValue(call.Args, "--config")
+		if !ok {
+			t.Errorf("dev/gitleaks.sh call %d ran gitleaks without --config: %q, want --config naming dev/gitleaks.toml so the post-quantum age key rule is loaded (issue #975)", i, call.Args)
+
+			continue
+		}
+
+		got := value
+		if !filepath.IsAbs(got) {
+			got = filepath.Join(work, got)
+		}
+
+		if filepath.Clean(got) != want {
+			t.Errorf("dev/gitleaks.sh call %d ran gitleaks with --config %q, want %q (issue #975)", i, value, want)
+		}
+	}
+}
+
+// gitleaksWorkflowCommand matches a workflow line that runs gitleaks in one of
+// its scanning subcommands.
+var gitleaksWorkflowCommand = regexp.MustCompile(`\bgitleaks["']?\s+(git|stdin)\b`)
+
+// gitleaksConfigOption matches a --config option and its value, as a separate
+// word or with =, quoted or not.
+var gitleaksConfigOption = regexp.MustCompile(`--config(?:=|\s+)["']?([^\s"']+)`)
+
+// TestScheduledAuditWorkflowPassesGitleaksTheRepositoryConfig pins that every
+// gitleaks command line of .github/workflows/scheduled-security-audit.yml, the
+// history scan and the stdin scan, passes --config naming the repository's
+// dev/gitleaks.toml (issue #975): the configuration adds the post-quantum age
+// private key rule to gitleaks' defaults, and the workflow has no implicit
+// .gitleaks.toml to read.
+func TestScheduledAuditWorkflowPassesGitleaksTheRepositoryConfig(t *testing.T) {
+	t.Parallel()
+
+	document := string(readRepositoryFile(t, auditWorkflow))
+	seen := map[string]bool{}
+	invocations := 0
+
+	for i, raw := range strings.Split(document, "\n") {
+		line := strings.TrimSpace(raw)
+		if strings.HasPrefix(line, "#") || !gitleaksWorkflowCommand.MatchString(line) {
+			continue
+		}
+
+		invocations++
+
+		match := gitleaksWorkflowCommand.FindStringSubmatch(line)
+		if len(match) > 1 {
+			seen[match[1]] = true
+		}
+
+		option := gitleaksConfigOption.FindStringSubmatch(line)
+		if option == nil {
+			t.Errorf("%s line %d runs gitleaks without --config:\n  %s\nwant --config naming the repository's dev/gitleaks.toml so the post-quantum age key rule is loaded (issue #975)", auditWorkflow, i+1, line)
+
+			continue
+		}
+
+		if !namesRepositoryGitleaksConfig(option[1]) {
+			t.Errorf("%s line %d runs gitleaks with --config %q, want the repository's dev/gitleaks.toml, as dev/gitleaks.toml or ${GITHUB_WORKSPACE}/dev/gitleaks.toml (issue #975):\n  %s", auditWorkflow, i+1, option[1], line)
+		}
+	}
+
+	if invocations == 0 {
+		t.Fatalf("%s holds no gitleaks git or gitleaks stdin command line, want the history scan and the stdin scan", auditWorkflow)
+	}
+
+	for _, sub := range []string{"git", "stdin"} {
+		if !seen[sub] {
+			t.Errorf("%s holds no `gitleaks %s` command line, want the history scan and the publish job's stdin scan", auditWorkflow, sub)
+		}
+	}
+}
+
+// namesRepositoryGitleaksConfig reports whether value is the repository's
+// dev/gitleaks.toml, relative to the checkout or through GITHUB_WORKSPACE.
+func namesRepositoryGitleaksConfig(value string) bool {
+	switch path.Clean(value) {
+	case "dev/gitleaks.toml", "${GITHUB_WORKSPACE}/dev/gitleaks.toml", "$GITHUB_WORKSPACE/dev/gitleaks.toml":
+		return true
+	default:
+		return false
+	}
+}
+
+// commandFlagValue returns the value args give flag, either as the word after
+// it or with =, and whether they hold flag at all. A flag at the very end of
+// the arguments has no value.
+func commandFlagValue(args []string, flag string) (string, bool) {
+	for i, arg := range args {
+		switch {
+		case arg == flag:
+			if i+1 >= len(args) {
+				return "", true
+			}
+
+			return args[i+1], true
+		case strings.HasPrefix(arg, flag+"="):
+			return strings.TrimPrefix(arg, flag+"="), true
+		}
+	}
+
+	return "", false
 }
 
 // curlFlagValue returns the value the curl arguments give flag, the word after
