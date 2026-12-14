@@ -340,12 +340,21 @@ func TestAIReviewCalledWorkflowShape(t *testing.T) {
 			t.Fatalf("%s: step 4 has no env: block, want GH_TOKEN and AGENT_CI_SHA", aiReviewCalledWorkflowPath)
 		}
 
-		fetchEnv := aiReviewFields(t, fetchEnvEntry.Block, "step 4's env:")
 		envValues := map[string]string{}
 		var envKeys []string
-		for _, field := range fetchEnv {
-			envKeys = append(envKeys, field.Key)
-			envValues[field.Key] = aiReviewScalar(t, field)
+		for _, l := range fetchEnvEntry.Block {
+			name, rest, found := strings.Cut(l.Text, ": ")
+			if l.Indent != fetchEnvEntry.Block[0].Indent || !found || name == "" {
+				t.Fatalf("%s: line %d: %q is not one env entry this test understands", aiReviewCalledWorkflowPath, l.Num, l.Text)
+			}
+
+			value, err := yamlread.Scalar(strings.TrimSpace(rest))
+			if err != nil {
+				t.Fatalf("%s: line %d: %s: %v", aiReviewCalledWorkflowPath, l.Num, name, err)
+			}
+
+			envKeys = append(envKeys, name)
+			envValues[name] = value
 		}
 
 		slices.Sort(envKeys)
@@ -353,12 +362,9 @@ func TestAIReviewCalledWorkflowShape(t *testing.T) {
 			t.Errorf("%s: step 4's env: keys are %v, want exactly %v", aiReviewCalledWorkflowPath, envKeys, wantKeys)
 		}
 
-		wantEnv := map[string]string{
-			"GH_TOKEN":     "${{ github.token }}",
-			"AGENT_CI_SHA": "${{ steps.pin.outputs.sha }}",
-		}
-		if envValues["GH_TOKEN"] != wantEnv["GH_TOKEN"] || envValues["AGENT_CI_SHA"] != wantEnv["AGENT_CI_SHA"] {
-			t.Errorf("%s: step 4's env: is %v, want exactly %v", aiReviewCalledWorkflowPath, envValues, wantEnv)
+		wantAuth, wantSHA := "${{ github.token }}", "${{ steps.pin.outputs.sha }}"
+		if envValues["GH_TOKEN"] != wantAuth || envValues["AGENT_CI_SHA"] != wantSHA {
+			t.Errorf("%s: step 4's env: is %v, want GH_TOKEN=%q, AGENT_CI_SHA=%q", aiReviewCalledWorkflowPath, envValues, wantAuth, wantSHA)
 		}
 
 		fetchRun, ok := aiReviewFind(fetchStep, "run")
@@ -383,7 +389,7 @@ func TestAIReviewCalledWorkflowShape(t *testing.T) {
 		ai, ei, oi := strings.Index(script, accept), strings.Index(script, endpoint), strings.Index(script, output)
 		if gi < 0 || xi < 0 || ti < 0 || ai < 0 || ei < 0 || oi < 0 {
 			t.Errorf("%s: step 4's script lacks the shape guard, exit 1, the timeout fetch, the Accept header, the endpoint or the output path", aiReviewCalledWorkflowPath)
-		} else if !(gi < xi && xi < ti && ti < ai && ai < ei && ei < oi) {
+		} else if gi >= xi || xi >= ti || ti >= ai || ai >= ei || ei >= oi {
 			t.Errorf("%s: step 4's shape guard, exit 1, timeout fetch, Accept header, endpoint and output path are out of order", aiReviewCalledWorkflowPath)
 		}
 

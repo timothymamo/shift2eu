@@ -51,7 +51,9 @@ func lineOf(t *testing.T, src, needle string) int {
 		t.Fatalf("lineOf: %q occurs %d times in the document, want exactly once", needle, n)
 	}
 
-	return strings.Count(src[:strings.Index(src, needle)], "\n") + 1
+	before, _, _ := strings.Cut(src, needle)
+
+	return strings.Count(before, "\n") + 1
 }
 
 func lineOfNth(t *testing.T, src, needle string, n int) int {
@@ -277,7 +279,7 @@ func firstMarker(marker string) func(*testing.T, string) []int {
 	}
 }
 
-func checkCases(t *testing.T, src string) []checkCase {
+func checkCases(t *testing.T) []checkCase {
 	t.Helper()
 
 	changed := func(old, new string) func(*testing.T, string) string {
@@ -598,7 +600,7 @@ func TestCheckMutations(t *testing.T) {
 
 	src := fixture(t, validFixture)
 
-	for _, tc := range checkCases(t, src) {
+	for _, tc := range checkCases(t) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
@@ -791,7 +793,7 @@ func TestCheckUnreadable(t *testing.T) {
 		},
 		{
 			name: "no jobs",
-			doc: func(t *testing.T, src string) string {
+			doc: func(t *testing.T, _ string) string {
 				t.Helper()
 
 				return "name: AI review\non:\n  workflow_call:\n"

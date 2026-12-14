@@ -16,7 +16,7 @@ const (
 
 	annotationPrefix = "::error title=AI review called workflow::"
 
-	checkPassOutput = "agent-ci's ai-review.yml holds the caller's four properties\n"
+	checkValidOutput = "agent-ci's ai-review.yml holds the caller's four properties\n"
 )
 
 func runCLI(args []string) (int, string, string) {
@@ -191,8 +191,8 @@ func TestCheckCommand(t *testing.T) {
 			t.Errorf("run(check) = %d, want 0 (stderr %q)", code, stderr)
 		}
 
-		if stdout != checkPassOutput {
-			t.Errorf("stdout = %q, want %q", stdout, checkPassOutput)
+		if stdout != checkValidOutput {
+			t.Errorf("stdout = %q, want %q", stdout, checkValidOutput)
 		}
 
 		if stderr != "" {

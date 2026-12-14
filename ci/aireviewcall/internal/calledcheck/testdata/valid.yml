@@ -39,7 +39,7 @@ on:
         default: ""
       own-hosts:
         description: >-
-          The project's own host names, separated by spaces (for example "example.org www.example.org").
+          The project's own host names, separated by spaces (for example "example.com www.example.com").
           The scan of the golden files left out of a review allows each name exactly, and no name below
           it. At most 16. Empty allows none.
         type: string
