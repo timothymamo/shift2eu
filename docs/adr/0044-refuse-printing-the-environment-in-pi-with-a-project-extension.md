@@ -21,6 +21,8 @@
   `mk/lang.mk`'s `GOENV=off` and `.claude/settings.json`'s rules refusing setting, removing or clearing `GOENV`)
   are recorded in [ADR 0052](0052-keep-the-host-secrets-for-one-command-and-the-1password-token-out-of-what-it-starts.md)'s
   issue #977 amendment (issue #977)
+- Amended: 2026-12-14, pi runs in agents-host's sandbox, the first layer; the refusal is the second (issue
+  #946; see "Amendment (2026-12-14, issue #946): pi runs in a sandbox, and the refusal is the second layer")
 
 ## Context
 
@@ -2666,3 +2668,37 @@ exception, and each passes the node timing check.
   the same reason as a hard link: a bash write of it writes the startup file.
 - The `perl` window of `patterns[70]` stays as round 2 recorded it: the `-i` cluster is read among up to eight words
   before and after it, and a `-i` farther away is out of reach.
+
+## Amendment (2026-12-14, issue #946): pi runs in a sandbox, and the refusal is the second layer
+
+The amendments above say the refusal is not a boundary: pi ran as the VM's one user, so the keys file, the App's
+token file and other processes' environments stayed readable to a program the tester or the reviewer wrote,
+and only a separate uid or narrowed egress would change that. A separate account was ruled out (issue #946,
+the maintainer's decision of 2026-12-14: the deck refuses a client of another user, and the workspace share
+keeps no file owners). Since 2026-12-14 the wrapper's last step starts pi in a sandbox instead, as the same
+user. agents-host installs and owns it, root-owned, as `/usr/local/lib/shift2eu/pi-tester/pi-sandbox.sh`;
+this repository holds no copy, and a change to it is agents-host's.
+
+- **The sandbox is the first layer of CLAUDE.md rule 3 for pi; this refusal is the second.** pi and every
+  program it starts run in mount, process-id and IPC namespaces of their own, with no-new-privs and every
+  capability dropped, so `sudo` and every set-user-ID program fail and no process outside, nor its
+  `/proc/<pid>/environ`, is visible. The home is an empty tmpfs with only `~/.pi` (read-write),
+  `~/.local/bin`, `~/.local/lib`, `~/go/bin` and `~/.gitconfig` (read-only) and a Go module cache and build
+  cache of the sandbox's own put back: `~/.config` (the App's token, the deck's `daemon.env`, the notifier's
+  key), `~/.ssh` and `~/.claude` do not exist in it. `/tmp` is the start's own and goes with the pane.
+- **The deck's sockets are not in it.** `dot-agent-deck` there is a stand-in that reaches a relay, which runs
+  `work-done` and the deck extension's reporting calls and refuses every other deck command
+  (`dot-agent-deck: refused in the pi sandbox ...`): the deck starts any command a pane asks for, so direct
+  access to its sockets would undo the rest.
+- **GitHub.** The tester has no `gh` credential and no GitHub credential. The reviewer's `gh` has a read-only
+  installation token (contents, pull requests, issues, checks, commit statuses, metadata; no Actions, so no
+  job logs); the agents' own token is in neither role's sandbox.
+- **What the sandbox does not do.** The workspace share stays writable, all of it, the main checkout's `.git`
+  included, so what a pi role writes there (test code, a project setting, `.git/config`) is later read or run
+  by roles outside the sandbox. Network egress is not limited. Other panes' terminals under `/dev/pts` stay
+  reachable. The tester and the reviewer share `~/.pi` and the sandbox's Go caches: the sandbox is between pi
+  and the VM user's files, not between the two roles.
+
+The refusal, its lists and the wrapper's checks are unchanged, and the earlier amendments' limits (lexical
+patterns, a program pi writes gets past them) still describe the refusal; what those amendments say about the
+files a program of the tester's could read was the state before this amendment. The decision stands.

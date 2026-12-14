@@ -244,8 +244,10 @@ line, keeps the other agents' keys out of pi's environment (and, with its marker
 refuses to start pi unless node loads the installed extension (issue #662). After a merge that changes either
 refusal file the maintainer carries the merged files into agents-host's copies and runs `make vm-pi-tester` in
 the project's host folder, `~/agents/shift2eu/host` (or rebuilds the VM); a merge alone reaches no VM, and agents
-never do either step. Both roles still run as the same user, so the keys file and the App token file stay
-readable to them, guarded only by the deny patterns.
+never do either step. Both roles run pi in a sandbox, as the same user: the keys file, the App's token file,
+the deck's sockets and the rest of the VM user's home are not in it. They still write the workspace share, the
+main checkout's .git included. The sandbox is agents-host's (`/usr/local/lib/shift2eu/pi-tester/pi-sandbox.sh`,
+issue #946) and pi's first layer of rule 3; the refusal above is its second.
 
 Workers start with no memory of earlier tasks: everything needed is in the task text, the PRD, this file
 and the skills. The first line of every task, `Worktree: <path>`, names the worktree to work in. Workers report only to their orchestrator via `dot-agent-deck work-done`; units report
