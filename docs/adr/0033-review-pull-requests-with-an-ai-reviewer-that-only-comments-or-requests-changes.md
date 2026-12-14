@@ -901,31 +901,56 @@ bump's diff in agent-ci would see it.
   included, prints one escaped `::error title=AI review called workflow::` line per violation and exits
   1; a usage error exits 2.
 - `ci/aireviewcall/internal/calledcheck`, the rules, with no I/O (depguard `ai-review-call-library`:
-  `bufio`, `errors`, `fmt`, `regexp`, `slices`, `strings`). It carries its own line reader for the YAML
+  `errors`, `fmt`, `regexp`, `slices`, `strings`). It carries its own line reader for the YAML
   subset a workflow uses, since Go's internal rule keeps `test/internal/yamlread` out of reach.
 
-The rules, each failing closed:
+The rules, each failing closed. Every value a rule compares (`uses:`, `ref:`, `repository:`,
+`environment:`, `if:`) is read unquoted first: a single-quoted scalar with its `''` as `'`, a
+double-quoted one without escapes. An expression's bracket dereference by a quoted name (`['name']`) is
+read as `.name` before a rule matches it. Where a rule can be an allow-list it is one (review round 2):
+agent-ci's file is pinned by commit, so a pin bump that changes what a list holds fails the check until
+the list is reviewed here, which is the intent.
 
-- **checkout-ref.** A checkout with `ref:` or `repository:` holds both, exactly
+- **action.** Every step's action, compared in lower case, is one of `actions/checkout`,
+  `actions/setup-go` and `actions/create-github-app-token`, each at a 40-hex commit: the actions
+  agent-ci's file at `c247fc5f` runs. Any other action is a violation (one named `checkout` is a
+  checkout-ref one instead).
+- **checkout-ref.** An `actions/checkout` with `ref:` or `repository:` holds both, exactly
   `repository: ${{ job.workflow_repository }}` and `ref: ${{ job.workflow_sha }}` (agent-ci at the
-  called commit); any other is the project's checkout taking a ref or a repository. No step line names
-  `github.event.pull_request.head.`, `github.head_ref`, `refs/pull/` or `pull/${{`: the pull request's
-  code reached another way. The job-level `if:` is outside the steps.
+  called commit); any other is the project's checkout taking a ref or a repository. Outside the job's
+  `if:` (where the guard's `draft`, `head.repo.full_name` and `base.ref` belong), a step, or the job's
+  `env:`, names the event's payload or the head branch (`github.event`, any `github.event.*`,
+  `github.head_ref`) only as `github.event.pull_request.number`, and that only as the value of an `env:`
+  variable no script line of the job names: today the review step's `AI_REVIEW_PR_NUMBER`, which the
+  reviewer program reads itself. So `head.*`, `merge_commit_sha`, `github.event.after`,
+  `github.event.number`, `patch_url` and `diff_url` are violations anywhere in the steps. No step line
+  names `refs/pull/`, `pull/<anything>/head`, `pull/<anything>/merge` or `pull/${{`, or runs
+  `gh pr checkout`, `gh pr diff`, `gh pr view` or `git apply`: the pull request's code reached another
+  way.
 - **guard.** Every job has an `if:` that, joined and stripped of its outer `${{ }}`, holds no `||` and no
   parenthesis, and whose `&&` conjuncts include `github.event_name == 'pull_request_target'`,
   `!github.event.pull_request.draft` and
   `github.event.pull_request.head.repo.full_name == github.repository`. Other conjuncts can only narrow
   it.
-- **environment.** Every job names `environment: ai-review`, as a plain scalar.
-- **secret-before-build.** In every job, the build step (`go build` of `./ci/aireview`) and the CLI's
-  install step (`install-claude-code.sh`) are found, and no step up to the later of them holds an
-  expression naming `secrets` (in any case, `secrets.`, `secrets[` or as an argument) or a step's
-  `outputs.token`, or mints an App token; no such expression appears outside the steps either (a job's or
-  the workflow's `env:` reaches every step). A missing build or install step is a violation.
+- **environment.** Every job names `environment: ai-review`, as a plain or quoted scalar.
+- **secret-before-build.** In every job, the build step and then the CLI's install step are found, each
+  by its whole script, exactly agent-ci's at `c247fc5f`: `go build -trimpath -o "${RUNNER_TEMP}/aireview"
+  ./ci/aireview` and `agent-ci/.github/scripts/install-claude-code.sh "${RUNNER_TEMP}/claude-code"
+  "@anthropic-ai/claude-code-linux-x64@${CLAUDE_CODE_PIN_VERSION}" "${CLAUDE_CODE_PIN_INTEGRITY}"`; a
+  comment, an echo or an `if false` block naming either elsewhere counts for neither. No step up to the
+  install holds an expression naming `secrets` (in any case, `secrets.`, `secrets[` or as an argument) or
+  any `steps` reference but `steps.claude-code-pin.outputs.version` and `.integrity` (so
+  `toJSON(steps)`, `steps['app']` and `outputs['token']` too), or mints an App token (its `uses:` read
+  unquoted and in lower case); no such expression appears outside the steps either (a job's or the
+  workflow's `env:` reaches every step). Expressions are scanned with their single-quoted string literals
+  (`''` an escaped quote) skipped, over as many lines as they run (a block `if: >-` included), so a
+  `'}}'` inside one closes none. A missing build or install step, or an install before the build, is a
+  violation.
 - **unreadable.** A tab, a second document, a directive, an anchor, an alias, a merge key, a tag, a flow
   collection (but `permissions: {}`), a duplicate key, a key the reader cannot read, a step key no
-  workflow step has, no jobs, or a job without steps: the first such line is the one violation, and no
-  other rule runs on a file the reader cannot follow.
+  workflow step has, a step's `uses:` that is a block scalar or a double-quoted scalar with an escape, a
+  `with:` that is no block mapping, no jobs, or a job without steps: the first such line is the one
+  violation, and no other rule runs on a file the reader cannot follow.
 
 The workflow `.github/workflows/ai-review-called.yml` runs it: on pull requests into `main` and pushes to
 `main` that change `ai-review.yml`, itself, `ci/aireviewcall/**` or `go.mod`, and weekly. Its one job has

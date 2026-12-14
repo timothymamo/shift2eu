@@ -160,7 +160,7 @@ Arrows are imports. They point inwards only:
   `ci/aireviewcall` is the called AI review workflow check (issue #1000, ADR 0033's amendment):
   `.github/workflows/ai-review-called.yml` reads the agent-ci commit `ai-review.yml` pins
   (`aireviewcall pin`), fetches agent-ci's `ai-review.yml` at that commit read-only with the job's token,
-  and holds it to the caller's safety properties (`aireviewcall check`: checkout-ref, guard, environment,
+  and holds it to the caller's safety properties (`aireviewcall check`: action, checkout-ref, guard, environment,
   secret-before-build, and unreadable for a file its reader cannot follow). Its entry point reads the one
   file its flag names, at most 1 MiB, and starts no process and opens no connection
   (`ai-review-call-main`, no `os/exec` or `net`); its library `ci/aireviewcall/internal/calledcheck`

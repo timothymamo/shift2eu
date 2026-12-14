@@ -1003,7 +1003,7 @@ and the secrets (`AUDIT_APP_PRIVATE_KEY`, `AUDIT_MODEL_PRIVATE_KEY`, `AUDIT_PUBL
 `AUDIT_FINGERPRINT_KEY`, and `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`). Add the secrets reader
 App's client ID as the variable `AUDIT_SECRETS_READER_CLIENT_ID` and its key as the secret
 `AUDIT_SECRETS_READER_PRIVATE_KEY`, in this environment too (issue #1000): until both are there, the checks
-below list the names without them. Record the token's dates above. Delete the two private key files from the machine once stored, and keep no copy of the fingerprint
+below list the names without them. Record the token's dates above. Delete the three private key files (the model key, the publish key and the secrets reader App's key) from the machine once stored, and keep no copy of the fingerprint
 key (replacing it only makes the next run file existing private findings as new drafts). The encryption
 tool is `age` (ADR 0040, The workflow): each private half is a legacy `AGE-SECRET-KEY-1...` identity,
 each public half its `age1...` recipient. Pairs made with another tool before PR 5b are made again with

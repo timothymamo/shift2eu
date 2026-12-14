@@ -1593,7 +1593,6 @@ var pinnedDepguardRules = []check.DepguardRule{
 			"!$test",
 		},
 		Allow: []string{
-			"bufio$",
 			"errors$",
 			"fmt$",
 			"regexp$",

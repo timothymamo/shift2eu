@@ -8,7 +8,7 @@
 //
 // pin prints the agent-ci commit the caller pins (calledcheck.Pin), one line,
 // and exits 0. check holds the called workflow to calledcheck.Check's rules
-// (checkout-ref, guard, environment, secret-before-build, and unreadable for a
+// (action, checkout-ref, guard, environment, secret-before-build, and unreadable for a
 // file it cannot follow) and, when it holds all of them, prints one line and
 // exits 0. The workflow .github/workflows/ai-review-called.yml runs pin,
 // fetches agent-ci's file at that commit read-only with the job's token, and

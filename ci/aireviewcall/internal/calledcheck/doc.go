@@ -10,31 +10,53 @@
 // error.
 //
 // Check reads the called workflow and returns one Violation per broken rule,
-// sorted by line and then rule:
+// sorted by line and then rule. Every value a rule compares (uses:, ref:,
+// repository:, environment:, if:) is read unquoted, and an expression's
+// bracket dereference by a quoted name (['name']) is read as .name. The rules
+// are allow-lists where they can be: agent-ci's file is pinned by commit, so a
+// pin bump that changes what they hold fails the check until it is reviewed.
 //
-//   - checkout-ref: no step checks out the pull request's code. A checkout with
-//     ref: or repository: holds both, exactly agent-ci at the called commit
-//     (${{ job.workflow_repository }} and ${{ job.workflow_sha }}); no step line
-//     names github.event.pull_request.head., github.head_ref, refs/pull/ or
-//     pull/${{.
+//   - action: every step's action (in any case) is one of actions/checkout,
+//     actions/setup-go and actions/create-github-app-token, each at a 40-hex
+//     commit: the actions agent-ci's file at c247fc5f runs.
+//   - checkout-ref: no step checks out the pull request's code. An
+//     actions/checkout with ref: or repository: holds both, exactly agent-ci
+//     at the called commit (${{ job.workflow_repository }} and
+//     ${{ job.workflow_sha }}); any other action named checkout is a
+//     checkout-ref violation, not an action one. Outside the job's if:, a
+//     step (or the job's env:) names the event's payload or the head branch
+//     (github.event, github.event.*, github.head_ref) only as
+//     github.event.pull_request.number, and only as the value of an env:
+//     variable that no script line of the job names (the review step's
+//     AI_REVIEW_PR_NUMBER, which the reviewer reads). No step line names
+//     refs/pull/, pull/<x>/head, pull/<x>/merge or pull/${{, or runs gh pr
+//     checkout, gh pr diff, gh pr view or git apply.
 //   - guard: every job's if: is a chain of && alone, with no || and no
 //     parenthesis, holding the event (pull_request_target), the draft and the
 //     fork conjuncts; other conjuncts can only narrow it.
-//   - environment: every job names the environment ai-review, as a plain
-//     scalar.
-//   - secret-before-build: in every job, the reviewer's build (go build of
-//     ./ci/aireview) and the Claude Code CLI's install
-//     (install-claude-code.sh) run before any step whose lines name a secret or
-//     a step's token output in an expression or mint an App token, and no
+//   - environment: every job names the environment ai-review, as a plain or
+//     quoted scalar.
+//   - secret-before-build: in every job, the reviewer's build (the step whose
+//     whole script is agent-ci's build line, go build -trimpath -o
+//     "${RUNNER_TEMP}/aireview" ./ci/aireview) and then the Claude Code CLI's
+//     install (the step whose whole script is agent-ci's install line) run
+//     before any step whose lines, in an expression, name a secret or any
+//     steps reference but steps.claude-code-pin.outputs.version and
+//     .integrity (toJSON(steps) included), or mint an App token, and no
 //     expression outside the steps names either: nothing that holds a secret
-//     runs before the code that will hold it is built and installed.
+//     runs before the code that will hold it is built and installed. A
+//     comment, an echo or an if false block naming the build or the install
+//     counts as neither. Expressions are scanned with their single-quoted
+//     string literals skipped, over as many lines as they run, so a '}}'
+//     inside one closes none.
 //   - unreadable: the document is outside the subset this reader follows: a
 //     tab, a second document, a directive, an anchor, an alias, a merge key, a
 //     tag, a flow collection (but permissions: {}), a duplicate key, a key it
-//     cannot read, a step key a workflow step does not have, no jobs, or a job
-//     with no steps. Only the first such line is reported, and no other rule is
-//     run: a document the reader cannot follow tells it nothing, so it fails
-//     closed.
+//     cannot read, a step key a workflow step does not have, a step's uses:
+//     that is a block scalar or a double-quoted scalar with an escape, a with:
+//     that is no block mapping, no jobs, or a job with no steps. Only the
+//     first such line is reported, and no other rule is run: a document the
+//     reader cannot follow tells it nothing, so it fails closed.
 //
 // The reader is a line reader for the subset of YAML a workflow uses (block
 // mappings, block sequences, plain and quoted scalars, literal and folded

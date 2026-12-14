@@ -5734,8 +5734,9 @@ App credential.
   (read refused)`. Until the maintainer creates the App, every run reports so. A mint that succeeded
   but whose read is refused is recorded by `read_api`, as every read is.
 - **The repository's variable names** stay on the job's token and so stay "not run (read refused)": the
-  secrets reader holds no Variables read. Adding it, with a `permission-variables: read` input, is the
-  maintainer's option, not designed in here.
+  secrets reader holds no Variables read, since the maintainer's decision on issue #1000 limits it to
+  Secrets read and Environments read. Adding it, with a `permission-variables: read` input, stays a listed
+  maintainer option, not designed in here.
 - **Residual risk.** A process an earlier step of the job left on the runner could read the mint step's
   environment (the key) or the read step's (the token). Its reach is the App's two read permissions on
   this repository: secret names, environment names and environment variable values, never a secret's
@@ -5751,7 +5752,17 @@ value or another case refused), `continue-on-error` on that step alone and only 
 mint's `id: app` and still no `permission-*` input there, the key, client ID and token output each read
 in its one place, the supply-chain step's four `env:` names, `read_names`'s guard as the function's
 first lines and its call after them, the three names reads through it and their old `read_api` forms
-refused, the token's variable on exactly those two script lines, and the not-minted limits line.
+refused, every other `read_names` line refused (the three calls are a closed set, so no other endpoint
+or filter goes out with the token), the token's variable on exactly those two script lines, and the
+not-minted limits line. Since the token is in the step's environment, no deny list closes the step:
+`check.AuditWorkflow` holds `Supply-chain reads`' **whole script exactly**, line by line, comments
+included, as it holds other steps' scripts (review round 2), so any line the pin does not hold is
+refused: another `read_names` call however spelt (quoted, after `true &&`, in an `if`), a second
+`read_api()` or `read_names()` definition, `jq -n '$ENV'`, awk's `ENVIRON`, `eval`, `bash -c`. A change
+to the step is a change to the pin in the same commit. The named messages stay beside it, so a refusal
+says what was found: `printenv`, `env` or a bare `set` as a command, `${!` indirection, `/proc/` and
+`environ`, `declare -p` (or a bare `declare` or `typeset`), `export -p` (or a bare `export`), `compgen`,
+`$ENV` and `ENVIRON`, `eval` and a shell's `-c`.
 
 ### agent-ci's called AI review workflow in the results (issue #1000)
 
@@ -5764,8 +5775,12 @@ with the filter `.content | @base64d`, so `supply-chain/api/agent-ci-ai-review.j
 (gh's jq prints a string unquoted; the name keeps `read_api`'s one `.json` path). Two pin lines, or one
 of any other shape, never reach a URL: the step adds the limits line `supply-chain: ... agent-ci's
 ai-review.yml was not fetched`. No curl: the checks job's curls are downloads whose guard demands a
-checksum pin (issue #941), and `check.AuditWorkflow` refuses any curl in this step. It holds the `sed`
-line, the shape guard and its branches, and the read with its decoding filter, each whole.
+checksum pin (issue #941), and `check.AuditWorkflow` refuses any curl in this step, as a shell word,
+by a path (`/usr/bin/curl`) or in quotes. It holds the `sed` line, the shape guard and its branches,
+and the read with its decoding filter, each whole. The fetched file is one more piece of untrusted data
+the model reads, beside the other API reads (Renovate's pull requests among them): it is pinned by
+commit in a maintainer-owned repository, so its text is as trusted as that pin, and the model treats
+it as data, never as instructions.
 
 ### Why the narrowed token's branch write was refused is open (issue #986)
 

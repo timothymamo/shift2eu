@@ -81,6 +81,10 @@ type auditStep struct {
 	// step's script names on exactly two lines: read_names's guard and its
 	// call (issue #1000).
 	tokenVar string
+	// onlyCalls, when not nil, are the only lines of the step's script that
+	// call read_names: any other read_names line is refused (review round 2,
+	// D).
+	onlyCalls []string
 	// env and with are the credentials and variables the step reads, each one
 	// key whose value is exactly one expression.
 	env, with []auditRead
@@ -548,9 +552,17 @@ var (
 	// since the secrets reader holds no Variables read.
 	namesReads = []auditCommand{
 		namesRead(`read_api repository-variable-names "repos/${GH_REPO}/actions/variables" '[.variables[].name]'`),
-		namesRead(`read_names "environment-${env}-variable-names" "repos/${GH_REPO}/environments/${env}/variables" '[.variables[].name]'`),
-		namesRead(`read_names repository-secret-names "repos/${GH_REPO}/actions/secrets" '[.secrets[].name]'`),
-		namesRead(`read_names "environment-${env}-secret-names" "repos/${GH_REPO}/environments/${env}/secrets" '[.secrets[].name]'`),
+		namesRead(readNamesCalls[0]),
+		namesRead(readNamesCalls[1]),
+		namesRead(readNamesCalls[2]),
+	}
+	// readNamesCalls are the step's read_names calls, each whole on its line:
+	// the closed set, so no other read goes out with the secrets reader's
+	// token (review round 2, D).
+	readNamesCalls = []string{
+		`read_names "environment-${env}-variable-names" "repos/${GH_REPO}/environments/${env}/variables" '[.variables[].name]'`,
+		`read_names repository-secret-names "repos/${GH_REPO}/actions/secrets" '[.secrets[].name]'`,
+		`read_names "environment-${env}-secret-names" "repos/${GH_REPO}/environments/${env}/secrets" '[.secrets[].name]'`,
 	}
 	// namesReadsRefused are the same reads with the job's token, which would
 	// send them where the job's token can hold no permission (issue #1000).
@@ -600,7 +612,136 @@ var (
 			`the read, else, echo "supply-chain: ... agent-ci's ai-review.yml was not fetched" >> "${results}/limits.txt" and fi: only a 40-hex commit reaches the URL (issue #1000)`)
 	// anyCurl is a download in the supply-chain reads step, which reads
 	// through gh api alone: a curl would need a checksum pin (issue #941).
-	anyCurl = command(`(?m)(?:^|[\s;&|(])curl(?:$|\s)`, `curl: the supply-chain reads step reads through gh api alone, agent-ci's file included (issue #1000)`)
+	// It matches curl as a shell word, by a path or in quotes too (review
+	// round 2, E).
+	anyCurl = command(`(?m)(?:^|[\s;&|(/"'])curl(?:$|[\s;&|)"'])`, `curl: the supply-chain reads step reads through gh api alone, agent-ci's file included (issue #1000)`)
+	// supplyChainScript is row 15's whole script, line by line (review round
+	// 2, D'): the secrets reader's token is in the step's environment, so no
+	// deny list closes the step; any line the pin does not hold (another
+	// read_names call however spelt, a second read_api() or read_names()
+	// definition, jq's $ENV, awk's ENVIRON, eval, bash -c) is refused.
+	supplyChainScript = []string{
+		`set -euo pipefail`,
+		`results="${RUNNER_TEMP}/results"`,
+		`out="${results}/supply-chain"`,
+		`mkdir -p "${out}/api"`,
+		`grep -rnE '^[[:space:]]*(-[[:space:]]+)?uses:' .github/workflows > "${out}/uses.txt" || true`,
+		`{ grep -rnE '^[[:space:]]*(-[[:space:]]+)?uses:' .github/workflows || true; } | { grep -vE '@[0-9a-f]{40}([[:space:]]|$)' || true; } > "${out}/uses-not-pinned.txt"`,
+		`grep -rn -A12 -E '^[[:space:]]*permissions:' .github/workflows > "${out}/permissions.txt" || true`,
+		`touch "${out}/read-refused.txt" "${out}/read-skipped.txt"`,
+		`# read_api reads one endpoint into the results directory, never the log, and keeps its third`,
+		`# argument as the jq filter: the reads that return values pass a filter that keeps the names`,
+		`# alone, so no variable's value reaches the model.`,
+		`read_api() {`,
+		`  local name="$1" endpoint="$2" filter="${3:-.}" rc=0`,
+		`  # The function's budget: the step's reads number more than 25, each of 2 minutes, far past`,
+		`  # its 15, so no read starts after 12 minutes of it. The reads it did not reach are recorded in`,
+		`  # read-skipped.txt, never in read-refused.txt: the budget ran out on them, the API refused`,
+		`  # nothing, and the step's end names each list in the limits by its own cause.`,
+		`  if [ "${SECONDS}" -ge 720 ]; then`,
+		`    echo "${name}" >> "${out}/read-skipped.txt"`,
+		`    return 0`,
+		`  fi`,
+		`  timeout 2m gh api "${endpoint}" --jq "${filter}" > "${out}/api/${name}.json" 2> "${out}/api/${name}.stderr" || rc=$?`,
+		`  echo "${rc}" > "${out}/api/${name}.exit"`,
+		`  if [ "${rc}" -ne 0 ]; then`,
+		`    echo "${name}" >> "${out}/read-refused.txt"`,
+		`  fi`,
+		`}`,
+		`# read_names reads a names endpoint with the secrets reader's token, never the job's: the job's`,
+		`# token can hold no secrets or environments permission. With no token (the mint failed or was`,
+		`# skipped) the read is recorded refused and nothing is sent: "not run (read refused)".`,
+		`read_names() {`,
+		`  if [ "${AUDIT_SECRETS_READER_OUTCOME}" != success ] || [ -z "${AUDIT_SECRETS_READER_TOKEN}" ]; then`,
+		`    echo "$1" >> "${out}/read-refused.txt"`,
+		`    return 0`,
+		`  fi`,
+		`  GH_TOKEN="${AUDIT_SECRETS_READER_TOKEN}" read_api "$@"`,
+		`}`,
+		`read_api rulesets "repos/${GH_REPO}/rulesets?includes_parents=true"`,
+		`for id in $(jq -r '.[]?.id' "${out}/api/rulesets.json" 2> /dev/null || true); do`,
+		`  if [[ ! "${id}" =~ ^[0-9]+$ ]]; then`,
+		`    echo "supply-chain: a ruleset ID that is no number was not read" >> "${results}/limits.txt"`,
+		`    continue`,
+		`  fi`,
+		`  read_api "ruleset-${id}" "repos/${GH_REPO}/rulesets/${id}"`,
+		`done`,
+		`for env in release-please release-tag ai-review site security-audit; do`,
+		`  read_api "environment-${env}" "repos/${GH_REPO}/environments/${env}"`,
+		`  read_api "environment-${env}-branch-policies" "repos/${GH_REPO}/environments/${env}/deployment-branch-policies"`,
+		`  ` + readNamesCalls[2],
+		`  ` + readNamesCalls[0],
+		`done`,
+		readNamesCalls[1],
+		`read_api repository-variable-names "repos/${GH_REPO}/actions/variables" '[.variables[].name]'`,
+		`# agent-ci's called AI review workflow at the commit .github/workflows/ai-review.yml pins (issue`,
+		`# #1000), so the model can trace the caller's safety properties: raw YAML through the job's token,`,
+		`# a public read. A pin of any other shape is a limits line and never reaches a URL.`,
+		`agent_ci_sha="$(sed -nE 's#^[[:space:]]*uses:[[:space:]]*timothymamo/agent-ci/\.github/workflows/ai-review\.yml@([0-9a-f]{40})[[:space:]]+\#[[:space:]]*v[0-9]+\.[0-9]+\.[0-9]+[[:space:]]*$#\1#p' .github/workflows/ai-review.yml)"`,
+		`if [[ "${agent_ci_sha}" =~ ^[0-9a-f]{40}$ ]]; then`,
+		`  printf 'agent_ci_sha=%s\n' "${agent_ci_sha}" > "${out}/agent-ci.txt"`,
+		`  read_api agent-ci-ai-review "repos/timothymamo/agent-ci/contents/.github/workflows/ai-review.yml?ref=${agent_ci_sha}" '.content | @base64d'`,
+		`else`,
+		`  echo "supply-chain: .github/workflows/ai-review.yml holds no single agent-ci pin: agent-ci's ai-review.yml was not fetched" >> "${results}/limits.txt"`,
+		`fi`,
+		`read_api renovate-dashboard "repos/${GH_REPO}/issues?state=open&creator=renovate%5Bbot%5D&per_page=100" '[.[] | select(.pull_request == null)]'`,
+		`page=1`,
+		`while :; do`,
+		`  read_api "renovate-pull-requests-${page}" "repos/${GH_REPO}/pulls?state=open&per_page=100&page=${page}" '{count: length, renovate: [.[] | select(.user.login == "renovate[bot]") | {number, title, draft, created_at, updated_at, head: .head.ref, labels: [.labels[].name]}]}'`,
+		`  if [ ! -f "${out}/api/renovate-pull-requests-${page}.exit" ] || [ "$(cat "${out}/api/renovate-pull-requests-${page}.exit")" != 0 ]; then`,
+		`    break`,
+		`  fi`,
+		`  count="$(jq '.count' "${out}/api/renovate-pull-requests-${page}.json" 2> /dev/null || true)"`,
+		`  if [[ ! "${count}" =~ ^[0-9]+$ ]]; then`,
+		`    echo "supply-chain: page ${page} of the open pull requests answered no count" >> "${results}/limits.txt"`,
+		`    break`,
+		`  fi`,
+		`  if [ "${count}" -lt 100 ]; then`,
+		`    break`,
+		`  fi`,
+		`  if [ "${page}" -ge 10 ]; then`,
+		`    echo "supply-chain: the tenth page of 100 open pull requests was full: Renovate's past it, if any, were not read" >> "${results}/limits.txt"`,
+		`    break`,
+		`  fi`,
+		`  page=$((page + 1))`,
+		`done`,
+		`if [ -f "${out}/api/renovate-dashboard.exit" ] && [ "$(cat "${out}/api/renovate-dashboard.exit")" = 0 ] && [ "$(jq 'length' "${out}/api/renovate-dashboard.json")" = 0 ]; then`,
+		`  echo "supply-chain: no open Renovate Dependency Dashboard issue was found" >> "${results}/limits.txt"`,
+		`fi`,
+		`last="$(git ls-files 'docs/security/audits/[0-9]*.md' | LC_ALL=C sort | tail -n 1)"`,
+		`if [ -n "${last}" ]; then`,
+		`  base="$(git log -1 --format=%H -- "${last}")"`,
+		`  printf 'last_report=%s\nbase=%s\n' "${last}" "${base}" > "${out}/dependencies.txt"`,
+		`  git diff "${base}" "${GITHUB_SHA}" -- go.mod go.sum dev/actionlint.sh dev/gitleaks.sh Dockerfile .github/workflows .github/claude-code.yaml infra/tofu.yaml > "${out}/dependencies.diff"`,
+		`else`,
+		`  echo "no earlier report" > "${out}/dependencies.txt"`,
+		`fi`,
+		`if [ "${AUDIT_SECRETS_READER_OUTCOME}" != success ]; then`,
+		`  echo "supply-chain: the secrets reader's token was not minted (its client ID or key missing, or the mint refused): the secret and environment variable names were not read: not run (read refused)" >> "${results}/limits.txt"`,
+		`fi`,
+		`if [ -s "${out}/read-refused.txt" ]; then`,
+		`  echo "supply-chain: reads refused to the job's token or the secrets reader's, listed in supply-chain/read-refused.txt: not run (read refused)" >> "${results}/limits.txt"`,
+		`fi`,
+		`if [ -s "${out}/read-skipped.txt" ]; then`,
+		`  echo "supply-chain: the budget of 12 minutes ran out before these reads, listed in supply-chain/read-skipped.txt" >> "${results}/limits.txt"`,
+		`fi`,
+		`echo "finished"`,
+	}
+	// envDumps are what would print the secrets reader's token without naming
+	// it: the environment listed, a variable read by indirection or the
+	// process's environ (review round 2, D).
+	envDumps = []auditCommand{
+		command(`\bprintenv\b`, `printenv: the step holds the secrets reader's token in its environment, which nothing lists (issue #1000)`),
+		command(`(?m)(?:^|[;&|(]|\bthen|\bdo|\belse)[ \t]*env(?:$|[ \t;&|<>)])`, `env as a command: the step holds the secrets reader's token in its environment, which nothing lists (issue #1000)`),
+		command(`(?m)(?:^|[;&|(]|\bthen|\bdo|\belse)[ \t]*set[ \t]*(?:$|[;&|<>)])`, `set with no argument: the step holds the secrets reader's token in its environment, which nothing lists (issue #1000)`),
+		command(`\$\{!`, `${! indirection: a variable named at run time could be the secrets reader's token (issue #1000)`),
+		command(`/proc/|\benviron\b`, `/proc/ or environ: a process's environment holds the secrets reader's token (issue #1000)`),
+		command(`\b(?:declare|typeset)[ \t]+-[A-Za-z]*p|(?m)(?:^|[;&|(])[ \t]*(?:declare|typeset)[ \t]*$`, `declare -p or a bare declare: the step holds the secrets reader's token in its environment, which nothing lists (issue #1000)`),
+		command(`\bexport[ \t]+-p\b|(?m)(?:^|[;&|(])[ \t]*export[ \t]*$`, `export -p or a bare export: the step holds the secrets reader's token in its environment, which nothing lists (issue #1000)`),
+		command(`\bcompgen\b`, `compgen -v: a listing of the variables names the secrets reader's token (issue #1000)`),
+		command(`\$ENV\b|\bENVIRON\b`, `jq's $ENV or awk's ENVIRON: the step holds the secrets reader's token in its environment, which nothing lists (issue #1000)`),
+		command(`\beval\b|\b(?:ba)?sh[ \t]+-c\b`, `eval or a shell's -c: a command built at run time could name the secrets reader's token (issue #1000)`),
+	}
 
 	// anyTmpfs is a tmpfs in a container that needs none.
 	anyTmpfs = command(`--tmpfs`, "--tmpfs, a writable path in a container that needs none: row 14's is the workflow's one tmpfs")
@@ -1991,15 +2132,17 @@ var auditJobs = []auditJob{
 					{key: auditSecretsReaderTokenVar, value: "${{ " + auditSecretsReaderOutput + " }}"},
 					{key: "AUDIT_SECRETS_READER_OUTCOME", value: "${{ steps.secrets-reader.outcome }}"},
 				},
-				envNames: []string{"GH_TOKEN", "GH_REPO", auditSecretsReaderTokenVar, "AUDIT_SECRETS_READER_OUTCOME"},
-				tokenVar: auditSecretsReaderTokenVar,
+				envNames:  []string{"GH_TOKEN", "GH_REPO", auditSecretsReaderTokenVar, "AUDIT_SECRETS_READER_OUTCOME"},
+				tokenVar:  auditSecretsReaderTokenVar,
+				onlyCalls: readNamesCalls,
+				script:    supplyChainScript,
 				runs: append([]auditCommand{
 					readAPIFilter, readAPIBudget, readAPIJq, readNamesGuard, readNamesCall, rulesetShape, rulesetRead,
 					agentCIPinRead, agentCIPinShape, agentCIRead,
 					renovateDashboardRead, renovatePullsRead, renovatePullsStop, renovatePullsCount,
 					renovatePullsUnder, renovatePullsLimit, renovateDashboardMissing, readerNotMinted, readSkippedLimits,
 				}, namesReads...),
-				refuses: append([]auditCommand{renovateSearchRead, anyCurl}, namesReadsRefused...),
+				refuses: append(append([]auditCommand{renovateSearchRead, anyCurl}, namesReadsRefused...), envDumps...),
 				order: []auditCommand{
 					readAPIFilter, readAPIBudget, readAPIJq, readNamesGuard, readNamesCall, rulesetShape, rulesetRead,
 					agentCIPinRead, agentCIPinShape, renovateDashboardRead,
@@ -4168,6 +4311,10 @@ func (a *auditReader) run(e yamlread.Entry, path string, want *auditStep, env []
 		a.tokenLines(code, path, want.tokenVar)
 	}
 
+	if want.onlyCalls != nil {
+		a.closedCalls(code, path, want.onlyCalls)
+	}
+
 	if want.check != "" {
 		a.bounded(code, path, want.check)
 	}
@@ -4216,6 +4363,19 @@ func (a *auditReader) tokenLines(code, path, name string) {
 
 	if len(lines) != auditTokenLines {
 		a.r.fail("%s names %s on %d script lines (%q), want exactly %d, read_names's guard and its call: the secrets reader's token goes to its names reads alone (issue #1000)", path, name, len(lines), lines, auditTokenLines)
+	}
+}
+
+// closedCalls refuses every read_names line of a step's code that is not one
+// of calls, whole on its line: the secrets reader's token reads the pinned
+// names alone, never another endpoint or a filter that keeps a value (review
+// round 2, D).
+func (a *auditReader) closedCalls(code, path string, calls []string) {
+	for l := range strings.SplitSeq(code, "\n") {
+		t := strings.TrimSpace(l)
+		if (t == "read_names" || strings.HasPrefix(t, "read_names ")) && !slices.Contains(calls, t) {
+			a.r.fail("%s runs read_names as %q, want one of the pinned calls %q: the secrets reader's token reads those names alone (issue #1000)", path, t, calls)
+		}
 	}
 }
 
