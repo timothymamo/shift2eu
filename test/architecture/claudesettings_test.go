@@ -2232,7 +2232,7 @@ const (
 
 // claudeProjectRepoGitConfigBashDeny are the `Bash` rules the settings file gained for issue #999 (the repository's
 // own git configuration: the keys that make git run a program), every rule the file holds from
-// `Bash(*git *config *ooks* *)`, the first, to `Bash(*git *config *nclude* *)`, the last, in the file's own order.
+// claudeRepoGitConfigBashDenyFirst to claudeRepoGitConfigBashDenyLast, in the file's own order.
 // It is a data table the coder may append to when a later finding adds a rule to the file; the test compares it with
 // the file's own range both ways, so the file cannot gain, lose or reorder a rule there without a reader of this test
 // seeing it.
