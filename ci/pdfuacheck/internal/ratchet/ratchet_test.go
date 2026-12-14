@@ -200,6 +200,12 @@ func TestParseReport(t *testing.T) {
 			errContains: []string{"empty-result.pdf"},
 		},
 		{
+			name:        "a VALIDATE taskException with no validationResult is an error naming the file",
+			data:        reportJSON(taskExceptionJobJSON("/data/validate-exception.pdf", "VALIDATE")),
+			wantErr:     true,
+			errContains: []string{"validate-exception.pdf"},
+		},
+		{
 			name:        "a VALIDATE taskException beside a valid validationResult is an error naming the file",
 			data:        reportJSON(taskExceptionWithResultJobJSON("/data/exception.pdf", "VALIDATE")),
 			wantErr:     true,
@@ -763,37 +769,37 @@ func TestCheck(t *testing.T) {
 		{
 			name: "missing, unlisted, stale and not-a-golden problems are sorted by rendered message (forward)",
 			report: ratchet.Report{
-				Files: []string{"C-failing.pdf", "Z-stray.pdf"},
+				Files: []string{"C-failing.pdf", "A-stray.pdf"},
 				Failures: []ratchet.Failure{
 					{File: "C-failing.pdf", Rule: ruleFont},
 				},
 			},
-			wantFiles: []string{"A-missing.pdf", "C-failing.pdf"},
+			wantFiles: []string{"Z-missing.pdf", "C-failing.pdf"},
 			expected:  []string{ruleTagged, ruleMetadata},
 			want: []ratchet.Problem{
-				missing("A-missing.pdf"),
+				notGolden("A-stray.pdf"),
 				unlisted("C-failing.pdf", ruleFont),
 				stale(ruleTagged),
 				stale(ruleMetadata),
-				notGolden("Z-stray.pdf"),
+				missing("Z-missing.pdf"),
 			},
 		},
 		{
 			name: "missing, unlisted, stale and not-a-golden problems are sorted by rendered message (reversed)",
 			report: ratchet.Report{
-				Files: []string{"Z-stray.pdf", "C-failing.pdf"},
+				Files: []string{"A-stray.pdf", "C-failing.pdf"},
 				Failures: []ratchet.Failure{
 					{File: "C-failing.pdf", Rule: ruleFont},
 				},
 			},
-			wantFiles: []string{"C-failing.pdf", "A-missing.pdf"},
+			wantFiles: []string{"C-failing.pdf", "Z-missing.pdf"},
 			expected:  []string{ruleMetadata, ruleTagged},
 			want: []ratchet.Problem{
-				missing("A-missing.pdf"),
+				notGolden("A-stray.pdf"),
 				unlisted("C-failing.pdf", ruleFont),
 				stale(ruleTagged),
 				stale(ruleMetadata),
-				notGolden("Z-stray.pdf"),
+				missing("Z-missing.pdf"),
 			},
 		},
 	}
