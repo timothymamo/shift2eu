@@ -32,13 +32,19 @@ const (
 )
 
 // textRun is one Tj: text, already escaped where it is a value, drawn in font
-// at size points and in colour with its baseline starting at x, y (points).
+// at size points and in colour with its baseline starting at x, y (points). It
+// belongs to the structure element elem, or is a pagination artifact. An empty
+// run draws nothing: it is the empty marked-content sequence of an element the
+// layout drew no text into, such as an empty table cell.
 type textRun struct {
-	font   font
-	size   int
-	x, y   int
-	text   string
-	colour colour
+	font     font
+	size     int
+	x, y     int
+	text     string
+	colour   colour
+	elem     *structElem
+	artifact bool
+	empty    bool
 }
 
 // rect is a rectangle in whole points: its left x, bottom y, width and height.
@@ -125,16 +131,36 @@ func (f *pdfFile) stream(num int, data string) {
 	f.b.WriteString("\nendstream\nendobj\n")
 }
 
+// The catalog's constant keys of the tagged PDF (PRD #891): the file is tagged,
+// its language is British English, and a viewer shows its title rather than
+// its file name.
+const (
+	markInfo          = "/MarkInfo << /Marked true >>"
+	documentLanguage  = "/Lang (en-GB)"
+	viewerPreferences = "/ViewerPreferences << /DisplayDocTitle true >>"
+)
+
 // writeFile returns the whole PDF of pages: the header, the catalog, the page
 // tree, the three fonts, the info dictionary, each page and its content stream,
-// the cross-reference table with its 20-byte entries, the trailer and the
-// end-of-file marker. Every byte is a line feed or printable ASCII.
+// the structure tree root and its elements, the cross-reference table with its
+// 20-byte entries, the trailer and the end-of-file marker. Every byte is a line
+// feed or printable ASCII.
 func writeFile(pages []*page) string {
 	var f pdfFile
 
+	streams := make([]string, len(pages))
+	marked := make([][]*structElem, len(pages))
+
+	for i, p := range pages {
+		streams[i], marked[i] = contentStream(p)
+	}
+
+	tree := buildTree(marked, firstPageObject+2*len(pages))
+
 	f.b.WriteString(fileHeader)
 
-	f.object(catalogObject, "<< /Type /Catalog /Pages "+ref(pagesObject)+" >>")
+	f.object(catalogObject, "<< /Type /Catalog /Pages "+ref(pagesObject)+" "+markInfo+" "+documentLanguage+
+		" /StructTreeRoot "+ref(tree.rootObject)+" "+viewerPreferences+" >>")
 
 	kids := make([]string, 0, len(pages))
 	for i := range pages {
@@ -158,12 +184,14 @@ func writeFile(pages []*page) string {
 	resources := "/Resources << /Font << " + strings.Join(fontResources, " ") + " >> >>"
 	mediaBox := "/MediaBox [0 0 " + strconv.Itoa(pageWidth) + " " + strconv.Itoa(pageHeight) + "]"
 
-	for i, p := range pages {
+	for i := range pages {
 		num := firstPageObject + 2*i
 		f.object(num, "<< /Type /Page /Parent "+ref(pagesObject)+" "+mediaBox+" "+resources+
-			" /Contents "+ref(num+1)+" >>")
-		f.stream(num+1, contentStream(p))
+			" /Contents "+ref(num+1)+" /StructParents "+strconv.Itoa(i)+" /Tabs /S >>")
+		f.stream(num+1, streams[i])
 	}
+
+	tree.write(&f, marked)
 
 	xref := f.b.Len()
 	count := len(f.offsets) + 1
@@ -185,20 +213,26 @@ func writeFile(pages []*page) string {
 // ref returns an indirect reference to object num.
 func ref(num int) string { return strconv.Itoa(num) + " 0 R" }
 
-// contentStream returns the content stream of p: its shapes inside q and Q,
-// each pathed with re, m, l and h and completed with f or S, then one text
-// object holding every run, each placed by an absolute text matrix and drawn
-// with Tj. A colour (rg, RG), a line width (w) and a font (Tf) are set only
-// when they change. These sixteen operators are the whole set (ADR 0049,
-// Drawing: the operator set): every operand is an integer, a decimal of three
-// places, a literal string or a font resource name.
-func contentStream(p *page) string {
+// contentStream returns the content stream of p and the structure element of
+// each of its marked-content identifiers, in MCID order. The stream holds its
+// shapes inside q and Q and one /Artifact BMC ... EMC sequence, each pathed
+// with re, m, l and h and completed with f or S, then one text object holding
+// every run, each placed by an absolute text matrix and drawn with Tj. A
+// colour (rg, RG), a line width (w) and a font (Tf) are set only when they
+// change. Consecutive runs of one structure element form one marked-content
+// sequence, /<type> << /MCID n >> BDC ... EMC, its MCID the next of the page
+// from 0; consecutive pagination artifacts form one /Artifact << /Type
+// /Pagination >> BDC ... EMC sequence. Sequences never nest. These nineteen
+// operators are the whole set (ADR 0049, Drawing: the operator set): every
+// operand is an integer, a decimal of three places, a literal string, a name
+// or a constant property list.
+func contentStream(p *page) (string, []*structElem) {
 	var b strings.Builder
 
 	if len(p.shapes) > 0 {
-		b.WriteString("q\n")
+		b.WriteString("q\n/Artifact BMC\n")
 		writeShapes(&b, p.shapes)
-		b.WriteString("Q\n")
+		b.WriteString("EMC\nQ\n")
 	}
 
 	b.WriteString("BT")
@@ -207,9 +241,35 @@ func contentStream(p *page) string {
 		current font
 		size    int
 		ink     colour
+		open    bool
+		elem    *structElem
+		mcids   []*structElem
 	)
 
 	for _, run := range p.runs {
+		if run.elem == nil && !run.artifact {
+			panic("pdfreport: a text run belongs to no structure element and is no artifact: the layout drew it untagged")
+		}
+
+		if !open || run.empty || run.artifact != (elem == nil) || run.elem != elem {
+			if open {
+				b.WriteString("\nEMC")
+			}
+
+			open, elem = true, run.elem
+
+			if run.artifact {
+				b.WriteString("\n/Artifact << /Type /Pagination >> BDC")
+			} else {
+				b.WriteString("\n/" + elem.role + " << /MCID " + strconv.Itoa(len(mcids)) + " >> BDC")
+				mcids = append(mcids, elem)
+			}
+		}
+
+		if run.empty {
+			continue
+		}
+
 		if run.colour != ink {
 			ink = run.colour
 			b.WriteString("\n" + ink.operands() + " rg")
@@ -224,9 +284,13 @@ func contentStream(p *page) string {
 		b.WriteString(pdfString(run.text) + " Tj")
 	}
 
+	if open {
+		b.WriteString("\nEMC")
+	}
+
 	b.WriteString("\nET")
 
-	return b.String()
+	return b.String(), mcids
 }
 
 // writeShapes writes the shapes in order. The colour and line width start

@@ -1,6 +1,6 @@
 %PDF-1.7
 1 0 obj
-<< /Type /Catalog /Pages 2 0 R >>
+<< /Type /Catalog /Pages 2 0 R /MarkInfo << /Marked true >> /Lang (en-GB) /StructTreeRoot 13 0 R /ViewerPreferences << /DisplayDocTitle true >> >>
 endobj
 2 0 obj
 << /Type /Pages /Kids [7 0 R 9 0 R 11 0 R] /Count 3 >>
@@ -18,12 +18,13 @@ endobj
 << /Title (shift2eu migration assessment) >>
 endobj
 7 0 obj
-<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 8 0 R >>
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 8 0 R /StructParents 0 /Tabs /S >>
 endobj
 8 0 obj
-<< /Length 9288 >>
+<< /Length 10890 >>
 stream
 q
+/Artifact BMC
 0.043 0.165 0.400 rg
 50 758 495 30 re
 f
@@ -387,8 +388,10 @@ S
 S
 50 51 495 0 re
 S
+EMC
 Q
 BT
+/P << /MCID 0 >> BDC
 1.000 1.000 1.000 rg
 /F2 12 Tf
 1 0 0 1 62 768 Tm
@@ -396,6 +399,8 @@ BT
 /F3 12 Tf
 1 0 0 1 196 768 Tm
 (Example Cloud) Tj
+EMC
+/P << /MCID 1 >> BDC
 0.290 0.333 0.408 rg
 /F1 9 Tf
 1 0 0 1 50 743 Tm
@@ -403,12 +408,16 @@ BT
 /F3 9 Tf
 1 0 0 1 107 743 Tm
 (inventory.json) Tj
+EMC
+/P << /MCID 2 >> BDC
 /F1 9 Tf
 1 0 0 1 50 731 Tm
 (Source: ) Tj
 /F3 9 Tf
 1 0 0 1 84 731 Tm
 (aws) Tj
+EMC
+/P << /MCID 3 >> BDC
 /F1 9 Tf
 1 0 0 1 50 719 Tm
 (Catalog: ) Tj
@@ -424,14 +433,20 @@ BT
 /F1 9 Tf
 1 0 0 1 394 719 Tm
 (, retrieved 2026-11-13) Tj
+EMC
+/H1 << /MCID 4 >> BDC
 0.043 0.239 0.569 rg
 /F2 13 Tf
 1 0 0 1 50 689 Tm
 (Summary) Tj
+EMC
+/Lbl << /MCID 5 >> BDC
 0.059 0.420 0.227 rg
 /F2 7 Tf
 1 0 0 1 66 661 Tm
 (Direct) Tj
+EMC
+/LBody << /MCID 6 >> BDC
 /F2 18 Tf
 1 0 0 1 56 642 Tm
 (2) Tj
@@ -439,10 +454,14 @@ BT
 /F1 8 Tf
 1 0 0 1 56 630 Tm
 (of 4 resources) Tj
+EMC
+/Lbl << /MCID 7 >> BDC
 0.529 0.275 0.000 rg
 /F2 7 Tf
 1 0 0 1 233 661 Tm
 (Partial) Tj
+EMC
+/LBody << /MCID 8 >> BDC
 /F2 18 Tf
 1 0 0 1 223 642 Tm
 (0) Tj
@@ -450,10 +469,14 @@ BT
 /F1 8 Tf
 1 0 0 1 223 630 Tm
 (of 4 resources) Tj
+EMC
+/Lbl << /MCID 9 >> BDC
 0.639 0.125 0.102 rg
 /F2 7 Tf
 1 0 0 1 400 661 Tm
 (None) Tj
+EMC
+/LBody << /MCID 10 >> BDC
 /F2 18 Tf
 1 0 0 1 390 642 Tm
 (2) Tj
@@ -461,89 +484,149 @@ BT
 /F1 8 Tf
 1 0 0 1 390 630 Tm
 (of 4 resources) Tj
+EMC
+/H1 << /MCID 11 >> BDC
 0.043 0.239 0.569 rg
 /F2 13 Tf
 1 0 0 1 50 588 Tm
 (Resources) Tj
+EMC
+/TH << /MCID 12 >> BDC
 0.078 0.129 0.239 rg
 /F2 8 Tf
 1 0 0 1 53 574 Tm
 (ID) Tj
+EMC
+/TH << /MCID 13 >> BDC
 1 0 0 1 193 574 Tm
 (Category) Tj
+EMC
+/TH << /MCID 14 >> BDC
 1 0 0 1 313 574 Tm
 (Fit) Tj
+EMC
+/TH << /MCID 15 >> BDC
 1 0 0 1 363 574 Tm
 (Best offering) Tj
+EMC
+/TD << /MCID 16 >> BDC
 /F3 8 Tf
 1 0 0 1 53 561 Tm
 (orders-1) Tj
+EMC
+/TD << /MCID 17 >> BDC
 1 0 0 1 193 561 Tm
 (compute.vm) Tj
+EMC
+/TD << /MCID 18 >> BDC
 0.059 0.420 0.227 rg
 /F2 7 Tf
 1 0 0 1 323 561 Tm
 (Direct) Tj
+EMC
+/TD << /MCID 19 >> BDC
 0.078 0.129 0.239 rg
 /F3 8 Tf
 1 0 0 1 363 561 Tm
 (Example Virtual Machines) Tj
+EMC
+/TD << /MCID 20 >> BDC
 1 0 0 1 53 548 Tm
 (orders-2) Tj
+EMC
+/TD << /MCID 21 >> BDC
 1 0 0 1 193 548 Tm
 (messaging.queue) Tj
+EMC
+/TD << /MCID 22 >> BDC
 0.639 0.125 0.102 rg
 /F2 7 Tf
 1 0 0 1 323 548 Tm
 (None) Tj
+EMC
+/TD << /MCID 23 >> BDC
+EMC
+/TD << /MCID 24 >> BDC
 0.078 0.129 0.239 rg
 /F3 8 Tf
 1 0 0 1 53 535 Tm
 (shop-1) Tj
+EMC
+/TD << /MCID 25 >> BDC
 1 0 0 1 193 535 Tm
 (compute.vm) Tj
+EMC
+/TD << /MCID 26 >> BDC
 0.059 0.420 0.227 rg
 /F2 7 Tf
 1 0 0 1 323 535 Tm
 (Direct) Tj
+EMC
+/TD << /MCID 27 >> BDC
 0.078 0.129 0.239 rg
 /F3 8 Tf
 1 0 0 1 363 535 Tm
 (Example Virtual Machines) Tj
+EMC
+/TD << /MCID 28 >> BDC
 1 0 0 1 53 522 Tm
 (spare-1) Tj
+EMC
+/TD << /MCID 29 >> BDC
 1 0 0 1 193 522 Tm
 (unclassified) Tj
+EMC
+/TD << /MCID 30 >> BDC
 0.639 0.125 0.102 rg
 /F2 7 Tf
 1 0 0 1 323 522 Tm
 (None) Tj
+EMC
+/TD << /MCID 31 >> BDC
+EMC
+/H1 << /MCID 32 >> BDC
 0.043 0.239 0.569 rg
 /F2 13 Tf
 1 0 0 1 62 486 Tm
 (Required changes) Tj
+EMC
+/P << /MCID 33 >> BDC
 0.078 0.129 0.239 rg
 /F1 9 Tf
 1 0 0 1 62 471 Tm
 (None.) Tj
+EMC
+/H1 << /MCID 34 >> BDC
 0.361 0.227 0.000 rg
 /F2 13 Tf
 1 0 0 1 78 431 Tm
 (Blockers) Tj
+EMC
+/P << /MCID 35 >> BDC
 0.078 0.129 0.239 rg
 /F1 9 Tf
 1 0 0 1 62 416 Tm
 (not classified:) Tj
+EMC
+/Lbl << /MCID 36 >> BDC
 1 0 0 1 72 404 Tm
 (\225) Tj
+EMC
+/LBody << /MCID 37 >> BDC
 /F3 9 Tf
 1 0 0 1 82 404 Tm
 (spare-1) Tj
+EMC
+/P << /MCID 38 >> BDC
 /F1 9 Tf
 1 0 0 1 62 392 Tm
 (no offering:) Tj
+EMC
+/Lbl << /MCID 39 >> BDC
 1 0 0 1 72 380 Tm
 (\225) Tj
+EMC
+/LBody << /MCID 40 >> BDC
 /F3 9 Tf
 1 0 0 1 82 380 Tm
 (orders-2) Tj
@@ -553,14 +636,20 @@ BT
 /F3 9 Tf
 1 0 0 1 132 380 Tm
 (messaging.queue) Tj
+EMC
+/H1 << /MCID 41 >> BDC
 0.043 0.239 0.569 rg
 /F2 13 Tf
 1 0 0 1 50 344 Tm
 (Workloads) Tj
+EMC
+/H2 << /MCID 42 >> BDC
 0.078 0.129 0.239 rg
 /F3 11 Tf
 1 0 0 1 58 311 Tm
 (orders) Tj
+EMC
+/P << /MCID 43 >> BDC
 /F1 9 Tf
 1 0 0 1 58 297 Tm
 (Fit: ) Tj
@@ -574,14 +663,22 @@ BT
 0.639 0.125 0.102 rg
 1 0 0 1 174 297 Tm
 (1 None) Tj
+EMC
+/P << /MCID 44 >> BDC
 0.078 0.129 0.239 rg
 /F1 9 Tf
 1 0 0 1 58 285 Tm
 (Blockers:) Tj
+EMC
+/P << /MCID 45 >> BDC
 1 0 0 1 68 273 Tm
 (no offering:) Tj
+EMC
+/Lbl << /MCID 46 >> BDC
 1 0 0 1 78 261 Tm
 (\225) Tj
+EMC
+/LBody << /MCID 47 >> BDC
 /F3 9 Tf
 1 0 0 1 88 261 Tm
 (orders-2) Tj
@@ -591,9 +688,13 @@ BT
 /F3 9 Tf
 1 0 0 1 138 261 Tm
 (messaging.queue) Tj
+EMC
+/H2 << /MCID 48 >> BDC
 /F3 11 Tf
 1 0 0 1 58 225 Tm
 (shop) Tj
+EMC
+/P << /MCID 49 >> BDC
 /F1 9 Tf
 1 0 0 1 58 211 Tm
 (Fit: ) Tj
@@ -607,13 +708,19 @@ BT
 0.639 0.125 0.102 rg
 1 0 0 1 174 211 Tm
 (0 None) Tj
+EMC
+/P << /MCID 50 >> BDC
 0.078 0.129 0.239 rg
 /F1 9 Tf
 1 0 0 1 58 199 Tm
 (Blockers: none) Tj
+EMC
+/H2 << /MCID 51 >> BDC
 /F2 11 Tf
 1 0 0 1 58 163 Tm
 (No workload) Tj
+EMC
+/P << /MCID 52 >> BDC
 /F1 9 Tf
 1 0 0 1 58 149 Tm
 (Fit: ) Tj
@@ -627,17 +734,27 @@ BT
 0.639 0.125 0.102 rg
 1 0 0 1 174 149 Tm
 (1 None) Tj
+EMC
+/P << /MCID 53 >> BDC
 0.078 0.129 0.239 rg
 /F1 9 Tf
 1 0 0 1 58 137 Tm
 (Blockers:) Tj
+EMC
+/P << /MCID 54 >> BDC
 1 0 0 1 68 125 Tm
 (not classified:) Tj
+EMC
+/Lbl << /MCID 55 >> BDC
 1 0 0 1 78 113 Tm
 (\225) Tj
+EMC
+/LBody << /MCID 56 >> BDC
 /F3 9 Tf
 1 0 0 1 88 113 Tm
 (spare-1) Tj
+EMC
+/Artifact << /Type /Pagination >> BDC
 0.290 0.333 0.408 rg
 /F1 8 Tf
 1 0 0 1 50 810 Tm
@@ -650,16 +767,18 @@ BT
 /F1 8 Tf
 1 0 0 1 50 30 Tm
 (Page 1 of 3) Tj
+EMC
 ET
 endstream
 endobj
 9 0 obj
-<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 10 0 R >>
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 10 0 R /StructParents 1 /Tabs /S >>
 endobj
 10 0 obj
-<< /Length 2751 >>
+<< /Length 3506 >>
 stream
 q
+/Artifact BMC
 0.867 0.886 0.918 RG
 0.500 w
 50 788 495 0 re
@@ -681,50 +800,72 @@ f
 S
 50 51 495 0 re
 S
+EMC
 Q
 BT
+/H1 << /MCID 0 >> BDC
 0.043 0.239 0.569 rg
 /F2 13 Tf
 1 0 0 1 50 771 Tm
 (Resource details) Tj
+EMC
+/P << /MCID 1 >> BDC
 0.078 0.129 0.239 rg
 /F1 9 Tf
 1 0 0 1 50 756 Tm
 (2 direct resources are not listed: they move as they are) Tj
+EMC
+/H2 << /MCID 2 >> BDC
 /F3 11 Tf
 1 0 0 1 54 734 Tm
 (orders-2) Tj
+EMC
+/P << /MCID 3 >> BDC
 /F1 9 Tf
 1 0 0 1 50 717 Tm
 (Raw type: ) Tj
 /F3 9 Tf
 1 0 0 1 93 717 Tm
 (AWS::SQS::Queue) Tj
+EMC
+/P << /MCID 4 >> BDC
 /F1 9 Tf
 1 0 0 1 50 705 Tm
 (Category: ) Tj
 /F3 9 Tf
 1 0 0 1 92 705 Tm
 (messaging.queue) Tj
+EMC
+/P << /MCID 5 >> BDC
 /F1 9 Tf
 1 0 0 1 50 693 Tm
 (Region: ) Tj
 /F3 9 Tf
 1 0 0 1 84 693 Tm
 (eu-west-1) Tj
+EMC
+/P << /MCID 6 >> BDC
 /F1 9 Tf
 1 0 0 1 50 681 Tm
 (Workload: ) Tj
 /F3 9 Tf
 1 0 0 1 94 681 Tm
 (orders) Tj
+EMC
+/P << /MCID 7 >> BDC
 /F1 9 Tf
 1 0 0 1 50 669 Tm
 (Fit: none) Tj
+EMC
+/P << /MCID 8 >> BDC
 1 0 0 1 50 657 Tm
 (Best offering: none) Tj
+EMC
+/P << /MCID 9 >> BDC
 1 0 0 1 50 645 Tm
 (No offering in the catalog serves this category.) Tj
+EMC
+/P << /MCID 10 >> BDC
 1 0 0 1 50 633 Tm
 (Reasons: no offering in the ) Tj
 /F3 9 Tf
@@ -736,9 +877,13 @@ BT
 /F3 9 Tf
 1 0 0 1 280 633 Tm
 (messaging.queue) Tj
+EMC
+/P << /MCID 11 >> BDC
 /F1 9 Tf
 1 0 0 1 50 621 Tm
 (Required changes: none) Tj
+EMC
+/P << /MCID 12 >> BDC
 1 0 0 1 50 609 Tm
 (Blockers: no offering in the ) Tj
 /F3 9 Tf
@@ -750,58 +895,88 @@ BT
 /F3 9 Tf
 1 0 0 1 279 609 Tm
 (messaging.queue) Tj
+EMC
+/H2 << /MCID 13 >> BDC
 /F3 11 Tf
 1 0 0 1 54 587 Tm
 (spare-1) Tj
+EMC
+/P << /MCID 14 >> BDC
 /F1 9 Tf
 1 0 0 1 50 570 Tm
 (Raw type: ) Tj
 /F3 9 Tf
 1 0 0 1 93 570 Tm
 (AWS::CloudFormation::CustomResource) Tj
+EMC
+/P << /MCID 15 >> BDC
 /F1 9 Tf
 1 0 0 1 50 558 Tm
 (Category: ) Tj
 /F3 9 Tf
 1 0 0 1 92 558 Tm
 (unclassified) Tj
+EMC
+/P << /MCID 16 >> BDC
 /F1 9 Tf
 1 0 0 1 50 546 Tm
 (Region: ) Tj
 /F3 9 Tf
 1 0 0 1 84 546 Tm
 (eu-west-1) Tj
+EMC
+/P << /MCID 17 >> BDC
 /F1 9 Tf
 1 0 0 1 50 534 Tm
 (Fit: none) Tj
+EMC
+/P << /MCID 18 >> BDC
 1 0 0 1 50 522 Tm
 (Best offering: none) Tj
+EMC
+/P << /MCID 19 >> BDC
 1 0 0 1 50 510 Tm
 (No offering in the catalog serves this category.) Tj
+EMC
+/P << /MCID 20 >> BDC
 1 0 0 1 50 498 Tm
 (Reasons: not classified) Tj
+EMC
+/P << /MCID 21 >> BDC
 1 0 0 1 50 486 Tm
 (Required changes: none) Tj
+EMC
+/P << /MCID 22 >> BDC
 1 0 0 1 50 474 Tm
 (Blockers: not classified) Tj
+EMC
+/P << /MCID 23 >> BDC
 0.788 0.847 1.000 rg
 /F2 9 Tf
 1 0 0 1 64 156 Tm
 (Planning a migration?) Tj
+EMC
+/P << /MCID 24 >> BDC
 1.000 1.000 1.000 rg
 /F2 12 Tf
 1 0 0 1 64 136 Tm
 (Questions about your results, or how to move forward?) Tj
+EMC
+/P << /MCID 25 >> BDC
 0.902 0.922 0.961 rg
 /F1 9 Tf
 1 0 0 1 64 119 Tm
 (We're happy to help you read an assessment, weigh the EU options, or plan the move itself. Email ) Tj
 1 0 0 1 64 107 Tm
 (info@shift2eu.com.) Tj
+EMC
+/P << /MCID 26 >> BDC
 0.043 0.165 0.400 rg
 /F2 9 Tf
 1 0 0 1 70 87 Tm
 (info@shift2eu.com) Tj
+EMC
+/Artifact << /Type /Pagination >> BDC
 0.290 0.333 0.408 rg
 /F1 8 Tf
 1 0 0 1 50 810 Tm
@@ -814,16 +989,18 @@ BT
 /F1 8 Tf
 1 0 0 1 50 30 Tm
 (Page 2 of 3) Tj
+EMC
 ET
 endstream
 endobj
 11 0 obj
-<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 12 0 R >>
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 12 0 R /StructParents 2 /Tabs /S >>
 endobj
 12 0 obj
-<< /Length 4593 >>
+<< /Length 5241 >>
 stream
 q
+/Artifact BMC
 0.867 0.886 0.918 RG
 0.500 w
 50 788 495 0 re
@@ -842,12 +1019,16 @@ f
 S
 50 51 495 0 re
 S
+EMC
 Q
 BT
+/H1 << /MCID 0 >> BDC
 0.043 0.239 0.569 rg
 /F2 13 Tf
 1 0 0 1 50 771 Tm
 (How this report is worked out) Tj
+EMC
+/P << /MCID 1 >> BDC
 0.078 0.129 0.239 rg
 /F2 9 Tf
 1 0 0 1 50 753 Tm
@@ -859,6 +1040,8 @@ BT
 (resource uses, partial when the offering serving the category lacks some of them, and none when no offering serves the ) Tj
 1 0 0 1 50 729 Tm
 (category or the resource is not classified.) Tj
+EMC
+/P << /MCID 2 >> BDC
 /F2 9 Tf
 1 0 0 1 50 714 Tm
 (Best offering. ) Tj
@@ -869,6 +1052,8 @@ BT
 (how few capabilities they lack, then by name; the first is the best offering. A tie names the other candidates with the same fit ) Tj
 1 0 0 1 50 690 Tm
 (and as many missing capabilities, which would serve as well.) Tj
+EMC
+/P << /MCID 3 >> BDC
 /F2 9 Tf
 1 0 0 1 50 675 Tm
 (Required changes and blockers. ) Tj
@@ -879,6 +1064,8 @@ BT
 (the resource moves once it no longer depends on it. A blocker is a resource with fit none: nothing in the catalog serves it. A ) Tj
 1 0 0 1 50 651 Tm
 (resource that depends on or is a replica of a blocked resource is affected by a blocker on it; the note is not transitive.) Tj
+EMC
+/P << /MCID 4 >> BDC
 /F2 9 Tf
 1 0 0 1 50 636 Tm
 (Workloads. ) Tj
@@ -887,12 +1074,16 @@ BT
 (Resources are grouped by the workload the inventory names, and those that name none form the No workload ) Tj
 1 0 0 1 50 624 Tm
 (group. A workload's counts and blockers are those of its resources.) Tj
+EMC
+/P << /MCID 5 >> BDC
 /F2 9 Tf
 1 0 0 1 50 609 Tm
 (Estimates. ) Tj
 /F1 9 Tf
 1 0 0 1 98 609 Tm
 (Estimates were off for this report \(--no-estimate\): it shows no plan and no amount.) Tj
+EMC
+/P << /MCID 6 >> BDC
 /F2 9 Tf
 1 0 0 1 50 594 Tm
 (Values. ) Tj
@@ -907,6 +1098,8 @@ BT
 (escape never looks like a value's own text. A no-break space and a soft hyphen are escaped too, so they never pass for a ) Tj
 1 0 0 1 50 546 Tm
 (space or for nothing.) Tj
+EMC
+/P << /MCID 7 >> BDC
 /F2 9 Tf
 1 0 0 1 50 531 Tm
 (Readiness score. ) Tj
@@ -915,10 +1108,14 @@ BT
 (shift2eu gives no readiness score: the fits, blockers, required changes and estimates above are the ) Tj
 1 0 0 1 50 519 Tm
 (assessment.) Tj
+EMC
+/H1 << /MCID 8 >> BDC
 0.043 0.239 0.569 rg
 /F2 13 Tf
 1 0 0 1 50 489 Tm
 (About this report) Tj
+EMC
+/P << /MCID 9 >> BDC
 0.078 0.129 0.239 rg
 /F1 9 Tf
 1 0 0 1 50 474 Tm
@@ -926,9 +1123,13 @@ BT
 /F3 9 Tf
 1 0 0 1 86 474 Tm
 (shift2eu 0.15.0 \(commit 1a2b3c4d5e6f, built 2026-11-25T00:00:00Z\)) Tj
+EMC
+/Lbl << /MCID 10 >> BDC
 /F1 9 Tf
 1 0 0 1 50 462 Tm
 (\225) Tj
+EMC
+/LBody << /MCID 11 >> BDC
 1 0 0 1 60 462 Tm
 (Catalog: ) Tj
 /F3 9 Tf
@@ -948,44 +1149,66 @@ BT
 /F3 9 Tf
 1 0 0 1 142 450 Tm
 (xx-par) Tj
+EMC
+/Lbl << /MCID 12 >> BDC
 /F1 9 Tf
 1 0 0 1 50 438 Tm
 (\225) Tj
+EMC
+/LBody << /MCID 13 >> BDC
 1 0 0 1 60 438 Tm
 (Estimates: off) Tj
+EMC
+/Lbl << /MCID 14 >> BDC
 1 0 0 1 50 426 Tm
 (\225) Tj
+EMC
+/LBody << /MCID 15 >> BDC
 1 0 0 1 60 426 Tm
 (Inventory file: ) Tj
 /F3 9 Tf
 1 0 0 1 117 426 Tm
 (inventory.json) Tj
+EMC
+/Lbl << /MCID 16 >> BDC
 /F1 9 Tf
 1 0 0 1 50 414 Tm
 (\225) Tj
+EMC
+/LBody << /MCID 17 >> BDC
 1 0 0 1 60 414 Tm
 (Source: ) Tj
 /F3 9 Tf
 1 0 0 1 94 414 Tm
 (aws) Tj
+EMC
+/P << /MCID 18 >> BDC
 0.788 0.847 1.000 rg
 /F2 9 Tf
 1 0 0 1 64 156 Tm
 (Planning a migration?) Tj
+EMC
+/P << /MCID 19 >> BDC
 1.000 1.000 1.000 rg
 /F2 12 Tf
 1 0 0 1 64 136 Tm
 (Questions about your results, or how to move forward?) Tj
+EMC
+/P << /MCID 20 >> BDC
 0.902 0.922 0.961 rg
 /F1 9 Tf
 1 0 0 1 64 119 Tm
 (We're happy to help you read an assessment, weigh the EU options, or plan the move itself. Email ) Tj
 1 0 0 1 64 107 Tm
 (info@shift2eu.com.) Tj
+EMC
+/P << /MCID 21 >> BDC
 0.043 0.165 0.400 rg
 /F2 9 Tf
 1 0 0 1 70 87 Tm
 (info@shift2eu.com) Tj
+EMC
+/Artifact << /Type /Pagination >> BDC
 0.290 0.333 0.408 rg
 /F1 8 Tf
 1 0 0 1 50 810 Tm
@@ -998,26 +1221,551 @@ BT
 /F1 8 Tf
 1 0 0 1 50 30 Tm
 (Page 3 of 3) Tj
+EMC
 ET
 endstream
 endobj
+13 0 obj
+<< /Type /StructTreeRoot /K 14 0 R /ParentTree << /Nums [0 [15 0 R 16 0 R 17 0 R 18 0 R 19 0 R 22 0 R 23 0 R 25 0 R 26 0 R 28 0 R 29 0 R 30 0 R 33 0 R 34 0 R 35 0 R 36 0 R 38 0 R 39 0 R 40 0 R 41 0 R 43 0 R 44 0 R 45 0 R 46 0 R 48 0 R 49 0 R 50 0 R 51 0 R 53 0 R 54 0 R 55 0 R 56 0 R 57 0 R 58 0 R 59 0 R 60 0 R 63 0 R 64 0 R 65 0 R 68 0 R 69 0 R 70 0 R 71 0 R 72 0 R 73 0 R 74 0 R 77 0 R 78 0 R 79 0 R 80 0 R 81 0 R 82 0 R 83 0 R 84 0 R 85 0 R 88 0 R 89 0 R] 1 [90 0 R 91 0 R 92 0 R 93 0 R 94 0 R 95 0 R 96 0 R 97 0 R 98 0 R 99 0 R 100 0 R 101 0 R 102 0 R 103 0 R 104 0 R 105 0 R 106 0 R 107 0 R 108 0 R 109 0 R 110 0 R 111 0 R 112 0 R 113 0 R 114 0 R 115 0 R 116 0 R] 2 [117 0 R 118 0 R 119 0 R 120 0 R 121 0 R 122 0 R 123 0 R 124 0 R 125 0 R 126 0 R 129 0 R 130 0 R 132 0 R 133 0 R 135 0 R 136 0 R 138 0 R 139 0 R 140 0 R 141 0 R 142 0 R 143 0 R]] >> /ParentTreeNextKey 3 >>
+endobj
+14 0 obj
+<< /Type /StructElem /S /Document /P 13 0 R /K [15 0 R 16 0 R 17 0 R 18 0 R 19 0 R 20 0 R 30 0 R 31 0 R 57 0 R 58 0 R 59 0 R 60 0 R 61 0 R 65 0 R 66 0 R 70 0 R 71 0 R 72 0 R 73 0 R 74 0 R 75 0 R 79 0 R 80 0 R 81 0 R 82 0 R 83 0 R 84 0 R 85 0 R 86 0 R 90 0 R 91 0 R 92 0 R 93 0 R 94 0 R 95 0 R 96 0 R 97 0 R 98 0 R 99 0 R 100 0 R 101 0 R 102 0 R 103 0 R 104 0 R 105 0 R 106 0 R 107 0 R 108 0 R 109 0 R 110 0 R 111 0 R 112 0 R 113 0 R 114 0 R 115 0 R 116 0 R 117 0 R 118 0 R 119 0 R 120 0 R 121 0 R 122 0 R 123 0 R 124 0 R 125 0 R 126 0 R 127 0 R 140 0 R 141 0 R 142 0 R 143 0 R] >>
+endobj
+15 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 7 0 R /K [0] >>
+endobj
+16 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 7 0 R /K [1] >>
+endobj
+17 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 7 0 R /K [2] >>
+endobj
+18 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 7 0 R /K [3] >>
+endobj
+19 0 obj
+<< /Type /StructElem /S /H1 /P 14 0 R /Pg 7 0 R /K [4] >>
+endobj
+20 0 obj
+<< /Type /StructElem /S /L /P 14 0 R /K [21 0 R 24 0 R 27 0 R] >>
+endobj
+21 0 obj
+<< /Type /StructElem /S /LI /P 20 0 R /K [22 0 R 23 0 R] >>
+endobj
+22 0 obj
+<< /Type /StructElem /S /Lbl /P 21 0 R /Pg 7 0 R /K [5] >>
+endobj
+23 0 obj
+<< /Type /StructElem /S /LBody /P 21 0 R /Pg 7 0 R /K [6] >>
+endobj
+24 0 obj
+<< /Type /StructElem /S /LI /P 20 0 R /K [25 0 R 26 0 R] >>
+endobj
+25 0 obj
+<< /Type /StructElem /S /Lbl /P 24 0 R /Pg 7 0 R /K [7] >>
+endobj
+26 0 obj
+<< /Type /StructElem /S /LBody /P 24 0 R /Pg 7 0 R /K [8] >>
+endobj
+27 0 obj
+<< /Type /StructElem /S /LI /P 20 0 R /K [28 0 R 29 0 R] >>
+endobj
+28 0 obj
+<< /Type /StructElem /S /Lbl /P 27 0 R /Pg 7 0 R /K [9] >>
+endobj
+29 0 obj
+<< /Type /StructElem /S /LBody /P 27 0 R /Pg 7 0 R /K [10] >>
+endobj
+30 0 obj
+<< /Type /StructElem /S /H1 /P 14 0 R /Pg 7 0 R /K [11] >>
+endobj
+31 0 obj
+<< /Type /StructElem /S /Table /P 14 0 R /K [32 0 R 37 0 R 42 0 R 47 0 R 52 0 R] >>
+endobj
+32 0 obj
+<< /Type /StructElem /S /TR /P 31 0 R /K [33 0 R 34 0 R 35 0 R 36 0 R] >>
+endobj
+33 0 obj
+<< /Type /StructElem /S /TH /P 32 0 R /A << /O /Table /Scope /Column >> /Pg 7 0 R /K [12] >>
+endobj
+34 0 obj
+<< /Type /StructElem /S /TH /P 32 0 R /A << /O /Table /Scope /Column >> /Pg 7 0 R /K [13] >>
+endobj
+35 0 obj
+<< /Type /StructElem /S /TH /P 32 0 R /A << /O /Table /Scope /Column >> /Pg 7 0 R /K [14] >>
+endobj
+36 0 obj
+<< /Type /StructElem /S /TH /P 32 0 R /A << /O /Table /Scope /Column >> /Pg 7 0 R /K [15] >>
+endobj
+37 0 obj
+<< /Type /StructElem /S /TR /P 31 0 R /K [38 0 R 39 0 R 40 0 R 41 0 R] >>
+endobj
+38 0 obj
+<< /Type /StructElem /S /TD /P 37 0 R /Pg 7 0 R /K [16] >>
+endobj
+39 0 obj
+<< /Type /StructElem /S /TD /P 37 0 R /Pg 7 0 R /K [17] >>
+endobj
+40 0 obj
+<< /Type /StructElem /S /TD /P 37 0 R /Pg 7 0 R /K [18] >>
+endobj
+41 0 obj
+<< /Type /StructElem /S /TD /P 37 0 R /Pg 7 0 R /K [19] >>
+endobj
+42 0 obj
+<< /Type /StructElem /S /TR /P 31 0 R /K [43 0 R 44 0 R 45 0 R 46 0 R] >>
+endobj
+43 0 obj
+<< /Type /StructElem /S /TD /P 42 0 R /Pg 7 0 R /K [20] >>
+endobj
+44 0 obj
+<< /Type /StructElem /S /TD /P 42 0 R /Pg 7 0 R /K [21] >>
+endobj
+45 0 obj
+<< /Type /StructElem /S /TD /P 42 0 R /Pg 7 0 R /K [22] >>
+endobj
+46 0 obj
+<< /Type /StructElem /S /TD /P 42 0 R /Pg 7 0 R /K [23] >>
+endobj
+47 0 obj
+<< /Type /StructElem /S /TR /P 31 0 R /K [48 0 R 49 0 R 50 0 R 51 0 R] >>
+endobj
+48 0 obj
+<< /Type /StructElem /S /TD /P 47 0 R /Pg 7 0 R /K [24] >>
+endobj
+49 0 obj
+<< /Type /StructElem /S /TD /P 47 0 R /Pg 7 0 R /K [25] >>
+endobj
+50 0 obj
+<< /Type /StructElem /S /TD /P 47 0 R /Pg 7 0 R /K [26] >>
+endobj
+51 0 obj
+<< /Type /StructElem /S /TD /P 47 0 R /Pg 7 0 R /K [27] >>
+endobj
+52 0 obj
+<< /Type /StructElem /S /TR /P 31 0 R /K [53 0 R 54 0 R 55 0 R 56 0 R] >>
+endobj
+53 0 obj
+<< /Type /StructElem /S /TD /P 52 0 R /Pg 7 0 R /K [28] >>
+endobj
+54 0 obj
+<< /Type /StructElem /S /TD /P 52 0 R /Pg 7 0 R /K [29] >>
+endobj
+55 0 obj
+<< /Type /StructElem /S /TD /P 52 0 R /Pg 7 0 R /K [30] >>
+endobj
+56 0 obj
+<< /Type /StructElem /S /TD /P 52 0 R /Pg 7 0 R /K [31] >>
+endobj
+57 0 obj
+<< /Type /StructElem /S /H1 /P 14 0 R /Pg 7 0 R /K [32] >>
+endobj
+58 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 7 0 R /K [33] >>
+endobj
+59 0 obj
+<< /Type /StructElem /S /H1 /P 14 0 R /Pg 7 0 R /K [34] >>
+endobj
+60 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 7 0 R /K [35] >>
+endobj
+61 0 obj
+<< /Type /StructElem /S /L /P 14 0 R /K [62 0 R] >>
+endobj
+62 0 obj
+<< /Type /StructElem /S /LI /P 61 0 R /K [63 0 R 64 0 R] >>
+endobj
+63 0 obj
+<< /Type /StructElem /S /Lbl /P 62 0 R /Pg 7 0 R /K [36] >>
+endobj
+64 0 obj
+<< /Type /StructElem /S /LBody /P 62 0 R /Pg 7 0 R /K [37] >>
+endobj
+65 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 7 0 R /K [38] >>
+endobj
+66 0 obj
+<< /Type /StructElem /S /L /P 14 0 R /K [67 0 R] >>
+endobj
+67 0 obj
+<< /Type /StructElem /S /LI /P 66 0 R /K [68 0 R 69 0 R] >>
+endobj
+68 0 obj
+<< /Type /StructElem /S /Lbl /P 67 0 R /Pg 7 0 R /K [39] >>
+endobj
+69 0 obj
+<< /Type /StructElem /S /LBody /P 67 0 R /Pg 7 0 R /K [40] >>
+endobj
+70 0 obj
+<< /Type /StructElem /S /H1 /P 14 0 R /Pg 7 0 R /K [41] >>
+endobj
+71 0 obj
+<< /Type /StructElem /S /H2 /P 14 0 R /Pg 7 0 R /K [42] >>
+endobj
+72 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 7 0 R /K [43] >>
+endobj
+73 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 7 0 R /K [44] >>
+endobj
+74 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 7 0 R /K [45] >>
+endobj
+75 0 obj
+<< /Type /StructElem /S /L /P 14 0 R /K [76 0 R] >>
+endobj
+76 0 obj
+<< /Type /StructElem /S /LI /P 75 0 R /K [77 0 R 78 0 R] >>
+endobj
+77 0 obj
+<< /Type /StructElem /S /Lbl /P 76 0 R /Pg 7 0 R /K [46] >>
+endobj
+78 0 obj
+<< /Type /StructElem /S /LBody /P 76 0 R /Pg 7 0 R /K [47] >>
+endobj
+79 0 obj
+<< /Type /StructElem /S /H2 /P 14 0 R /Pg 7 0 R /K [48] >>
+endobj
+80 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 7 0 R /K [49] >>
+endobj
+81 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 7 0 R /K [50] >>
+endobj
+82 0 obj
+<< /Type /StructElem /S /H2 /P 14 0 R /Pg 7 0 R /K [51] >>
+endobj
+83 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 7 0 R /K [52] >>
+endobj
+84 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 7 0 R /K [53] >>
+endobj
+85 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 7 0 R /K [54] >>
+endobj
+86 0 obj
+<< /Type /StructElem /S /L /P 14 0 R /K [87 0 R] >>
+endobj
+87 0 obj
+<< /Type /StructElem /S /LI /P 86 0 R /K [88 0 R 89 0 R] >>
+endobj
+88 0 obj
+<< /Type /StructElem /S /Lbl /P 87 0 R /Pg 7 0 R /K [55] >>
+endobj
+89 0 obj
+<< /Type /StructElem /S /LBody /P 87 0 R /Pg 7 0 R /K [56] >>
+endobj
+90 0 obj
+<< /Type /StructElem /S /H1 /P 14 0 R /Pg 9 0 R /K [0] >>
+endobj
+91 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 9 0 R /K [1] >>
+endobj
+92 0 obj
+<< /Type /StructElem /S /H2 /P 14 0 R /Pg 9 0 R /K [2] >>
+endobj
+93 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 9 0 R /K [3] >>
+endobj
+94 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 9 0 R /K [4] >>
+endobj
+95 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 9 0 R /K [5] >>
+endobj
+96 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 9 0 R /K [6] >>
+endobj
+97 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 9 0 R /K [7] >>
+endobj
+98 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 9 0 R /K [8] >>
+endobj
+99 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 9 0 R /K [9] >>
+endobj
+100 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 9 0 R /K [10] >>
+endobj
+101 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 9 0 R /K [11] >>
+endobj
+102 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 9 0 R /K [12] >>
+endobj
+103 0 obj
+<< /Type /StructElem /S /H2 /P 14 0 R /Pg 9 0 R /K [13] >>
+endobj
+104 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 9 0 R /K [14] >>
+endobj
+105 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 9 0 R /K [15] >>
+endobj
+106 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 9 0 R /K [16] >>
+endobj
+107 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 9 0 R /K [17] >>
+endobj
+108 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 9 0 R /K [18] >>
+endobj
+109 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 9 0 R /K [19] >>
+endobj
+110 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 9 0 R /K [20] >>
+endobj
+111 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 9 0 R /K [21] >>
+endobj
+112 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 9 0 R /K [22] >>
+endobj
+113 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 9 0 R /K [23] >>
+endobj
+114 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 9 0 R /K [24] >>
+endobj
+115 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 9 0 R /K [25] >>
+endobj
+116 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 9 0 R /K [26] >>
+endobj
+117 0 obj
+<< /Type /StructElem /S /H1 /P 14 0 R /Pg 11 0 R /K [0] >>
+endobj
+118 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 11 0 R /K [1] >>
+endobj
+119 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 11 0 R /K [2] >>
+endobj
+120 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 11 0 R /K [3] >>
+endobj
+121 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 11 0 R /K [4] >>
+endobj
+122 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 11 0 R /K [5] >>
+endobj
+123 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 11 0 R /K [6] >>
+endobj
+124 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 11 0 R /K [7] >>
+endobj
+125 0 obj
+<< /Type /StructElem /S /H1 /P 14 0 R /Pg 11 0 R /K [8] >>
+endobj
+126 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 11 0 R /K [9] >>
+endobj
+127 0 obj
+<< /Type /StructElem /S /L /P 14 0 R /K [128 0 R 131 0 R 134 0 R 137 0 R] >>
+endobj
+128 0 obj
+<< /Type /StructElem /S /LI /P 127 0 R /K [129 0 R 130 0 R] >>
+endobj
+129 0 obj
+<< /Type /StructElem /S /Lbl /P 128 0 R /Pg 11 0 R /K [10] >>
+endobj
+130 0 obj
+<< /Type /StructElem /S /LBody /P 128 0 R /Pg 11 0 R /K [11] >>
+endobj
+131 0 obj
+<< /Type /StructElem /S /LI /P 127 0 R /K [132 0 R 133 0 R] >>
+endobj
+132 0 obj
+<< /Type /StructElem /S /Lbl /P 131 0 R /Pg 11 0 R /K [12] >>
+endobj
+133 0 obj
+<< /Type /StructElem /S /LBody /P 131 0 R /Pg 11 0 R /K [13] >>
+endobj
+134 0 obj
+<< /Type /StructElem /S /LI /P 127 0 R /K [135 0 R 136 0 R] >>
+endobj
+135 0 obj
+<< /Type /StructElem /S /Lbl /P 134 0 R /Pg 11 0 R /K [14] >>
+endobj
+136 0 obj
+<< /Type /StructElem /S /LBody /P 134 0 R /Pg 11 0 R /K [15] >>
+endobj
+137 0 obj
+<< /Type /StructElem /S /LI /P 127 0 R /K [138 0 R 139 0 R] >>
+endobj
+138 0 obj
+<< /Type /StructElem /S /Lbl /P 137 0 R /Pg 11 0 R /K [16] >>
+endobj
+139 0 obj
+<< /Type /StructElem /S /LBody /P 137 0 R /Pg 11 0 R /K [17] >>
+endobj
+140 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 11 0 R /K [18] >>
+endobj
+141 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 11 0 R /K [19] >>
+endobj
+142 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 11 0 R /K [20] >>
+endobj
+143 0 obj
+<< /Type /StructElem /S /P /P 14 0 R /Pg 11 0 R /K [21] >>
+endobj
 xref
-0 13
+0 144
 0000000000 65535 f 
 0000000009 00000 n 
-0000000058 00000 n 
-0000000128 00000 n 
-0000000225 00000 n 
-0000000327 00000 n 
-0000000422 00000 n 
-0000000482 00000 n 
-0000000628 00000 n 
-0000009968 00000 n 
-0000010115 00000 n 
-0000012919 00000 n 
-0000013067 00000 n 
+0000000171 00000 n 
+0000000241 00000 n 
+0000000338 00000 n 
+0000000440 00000 n 
+0000000535 00000 n 
+0000000595 00000 n 
+0000000767 00000 n 
+0000011710 00000 n 
+0000011883 00000 n 
+0000015442 00000 n 
+0000015616 00000 n 
+0000020910 00000 n 
+0000021804 00000 n 
+0000022401 00000 n 
+0000022474 00000 n 
+0000022547 00000 n 
+0000022620 00000 n 
+0000022693 00000 n 
+0000022767 00000 n 
+0000022849 00000 n 
+0000022925 00000 n 
+0000023000 00000 n 
+0000023077 00000 n 
+0000023153 00000 n 
+0000023228 00000 n 
+0000023305 00000 n 
+0000023381 00000 n 
+0000023456 00000 n 
+0000023534 00000 n 
+0000023609 00000 n 
+0000023709 00000 n 
+0000023799 00000 n 
+0000023908 00000 n 
+0000024017 00000 n 
+0000024126 00000 n 
+0000024235 00000 n 
+0000024325 00000 n 
+0000024400 00000 n 
+0000024475 00000 n 
+0000024550 00000 n 
+0000024625 00000 n 
+0000024715 00000 n 
+0000024790 00000 n 
+0000024865 00000 n 
+0000024940 00000 n 
+0000025015 00000 n 
+0000025105 00000 n 
+0000025180 00000 n 
+0000025255 00000 n 
+0000025330 00000 n 
+0000025405 00000 n 
+0000025495 00000 n 
+0000025570 00000 n 
+0000025645 00000 n 
+0000025720 00000 n 
+0000025795 00000 n 
+0000025870 00000 n 
+0000025944 00000 n 
+0000026019 00000 n 
+0000026093 00000 n 
+0000026161 00000 n 
+0000026237 00000 n 
+0000026313 00000 n 
+0000026391 00000 n 
+0000026465 00000 n 
+0000026533 00000 n 
+0000026609 00000 n 
+0000026685 00000 n 
+0000026763 00000 n 
+0000026838 00000 n 
+0000026913 00000 n 
+0000026987 00000 n 
+0000027061 00000 n 
+0000027135 00000 n 
+0000027203 00000 n 
+0000027279 00000 n 
+0000027355 00000 n 
+0000027433 00000 n 
+0000027508 00000 n 
+0000027582 00000 n 
+0000027656 00000 n 
+0000027731 00000 n 
+0000027805 00000 n 
+0000027879 00000 n 
+0000027953 00000 n 
+0000028021 00000 n 
+0000028097 00000 n 
+0000028173 00000 n 
+0000028251 00000 n 
+0000028325 00000 n 
+0000028398 00000 n 
+0000028472 00000 n 
+0000028545 00000 n 
+0000028618 00000 n 
+0000028691 00000 n 
+0000028764 00000 n 
+0000028837 00000 n 
+0000028910 00000 n 
+0000028983 00000 n 
+0000029058 00000 n 
+0000029133 00000 n 
+0000029208 00000 n 
+0000029284 00000 n 
+0000029359 00000 n 
+0000029434 00000 n 
+0000029509 00000 n 
+0000029584 00000 n 
+0000029659 00000 n 
+0000029734 00000 n 
+0000029809 00000 n 
+0000029884 00000 n 
+0000029959 00000 n 
+0000030034 00000 n 
+0000030109 00000 n 
+0000030184 00000 n 
+0000030259 00000 n 
+0000030335 00000 n 
+0000030410 00000 n 
+0000030485 00000 n 
+0000030560 00000 n 
+0000030635 00000 n 
+0000030710 00000 n 
+0000030785 00000 n 
+0000030860 00000 n 
+0000030936 00000 n 
+0000031011 00000 n 
+0000031105 00000 n 
+0000031185 00000 n 
+0000031264 00000 n 
+0000031345 00000 n 
+0000031425 00000 n 
+0000031504 00000 n 
+0000031585 00000 n 
+0000031665 00000 n 
+0000031744 00000 n 
+0000031825 00000 n 
+0000031905 00000 n 
+0000031984 00000 n 
+0000032065 00000 n 
+0000032141 00000 n 
+0000032217 00000 n 
+0000032293 00000 n 
 trailer
-<< /Size 13 /Root 1 0 R /Info 6 0 R >>
+<< /Size 144 /Root 1 0 R /Info 6 0 R >>
 startxref
-17713
+32369
 %%EOF

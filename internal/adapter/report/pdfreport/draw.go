@@ -333,13 +333,15 @@ func (d *document) boxHeading(level int, ink colour, warn bool, segs ...seg) {
 	saved := d.ink
 	d.ink = ink
 
-	for i, line := range layoutSegs(d.width-indent, segs...) {
-		if i == 0 && warn {
-			d.warningTriangle(d.left, d.y-size-1)
-		}
+	d.tagged(headingRole(level), func() {
+		for i, line := range layoutSegs(d.width-indent, segs...) {
+			if i == 0 && warn {
+				d.warningTriangle(d.left, d.y-size-1)
+			}
 
-		d.drawLine(line, d.left+indent, size, leading)
-	}
+			d.drawLine(line, d.left+indent, size, leading)
+		}
+	})
 
 	d.ink = saved
 	d.y -= 2
@@ -410,6 +412,10 @@ func (d *document) tileRow(tiles []tile) {
 
 	top := d.y
 
+	// The row is a list: one item per tile, its label the tile's label and
+	// its body the figure and caption.
+	list := d.child(roleList)
+
 	for i, t := range tiles {
 		x := d.left + i*(width+tileGap)
 
@@ -419,24 +425,29 @@ func (d *document) tileRow(tiles []tile) {
 		})
 		d.addShape(fillRect(x, top-tileRule, width, tileRule, t.ink))
 
+		item := addElem(list, roleListItem)
 		inner := x + tilePad
 		label := top - tileRule - tilePad - badgeHeight + badgeBelow
-		d.drawLineAt(layoutSegs(width-2*tilePad, t.label)[0], inner, label)
+		d.into(addElem(item, roleLabel), func() {
+			d.drawLineAt(layoutSegs(width-2*tilePad, t.label)[0], inner, label)
+		})
 
-		figure := label - badgeBelow - tileFigureGap
-		for j, line := range figures[i] {
-			if j > 0 {
-				figure -= tileFigureLead
+		d.into(addElem(item, roleListBody), func() {
+			figure := label - badgeBelow - tileFigureGap
+			for j, line := range figures[i] {
+				if j > 0 {
+					figure -= tileFigureLead
+				}
+
+				d.run(textRun{font: helveticaBold, size: sizes[i], x: inner, y: figure, text: line, colour: t.ink})
 			}
 
-			d.run(textRun{font: helveticaBold, size: sizes[i], x: inner, y: figure, text: line, colour: t.ink})
-		}
-
-		caption := figure - furnitureLeading - 2
-		for _, line := range captions[i] {
-			d.drawLineAt(colourLine(line, mutedColour), inner, caption)
-			caption -= furnitureLeading
-		}
+			caption := figure - furnitureLeading - 2
+			for _, line := range captions[i] {
+				d.drawLineAt(colourLine(line, mutedColour), inner, caption)
+				caption -= furnitureLeading
+			}
+		})
 	}
 
 	d.y = top - height
@@ -572,32 +583,42 @@ func (d *document) banner() {
 	d.addShape(fillRect(d.left, top-height, d.width, height, mastColour))
 	d.addShape(fillRect(d.left, top-bannerRule, d.width, bannerRule, goldColour))
 
+	// The eyebrow, the heading, the text and the address are each a paragraph
+	// of the structure, on decorative boxes.
 	y := top - bannerPad
-	d.run(textRun{
-		font: helveticaBold, size: bannerEyebrowSize, x: left, y: y - bannerEyebrowSize,
-		text: bannerEyebrow, colour: mastLinkColour,
+	d.tagged(roleParagraph, func() {
+		d.run(textRun{
+			font: helveticaBold, size: bannerEyebrowSize, x: left, y: y - bannerEyebrowSize,
+			text: bannerEyebrow, colour: mastLinkColour,
+		})
 	})
 	y -= bannerEyebrowLead + bannerGap
 
-	for _, line := range heading {
-		d.drawLineAt(colourLine(line, mastInkColour), left, y-bannerHeadingSize)
-		y -= bannerHeadingLead
-	}
+	d.tagged(roleParagraph, func() {
+		for _, line := range heading {
+			d.drawLineAt(colourLine(line, mastInkColour), left, y-bannerHeadingSize)
+			y -= bannerHeadingLead
+		}
+	})
 
 	y -= bannerGap
 
-	for _, line := range text {
-		d.drawLineAt(colourLine(line, mastTextColour), left, y-bannerTextSize)
-		y -= bannerTextLead
-	}
+	d.tagged(roleParagraph, func() {
+		for _, line := range text {
+			d.drawLineAt(colourLine(line, mastTextColour), left, y-bannerTextSize)
+			y -= bannerTextLead
+		}
+	})
 
 	y -= bannerGap
 
 	box := (textWidth(helveticaBold, bannerAddressSize, bannerAddress)+milli-1)/milli + 2*bannerAddressPad
 	d.addShape(fillRect(left, y-bannerAddressBox, box, bannerAddressBox, goldColour))
-	d.run(textRun{
-		font: helveticaBold, size: bannerAddressSize, x: left + bannerAddressPad, y: y - bannerAddressBox + bannerAddressBelow,
-		text: bannerAddress, colour: goldInkColour,
+	d.tagged(roleParagraph, func() {
+		d.run(textRun{
+			font: helveticaBold, size: bannerAddressSize, x: left + bannerAddressPad,
+			y: y - bannerAddressBox + bannerAddressBelow, text: bannerAddress, colour: goldInkColour,
+		})
 	})
 
 	// The page is full: the next line or freshPage starts a new one.

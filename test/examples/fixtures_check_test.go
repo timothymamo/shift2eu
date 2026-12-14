@@ -166,11 +166,22 @@ var realDataAllowList = []allowListEntry{
 	pdfBannerAddress("internal/adapter/report/pdfreport/testdata/report-workloads.golden.pdf"),
 	pdfBannerAddress("test/e2e/testdata/assess-all.pdf.golden"),
 	pdfBannerAddress("test/e2e/testdata/assess-ovhcloud.pdf.golden"),
+	pdfBannerAddress("internal/adapter/report/pdfreport/testdata/comparison-hostile.structure.golden"),
+	pdfBannerAddress("internal/adapter/report/pdfreport/testdata/comparison-three.structure.golden"),
+	pdfBannerAddress("internal/adapter/report/pdfreport/testdata/comparison-two.structure.golden"),
+	pdfBannerAddress("internal/adapter/report/pdfreport/testdata/report-empty.structure.golden"),
+	pdfBannerAddress("internal/adapter/report/pdfreport/testdata/report-estimates.structure.golden"),
+	pdfBannerAddress("internal/adapter/report/pdfreport/testdata/report-hostile.structure.golden"),
+	pdfBannerAddress("internal/adapter/report/pdfreport/testdata/report-long.structure.golden"),
+	pdfBannerAddress("internal/adapter/report/pdfreport/testdata/report-no-estimates.structure.golden"),
+	pdfBannerAddress("internal/adapter/report/pdfreport/testdata/report-region.structure.golden"),
+	pdfBannerAddress("internal/adapter/report/pdfreport/testdata/report-workloads.structure.golden"),
 }
 
-// pdfBannerAddress is the allow-list entry of one PDF golden for the project's
-// own contact address, info@shift2eu.com, which every PDF's contact banner
-// shows (PRD #584 milestone 1b, The contact banner).
+// pdfBannerAddress is the allow-list entry of one PDF golden, or of its
+// structure golden (PRD #891 milestone 2), the dump of its structure tree's
+// text, for the project's own contact address, info@shift2eu.com, which every
+// PDF's contact banner shows (PRD #584 milestone 1b, The contact banner).
 func pdfBannerAddress(file string) allowListEntry {
 	return allowListEntry{
 		file:  file,

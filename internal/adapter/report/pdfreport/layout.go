@@ -334,6 +334,15 @@ type document struct {
 	// box is the box being drawn, if any: a page break inside it closes its
 	// part on the old page and opens a part on the new one.
 	box *openBox
+	// structRoot is the Document element of the report's structure, made on
+	// first use (structure.go).
+	structRoot *structElem
+	// leaf is the element the text drawn now goes into, if any.
+	leaf *structElem
+	// artifact is true while what is drawn is a pagination artifact.
+	artifact bool
+	// list is the list the last list item went into.
+	list *structElem
 }
 
 // keptHeadings marks the headings at the foot of the current page that no
@@ -657,9 +666,12 @@ func (d *document) drawLineAt(line textLine, x, baseline int) {
 	}
 }
 
-// run draws one text run as it is given and marks the page as drawn on: a
-// body run ends a chain of kept headings.
+// run draws one text run as it is given, in the structure element being drawn
+// or as a pagination artifact, and marks the page as drawn on: a body run ends
+// a chain of kept headings.
 func (d *document) run(r textRun) {
+	d.tagRun(&r)
+
 	p := d.page()
 	p.runs = append(p.runs, r)
 
@@ -671,11 +683,13 @@ func (d *document) run(r textRun) {
 }
 
 // paragraph lays out segs at the text column's left edge plus indent and draws
-// them.
+// them, as one paragraph of the structure.
 func (d *document) paragraph(indent, size, leading int, segs ...seg) {
-	for _, line := range layoutSegs(d.width-indent, segs...) {
-		d.drawLine(line, d.left+indent, size, leading)
-	}
+	d.tagged(roleParagraph, func() {
+		for _, line := range layoutSegs(d.width-indent, segs...) {
+			d.drawLine(line, d.left+indent, size, leading)
+		}
+	})
 }
 
 // body draws a paragraph in the body size.
@@ -684,18 +698,23 @@ func (d *document) body(segs ...seg) {
 }
 
 // item draws a list item: a bullet, and the item's text indented after it.
+// The bullet is the item's label and the text its body; items drawn one after
+// the other form one list.
 func (d *document) item(indent int, segs ...seg) {
 	lines := layoutSegs(d.width-indent-bulletIndent, segs...)
+	label, body := d.listItem()
 
 	for i, line := range lines {
 		d.ensure(bodyLeading)
 
 		if i == 0 {
-			d.drawLineHere(textLine{pieces: []piece{{font: helvetica, size: bodySize, text: "•"}}},
-				d.left+indent, bodySize)
+			d.into(label, func() {
+				d.drawLineHere(textLine{pieces: []piece{{font: helvetica, size: bodySize, text: "•"}}},
+					d.left+indent, bodySize)
+			})
 		}
 
-		d.drawLine(line, d.left+indent+bulletIndent, bodySize, bodyLeading)
+		d.into(body, func() { d.drawLine(line, d.left+indent+bulletIndent, bodySize, bodyLeading) })
 	}
 }
 
@@ -956,16 +975,19 @@ func (d *document) section(level int, segs ...seg) {
 	d.styledSection(headingStyle{ink: accentColour}, level, segs...)
 }
 
-// styledSection draws a heading of level 1, 2 or 3 made of segs in style.
+// styledSection draws a heading of level 1, 2 or 3 made of segs in style, as
+// a heading H1 to H3 of the structure.
 func (d *document) styledSection(style headingStyle, level int, segs ...seg) {
-	switch level {
-	case 1:
-		d.heading(style, sectionSize, sectionLeading, 10, segs...)
-	case 2:
-		d.heading(style, subsectionSize, subLeading, 8, segs...)
-	default:
-		d.heading(style, blockSize, blockLeading, 8, segs...)
-	}
+	d.tagged(headingRole(level), func() {
+		switch level {
+		case 1:
+			d.heading(style, sectionSize, sectionLeading, 10, segs...)
+		case 2:
+			d.heading(style, subsectionSize, subLeading, 8, segs...)
+		default:
+			d.heading(style, blockSize, blockLeading, 8, segs...)
+		}
+	})
 }
 
 // title draws a section heading of the given level holding only the report's
@@ -1032,12 +1054,21 @@ func (d *document) drawTable(t table) {
 	}
 
 	left := d.left
+	structure := d.child(roleTable)
 
 	// drawHeader draws the header row on its --surface-2 fill, with the
-	// --ring rule under it.
-	drawHeader := func() {
+	// --ring rule under it: as the table's first row, of header cells, when
+	// tagged is set, and else, drawn again on a page the table continues on,
+	// as a pagination artifact.
+	drawHeader := func(tagged bool) {
 		d.addShape(fillRect(left, d.y-headerHeight, tableWidth, headerHeight, surface2Colour))
-		d.drawRowLines(left, t.widths, header, 0, tallest(header))
+
+		if tagged {
+			d.drawRowLines(structure, roleHeader, left, t.widths, header, 0, tallest(header))
+		} else {
+			d.asArtifact(func() { d.drawRowLines(nil, "", left, t.widths, header, 0, tallest(header)) })
+		}
+
 		d.y -= rowGap
 		d.addShape(ruleLine(left, d.y, tableWidth))
 	}
@@ -1056,7 +1087,7 @@ func (d *document) drawTable(t table) {
 	}
 
 	d.ensure(first)
-	drawHeader()
+	drawHeader(true)
 
 	// A table inside a Resource details block taller than a page draws the
 	// block's header first, then its own header row, on every new page.
@@ -1066,7 +1097,7 @@ func (d *document) drawTable(t table) {
 			outer()
 		}
 
-		drawHeader()
+		drawHeader(false)
 	}
 
 	for r, row := range rows {
@@ -1096,7 +1127,7 @@ func (d *document) drawTable(t table) {
 				d.addShape(fillRect(left, d.y-part, tableWidth, part, bgColour))
 			}
 
-			d.drawRowLines(left, t.widths, row, i, end)
+			d.drawRowLines(structure, roleCell, left, t.widths, row, i, end)
 			i = end
 		}
 
@@ -1125,10 +1156,14 @@ func (d *document) continuedHeading(style headingStyle, size, leading int, segs 
 	ink := d.ink
 	d.ink = style.ink
 
-	for _, line := range lines {
-		d.drawLineHere(line, d.left+indent, size)
-		d.y -= leading
-	}
+	// The heading is in the structure once, where it was first drawn: drawn
+	// again it is a pagination artifact.
+	d.asArtifact(func() {
+		for _, line := range lines {
+			d.drawLineHere(line, d.left+indent, size)
+			d.y -= leading
+		}
+	})
 
 	d.ink = ink
 
@@ -1149,20 +1184,48 @@ func tallest(row [][]textLine) int {
 	return n
 }
 
-// drawRowLines draws the lines from to end of every cell of a row, line by
-// line across the cells, so that each line's runs are drawn together.
-func (d *document) drawRowLines(left int, widths []int, row [][]textLine, from, end int) {
-	for i := from; i < end; i++ {
-		x := left
+// drawRowLines draws the lines from to end of every cell of a row and moves
+// down past them. Tagged in table, it draws them as one row of the table, of
+// cells of role (TH, which heads its column, or TD), cell after cell, so that
+// each cell's text is read whole; a row split over pages is one row per page.
+// Without table, a pagination artifact, it draws them line by line across the
+// cells.
+func (d *document) drawRowLines(table *structElem, role string, left int, widths []int, row [][]textLine, from, end int) {
+	if table == nil {
+		for i := from; i < end; i++ {
+			x := left
 
-		for c, lines := range row {
-			if i < len(lines) {
-				d.drawLineHere(lines[i], x+cellPad, tableSize)
+			for c, lines := range row {
+				if i < len(lines) {
+					d.drawLineHere(lines[i], x+cellPad, tableSize)
+				}
+
+				x += widths[c]
 			}
 
-			x += widths[c]
+			d.y -= tableLeading
 		}
 
-		d.y -= tableLeading
+		return
 	}
+
+	tr := addElem(table, roleRow)
+	x := left
+
+	for c, lines := range row {
+		cell := addElem(tr, role)
+		if role == roleHeader {
+			cell.scope = scopeColumn
+		}
+
+		d.into(cell, func() {
+			for i := from; i < min(end, len(lines)); i++ {
+				d.drawLineAt(lines[i], x+cellPad, d.y-(i-from)*tableLeading-tableSize)
+			}
+		})
+
+		x += widths[c]
+	}
+
+	d.y -= (end - from) * tableLeading
 }

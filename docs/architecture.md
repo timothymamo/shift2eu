@@ -68,7 +68,10 @@ Arrows are imports. They point inwards only:
   1b it draws the site's look with ADR 0049's sixteen content-stream operators: the site's light-theme
   colours, fit badges whose vector icons sit beside their word, summary tiles, the required-changes and
   blockers boxes, workload cards, and the site's "Planning a migration?" contact banner as plain text on
-  a filled box, with no link; each page's `/Resources` holds only `/Font`. It cannot import
+  a filled box, with no link; each page's `/Resources` holds only `/Font`. Since PRD #891 milestone 2
+  the PDF is tagged: a structure tree of standard types (headings, paragraphs, lists, tables) in reading
+  order, its text in marked-content sequences, its shapes, page header and footer as artifacts, with
+  `BDC`, `BMC` and `EMC` added to the operator set, nineteen in all (ADR 0049). It cannot import
   `internal/version`, so the composition root passes it the version line its footer shows
   (`pdfreport.New(version.String())`); `cmd/shift2eu` constructs it for `--format pdf`, and
   `cmd/shift2eu-web/internal/wire` for the site's one download (PRD #584 milestone 2). Its public render

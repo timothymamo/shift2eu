@@ -98,7 +98,10 @@ func (r *Reporter) layout(subject []seg, draw func(d *document)) string {
 	draw(d)
 
 	for i, p := range d.pages {
-		furniture := &document{pages: []*page{p}, y: headerTop, left: marginLeft, width: contentWidth, ink: mutedColour}
+		// The page header and footer are pagination artifacts.
+		furniture := &document{
+			pages: []*page{p}, y: headerTop, left: marginLeft, width: contentWidth, ink: mutedColour, artifact: true,
+		}
 
 		for _, line := range header {
 			furniture.drawLine(line, marginLeft, furnitureSize, furnitureLeading)
