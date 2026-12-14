@@ -25,6 +25,8 @@ const (
 
 	iso14289 = "ISO 14289-1:2014"
 
+	defaultListPath = "test/pdfua/expected-failures.txt"
+
 	pdfuaProfile = "PDF/UA-1 validation profile"
 	pdfaProfile  = "PDF/A-1B validation profile"
 )
@@ -535,11 +537,17 @@ func TestParseList(t *testing.T) {
 func TestCheck(t *testing.T) {
 	t.Parallel()
 
+	unlistedIn := func(file, rule, listPath string) ratchet.Problem {
+		return ratchet.Problem(file + ": " + rule + " failed but is not listed in " + listPath)
+	}
+	staleIn := func(rule, listPath string) ratchet.Problem {
+		return ratchet.Problem(rule + ": no golden fails this rule; remove it from " + listPath)
+	}
 	unlisted := func(file, rule string) ratchet.Problem {
-		return ratchet.Problem(file + ": " + rule + " failed but is not listed in test/pdfua/expected-failures.txt")
+		return unlistedIn(file, rule, defaultListPath)
 	}
 	stale := func(rule string) ratchet.Problem {
-		return ratchet.Problem(rule + ": no golden fails this rule; remove it from test/pdfua/expected-failures.txt")
+		return staleIn(rule, defaultListPath)
 	}
 	missing := func(file string) ratchet.Problem {
 		return ratchet.Problem(file + ": not in veraPDF's report; every golden must be validated")
@@ -553,10 +561,12 @@ func TestCheck(t *testing.T) {
 		report    ratchet.Report
 		wantFiles []string
 		expected  []string
+		listPath  string
 		want      []ratchet.Problem
 	}{
 		{
-			name: "an exact match passes",
+			name:     "an exact match passes",
+			listPath: defaultListPath,
 			report: ratchet.Report{
 				Files: []string{otherFile, marker},
 				Failures: []ratchet.Failure{
@@ -568,7 +578,8 @@ func TestCheck(t *testing.T) {
 			expected:  []string{ruleTagged, ruleFont},
 		},
 		{
-			name: "an unlisted failing rule names the file and the rule",
+			name:     "an unlisted failing rule names the file and the rule",
+			listPath: defaultListPath,
 			report: ratchet.Report{
 				Files: []string{marker},
 				Failures: []ratchet.Failure{
@@ -581,7 +592,8 @@ func TestCheck(t *testing.T) {
 			want:      []ratchet.Problem{unlisted(marker, ruleFont)},
 		},
 		{
-			name: "a listed rule no file fails says to remove it from the list",
+			name:     "a listed rule no file fails says to remove it from the list",
+			listPath: defaultListPath,
 			report: ratchet.Report{
 				Files:    []string{marker},
 				Failures: []ratchet.Failure{{File: marker, Rule: ruleTagged}},
@@ -591,7 +603,8 @@ func TestCheck(t *testing.T) {
 			want:      []ratchet.Problem{stale(ruleFont)},
 		},
 		{
-			name: "an unlisted failure and a stale listed rule are both reported in sorted order",
+			name:     "an unlisted failure and a stale listed rule are both reported in sorted order",
+			listPath: defaultListPath,
 			report: ratchet.Report{
 				Files: []string{marker, otherFile},
 				Failures: []ratchet.Failure{
@@ -607,7 +620,8 @@ func TestCheck(t *testing.T) {
 			},
 		},
 		{
-			name: "the same rule failing in several files is listed once",
+			name:     "the same rule failing in several files is listed once",
+			listPath: defaultListPath,
 			report: ratchet.Report{
 				Files: []string{marker, otherFile},
 				Failures: []ratchet.Failure{
@@ -619,7 +633,8 @@ func TestCheck(t *testing.T) {
 			expected:  []string{ruleTagged},
 		},
 		{
-			name: "an unlisted rule failing in several files is one problem per file",
+			name:     "an unlisted rule failing in several files is one problem per file",
+			listPath: defaultListPath,
 			report: ratchet.Report{
 				Files: []string{otherFile, marker},
 				Failures: []ratchet.Failure{
@@ -635,7 +650,8 @@ func TestCheck(t *testing.T) {
 			},
 		},
 		{
-			name: "input order does not change the result (forward)",
+			name:     "input order does not change the result (forward)",
+			listPath: defaultListPath,
 			report: ratchet.Report{
 				Files: []string{marker, otherFile},
 				Failures: []ratchet.Failure{
@@ -653,7 +669,8 @@ func TestCheck(t *testing.T) {
 			},
 		},
 		{
-			name: "input order does not change the result (reversed)",
+			name:     "input order does not change the result (reversed)",
+			listPath: defaultListPath,
 			report: ratchet.Report{
 				Files: []string{otherFile, marker},
 				Failures: []ratchet.Failure{
@@ -672,24 +689,28 @@ func TestCheck(t *testing.T) {
 		},
 		{
 			name:      "a golden missing from the report is a problem",
+			listPath:  defaultListPath,
 			report:    ratchet.Report{Files: []string{marker}},
 			wantFiles: []string{marker, otherFile},
 			want:      []ratchet.Problem{missing(otherFile)},
 		},
 		{
 			name:      "a reported file that is not a golden is a problem",
+			listPath:  defaultListPath,
 			report:    ratchet.Report{Files: []string{marker, "stray.pdf"}},
 			wantFiles: []string{marker},
 			want:      []ratchet.Problem{notGolden("stray.pdf")},
 		},
 		{
 			name:      "an empty wantFiles list is a problem",
+			listPath:  defaultListPath,
 			report:    ratchet.Report{},
 			wantFiles: nil,
 			want:      []ratchet.Problem{"no golden PDF to validate"},
 		},
 		{
-			name: "two identical failures give one problem",
+			name:     "two identical failures give one problem",
+			listPath: defaultListPath,
 			report: ratchet.Report{
 				Files: []string{marker},
 				Failures: []ratchet.Failure{
@@ -701,7 +722,8 @@ func TestCheck(t *testing.T) {
 			want:      []ratchet.Problem{unlisted(marker, ruleFont)},
 		},
 		{
-			name: "two stale rules and two unlisted failures are sorted by rendered message (forward)",
+			name:     "two stale rules and two unlisted failures are sorted by rendered message (forward)",
+			listPath: defaultListPath,
 			report: ratchet.Report{
 				Files: []string{marker},
 				Failures: []ratchet.Failure{
@@ -719,7 +741,8 @@ func TestCheck(t *testing.T) {
 			},
 		},
 		{
-			name: "two stale rules and two unlisted failures are sorted by rendered message (reversed)",
+			name:     "two stale rules and two unlisted failures are sorted by rendered message (reversed)",
+			listPath: defaultListPath,
 			report: ratchet.Report{
 				Files: []string{marker},
 				Failures: []ratchet.Failure{
@@ -737,7 +760,8 @@ func TestCheck(t *testing.T) {
 			},
 		},
 		{
-			name: "an unlisted problem whose file name sorts before a stale rule is ordered by rendered message (forward)",
+			name:     "an unlisted problem whose file name sorts before a stale rule is ordered by rendered message (forward)",
+			listPath: defaultListPath,
 			report: ratchet.Report{
 				Files: []string{aPageFile, marker},
 				Failures: []ratchet.Failure{
@@ -753,7 +777,8 @@ func TestCheck(t *testing.T) {
 			},
 		},
 		{
-			name: "an unlisted problem whose file name sorts before a stale rule is ordered by rendered message (reversed)",
+			name:     "an unlisted problem whose file name sorts before a stale rule is ordered by rendered message (reversed)",
+			listPath: defaultListPath,
 			report: ratchet.Report{
 				Files: []string{marker, aPageFile},
 				Failures: []ratchet.Failure{
@@ -769,7 +794,8 @@ func TestCheck(t *testing.T) {
 			},
 		},
 		{
-			name: "missing, unlisted, stale and not-a-golden problems are sorted by rendered message (forward)",
+			name:     "missing, unlisted, stale and not-a-golden problems are sorted by rendered message (forward)",
+			listPath: defaultListPath,
 			report: ratchet.Report{
 				Files: []string{"C-failing.pdf", "A-stray.pdf"},
 				Failures: []ratchet.Failure{
@@ -787,7 +813,8 @@ func TestCheck(t *testing.T) {
 			},
 		},
 		{
-			name: "missing, unlisted, stale and not-a-golden problems are sorted by rendered message (reversed)",
+			name:     "missing, unlisted, stale and not-a-golden problems are sorted by rendered message (reversed)",
+			listPath: defaultListPath,
 			report: ratchet.Report{
 				Files: []string{"A-stray.pdf", "C-failing.pdf"},
 				Failures: []ratchet.Failure{
@@ -804,13 +831,29 @@ func TestCheck(t *testing.T) {
 				missing("Z-missing.pdf"),
 			},
 		},
+		{
+			name: "problem messages name the list path the caller gave, not the repository default",
+			report: ratchet.Report{
+				Files: []string{marker},
+				Failures: []ratchet.Failure{
+					{File: marker, Rule: ruleFont},
+				},
+			},
+			wantFiles: []string{marker},
+			expected:  []string{ruleTagged},
+			listPath:  "other/list.txt",
+			want: []ratchet.Problem{
+				staleIn(ruleTagged, "other/list.txt"),
+				unlistedIn(marker, ruleFont, "other/list.txt"),
+			},
+		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			got := ratchet.Check(tc.report, tc.wantFiles, tc.expected)
+			got := ratchet.Check(tc.report, tc.wantFiles, tc.expected, tc.listPath)
 
 			if diff := cmp.Diff(tc.want, got, cmpopts.EquateEmpty()); diff != "" {
 				t.Errorf("Check() problems mismatch (-want +got):\n%s", diff)
