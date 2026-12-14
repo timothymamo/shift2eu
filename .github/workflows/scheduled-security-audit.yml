@@ -360,7 +360,10 @@ jobs:
           out="${results}/gitleaks"
           mkdir -p "${out}"
           rc=0
-          timeout 15m gitleaks git --ignore-gitleaks-allow --redact --no-banner --log-level error --exit-code 2 --report-format json --report-path "${out}/history.json" . 2> "${out}/history.stderr" || rc=$?
+          # --config: the repository's dev/gitleaks.toml from this checkout of the main commit, which adds to
+          # gitleaks' defaults an age key rule: post-quantum keys in any case and lower-case legacy keys; upper-case
+          # legacy keys stay with gitleaks' default rule (issue #975, ADR 0057).
+          timeout 15m gitleaks git --config "${GITHUB_WORKSPACE}/dev/gitleaks.toml" --ignore-gitleaks-allow --redact --no-banner --log-level error --exit-code 2 --report-format json --report-path "${out}/history.json" . 2> "${out}/history.stderr" || rc=$?
           echo "${rc}" > "${out}/history.exit"
           if [ "${rc}" -eq 124 ]; then
             echo "history-secrets timed-out" >> "${results}/not-run.txt"
@@ -2481,8 +2484,9 @@ jobs:
         timeout-minutes: 10
         run: |
           set -euo pipefail
-          if ! gitleaks stdin --ignore-gitleaks-allow --redact --no-banner --log-level error < "${RUNNER_TEMP}/result.json" > /dev/null 2>&1; then
-            echo "::error title=Audit publish::gitleaks refused the result: see runbook step 11"
+          # --config: the repository's dev/gitleaks.toml from this job's checkout of the main commit (issue #975).
+          if ! gitleaks stdin --config "${GITHUB_WORKSPACE}/dev/gitleaks.toml" --ignore-gitleaks-allow --redact --no-banner --log-level error < "${RUNNER_TEMP}/result.json" > /dev/null 2>&1; then
+            echo "::error title=Audit publish::gitleaks refused the result or could not run (its configuration unreadable, say): see runbook step 11"
             exit 1
           fi
       # The audit App's token, minted here alone, for this repository alone (no

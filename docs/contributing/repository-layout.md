@@ -45,6 +45,8 @@ dev/worktree.sh               Creates the worktree for a branch (make worktree)
 dev/shellcheck.sh             shellcheck on every tracked shell script (make lint-core)
 dev/actionlint.sh             The pinned actionlint, on .github/workflows (make lint-core)
 dev/gitleaks.sh               The pinned gitleaks, on the git history (make lint-core)
+dev/gitleaks.toml             gitleaks' configuration, the default rules plus post-quantum and lower-case
+                              legacy age keys (every scan of the repository passes it with --config)
 .cache/                       The pinned tools' downloads (git-ignored)
 .githooks/                    Refuse commits and pushes to main (make git-hooks)
 .worktrees/                   One git worktree per pull request (git-ignored)

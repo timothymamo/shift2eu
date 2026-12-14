@@ -63,7 +63,10 @@ build) and `mk/gate-check.mk`.
   a second `#`, in a shell script or in a workflow's `run:` script, and refuses a tracked
   `.shellcheckrc`, `shellcheckrc` or `.github/actionlint.y*ml`. `make lint-core` also refuses an untracked
   `.github/actionlint.y*ml` and ignores `SHELLCHECK_OPTS`; it refuses a `.gitleaks.toml`, tracked or
-  not, and ignores `GITLEAKS_CONFIG` and `GITLEAKS_CONFIG_TOML`.
+  not, and ignores `GITLEAKS_CONFIG` and `GITLEAKS_CONFIG_TOML`. The one gitleaks configuration it runs with
+  is `dev/gitleaks.toml`, passed with `--config`: it adds a rule to gitleaks' defaults for age private
+  keys, post-quantum keys in any case and lower-case legacy keys (upper-case legacy keys stay with gitleaks'
+  default rule), and allows nothing (issue #975).
 
 To install CI's pinned shellcheck outside the VM, for instance to reproduce the Lint check's findings (this
 is the maintainer's step: an agent never installs it, in the VM or anywhere else, and the maintainer adds it

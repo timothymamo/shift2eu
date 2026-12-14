@@ -667,9 +667,13 @@ entry point; the core adds:
   the fingerprint key's own bytes, and, over decoded bytes only, a DER private key's start,
   `\x30(\x82..|\x81.|[\x00-\x7f])\x02\x01[\x00\x01]`.
   At this writing, gitleaks v8.30.1, the version the audit pins: its bundled `age-secret-key` rule reads
-  only the legacy form, `AGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}`, and the publish step
-  runs gitleaks with no `--config`, so the age pattern above is the only rule that names the
-  post-quantum form; check it on every bump of the pin.
+  only the legacy form, `AGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}`; check it on every bump
+  of the pin. The workflow's history scan and its stdin scan of the result pass the repository's
+  `dev/gitleaks.toml`, which adds post-quantum keys in any case and lower-case legacy keys; upper-case
+  legacy keys stay with gitleaks' default rule (issue #975, see "Amendment: every gitleaks run passes dev/gitleaks.toml"); the publish program's own
+  gitleaks scans run with no `--config` by decision, so for the
+  texts it renders the age pattern above, which runs over every one of them first, is the rule that names
+  the post-quantum form.
 - **The encoded-token check**, over the whole text: every maximal run of at least 16 base64 or base64url
   characters (`=` padding included, `/` included) is decoded with the standard and the URL alphabet,
   padded and raw, dropping one trailing character when the length leaves 1 over 4; every maximal run of
@@ -5647,3 +5651,38 @@ twice.
 pin". The check trusts sigstore's Google signing identity and GitHub's release attestations; if a later cosign
 release stops publishing the bundle, the versioned SBOM line or the release attestation, the job fails closed and
 this amendment is revisited. The decision stands.
+
+## Amendment: every gitleaks run passes dev/gitleaks.toml (issue #975, 2026-12-14)
+
+gitleaks v8.30.1's bundled `age-secret-key` rule knows only the legacy `AGE-SECRET-KEY-1...` identity, so a
+post-quantum age private key (`AGE-SECRET-KEY-PQ-1...`, the identity `age-keygen` makes by default from age
+v1.4.0, and the keys' form once issue #948 lands) passed every gitleaks scan. The repository now holds one gitleaks
+configuration, `dev/gitleaks.toml`: `[extend] useDefault = true` and one rule, `age-secret-key-pq`,
+`(?i:AGE-SECRET-KEY-PQ-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58})|age-secret-key-1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58}`
+with the keywords `age-secret-key-pq-` and `age-secret-key-1`. It names the post-quantum form in any case and the
+lower-case legacy form: the default `age-secret-key` rule is case-sensitive, and Bech32 is not, so a lower-case
+legacy key is the same key once upper-cased and no default rule reports it (mixed case is not valid Bech32).
+Upper-case legacy keys stay with the default rule, so each key is one finding and one `.gitleaksignore`
+fingerprint, not two (a rule matching the upper-case legacy form too made every such key a double finding).
+A mixed-case legacy key (`Age-Secret-Key-1` and an upper-case body, say) matches neither rule; it is not valid
+Bech32, but upper-casing it recovers the key, and that gap is accepted, because RE2 has no lookahead to exclude only
+the all-upper-case form from a case-insensitive legacy branch. It holds no allowlist, no `disabledRules` and no path, so it can only add findings (test/lint,
+`TestDevGitleaksConfigAddsThePostQuantumAgeRule`). The data part is 58 characters for both forms: age v1.4.0's
+`HybridIdentity.String` Bech32-encodes the ML-KEM-768+X25519 private key under the HRP `AGE-SECRET-KEY-PQ-`, and
+that key is its 32-byte seed (Go's `crypto/hpke` refuses any other length): 52 data characters and a 6-character
+checksum.
+
+It is not the root `.gitleaks.toml`: gitleaks reads that file by itself whenever it exists, which is why test/lint
+refuses a tracked one and `dev/gitleaks.sh` refuses one that merely exists (ADR 0057). A file at a non-default path
+is read only where a run names it, so every run names it with `--config`: `dev/gitleaks.sh` (resolved from the
+script's own directory), and in this workflow the checks job's history scan and the publish job's stdin scan of the
+result, both as `${GITHUB_WORKSPACE}/dev/gitleaks.toml` from the job's checkout of `github.sha`, which the jobs'
+`if:` holds to `main` (test/architecture, `TestScheduledAuditWorkflowPassesGitleaksTheRepositoryConfig`). gitleaks
+stops with an error when the file `--config` names cannot be read, so a missing file fails the scan rather than
+narrowing it; in the checks job that is recorded as `history-secrets tool-failed`.
+
+The publish program's own gitleaks scans (`ci/auditpublish/internal/github`, `gitleaksArgs`) are unchanged and pass
+no `--config`: every text the program hands gitleaks has passed the core's `ScanPublic` or `ScanAdvisory` first
+(`publish.go`, step 5), and the core's pattern already refuses the post-quantum form (issue #947). That is defence
+in depth already in place; passing the configuration to the program too would need a flag and a tester round of its
+own.

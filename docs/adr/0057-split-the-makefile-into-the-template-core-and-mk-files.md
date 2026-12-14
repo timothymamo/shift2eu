@@ -90,6 +90,14 @@ history; the scheduled audit downloads the same actionlint release by its linux_
   reports less than CI's. It also runs gitleaks with `--ignore-gitleaks-allow`, so an inline allow comment
   silences nothing and a PR's own diff cannot silence the required Lint check: `.gitleaksignore`, by
   fingerprint, is the only allow route.
+- Amended (2026-12-14, issue #975): the configuration it does choose is `dev/gitleaks.toml`, passed with
+  `--config` and resolved from the script's own directory. It extends gitleaks' default rules
+  (`[extend] useDefault = true`) with a rule for post-quantum age private keys in any case and for
+  lower-case legacy ones, which the bundled, case-sensitive `age-secret-key` rule misses; upper-case legacy
+  keys stay with that rule, so each key is one finding. It holds no
+  allowlist, disabled rule or path. It sits at a non-default path,
+  not at `.gitleaks.toml`, so gitleaks reads it only where a run names it, and the refusal above stands. The
+  scheduled audit's scans pass it too (ADR 0040, its amendment of the same date).
 - The Makefile includes the `mk/` files by its own directory (`MAKEFILE_DIR`), not by the template's plain
   `include mk/...`, so `make -C <dir> -f <checkout>/Makefile` reads the checkout's files, as the single
   Makefile did (issue #918).
