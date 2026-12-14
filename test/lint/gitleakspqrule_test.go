@@ -41,10 +41,12 @@ type tomlEntry struct {
 // configuration (issue #975): git tracks dev/gitleaks.toml, its whole shape is
 // the one that can only add findings, never hide one (gitleaksConfigProblems:
 // [extend] useDefault = true and one [[rules]] table holding id, description,
-// regex and keywords, and nothing else), and that rule matches both a
-// post-quantum age private key and a legacy one, while refusing a post-quantum
-// prefix whose data part is one character short. The fake keys are built at run time so this file holds no
-// key-shaped literal gitleaks itself would flag.
+// regex and keywords, and nothing else), and the rule with id age-secret-key-pq
+// reports the post-quantum age private key and nothing else, reached by a
+// keyword that appears in it (gitleaksPQRuleProblems). gitleaks' default
+// age-secret-key rule already reports a legacy key, so a rule that matched one
+// too would double every finding. The fake keys are built at run time so this
+// file holds no key-shaped literal gitleaks itself would flag.
 func TestDevGitleaksConfigAddsThePostQuantumAgeRule(t *testing.T) {
 	t.Parallel()
 
@@ -73,75 +75,60 @@ func TestDevGitleaksConfigAddsThePostQuantumAgeRule(t *testing.T) {
 		}
 	})
 
-	t.Run("matches both age key shapes and refuses a short body", func(t *testing.T) {
+	t.Run("reports a post-quantum key only, and a keyword reaches it", func(t *testing.T) {
 		t.Parallel()
 
-		// pqBody is an invented post-quantum age private key's Bech32 data
-		// part: 52 characters of a 32-byte seed's data plus the 6 characters
-		// of the checksum, never a real key. It repeats four letters of the
-		// Bech32 alphabet, as ci/auditpublish/internal/publish/scan_test.go
-		// does, so no key-shaped literal is committed.
-		pqBody := strings.Repeat("Q9ZR", 14) + "Q9"
-		if len(pqBody) != 58 {
-			t.Fatalf("the invented post-quantum body is %d characters, want 58", len(pqBody))
+		if got := len(postQuantumAgeKeyBody()); got != 58 {
+			t.Fatalf("the invented post-quantum body is %d characters, want 58", got)
 		}
 
-		cases := []struct {
-			name string
-			text string
-			want bool
-		}{
-			{"a post-quantum age private key", "AGE-SECRET-KEY-PQ-1" + pqBody, true},
-			{"a legacy age private key", "AGE-SECRET-KEY-1" + strings.Repeat("Q", 58), true},
-			{"a post-quantum prefix with a 57-character body", "AGE-SECRET-KEY-PQ-1" + pqBody[:57], false},
+		for _, problem := range gitleaksPQRuleProblems(gitleaksRules(entries), postQuantumAgeKey(), postQuantumAgeKeyCases()) {
+			t.Errorf("%s %s", gitleaksPQConfigPath, problem)
 		}
-
-		var regexes []string
-
-		for _, e := range entries {
-			if e.table || !strings.EqualFold(e.key, "regex") {
-				continue
-			}
-
-			value, ok := tomlStringValue(e.value)
-			if !ok {
-				t.Errorf("%s line %d holds regex = %q, want one TOML string literal this check can read", gitleaksPQConfigPath, e.line, e.value)
-
-				continue
-			}
-
-			regexes = append(regexes, value)
-		}
-
-		if len(regexes) == 0 {
-			t.Fatalf("%s holds no regex, want a rule that matches post-quantum and legacy age private keys (issue #975)", gitleaksPQConfigPath)
-		}
-
-		for _, expr := range regexes {
-			re, err := regexp.Compile(expr)
-			if err != nil {
-				t.Errorf("%s's regex %q does not compile with Go's regexp (gitleaks uses RE2): %v", gitleaksPQConfigPath, expr, err)
-
-				continue
-			}
-
-			ok := true
-
-			for _, tc := range cases {
-				if re.MatchString(tc.text) != tc.want {
-					ok = false
-
-					break
-				}
-			}
-
-			if ok {
-				return
-			}
-		}
-
-		t.Errorf("%s's regexes %q match no rule that matches a post-quantum age private key and a legacy one while refusing a post-quantum prefix with a 57-character body (issue #975)", gitleaksPQConfigPath, regexes)
 	})
+}
+
+// postQuantumAgeKeyBody is an invented post-quantum age private key's Bech32
+// data part: 52 characters of a 32-byte seed's data plus the 6 characters of the
+// checksum, never a real key. It repeats four letters of the Bech32 alphabet, as
+// ci/auditpublish/internal/publish/scan_test.go does, so no key-shaped literal is
+// committed.
+func postQuantumAgeKeyBody() string {
+	return strings.Repeat("Q9ZR", 14) + "Q9"
+}
+
+// postQuantumAgeKey is the post-quantum age private key the added rule must
+// report.
+func postQuantumAgeKey() string {
+	return "AGE-SECRET-KEY-PQ-1" + postQuantumAgeKeyBody()
+}
+
+// legacyAgeKey is an invented legacy age private key, which gitleaks' default
+// age-secret-key rule already reports: the added rule must leave it alone.
+func legacyAgeKey() string {
+	return "AGE-SECRET-KEY-1" + strings.Repeat("Q", 58)
+}
+
+// gitleaksRegexCase is one text the added rule's regex is tried on, and whether
+// the regex must match it.
+type gitleaksRegexCase struct {
+	name string
+	text string
+	want bool
+}
+
+// postQuantumAgeKeyCases returns the texts the added rule's regex is tried on:
+// a post-quantum age private key, upper- and lower-cased, which it must report;
+// a legacy age private key, which gitleaks' default rule reports and it must
+// not; and a post-quantum prefix whose body is one character short, which it
+// must not.
+func postQuantumAgeKeyCases() []gitleaksRegexCase {
+	return []gitleaksRegexCase{
+		{name: "a post-quantum age private key", text: postQuantumAgeKey(), want: true},
+		{name: "a lower-cased post-quantum age private key", text: strings.ToLower(postQuantumAgeKey()), want: true},
+		{name: "a legacy age private key", text: legacyAgeKey(), want: false},
+		{name: "a post-quantum prefix with a 57-character body", text: "AGE-SECRET-KEY-PQ-1" + postQuantumAgeKeyBody()[:57], want: false},
+	}
 }
 
 // gitleaksConfigProblems returns every way src departs from the only shape the
@@ -250,7 +237,7 @@ func gitleaksConfigProblems(src string) []string {
 	}
 
 	if ruleTables == 0 {
-		report("holds no [[rules]] table, want exactly one rule, the post-quantum and legacy age private key rule (issue #975)")
+		report("holds no [[rules]] table, want exactly one rule, the post-quantum age private key rule (issue #975)")
 	}
 
 	for _, id := range ids {
@@ -270,33 +257,166 @@ func gitleaksConfigProblems(src string) []string {
 	return problems
 }
 
+// gitleaksProblems returns every problem with the configuration src holds: the
+// shape gitleaksConfigProblems allows, then the reporting gitleaksPQRuleProblems
+// requires of the age-secret-key-pq rule on postQuantumAgeKey. The tests hand it
+// invented configurations as well as dev/gitleaks.toml's.
+func gitleaksProblems(src string) []string {
+	return append(
+		gitleaksConfigProblems(src),
+		gitleaksPQRuleProblems(gitleaksRules(parseGitleaksConfig(src)), postQuantumAgeKey(), postQuantumAgeKeyCases())...,
+	)
+}
+
+// gitleaksRule is one [[rules]] table this check reads from a gitleaks
+// configuration: its id, its regex and its keywords.
+type gitleaksRule struct {
+	id           string
+	regex        string
+	haveRegex    bool
+	keywords     []string
+	haveKeywords bool
+}
+
+// gitleaksRules reads every [[rules]] table out of the parsed entries. A key
+// this check cannot read leaves its field unset, which is a problem of its own.
+func gitleaksRules(entries []tomlEntry) []gitleaksRule {
+	var rules []gitleaksRule
+
+	for _, e := range entries {
+		if e.table {
+			if e.header == "[[rules]]" {
+				rules = append(rules, gitleaksRule{})
+			}
+
+			continue
+		}
+
+		if e.section != "rules" || len(rules) == 0 {
+			continue
+		}
+
+		rule := &rules[len(rules)-1]
+
+		switch {
+		case strings.EqualFold(e.key, "id"):
+			if value, ok := tomlStringValue(e.value); ok {
+				rule.id = value
+			}
+		case strings.EqualFold(e.key, "regex"):
+			if value, ok := tomlStringValue(e.value); ok {
+				rule.regex, rule.haveRegex = value, true
+			}
+		case strings.EqualFold(e.key, "keywords"):
+			if value, ok := tomlStringArrayValue(e.value); ok {
+				rule.keywords, rule.haveKeywords = value, true
+			}
+		}
+	}
+
+	return rules
+}
+
+// gitleaksPQRuleProblems returns every way the [[rules]] table whose id is
+// gitleaksPQRuleID fails to report a post-quantum age private key, and nothing
+// when it reports it (issue #975).
+//
+// Only that rule is read. It must match the post-quantum key and nothing else:
+// gitleaks' default age-secret-key rule already reports a legacy key, so a rule
+// matching one too would report every legacy key twice, and a legacy false
+// positive would need one .gitleaksignore fingerprint per rule id. It must also
+// hold a keyword that appears in the key, because gitleaks prefilters on
+// keywords: a misspelt one silently stops the rule running.
+func gitleaksPQRuleProblems(rules []gitleaksRule, key string, cases []gitleaksRegexCase) []string {
+	var problems []string
+
+	report := func(format string, args ...any) {
+		problems = append(problems, fmt.Sprintf(format, args...))
+	}
+
+	var rule *gitleaksRule
+
+	for i := range rules {
+		if rules[i].id == gitleaksPQRuleID {
+			rule = &rules[i]
+
+			break
+		}
+	}
+
+	if rule == nil {
+		report("holds no [[rules]] table whose id is %q, want the post-quantum age private key rule (issue #975)", gitleaksPQRuleID)
+
+		return problems
+	}
+
+	switch re, err := regexp.Compile(rule.regex); {
+	case !rule.haveRegex:
+		report("the rule %q holds no regex this check can read, want the one that matches a post-quantum age private key", gitleaksPQRuleID)
+	case err != nil:
+		report("the rule %q's regex %q does not compile with Go's regexp (gitleaks uses RE2): %v", gitleaksPQRuleID, rule.regex, err)
+	default:
+		for _, tc := range cases {
+			switch {
+			case tc.want && !re.MatchString(tc.text):
+				report("the rule %q's regex %q does not match %s, want it to", gitleaksPQRuleID, rule.regex, tc.name)
+			case !tc.want && re.MatchString(tc.text):
+				report("the rule %q's regex %q matches %s, want it not to", gitleaksPQRuleID, rule.regex, tc.name)
+			}
+		}
+	}
+
+	if !rule.haveKeywords || len(rule.keywords) == 0 {
+		report("the rule %q holds no keywords, want one that appears in a post-quantum age private key: gitleaks runs a rule only on text holding one of its keywords", gitleaksPQRuleID)
+	} else if !slices.ContainsFunc(rule.keywords, func(keyword string) bool {
+		return keyword != "" && strings.Contains(strings.ToLower(key), strings.ToLower(keyword))
+	}) {
+		report("the rule %q holds the keywords %q, none of which appears in a post-quantum age private key, want one that does: gitleaks runs a rule only on text holding one of its keywords, so a misspelt one stops the rule running", gitleaksPQRuleID, rule.keywords)
+	}
+
+	return problems
+}
+
 // inventedGitleaksExtend is the [extend] table of the invented configurations
 // below: the one shape gitleaksConfigProblems allows.
 const inventedGitleaksExtend = "[extend]\nuseDefault = true\n\n"
 
+// inventedGitleaksRegex matches the post-quantum age key shape only, the regex
+// the repository's rule must hold.
+const inventedGitleaksRegex = "(?i)AGE-SECRET-KEY-PQ-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}"
+
 // inventedGitleaksRule returns a [[rules]] table of the shape
-// gitleaksConfigProblems allows, for id, holding only the keys it may hold.
+// gitleaksConfigProblems allows and the content gitleaksPQRuleProblems requires,
+// for id: its regex reports postQuantumAgeKey and only that, and its keyword
+// appears in it.
 func inventedGitleaksRule(id string) string {
+	return inventedGitleaksRuleWith(id, inventedGitleaksRegex, `["age-secret-key-"]`)
+}
+
+// inventedGitleaksRuleWith returns the same table with its regex and keywords
+// written as given, for the cases that depart from what the rule must hold.
+func inventedGitleaksRuleWith(id, regex, keywords string) string {
 	return "[[rules]]\n" +
 		"id = " + strconv.Quote(id) + "\n" +
 		"description = \"an invented rule\"\n" +
-		"regex = '''INVENTED-NEVER-MATCHES'''\n" +
-		"keywords = [\"invented-\"]\n"
+		"regex = '''" + regex + "'''\n" +
+		"keywords = " + keywords + "\n"
 }
 
-// TestGitleaksConfigShapeRefusesAnOverride pins gitleaksConfigProblems with
-// invented configurations: each departs from the shape in one way that stops a
-// rule reporting, and must be refused with the offending key named, while one
-// holding the shape the file must have is accepted, so the check is not
-// vacuously refusing everything. The repository's own file is the other end of
-// that, in TestDevGitleaksConfigAddsThePostQuantumAgeRule.
+// TestGitleaksConfigShapeRefusesAnOverride pins gitleaksProblems with invented
+// configurations: each departs from the shape, or from what the post-quantum
+// rule must report, in one way that stops a rule reporting, and must be refused
+// with the offending key or text named, while one holding the shape and content
+// the file must have is accepted, so the check is not vacuously refusing
+// everything. The repository's own file is the other end of that, in
+// TestDevGitleaksConfigAddsThePostQuantumAgeRule.
 func TestGitleaksConfigShapeRefusesAnOverride(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name string
 		src  string
-		// wantRefused says whether gitleaksConfigProblems must refuse src.
+		// wantRefused says whether gitleaksProblems must refuse src.
 		wantRefused bool
 		// wantFragment is what the refusal must name.
 		wantFragment string
@@ -360,6 +480,30 @@ func TestGitleaksConfigShapeRefusesAnOverride(t *testing.T) {
 			wantFragment: "useDefault = false",
 		},
 		{
+			name:         "a rule whose keyword appears in no post-quantum key",
+			src:          inventedGitleaksExtend + inventedGitleaksRuleWith(gitleaksPQRuleID, inventedGitleaksRegex, `["invented-"]`),
+			wantRefused:  true,
+			wantFragment: "holds the keywords",
+		},
+		{
+			name:         "a rule with no keywords",
+			src:          inventedGitleaksExtend + inventedGitleaksRuleWith(gitleaksPQRuleID, inventedGitleaksRegex, `[]`),
+			wantRefused:  true,
+			wantFragment: "holds no keywords",
+		},
+		{
+			name:         "a rule whose regex matches a legacy age key too",
+			src:          inventedGitleaksExtend + inventedGitleaksRuleWith(gitleaksPQRuleID, `(?i)AGE-SECRET-KEY-(?:PQ-)?1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}`, `["age-secret-key-"]`),
+			wantRefused:  true,
+			wantFragment: "matches a legacy age private key",
+		},
+		{
+			name:         "a rule whose regex matches no post-quantum age key",
+			src:          inventedGitleaksExtend + inventedGitleaksRuleWith(gitleaksPQRuleID, `INVENTED-NEVER-MATCHES`, `["age-secret-key-"]`),
+			wantRefused:  true,
+			wantFragment: "does not match a post-quantum age private key",
+		},
+		{
 			name:         "a configuration that only extends the defaults",
 			src:          inventedGitleaksExtend,
 			wantRefused:  true,
@@ -371,24 +515,24 @@ func TestGitleaksConfigShapeRefusesAnOverride(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			problems := gitleaksConfigProblems(tc.src)
+			problems := gitleaksProblems(tc.src)
 
 			if !tc.wantRefused {
 				if len(problems) != 0 {
-					t.Fatalf("gitleaksConfigProblems refused an invented configuration of the shape %s must have: %q", gitleaksPQConfigPath, problems)
+					t.Fatalf("gitleaksProblems refused an invented configuration of the shape %s must have: %q", gitleaksPQConfigPath, problems)
 				}
 
 				return
 			}
 
 			if len(problems) == 0 {
-				t.Fatalf("gitleaksConfigProblems accepted an invented configuration with %s, want it refused:\n%s", tc.name, tc.src)
+				t.Fatalf("gitleaksProblems accepted an invented configuration with %s, want it refused:\n%s", tc.name, tc.src)
 			}
 
 			if !slices.ContainsFunc(problems, func(problem string) bool {
 				return strings.Contains(problem, tc.wantFragment)
 			}) {
-				t.Errorf("gitleaksConfigProblems refused a configuration with %s with %q, want one problem naming %q", tc.name, problems, tc.wantFragment)
+				t.Errorf("gitleaksProblems refused a configuration with %s with %q, want one problem naming %q", tc.name, problems, tc.wantFragment)
 			}
 		})
 	}
@@ -520,4 +664,64 @@ func tomlStringValue(value string) (string, bool) {
 	}
 
 	return "", false
+}
+
+// tomlStringArrayValue extracts the contents of one one-line TOML array of
+// string literals from value, the only array shape the configuration may hold.
+func tomlStringArrayValue(value string) ([]string, bool) {
+	value = strings.TrimSpace(value)
+	if len(value) < 2 || !strings.HasPrefix(value, "[") || !strings.HasSuffix(value, "]") {
+		return nil, false
+	}
+
+	inner := strings.TrimSpace(value[1 : len(value)-1])
+	if inner == "" {
+		return nil, true
+	}
+
+	var (
+		values []string
+		item   strings.Builder
+		quote  byte
+	)
+
+	flush := func() bool {
+		s, ok := tomlStringValue(item.String())
+		if !ok {
+			return false
+		}
+
+		values = append(values, s)
+		item.Reset()
+
+		return true
+	}
+
+	for i := 0; i < len(inner); i++ {
+		c := inner[i]
+
+		switch {
+		case quote != 0:
+			item.WriteByte(c)
+
+			if c == quote {
+				quote = 0
+			}
+		case c == '\'' || c == '"':
+			quote = c
+			item.WriteByte(c)
+		case c == ',':
+			if !flush() {
+				return nil, false
+			}
+		default:
+			item.WriteByte(c)
+		}
+	}
+
+	if quote != 0 || !flush() {
+		return nil, false
+	}
+
+	return values, true
 }
