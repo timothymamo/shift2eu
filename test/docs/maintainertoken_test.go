@@ -2,7 +2,9 @@
 // agents App's installation token, which a job on the Mac mints (docs/dev-environment.md, "The agents App"), so
 // the maintainer's fine-grained personal token is no longer theirs. The docs, CLAUDE.md and the skills therefore
 // do not tell a maintainer to create one for the agents, and do not name GITHUB_TOKEN as a credential an agent
-// holds. The ADRs (docs/adr/) and prds/ are left alone: they record decisions and plans as they were written.
+// holds. The ADRs (docs/adr/) and prds/ are left alone: they record decisions and plans as they were written. So are
+// the dated audit reports under docs/security/audits/: they record what the audit saw, in its model's words, and
+// may describe GitHub Actions' own GITHUB_TOKEN (issue #995, auditReportPage).
 package docs_test
 
 import (
@@ -12,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/google/go-cmp/cmp"
 )
@@ -20,8 +23,17 @@ import (
 // maintainer which variable to delete.
 const devEnvironmentPage = "docs/dev-environment.md"
 
+// auditReportPage matches the path of a dated audit report, docs/security/audits/<date>-<run id>.md, the page the
+// scheduled audit's publish core writes (PRD #175). Such a report is a machine-written record of what the audit saw,
+// in the audit model's own words, and no guidance a maintainer or an agent follows: its findings may describe GitHub
+// Actions' own GITHUB_TOKEN in a workflow (issue #995), and nobody can edit the report the audit App opens. The
+// report template beside them, docs/security/audits/TEMPLATE.md, is no such record and stays checked. Only this
+// test's guidance wording leaves the reports out: gitleaks and every secret check still scan them.
+var auditReportPage = regexp.MustCompile(`^docs/security/audits/\d{4}-\d{2}-\d{2}-\d+\.md$`)
+
 // maintainerTokenFiles lists the files a maintainer and an agent read about the VM's credentials: the CLAUDE.md
-// every agent loads, README.md and every page under docs/ except the ADRs, and the skills.
+// every agent loads, README.md and every page under docs/ except the ADRs and the dated audit reports
+// (auditReportPage), and the skills.
 func maintainerTokenFiles(t *testing.T, fsys fs.FS) []string {
 	t.Helper()
 
@@ -30,7 +42,7 @@ func maintainerTokenFiles(t *testing.T, fsys fs.FS) []string {
 	kept := make([]string, 0, len(files))
 
 	for _, file := range files {
-		if strings.HasPrefix(file, "docs/adr/") {
+		if strings.HasPrefix(file, "docs/adr/") || auditReportPage.MatchString(file) {
 			continue
 		}
 
@@ -57,7 +69,18 @@ var (
 func TestTheDocsNameNoPersonalTokenOfTheAgents(t *testing.T) {
 	t.Parallel()
 
-	fsys := os.DirFS(repoRoot)
+	for _, problem := range personalTokenProblems(t, os.DirFS(repoRoot)) {
+		t.Error(problem)
+	}
+}
+
+// personalTokenProblems returns one message for every line of the files maintainerTokenFiles lists in fsys that
+// names GITHUB_TOKEN where it may not, or pairs a fine-grained personal token with the agents' credentials, and one
+// for every page whose fences do not balance.
+func personalTokenProblems(t *testing.T, fsys fs.FS) []string {
+	t.Helper()
+
+	var problems []string
 
 	for _, file := range maintainerTokenFiles(t, fsys) {
 		data, err := fs.ReadFile(fsys, file)
@@ -69,23 +92,106 @@ func TestTheDocsNameNoPersonalTokenOfTheAgents(t *testing.T) {
 
 		mentions, err := tokenMentions(file, lines)
 		if err != nil {
-			t.Error(err)
+			problems = append(problems, err.Error())
 
 			continue
 		}
 
 		for _, mention := range mentions {
-			t.Errorf("%s:%d names GITHUB_TOKEN: the agents' GitHub credential is the agents App's installation token, which the mint on the Mac writes into the VM, so the maintainer's personal token is no part of the VM any more (PRD #161 milestone 3): %s",
-				mention.file, mention.line, mention.text)
+			problems = append(problems, fmt.Sprintf("%s:%d names GITHUB_TOKEN: the agents' GitHub credential is the agents App's installation token, which the mint on the Mac writes into the VM, so the maintainer's personal token is no part of the VM any more (PRD #161 milestone 3): %s",
+				mention.file, mention.line, mention.text))
 		}
 
 		for i, line := range lines {
 			if creatingAPersonalToken.MatchString(line) && agentsCredentialContext.MatchString(line) {
-				t.Errorf("%s:%d pairs a fine-grained personal token with the agents' credentials: the docs must not tell the maintainer to create one for the agents any more (PRD #161 milestone 3): %s",
-					file, i+1, strings.TrimSpace(line))
+				problems = append(problems, fmt.Sprintf("%s:%d pairs a fine-grained personal token with the agents' credentials: the docs must not tell the maintainer to create one for the agents any more (PRD #161 milestone 3): %s",
+					file, i+1, strings.TrimSpace(line)))
 			}
 		}
 	}
+
+	return problems
+}
+
+// TestTheDocsLeaveTheAuditReportsOut pins issue #995: a dated audit report under docs/security/audits/ is the
+// audit model's record of what it saw, so a finding that describes GitHub Actions' own GITHUB_TOKEN in a workflow
+// does not fail the docs, while a guidance page that names GITHUB_TOKEN as an agent's credential still does, and so
+// do the report template and a page under the audits directory whose name is no dated report's.
+func TestTheDocsLeaveTheAuditReportsOut(t *testing.T) {
+	t.Parallel()
+
+	const (
+		workflowFinding = "The job's own GITHUB_TOKEN reads contents and pull requests only.\n"
+		agentsGuidance  = "Export GITHUB_TOKEN in the VM so the agents can open pull requests.\n"
+		fineGrained     = "Create a fine-grained token for the agents.\n"
+	)
+
+	page := func(body string) *fstest.MapFile {
+		return &fstest.MapFile{Data: []byte("# Page\n\n" + body)}
+	}
+
+	cases := []struct {
+		name  string
+		files fstest.MapFS
+		want  []string
+	}{
+		{
+			name: "a dated audit report may describe the workflow's own token and a fine-grained token",
+			files: fstest.MapFS{
+				"docs/security/audits/2026-12-14-49256157950.md": page(workflowFinding + fineGrained),
+			},
+			want: nil,
+		},
+		{
+			name: "a guidance page that names GITHUB_TOKEN as the agents' credential is still refused",
+			files: fstest.MapFS{
+				"docs/security/audits/2026-12-14-49256157950.md": page(workflowFinding),
+				"docs/contributing/agents.md":                    page(agentsGuidance + fineGrained),
+			},
+			want: []string{"docs/contributing/agents.md:3 names GITHUB_TOKEN", "docs/contributing/agents.md:4 pairs a fine-grained"},
+		},
+		{
+			name: "the report template and an undated page under the audits directory are still checked",
+			files: fstest.MapFS{
+				"docs/security/audits/TEMPLATE.md": page(workflowFinding),
+				"docs/security/audits/notes.md":    page(agentsGuidance),
+			},
+			want: []string{"docs/security/audits/TEMPLATE.md:3 names GITHUB_TOKEN", "docs/security/audits/notes.md:3 names GITHUB_TOKEN"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			tc.files["CLAUDE.md"] = page("")
+			tc.files["README.md"] = page("")
+			tc.files["SECURITY.md"] = page("")
+			tc.files[".claude/skills/go-tdd/SKILL.md"] = page("")
+
+			var got []string
+
+			for _, problem := range personalTokenProblems(t, tc.files) {
+				got = append(got, problemPrefix(problem))
+			}
+
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("personalTokenProblems() refused (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// problemPrefix cuts a problem message after its location and the first words of its verdict, so a case names
+// which line failed and why without repeating the whole message.
+func problemPrefix(problem string) string {
+	for _, verdict := range []string{" names GITHUB_TOKEN", " pairs a fine-grained"} {
+		if before, _, ok := strings.Cut(problem, verdict); ok {
+			return before + verdict
+		}
+	}
+
+	return problem
 }
 
 // tokenMention is one line of a page that names the maintainer's personal token where it may not.
