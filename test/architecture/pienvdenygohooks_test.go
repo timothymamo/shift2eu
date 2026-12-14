@@ -297,10 +297,10 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 		"cp /tmp/e \"$(\n go env GOENV)\"",
 		"go env GOENV | xargs cp /tmp/e",
 		"go env GOENV | xargs -I{} cp /tmp/e {}",
-		// The substitution arm's blank budget, refused side (round 6 of issue #957): the arm reads up to nine runs
-		// joined by up to eight blanks, so eight blanks - nine words - between the `$(` and the go word are read, and
-		// the `go env GOENV` behind them is the printer the copy reads the path from. The tenth word needs a ninth
-		// blank, and that row is in the accepted limits below.
+		// The substitution arm's word budget, refused side (round 6 of issue #957, issue #979): the arm reads up to
+		// nine words, each join between two of them up to eight blanks, so nine words between the `$(` and the go
+		// word are read, and the `go env GOENV` behind them is the printer the copy reads the path from. The tenth
+		// word needs a ninth join, and that row is in the accepted limits below.
 		"cp /tmp/e $(a b c d e f g h i go env GOENV)",
 		// The go command's own options, up to the four both arms read (round 6 of issue #957): each is an option and
 		// at most one unquoted value, so four options before `env` are read, and the arms' options are the shape
@@ -573,12 +573,12 @@ func TestPiEnvDenyListsRefuseTheGoCommandHooks(t *testing.T) {
 		// table with the ADR's list amended.
 		"go env 'x;y' GOENV | xargs cp /tmp/e",
 		"cp /tmp/e $(go env '(' GOENV)",
-		// The substitution arm's blank budget (round 6 of issue #957; ADR 0044's "stays open" list, which names it):
-		// the arm reads up to nine runs between the `$(` and the go word, joined by up to eight blanks, so a
-		// substitution that puts nine words before the go word - eight blanks between them - is still refused, while
-		// one that puts ten or more there, where any of them could be a package or a value, is not: the blanks are
-		// what the arm counts, so a ninth blank hides the `go env GOENV` the substitution holds from every pattern of
-		// a linear shape, and a doubled blank counts twice. Bash runs the go command all the same and hands the copy
+		// The substitution arm's word budget (round 6 of issue #957, issue #979; ADR 0044's "stays open" list, which
+		// names it): the arm reads up to nine words between the `$(` and the go word, each join between two of them up
+		// to eight blanks, so a substitution that puts nine words before the go word is still refused, while one that
+		// puts ten or more there, where any of them could be a package or a value, is not: the words are what the arm
+		// counts, so a tenth word hides the `go env GOENV` the substitution holds from every pattern of a linear
+		// shape, and a doubled blank is one join. Bash runs the go command all the same and hands the copy
 		// the path it prints. Ten words before the go word is that first spelling the arm does not read; the budget is
 		// the bound of a shape the check accepts, so this row stays allowed and pins it as finding E's 600 bytes do:
 		// a later rewrite that does refuse the command moves its row to the refused table consciously, with ADR

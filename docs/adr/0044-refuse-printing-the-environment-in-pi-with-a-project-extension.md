@@ -2454,8 +2454,83 @@ the recorded exceptions are unchanged.
 the go word with one blank each, `\s`, so a doubled blank spent two of its eight joins: the arm counted blanks, not
 words. Each join is now a bounded run of blanks, `\s{1,8}`. A blank and the word class `[^)`\s]` share no byte, so
 each join still ends the run before it and adds no multiplied sequence, and the shape check accepts the arm with no
-exception. `\s` is kept, not `[ \t]`, so that a newline inside the substitution (`"$(\n go env GOENV)"`, a refused
-row) is still a join. The arm now reads nine words before the go word whatever the blanks between them, up to eight
+exception. The issue asked for `[ \t]{1,8}`; `\s{1,8}` is kept instead, because `[ \t]` turned the refused row
+with a newline inside the substitution (`"$(\n go env GOENV)"`) into an allowed one, and with `\s` a newline is
+still a join. The arm now reads nine words before the go word whatever the blanks between them, up to eight
 per join; a tenth word, or more than eight blanks in one join, is the arm's bound and stays an accepted limit
 (`cp /tmp/e $(a b c d e f g h i j go env GOENV)` is still an allowed row). Every verdict of the refused and allowed
 tables is unchanged.
+
+## Amendment (2026-12-14, issues #958, #978 and #980): installs, the shared paths, and the setters with no assignment
+
+Six patterns are appended to `patterns`, which both roles read, so every earlier index stays as cited above. They
+mirror the Claude Code rules ADR 0052's amendments of the same date record (issues #958 and #978) and the
+`GOFLAGS` and `GOENV` setters PR #964 and PR #988 refuse there (issue #980). Each passes the shape check with no
+new exception: the long one reuses the command-position prefix `patterns[0..7]` already pass with, and the others
+hold at most one bounded run of one class in any sequence.
+
+- `patterns[63]` (issue #958, CLAUDE.md rule 11): the command-position prefix of `patterns[1]`, then, at a
+  command's start, behind its wrappers, a path or a quote, one of `apt`, `apt-get`, `sudo`, `pipx`,
+  `snap install`, `brew install` or `upgrade`, `cargo install`, `pip install`, `pip3 install`, `go install`
+  (behind up to four go options, `go -C <dir> install` too), `dpkg` with `-i` in a cluster or `--install` behind
+  up to four options, or `npm` with `-g`, `--global` or `--location=global` behind up to eight words. The prefix
+  starts a command at a quote too, so a quoted string that starts with an install word is refused as text
+  (`rg -n 'go install' .github/`, `git commit -m "sudo ..."`), as `env` is: search with the grep tool, commit
+  by file. An unquoted argument word stays allowed (`grep -rn sudo docs/`, `rg -n sudoers docs/`,
+  `git log --grep sudo`), and so do `apt-cache`, `dpkg -l`, `dpkg -s`, `go get`, `go run pkg@version`,
+  `go build -installsuffix`, `go test ./internal/adapter/...`, `npm view` and `npm pack`; `npm` with `-g` on a
+  subcommand that installs nothing (`npm ls -g`) is an accepted false refusal.
+- `patterns[64]` (issue #958): `curl` or `wget`, then within 512 bytes with no `;`, `&` or newline a `|` into
+  `sh`, `bash`, `zsh`, `dash` or `ksh` (by path too, behind `sudo` and its options too); a shell, `source` or `.`
+  reading `<(curl ...)` or `<(wget ...)`; and `sh -c` (or a shell's `-c` cluster) whose body opens with
+  `$(curl` or a backtick. The shell word ends at a word end, so `| sha256sum`, `| shasum` and `| shellcheck -`
+  stay allowed. `[^\n;&]` keeps `|`, so a `tee` or `jq` between the download and the shell is still read.
+- `patterns[65]` (issue #978): `git` (by path too, behind up to eight git options) `config` with `--global`,
+  `--system`, or `-f`/`--file` naming `~/.gitconfig`, `$HOME/.gitconfig` or `.config/git/`, followed by a
+  writing option (`-e`, `--edit`, `--add`, `--replace-all`, `--unset`, `--unset-all`, `--rename-section`,
+  `--remove-section`) or by a name and a value; the subcommand forms (`git config set --global x y`, and
+  `unset`, `edit`, `rename-section`, `remove-section`, `replace-all`); and a `GIT_CONFIG_GLOBAL=` or
+  `GIT_CONFIG_SYSTEM=` assignment. `git config core.hooksPath .githooks`, `git config --get user.name` and
+  `git config --global credential.helper` (a read: a name and no value) stay allowed; `git config --global
+  --get-regexp a b` is an accepted false refusal.
+- `patterns[66]` (issue #978): a redirection (`>`, `>>`, `>|`, `&>`, `&>>`), a `tee` or a `sed` with `-i` or
+  `--in-place` into `~/.bashrc`, `~/.profile`, `~/.bash_profile`, `~/.bash_login`, `~/.gitconfig` or under
+  `~/.config/git/` (the home spelled `~`, `$HOME`, `${HOME}`, `/home/<user>` or `/root`, quoted or not), and a
+  `cp`, `mv`, `ln` or `install` whose last word is one of those files. `cat ~/.bashrc`, `cp ~/.bashrc
+  .scratch/` (a read: the file is not the last word), `rg -n bashrc docs/` and `go test ./... > .scratch/log`
+  stay allowed.
+- `patterns[67]` (issue #980): `read`, `declare`, `typeset`, `local`, `export`, `readonly`, `eval`, `xargs`,
+  `for`, `select`, `mapfile`, `readarray`, `getopts`, `unset` or `printf -v`, then within 512 bytes the name
+  `GOFLAGS`, `GOENV` or `XDG_CONFIG_HOME`, its letters spelled loosely as `patterns[58]` and `patterns[61]`
+  spell them, not behind a `$` or a `{` (so `export X="$GOFLAGS"` stays allowed); any of the three names
+  followed by `+=` or `:=`; `${NAME=`; and `-u` or `--unset` (glued, `=` or blank) before `GOENV` or
+  `XDG_CONFIG_HOME` (`env -u GOENV`, `env -uGOENV`, `env --unset=GOENV`). Text naming one after those words is
+  refused too (`git commit -m "thread GOFLAGS"`): commit by file.
+- `patterns[68]` (issue #980): allexport (`set` with a `-` cluster holding `a`, quoted too, the word
+  `allexport`, a shell started with a `-` cluster holding `a`, `sh -a -c`, `bash -ac`), `BASH_ENV` named
+  anywhere, `setpriv` with a later `--res` (`--reset-env` and its abbreviations) and `--reset-env` anywhere, and
+  the glued `env -S` forms `patterns[38]` misses (`env -S-i`, `env -S'-i ...'`, `env -S"-"`). `set -e`,
+  `set -euo pipefail`, `set -x`, `bash -c true`, `sh -n script.sh`, `env -S true` and `setpriv --help` stay
+  allowed. `patterns[38]` itself is unchanged.
+
+**The write and edit tools (issue #978).** The extension refuses a `write` or an `edit` under `~/go/pkg/mod` and
+`~/.cache/go-build` (the go command's module and build caches), of `~/.gitconfig` and under `~/.config/git`
+(git's global configuration), and of `~/.bashrc`, `~/.profile`, `~/.bash_profile` and `~/.bash_login` (the shell
+startup files), as it refuses `~/.config/go`: through the path as written and through the path its links resolve
+to, a dangling link and a link inside a linked directory included, against both spellings of each guarded path.
+Each group has its own reason, which cites issue #978. A `read` of each stays allowed, and so do lookalikes
+(`~/.bashrc_notes`, `~/.config/gitx/`, `~/gox/pkg/mod/`) and golangci-lint's cache beside the build cache
+(`~/.cache/shift2eu/golangci-lint`).
+
+What stays out of reach:
+
+- An install word spelled loosely (`su''do`, `"apt"-get`, `g''o install`), which `patterns[63]` does not spell
+  letter by letter as `patterns[57]` does, an install or setter name built from expansions (`$x install`,
+  `G${x}OFLAGS`), an installer behind a wrapper the prefix does not list, and the candidates issue #958 did not
+  decide (`doas`, `npx`, `python3 -m pip install`, `gem install`, `brew reinstall`, `snap refresh`).
+- The go caches written by command-line tools: no pattern names `~/go/pkg/mod` or `~/.cache/go-build`, since the
+  go command writes them itself on every build and `go clean -cache` and their reads must stay allowed, and a
+  `cp` or `tar` into them is one of too many writers to list. A startup file or `.gitconfig` reached through a
+  `cd` (`cd ~ && echo x >> .bashrc`), a variable or an editor, and `~/.git-credentials` (named on the issue, not
+  decided). The boundary for both is agents-host: an agents' user with no sudo and no writable global prefix, a
+  per-role or read-only module and build cache, and a root-owned git configuration and shell profile.

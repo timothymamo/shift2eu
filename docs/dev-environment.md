@@ -2161,8 +2161,23 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   `/run/user/<uid>/systemd` (any spelling of the uid), `$XDG_RUNTIME_DIR/systemd` (also
   `"$XDG_RUNTIME_DIR"/systemd`, a quote before the slash: Claude Code by its glob, pi by its pattern) or
   `environment.d`, and editing or writing `~/.config/systemd/`, `~/.local/share/systemd/`, `/run/user/`,
-  `/var/run/user/` (the same directory through the `/var/run` symlink) or `~/.config/environment.d/`, see
-  CLAUDE.md rule 3 and
+  `/var/run/user/` (the same directory through the `/var/run` symlink) or `~/.config/environment.d/`; for
+  CLAUDE.md rule 11 (issue #958), the installs at a command's start or behind a path (`apt`, `apt-get`,
+  `dpkg -i`/`--install`, `snap install`, `brew install`/`upgrade`, `go install`, also `go -C <dir> install`
+  and after `;`, `&&` or `||`, a global `npm` install with `-g`, `--global` or `--location=global`,
+  `pip install`, `pip3 install`, `pipx` in any use and `cargo install`), `sudo` in any use (at the start, by
+  its path, after `;`, `&&`, `||` or a pipe, in a substitution, and behind `command`, `exec`, `nohup`,
+  `nice`, `time`, `timeout`, `xargs` or `sh -c`), a pipe into `sh` or `bash`, a bare `sh` or `bash` reading
+  standard input, and `sh`/`bash`/`source`/`.` of a `<(curl ...)` or `<(wget ...)`, or `sh -c "$(curl ...)"`;
+  `go get`, `go run pkg@version`, `npm view`, `npm pack`, `dpkg -l`, `apt-cache`, `sh -n`, `curl ... | jq`,
+  `curl ... | sha256sum` and every make target stay allowed; and, for issue #978, the paths every role
+  shares: `git config` with `--global` or `--system`, or `-f`/`--file` naming `.gitconfig` or `.config/git`,
+  a `GIT_CONFIG_GLOBAL=` or `GIT_CONFIG_SYSTEM=` assignment, a redirect or `tee` into `.gitconfig` or
+  `.config/git/`, and a redirect, `tee`, `sed -i`, `cp`, `mv` or `ln` naming `.bashrc`, `.profile`,
+  `.bash_profile` or `.bash_login`, and editing or writing `~/go/pkg/mod/`, `~/.cache/go-build/`,
+  `~/.gitconfig`, `~/.config/git/`, `~/.bashrc`, `~/.profile`, `~/.bash_profile` or `~/.bash_login` with the
+  file tools (`git config core.hooksPath .githooks`, `git config --get user.name`, `cat ~/.bashrc` and
+  `go clean -cache` stay allowed), see CLAUDE.md rule 3 and
   [ADR 0044](adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)) and the allow rules
   that name no path (the fixed `make` targets, `go test/build/vet`, `golangci-lint run`,
   `dot-agent-deck work-done`, web search and the provider documentation sites) live here, so every checkout
@@ -2236,7 +2251,12 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   later `-S` and `- ` (`go env GOPATH && git log -S foo -- docs/`), any text holding `--reset-env`
   (`rg -- --reset-env docs/`), any text holding `setpriv ` and later `--res`
   (`man setpriv | grep -- --res`), and any text holding `XDG_CONFIG_HOME` and later a `=`, also in a later
-  command (`rg XDG_CONFIG_HOME docs/ && go test -run=TestX ./...`); `go env -json`, `go env -json GOENV`,
+  command (`rg XDG_CONFIG_HOME docs/ && go test -run=TestX ./...`); and, for issues #958 and #978, a line
+  that pipes anything into `sh` or `bash` (`cat x.sh | bash`), any text holding `sh -c ` and later `sudo `
+  (`git commit -m "bash -c: no sudo here"`), any text holding `cp `, `mv ` or `ln ` and later a startup
+  file's name (`cp ~/.bashrc .scratch/`, a read), a `>` anywhere before `.profile` or `.bashrc`, the reads
+  `git config --global --get` and `--list`, and `npm` with `-g` on any subcommand (`npm ls -g`);
+  `go env -json`, `go env -json GOENV`,
   `find . -type f -exec wc -c {} +` and `find . -name '*.go' -exec grep -c GOENV {} +` stay allowed.
   Run the same test or build through
   `make` or rewrite the pattern, and pass such text by file: `git commit -F <file>`,
@@ -2292,11 +2312,19 @@ a brace expansion or written with ANSI-C or locale quoting (`{env,}`, `$'en'v`, 
 a go command's hook flags (`-exec`, `-toolexec`, `-vettool`, the linker's `-extld` and `-extar`), carried by GOFLAGS
 too, behind an escaped separator such as `\|` too, and the writers of its environment file (`go env -w`,
 `go env -u`, its directory `~/.config/go` named on a command line, a read included, `$(go env GOENV)` with the go
-command behind up to eight blanks of other words too (a doubled blank counts twice), `go env GOENV` piped on, behind a redirection such as `2>&1` too, an assignment to
+command behind up to nine other words too, up to eight blanks between two of them (issue #979), `go env GOENV` piped on, behind a redirection such as `2>&1` too, an assignment to
 `GOENV` or `XDG_CONFIG_HOME`, its text in a search too; issue #957; a path bash assembles at run time, by a `cd`, a
 glob, a link, an archive or a hard link, or holds elsewhere, in a file or a filtered `go env` listing, stays open,
-and the fix for that class is a root-owned env file from agents-host), a write or edit tool call under
-`~/.config/go` or a systemd user directory, through a link to one too, a dangling link included, one inside a
+and the fix for that class is a root-owned env file from agents-host), the `GOFLAGS`, `GOENV` and
+`XDG_CONFIG_HOME` setters that name no assignment (`read`, `printf -v`, `declare`, `local`, `eval`, `xargs`, a
+loop, `mapfile`, `readarray`, `getopts` or `unset` naming one, `GOFLAGS+=`, `${GOFLAGS:=...}`, `env -u GOENV`,
+allexport in `set -a`, `set -o allexport`, `sh -a` and `BASH_ENV`, `setpriv --reset-env` and `env -S-i`; issue
+#980), the installs and `sudo` of CLAUDE.md rule 11 at a command's start, behind a wrapper, a path or a quote
+(issue #958), a download piped into a shell, git's global or system configuration written by `git config`, and
+a redirect, `tee`, `sed -i`, `cp`, `mv` or `ln` into a shell startup file or `~/.gitconfig` (issue #978), a
+write or edit tool call under `~/.config/go`, a systemd user directory, `~/go/pkg/mod`, `~/.cache/go-build`,
+`~/.gitconfig`, `~/.config/git` or a shell startup file (`~/.bashrc`, `~/.profile`, `~/.bash_profile`,
+`~/.bash_login`; issue #978), through a link to one too, a dangling link included, one inside a
 directory reached through a link too (a guarded directory that cannot be resolved is read as written),
 and a file tool call on a path
 under `/proc` or `~/.config/dot-agent-deck`, or naming `daemon.env` or that directory

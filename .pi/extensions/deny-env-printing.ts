@@ -27,7 +27,10 @@
  * - an edit or write call whose resolved path lies under ~/.config/systemd, ~/.local/share/systemd,
  *   /run/user (or /var/run/user, the same directory through the /var/run symlink) or ~/.config/environment.d,
  *   which set what the user manager runs, the notifier's timer among them (issue #754, ADR 0051); a read of
- *   them stays allowed, and the same for ~/.config/go, the go command's environment directory (issue #957). For
+ *   them stays allowed, and the same for ~/.config/go, the go command's environment directory (issue #957), and
+ *   for the paths every role shares (issue #978): the go command's module and build caches (~/go/pkg/mod,
+ *   ~/.cache/go-build), git's global configuration (~/.gitconfig, ~/.config/git) and the shell startup files
+ *   (~/.bashrc, ~/.profile, ~/.bash_profile, ~/.bash_login), each group with its own reason. For
  *   these write checks the path is read twice, as written and with the links of its deepest existing ancestor
  *   resolved, so a link made earlier to one of the directories is the directory (finding Q), a dangling link
  *   followed to its target (finding X, at most 40 links); a path whose ancestor cannot be resolved for a reason
@@ -360,6 +363,35 @@ const goEnvHomeDirectory = ".config/go";
 const goEnvReason =
 	"Refused: ~/.config/go holds the go command's environment file (go env GOENV), whose GOFLAGS line is a flag of every go command, -toolexec and -exec included; never write or edit under it. Set a flag a task needs on the go command's own command line (CLAUDE.md, rule 3, issue #957, ADR 0044).";
 
+// The paths every role shares (issue #978, ADR 0044): each is what another role's build, git or shell runs, so a
+// write or an edit of one is refused, through the path as written and through a link, as for ~/.config/go above. A
+// file is refused itself, a directory with everything under it; a read changes nothing. Each group has its own reason.
+// The go command's own writes into its caches are its process's, not a file tool's, and stay allowed.
+const sharedPathGroups: { paths: string[]; reason: string }[] = [
+	{
+		// The go command trusts an extracted module directory and a build cache entry without checking them again, so a
+		// planted module version or cache entry becomes another role's compiled package or test result. Only the go
+		// build cache is guarded, never all of ~/.cache (golangci-lint's cache sits beside it).
+		paths: ["go/pkg/mod", ".cache/go-build"],
+		reason:
+			"Refused: ~/go/pkg/mod and ~/.cache/go-build are the go command's module and build caches, which every role's go command trusts without checking them again; never write or edit under them. go clean -cache and go clean -modcache are fine (CLAUDE.md, rule 3, issue #978, ADR 0044).",
+	},
+	{
+		// git's global configuration runs programs for every role's git: core.hooksPath, core.fsmonitor, an alias with
+		// a `!`, a credential helper, an include.path.
+		paths: [".gitconfig", ".config/git"],
+		reason:
+			"Refused: ~/.gitconfig and ~/.config/git hold git's global configuration, which runs programs for every role's git (core.hooksPath, an alias, a credential helper); never write or edit them. Set a value the repository needs with git config in the repository (CLAUDE.md, rule 3, issue #978, ADR 0044).",
+	},
+	{
+		// The shell startup files run a line in every later shell of every role, before any refusal reads a command,
+		// and the tester's marker logic that keeps the agents' keys out of its login shells lives in them.
+		paths: [".bashrc", ".profile", ".bash_profile", ".bash_login"],
+		reason:
+			"Refused: ~/.bashrc, ~/.profile, ~/.bash_profile and ~/.bash_login run in every later shell of every role, before any refusal reads a command; never write or edit them. The VM's shell setup comes from agents-host (CLAUDE.md, rule 3, issue #978, ADR 0044).",
+	},
+];
+
 const handlerFailureReason =
 	"Refused: the env-printing refusal could not check this call, so it is refused (CLAUDE.md, rule 3). Report this through dot-agent-deck work-done and stop.";
 
@@ -475,7 +507,15 @@ export default function (pi: ExtensionAPI) {
 									return systemdUserReason;
 								}
 
-								return guarded(join(homedir(), goEnvHomeDirectory)) ? goEnvReason : undefined;
+								if (guarded(join(homedir(), goEnvHomeDirectory))) {
+									return goEnvReason;
+								}
+
+								const shared = sharedPathGroups.find((group) =>
+									group.paths.some((path) => guarded(join(homedir(), path))),
+								);
+
+								return shared?.reason;
 							};
 
 							const writeReason = guardedReason([absolute]) ?? guardedReason([realPath(absolute)]);

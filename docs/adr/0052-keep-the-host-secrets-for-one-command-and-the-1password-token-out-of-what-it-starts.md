@@ -316,3 +316,65 @@ the switch on the host) are milestone 2.
     to its second word (`getopts a GOFLAGS`). Like issue #955's setter rules they refuse any text naming
     `GOFLAGS` after those words, a commit message included, which goes by file; a script or sourced file that
     runs them stays out of reach, as for the other setters.
+- Amended (2026-12-14, issue #958): CLAUDE.md rule 11's installs and `sudo` are refused in
+  `.claude/settings.json`, as decided on the issue (2026-12-13). Each runs a program from outside the
+  repository with the agents' rights, and a `sudo` reaches what no role's own user can write (the VM's
+  root-owned go env file above among them).
+  - The package managers, start-anchored or behind a path: `Bash(apt)`, `Bash(apt *)`, `Bash(apt-get)`,
+    `Bash(apt-get *)`, `Bash(*/apt *)`, `Bash(*/apt-get *)`; `Bash(dpkg -i*)`, `Bash(dpkg --install*)`,
+    `Bash(dpkg * -i*)`, `Bash(dpkg * --install*)`, `Bash(*/dpkg -i*)`, `Bash(*/dpkg --install*)`;
+    `Bash(snap install*)`, `Bash(*/snap install*)`; `Bash(brew install*)`, `Bash(brew upgrade*)` and their
+    `*/brew` twins. No rule is a bare `*apt*` or `*apt *`: those reach every `internal/adapter/` path and the
+    word `adapt`. `apt-cache`, `dpkg -l`, `dpkg -s` and `rg -n snapshots docs/` stay allowed.
+  - `sudo` in any use: `Bash(sudo)`, `Bash(sudo *)`, `Bash(*/sudo)`, `Bash(*/sudo *)`, after a separator
+    (`Bash(*; sudo *)`, `Bash(*&& sudo *)`, `Bash(*|| sudo *)`, `Bash(*| sudo *)`, `Bash(*|sudo *)`), in a
+    substitution (`Bash(*$(sudo *)`, the backtick twin) and behind the wrappers the part split does not strip
+    (`command`, `exec`, `nohup`, `nice`, `time`, `timeout *`, `xargs`, and `Bash(*sh -c *sudo *)`).
+    `grep -rn sudo docs/`, `rg -n sudoers docs/` and `git log --grep sudo` stay allowed: no rule reads an
+    argument word.
+  - A download run by a shell: the shell as a pipe's sink (`Bash(*| sh)`, `Bash(*| sh *)`, `Bash(*|sh)`,
+    `Bash(*|sh *)` and the four `bash` twins), a bare shell reading standard input (`Bash(sh)`, `Bash(bash)`,
+    `Bash(sh -)`, `Bash(bash -)`, `Bash(sh -s*)`, `Bash(bash -s*)`, the part a pipe leaves), a process
+    substitution (`Bash(*sh <(curl*)`, `Bash(*source <(curl*)`, `Bash(*. <(curl*)` and their `wget` twins)
+    and `Bash(*sh -c *$(curl*)` with its `wget` twin. No rule is `*| sh*`: that reaches `| shasum` and
+    `| shellcheck`. `curl -s url | jq .`, `curl -s url | sha256sum`, `wget -qO- url | shellcheck -` and
+    `sh -n script.sh` stay allowed.
+  - The language installers: `Bash(go install*)`, `Bash(*/go install*)`, after `;`, `&&` or `||`, and
+    `Bash(go -C * install*)`; a global npm install (`Bash(npm -g*)`, `Bash(npm --global*)`, `Bash(npm * -g*)`,
+    `Bash(npm * --global*)`, `Bash(npm *--location*global*)` and the four `*/npm` twins); `Bash(pip install*)`,
+    `Bash(pip3 install*)` and their path twins; `pipx` in any use (`Bash(pipx)`, `Bash(pipx *)` and the path
+    twins); `Bash(cargo install*)`, `Bash(*/cargo install*)`. `go get x@v`, `go run x@v`,
+    `go build -installsuffix x`, `npm view ... dist.integrity`, `npm pack` and every make target stay
+    allowed; no make target runs an install, and the pinned fetches inside `dev/*.sh` are no command line a
+    rule reads.
+  - Accepted false refusals: any line that pipes into `sh` or `bash` (`cat x.sh | bash`), a `sh -c` body
+    that names `sudo` later on the line, and `npm` with `-g` on a subcommand that installs nothing
+    (`npm ls -g`).
+  - Out of reach: an install word split or quoted (`su''do`, `"apt"-get`), a name built from expansions, an
+    installer behind a wrapper with no rule (`env` is refused whole already) or another `go` option spelling
+    (`go -C a -C b install`), and the candidates the issue did not decide (`doas`, `npx`, `python3 -m pip`,
+    `gem install`, `brew reinstall`, `snap refresh`). The boundary is agents-host: an agents' user with no
+    sudo and no writable global prefix.
+- Amended (2026-12-14, issue #978): the paths every role shares are refused in `.claude/settings.json`.
+  Another role's build, git or shell runs what a write there leaves.
+  - The file tools: `Edit(~/go/pkg/mod/**)`, `Edit(~/.cache/go-build/**)` (the go command trusts an
+    extracted module or a build cache entry without checking it again; only the go build cache, never all of
+    `~/.cache`, where golangci-lint keeps its own), `Edit(~/.gitconfig)`, `Edit(~/.config/git/**)` (git's
+    global configuration runs `core.hooksPath`, an alias with `!`, a credential helper for every role's git),
+    and `Edit(~/.bashrc)`, `Edit(~/.profile)`, `Edit(~/.bash_profile)`, `Edit(~/.bash_login)` (every later
+    shell of every role runs them, before any rule reads a command).
+  - git's global and system configuration: `Bash(*git *config *--global*)`, `Bash(*git *config *--system*)`,
+    `-f` or `--file` naming `.gitconfig` or `.config/git` (four rules), `Bash(*GIT_CONFIG_GLOBAL=*)`,
+    `Bash(*GIT_CONFIG_SYSTEM=*)`, and a redirect or `tee` into `.gitconfig` or `.config/git/`.
+    `git config core.hooksPath .githooks` (`make git-hooks`) and `git config --get user.name` stay allowed.
+  - The startup files' command-line writers: a `>` before, or a `tee `, `sed ` with `-i`, `cp `, `mv ` or `ln `
+    before, `.bashrc`, `.profile`, `.bash_profile` or `.bash_login` (one rule per writer and name). `cat ~/.bashrc`,
+    `rg -n bashrc docs/` and `go test ./... > .scratch/log` stay allowed.
+  - Accepted false refusals: the reads `git config --global --get x` and `--list`, any text naming
+    `config --global` after `git `, a `cp`, `mv` or `ln` that reads a startup file (`cp ~/.bashrc .scratch/`),
+    and a `>` anywhere before such a name on the line.
+  - Out of reach: the go command's own writes into its caches (`go mod download`, `go build`; and a
+    `cp`/`tar` into them, too many writers to list, so no command-line rule names the cache paths and their
+    reads stay allowed), a path held in a variable or reached through a `cd`, an editor run on a startup file,
+    and `~/.git-credentials` (named on the issue, not decided). The boundary is agents-host: a per-role or
+    read-only module and build cache, and a root-owned git configuration and shell profile.
