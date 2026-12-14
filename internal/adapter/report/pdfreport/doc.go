@@ -58,8 +58,9 @@
 // workload's "Fit:" paragraph holds its own words, then one Span per fit
 // badge. A Span comes after all of its parent's own text, since an element's
 // own sequences are written before its children (elemDict): only then is the
-// tree's text in tree order the content's. The types and the /Scope are a fixed set (structRole, structScope),
-// never a string, so no text of the report becomes a PDF name.
+// tree's text in tree order the content's. The types and the /Scope are a
+// fixed set (structRole, structScope), never a string, so no text of the
+// report becomes a PDF name.
 //
 // The layout builds the elements as it draws (structure.go), and every text
 // run points to its element, so runs moved to a new page (moveTail, moveFrom)

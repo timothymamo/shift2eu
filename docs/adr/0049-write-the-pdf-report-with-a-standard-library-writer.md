@@ -388,13 +388,15 @@ same positions, in the same fonts and colours, as before.
 - **Measured on 2026-12-14** with `TestWebModuleStaysWithinTheSizeBudget`: the module grows from
   7,101,423 to 7,164,934 bytes (+63,511), its script from 9,468,596 to 9,553,280 bytes decoded (+84,684;
   82.1% to 82.8% of the 11 MiB budget) and from 2,652,637 to 2,676,668 bytes gzip-compressed (+24,031;
-  84.3% to 85.1% of the 3 MiB budget). Repeated runs on one commit print the same figures, but the
-  gzip-compressed figure moves by a few bytes from commit to commit, even for a change to the docs
-  alone, as the build stamps the commit into the module; earlier commits of the branch measured about
-  700 bytes less (2,675,980 and 2,675,982), most likely because the comments added since shift source
-  lines that the module's line table records. That is somewhat above the PRD's estimate (+5 to 15 KB gzip, +20 to 40 KB
-  decoded) and within both budgets. The goldens grow 1.6 to 2.5 times, the structure elements and their
-  cross-reference lines most of it:
+  84.3% to 85.1% of the 3 MiB budget). Repeated runs on one commit print the same figures. From commit
+  to commit the gzip-compressed figure moves for two reasons. The build stamps the commit into the
+  module, which alone moves it by a few bytes on a commit that changes no production source: built
+  without the stamp, 473965bc and c003555d give byte-identical modules. Comment lines that shift
+  production source lines move it more, as the module's line table records those lines: built without
+  the stamp, f9d47189 is about 600 bytes more gzip-compressed than c003555d, its parent. That is
+  somewhat above the PRD's estimate (+5 to 15 KB gzip, +20 to 40 KB decoded) and within both budgets.
+  The goldens grow 1.6 to 2.5 times, the structure elements and their cross-reference lines most of
+  it:
 
   | Golden | Before (bytes) | After (bytes) |
   |---|---|---|
