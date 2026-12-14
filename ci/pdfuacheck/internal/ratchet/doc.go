@@ -11,7 +11,8 @@
 // end normally or ran another profile, a rule from another specification, a
 // batch summary counting failures, two files with one base name. ParseList
 // reads the list: one rule per line, "#" comments and blank lines ignored, a
-// malformed line an error naming its number, a duplicate an error. Check
+// malformed line an error naming its number, a duplicate an error; its errors
+// name no path, the caller prefixes the one it read. Check
 // compares them: a golden missing from the report, a reported file that is no
 // golden, a failed rule the list does not name (once per file), and a listed
 // rule no file fails, which says to remove it, so the list only ever shrinks.

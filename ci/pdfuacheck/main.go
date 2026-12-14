@@ -58,7 +58,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 	expected, err := ratchet.ParseList(listData)
 	if err != nil {
-		return fail(stderr, err)
+		return fail(stderr, fmt.Errorf("%s %w", *listPath, err))
 	}
 
 	problems := ratchet.Check(report, flags.Args(), expected, *listPath)

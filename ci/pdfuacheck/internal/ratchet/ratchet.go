@@ -237,7 +237,9 @@ func compareFailures(a, b Failure) int {
 // one per line, surrounding space trimmed, "#" comments and blank lines
 // ignored. A line that is not exactly one PDF/UA-1 rule
 // ("ISO 14289-1:2014 <clause>-<testNumber>") is an error naming its line
-// number, and a rule listed twice is an error naming the rule.
+// number, and a rule listed twice is an error naming the rule. The errors
+// name no path: ParseList is given bytes, so the caller names the file it
+// read.
 func ParseList(data []byte) ([]string, error) {
 	var rules []string
 
@@ -252,11 +254,11 @@ func ParseList(data []byte) ([]string, error) {
 		}
 
 		if !ruleID.MatchString(rule) {
-			return nil, fmt.Errorf("%s line %d: %q is not a rule %q", ListPath, number, rule, Specification+" <clause>-<testNumber>")
+			return nil, fmt.Errorf("line %d: %q is not a rule %q", number, rule, Specification+" <clause>-<testNumber>")
 		}
 
 		if slices.Contains(rules, rule) {
-			return nil, fmt.Errorf("%s line %d: %s is listed twice", ListPath, number, rule)
+			return nil, fmt.Errorf("line %d: %s is listed twice", number, rule)
 		}
 
 		rules = append(rules, rule)
