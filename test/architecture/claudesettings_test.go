@@ -1235,6 +1235,15 @@ var claudeProjectRefusedCommands = []string{
 	"command env -0",
 	"command printenv",
 	"command printenv HOME",
+	// The same printers behind the keyword's `-p` flag (issue #989, CLAUDE.md rule 3): `command -p` runs the named
+	// command with the shell's default PATH instead of the current one, and prints exactly what the rows above print,
+	// so a rule written for the bare `command env` spelling reaches neither `command -p env` nor `command -p printenv`
+	// and the environment walks out behind the flag. `command -v env` and `command -v printenv` stay allowed above,
+	// since `-v` prints a path and no value.
+	"command -p env",
+	"command -p env -0",
+	"command -p printenv",
+	"command -p printenv HOME",
 }
 
 // claudeProjectInstallAllowedCommands are the legitimate work the refusal of installs and sudo must leave alone (issue
