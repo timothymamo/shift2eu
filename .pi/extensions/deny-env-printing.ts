@@ -30,12 +30,16 @@
  *   them stays allowed, and the same for ~/.config/go, the go command's environment directory (issue #957), and
  *   for the paths every role shares (issue #978): the go command's module and build caches (~/go/pkg/mod,
  *   ~/.cache/go-build), git's global configuration (~/.gitconfig, ~/.config/git) and the shell startup files
- *   (~/.bashrc, ~/.profile, ~/.bash_profile, ~/.bash_login), each group with its own reason. For
+ *   (~/.bashrc, ~/.profile, ~/.bash_profile, ~/.bash_login, ~/.bash_logout) and the directories every role's
+ *   shell searches before the system's (~/go/bin, ~/.local/bin, issue #958), each group with its own reason. For
  *   these write checks the path is read twice, as written and with the links of its deepest existing ancestor
  *   resolved, so a link made earlier to one of the directories is the directory (finding Q), a dangling link
  *   followed to its target (finding X, at most 40 links); a path whose ancestor cannot be resolved for a reason
  *   other than its absence is refused, while a guarded directory that cannot be resolved is read as written
- *   (finding AF). The other checks are lexical.
+ *   (finding AF). An existing target with more than one link is also compared by device and inode with every
+ *   guarded file and every entry directly under a guarded directory but the two caches, so a hard link to one of
+ *   them is refused for its group's reason (issue #958's audit, finding S5); a stat failure other than ENOENT
+ *   refuses the call. The other checks are lexical.
  *
  * The patterns are data, pinned by test/architecture/pienvdeny_test.go, and are written to the syntax Go's
  * RE2 and JavaScript share (no lookaround, no backreference, no inline flag).
@@ -50,7 +54,8 @@
  * at run time on the module whose behaviour it guards.
  */
 
-import { lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
+import type { BigIntStats } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -386,11 +391,93 @@ const sharedPathGroups: { paths: string[]; reason: string }[] = [
 	{
 		// The shell startup files run a line in every later shell of every role, before any refusal reads a command,
 		// and the tester's marker logic that keeps the agents' keys out of its login shells lives in them.
-		paths: [".bashrc", ".profile", ".bash_profile", ".bash_login"],
+		// ~/.bash_logout runs as every login shell ends, as the others run as it starts (issue #958's audit, finding N1).
+		paths: [".bashrc", ".profile", ".bash_profile", ".bash_login", ".bash_logout"],
 		reason:
-			"Refused: ~/.bashrc, ~/.profile, ~/.bash_profile and ~/.bash_login run in every later shell of every role, before any refusal reads a command; never write or edit them. The VM's shell setup comes from agents-host (CLAUDE.md, rule 3, issue #978, ADR 0044).",
+			"Refused: ~/.bashrc, ~/.profile, ~/.bash_profile, ~/.bash_login and ~/.bash_logout run in every later shell of every role, before any refusal reads a command; never write or edit them. The VM's shell setup comes from agents-host (CLAUDE.md, rule 3, issue #978, ADR 0044).",
+	},
+	{
+		// The directories PATH names before /usr/local/go/bin and /usr/bin, which the agents' user owns: a program
+		// written there runs under the name of a command the next role's shell resolves (go, git), with that role's
+		// keys in the environment (issue #958's audit, finding S7). ~/.local/share and the rest of ~/go stay writable.
+		paths: ["go/bin", ".local/bin"],
+		reason:
+			"Refused: ~/go/bin and ~/.local/bin come before the system's directories in every role's PATH, so a file written there runs in place of the command it is named after; never write or edit under them. Tools come from agents-host or a pin the repository fetches (CLAUDE.md, rules 3 and 11, issue #958, ADR 0044).",
 	},
 ];
+
+// The guarded directories whose entries the hard-link check leaves out: the go command's caches hold hundreds of
+// thousands of files, which no call can stat, and the go command itself writes them (issue #958's audit, finding S5;
+// ADR 0044 records the gap).
+const hardLinkUncheckedDirectories = new Set(["go/pkg/mod", ".cache/go-build"]);
+
+// statOrNothing stats a path, following its links, with the inode as a bigint so that no inode loses precision; a path
+// that does not exist is nothing, and any other failure throws, so the handler refuses the call (fail closed).
+function statOrNothing(path: string): BigIntStats | undefined {
+	try {
+		return statSync(path, { bigint: true });
+	} catch (error) {
+		if (errorCode(error) === "ENOENT") {
+			return undefined;
+		}
+
+		throw error;
+	}
+}
+
+// guardedFiles lists the files a hard link can stand for: a guarded path that is a file, and each entry directly under
+// a guarded directory, but the caches'. A directory itself has no hard link.
+function guardedFiles(relative: string): string[] {
+	const path = join(homedir(), relative);
+
+	try {
+		return readdirSync(path).map((entry) => join(path, entry));
+	} catch (error) {
+		const code = errorCode(error);
+		if (code === "ENOENT") {
+			return [];
+		}
+
+		if (code === "ENOTDIR") {
+			return [path];
+		}
+
+		throw error;
+	}
+}
+
+// hardLinkReason returns the reason of the guarded group whose file the target is another name of, compared by device
+// and inode (issue #958's audit, finding S5): a hard link has a path of its own, so neither its spelling nor its links
+// name the file a write of it changes. A target that does not exist, is no regular file or has one link alone is
+// nobody's other name, and costs no further stat.
+function hardLinkReason(target: string): string | undefined {
+	const stat = statOrNothing(target);
+	if (stat === undefined || !stat.isFile() || stat.nlink < 2n) {
+		return undefined;
+	}
+
+	const groups = [
+		{ paths: [goEnvHomeDirectory], reason: goEnvReason },
+		...sharedPathGroups,
+	];
+
+	for (const group of groups) {
+		for (const relative of group.paths) {
+			if (hardLinkUncheckedDirectories.has(relative)) {
+				continue;
+			}
+
+			for (const file of guardedFiles(relative)) {
+				const other = statOrNothing(file);
+				if (other !== undefined && other.dev === stat.dev && other.ino === stat.ino) {
+					return group.reason;
+				}
+			}
+		}
+	}
+
+	return undefined;
+}
 
 const handlerFailureReason =
 	"Refused: the env-printing refusal could not check this call, so it is refused (CLAUDE.md, rule 3). Report this through dot-agent-deck work-done and stop.";
@@ -518,7 +605,8 @@ export default function (pi: ExtensionAPI) {
 								return shared?.reason;
 							};
 
-							const writeReason = guardedReason([absolute]) ?? guardedReason([realPath(absolute)]);
+							const writeReason =
+								guardedReason([absolute]) ?? guardedReason([realPath(absolute)]) ?? hardLinkReason(absolute);
 							if (writeReason !== undefined) {
 								return { block: true, reason: writeReason };
 							}

@@ -394,7 +394,8 @@ type piPatternShape struct {
 //     patterns[62] is the shape, whose first two runs stand in `(...)?` groups (round 6's audit, finding L1), and a `?`
 //     over a cluster, whose body holds no run of one class, stays the one atom it was. A non-capturing group around one
 //     run, `(?:[^a]{0,512})?`, leaves no group node, the `?` standing over the repeat itself: it is read as that run with
-//     its minimum lowered to none, of the run's maximum plus one lengths (issue #979). The rule reads no run inside a
+//     its minimum lowered to none: the run's lengths, and one more, the empty one, when the run's minimum is one or
+//     more (issue #979, round 1's review of #958, finding 5). The rule reads no run inside a
 //     group that a bounded repeat repeats (the blind spots below).
 //
 // Within the shapes they read, the rules err toward refusing rather than toward passing: a finding says the shape can grow
@@ -966,15 +967,21 @@ func piPatternBoundedRunChoices(re *syntax.Regexp) (int, piPatternBytes, bool) {
 	}
 
 	// A `?` whose body is itself a bounded run, `(?:[^a]{0,512})?`, which the parser leaves as the `?` over the repeat
-	// with no group around it: the `?` may skip the run or consume any length the run takes, so it is that run with
-	// its minimum lowered to none, of one length more than the run's maximum (issue #979).
+	// with no group around it: the `?` may skip the run or consume any length the run takes, so it takes the run's
+	// lengths and the empty one: the run's own count when its minimum is none, which already holds the empty length,
+	// and one more when its minimum is one or more, `(?:[^a]{2,5})?` taking 0, 2, 3, 4 and 5 (issue #979, round 1's
+	// review of #958, finding 5).
 	if re.Op == syntax.OpQuest && body.Op == syntax.OpRepeat {
 		lengths, set, ok := piPatternBoundedRunChoices(body)
 		if !ok {
 			return 0, piPatternBytes{}, false
 		}
 
-		return lengths + body.Min, set, true
+		if body.Min == 0 {
+			return lengths, set, true
+		}
+
+		return lengths + 1, set, true
 	}
 
 	switch body.Op {
