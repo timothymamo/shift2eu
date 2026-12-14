@@ -1956,6 +1956,27 @@ var piEnvDenySharedPathRefusedCommands = append([]string{
 	"git 'config' core.hooksPath /tmp/h",
 	`"/usr/bin/git" config core.hooksPath /tmp/h`,
 	"/usr/bin/git config core.hooksPath /tmp/h",
+	// The round-4 findings of issue #999 (issue #994): camelCase keys, empty quote pairs inside a key fragment,
+	// writes of the remote URL, and quoted keys whose subsection holds a space.
+	"git config remote.origin.uploadPack x",
+	"git config remote.origin.receivePack x",
+	`git config proto''col.ext.allow always`,
+	`git config proto""col.ext.allow always`,
+	`git config url.x.inst''eadOf y`,
+	`git config remote.origin.upload''pack x`,
+	`git config core.hoo''ksPath x`,
+	`git config core.hoo""ksPath x`,
+	`git config core.ed''itor x`,
+	`git config core.fsmon''itor x`,
+	"git config remote.origin.url /tmp/repo",
+	"git config --local remote.origin.url /tmp/repo",
+	"git config remote.origin.pushurl /tmp/repo",
+	`git config "url.ext::sh -c touch x.insteadOf" https://github.com/`,
+	`git config 'url.ext::sh -c x.insteadOf' https://github.com/`,
+	`git config "remote.a b.uploadpack" x`,
+	// A backslash inside a key fragment is out of reach of Claude's wildcard rules (issue #999, round 4): pi's
+	// patterns[76] refuses it today, so it is pinned here only.
+	`git config proto\col.ext.allow always`,
 }, append(repoGitConfigWriteCommands(), repoGitConfigShellWriteCommands()...)...)
 
 // piEnvDenySharedPathAllowedCommands are the writes and reads of the shared paths that the refusal of issue #978 must
@@ -1980,6 +2001,9 @@ var piEnvDenySharedPathAllowedCommands = []string{
 	"git config --get-regexp 'alias\\.'",
 	"git config --get-regexp 'gpg\\.'",
 	"git config --get-regexp '^url\\.'",
+	"git config --get-regexp 'remote\\..*\\.uploadpack'",
+	"git config --get protocol.version",
+	"git log --grep=protocol --oneline",
 	"git remote -v",
 	"git remote get-url origin",
 	"git fetch origin",

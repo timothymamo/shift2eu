@@ -1629,6 +1629,11 @@ func repoGitConfigWriteCommands() []string {
 		{key: "url.https://example.com/.pushInsteadOf", value: "https://github.com/"},
 		{key: "remote.origin.uploadpack", value: "/tmp/h"},
 		{key: "remote.origin.receivepack", value: "/tmp/h"},
+		// The camelCase spellings of the round-3 keys (issue #999, round 4): git reads key names without case, and
+		// the mixed-case helper only changes the first letter after each dot, so the capital P in uploadPack and
+		// receivePack needs its own key.
+		{key: "remote.origin.uploadPack", value: "/tmp/h"},
+		{key: "remote.origin.receivePack", value: "/tmp/h"},
 	}
 
 	forms := []string{
@@ -1646,13 +1651,21 @@ func repoGitConfigWriteCommands() []string {
 
 	var commands []string
 
+	add := func(command string) {
+		if slices.Contains(commands, command) {
+			return
+		}
+
+		commands = append(commands, command)
+	}
+
 	for _, entry := range keys {
 		for _, mixed := range repoGitConfigMixedCaseKeys(entry.key) {
-			commands = append(commands, fmt.Sprintf("git config %s %s", mixed, entry.value))
+			add(fmt.Sprintf("git config %s %s", mixed, entry.value))
 		}
 
 		for _, form := range forms {
-			commands = append(commands, fmt.Sprintf(form, entry.key, entry.value))
+			add(fmt.Sprintf(form, entry.key, entry.value))
 		}
 	}
 
@@ -1736,6 +1749,9 @@ var claudeProjectSharedPathAllowedCommands = []string{
 	"git config --get-regexp 'alias\\.'",
 	"git config --get-regexp 'gpg\\.'",
 	"git config --get-regexp '^url\\.'",
+	"git config --get-regexp 'remote\\..*\\.uploadpack'",
+	"git config --get protocol.version",
+	"git log --grep=protocol --oneline",
 	"git remote -v",
 	"git remote get-url origin",
 	"git fetch origin",
@@ -1887,6 +1903,24 @@ var claudeProjectSharedPathRefusedCommands = append([]string{
 	"git 'config' core.hooksPath /tmp/h",
 	`"/usr/bin/git" config core.hooksPath /tmp/h`,
 	"/usr/bin/git config core.hooksPath /tmp/h",
+	// The round-4 findings of issue #999 (issue #994): camelCase keys, empty quote pairs inside a key fragment,
+	// writes of the remote URL, and quoted keys whose subsection holds a space.
+	"git config remote.origin.uploadPack x",
+	"git config remote.origin.receivePack x",
+	`git config proto''col.ext.allow always`,
+	`git config proto""col.ext.allow always`,
+	`git config url.x.inst''eadOf y`,
+	`git config remote.origin.upload''pack x`,
+	`git config core.hoo''ksPath x`,
+	`git config core.hoo""ksPath x`,
+	`git config core.ed''itor x`,
+	`git config core.fsmon''itor x`,
+	"git config remote.origin.url /tmp/repo",
+	"git config --local remote.origin.url /tmp/repo",
+	"git config remote.origin.pushurl /tmp/repo",
+	`git config "url.ext::sh -c touch x.insteadOf" https://github.com/`,
+	`git config 'url.ext::sh -c x.insteadOf' https://github.com/`,
+	`git config "remote.a b.uploadpack" x`,
 }, append(repoGitConfigWriteCommands(), repoGitConfigShellWriteCommands()...)...)
 
 // claudeProjectSharedPathDeny are the file rules the project's settings must hold for the same paths (issue #978):
