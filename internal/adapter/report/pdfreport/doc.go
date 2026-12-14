@@ -28,8 +28,8 @@
 // A content stream holds its shapes inside q and Q and one /Artifact BMC ...
 // EMC sequence, then one text object of runs in marked-content sequences, and
 // uses exactly ADR 0049's nineteen operators: q Q h f S BT ET, w, rg RG, re, m
-// l, Tf, Tm, Tj, BDC, BMC and EMC. A shape is pathed with re (four integers, whole
-// points) or m and l (decimals) and closed with h, then filled with f or
+// l, Tf, Tm, Tj, BDC, BMC and EMC. A shape is pathed with re (four integers,
+// whole points) or m and l (decimals) and closed with h, then filled with f or
 // stroked with S; a run is placed with Tm (six integers) and drawn with Tj, its
 // font selected with Tf (/F1, /F2 or /F3 and an integer size). A colour (rg,
 // RG) or a line width (w) is written only when it changes, as a decimal: ASCII
@@ -70,9 +70,10 @@
 // of a page numbered from 0 in content order; an element the layout drew no
 // text into, such as an empty table cell, gets an empty sequence, so no
 // element is empty. Every shape is inside the page's one /Artifact BMC
-// sequence, in the q ... Q block before the text object. The page header and footer, a heading drawn again on a continued
-// page and a table's header row drawn again are pagination artifacts, /Artifact
-// << /Type /Pagination >> BDC ... EMC, and in the structure once or not at all.
+// sequence, in the q ... Q block before the text object. The page header and
+// footer, a heading drawn again on a continued page and a table's header row
+// drawn again are pagination artifacts, /Artifact << /Type /Pagination >> BDC
+// ... EMC, and in the structure once or not at all.
 // The structure tree root's /ParentTree is one flat /Nums array keyed by page;
 // the structure objects follow the pages, numbered in reading order, so the
 // bytes stay deterministic. The tree's text in tree order is the report's text
@@ -150,13 +151,14 @@
 // estimated", or "per month, M of N priced" when only some resources are
 // priced; when none is, an empty inventory included, its figure is an em dash,
 // never €0.00, its caption "none of N estimated", and the Summary draws no
-// "Monthly estimate" words line under the tiles, while the Cost estimate's total
-// reads "none of N resources could be estimated" (PRD #584 decision 15). A figure shrinks to fit its tile, down to 8 pt; one
-// too wide even then wraps onto more lines inside the tile, never cut, and the
-// whole row grows with it. Required changes stand in an --info-bg box with an
-// --info-rule left rule; blockers in a --warn-bg box with a --warn-rule left
-// rule and a filled warning triangle, holding a white exclamation mark, before
-// its --warn-ink heading. Each workload is a --bg card with a --ring outline.
+// "Monthly estimate" words line under the tiles, while the Cost estimate's
+// total reads "none of N resources could be estimated" (PRD #584 decision 15).
+// A figure shrinks to fit its tile, down to 8 pt; one too wide even then wraps
+// onto more lines inside the tile, never cut, and the whole row grows with it.
+// Required changes stand in an --info-bg box with an --info-rule left rule;
+// blockers in a --warn-bg box with a --warn-rule left rule and a filled warning
+// triangle, holding a white exclamation mark, before its --warn-ink heading.
+// Each workload is a --bg card with a --ring outline.
 //
 // The blockers box, the required-changes box and a workload card's blockers
 // group their lines by issue (PRD #584 milestone 3): one heading line per
@@ -227,11 +229,11 @@
 // its single-target sections from Summary to Resource details one heading
 // level lower, with their banners, as the site's comparison does (htmlreport),
 // then How this report is worked out on a new page, About this report and its
-// banner once. Nothing combines the targets: no
-// table with a column per target and no list of blockers on every target
-// (PRD #584 milestone 1b, decision 12); the Markdown and JSON reports keep
-// theirs. It ranks no target. A comparison with no target, or whose targets assess different
-// resources, is an error, and nothing is written.
+// banner once. Nothing combines the targets: no table with a column per target
+// and no list of blockers on every target (PRD #584 milestone 1b, decision 12);
+// the Markdown and JSON reports keep theirs. It ranks no target. A comparison
+// with no target, or whose targets assess different resources, is an error, and
+// nothing is written.
 //
 // The bytes depend only on the assessment, the report metadata and the version
 // line: never on the clock, the environment or map iteration. A report is
