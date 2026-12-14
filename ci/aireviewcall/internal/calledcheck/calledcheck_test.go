@@ -522,11 +522,11 @@ func checkCases(t *testing.T) []checkCase {
 			lines: markerLines("      AUDIT_SECRET: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n"),
 		},
 		{
-			name: "a workflow-level env with a secret",
+			name: "a workflow-level env with a secret is refused as a key the file does not hold",
 			doc: changed("permissions: {}\n",
 				"permissions: {}\nenv:\n  AUDIT_SECRET: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n"),
-			rule:  "secret-before-build",
-			lines: markerLines("  AUDIT_SECRET: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n"),
+			rule:  "unreadable",
+			lines: markerLines("env:\n  AUDIT_SECRET:"),
 		},
 		{
 			name: "toJSON(secrets) in an early step",
