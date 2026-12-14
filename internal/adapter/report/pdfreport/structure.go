@@ -171,7 +171,9 @@ func (d *document) asArtifact(draw func()) {
 
 // listItem returns the label and body of a new list item: in the list the
 // previous item went into when nothing else came between them, else in a new
-// list.
+// list. Only the container's last kid is compared to d.list, so any other
+// element added in between, a tile row's own list included, ends that list
+// and the next item starts a new one.
 func (d *document) listItem() (label, body *structElem) {
 	parent := d.container()
 	if n := len(parent.kids); n == 0 || parent.kids[n-1] != d.list {

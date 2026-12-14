@@ -425,7 +425,9 @@ func (d *document) tileRow(tiles []tile) {
 
 	// The row is a list: one item per tile, its label the tile's label and
 	// its body the figure and the caption, each a Span of its own: they are
-	// drawn apart, so a reader must never join them.
+	// drawn apart, so a reader must never join them. The list is deliberately
+	// not d.list: the row stands alone, and an item that follows it starts a
+	// new list (listItem).
 	list := d.child(roleList)
 
 	for i, t := range tiles {
