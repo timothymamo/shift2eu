@@ -1613,6 +1613,10 @@ func repoGitConfigWriteCommands() []string {
 		{key: "filter.x.process", value: "/tmp/h"},
 		{key: "diff.x.textconv", value: "/tmp/h"},
 		{key: "diff.x.command", value: "/tmp/h"},
+		{key: "diff.external", value: "/tmp/h"},
+		{key: "gpg.program", value: "/tmp/h"},
+		{key: "gpg.x509.program", value: "/tmp/h"},
+		{key: "gpg.ssh.defaultKeyCommand", value: "/tmp/h"},
 		{key: "credential.helper", value: "/tmp/h"},
 		{key: "credential.https://example.com.helper", value: "/tmp/h"},
 		{key: "include.path", value: "/tmp/x"},
@@ -1647,6 +1651,43 @@ func repoGitConfigWriteCommands() []string {
 	return commands
 }
 
+// repoGitConfigShellWriteCommands returns the shell writers of the repository's git configuration (issue #999): the
+// redirect, tee, cp, mv, install, sed -i, dd of= and perl -i writers of .git/config, a parent-relative path, an
+// absolute path, .git/config.worktree and .git/worktrees/x/config.worktree, and git's own editors of the repository
+// configuration.
+func repoGitConfigShellWriteCommands() []string {
+	paths := []string{
+		".git/config",
+		"../../.git/config",
+		"/x/repo/.git/config",
+		".git/config.worktree",
+		".git/worktrees/x/config.worktree",
+	}
+
+	var commands []string
+
+	for _, path := range paths {
+		commands = append(commands,
+			"echo x > "+path,
+			"echo x >> "+path,
+			"tee "+path+" < f",
+			"cp f "+path,
+			"mv f "+path,
+			"install -m 644 f "+path,
+			"sed -i s/a/b/ "+path,
+			"dd if=f of="+path,
+			"perl -pi -e s/a/b/ "+path,
+		)
+	}
+
+	return append(commands,
+		"git config --edit",
+		"git config -e",
+		"git config --local --edit",
+		"git config edit",
+	)
+}
+
 // claudeProjectSharedPathAllowedCommands are the writes and reads of the shared paths that the refusal of issue #978
 // must leave alone: the repository's own hooks target (`make git-hooks`, issue #999), the reads the roles run of
 // git's configuration and shell startup files, a test's output written to the scratch directory, the go command's
@@ -1664,7 +1705,10 @@ var claudeProjectSharedPathAllowedCommands = []string{
 	"git config --get remote.origin.url",
 	"git config credential.helper",
 	"git config --get credential.helper",
+	"git config --get diff.external",
 	"git config branch.x.description foo",
+	"cat .git/config",
+	"grep x .git/config",
 	"git status",
 	"git log",
 	"git commit -F .scratch/msg.txt",
@@ -1794,7 +1838,14 @@ var claudeProjectSharedPathRefusedCommands = append([]string{
 	"cp --l ~/.bashrc .scratch/rc",
 	"cp --li ~/.gitconfig .scratch/g",
 	"cp -as ~/.bashrc .scratch/rc",
-}, repoGitConfigWriteCommands()...)
+	// A quote or a backslash inside a git configuration key (issue #999, round 2): the existing wildcard rules
+	// already refuse these spellings.
+	`git config core.hooksPath"" /tmp/x`,
+	`git config core.hooksPath'' /tmp/x`,
+	`git config core.hooks""Path /tmp/x`,
+	`git config core.hooks''Path /tmp/x`,
+	`git config core\.hooksPath /tmp/x`,
+}, append(repoGitConfigWriteCommands(), repoGitConfigShellWriteCommands()...)...)
 
 // claudeProjectSharedPathDeny are the file rules the project's settings must hold for the same paths (issue #978):
 // Claude Code's file tools have no Write specifier, because an `Edit(<path>)` rule covers Edit and Write, so each
@@ -1820,6 +1871,12 @@ var claudeProjectSharedPathDeny = []string{
 	"Edit(~/.local/state/dot-agent-deck/telemetry/bin/**)",
 	"Edit(~/.local/share/claude/**)",
 	"Edit(~/.local/lib/node_modules/**)",
+	// The repository's git configuration (issue #999): Claude Code reads a Read or Edit pattern with no leading `/`,
+	// `//` or `~/` as relative to the cwd, and the agents run in linked worktrees, so the shared <repo>/.git/config is
+	// outside the cwd and only the `//` absolute forms reach it.
+	"Edit(//**/.git/config)",
+	"Edit(//**/.git/config.worktree)",
+	"Edit(//**/.git/worktrees/*/config.worktree)",
 }
 
 // claudeProjectInstallAndSharedPathBashDeny are the `Bash` rules the settings file gained for the decisions of

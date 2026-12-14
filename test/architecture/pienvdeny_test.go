@@ -1943,7 +1943,14 @@ var piEnvDenySharedPathRefusedCommands = append([]string{
 	"cp --l ~/.bashrc .scratch/rc",
 	"cp --li ~/.gitconfig .scratch/g",
 	"cp -as ~/.bashrc .scratch/rc",
-}, repoGitConfigWriteCommands()...)
+	// A quote or a backslash inside a git configuration key gets past patterns[75] (issue #999, round 2): bash
+	// removes both before git reads the key, so each spelling is the key the pattern refuses (CLAUDE.md rule 3).
+	`git config core.hooksPath"" /tmp/x`,
+	`git config core.hooksPath'' /tmp/x`,
+	`git config core.hooks""Path /tmp/x`,
+	`git config core.hooks''Path /tmp/x`,
+	`git config core\.hooksPath /tmp/x`,
+}, append(repoGitConfigWriteCommands(), repoGitConfigShellWriteCommands()...)...)
 
 // piEnvDenySharedPathAllowedCommands are the writes and reads of the shared paths that the refusal of issue #978 must
 // leave alone: the repository's own hooks target (`make git-hooks`, issue #999), the reads the roles run of git's
@@ -1961,7 +1968,10 @@ var piEnvDenySharedPathAllowedCommands = []string{
 	"git config --get remote.origin.url",
 	"git config credential.helper",
 	"git config --get credential.helper",
+	"git config --get diff.external",
 	"git config branch.x.description foo",
+	"cat .git/config",
+	"grep x .git/config",
 	"git status",
 	"git log",
 	"git commit -F .scratch/msg.txt",
