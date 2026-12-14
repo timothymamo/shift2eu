@@ -137,6 +137,26 @@ func moveStepBefore(t *testing.T, src, stepStart, beforeStart string) string {
 	return strings.Replace(doc, beforeStart, block+beforeStart, 1)
 }
 
+// secondJob appends to src a copy of the review job as a second job, named
+// second, after edit changes its block. The review job is the fixture's one job.
+func secondJob(t *testing.T, src string, edit func(t *testing.T, job string) string) string {
+	t.Helper()
+
+	const marker = "  review:\n"
+
+	idx := strings.Index(src, marker)
+	if idx < 0 {
+		t.Fatalf("secondJob: %q was not found", marker)
+	}
+
+	job := strings.Replace(src[idx:], marker, "  second:\n", 1)
+	if edit != nil {
+		job = edit(t, job)
+	}
+
+	return src + job
+}
+
 func TestPin(t *testing.T) {
 	t.Parallel()
 
@@ -290,12 +310,119 @@ func checkCases(t *testing.T, src string) []checkCase {
 			lines: markerLines("          ref: main\n"),
 		},
 		{
+			name:  "agent-ci's checkout given another repository",
+			doc:   changed("          repository: ${{ job.workflow_repository }}\n", "          repository: evil/agent-ci\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          repository: evil/agent-ci\n"),
+		},
+		{
+			name: "agent-ci's checkout with the ref but no repository",
+			doc: changed("          repository: ${{ job.workflow_repository }}\n          ref: ${{ job.workflow_sha }}\n",
+				"          ref: ${{ job.workflow_sha }}\n"),
+			rule: "checkout-ref",
+			lines: markerLines(
+				"      - name: Check out agent-ci at the called commit\n",
+				"          ref: ${{ job.workflow_sha }}\n",
+			),
+		},
+		{
+			name: "agent-ci's checkout with the repository but no ref",
+			doc: changed("          repository: ${{ job.workflow_repository }}\n          ref: ${{ job.workflow_sha }}\n",
+				"          repository: ${{ job.workflow_repository }}\n"),
+			rule: "checkout-ref",
+			lines: markerLines(
+				"      - name: Check out agent-ci at the called commit\n",
+				"          repository: ${{ job.workflow_repository }}\n",
+			),
+		},
+		{
 			name: "a run that fetches the pull request's head",
 			doc: changed("          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n",
 				"          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n"+
 					"          git fetch origin pull/${{ github.event.pull_request.number }}/head\n"),
 			rule:  "checkout-ref",
 			lines: markerLines("          git fetch origin pull/${{ github.event.pull_request.number }}/head\n"),
+		},
+		{
+			name: "a run that checks out github.head_ref",
+			doc: changed("          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n",
+				"          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n"+
+					"          git checkout ${{ github.head_ref }}\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          git checkout ${{ github.head_ref }}\n"),
+		},
+		{
+			name: "a run that checks out the pull request head's commit",
+			doc: changed("          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n",
+				"          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n"+
+					"          git checkout ${{ github.event.pull_request.head.sha }}\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          git checkout ${{ github.event.pull_request.head.sha }}\n"),
+		},
+		{
+			name: "a run that fetches refs/pull/1/head",
+			doc: changed("          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n",
+				"          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n"+
+					"          git fetch origin refs/pull/1/head\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          git fetch origin refs/pull/1/head\n"),
+		},
+		{
+			name: "a second job without its guard",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				return secondJob(t, src, func(t *testing.T, job string) string {
+					t.Helper()
+
+					return mutate(t, job, "    if: >-\n      ${{ github.event_name == 'pull_request_target' && !github.event.pull_request.draft\n      && github.event.pull_request.head.repo.full_name == github.repository\n      && github.event.pull_request.base.ref == github.event.repository.default_branch }}\n", "")
+				})
+			},
+			rule:  "guard",
+			lines: markerLines("  second:\n"),
+		},
+		{
+			name: "a second job without its environment",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				return secondJob(t, src, func(t *testing.T, job string) string {
+					t.Helper()
+
+					return mutate(t, job, "    environment: ai-review\n", "")
+				})
+			},
+			rule:  "environment",
+			lines: markerLines("  second:\n"),
+		},
+		{
+			name: "a secret in a second job's first step",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				return secondJob(t, src, func(t *testing.T, job string) string {
+					t.Helper()
+
+					old := "      - name: Check which agent-ci commit was called\n        env:\n          CALLED_REPOSITORY: ${{ job.workflow_repository }}\n          CALLED_SHA: ${{ job.workflow_sha }}\n"
+					return mutate(t, job, old, old+"          EARLY_SECRET: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n")
+				})
+			},
+			rule:  "secret-before-build",
+			lines: markerLines("          EARLY_SECRET: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n"),
+		},
+		{
+			name: "a second job's checkout given the pull request head's commit",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				return secondJob(t, src, func(t *testing.T, job string) string {
+					t.Helper()
+
+					return mutate(t, job, "          ref: ${{ job.workflow_sha }}\n", "          ref: ${{ github.event.pull_request.head.sha }}\n")
+				})
+			},
+			rule:  "checkout-ref",
+			lines: markerLines("          ref: ${{ github.event.pull_request.head.sha }}\n"),
 		},
 		{
 			name:  "the guard without the draft conjunct",
@@ -400,6 +527,48 @@ func checkCases(t *testing.T, src string) []checkCase {
 				"        run: |\n          # ${{ toJSON(secrets) }}\n          if ! [[ \"${CALLED_REPOSITORY}\""),
 			rule:  "secret-before-build",
 			lines: markerLines("          # ${{ toJSON(secrets) }}\n"),
+		},
+		{
+			name: "uppercase SECRETS. in the build step's env",
+			doc: changed("          GOTOOLCHAIN: local\n",
+				"          GOTOOLCHAIN: local\n          CLAUDE_CODE_OAUTH_TOKEN: ${{ SECRETS.CLAUDE_CODE_OAUTH_TOKEN }}\n"),
+			rule:  "secret-before-build",
+			lines: markerLines("          CLAUDE_CODE_OAUTH_TOKEN: ${{ SECRETS.CLAUDE_CODE_OAUTH_TOKEN }}\n"),
+		},
+		{
+			name: "secrets['...'] in the build step's env",
+			doc: changed("          GOTOOLCHAIN: local\n",
+				"          GOTOOLCHAIN: local\n          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets['CLAUDE_CODE_OAUTH_TOKEN'] }}\n"),
+			rule:  "secret-before-build",
+			lines: markerLines("          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets['CLAUDE_CODE_OAUTH_TOKEN'] }}\n"),
+		},
+		{
+			name: "a secret in an early step's with",
+			doc: changed("          path: project\n          persist-credentials: false\n",
+				"          path: project\n          token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n          persist-credentials: false\n"),
+			rule:  "secret-before-build",
+			lines: markerLines("          token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n"),
+		},
+		{
+			name: "a secret in an early step's if",
+			doc: changed("      - name: Check which agent-ci commit was called\n        env:\n",
+				"      - name: Check which agent-ci commit was called\n        if: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}\n        env:\n"),
+			rule:  "secret-before-build",
+			lines: markerLines("        if: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}\n"),
+		},
+		{
+			name: "a steps.x.outputs.token in the build step's env",
+			doc: changed("          GOTOOLCHAIN: local\n",
+				"          GOTOOLCHAIN: local\n          REVIEWER_TOKEN: ${{ steps.app.outputs.token }}\n"),
+			rule:  "secret-before-build",
+			lines: markerLines("          REVIEWER_TOKEN: ${{ steps.app.outputs.token }}\n"),
+		},
+		{
+			name: "a secret in a step between the build and the install",
+			doc: changed("      - name: Read the Claude Code pin\n        id: claude-code-pin\n        run: |\n",
+				"      - name: Read the Claude Code pin\n        id: claude-code-pin\n        env:\n          EARLY_SECRET: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n        run: |\n"),
+			rule:  "secret-before-build",
+			lines: markerLines("          EARLY_SECRET: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n"),
 		},
 		{
 			name: "the build step removed",
@@ -536,6 +705,57 @@ func TestCheckUnreadable(t *testing.T) {
 			},
 		},
 		{
+			name: "a duplicate key below the job level",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				return mutate(t, src, "          ref: ${{ job.workflow_sha }}\n",
+					"          ref: ${{ job.workflow_sha }}\n          ref: ${{ job.workflow_sha }}\n")
+			},
+			lines: func(t *testing.T, src string) []int {
+				t.Helper()
+
+				return []int{lineOfNth(t, src, "          ref: ${{ job.workflow_sha }}\n", 2)}
+			},
+		},
+		{
+			name: "a merge key",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				return mutate(t, src, "    runs-on: ubuntu-latest\n",
+					"    runs-on: &base ubuntu-latest\n    <<: *base\n")
+			},
+			lines: markerLines("    runs-on: &base ubuntu-latest\n", "    <<: *base\n"),
+		},
+		{
+			name: "an alias without an anchor",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				return mutate(t, src, "    runs-on: ubuntu-latest\n", "    runs-on: *missing\n")
+			},
+			lines: markerLines("    runs-on: *missing\n"),
+		},
+		{
+			name: "a flow mapping for jobs",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				return mutate(t, src, "jobs:\n", "jobs: {}\n")
+			},
+			lines: markerLines("jobs: {}\n"),
+		},
+		{
+			name: "a flow sequence for a job's steps",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				return mutate(t, src, "    steps:\n", "    steps: []\n")
+			},
+			lines: markerLines("    steps: []\n"),
+		},
+		{
 			name: "a flow mapping for a job",
 			doc: func(t *testing.T, src string) string {
 				t.Helper()
@@ -552,6 +772,22 @@ func TestCheckUnreadable(t *testing.T) {
 				return mutate(t, src, "      - name: Review the pull request\n", "      - {name: Review the pull request}\n")
 			},
 			lines: markerLines("      - {name: Review the pull request}\n"),
+		},
+		{
+			name: "a job without steps",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				const marker = "    steps:\n"
+
+				idx := strings.Index(src, marker)
+				if idx < 0 {
+					t.Fatalf("a job without steps: %q was not found", marker)
+				}
+
+				return src[:idx]
+			},
+			lines: markerLines("  review:\n"),
 		},
 		{
 			name: "no jobs",

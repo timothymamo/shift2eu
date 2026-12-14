@@ -254,6 +254,26 @@ func TestCheckCommand(t *testing.T) {
 		oneErrorLine(t, stderr)
 	})
 
+	t.Run("a called file's CR on an offending line is escaped in the one ::error line", func(t *testing.T) {
+		t.Parallel()
+
+		path := writeTemp(t, "called.yml", replaceOnce(t, called, "    environment: ai-review\n", "    environment: production\r::warning::x\n"))
+		code, stdout, stderr := runCLI([]string{"check", "-called", path})
+
+		if code != 1 {
+			t.Errorf("run(check) = %d, want 1 (stdout %q, stderr %q)", code, stdout, stderr)
+		}
+
+		if stdout != "" {
+			t.Errorf("stdout = %q, want nothing on a failure", stdout)
+		}
+
+		line := oneErrorLine(t, stderr)
+		if !strings.Contains(line, "%0D") {
+			t.Errorf("stderr = %q, want it to contain %%0D: a CR in the called file must not break the one ::error line", line)
+		}
+	})
+
 	t.Run("a called path's CR, LF and % are escaped in the one ::error line", func(t *testing.T) {
 		t.Parallel()
 

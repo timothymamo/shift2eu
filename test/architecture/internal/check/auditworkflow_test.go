@@ -5367,7 +5367,7 @@ func TestAuditWorkflow(t *testing.T) {
 		{
 			name:     "the publish App token step with another id",
 			workflow: mutate(t, acceptedWorkflow, "        id: app\n", "        id: publish-app\n"),
-			wantIn:   "app",
+			wantIn:   `id is "publish-app", want app`,
 		},
 		{
 			name:     "the secrets reader step without continue-on-error",
@@ -5382,6 +5382,31 @@ func TestAuditWorkflow(t *testing.T) {
 		{
 			name:     "continue-on-error on another step",
 			workflow: mutate(t, acceptedWorkflow, "      - name: Supply-chain reads\n        timeout-minutes: 15\n", "      - name: Supply-chain reads\n        timeout-minutes: 15\n        continue-on-error: true\n"),
+			wantIn:   "continue-on-error",
+		},
+		{
+			name:     "continue-on-error on the publish App token step",
+			workflow: mutate(t, acceptedWorkflow, "        id: app\n", "        id: app\n        continue-on-error: true\n"),
+			wantIn:   "continue-on-error",
+		},
+		{
+			name:     "continue-on-error on a check step that must end the job",
+			workflow: mutate(t, acceptedWorkflow, "      - name: Verify the release's files, signature and attestations\n        timeout-minutes: 50\n", "      - name: Verify the release's files, signature and attestations\n        timeout-minutes: 50\n        continue-on-error: true\n"),
+			wantIn:   "continue-on-error",
+		},
+		{
+			name:     "the secrets reader step with continue-on-error as an expression",
+			workflow: mutate(t, acceptedWorkflow, "        continue-on-error: true\n", "        continue-on-error: ${{ true }}\n"),
+			wantIn:   "continue-on-error",
+		},
+		{
+			name:     "job-level continue-on-error on the checks job",
+			workflow: mutate(t, acceptedWorkflow, "  checks:\n    name: Checks\n", "  checks:\n    name: Checks\n    continue-on-error: true\n"),
+			wantIn:   "continue-on-error",
+		},
+		{
+			name:     "job-level continue-on-error on the publish job",
+			workflow: mutate(t, acceptedWorkflow, "  publish:\n    name: Publish\n", "  publish:\n    name: Publish\n    continue-on-error: true\n"),
 			wantIn:   "continue-on-error",
 		},
 		{
@@ -5475,9 +5500,45 @@ func TestAuditWorkflow(t *testing.T) {
 			wantIn:   "AUDIT_SECRETS_READER_OUTCOME",
 		},
 		{
+			name:     "the supply-chain step with the reader conclusion in place of its outcome",
+			workflow: mutate(t, acceptedWorkflow, auditSecretsReaderOutcomeEnv, "          AUDIT_SECRETS_READER_OUTCOME: ${{ steps.secrets-reader.conclusion }}\n"),
+			wantIn:   "AUDIT_SECRETS_READER_OUTCOME",
+		},
+		{
 			name:     "the read_names guard removed",
 			workflow: mutate(t, acceptedWorkflow, auditReadNamesGuard, ""),
 			wantIn:   "read_names",
+		},
+		{
+			name: "the read_names guard without its token check",
+			workflow: mutate(t, acceptedWorkflow, auditReadNamesGuard,
+				strings.Replace(auditReadNamesGuard, ` || [ -z "${AUDIT_SECRETS_READER_TOKEN}" ]`, "", 1)),
+			wantIn: "runs no read_names's guard",
+		},
+		{
+			name: "the read_names guard writing to another file",
+			workflow: mutate(t, acceptedWorkflow, "              echo \"$1\" >> \"${out}/read-refused.txt\"\n",
+				"              echo \"$1\" >> \"${out}/other.txt\"\n"),
+			wantIn: "runs no read_names's guard",
+		},
+		{
+			name: "the read_names guard returning non-zero",
+			workflow: mutate(t, acceptedWorkflow, "              echo \"$1\" >> \"${out}/read-refused.txt\"\n              return 0\n",
+				"              echo \"$1\" >> \"${out}/read-refused.txt\"\n              return 1\n"),
+			wantIn: "runs no read_names's guard",
+		},
+		{
+			name: "the read_names guard without its fi",
+			workflow: mutate(t, acceptedWorkflow, auditReadNamesGuard+auditReadNamesCall,
+				strings.Replace(auditReadNamesGuard, "            fi\n", "", 1)+auditReadNamesCall),
+			wantIn: "runs no read_names's guard",
+		},
+		{
+			name: "the read_names guard moved out of its function",
+			workflow: mutate(t, acceptedWorkflow,
+				"          read_names() {\n"+auditReadNamesGuard+auditReadNamesCall+"          }\n",
+				auditReadNamesGuard+"          read_names() {\n"+auditReadNamesCall+"          }\n"),
+			wantIn: "read_names",
 		},
 		{
 			name:     "the read_names call without the reader's token",
@@ -5502,6 +5563,16 @@ func TestAuditWorkflow(t *testing.T) {
 		{
 			name:     "the secrets reader's token on a third script line",
 			workflow: mutate(t, acceptedWorkflow, auditReadNamesCall, auditReadNamesCall+"            echo \"${AUDIT_SECRETS_READER_TOKEN}\" > /dev/null\n"),
+			wantIn:   "AUDIT_SECRETS_READER_TOKEN",
+		},
+		{
+			name:     "the secrets reader's bare token on a third script line",
+			workflow: mutate(t, acceptedWorkflow, auditReadNamesCall, auditReadNamesCall+"            echo $AUDIT_SECRETS_READER_TOKEN > /dev/null\n"),
+			wantIn:   "AUDIT_SECRETS_READER_TOKEN",
+		},
+		{
+			name:     "the secrets reader's token printed by printenv on a third script line",
+			workflow: mutate(t, acceptedWorkflow, auditReadNamesCall, auditReadNamesCall+"            printenv AUDIT_SECRETS_READER_TOKEN > /dev/null\n"),
 			wantIn:   "AUDIT_SECRETS_READER_TOKEN",
 		},
 		{
@@ -5533,6 +5604,34 @@ func TestAuditWorkflow(t *testing.T) {
 			name:     "the limits line for an agent-ci pin of another shape removed",
 			workflow: mutate(t, acceptedWorkflow, "            echo \"supply-chain: .github/workflows/ai-review.yml holds no single agent-ci pin: agent-ci's ai-review.yml was not fetched\" >> \"${results}/limits.txt\"\n", ""),
 			wantIn:   "not fetched",
+		},
+		{
+			name:     "the agent-ci called workflow fetched at main instead of the pin",
+			workflow: mutate(t, acceptedWorkflow, "?ref=${agent_ci_sha}", "?ref=main"),
+			wantIn:   "agent-ci-ai-review",
+		},
+		{
+			name:     "the agent-ci called workflow fetched without a ref",
+			workflow: mutate(t, acceptedWorkflow, "?ref=${agent_ci_sha}", ""),
+			wantIn:   "agent-ci-ai-review",
+		},
+		{
+			name: "the agent-ci called workflow fetched from another owner",
+			workflow: func() string {
+				doc := mutate(t, acceptedWorkflow, `timothymamo/agent-ci/\.github`, `evil/agent-ci/\.github`)
+				return mutate(t, doc, `repos/timothymamo/agent-ci/contents`, `repos/evil/agent-ci/contents`)
+			}(),
+			wantIn: "agent-ci",
+		},
+		{
+			name:     "the agent-ci pin's written copy removed",
+			workflow: mutate(t, acceptedWorkflow, "            printf 'agent_ci_sha=%s\\n' \"${agent_ci_sha}\" > \"${out}/agent-ci.txt\"\n", ""),
+			wantIn:   "agent-ci.txt",
+		},
+		{
+			name:     "the agent-ci pin read's 40-hex capture loosened",
+			workflow: mutate(t, acceptedWorkflow, "([0-9a-f]{40})", "([0-9a-f]+)"),
+			wantIn:   "agent-ci",
 		},
 		{
 			name:     "a curl in the supply-chain reads step",
