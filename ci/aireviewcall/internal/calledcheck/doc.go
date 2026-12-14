@@ -83,7 +83,7 @@
 //     default or description would reach a step as inputs.<name> past the
 //     rules, which scan the jobs alone; agent-ci's file at c247fc5f holds
 //     none there), any backslash on those lines (a double-quoted escape,
-//     \x24, $, \U00000024 or the brace as \x7b, spells the opener
+//     \x24, \u0024, \U00000024 or the brace as \x7b, spells the opener
 //     without its bytes; the real on: holds no backslash), no jobs, or a job
 //     with no steps. Only the
 //     first such line is reported, and no other rule is run: a document the

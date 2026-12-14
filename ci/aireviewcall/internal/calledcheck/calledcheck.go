@@ -382,7 +382,7 @@ func structure(top []*entry, raw []string) ([]*entry, *Violation) {
 // workflow_call input's default or description holding an expression, such as
 // the pull request head's sha, would reach a step as inputs.<name> unchecked;
 // agent-ci's file at c247fc5f holds none there. Any backslash on those lines is
-// refused too (review round 6): a double-quoted escape (\x24, $,
+// refused too (review round 6): a double-quoted escape (\x24, \u0024,
 // \U00000024, \x7b) spells the opener without its bytes, and the real on:
 // holds no backslash.
 func onExpression(top []*entry, raw []string) *Violation {

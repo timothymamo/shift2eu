@@ -987,7 +987,7 @@ the list is reviewed here, which is the intent.
   unreadable at that line (review round 5): the rules scan the jobs alone, so a `workflow_call` input's
   `default:` or `description:` holding the pull request head's sha or `github.head_ref` would reach a step
   as `inputs.<name>` unchecked, and the real file holds no expression there. Any backslash on those lines
-  is unreadable at its line too (review round 6): a double-quoted escape (`\x24`, `$`,
+  is unreadable at its line too (review round 6): a double-quoted escape (`\x24`, `\u0024`,
   `\U00000024`, or the brace as `\x7b`) spells the opener without its bytes, and the real file's `on:`
   holds no backslash.
 
