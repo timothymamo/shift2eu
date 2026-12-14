@@ -982,7 +982,11 @@ the list is reviewed here, which is the intent.
   `defaults: run: shell:` rewrites every script, an `env:` names the head sha to every step), and the
   real file holds none of them. A step `env:` value that is a block scalar (`>`, `|`, with any chomping
   indicator) or a collection is unreadable too: the rules scan an `env:` value on its entry's line, and
-  the real file holds only inline scalars there.
+  the real file holds only inline scalars there. An expression opener (`${{`) on any line under the
+  top-level `on:`, its own line to the line before the next top-level key, comments included, is
+  unreadable at that line (review round 5): the rules scan the jobs alone, so a `workflow_call` input's
+  `default:` or `description:` holding the pull request head's sha or `github.head_ref` would reach a step
+  as `inputs.<name>` unchecked, and the real file holds no expression there.
 
 The workflow `.github/workflows/ai-review-called.yml` runs it: on pull requests into `main` and pushes to
 `main` that change `ai-review.yml`, itself, `ci/aireviewcall/**` or `go.mod`, and weekly. Its one job has

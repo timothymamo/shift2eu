@@ -237,7 +237,7 @@ func Check(called []byte) []Violation {
 		return []Violation{*bad}
 	}
 
-	jobs, bad := structure(top)
+	jobs, bad := structure(top, raw)
 	if bad != nil {
 		return []Violation{*bad}
 	}
@@ -313,12 +313,17 @@ var jobKeys = []string{"name", "if", "runs-on", "timeout-minutes", "environment"
 
 // structure returns the jobs, each a mapping of jobKeys with a sequence of
 // steps whose every item is a mapping of a step's keys, or the first way the
-// document departs from that; the document holds only topKeys.
-func structure(top []*entry) ([]*entry, *Violation) {
+// document departs from that; the document holds only topKeys, and no line of
+// its on: an expression (onExpression).
+func structure(top []*entry, raw []string) ([]*entry, *Violation) {
 	for _, e := range top {
 		if !slices.Contains(topKeys, e.key) {
 			return nil, unreadable(e.num, "a top-level key "+e.key+" agent-ci's called workflow does not hold (want only "+strings.Join(topKeys, ", ")+")")
 		}
+	}
+
+	if bad := onExpression(top, raw); bad != nil {
+		return nil, bad
 	}
 
 	jobs := find(top, "jobs")
@@ -369,6 +374,33 @@ func structure(top []*entry) ([]*entry, *Violation) {
 	}
 
 	return jobs.mapping, nil
+}
+
+// onExpression refuses an expression opener (${{) on any line of the top-level
+// on: key, from its own line to the line before the next top-level key,
+// comments included (review round 5, V). The rules scan the jobs alone, so a
+// workflow_call input's default or description holding an expression, such as
+// the pull request head's sha, would reach a step as inputs.<name> unchecked;
+// agent-ci's file at c247fc5f holds none there.
+func onExpression(top []*entry, raw []string) *Violation {
+	for i, e := range top {
+		if e.key != "on" {
+			continue
+		}
+
+		end := len(raw)
+		if i+1 < len(top) {
+			end = top[i+1].num - 1
+		}
+
+		for n := e.num; n <= end; n++ {
+			if strings.Contains(raw[n-1], "${{") {
+				return unreadable(n, "an expression under on:, whose value the rules do not follow into the steps")
+			}
+		}
+	}
+
+	return nil
 }
 
 // envShape refuses a step's env: that is no block mapping, and an

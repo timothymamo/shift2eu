@@ -78,7 +78,11 @@
 //     is a block scalar or a double-quoted scalar with an escape, a with: or
 //     a step's env: that is no block mapping, a step env: value that is a
 //     block scalar (>, |, with any chomping indicator) or a collection, whose
-//     lines the rules would not scan, no jobs, or a job with no steps. Only the
+//     lines the rules would not scan, an expression opener (${{) on any line
+//     under the top-level on: (comments included: a workflow_call input's
+//     default or description would reach a step as inputs.<name> past the
+//     rules, which scan the jobs alone; agent-ci's file at c247fc5f holds
+//     none there), no jobs, or a job with no steps. Only the
 //     first such line is reported, and no other rule is run: a document the
 //     reader cannot follow tells it nothing, so it fails closed.
 //
