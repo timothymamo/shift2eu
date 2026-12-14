@@ -1,0 +1,27 @@
+# The repository's gitleaks configuration (issue #975, ADR 0057). Every gitleaks run passes it explicitly with
+# --config: dev/gitleaks.sh (make lint-core, the pre-commit hook, CI's Lint check) and the scheduled audit's
+# history and stdin scans (.github/workflows/scheduled-security-audit.yml, ADR 0040).
+#
+# It lives here, not at the repository root as .gitleaks.toml, on purpose: gitleaks reads a root .gitleaks.toml
+# by itself whenever one exists, and such a file can allow whole rules or paths, so test/lint refuses a tracked
+# one and dev/gitleaks.sh refuses one that merely exists. A file at a non-default path is read only where a run
+# names it.
+#
+# It only adds: it extends gitleaks' embedded default rules (useDefault), and it holds no allowlist, no
+# disabledRules and no path (test/lint, TestDevGitleaksConfigAddsThePostQuantumAgeRule). .gitleaksignore stays
+# the only allow route.
+
+[extend]
+useDefault = true
+
+# Age private keys, the post-quantum hybrid identity as well as the legacy X25519 one. gitleaks' default
+# age-secret-key rule knows only the legacy prefix, AGE-SECRET-KEY-1. age v1.4.0's default identity
+# (pq.go, HybridIdentity.String) is Bech32 with the HRP AGE-SECRET-KEY-PQ-, upper-cased, over the
+# ML-KEM-768+X25519 private key, which is its 32-byte seed (Go's crypto/hpke hybridKEM.NewPrivateKey refuses
+# any other length): 52 data characters and a 6-character checksum, 58 after the separator 1, as long as the
+# legacy key's. The same shape as ci/auditpublish/internal/publish's scan (issue #947).
+[[rules]]
+id = "age-secret-key-pq"
+description = "An age private key, post-quantum (AGE-SECRET-KEY-PQ-1...) or legacy"
+regex = '''(?i)AGE-SECRET-KEY-(?:PQ-)?1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}'''
+keywords = ["age-secret-key-"]
