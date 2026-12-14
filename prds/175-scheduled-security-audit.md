@@ -1,6 +1,9 @@
 # PRD #175: A scheduled read-only security audit of the repository and the latest release
 
-**Status:** Draft
+**Status:** In progress: milestones 1 and 2 done (PRs #444 to #565; one criterion of milestone 2, "A failed run
+is visible", stays open in part); milestone 3's PR merged (PR #960, 2026-12-13: the monthly schedule, the
+staleness check and the gap-threshold check), with two of its boxes still open: a manual run that opens no
+issue, and the second scheduled run's report.
 **Issue:** #175
 
 **Scope note (2026-11-20):** `shift2eu-server`, the HTTP API, is no longer released (ADR 0037, issue
@@ -492,7 +495,10 @@ Time and failures:
   (no earlier report is merged yet). The PR body records the run's URL.
   - *Still open:* run 48635250486 opened issues #923 to #935, which this box says no run opens; PR #950
     (issue #945) fixed the filing of issues for findings the run reports fixed, and the next manual run
-    shows whether the box holds.
+    shows whether the box holds. *(2026-12-14, issue #976: the next manual run, 48779973249 on commit
+    af7c4eca with PR #950, opened its report PR #962, merged 2026-12-13, and no issue. The box stays
+    unticked until the maintainer confirms the rest of "nothing else": its draft advisories, branches,
+    labels and settings are not visible from the repository's history.)*
 - [x] The report states the `main` SHA, the release tag, the tool versions and the model. It lists every
   check with "run", "findings" or "not run (why)", as the publish script derives them (milestone 2).
   *(Run 48635250486's report, `docs/security/audits/2026-12-10-48635250486.md`, merged as PR #922: its
@@ -676,8 +682,8 @@ PoCs go only into the encrypted results or an advisory, never into `testdata/`.
    by the maintainer, then a PR that adds the `schedule` trigger, the staleness check and the check of the
    gap threshold against the cron (and moves this PRD to `prds/done/`). Depends on 2 and runbook step 8.
    *Progress:* the first manual run's report is merged (run 48635250486, PR #922); milestone 3's PR
-   (`feat/175-m3-audit-schedule`) adds the schedule, the staleness check and the gap-threshold check.
-   Still open: a manual run that opens no issue (after PR #950) and the second scheduled run's report,
+   (`feat/175-m3-audit-schedule`, PR #960, merged 2026-12-13) adds the schedule, the staleness check and
+   the gap-threshold check. Still open: a manual run that opens no issue (after PR #950) and the second scheduled run's report,
    so this PRD stays in `prds/`.
 
 Security-sensitive throughout: **every milestone's PR runs the `security-audit` skill**, and the

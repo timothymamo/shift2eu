@@ -288,7 +288,7 @@ mints the tokens; carry a key saved on another machine as a file only you can re
 
 **The key's backup.** Before deleting the download, attach the `.pem` as a file to an item in a 1Password
 vault **no service account is granted**, with your own sign-in on the machine the browser saved it to (PRD #730,
-decision 5). Never put it in `agent-host-shift2eu`: your uid on the host can read that vault's token file, so
+decision 5). Never put it in `agents-host-shift2eu`: your uid on the host can read that vault's token file, so
 it would read the key through it, which the account mode forbids. The mint reads only the key file, never
 1Password ([Secrets from 1Password](#secrets-from-1password)). A restore is the download of that
 attachment on the admin machine, carried to the host as a file only you can read, and the same checks
