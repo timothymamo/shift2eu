@@ -57,8 +57,9 @@ troubleshooting are all in agents-host and its documentation. What this reposito
   ([The agents App](#the-agents-app)).
 - **The git hooks.** The workspace checkout's `.githooks` refuse commits and pushes to `main`; `make
   git-hooks`, run in the VM, turns them on (`git config core.hooksPath .githooks`, kept in the workspace's
-  `.git/config`). An agent can unset that local setting, set a worktree-level `core.hooksPath` or edit
-  `.githooks/`, so the protection of `main` on GitHub stays the real gate ([The gate](#the-gate)).
+  `.git/config`). Both agents refuse a direct `git config core.hooksPath` write and the file tools' writes of
+  `.git/config` (issue #999, ADR 0052), but an agent can still unset that local setting or edit `.githooks/`,
+  so the protection of `main` on GitHub stays the real gate ([The gate](#the-gate)).
 - **The VM's size** must let all six roles run `make check` at once.
 
 The maintainer runs the VM's commands from the project's host folder, `~/agents/shift2eu/host`, which stays
@@ -2186,8 +2187,56 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   `~/.bashrc`, `~/.profile`, `~/.bash_profile`, `~/.bash_login`, `~/.bash_logout`, `~/go/bin/`,
   `~/.local/bin/`, `~/.local/state/dot-agent-deck/telemetry/bin/` (the first PATH entry),
   `~/.local/share/claude/` or `~/.local/lib/node_modules/` (where the `claude` and `pi` that `~/.local/bin`
-  links to live) with the file tools (`git config core.hooksPath .githooks`, `git config --get user.name`,
-  `cat ~/.bashrc` and `go clean -cache` stay allowed). These file rules are lexical: a hard link to a guarded
+  links to live) with the file tools (`make git-hooks`, `git config --get user.name`,
+  `cat ~/.bashrc` and `go clean -cache` stay allowed); and, for issue #999, the repository's own git
+  configuration: `git config` with a value for a key that makes git run a program (`core.hooksPath`,
+  `core.fsmonitor`, `core.sshCommand`, `core.editor`, `core.pager`, `alias.*`, `filter.*`, `diff.*.textconv`,
+  `diff.*.command`, `diff.external`, `gpg.program`, `gpg.<format>.program`, `gpg.ssh.defaultKeyCommand`,
+  `credential.helper`, `credential.<url>.helper`, `include.path`, `includeIf.*.path`, and the programs a fetch or a
+  push starts: `core.gitProxy`, `protocol.*` (`protocol.ext.allow`, `protocol.allow`), `url.<base>.insteadOf` and
+  `pushInsteadOf`, `remote.<name>.uploadpack` and `receivepack` (camelCase `uploadPack` and `receivePack` too),
+  `remote.<name>.url` and `pushurl` (a read without a value, `git config --get remote.origin.url`, stays allowed),
+  and `sequence.editor` in pi, where Claude's
+  `*ditor*` rule already reads it; in every form, `--local`,
+  `--worktree`, `--add`, `set`, `--replace-all`, `-C`, `--git-dir`, `-f .git/config`, with a quoted git word or
+  `config` subcommand, with an empty quote pair inside the key (`core.hoo''ksPath`: Claude refuses `''` and `""`
+  anywhere on a `git ... config` line), with a quoted key whose subsection holds a blank (pi reads it to the
+  closing quote), and in the mixed-case spellings git reads alike whose capitals fall on a word's first letter
+  or on the first letter after a dot (e.g. `Core.hooksPath`, `core.HooksPath`), by the
+  `Bash(*git *config *<fragment>* *)` rules), every `git config --rename-section` or `rename-section` (writing
+  `x.external` and renaming `x` to `diff` sets `diff.external`), every `git remote add` or `set-url` (`--push` too,
+  in both agents since round 4: a URL can run a program, `ext::`, and a Claude rule ending in `ext::*` is read as
+  the `:*` prefix form), `git config --edit`, `-e`, a short-option cluster holding `e`, which git reads letter by
+  letter (`-ef .git/config`, `-ef.git/config`, `-ez`, `-ze`, `-et bool`, `-zef`, `git config --local -ze`; Claude
+  refuses a word starting `-e`, `-ze`, `-le`, `-zze`, `-zle`, `-lze` or `-lle` after `config` and a blank, pi any number of `l` and `z`
+  before the `e`; `git config -l`, `-z -l`, `-lz` and `--get -z user.name` stay allowed) and
+  `git config edit` (git takes `edit` only as the first word after `config`, `git config edit --local`; `--edit`
+  behind options too, `git config --local --edit`, `git config -f .git/config --edit`), the verb words quoted or
+  split (`'edit'`, `"edit"`, `e''dit`, `'rename'-section`, `--rename''-section`) and the abbreviated long options
+  git accepts as unambiguous prefixes (`--ed`, `--edi`, `--ren`, `--rename-sec`), the shell writers of these files (a redirect, `tee`, `cp`, `mv`, `install`, `sed -i`,
+  `dd of=`, `perl -i`), and editing or writing `.git/config`, `.git/config.worktree` or
+  `.git/worktrees/*/config.worktree` with the file tools, by the absolute `Edit(//**/.git/...)` rules, since the
+  agents work in linked worktrees (`make git-hooks`, `make worktree`, the reads `git config core.hooksPath`,
+  `git config --get diff.external`, `git config --list`, `cat .git/config` and `grep x .git/config`, and
+  `git config user.name x`, `git config user.name editor`, `git config --get core.editor`,
+  `git config --get-regexp 'core\.hooksPath'`, `git config --get user.email`, `git config --list --show-origin`,
+  `git config --get protocol.version`, `git remote -v`, `git remote show origin`, `git remote get-url origin` and
+  `git fetch origin` stay allowed; an all-capital key, or a capital inside a fragment (`core.hOoksPath`,
+  `core.hookSPath`), a backslash inside a fragment or a verb word (`core.hoo\ksPath`, `e\dit`), a verb or option
+  split by quotes that are not an empty pair on a `git ... config` line (`git remote 'add' upstream ...`,
+  `git remote se''t-url origin ...`, `git config ed"it"`, `git config --e"dit"`,
+  `git config ren'ame'-section x diff`), a whole quoted option word (`git config "-ze"`, `git config '-e'`,
+  `git config "-ef"`; a quoted long `--edit` is still refused in Claude, by the `--ed`, `edit"` and `edit'`
+  rules) and a short-option cluster with three or more `l` or `z` before its `e` or a
+  quote inside it (`-zzle`, `-z'e'`) are out of reach in Claude, where pi's `patterns[75]` to `[77]` and `[81]` read
+  every case, the backslash, the quotes and the cluster; these refusals match a
+  command's text, so a determined shell spelling (a key or a verb held in a variable, `eval`, a here-string, more
+  than eight options in pi, a `-c` given per command) stays out of reach in both agents, and the gate is the
+  maintainer's review and merge and the agents-host notes; `pager.<cmd>`, `core.askPass` and the merge drivers
+  `merge.<driver>.driver` stay out of reach in both agents: a pager runs only on a terminal, which the agents' git
+  never has, `core.askPass` only when git prompts for a credential, which the App token's helper answers first, and
+  a merge driver only for a path a `.gitattributes` line names, a tracked file a reviewer sees in the diff; ADR 0052
+  lists the accepted false refusals). These file rules are lexical: a hard link to a guarded
   file made some way no rule reads (a variable, `cd ~ && ln .b?shrc /tmp/h`, a glob with no guarded prefix, another tool) and then
   written with the file tools is out of reach in Claude Code, where pi's extension compares device and inode.
   So is a symlink made with `cp -s` (or `cp ... -s`) and a glob that keeps the guarded prefix
@@ -2197,7 +2246,10 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   agents' user); see CLAUDE.md rule 3 and
   [ADR 0044](adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)) and the allow rules
   that name no path (the fixed `make` targets, `go test/build/vet`, `golangci-lint run`,
-  `dot-agent-deck work-done`, web search and the provider documentation sites) live here, so every checkout
+  `dot-agent-deck work-done` and the three provider documentation sites, `docs.ovhcloud.com`,
+  `www.ovhcloud.com` and `www.scaleway.com`; since issue #994 no web search and no
+  `raw.githubusercontent.com`, whose text anyone can publish: `scaleway/docs-content` is read with `gh api`,
+  ADR 0052) live here, so every checkout
   has them, including the dispatch worktrees the deck creates. The go hook denies are defence in depth, not a
   boundary: an allowed `go test` or `make test` still runs code the agent writes, and a quote pair with a
   character inside the flag, `$'...'`, a variable or a command substitution still reaches the flag, the bypass
