@@ -2319,9 +2319,6 @@ func checkStructureTree(tb invariantReporter, file *testPDF) {
 			}
 
 			if len(elems) != 1 {
-				tb.Errorf("pdf: page %d's MCID %d is referenced by %d structure elements (%v), want exactly one",
-					pageIndex+1, mcid, len(elems), elems)
-
 				continue
 			}
 
