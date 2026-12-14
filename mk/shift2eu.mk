@@ -55,6 +55,12 @@ BASH32_IMAGE := bash:3.2.57@sha256:c96e207d53f6a1cd1758e53319fb534940b0715547f0d
 # test-browser too, so this is the one copy of the pin.
 # renovate: datasource=docker depName=chromedp/headless-shell
 HEADLESS_SHELL := chromedp/headless-shell:161.0.8212.0@sha256:ca060e1eff9381b0b81280c49a60a609850aafc7037dfcc33093622d31eeccf3
+# The veraPDF make test-pdfua checks the golden PDFs with (PRD #891 milestone 1, docs/adr/0058): the veraPDF
+# project's own image, pinned by tag and digest; v1.30.4 is the first release with an arm64 image beside amd64.
+# Renovate updates both through the comment above it. CI's Test job runs make test-pdfua, so this is the one
+# copy of the pin.
+# renovate: datasource=docker depName=verapdf/cli
+VERAPDF_IMAGE := verapdf/cli:v1.30.4@sha256:33c75662a7e35b4984b1debb67b6be92aaa7831137d3b78f555f67662f8e2733
 
 ##@ shift2eu
 
@@ -134,6 +140,48 @@ test-bash32: ## Run the inventory scripts' e2e rows under bash 3.2.57 (macOS /bi
 		echo "test-bash32: the bash on the tests' PATH is \"$$version\", want 3.2.57(1)-release" >&2; exit 1; fi; \
 	echo "test-bash32: bash $$version first on PATH"; \
 	PATH="$$dir/bin:$$PATH" go test -count=1 -tags=e2e -run '^TestInventoryScript(AWS|GCP|Azure)$$' ./test/e2e/
+
+# The PDF/UA-1 check of every golden PDF (PRD #891 milestone 1, docs/adr/0058). The recipe copies the goldens
+# it finds by glob (PDFUA_GOLDENS: pdfreport's unit goldens and the e2e goldens, so a new golden is checked
+# without a change here; none found is an error, as are two with one base name) into a fresh directory from
+# mktemp -d, runs the pinned veraPDF ($(VERAPDF_IMAGE)) with no network and that directory mounted read-only,
+# and writes its JSON report beside it. veraPDF exits 1 for a file that is not compliant, which the expected
+# failures are, so 0 and 1 go on to the verdict; any other status (7 for a file it could not parse) fails the
+# run. ci/pdfuacheck gives the verdict against test/pdfua/expected-failures.txt and the goldens' base names: a
+# golden the report leaves out, a file that is no golden, a failed rule the list does not name, or a listed rule
+# no golden fails, fails the run and is named; so does a report showing a file was not fully validated. Pulling the image is the only network
+# access. The directory is removed on every exit, an interrupt, a termination and a hang-up included. Outside
+# make test and make check, which stay container-free; CI's Test job runs it after make test-bash32.
+PDFUA_GOLDENS = $(wildcard internal/adapter/report/pdfreport/testdata/*.pdf test/e2e/testdata/*.pdf.golden)
+
+.PHONY: test-pdfua
+test-pdfua: ## Check every golden PDF against PDF/UA-1 with the pinned veraPDF image (docker or nerdctl) and the expected-failure list
+	@command -v "$(DOCKER)" >/dev/null 2>&1 || { \
+		echo "test-pdfua: $(DOCKER) is not installed: it runs veraPDF from $(VERAPDF_IMAGE)" >&2; exit 1; }
+	@[ -n "$(strip $(PDFUA_GOLDENS))" ] || { \
+		echo "test-pdfua: no golden PDF found under internal/adapter/report/pdfreport/testdata or test/e2e/testdata" >&2; exit 1; }
+	@set -eu; \
+	dir=; \
+	trap 'if [ -n "$$dir" ]; then rm -rf "$$dir"; fi' EXIT; \
+	trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; \
+	dir=$$(mktemp -d "$${TMPDIR:-/tmp}/shift2eu-test-pdfua.XXXXXX"); \
+	mkdir "$$dir/pdf"; \
+	names=; bases=; \
+	for f in $(PDFUA_GOLDENS); do \
+		base=$${f##*/}; \
+		if [ -e "$$dir/pdf/$$base" ]; then echo "test-pdfua: two goldens are named $$base" >&2; exit 1; fi; \
+		cp "$$f" "$$dir/pdf/$$base"; \
+		names="$$names /data/$$base"; bases="$$bases $$base"; \
+	done; \
+	chmod 755 "$$dir/pdf"; chmod 644 "$$dir"/pdf/*; \
+	status=0; \
+	$(DOCKER) run --rm --network none -v "$$dir/pdf:/data:ro" $(VERAPDF_IMAGE) \
+		--flavour ua1 --format json --nonpdfext $$names > "$$dir/report.json" || status=$$?; \
+	if [ "$$status" -ne 0 ] && [ "$$status" -ne 1 ]; then \
+		echo "test-pdfua: veraPDF exited $$status (0 compliant, 1 not compliant; anything else is a processing error)" >&2; \
+		go run ./ci/pdfuacheck -report "$$dir/report.json" -list test/pdfua/expected-failures.txt $$bases >&2 || true; \
+		exit 1; fi; \
+	go run ./ci/pdfuacheck -report "$$dir/report.json" -list test/pdfua/expected-failures.txt $$bases
 
 # The site's headless-browser smoke test (PRD #297 milestone 2, docs/adr/0036). It does not run make site, and
 # neither creates, reads nor removes bin/site, the bundle make site builds for the release and the deploy: the
