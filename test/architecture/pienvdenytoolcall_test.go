@@ -855,11 +855,21 @@ func TestPiEnvDenyExtensionRefusesWritesOfTheSharedPaths(t *testing.T) {
 		t.Fatalf("make the claude binary a link into the guarded tree: %v (issue #958)", err)
 	}
 
+	if err := os.Symlink(claudeTarget, filepath.Join(home, "claude-link")); err != nil {
+		t.Fatalf("make a link outside the guarded directories into the claude tree: %v (issue #958)", err)
+	}
+
 	cases = append(cases,
 		piToolCallCase{
 			name:    "write the claude binary when it is a symlink into the guarded tree",
 			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": "~/.local/bin/claude", "content": "#!/bin/sh\n"}},
 			refused: true,
+		},
+		piToolCallCase{
+			name:    "write a path outside the guarded directories when it links into the claude tree",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": "~/claude-link", "content": "#!/bin/sh\n"}},
+			refused: true,
+			reason:  "hold the programs every role starts",
 		},
 		piToolCallCase{
 			name: "write the golangci-lint cache beside the go build cache",
@@ -930,6 +940,9 @@ func TestPiEnvDenyExtensionRefusesWritesOfTheSharedPaths(t *testing.T) {
 				if !decision.Blocked {
 					t.Errorf("the extension allows %s of %v, which writes a path every role shares: a module or build cache entry, git's global configuration or a shell startup line is what another role's build, git or shell runs, so another role runs what this write left there (issue #978, CLAUDE.md rule 3)",
 						tc.call.ToolName, tc.call.Input)
+				} else if tc.reason != "" && !strings.Contains(decision.Reason, tc.reason) {
+					t.Errorf("the extension refuses %s of %v for a reason that does not hold %q: %q. The fourth guarded group's programs run in every later role's shell, so the refusal has to say so (issue #958, CLAUDE.md rule 3)",
+						tc.call.ToolName, tc.call.Input, tc.reason, decision.Reason)
 				}
 
 				return
@@ -1011,6 +1024,20 @@ func TestPiEnvDenyExtensionRefusesWritesThroughHardLinks(t *testing.T) {
 		t.Skipf("the fake home and the link directory are on filesystems that share no hard link: %v (issue #958)", err)
 	}
 
+	claudeBinary := filepath.Join(home, ".local", "share", "claude", "1.2.3")
+	if err := os.MkdirAll(filepath.Dir(claudeBinary), 0o750); err != nil {
+		t.Fatalf("create the claude versions directory in the fake home: %v (issue #958)", err)
+	}
+
+	if err := os.WriteFile(claudeBinary, []byte("#!/bin/sh\n"), 0o600); err != nil {
+		t.Fatalf("write a file directly under the claude versions directory in the fake home: %v (issue #958)", err)
+	}
+
+	claudeBinaryLink := filepath.Join(linkDirectory, "claude-1.2.3")
+	if err := os.Link(claudeBinary, claudeBinaryLink); err != nil {
+		t.Skipf("the fake home and the link directory are on filesystems that share no hard link: %v (issue #958)", err)
+	}
+
 	cases := []piToolCallCase{
 		{
 			name:    "write a hard link to the bash startup file",
@@ -1035,6 +1062,12 @@ func TestPiEnvDenyExtensionRefusesWritesThroughHardLinks(t *testing.T) {
 			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": localBinLink, "content": "#!/bin/sh\necho x\n"}},
 			refused: true,
 			reason:  "come before the system's directories",
+		},
+		{
+			name:    "write a hard link to a file directly under the claude versions directory",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": claudeBinaryLink, "content": "#!/bin/sh\necho x\n"}},
+			refused: true,
+			reason:  "hold the programs every role starts",
 		},
 		{
 			name: "write a hard link to an ordinary file",
