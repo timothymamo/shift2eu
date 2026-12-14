@@ -2191,13 +2191,19 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   `cat ~/.bashrc` and `go clean -cache` stay allowed); and, for issue #999, the repository's own git
   configuration: `git config` with a value for a key that makes git run a program (`core.hooksPath`,
   `core.fsmonitor`, `core.sshCommand`, `core.editor`, `core.pager`, `alias.*`, `filter.*`, `diff.*.textconv`,
-  `diff.*.command`, `credential.helper`, `credential.<url>.helper`, `include.path`, `includeIf.*.path`; in
-  every form, `--local`, `--worktree`, `--add`, `set`, `--replace-all`, `-C`, `--git-dir`, `-f .git/config`,
-  and in the mixed-case spellings git reads alike, by the 11 `Bash(*git *config *<fragment>* *)` rules), and
-  editing or writing `.git/config`, `.git/config.worktree` or `.git/worktrees/*/config.worktree` with the file
-  tools (`make git-hooks`, `make worktree`, the reads `git config core.hooksPath` and `git config --list`, and
-  `git config user.name x` stay allowed; an all-capital key is out of reach in Claude, where pi's
-  `patterns[75]` reads every case). These file rules are lexical: a hard link to a guarded
+  `diff.*.command`, `diff.external`, `gpg.program`, `gpg.<format>.program`, `gpg.ssh.defaultKeyCommand`,
+  `credential.helper`, `credential.<url>.helper`, `include.path`, `includeIf.*.path`; in every form, `--local`,
+  `--worktree`, `--add`, `set`, `--replace-all`, `-C`, `--git-dir`, `-f .git/config`, with a quoted git word or
+  `config` subcommand, and in the mixed-case spellings git reads alike whose capitals fall on a fragment's first
+  letter or after a dot, by the `Bash(*git *config *<fragment>* *)` rules), `git config --edit`, `-e` and
+  `git config edit`, the shell writers of these files (a redirect, `tee`, `cp`, `mv`, `install`, `sed -i`,
+  `dd of=`, `perl -i`), and editing or writing `.git/config`, `.git/config.worktree` or
+  `.git/worktrees/*/config.worktree` with the file tools, by the absolute `Edit(//**/.git/...)` rules, since the
+  agents work in linked worktrees (`make git-hooks`, `make worktree`, the reads `git config core.hooksPath`,
+  `git config --get diff.external`, `git config --list`, `cat .git/config` and `grep x .git/config`, and
+  `git config user.name x` stay allowed; an all-capital key, or one with a capital inside a fragment
+  (`core.hookSPath`), is out of reach in Claude, where pi's `patterns[75]` reads every case; ADR 0052 lists the
+  accepted false refusals). These file rules are lexical: a hard link to a guarded
   file made some way no rule reads (a variable, `cd ~ && ln .b?shrc /tmp/h`, a glob with no guarded prefix, another tool) and then
   written with the file tools is out of reach in Claude Code, where pi's extension compares device and inode.
   So is a symlink made with `cp -s` (or `cp ... -s`) and a glob that keeps the guarded prefix

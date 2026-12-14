@@ -2687,17 +2687,41 @@ of the #979 amendment above.
   `includeIf.<condition>.path`. Every letter of a key is a two-letter class (`[Cc][Oo][Rr][Ee]`), so every case
   git reads alike is refused; JavaScript and RE2 share no inline case flag the list could use. The runs inside a
   key (`alias.`'s name, a driver, a URL, an `includeIf` condition) are bounded at 256 bytes and end at a blank or
-  a quote. A read stays allowed, since a key with no value after it is a read: `git config core.hooksPath`,
+  a quote. A read stays allowed, since a key followed by no blank and value is a read: `git config core.hooksPath`,
   `git config --get credential.helper`, `--list`, `--get-regexp alias`; so do a harmless key
   (`git config user.name x`, `git config branch.x.description foo`), `make git-hooks` and `make worktree`, whose
-  own `git config` runs inside make, where no pattern reads it.
+  own `git config` runs inside make, where no pattern reads it. A key followed by anything after a blank reads as
+  a write, so a read with a redirect after it (`git config --get core.hooksPath 2>/dev/null`) and a command whose
+  text names a write (`git commit -m "... git config include.path ..."`) are accepted false refusals: write the
+  message with `git commit -F` or `gh pr create --body-file`.
+- Since the review of round 1 (round 2 of the issue), `patterns[75]` also reads `diff.external`, `gpg.program`,
+  `gpg.<format>.program` and `gpg.ssh.defaultKeyCommand`, which run a program on every plain `git diff` or
+  signed commit, and five patterns follow it, `patterns[76]` to `patterns[80]`, so every earlier index stays as
+  cited. All six pass the shape check with no new exception (the list keeps its eight) and the node timing check.
+  - `patterns[76]`: the same `git ... config` prefix, then a key word that opens with a letter and holds a
+    backslash, or a quote followed by a quote, a letter, a digit or a dot (`core.hooksPath""`,
+    `core.hooks''Path`, `core\.hooksPath`): bash removes both before git reads the key, so the key is one
+    `patterns[75]` refuses. A quoted whole key (`git config 'user.name' x`) stays allowed.
+  - `patterns[77]`: git's own editor of the configuration, `git ... config` then up to four options and `-e` or
+    `--edit` (`--local --edit` too), or the `edit` subcommand, in any scope.
+  - `patterns[78]`: a quoted git word before `config` (`"/usr/bin/git" config`, `'git' config`) or a quoted
+    `config` after git (`git "config"`, `git 'config'`), whatever follows.
+  - `patterns[79]`: the shell writers of `.git/config`, `.git/config.worktree` and
+    `.git/worktrees/<name>/config.worktree` (relative, through `../../` or absolute): a redirect (`>`, `>>`, `>|`,
+    `&>`), `tee`, `sed -i` or `--in-place`, `cp`, `mv` or `install`, mirroring `patterns[66]` and `[71]` for
+    `~/.gitconfig`. A copy from the file (`cp .git/config x`) is an accepted false refusal; `cat .git/config` and
+    `grep x .git/config` stay allowed.
+  - `patterns[80]`: `dd ... of=` and `perl` with an `-i` cluster before the same paths, as `patterns[70]` reads
+    them for the home's files.
 - The extension refuses the write and edit tools a path whose last components are `.git/config`,
   `.git/config.worktree` or `.git/worktrees/<name>/config.worktree`, as written (resolved against the working
   directory, dot segments normalised) and with its links resolved, for a reason of its own; the comparison ignores
   case, for a checkout on a case-insensitive file system. No repository root is known to the extension, so the
   files are found by their path's shape. A read of them stays allowed.
 
-What stays out of reach: a key the issue did not name (`pager.<cmd>`, `core.askPass`, `gpg.program`,
-`diff.external`, `merge.<driver>.driver`), `git config --edit` and a write of the file by a redirect, `cp`, `sed -i`
-or another program, a key held in a variable, and a hard link to one of the files written with the file tools (the
-inode comparison covers the home's guarded paths only). The boundary stays agents-host.
+What stays out of reach: `pager.<cmd>`, `core.askPass` and `merge.<driver>.driver` (they need a terminal, a
+prompt or a `.gitattributes` entry) and other keys not named here; a write of the file by a program the patterns
+do not name, or through a path or key held in a variable; a quote inside the `config` word (`co"nfig"`); and a
+hard link to one of the files written with the file tools (the inode comparison covers the home's guarded paths
+only). `git config --unset` stays allowed on purpose: it removes a value and runs nothing. The boundary stays
+agents-host.

@@ -457,7 +457,8 @@ the switch on the host) are milestone 2.
   `WebFetch(domain:www.ovhcloud.com)`, `WebFetch(domain:www.scaleway.com)`): the catalog units read them, and only
   the vendor publishes there. What used the two allows: the catalog units' reads of Scaleway's documentation
   source, `scaleway/docs-content`, cited by commit throughout `internal/adapter/target/scaleway/SOURCES.md`; no
-  skill, PRD or doc named either allow. That repository is read through `gh api
+  skill, PRD or doc instructed a fetch or a search through either allow, and only the audit report that raised
+  issue #994 (`docs/security/audits/2026-12-14-49256157950.md`) names them. That repository is read through `gh api
   repos/scaleway/docs-content/contents/<path>?ref=<sha>`, one named repository at a pinned commit with the
   App's read access, which the `add-cloud-provider` skill now says; a fetch of any other host, or a web search,
   asks, so an unattended pane stops at the prompt (issue #251) rather than reading what it found.
@@ -479,20 +480,47 @@ the switch on the host) are milestone 2.
     letter and the letters after a dot, so the mixed-case spellings git reads alike (`core.HooksPath`,
     `Core.hookspath`) match too, in every form the issue names: `--local`, `--worktree`, `--add`, `set`,
     `--replace-all`, `git -C <dir> config`, `git --git-dir=.git config`, `-f .git/config`, `--file .git/config`.
-  - The file tools: `Edit(**/.git/config)`, `Edit(**/.git/config.worktree)` and
-    `Edit(**/.git/worktrees/*/config.worktree)`.
+  - Since the review of round 1 (round 2 of the issue), in the same contiguous range after
+    `Bash(*git *config *nclude* *)`:
+    - two more keys that run a program on every plain `git diff` or signed commit:
+      `Bash(*git *config *iff.*xternal* *)` (`diff.external`) and `Bash(*git *config *pg.*rogram* *)`
+      (`gpg.program`, `gpg.<format>.program`); `gpg.ssh.defaultKeyCommand` is already the
+      `*sh*ommand*` rule's;
+    - git's own editor of the configuration: `Bash(*git *config *-e)`, `Bash(*git *config *-e *)` and
+      `Bash(*git *config *edit*)` (`--edit`, `-e`, `--local --edit`, the `edit` subcommand);
+    - a quoted git word or `config` subcommand, which bash unquotes before git reads it:
+      `Bash(*git" *config*)`, `Bash(*git' *config*)` (`"/usr/bin/git" config ...`, `'git' config ...`),
+      `Bash(*git *"config"*)` and `Bash(*git *'config'*)`; a quote or a backslash inside the key
+      (`core.hooks""Path`, `core\.hooksPath`) is already refused, since the fragment rules' stars read it;
+    - the shell writers of the files, mirroring the `~/.gitconfig` rules of issue #978:
+      `Bash(*>*.git/*config*)`, `Bash(*tee *.git/*config*)`, `Bash(*cp *.git/*config*)`,
+      `Bash(*mv *.git/*config*)`, `Bash(*install *.git/*config*)`, `Bash(*sed *-i*.git/*config*)`,
+      `Bash(*dd *of=*.git/*config*)` and `Bash(*perl *-*i*.git/*config*)`, which reach `.git/config`,
+      `.git/config.worktree` and `.git/worktrees/<name>/config.worktree` relative, through `../../` or absolute.
+    `TestProjectClaudeSettingsDeniesTheRepoGitConfigBashRules` pins the whole range, both ways.
+  - The file tools: `Edit(//**/.git/config)`, `Edit(//**/.git/config.worktree)` and
+    `Edit(//**/.git/worktrees/*/config.worktree)`. The `//` makes each an absolute pattern: Claude Code reads a
+    Read or Edit pattern with no leading `/`, `//` or `~/` as relative to the working directory (the permissions
+    docs' path patterns, and the `Read(//proc/**)` and `Edit(//run/user/**)` rules of this file), and the agents
+    run in linked worktrees under `.worktrees/`, so round 1's `Edit(**/.git/config)` never reached the shared
+    `<repo>/.git/config` two directories above the working directory.
   - Still allowed: `make git-hooks`, the one writer of the hooks path, which runs `git config core.hooksPath
     .githooks` inside make where no rule reads it (`TestMakefileGitHooksTargetSetsOnlyTheRepositoryHooksPath`
     pins that recipe to that one line), `make worktree`, a read of a key (`git config core.hooksPath`,
-    `git config credential.helper`, `--get`, `--list`, `--get-regexp alias`) and a harmless key
-    (`git config user.name x`, `git config branch.x.description foo`).
+    `git config credential.helper`, `--get`, `--get diff.external`, `--list`, `--get-regexp alias`), a read of the
+    file (`cat .git/config`, `grep x .git/config`), `git config --unset` (on purpose: it removes a value and runs
+    nothing) and a harmless key (`git config user.name x`, `git config branch.x.description foo`).
   - Accepted false refusals: any `git ... config` line holding one of the fragments before a later blank, such as
-    `git config --get core.hooksPath && echo x`, a `--get` with a value pattern, or a harmless key whose value
-    names a fragment (`git config branch.x.description 'alias. y'`).
+    `git config --get core.hooksPath 2>/dev/null` or `git config --get core.hooksPath && echo x`, a `--get` with a
+    value pattern, or a harmless key whose value names a fragment (`git config branch.x.description 'alias. y'`);
+    a command whose text names one of these writes, such as a search `rg -n "git config include.path" docs/` or a
+    commit or PR title given inline that holds `git config include.path` (write it with `git commit -F` or
+    `gh pr create --body-file`); and a copy from the file, `cp .git/config x`.
   - Out of reach: an all-capital key (`CORE.HOOKSPATH`) or one with a capital inside a fragment
-    (`core.hookSPath`): Claude Code's matcher compares letters exactly, where pi's pattern reads every case;
-    `pager.<cmd>`, `core.askPass`, `gpg.program`, `diff.external`, `merge.*.driver` and other keys the issue did
-    not name; `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n` for one command (they change nothing shared); a write of the
-    file by a redirect, `cp`, `sed -i` or `git config --edit`, a path held in a variable or reached through a
-    `cd`, and a hard link to the file written with the file tools (pi compares no inode for these files either).
-    The boundary stays agents-host: a per-role clone or a root-owned configuration.
+    (`core.hookSPath`): Claude Code's matcher compares letters exactly, where pi's pattern reads every case; the
+    same for a capitalised path (`.GIT/CONFIG` on a case-insensitive file system); `pager.<cmd>`, `core.askPass`
+    and `merge.<driver>.driver` (they need a terminal, a prompt or a `.gitattributes` entry) and other keys not
+    named here; `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n` for one command (they change nothing shared); a key or a
+    path held in a variable or reached through a `cd`; a quote inside the `config` word (`co"nfig"`); and a hard
+    link to the file written with the file tools (pi compares no inode for these files either). The boundary
+    stays agents-host: a per-role clone or a root-owned configuration.
