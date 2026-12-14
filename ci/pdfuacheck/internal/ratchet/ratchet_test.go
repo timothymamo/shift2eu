@@ -1,9 +1,10 @@
 package ratchet_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -20,6 +21,11 @@ const (
 	ruleFont     = "ISO 14289-1:2014 7.21.4.1-1"
 	marker       = "report-empty.golden.pdf"
 	otherFile    = "assess-all.pdf.golden"
+
+	iso14289 = "ISO 14289-1:2014"
+
+	pdfuaProfile = "PDF/UA-1 validation profile"
+	pdfaProfile  = "PDF/A-1B validation profile"
 )
 
 func readFixture(t *testing.T, name string) []byte {
@@ -33,19 +39,50 @@ func readFixture(t *testing.T, name string) []byte {
 	return data
 }
 
-// sortedFailures returns failures sorted by file and rule, so a test does not
-// depend on the order ParseReport happens to emit.
-func sortedFailures(failures []ratchet.Failure) []ratchet.Failure {
-	out := slices.Clone(failures)
-	slices.SortFunc(out, func(a, b ratchet.Failure) int {
-		if c := strings.Compare(a.File, b.File); c != 0 {
-			return c
-		}
+// reportJSON wraps job JSON objects in a minimal veraPDF report.
+func reportJSON(jobs ...string) []byte {
+	return []byte(`{"report":{"jobs":[` + strings.Join(jobs, ",") + `]}}`)
+}
 
-		return strings.Compare(a.Rule, b.Rule)
-	})
+// reportWithSummaryJSON wraps jobs and a batch summary in a minimal veraPDF report.
+func reportWithSummaryJSON(summary string, jobs ...string) []byte {
+	return []byte(`{"report":{"jobs":[` + strings.Join(jobs, ",") + `],"batchSummary":` + summary + `}}`)
+}
 
-	return out
+func jobJSON(name, result string) string {
+	return fmt.Sprintf(`{"itemDetails":{"name":%q},"validationResult":[%s]}`, name, result)
+}
+
+func bareJobJSON(name string) string {
+	return fmt.Sprintf(`{"itemDetails":{"name":%q}}`, name)
+}
+
+func emptyResultsJobJSON(name string) string {
+	return fmt.Sprintf(`{"itemDetails":{"name":%q},"validationResult":[]}`, name)
+}
+
+func taskExceptionJobJSON(name, exceptionType string) string {
+	return fmt.Sprintf(`{"itemDetails":{"name":%q},"taskException":{"type":%q,"exception":"Couldn't parse stream","exceptionMessage":"Exception: Couldn't parse stream"}}`,
+		name, exceptionType)
+}
+
+func validJobJSON(name string) string {
+	return jobJSON(name, resultJSON("normal", pdfuaProfile))
+}
+
+func resultJSON(jobEndStatus, profileName string, rules ...string) string {
+	return fmt.Sprintf(`{"details":{"ruleSummaries":[%s]},"jobEndStatus":%q,"profileName":%q}`,
+		strings.Join(rules, ","), jobEndStatus, profileName)
+}
+
+func ruleJSON(status, specification, clause string, testNumber int) string {
+	return fmt.Sprintf(`{"status":%q,"specification":%q,"clause":%q,"testNumber":%d}`,
+		status, specification, clause, testNumber)
+}
+
+func batchSummaryJSON(outOfMemory, veraExceptions, failedParsingJobs int) string {
+	return fmt.Sprintf(`{"outOfMemory":%d,"veraExceptions":%d,"failedParsingJobs":%d}`,
+		outOfMemory, veraExceptions, failedParsingJobs)
 }
 
 func TestParseReport(t *testing.T) {
@@ -54,23 +91,50 @@ func TestParseReport(t *testing.T) {
 	tests := []struct {
 		name        string
 		data        []byte
-		want        []ratchet.Failure
+		want        ratchet.Report
 		wantErr     bool
-		errContains string
+		errContains []string
 	}{
 		{
-			name: "reports each failed rule once per file using the base file name and rule ID",
+			name: "reports each failed rule once per file using the base file name and rule ID in sorted order",
 			data: readFixture(t, "report.json"),
-			want: []ratchet.Failure{
-				{File: otherFile, Rule: ruleTagged},
-				{File: otherFile, Rule: ruleMetadata},
-				{File: marker, Rule: ruleTagged},
-				{File: marker, Rule: ruleFont},
+			want: ratchet.Report{
+				Files: []string{otherFile, marker},
+				Failures: []ratchet.Failure{
+					{File: otherFile, Rule: ruleTagged},
+					{File: otherFile, Rule: ruleMetadata},
+					{File: marker, Rule: ruleTagged},
+					{File: marker, Rule: ruleFont},
+				},
 			},
 		},
 		{
-			name: "a report with no failed rules has no failures",
+			// report-passed.json is hand-made: no golden is a valid PDF/UA-1 file yet.
+			name: "a report with no failed rules has no failures but still names its files",
 			data: readFixture(t, "report-passed.json"),
+			want: ratchet.Report{Files: []string{"compliant.pdf"}},
+		},
+		{
+			name: "a passed rule summary is excluded from failures and its file is still listed",
+			data: reportJSON(jobJSON("/data/passed.pdf",
+				resultJSON("normal", pdfuaProfile, ruleJSON("passed", iso14289, "7.1", 3)))),
+			want: ratchet.Report{Files: []string{"passed.pdf"}},
+		},
+		{
+			name: "a rule repeated within one job is one failure",
+			data: reportJSON(jobJSON("/data/repeated.pdf",
+				resultJSON("normal", pdfuaProfile,
+					ruleJSON("failed", iso14289, "7.1", 3),
+					ruleJSON("failed", iso14289, "7.1", 3)))),
+			want: ratchet.Report{
+				Files:    []string{"repeated.pdf"},
+				Failures: []ratchet.Failure{{File: "repeated.pdf", Rule: ruleTagged}},
+			},
+		},
+		{
+			name: "a batch summary with no failures is accepted",
+			data: reportWithSummaryJSON(batchSummaryJSON(0, 0, 0), validJobJSON("/data/ok.pdf")),
+			want: ratchet.Report{Files: []string{"ok.pdf"}},
 		},
 		{
 			name:    "malformed JSON is an error",
@@ -78,10 +142,14 @@ func TestParseReport(t *testing.T) {
 			wantErr: true,
 		},
 		{
-			name:        "a file veraPDF could not parse is an error naming the file",
-			data:        readFixture(t, "report-parse-error.json"),
-			wantErr:     true,
-			errContains: "broken.pdf",
+			name:    "empty input is an error",
+			data:    []byte{},
+			wantErr: true,
+		},
+		{
+			name:    "nil input is an error",
+			data:    nil,
+			wantErr: true,
 		},
 		{
 			name:    "an empty report with no files is an error",
@@ -93,6 +161,103 @@ func TestParseReport(t *testing.T) {
 			data:    []byte(`{}`),
 			wantErr: true,
 		},
+		{
+			name:        "a file veraPDF could not parse is an error naming the file",
+			data:        readFixture(t, "report-parse-error.json"),
+			wantErr:     true,
+			errContains: []string{"broken.pdf"},
+		},
+		{
+			name: "a taskException job beside a valid job is an error naming its file",
+			data: reportJSON(
+				validJobJSON("/data/ok.pdf"),
+				taskExceptionJobJSON("/data/broken.pdf", "PARSE"),
+			),
+			wantErr:     true,
+			errContains: []string{"broken.pdf"},
+		},
+		{
+			name:        "a job with neither validationResult nor taskException is an error naming the file",
+			data:        reportJSON(bareJobJSON("/data/no-result.pdf")),
+			wantErr:     true,
+			errContains: []string{"no-result.pdf"},
+		},
+		{
+			name:        "a job with an empty validationResult array is an error naming the file",
+			data:        reportJSON(emptyResultsJobJSON("/data/empty-result.pdf")),
+			wantErr:     true,
+			errContains: []string{"empty-result.pdf"},
+		},
+		{
+			name:        "a taskException of a type other than PARSE is an error naming the file",
+			data:        reportJSON(taskExceptionJobJSON("/data/exception.pdf", "VALIDATE")),
+			wantErr:     true,
+			errContains: []string{"exception.pdf"},
+		},
+		{
+			name: "a validationResult whose jobEndStatus is timeout is an error naming the file",
+			data: reportJSON(jobJSON("/data/timed-out.pdf",
+				resultJSON("timeout", pdfuaProfile))),
+			wantErr:     true,
+			errContains: []string{"timed-out.pdf"},
+		},
+		{
+			name: "a validationResult whose jobEndStatus is cancelled is an error naming the file",
+			data: reportJSON(jobJSON("/data/cancelled.pdf",
+				resultJSON("cancelled", pdfuaProfile))),
+			wantErr:     true,
+			errContains: []string{"cancelled.pdf"},
+		},
+		{
+			name: "a validationResult for another profile is an error naming the profile and file",
+			data: reportJSON(jobJSON("/data/wrong-profile.pdf",
+				resultJSON("normal", pdfaProfile))),
+			wantErr:     true,
+			errContains: []string{"wrong-profile.pdf", pdfaProfile},
+		},
+		{
+			name: "a failed rule from another specification is an error naming the file",
+			data: reportJSON(jobJSON("/data/wrong-spec.pdf",
+				resultJSON("normal", pdfuaProfile,
+					ruleJSON("failed", "ISO 32000-1:2008", "7.1", 3)))),
+			wantErr:     true,
+			errContains: []string{"wrong-spec.pdf"},
+		},
+		{
+			name: "a rule summary with an unknown status is an error naming the file",
+			data: reportJSON(jobJSON("/data/unknown-status.pdf",
+				resultJSON("normal", pdfuaProfile,
+					ruleJSON("warning", iso14289, "7.1", 3)))),
+			wantErr:     true,
+			errContains: []string{"unknown-status.pdf"},
+		},
+		{
+			name: "a batch summary reporting outOfMemory is an error",
+			data: reportWithSummaryJSON(batchSummaryJSON(1, 0, 0),
+				validJobJSON("/data/ok.pdf")),
+			wantErr: true,
+		},
+		{
+			name: "a batch summary reporting veraExceptions is an error",
+			data: reportWithSummaryJSON(batchSummaryJSON(0, 1, 0),
+				validJobJSON("/data/ok.pdf")),
+			wantErr: true,
+		},
+		{
+			name: "a batch summary reporting failedParsingJobs is an error",
+			data: reportWithSummaryJSON(batchSummaryJSON(0, 0, 1),
+				validJobJSON("/data/ok.pdf")),
+			wantErr: true,
+		},
+		{
+			name: "two jobs with the same base name are an error naming the ambiguous file",
+			data: reportJSON(
+				validJobJSON("/data/one/page.pdf"),
+				validJobJSON("/data/two/page.pdf"),
+			),
+			wantErr:     true,
+			errContains: []string{"page.pdf"},
+		},
 	}
 
 	for _, tc := range tests {
@@ -102,11 +267,13 @@ func TestParseReport(t *testing.T) {
 			got, err := ratchet.ParseReport(tc.data)
 			if tc.wantErr {
 				if err == nil {
-					t.Fatalf("ParseReport() error = nil, want error; failures = %v", got)
+					t.Fatalf("ParseReport() error = nil, want error; report = %+v", got)
 				}
 
-				if tc.errContains != "" && !strings.Contains(err.Error(), tc.errContains) {
-					t.Errorf("ParseReport() error = %q, want it to contain %q", err, tc.errContains)
+				for _, want := range tc.errContains {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("ParseReport() error = %q, want it to contain %q", err, want)
+					}
 				}
 
 				return
@@ -116,11 +283,29 @@ func TestParseReport(t *testing.T) {
 				t.Fatalf("ParseReport() error = %v, want nil", err)
 			}
 
-			if diff := cmp.Diff(sortedFailures(tc.want), sortedFailures(got), cmpopts.EquateEmpty()); diff != "" {
-				t.Errorf("ParseReport() failures mismatch (-want +got):\n%s", diff)
+			if diff := cmp.Diff(tc.want, got, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("ParseReport() report mismatch (-want +got):\n%s", diff)
+			}
+
+			again, err := ratchet.ParseReport(tc.data)
+			if err != nil {
+				t.Fatalf("ParseReport() second call error = %v, want nil", err)
+			}
+
+			if diff := cmp.Diff(got, again, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("ParseReport() is not deterministic (-first +second):\n%s", diff)
 			}
 		})
 	}
+}
+
+func errorNamesLine(err error, line int) bool {
+	pattern := fmt.Sprintf(`(^|[^0-9])%d([^0-9]|$)`, line)
+	return regexp.MustCompile(pattern).MatchString(err.Error())
+}
+
+func listWithBadLine(line string) string {
+	return "# generated list\n\n# keep rules\n\n" + line + "\n"
 }
 
 func TestParseList(t *testing.T) {
@@ -132,12 +317,19 @@ func TestParseList(t *testing.T) {
 		want        []string
 		wantErr     bool
 		errContains string
+		wantLine    int
 	}{
 		{
 			name: "ignores comments and blank lines and trims surrounding space",
 			data: "# rules today's goldens fail\n\n  ISO 14289-1:2014 7.1-3  \n" +
 				"ISO 14289-1:2014 7.21.4.1-1\n   # indented comment\n   \nISO 14289-1:2014 6.2-1\n",
 			want: []string{ruleTagged, ruleFont, ruleMarkInfo},
+		},
+		{
+			name: "a CRLF list parses the same as the LF list and trims tabs and spaces",
+			data: "# rules today's goldens fail\r\n\r\n\t" + ruleTagged + " \t\r\n" +
+				ruleFont + "\r\n",
+			want: []string{ruleTagged, ruleFont},
 		},
 		{
 			name: "an empty or comment-only list is accepted",
@@ -148,6 +340,30 @@ func TestParseList(t *testing.T) {
 			data:        "ISO 14289-1:2014 7.1-3\n  ISO 14289-1:2014 7.1-3  \n",
 			wantErr:     true,
 			errContains: ruleTagged,
+		},
+		{
+			name:     "a rule without its specification is an error naming its line number",
+			data:     listWithBadLine("7.1-3"),
+			wantErr:  true,
+			wantLine: 5,
+		},
+		{
+			name:     "a non-rule line is an error naming its line number",
+			data:     listWithBadLine("foo"),
+			wantErr:  true,
+			wantLine: 5,
+		},
+		{
+			name:     "a rule with a doubled inner space is an error naming its line number",
+			data:     listWithBadLine("ISO 14289-1:2014  7.1-3"),
+			wantErr:  true,
+			wantLine: 5,
+		},
+		{
+			name:     "a rule with a trailing inline comment is an error naming its line number",
+			data:     listWithBadLine("ISO 14289-1:2014 7.1-3 # why"),
+			wantErr:  true,
+			wantLine: 5,
 		},
 	}
 
@@ -163,6 +379,10 @@ func TestParseList(t *testing.T) {
 
 				if tc.errContains != "" && !strings.Contains(err.Error(), tc.errContains) {
 					t.Errorf("ParseList() error = %q, want it to contain %q", err, tc.errContains)
+				}
+
+				if tc.wantLine > 0 && !errorNamesLine(err, tc.wantLine) {
+					t.Errorf("ParseList() error = %q, want it to name line %d", err, tc.wantLine)
 				}
 
 				return
@@ -188,45 +408,66 @@ func TestCheck(t *testing.T) {
 	stale := func(rule string) ratchet.Problem {
 		return ratchet.Problem(rule + ": no golden fails this rule; remove it from test/pdfua/expected-failures.txt")
 	}
+	missing := func(file string) ratchet.Problem {
+		return ratchet.Problem(file + ": not in veraPDF's report; every golden must be validated")
+	}
+	notGolden := func(file string) ratchet.Problem {
+		return ratchet.Problem(file + ": in veraPDF's report but not a golden")
+	}
 
 	tests := []struct {
-		name     string
-		failures []ratchet.Failure
-		expected []string
-		want     []ratchet.Problem
+		name      string
+		report    ratchet.Report
+		wantFiles []string
+		expected  []string
+		want      []ratchet.Problem
 	}{
 		{
 			name: "an exact match passes",
-			failures: []ratchet.Failure{
-				{File: marker, Rule: ruleTagged},
-				{File: otherFile, Rule: ruleFont},
+			report: ratchet.Report{
+				Files: []string{otherFile, marker},
+				Failures: []ratchet.Failure{
+					{File: marker, Rule: ruleTagged},
+					{File: otherFile, Rule: ruleFont},
+				},
 			},
-			expected: []string{ruleTagged, ruleFont},
+			wantFiles: []string{marker, otherFile},
+			expected:  []string{ruleTagged, ruleFont},
 		},
 		{
 			name: "an unlisted failing rule names the file and the rule",
-			failures: []ratchet.Failure{
-				{File: marker, Rule: ruleTagged},
-				{File: marker, Rule: ruleFont},
+			report: ratchet.Report{
+				Files: []string{marker},
+				Failures: []ratchet.Failure{
+					{File: marker, Rule: ruleTagged},
+					{File: marker, Rule: ruleFont},
+				},
 			},
-			expected: []string{ruleTagged},
-			want:     []ratchet.Problem{unlisted(marker, ruleFont)},
+			wantFiles: []string{marker},
+			expected:  []string{ruleTagged},
+			want:      []ratchet.Problem{unlisted(marker, ruleFont)},
 		},
 		{
 			name: "a listed rule no file fails says to remove it from the list",
-			failures: []ratchet.Failure{
-				{File: marker, Rule: ruleTagged},
+			report: ratchet.Report{
+				Files:    []string{marker},
+				Failures: []ratchet.Failure{{File: marker, Rule: ruleTagged}},
 			},
-			expected: []string{ruleTagged, ruleFont},
-			want:     []ratchet.Problem{stale(ruleFont)},
+			wantFiles: []string{marker},
+			expected:  []string{ruleTagged, ruleFont},
+			want:      []ratchet.Problem{stale(ruleFont)},
 		},
 		{
 			name: "an unlisted failure and a stale listed rule are both reported in sorted order",
-			failures: []ratchet.Failure{
-				{File: marker, Rule: ruleTagged},
-				{File: otherFile, Rule: ruleMetadata},
+			report: ratchet.Report{
+				Files: []string{marker, otherFile},
+				Failures: []ratchet.Failure{
+					{File: marker, Rule: ruleTagged},
+					{File: otherFile, Rule: ruleMetadata},
+				},
 			},
-			expected: []string{ruleTagged, ruleFont},
+			wantFiles: []string{marker, otherFile},
+			expected:  []string{ruleTagged, ruleFont},
 			want: []ratchet.Problem{
 				stale(ruleFont),
 				unlisted(otherFile, ruleMetadata),
@@ -234,19 +475,27 @@ func TestCheck(t *testing.T) {
 		},
 		{
 			name: "the same rule failing in several files is listed once",
-			failures: []ratchet.Failure{
-				{File: marker, Rule: ruleTagged},
-				{File: otherFile, Rule: ruleTagged},
+			report: ratchet.Report{
+				Files: []string{marker, otherFile},
+				Failures: []ratchet.Failure{
+					{File: marker, Rule: ruleTagged},
+					{File: otherFile, Rule: ruleTagged},
+				},
 			},
-			expected: []string{ruleTagged},
+			wantFiles: []string{marker, otherFile},
+			expected:  []string{ruleTagged},
 		},
 		{
 			name: "an unlisted rule failing in several files is one problem per file",
-			failures: []ratchet.Failure{
-				{File: otherFile, Rule: ruleTagged},
-				{File: marker, Rule: ruleTagged},
+			report: ratchet.Report{
+				Files: []string{otherFile, marker},
+				Failures: []ratchet.Failure{
+					{File: otherFile, Rule: ruleTagged},
+					{File: marker, Rule: ruleTagged},
+				},
 			},
-			expected: nil,
+			wantFiles: []string{marker, otherFile},
+			expected:  nil,
 			want: []ratchet.Problem{
 				unlisted(otherFile, ruleTagged),
 				unlisted(marker, ruleTagged),
@@ -254,12 +503,16 @@ func TestCheck(t *testing.T) {
 		},
 		{
 			name: "input order does not change the result (forward)",
-			failures: []ratchet.Failure{
-				{File: marker, Rule: ruleTagged},
-				{File: otherFile, Rule: ruleFont},
-				{File: marker, Rule: ruleMetadata},
+			report: ratchet.Report{
+				Files: []string{marker, otherFile},
+				Failures: []ratchet.Failure{
+					{File: marker, Rule: ruleTagged},
+					{File: otherFile, Rule: ruleFont},
+					{File: marker, Rule: ruleMetadata},
+				},
 			},
-			expected: []string{ruleTagged, ruleMarkInfo},
+			wantFiles: []string{marker, otherFile},
+			expected:  []string{ruleTagged, ruleMarkInfo},
 			want: []ratchet.Problem{
 				unlisted(otherFile, ruleFont),
 				unlisted(marker, ruleMetadata),
@@ -267,15 +520,85 @@ func TestCheck(t *testing.T) {
 		},
 		{
 			name: "input order does not change the result (reversed)",
-			failures: []ratchet.Failure{
-				{File: marker, Rule: ruleMetadata},
-				{File: otherFile, Rule: ruleFont},
-				{File: marker, Rule: ruleTagged},
+			report: ratchet.Report{
+				Files: []string{otherFile, marker},
+				Failures: []ratchet.Failure{
+					{File: marker, Rule: ruleMetadata},
+					{File: otherFile, Rule: ruleFont},
+					{File: marker, Rule: ruleTagged},
+				},
 			},
-			expected: []string{ruleMarkInfo, ruleTagged},
+			wantFiles: []string{otherFile, marker},
+			expected:  []string{ruleMarkInfo, ruleTagged},
 			want: []ratchet.Problem{
 				unlisted(otherFile, ruleFont),
 				unlisted(marker, ruleMetadata),
+			},
+		},
+		{
+			name:      "a golden missing from the report is a problem",
+			report:    ratchet.Report{Files: []string{marker}},
+			wantFiles: []string{marker, otherFile},
+			want:      []ratchet.Problem{missing(otherFile)},
+		},
+		{
+			name:      "a reported file that is not a golden is a problem",
+			report:    ratchet.Report{Files: []string{marker, "stray.pdf"}},
+			wantFiles: []string{marker},
+			want:      []ratchet.Problem{notGolden("stray.pdf")},
+		},
+		{
+			name:      "an empty wantFiles list is a problem",
+			report:    ratchet.Report{},
+			wantFiles: nil,
+			want:      []ratchet.Problem{"no golden PDF to validate"},
+		},
+		{
+			name: "two identical failures give one problem",
+			report: ratchet.Report{
+				Files: []string{marker},
+				Failures: []ratchet.Failure{
+					{File: marker, Rule: ruleFont},
+					{File: marker, Rule: ruleFont},
+				},
+			},
+			wantFiles: []string{marker},
+			want:      []ratchet.Problem{unlisted(marker, ruleFont)},
+		},
+		{
+			name: "two stale rules and two unlisted failures are sorted by rendered message (forward)",
+			report: ratchet.Report{
+				Files: []string{marker},
+				Failures: []ratchet.Failure{
+					{File: marker, Rule: ruleMetadata},
+					{File: marker, Rule: ruleFont},
+				},
+			},
+			wantFiles: []string{marker},
+			expected:  []string{ruleMarkInfo, ruleTagged},
+			want: []ratchet.Problem{
+				stale(ruleMarkInfo),
+				stale(ruleTagged),
+				unlisted(marker, ruleMetadata),
+				unlisted(marker, ruleFont),
+			},
+		},
+		{
+			name: "two stale rules and two unlisted failures are sorted by rendered message (reversed)",
+			report: ratchet.Report{
+				Files: []string{marker},
+				Failures: []ratchet.Failure{
+					{File: marker, Rule: ruleFont},
+					{File: marker, Rule: ruleMetadata},
+				},
+			},
+			wantFiles: []string{marker},
+			expected:  []string{ruleTagged, ruleMarkInfo},
+			want: []ratchet.Problem{
+				stale(ruleMarkInfo),
+				stale(ruleTagged),
+				unlisted(marker, ruleMetadata),
+				unlisted(marker, ruleFont),
 			},
 		},
 	}
@@ -284,7 +607,7 @@ func TestCheck(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			got := ratchet.Check(tc.failures, tc.expected)
+			got := ratchet.Check(tc.report, tc.wantFiles, tc.expected)
 
 			if diff := cmp.Diff(tc.want, got, cmpopts.EquateEmpty()); diff != "" {
 				t.Errorf("Check() problems mismatch (-want +got):\n%s", diff)
