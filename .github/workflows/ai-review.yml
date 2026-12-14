@@ -28,7 +28,7 @@ jobs:
       pull-requests: read
     # The pin: a commit and its release side by side; Renovate moves both together in a pull request of its
     # own (.github/renovate.json5, CLAUDE.md rule 7).
-    uses: timothymamo/agent-ci/.github/workflows/ai-review.yml@de248708cef1ed173915f18b86238474eff805fe # v0.2.0
+    uses: timothymamo/agent-ci/.github/workflows/ai-review.yml@c247fc5fd63a698476cf9d49f511692eae33dddc # v0.2.1
     # AI_REVIEW_REQUEST_CHANGES is a repository variable: a job that calls a reusable workflow cannot name
     # the ai-review environment, so the environment's variable never reaches this job's vars. Only true, in
     # any letter case (== compares strings case-insensitively), turns change requests on; any other value,
