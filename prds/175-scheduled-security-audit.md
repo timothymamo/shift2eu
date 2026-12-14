@@ -486,19 +486,16 @@ Time and failures:
 
 ### The first run and the schedule (milestone 3)
 
-- [ ] One `workflow_dispatch` run on `main` against the latest release produces, and nothing else:
+- [x] One `workflow_dispatch` run on `main` against the latest release produces, and nothing else:
   - a docs-only PR opened by `shift2eu-audit[bot]` that adds `docs/security/audits/<date>-<run_id>.md`
     and nothing else (the directory link indexes it, issue #280);
   - the draft advisories for its private findings (or none).
 
   No other branch, tag, release, package, comment, setting or new label changes, and no issue is opened
   (no earlier report is merged yet). The PR body records the run's URL.
-  - *Still open:* run 48635250486 opened issues #923 to #935, which this box says no run opens; PR #950
-    (issue #945) fixed the filing of issues for findings the run reports fixed, and the next manual run
-    shows whether the box holds. *(2026-12-14, issue #976: the next manual run, 48779973249 on commit
-    af7c4eca with PR #950, opened its report PR #962, merged 2026-12-13, and no issue. The box stays
-    unticked until the maintainer confirms the rest of "nothing else": its draft advisories, branches,
-    labels and settings are not visible from the repository's history.)*
+  *(2026-12-14, issue #1001: manual run 48779973249 on commit af7c4eca opened only its report PR #962,
+  with one file, and no issue, no comment, no other ref and no release; the maintainer's admin check of
+  2026-12-14 found draft advisories only in the run's window, as the box allows.)*
 - [x] The report states the `main` SHA, the release tag, the tool versions and the model. It lists every
   check with "run", "findings" or "not run (why)", as the publish script derives them (milestone 2).
   *(Run 48635250486's report, `docs/security/audits/2026-12-10-48635250486.md`, merged as PR #922: its
