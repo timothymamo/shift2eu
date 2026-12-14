@@ -225,6 +225,11 @@ jobs:
       # pinned bash image with docker, in a container with no network.
       - name: Inventory scripts under bash 3.2
         run: make test-bash32
+      # Every golden PDF against PDF/UA-1 (PRD #891, docs/adr/0058): make test-pdfua runs mk/shift2eu.mk's
+      # pinned veraPDF image with docker, in a container with no network and the PDFs mounted read-only, and
+      # fails on a rule test/pdfua/expected-failures.txt does not name or a listed rule no golden fails.
+      - name: PDF/UA-1 check of the golden PDFs
+        run: make test-pdfua
       # make check's infra-check (issue #422): the OpenTofu release infra/tofu.yaml pins, checked by
       # dev/tofu.sh against its linux_amd64 SHA-256 before it runs, and the provider against
       # each applied root's .terraform.lock.hcl (today infra/site's). No credential; the tests mock the

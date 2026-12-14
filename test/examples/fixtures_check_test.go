@@ -65,6 +65,11 @@ var realDataAllowList = []allowListEntry{
 		why:   "socat's Debian package version (1.8.0.0-4) in the frozen shape issue #847's record step had before the runner root was anchored, no address",
 	},
 	{
+		file:  "ci/pdfuacheck/internal/ratchet/testdata/report.json",
+		value: "7.21.4.1",
+		why:   "ISO 14289-1's clause 7.21.4.1 (font embedding) in a veraPDF report fixture (PRD #891), a clause number, no address",
+	},
+	{
 		file:  "docs/guide/verify-releases.md",
 		value: "www.shift2eu.com",
 		why:   "the project's own site (PRD #297), which the guide tells users to type",

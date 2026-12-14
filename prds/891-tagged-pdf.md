@@ -1,7 +1,9 @@
 # PRD #891: A tagged, accessible PDF report
 
-**Status:** Accepted; the maintainer took every recommendation on 2026-12-05 (see *Decisions*). No
-milestone started.
+**Status:** Accepted; the maintainer took every recommendation on 2026-12-05 (see *Decisions*). Milestone 1
+(the validator, `make test-pdfua`,
+[ADR 0058](../docs/adr/0058-validate-the-pdf-report-with-a-pinned-verapdf.md)) is done in its PR;
+milestones 2 and 3 are not started.
 **Issue:** #891 (supersedes issue #831, which PRD #584 milestone 3 filed; the PR that completes this PRD
 closes both)
 
@@ -218,22 +220,24 @@ as PRD #584 did.
   add a constant of about 50 to 70 KB to every PDF (`report-empty`, 13,440 bytes, to about 70 KB). The
   500-resource PDF of ADR 0049's measurement, 1.6 MB, would grow to about 2.5 to 3 MB. It is made and
   saved locally, and no budget limits it (ADR 0049, *Compression*).
-- **CI time.** One veraPDF container run over twelve PDFs: the image pull (cached on the runner after
-  the first run) and a few seconds per file.
+- **CI time.** One veraPDF container run over twelve PDFs: the ~57 MB image pull and a few seconds per
+  file. GitHub-hosted runners keep no image cache, so every Test job pulls the image from Docker Hub and
+  depends on its availability and pull rate limit; a failed pull fails the job (it fails closed), and the
+  digest keeps the image's integrity.
 
 ## Acceptance criteria
 
 ### Milestone 1: the validator
 
-- [ ] `make test-pdfua` runs the pinned veraPDF image's PDF/UA-1 profile with no network over every
+- [x] `make test-pdfua` runs the pinned veraPDF image's PDF/UA-1 profile with no network over every
   golden PDF of `pdfreport` and of `test/e2e`. It passes on `main`'s PDFs with an expected-failure list
   holding exactly the rules today's untagged PDF fails.
-- [ ] Given a golden that fails a rule outside the list, `make test-pdfua` exits non-zero and names the
+- [x] Given a golden that fails a rule outside the list, `make test-pdfua` exits non-zero and names the
   file and the rule. Given a listed rule that no golden fails any more, it exits non-zero and says to
   remove it from the list.
-- [ ] The image is pinned by tag and digest with a `# renovate: datasource=docker depName=verapdf/cli`
+- [x] The image is pinned by tag and digest with a `# renovate: datasource=docker depName=verapdf/cli`
   comment, and CI's Test job runs `make test-pdfua`.
-- [ ] Without docker or nerdctl, the target says so and exits non-zero, as `test-bash32` does.
+- [x] Without docker or nerdctl, the target says so and exits non-zero, as `test-bash32` does.
 
 ### Milestone 2: the tagged PDF
 
@@ -277,7 +281,7 @@ as PRD #584 did.
 
 Each milestone ships as one PR, in dependency order.
 
-1. [ ] **The validator** (size: small). `make test-pdfua`, the pinned veraPDF image, the expected-failure
+1. [x] **The validator** (size: small). `make test-pdfua`, the pinned veraPDF image, the expected-failure
    list from today's PDFs, and the CI step. A new ADR, *Validate the PDF report with a pinned veraPDF*,
    records the pin, the licence and the list's ratchet. No product change. This milestone first makes
    today's failures visible, so milestones 2 and 3 can show their progress as a shrinking list.
