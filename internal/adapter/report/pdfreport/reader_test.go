@@ -414,6 +414,9 @@ type pdfContent struct {
 	// MCIDs lists the marked-content identifiers a page's tagged sequences open
 	// with, in content-stream order.
 	MCIDs []int
+	// BDCPropertyNames holds every name of every BDC property-list dictionary,
+	// so the banned-name scan covers the marked-content operands too.
+	BDCPropertyNames map[string]bool
 }
 
 // pdfPage is one page of the page tree: what its content stream draws.
@@ -425,6 +428,7 @@ type pdfPage struct {
 	shapes           []pdfShape
 	colours          []pdfRGB
 	mcids            []int
+	bdcNames         map[string]bool
 	structParents    int
 	hasStructParents bool
 	tabs             string
@@ -445,12 +449,13 @@ type testPDF struct {
 // pdfStructTree is the file's structure tree: its root object, every structure
 // element, the ParentTree's number tree and the root's children.
 type pdfStructTree struct {
-	rootNum       int
-	root          pdfDict
-	parentTreeNum int
-	parentNums    map[int][]int
-	elems         map[int]*pdfStructElem
-	top           []pdfStructKid
+	rootNum           int
+	root              pdfDict
+	parentTreeNum     int
+	parentTreeNextKey int
+	parentNums        map[int][]int
+	elems             map[int]*pdfStructElem
+	top               []pdfStructKid
 }
 
 // pdfStructElem is one /StructElem object: its role, parent, page, attributes
@@ -1117,13 +1122,14 @@ func parsePageTree(tb testing.TB, file *testPDF) {
 		drawn := parseContentStream(index, content.stream)
 
 		pageRead := &pdfPage{
-			num:     kid.ref,
-			content: contents,
-			runs:    drawn.Runs,
-			rules:   drawn.Rules,
-			shapes:  drawn.Shapes,
-			colours: drawn.Colours,
-			mcids:   drawn.MCIDs,
+			num:      kid.ref,
+			content:  contents,
+			runs:     drawn.Runs,
+			rules:    drawn.Rules,
+			shapes:   drawn.Shapes,
+			colours:  drawn.Colours,
+			mcids:    drawn.MCIDs,
+			bdcNames: drawn.BDCPropertyNames,
 		}
 
 		if value, ok := page.dict.get("StructParents"); ok {
@@ -1202,6 +1208,8 @@ func parseStructTree(tb testing.TB, file *testPDF) {
 		tb.Fatalf("pdf: the structure tree root's /ParentTree is %s, want a dictionary or a reference", kindName(parentValue.kind))
 	}
 
+	tree.parentTreeNextKey = rootObj.dict.mustNumber(tb, "the structure tree root", "ParentTreeNextKey")
+
 	nums := parentDict.mustArray(tb, "the ParentTree", "Nums")
 	if len(nums)%2 != 0 {
 		tb.Fatalf("pdf: the ParentTree's /Nums holds %d entries, want key/value pairs", len(nums))
@@ -1279,16 +1287,9 @@ func parseStructElem(tb testing.TB, obj *pdfObject) *pdfStructElem {
 	owner := fmt.Sprintf("structure element %d", obj.num)
 
 	elem := &pdfStructElem{
-		num:  obj.num,
-		role: dict.mustName(tb, owner, "S"),
-	}
-
-	if value, ok := dict.get("P"); ok {
-		if value.kind != pdfValueRef {
-			tb.Fatalf("pdf: %s's /P is %s, want an indirect reference", owner, kindName(value.kind))
-		}
-
-		elem.parent = value.ref
+		num:    obj.num,
+		role:   dict.mustName(tb, owner, "S"),
+		parent: dict.mustRef(tb, owner, "P"),
 	}
 
 	if value, ok := dict.get("Pg"); ok {
@@ -1478,6 +1479,10 @@ func parseContentStream(page int, stream []byte) pdfContent {
 					lexer.fail("the content stream shows text before it selects a font")
 				}
 
+				if len(marked) == 1 && marked[0].artifact && !marked[0].pagination {
+					lexer.fail("the content stream shows text inside an /Artifact BMC sequence, but only a pagination artifact (/Artifact << /Type /Pagination >> BDC) may hold text: shapes are the only /Artifact BMC")
+				}
+
 				text, err := decodeWinAnsi(operands[0].str)
 				if err != nil {
 					lexer.fail("%v", err)
@@ -1507,10 +1512,20 @@ func parseContentStream(page int, stream []byte) pdfContent {
 				props := operands[1].dict
 				seq := markedSeq{tag: tag}
 
+				if content.BDCPropertyNames == nil {
+					content.BDCPropertyNames = make(map[string]bool)
+				}
+
+				collectValueNames(operands[1], content.BDCPropertyNames)
+
 				if tag == "Artifact" {
 					typ, ok := props.get("Type")
 					if !ok || typ.kind != pdfValueName || typ.name != "Pagination" {
 						lexer.fail("the content stream opens /Artifact with BDC without << /Type /Pagination >>")
+					}
+
+					if len(props.entries) != 1 {
+						lexer.fail("the content stream opens /Artifact with BDC holding %d entries, want exactly << /Type /Pagination >>", len(props.entries))
 					}
 
 					seq.artifact = true
@@ -1519,6 +1534,10 @@ func parseContentStream(page int, stream []byte) pdfContent {
 					mcid, ok := props.get("MCID")
 					if !ok || mcid.kind != pdfValueInteger || mcid.num < 0 {
 						lexer.fail("the content stream opens /%s with BDC without a non-negative integer /MCID", tag)
+					}
+
+					if len(props.entries) != 1 {
+						lexer.fail("the content stream opens /%s with BDC holding %d entries, want exactly << /MCID n >>", tag, len(props.entries))
 					}
 
 					seq.mcid = mcid.num
@@ -1879,7 +1898,7 @@ func buildTaggedMinimalPDF(tb testing.TB) []byte {
 		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
 		fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(content), content),
 		"<< /Title (shift2eu migration assessment) >>",
-		"<< /Type /StructTreeRoot /K [8 0 R 9 0 R] /ParentTree 10 0 R >>",
+		"<< /Type /StructTreeRoot /K [8 0 R 9 0 R] /ParentTree 10 0 R /ParentTreeNextKey 1 >>",
 		"<< /Type /StructElem /S /H1 /P 7 0 R /Pg 3 0 R /K 0 >>",
 		"<< /Type /StructElem /S /P /P 7 0 R /K << /Type /MCR /MCID 1 /Pg 3 0 R >> >>",
 		"<< /Nums [0 [8 0 R 9 0 R]] >>",
@@ -1927,6 +1946,9 @@ func TestReaderRejectsMalformedMarkedContent(t *testing.T) {
 		{name: "an unclosed BDC", stream: "/H1 << /MCID 0 >> BDC", want: "no EMC"},
 		{name: "a tagged BDC without /MCID", stream: "/P << >> BDC EMC", want: "without a non-negative integer /MCID"},
 		{name: "an Artifact BDC without /Type /Pagination", stream: "/Artifact << >> BDC EMC", want: "/Type /Pagination"},
+		{name: "a tagged BDC with an extra property", stream: "/P << /MCID 0 /ActualText (x) >> BDC EMC", want: "want exactly << /MCID n >>"},
+		{name: "an Artifact BDC with an extra property", stream: "/Artifact << /Type /Pagination /Alt (x) >> BDC EMC", want: "want exactly << /Type /Pagination >>"},
+		{name: "a text run inside an Artifact BMC", stream: "/Artifact BMC BT /F1 9 Tf 1 0 0 1 50 700 Tm (x) Tj ET EMC", want: "only a pagination artifact"},
 		{name: "a non-Artifact BMC", stream: "/P BMC EMC", want: "marks only /Artifact with BMC"},
 		{name: "a nested tagged BDC", stream: "/P << /MCID 0 >> BDC /P << /MCID 1 >> BDC EMC EMC", want: "nests the marked-content sequence"},
 		{name: "a tagged BDC nested in an artifact", stream: "/Artifact BMC /P << /MCID 0 >> BDC EMC EMC", want: "nests the marked-content sequence"},

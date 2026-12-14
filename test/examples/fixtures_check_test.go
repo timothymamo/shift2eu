@@ -166,6 +166,8 @@ var realDataAllowList = []allowListEntry{
 	pdfBannerAddress("internal/adapter/report/pdfreport/testdata/report-workloads.golden.pdf"),
 	pdfBannerAddress("test/e2e/testdata/assess-all.pdf.golden"),
 	pdfBannerAddress("test/e2e/testdata/assess-ovhcloud.pdf.golden"),
+	pdfBannerAddress("test/e2e/testdata/assess-all.pdf.structure.golden"),
+	pdfBannerAddress("test/e2e/testdata/assess-ovhcloud.pdf.structure.golden"),
 	pdfBannerAddress("internal/adapter/report/pdfreport/testdata/comparison-hostile.structure.golden"),
 	pdfBannerAddress("internal/adapter/report/pdfreport/testdata/comparison-three.structure.golden"),
 	pdfBannerAddress("internal/adapter/report/pdfreport/testdata/comparison-two.structure.golden"),

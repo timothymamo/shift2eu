@@ -27,12 +27,13 @@ const (
 )
 
 // pdfContentOperators is the writer's fixed content-stream operator table: each
-// operator with the operands it takes, exactly ADR 0049's amended set of sixteen
-// (q Q h f S BT ET w rg RG re m l Tf Tm Tj). The tests pin it so that a writer
-// cannot slip in an operator of its own: no graphics state dictionary (gs), no
-// XObject (Do), no inline image (BI), no clipping, curve, dash or other colour
-// operator, and none of the other text operators. Milestone 1's grey G is gone:
-// RG strokes the palette's colours.
+// operator with the operands it takes, exactly ADR 0049's amended set of nineteen
+// (q Q h f S BT ET w rg RG re m l Tf Tm Tj with no operands beyond the operands
+// named, plus BDC taking a name and a property-list dictionary, BMC a name, and
+// EMC no operand). The tests pin it so that a writer cannot slip in an operator
+// of its own: no graphics state dictionary (gs), no XObject (Do), no inline image
+// (BI), no clipping, curve, dash or other colour operator, and none of the other
+// text operators. Milestone 1's grey G is gone: RG strokes the palette's colours.
 //
 // Operands are integers (re, Tf's size and Tm), decimals (w, rg, RG, m and l),
 // literal strings (Tj) and font resource names (Tf), and the reader checks each
@@ -361,8 +362,8 @@ func checkInfo(tb testing.TB, file *testPDF) {
 
 // checkBannedNames checks that no name of any dictionary, outside a string, is
 // one of the names that would make a reader act on the file or name varying
-// metadata. A value that merely spells one of them inside a string is no
-// finding.
+// metadata. It scans the BDC property-list operands of every content stream
+// too. A value that merely spells one of them inside a string is no finding.
 func checkBannedNames(tb testing.TB, file *testPDF) {
 	tb.Helper()
 
@@ -371,6 +372,12 @@ func checkBannedNames(tb testing.TB, file *testPDF) {
 
 	for _, obj := range file.order {
 		collectNames(obj.dict, names)
+	}
+
+	for _, page := range file.pages {
+		for name := range page.bdcNames {
+			names[name] = true
+		}
 	}
 
 	for _, banned := range pdfBannedNames {
@@ -1637,15 +1644,16 @@ var operatorWords = map[pdfValueKind]string{
 
 // TestContentStreamOperatorTableIsTheADRs pins the operator table's keys and
 // operand shapes against ADR 0049's amended set, which is exactly what the writer
-// may emit: sixteen operators, no more and no fewer, and the two number kinds
-// kept apart.
+// may emit: nineteen operators (ADR 0049's sixteen plus BDC, BMC and EMC), no
+// more and no fewer, and the two number kinds kept apart.
 //
 // Criterion (PRD #584 milestone 1b, Unit): the test-only reader's operator table
 // is exactly ADR 0049's amended set, each with its operand shape, and nothing
-// else: BT, ET, q, Q, f, S and h with no operand; Tf with a font resource name
-// and an integer; Tm with six integers; Tj with a literal string; re with four
-// integers; w with one decimal; rg and RG with three decimals; m and l with two
-// decimals. G, milestone 1's grey operator, is gone.
+// else: BT, ET, q, Q, f, S, h and EMC with no operand; Tf with a font resource
+// name and an integer; Tm with six integers; Tj with a literal string; re with
+// four integers; w with one decimal; rg and RG with three decimals; m and l with
+// two decimals; BDC with a name and a property-list dictionary; BMC with a name.
+// G, milestone 1's grey operator, is gone.
 func TestContentStreamOperatorTableIsTheADRs(t *testing.T) {
 	t.Parallel()
 
@@ -1956,9 +1964,10 @@ func checkTaggedPages(tb testing.TB, file *testPDF) {
 }
 
 // checkMarkedContent checks that every text-showing operator is inside exactly
-// one marked-content sequence, that every shape is inside an /Artifact
-// sequence, and that the page's sequences are balanced and unnested (the reader
-// refuses unbalanced or nested sequences).
+// one marked-content sequence, that every text run inside an artifact is in a
+// pagination artifact (/Artifact << /Type /Pagination >> BDC), that every shape
+// is inside an /Artifact sequence, and that the page's sequences are balanced
+// and unnested (the reader refuses unbalanced or nested sequences).
 func checkMarkedContent(tb testing.TB, file *testPDF) {
 	tb.Helper()
 
@@ -1966,11 +1975,14 @@ func checkMarkedContent(tb testing.TB, file *testPDF) {
 		for _, run := range page.runs {
 			switch {
 			case run.Artifact:
-				// Decoration is marked as an artifact.
+				if !run.Pagination {
+					tb.Errorf("pdf: page %d draws the text %s inside an /Artifact sequence that is not a pagination artifact: text artifacts must be /Artifact << /Type /Pagination >> BDC, and shapes are the only /Artifact BMC",
+						index+1, shortened(run.Text))
+				}
 			case run.HasMCID && run.Tag != "" && run.Tag != "Artifact":
 				// Tagged content, inside a /<Tag> << /MCID n >> BDC sequence.
 			default:
-				tb.Errorf("pdf: page %d draws the text %s outside any marked-content sequence: every text-showing operator must be inside a /<Tag> << /MCID n >> BDC ... EMC sequence or an /Artifact sequence",
+				tb.Errorf("pdf: page %d draws the text %s outside any marked-content sequence: every text-showing operator must be inside a /<Tag> << /MCID n >> BDC ... EMC sequence or a pagination artifact",
 					index+1, shortened(run.Text))
 			}
 		}
@@ -1984,20 +1996,16 @@ func checkMarkedContent(tb testing.TB, file *testPDF) {
 	}
 }
 
-// standardStructTypes is the set of standard structure types of ISO 32000-1,
-// Table 333: a tagged PDF may not use a private type without a role map, and the
-// PRD fixes standard types only, so no /RoleMap is written.
-var standardStructTypes = map[string]bool{
-	"Document": true, "Part": true, "Art": true, "Sect": true, "Div": true,
-	"BlockQuote": true, "Caption": true, "TOC": true, "TOCI": true, "Index": true,
-	"NonStruct": true, "Private": true, "P": true, "H": true,
-	"H1": true, "H2": true, "H3": true, "H4": true, "H5": true, "H6": true,
+// writerStructTypes is the fixed set of structure types the writer emits:
+// Document, P, H1 to H3, L, LI, Lbl, LBody, Table, TR, TH, TD and Span. A tagged
+// PDF may not use a private type without a role map, and the PRD fixes these
+// standard types only, so no /RoleMap is written.
+var writerStructTypes = map[string]bool{
+	"Document": true, "P": true,
+	"H1": true, "H2": true, "H3": true,
 	"L": true, "LI": true, "Lbl": true, "LBody": true,
 	"Table": true, "TR": true, "TH": true, "TD": true,
-	"THead": true, "TBody": true, "TFoot": true,
-	"Span": true, "Quote": true, "Note": true, "Reference": true, "BibEntry": true,
-	"Code": true, "Link": true, "Annot": true, "Ruby": true, "Warichu": true,
-	"Figure": true, "Formula": true, "Form": true,
+	"Span": true,
 }
 
 // checkStructureTree checks the structure tree's invariants: standard types and
@@ -2027,6 +2035,11 @@ func checkStructureTree(tb testing.TB, file *testPDF) {
 
 	if len(tree.elems) == 0 {
 		tb.Fatalf("pdf: the structure tree holds no /StructElem objects")
+	}
+
+	if tree.parentTreeNextKey != len(file.pages) {
+		tb.Errorf("pdf: the structure tree root's /ParentTreeNextKey is %d, want the page count %d",
+			tree.parentTreeNextKey, len(file.pages))
 	}
 
 	pageByObj := make(map[int]int, len(file.pages))
@@ -2060,9 +2073,9 @@ func checkStructureTree(tb testing.TB, file *testPDF) {
 	headingSeen := false
 	previousLevel := 0
 
-	var walk func(kid pdfStructKid, depth int)
+	var walk func(kid pdfStructKid, depth, expectedParent int)
 
-	walk = func(kid pdfStructKid, depth int) {
+	walk = func(kid pdfStructKid, depth, expectedParent int) {
 		if !kid.isElem {
 			return
 		}
@@ -2082,8 +2095,13 @@ func checkStructureTree(tb testing.TB, file *testPDF) {
 
 		visited[elem.num] = true
 
-		if !standardStructTypes[elem.role] {
-			tb.Errorf("pdf: structure element %d has the non-standard type /%s", elem.num, elem.role)
+		if elem.parent != expectedParent {
+			tb.Errorf("pdf: structure element %d (/%s) has /P %d, want its actual parent %d",
+				elem.num, elem.role, elem.parent, expectedParent)
+		}
+
+		if !writerStructTypes[elem.role] {
+			tb.Errorf("pdf: structure element %d has the type /%s, outside the writer's fixed set (Document, P, H1 to H3, L, LI, Lbl, LBody, Table, TR, TH, TD, Span)", elem.num, elem.role)
 		}
 
 		if elem.role == "H" {
@@ -2124,13 +2142,13 @@ func checkStructureTree(tb testing.TB, file *testPDF) {
 
 		for _, child := range elem.kids {
 			if child.isElem {
-				walk(child, depth+1)
+				walk(child, depth+1, elem.num)
 			}
 		}
 	}
 
 	for _, kid := range tree.top {
-		walk(kid, 0)
+		walk(kid, 0, tree.rootNum)
 	}
 
 	if len(visited) != len(tree.elems) {
@@ -2223,6 +2241,13 @@ func checkStructureTree(tb testing.TB, file *testPDF) {
 			if len(refs[run.MCID]) != 1 {
 				tb.Errorf("pdf: page %d draws the text %s with MCID %d, which is in %d structure elements, want exactly one",
 					pageIndex+1, shortened(run.Text), run.MCID, len(refs[run.MCID]))
+
+				continue
+			}
+
+			if elem := tree.elems[refs[run.MCID][0]]; elem != nil && run.Tag != elem.role {
+				tb.Errorf("pdf: page %d draws the text %s inside /%s, but MCID %d belongs to structure element %d (/%s): every content-stream BDC tag must equal its element's /S",
+					pageIndex+1, shortened(run.Text), run.Tag, run.MCID, elem.num, elem.role)
 			}
 		}
 	}
@@ -2335,9 +2360,12 @@ func checkTableElem(tb testing.TB, tree *pdfStructTree, elem *pdfStructElem) {
 
 			if cell.role == "TH" {
 				scope, ok := structElemScope(cell)
-				if !ok {
+				switch {
+				case !ok:
 					tb.Errorf("pdf: the /TH cell %d has no /Scope attribute", cell.num)
-				} else if scope != "Column" && scope != "Row" {
+				case rowIndex == 0 && scope != "Column":
+					tb.Errorf("pdf: the header-row /TH cell %d has /Scope /%s, want /Column", cell.num, scope)
+				case scope != "Column" && scope != "Row":
 					tb.Errorf("pdf: the /TH cell %d has /Scope /%s, want /Column or /Row", cell.num, scope)
 				}
 			}
