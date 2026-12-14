@@ -490,8 +490,11 @@ the switch on the host) are milestone 2.
       with the `edit` rules of round 3 below;
     - a quoted git word or `config` subcommand, which bash unquotes before git reads it:
       `Bash(*git" *config*)`, `Bash(*git' *config*)` (`"/usr/bin/git" config ...`, `'git' config ...`),
-      `Bash(*git *"config"*)` and `Bash(*git *'config'*)`; a quote or a backslash inside the key
-      (`core.hooks""Path`, `core\.hooksPath`) is already refused, since the fragment rules' stars read it;
+      `Bash(*git *"config"*)` and `Bash(*git *'config'*)`; a quote or a backslash inside the key is refused
+      only where it falls outside a fragment, since the fragment rules' stars read the text between fragments
+      (`core.hooks""Path` and `core\.hooksPath` match `*ooks* *`), and not where it splits a fragment
+      (`core.hoo''ksPath`): round 4 below refuses an empty quote pair anywhere on a `git ... config` line, and a
+      backslash inside a fragment (`core.hoo\ksPath`) stays out of reach in Claude;
     - the shell writers of the files, mirroring the `~/.gitconfig` rules of issue #978:
       `Bash(*>*.git/*config*)`, `Bash(*tee *.git/*config*)`, `Bash(*cp *.git/*config*)`,
       `Bash(*mv *.git/*config*)`, `Bash(*install *.git/*config*)`, `Bash(*sed *-i*.git/*config*)`,
@@ -501,8 +504,10 @@ the switch on the host) are milestone 2.
     same range:
     - git's editor named as a word, not as a fragment, so a key or a value that only holds `edit` stays allowed
       (`git config user.name editor`, `git config --get core.editor`): `Bash(*git *config edit*)` (the `edit`
-      subcommand right after `config`), `Bash(*git *config * edit)` and `Bash(*git *config * edit *)` (`edit`
-      behind options and their operands: `--local edit`, `-f .git/config edit`) and `Bash(*git *config *--edit*)`;
+      subcommand right after `config`, `git config edit --local`: git takes `edit` only as the first word after
+      `config` and rejects `git config --local edit`), `Bash(*git *config * edit)` and
+      `Bash(*git *config * edit *)` (an `edit` word later on the line, which refuses more than git runs) and
+      `Bash(*git *config *--edit*)` (`--edit` behind options: `--local --edit`, `-f .git/config --edit`);
       they replace round 2's `Bash(*git *config *edit*)`;
     - every section rename, `Bash(*git *config *rename-section*)` (`--rename-section` and the `rename-section`
       subcommand): writing `x.external` and renaming `x` to `diff` sets `diff.external` with no fragment rule
@@ -510,20 +515,40 @@ the switch on the host) are milestone 2.
     - the programs a fetch or a push starts: `Bash(*git *config *ore.*it*roxy* *)` (`core.gitProxy`),
       `Bash(*git *config *rotocol* *)` (`protocol.ext.allow`, `protocol.allow`, which let an `ext::` URL run its
       command), `Bash(*git *config *nstead* *)` (`url.<base>.insteadOf`, `pushInsteadOf`, which rewrite the next
-      fetch's URL into one), `Bash(*git *config *ploadpack* *)` and `Bash(*git *config *eceivepack* *)`
-      (`remote.<name>.uploadpack`, `receivepack`);
+      fetch's URL into one), `Bash(*git *config *pload*ack* *)` and `Bash(*git *config *eceive*ack* *)`
+      (`remote.<name>.uploadpack`, `receivepack`, and since round 4 the camelCase `uploadPack` and `receivePack`
+      git reads alike, which round 3's `*ploadpack*` and `*eceivepack*` missed);
     - a remote whose URL runs a program: `Bash(*git *remote *set-url*)` and `Bash(*git *remote *add *)` refuse
       every `git remote set-url` (`--push` too) and `git remote add`, not only an `ext::` URL, since a rule
       ending in `ext::*` is the `:*` prefix form, whose star inside the prefix the permissions docs leave
-      unsettled (`TestClaudeSettingsDenyListPrefixFormHoldsNoStar`); pi refuses only the `ext::` URL.
+      unsettled (`TestClaudeSettingsDenyListPrefixFormHoldsNoStar`); pi refused only the `ext::` URL until round 4.
+  - Since the audit and review of round 3 (round 4 of the issue), after `Bash(*git *remote *add *)` in the same
+    range:
+    - an empty quote pair anywhere on a `git ... config` line, which bash removes before git reads the key or the
+      verb: `Bash(*git *config *''*)` and `Bash(*git *config *""*)` (`proto''col.ext.allow`, `inst''eadOf`,
+      `upload''pack`, `core.hoo""ksPath`, `core.ed''itor`, `core.fsmon''itor`, `e''dit`, `--e''dit`,
+      `--rename''-section`);
+    - a write of the remote's URL, which the next fetch or push runs (an `ext::` URL):
+      `Bash(*git *config *emote.*rl* *)` (`remote.<name>.url` and `pushurl`, `Url` and `pushUrl` too); a read without a value,
+      `git config --get remote.origin.url`, stays allowed;
+    - a quoted verb word: `Bash(*git *config *edit'*)`, `Bash(*git *config *edit"*)` (`'edit'`, `"edit"`),
+      `Bash(*git *config *rename'*)` and `Bash(*git *config *rename"*)` (`'rename'-section`); `'rename-section'`
+      is already the `*rename-section*` rule's;
+    - an abbreviated long option, since git takes any unambiguous prefix of one: `Bash(*git *config *--ed*)`
+      (`--ed`, `--edi`) and `Bash(*git *config *--ren*)` (`--ren`, `--rename-sec`).
     `TestProjectClaudeSettingsDeniesTheRepoGitConfigBashRules` pins the whole range, both ways.
   - pi reads the same keys in `.pi/deny-env-printing.json`: `patterns[75]` gains `core.gitProxy`, every key ending
-    `.editor` (`sequence.editor` included), `protocol.*`, `url.*.insteadOf` and `pushInsteadOf`, and
-    `remote.*.uploadpack` and `receivepack`; `patterns[76]` (a quote or a backslash in the key) now wants the blank
-    and the value only a write has, so `git config --get-regexp 'core\.hooksPath'` stays allowed; `patterns[77]`
-    reads the editor and the section rename behind options and their operands (`git config --local edit`,
-    `git config -f .git/config --edit`, `--rename-section`, `rename-section`); and `patterns[81]` refuses
-    `git remote add` or `set-url` with an `ext::` URL.
+    `.editor` (`sequence.editor` included), `protocol.*`, `url.*.insteadOf` and `pushInsteadOf`,
+    `remote.*.uploadpack` and `receivepack`, and since round 4 `remote.*.url` and `pushurl` (a read without a value
+    stays allowed, since the pattern wants the value after the key) and a quoted key read to its closing quote, so a
+    subsection holding a blank (`"url.ext::sh -c touch x.insteadOf"`, `"remote.a b.uploadpack"`) ends in one of
+    the keys' last words; `patterns[76]` (a quote or a backslash in the key) now wants the blank and the value only
+    a write has, so `git config --get-regexp 'core\.hooksPath'` stays allowed; `patterns[77]` reads the editor and
+    the section rename behind options (`git config edit --local`, `git config --local --edit`,
+    `git config -f .git/config --edit`, `--rename-section`, `rename-section`), and since round 4 with a quote or a
+    backslash anywhere in the verb word (`'edit'`, `e''dit`, `e\dit`, `'rename'-section`, `--rename''-section`)
+    and abbreviated (`--ed`, `--edi`, `--ren`, `--rename-sec`); and `patterns[81]` refuses every `git remote add`
+    or `set-url` since round 4, as Claude does, where it refused only an `ext::` URL before.
   - The file tools: `Edit(//**/.git/config)`, `Edit(//**/.git/config.worktree)` and
     `Edit(//**/.git/worktrees/*/config.worktree)`. The `//` makes each an absolute pattern: Claude Code reads a
     Read or Edit pattern with no leading `/`, `//` or `~/` as relative to the working directory (the permissions
@@ -546,11 +571,21 @@ the switch on the host) are milestone 2.
     (`cp f .scratch/ && cat .git/config`, `git log > .scratch/out && cat .git/config`), and the redirect rule
     refusing an unrelated write under a `.git/` path (`cat x > ../.git/configs.md`); a value of exactly `edit`
     (`git config user.name edit`) and a read with an `edit` operand (`git config --get-regexp edit`); every
-    `git remote add` and `set-url` in Claude; and in pi a `git config --get` of an `.editor` key or of a
-    `protocol.`, `url.` or `remote.` key with anything after it, as for the other keys.
+    `git remote add` and `set-url`, in both agents since round 4 (`git remote add upstream https://...` included);
+    a text or log search that holds `git config` and a key fragment followed by a word
+    (`rg 'git config protocol' docs`, `git log -S 'git config protocol.ext'`); since round 4 in Claude, an empty
+    quote pair anywhere on a `git ... config` line, a value given as `''` or `""` included
+    (`git config user.name ''`), a `--ed` or `--ren` anywhere after `config`, a word ending `edit'`, `edit"`,
+    `rename'` or `rename"`, and a `remote.` followed by `rl` and a later blank
+    (`git config --get remote.origin.url && echo x`); and in pi a `git config --get` of an `.editor` key or of a `protocol.`, `url.`
+    or `remote.` key with anything after it, as for the other keys, a quoted key with anything after it whose last
+    word is one of the keys' last words (`path`, `command`, `allow`, `url` and the others), and a `config` verb word
+    starting `--ren` or `--ed`.
   - Out of reach: an all-capital key (`CORE.HOOKSPATH`) or one with a capital inside a fragment
     (`core.hOoksPath`, `core.hookSPath`): Claude Code's matcher compares letters exactly, where pi's pattern reads
-    every case; the same for a capitalised path (`.GIT/CONFIG` on a case-insensitive file system); `pager.<cmd>`,
+    every case; beside it, a backslash inside a fragment or a verb word in Claude (`core.hoo\ksPath`, `e\dit`),
+    which bash removes and Claude Code's matcher reads as a letter, where pi reads it; the same for a capitalised
+    path (`.GIT/CONFIG` on a case-insensitive file system); `pager.<cmd>`,
     `core.askPass` and `merge.<driver>.driver`, in both agents: a pager runs only when git writes to a terminal,
     which the agents' git never does, `core.askPass` only when git prompts for a credential, and a merge driver only
     for a path a `.gitattributes` line names, a tracked file the diff shows; other keys not named here;
@@ -559,3 +594,11 @@ the switch on the host) are milestone 2.
     (`co"nfig"`, `co\nfig`); and a hard
     link to the file written with the file tools (pi compares no inode for these files either). The boundary
     stays agents-host: a per-role clone or a root-owned configuration.
+  - The principle, since round 4 the last round that chases a spelling: these refusals are a second layer that
+    matches a command's text, not what the shell makes of it. A determined shell spelling stays out of reach of
+    both agents: a backslash in Claude, a key or a verb held in a variable, `eval`, a here-string, more than eight
+    options in pi (`patterns[77]`'s and the shared prefix's `{0,8}` bound, ADR 0044), a `-c` given per command
+    (`git -c core.hooksPath=... <cmd>`, which changes nothing shared but runs for that command). A gap of that kind
+    found later is recorded here, not chased with another rule. The gate is the maintainer's review and merge of
+    every pull request, and the agents-host notes, where a per-role clone or a root-owned configuration closes the
+    shared file itself.
