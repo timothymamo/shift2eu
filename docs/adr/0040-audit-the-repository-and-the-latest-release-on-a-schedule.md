@@ -669,8 +669,8 @@ entry point; the core adds:
   At this writing, gitleaks v8.30.1, the version the audit pins: its bundled `age-secret-key` rule reads
   only the legacy form, `AGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}`; check it on every bump
   of the pin. The workflow's history scan and its stdin scan of the result pass the repository's
-  `dev/gitleaks.toml`, which adds the post-quantum form and leaves the legacy form to the bundled rule
-  (issue #975, see "Amendment: every gitleaks run passes dev/gitleaks.toml"); the publish program's own
+  `dev/gitleaks.toml`, which adds post-quantum keys in any case and lower-case legacy keys; upper-case
+  legacy keys stay with gitleaks' default rule (issue #975, see "Amendment: every gitleaks run passes dev/gitleaks.toml"); the publish program's own
   gitleaks scans run with no `--config` by decision, so for the
   texts it renders the age pattern above, which runs over every one of them first, is the rule that names
   the post-quantum form.
@@ -5663,7 +5663,10 @@ with the keywords `age-secret-key-pq-` and `age-secret-key-1`. It names the post
 lower-case legacy form: the default `age-secret-key` rule is case-sensitive, and Bech32 is not, so a lower-case
 legacy key is the same key once upper-cased and no default rule reports it (mixed case is not valid Bech32).
 Upper-case legacy keys stay with the default rule, so each key is one finding and one `.gitleaksignore`
-fingerprint, not two (a rule matching the upper-case legacy form too made every such key a double finding). It holds no allowlist, no `disabledRules` and no path, so it can only add findings (test/lint,
+fingerprint, not two (a rule matching the upper-case legacy form too made every such key a double finding).
+A mixed-case legacy key (`Age-Secret-Key-1` and an upper-case body, say) matches neither rule; it is not valid
+Bech32, but upper-casing it recovers the key, and that gap is accepted, because RE2 has no lookahead to exclude only
+the all-upper-case form from a case-insensitive legacy branch. It holds no allowlist, no `disabledRules` and no path, so it can only add findings (test/lint,
 `TestDevGitleaksConfigAddsThePostQuantumAgeRule`). The data part is 58 characters for both forms: age v1.4.0's
 `HybridIdentity.String` Bech32-encodes the ML-KEM-768+X25519 private key under the HRP `AGE-SECRET-KEY-PQ-`, and
 that key is its 32-byte seed (Go's `crypto/hpke` refuses any other length): 52 data characters and a 6-character

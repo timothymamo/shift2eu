@@ -19,7 +19,8 @@ useDefault = true
 # rule knows only the legacy prefix, AGE-SECRET-KEY-1, and is case-sensitive: it reports the upper-case legacy
 # key, which this rule leaves to it, so each key is one finding (one .gitleaksignore fingerprint), not two. Bech32
 # is case-insensitive, so a lower-case legacy key is the same key once upper-cased: the default rule misses it,
-# and this rule's second branch reports it. Mixed case is not valid Bech32. age v1.4.0's default identity (pq.go,
+# and this rule's second branch reports it. Mixed case is not valid Bech32, yet upper-casing a mixed-case legacy
+# key recovers it, and neither rule reports one: an accepted gap, as RE2 has no lookahead (ADR 0040, #975). age v1.4.0's default identity (pq.go,
 # HybridIdentity.String) is Bech32 with the HRP AGE-SECRET-KEY-PQ-, upper-cased, over the ML-KEM-768+X25519
 # private key, which is its 32-byte seed (Go's crypto/hpke hybridKEM.NewPrivateKey refuses any other length):
 # 52 data characters and a 6-character checksum, 58 after the separator 1, as long as the legacy key's.

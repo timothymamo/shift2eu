@@ -22,8 +22,9 @@
 # that merely exists (a symbolic link too, dangling or not) and unsets both variables before it runs gitleaks.
 #
 # The one configuration it runs with is the repository's dev/gitleaks.toml, passed with --config and resolved
-# from this script's own directory, never from the caller's: it extends gitleaks' default rules with the
-# post-quantum age private key rule and only adds (issue #975, ADR 0057). gitleaks itself stops when the file
+# from this script's own directory, never from the caller's: it extends gitleaks' default rules with an age
+# private key rule, post-quantum keys in any case and lower-case legacy keys (upper-case legacy keys stay with
+# gitleaks' default rule), and only adds (issue #975, ADR 0057). gitleaks itself stops when the file
 # --config names cannot be read, so a missing dev/gitleaks.toml fails the run rather than scanning without it.
 #
 # Usage: dev/gitleaks.sh   (from the repository root, where make runs it)
