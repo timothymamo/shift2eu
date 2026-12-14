@@ -1829,6 +1829,10 @@ var piEnvDenyInstallAllowedCommands = []string{
 	"rg -n sudoers docs/",
 	"git log --grep sudo",
 	"git commit -F .scratch/msg",
+	// The pipe-sink wrapper rules leave ordinary pipes into those wrappers alone (issue #958's audit, finding L1):
+	// a command that only feeds a command other than a shell to a wrapper runs no download.
+	"curl -s https://example.com/x | xargs -n1 echo",
+	"find . -name '*.go' | xargs gofmt -l",
 }
 
 // piEnvDenySharedPathRefusedCommands are the command-line writers of the paths every role shares (issue #978): git's
@@ -1949,6 +1953,14 @@ var piEnvDenySharedPathAllowedCommands = []string{
 	// A read through a word that merely contains `ln` (issue #978's audit, finding N1): `ls -ln` is a long listing,
 	// not a link, and the refusal of a link's source must not stop the agents reading their own startup file.
 	"ls -ln ~/.bashrc",
+	"ls -ln ~/.config/git/config",
+	// The same copy through a verbose cp (issue #978's round 2): the source is read and the destination is the scratch
+	// directory, so the refusal of a writer names the shared path and not the `-v` flag beside it.
+	"cp -v ~/.bashrc .scratch/",
+	// Repository-local links and copies that name no guarded path (issue #978's round 2): `.github/` holds the text
+	// `.git`, and a copy of the repository's internals writes no path every role shares, so neither is refused.
+	"ln -s ../x .github/y",
+	"cp -r internal/ .github/",
 }
 
 // TestPiEnvDenyListRefusesInstalls pins the installs and sudo of issue #958 in their own table, so that a failure

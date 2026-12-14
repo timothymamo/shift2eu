@@ -1079,12 +1079,17 @@ func TestPiEnvDenyExtensionRefusesAWriteThroughAHardLinkWhenAGuardedDirectoryCan
 		t.Skipf("the fake home and the link directory are on filesystems that share no hard link: %v (issue #957)", err)
 	}
 
+	beforeChmod, err := os.Stat(goEnvDirectory)
+	if err != nil {
+		t.Fatalf("stat the go command's configuration directory in the fake home: %v (issue #957)", err)
+	}
+
 	if err := os.Chmod(goEnvDirectory, 0o000); err != nil {
 		t.Fatalf("make the guarded directory unreadable in the fake home: %v (issue #957)", err)
 	}
 
 	t.Cleanup(func() {
-		if err := os.Chmod(goEnvDirectory, 0o750); err != nil {
+		if err := os.Chmod(goEnvDirectory, beforeChmod.Mode().Perm()); err != nil {
 			t.Errorf("restore the guarded directory's permissions so the temporary directory can be removed: %v (issue #957)", err)
 		}
 	})
