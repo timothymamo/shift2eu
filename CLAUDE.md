@@ -244,9 +244,11 @@ line, keeps the other agents' keys out of pi's environment (and, with its marker
 refuses to start pi unless node loads the installed extension (issue #662). After a merge that changes either
 refusal file the maintainer carries the merged files into agents-host's copies and runs `make vm-pi-tester` in
 the project's host folder, `~/agents/shift2eu/host` (or rebuilds the VM); a merge alone reaches no VM, and agents
-never do either step. Both roles run pi in a sandbox, as the same user: the keys file, the App's token file,
-the deck's sockets and the rest of the VM user's home are not in it. They still write the workspace share, the
-main checkout's .git included. The sandbox is agents-host's (`/usr/local/lib/shift2eu/pi-tester/pi-sandbox.sh`,
+never do either step. Both roles run pi in a sandbox, as the same user: the keys file, the App's write token
+file, the deck's sockets and the rest of the VM user's home are not in it. The reviewer alone gets a read-only
+installation token at the App token's path, `~/.config/shift2eu/agents-app-token`, when agents-host has put it
+there; it can read it and, egress being open, send it out. They still write the workspace share, the main
+checkout's .git included. The sandbox is agents-host's (`/usr/local/lib/shift2eu/pi-tester/pi-sandbox.sh`,
 issue #946) and pi's first layer of rule 3; the refusal above is its second.
 
 Workers start with no memory of earlier tasks: everything needed is in the task text, the PRD, this file
