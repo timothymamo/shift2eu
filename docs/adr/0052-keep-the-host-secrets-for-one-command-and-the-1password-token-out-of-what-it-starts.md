@@ -295,3 +295,24 @@ the switch on the host) are milestone 2.
   two layers that hold: such a bypass changes the go command of the command that makes it; the shared file
   every role's go command reads is the VM's root-owned one, which no role can write without sudo, and
   make's go commands read none (`GOENV=off`).
+- Amended (2026-12-14, issue #989): two gaps in the rules above are closed in `.claude/settings.json`.
+  - The environment printers behind the shell's `command` word. `command` runs the command it names with its
+    arguments, so `command env`, `command env -0`, `command printenv` and `command printenv HOME` print the
+    environment (CLAUDE.md rule 3), and the rules for `env` and `printenv` at the start of a command reach none
+    of them. `Bash(command env)`, `Bash(command env *)`, `Bash(command printenv)` and
+    `Bash(command printenv *)` refuse them, and `Bash(command -p env)`, `Bash(command -p env *)`,
+    `Bash(command -p printenv)` and `Bash(command -p printenv *)` refuse the same run with the default `PATH`.
+    They are start-anchored on purpose: a `*command env*` form would refuse text that only names the words, such
+    as `git commit -m 'command env'`, and `command -v env` and `command -v printenv`, which print where the
+    program stands, stay allowed. Claude Code checks each part of a compound command on its own, so the rules
+    also reach `true && command env`. `builtin env` and `builtin printenv` need no rule: neither is a bash
+    builtin, so `builtin` prints `not a shell builtin` and runs nothing. Out of reach: `command` with any other
+    option spelling or an end-of-options marker before the name (`command -- env`, `command -p -- env`), the
+    name quoted or split (`command "env"`, `command e''nv`), and `command` behind a wrapper the part split does
+    not strip; a rule per spelling would not end, and `Bash(command *env*)` would refuse `command -v env`.
+  - The `GOFLAGS` setters with no `=` on the line, mirroring issue #977's `GOENV` rules:
+    `Bash(*mapfile *GOFLAGS*)` and `Bash(*readarray *GOFLAGS*)`, which put a file's lines into the variable
+    the line names (`mapfile GOFLAGS < f`), and `Bash(*getopts *GOFLAGS*)`, which assigns the option it parses
+    to its second word (`getopts a GOFLAGS`). Like issue #955's setter rules they refuse any text naming
+    `GOFLAGS` after those words, a commit message included, which goes by file; a script or sourced file that
+    runs them stays out of reach, as for the other setters.

@@ -2084,7 +2084,8 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
 - **`.claude/settings.json`, checked in.** Permission rules apply on top of the mode: an allow rule skips
   the check, and a deny rule refuses the action. The deny rules (`--no-verify`, force pushes,
   `git branch -D` and `--delete`, see CLAUDE.md rule 8; the commands that print the environment, `env`,
-  `printenv`, bare `set` and `export`, `export -p`, `declare`/`typeset -p`/`-x`, `compgen -v`/`-e`/`-A`,
+  `printenv`, also behind `command` or `command -p` (`command env`, `command printenv HOME`; `command -v env`
+  stays allowed, issue #989), bare `set` and `export`, `export -p`, `declare`/`typeset -p`/`-x`, `compgen -v`/`-e`/`-A`,
   `ps e*`, `make -p`/`--print-data-base`, the go command's hook flags `-exec`, `-toolexec` and `-vettool`
   and the linker's `-extld` and `-extar` (anywhere on a command line that holds `go `: with go named by its
   path, behind an assignment such as `X=1 go test`, behind `GOFLAGS`, and in their cheap shell spellings: a
@@ -2102,8 +2103,10 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   no exported variable from one call to the next, so the export rule is belt and braces for a chained
   command. A `GOFLAGS` a shell sets and exports with no `GOFLAGS=<hook>` and no `export` on the line is
   refused too (issue #955): any command whose text names `GOFLAGS` after `read `, `printf ... -v`,
-  `declare `, `typeset `, `local `, `eval ` or `xargs ` (`read GOFLAGS <<<"$F"`, `printf -v GOFLAGS -- "$F"`,
-  `declare -gx GOFLAGS="$F"`, `f(){ local -x GOFLAGS="$F"; ...; }`, `xargs -I{} env GOFLAGS={} go test`),
+  `declare `, `typeset `, `local `, `eval `, `xargs `, `mapfile `, `readarray ` or `getopts `
+  (`read GOFLAGS <<<"$F"`, `printf -v GOFLAGS -- "$F"`, `declare -gx GOFLAGS="$F"`,
+  `f(){ local -x GOFLAGS="$F"; ...; }`, `xargs -I{} env GOFLAGS={} go test`, `mapfile GOFLAGS < f`,
+  `getopts a GOFLAGS`; the last three issue #989),
   `GOFLAGS` as a loop variable (`for GOFLAGS` or `select GOFLAGS` followed by anything, a space, `;` or a
   newline: `for GOFLAGS in ...`, `for GOFLAGS; do`, whose values come from `"$@"`, exported under
   allexport; any text naming `for GOFLAGS` or `select GOFLAGS` is refused too, such as a commit message
