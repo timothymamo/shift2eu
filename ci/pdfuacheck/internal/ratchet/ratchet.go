@@ -11,8 +11,8 @@ import (
 )
 
 const (
-	// ListPath is the expected-failure list's path in the repository, as the
-	// problems name it.
+	// ListPath is the expected-failure list's path in the repository, the
+	// default of pdfuacheck's -list flag.
 	ListPath = "test/pdfua/expected-failures.txt"
 
 	// Specification is the one specification a rule may come from:
@@ -272,8 +272,9 @@ func ParseList(data []byte) ([]string, error) {
 //   - a file failing a rule the expected list does not name, once per file;
 //   - a listed rule no file fails, which must leave the list.
 //
+// The last two name the list by listPath, the path the list was read from.
 // None means the run passes.
-func Check(r Report, goldens, expected []string) []Problem {
+func Check(r Report, goldens, expected []string, listPath string) []Problem {
 	if len(goldens) == 0 {
 		return []Problem{errNoGoldenFile}
 	}
@@ -298,13 +299,13 @@ func Check(r Report, goldens, expected []string) []Problem {
 		failed[f.Rule] = true
 
 		if !slices.Contains(expected, f.Rule) {
-			problems = append(problems, Problem(fmt.Sprintf("%s: %s failed but is not listed in %s", f.File, f.Rule, ListPath)))
+			problems = append(problems, Problem(fmt.Sprintf("%s: %s failed but is not listed in %s", f.File, f.Rule, listPath)))
 		}
 	}
 
 	for _, rule := range expected {
 		if !failed[rule] {
-			problems = append(problems, Problem(fmt.Sprintf("%s: no golden fails this rule; remove it from %s", rule, ListPath)))
+			problems = append(problems, Problem(fmt.Sprintf("%s: no golden fails this rule; remove it from %s", rule, listPath)))
 		}
 	}
 

@@ -15,6 +15,8 @@
 // compares them: a golden missing from the report, a reported file that is no
 // golden, a failed rule the list does not name (once per file), and a listed
 // rule no file fails, which says to remove it, so the list only ever shrinks.
+// Those last two name the list by the path Check is given, the one the run
+// read; ListPath is only the default.
 //
 // The package is pure: no I/O, no clock, the standard library's pure packages
 // only (depguard rule pdfua-check-library). It is CI tooling, no part of the

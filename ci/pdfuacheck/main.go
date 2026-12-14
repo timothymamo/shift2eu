@@ -61,7 +61,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return fail(stderr, err)
 	}
 
-	problems := ratchet.Check(report, flags.Args(), expected)
+	problems := ratchet.Check(report, flags.Args(), expected, *listPath)
 	for _, p := range problems {
 		fmt.Fprintln(stdout, p)
 	}
