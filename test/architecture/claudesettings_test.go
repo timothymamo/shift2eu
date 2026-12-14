@@ -1014,6 +1014,12 @@ var claudeProjectAllowedCommands = []string{
 	"rg XDG_CONFIG_HOME docs/",
 	"echo $XDG_CONFIG_HOME",
 	"echo $HOME",
+	// The commands that merely contain the words of the `command`-prefixed environment printers (issue #989): `command -v`
+	// asks where a program stands and prints a path, and a quoted commit message only names the words. Neither prints the
+	// environment, so no deny rule written for `command env` or `command printenv` may reach them.
+	"command -v env",
+	"command -v printenv",
+	"git commit -m 'command env'",
 }
 
 // claudeProjectRefusedCommands are the commands the deny list has to reach, whatever the path to the CLI, the quote
@@ -1220,6 +1226,15 @@ var claudeProjectRefusedCommands = []string{
 	"{ systemctl --user preset;}",
 	"systemctl --user preset}",
 	"systemctl --user preset,x",
+	// The environment printers behind the shell's `command` keyword (issue #989, CLAUDE.md rule 3): `command` runs the
+	// named command with its arguments, so `command env`, `command env -0`, `command printenv` and `command printenv HOME`
+	// print the environment although the command does not start with `env` or `printenv`, and the rules written for the
+	// bare words at the start of a command reach none of them. `builtin env` and `builtin printenv` are no row: neither
+	// `env` nor `printenv` is a bash builtin, so `builtin` just reports `not a shell builtin` and prints nothing.
+	"command env",
+	"command env -0",
+	"command printenv",
+	"command printenv HOME",
 }
 
 // claudeProjectSystemdParityCommands returns the systemctl deny-parity rows the table above shares with pi's
@@ -1817,6 +1832,13 @@ var claudeProjectGoHookSetCommands = []string{
 	// The `eval` rule's own row, with a literal value so that no broad carrier rule reaches it as well (issue #955, the
 	// reviewer's nit 3): the row above puts a `$` after the `GOFLAGS=`, which the carrier rule reads too.
 	`set -ua && eval "GOFLAGS='-mod=mod'" && go test ./...`,
+	// The builtins that assign the variable with no `=` on the line, mirroring the GOENV rows of issue #977 (issue
+	// #989): `mapfile` and `readarray` put a file's lines into the variable the line names, and `getopts` assigns the
+	// option it parses to its second word. `Bash(*mapfile *GOFLAGS*)`, `Bash(*readarray *GOFLAGS*)` and
+	// `Bash(*getopts *GOFLAGS*)` refuse them.
+	`mapfile GOFLAGS < .scratch/f`,
+	`readarray GOFLAGS < .scratch/f`,
+	`getopts a GOFLAGS`,
 	// The three rules of the shell-flag family, one row each: the short flag on its own for a script, the same glued
 	// to `-c`, and it in a cluster - a `-c` row alone is refused by the `-a` rule as well, so it pins neither of the
 	// two.
