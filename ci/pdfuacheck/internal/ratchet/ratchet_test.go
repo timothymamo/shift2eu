@@ -21,6 +21,7 @@ const (
 	ruleFont     = "ISO 14289-1:2014 7.21.4.1-1"
 	marker       = "report-empty.golden.pdf"
 	otherFile    = "assess-all.pdf.golden"
+	aPageFile    = "A-page.pdf"
 
 	iso14289 = "ISO 14289-1:2014"
 
@@ -66,6 +67,16 @@ func taskExceptionJobJSON(name, exceptionType string) string {
 		name, exceptionType)
 }
 
+func taskExceptionWithResultJobJSON(name, exceptionType string) string {
+	return fmt.Sprintf(`{"itemDetails":{"name":%q},"taskException":{"type":%q,"exception":"Couldn't parse stream","exceptionMessage":"Exception: Couldn't parse stream"},"validationResult":[%s]}`,
+		name, exceptionType, resultJSON("normal", pdfuaProfile))
+}
+
+// nameMissingJobJSON builds a job whose itemDetails has no name field.
+func nameMissingJobJSON(result string) string {
+	return fmt.Sprintf(`{"itemDetails":{},"validationResult":[%s]}`, result)
+}
+
 func validJobJSON(name string) string {
 	return jobJSON(name, resultJSON("normal", pdfuaProfile))
 }
@@ -80,9 +91,9 @@ func ruleJSON(status, specification, clause string, testNumber int) string {
 		status, specification, clause, testNumber)
 }
 
-func batchSummaryJSON(outOfMemory, veraExceptions, failedParsingJobs int) string {
-	return fmt.Sprintf(`{"outOfMemory":%d,"veraExceptions":%d,"failedParsingJobs":%d}`,
-		outOfMemory, veraExceptions, failedParsingJobs)
+func batchSummaryJSON(outOfMemory, veraExceptions, failedParsingJobs, failedEncryptedJobs int) string {
+	return fmt.Sprintf(`{"outOfMemory":%d,"veraExceptions":%d,"failedParsingJobs":%d,"failedEncryptedJobs":%d}`,
+		outOfMemory, veraExceptions, failedParsingJobs, failedEncryptedJobs)
 }
 
 func TestParseReport(t *testing.T) {
@@ -133,7 +144,7 @@ func TestParseReport(t *testing.T) {
 		},
 		{
 			name: "a batch summary with no failures is accepted",
-			data: reportWithSummaryJSON(batchSummaryJSON(0, 0, 0), validJobJSON("/data/ok.pdf")),
+			data: reportWithSummaryJSON(batchSummaryJSON(0, 0, 0, 0), validJobJSON("/data/ok.pdf")),
 			want: ratchet.Report{Files: []string{"ok.pdf"}},
 		},
 		{
@@ -189,10 +200,26 @@ func TestParseReport(t *testing.T) {
 			errContains: []string{"empty-result.pdf"},
 		},
 		{
-			name:        "a taskException of a type other than PARSE is an error naming the file",
-			data:        reportJSON(taskExceptionJobJSON("/data/exception.pdf", "VALIDATE")),
+			name:        "a VALIDATE taskException beside a valid validationResult is an error naming the file",
+			data:        reportJSON(taskExceptionWithResultJobJSON("/data/exception.pdf", "VALIDATE")),
 			wantErr:     true,
 			errContains: []string{"exception.pdf"},
+		},
+		{
+			name:        "a PARSE taskException beside a valid validationResult is an error naming the file",
+			data:        reportJSON(taskExceptionWithResultJobJSON("/data/parse-exception.pdf", "PARSE")),
+			wantErr:     true,
+			errContains: []string{"parse-exception.pdf"},
+		},
+		{
+			name:    "a job with no itemDetails.name is an error",
+			data:    reportJSON(nameMissingJobJSON(resultJSON("normal", pdfuaProfile))),
+			wantErr: true,
+		},
+		{
+			name:    "a job with an empty itemDetails.name is an error",
+			data:    reportJSON(jobJSON("", resultJSON("normal", pdfuaProfile))),
+			wantErr: true,
 		},
 		{
 			name: "a validationResult whose jobEndStatus is timeout is an error naming the file",
@@ -209,11 +236,39 @@ func TestParseReport(t *testing.T) {
 			errContains: []string{"cancelled.pdf"},
 		},
 		{
+			name: "a validationResult with an empty jobEndStatus is an error naming the file",
+			data: reportJSON(jobJSON("/data/empty-end-status.pdf",
+				resultJSON("", pdfuaProfile))),
+			wantErr:     true,
+			errContains: []string{"empty-end-status.pdf"},
+		},
+		{
+			name: "a validationResult with no jobEndStatus is an error naming the file",
+			data: reportJSON(jobJSON("/data/no-end-status.pdf",
+				`{"details":{"ruleSummaries":[]},"profileName":"PDF/UA-1 validation profile"}`)),
+			wantErr:     true,
+			errContains: []string{"no-end-status.pdf"},
+		},
+		{
 			name: "a validationResult for another profile is an error naming the profile and file",
 			data: reportJSON(jobJSON("/data/wrong-profile.pdf",
 				resultJSON("normal", pdfaProfile))),
 			wantErr:     true,
 			errContains: []string{"wrong-profile.pdf", pdfaProfile},
+		},
+		{
+			name: "a validationResult with an empty profileName is an error naming the file",
+			data: reportJSON(jobJSON("/data/empty-profile.pdf",
+				resultJSON("normal", ""))),
+			wantErr:     true,
+			errContains: []string{"empty-profile.pdf"},
+		},
+		{
+			name: "a validationResult with no profileName is an error naming the file",
+			data: reportJSON(jobJSON("/data/no-profile.pdf",
+				`{"details":{"ruleSummaries":[]},"jobEndStatus":"normal"}`)),
+			wantErr:     true,
+			errContains: []string{"no-profile.pdf"},
 		},
 		{
 			name: "a failed rule from another specification is an error naming the file",
@@ -224,6 +279,38 @@ func TestParseReport(t *testing.T) {
 			errContains: []string{"wrong-spec.pdf"},
 		},
 		{
+			name: "a failed rule summary with no clause is an error naming the file",
+			data: reportJSON(jobJSON("/data/no-clause.pdf",
+				resultJSON("normal", pdfuaProfile,
+					`{"status":"failed","specification":"ISO 14289-1:2014","testNumber":3}`))),
+			wantErr:     true,
+			errContains: []string{"no-clause.pdf"},
+		},
+		{
+			name: "a failed rule summary with an empty clause is an error naming the file",
+			data: reportJSON(jobJSON("/data/empty-clause.pdf",
+				resultJSON("normal", pdfuaProfile,
+					ruleJSON("failed", iso14289, "", 3)))),
+			wantErr:     true,
+			errContains: []string{"empty-clause.pdf"},
+		},
+		{
+			name: "a failed rule summary with no testNumber is an error naming the file",
+			data: reportJSON(jobJSON("/data/no-test-number.pdf",
+				resultJSON("normal", pdfuaProfile,
+					`{"status":"failed","specification":"ISO 14289-1:2014","clause":"7.1"}`))),
+			wantErr:     true,
+			errContains: []string{"no-test-number.pdf"},
+		},
+		{
+			name: "a failed rule summary with a zero testNumber is an error naming the file",
+			data: reportJSON(jobJSON("/data/zero-test-number.pdf",
+				resultJSON("normal", pdfuaProfile,
+					ruleJSON("failed", iso14289, "7.1", 0)))),
+			wantErr:     true,
+			errContains: []string{"zero-test-number.pdf"},
+		},
+		{
 			name: "a rule summary with an unknown status is an error naming the file",
 			data: reportJSON(jobJSON("/data/unknown-status.pdf",
 				resultJSON("normal", pdfuaProfile,
@@ -232,20 +319,42 @@ func TestParseReport(t *testing.T) {
 			errContains: []string{"unknown-status.pdf"},
 		},
 		{
+			name: "a rule summary with an empty status is an error naming the file",
+			data: reportJSON(jobJSON("/data/empty-status.pdf",
+				resultJSON("normal", pdfuaProfile,
+					ruleJSON("", iso14289, "7.1", 3)))),
+			wantErr:     true,
+			errContains: []string{"empty-status.pdf"},
+		},
+		{
+			name: "a rule summary with no status is an error naming the file",
+			data: reportJSON(jobJSON("/data/no-status.pdf",
+				resultJSON("normal", pdfuaProfile,
+					`{"specification":"ISO 14289-1:2014","clause":"7.1","testNumber":3}`))),
+			wantErr:     true,
+			errContains: []string{"no-status.pdf"},
+		},
+		{
 			name: "a batch summary reporting outOfMemory is an error",
-			data: reportWithSummaryJSON(batchSummaryJSON(1, 0, 0),
+			data: reportWithSummaryJSON(batchSummaryJSON(1, 0, 0, 0),
 				validJobJSON("/data/ok.pdf")),
 			wantErr: true,
 		},
 		{
 			name: "a batch summary reporting veraExceptions is an error",
-			data: reportWithSummaryJSON(batchSummaryJSON(0, 1, 0),
+			data: reportWithSummaryJSON(batchSummaryJSON(0, 1, 0, 0),
 				validJobJSON("/data/ok.pdf")),
 			wantErr: true,
 		},
 		{
 			name: "a batch summary reporting failedParsingJobs is an error",
-			data: reportWithSummaryJSON(batchSummaryJSON(0, 0, 1),
+			data: reportWithSummaryJSON(batchSummaryJSON(0, 0, 1, 0),
+				validJobJSON("/data/ok.pdf")),
+			wantErr: true,
+		},
+		{
+			name: "a batch summary reporting failedEncryptedJobs is an error",
+			data: reportWithSummaryJSON(batchSummaryJSON(0, 0, 0, 1),
 				validJobJSON("/data/ok.pdf")),
 			wantErr: true,
 		},
@@ -362,6 +471,24 @@ func TestParseList(t *testing.T) {
 		{
 			name:     "a rule with a trailing inline comment is an error naming its line number",
 			data:     listWithBadLine("ISO 14289-1:2014 7.1-3 # why"),
+			wantErr:  true,
+			wantLine: 5,
+		},
+		{
+			name:     "a rule from another specification is an error naming its line number",
+			data:     listWithBadLine("ISO 32000-1:2008 7.1-3"),
+			wantErr:  true,
+			wantLine: 5,
+		},
+		{
+			name:     "a rule without a test number is an error naming its line number",
+			data:     listWithBadLine("ISO 14289-1:2014 7"),
+			wantErr:  true,
+			wantLine: 5,
+		},
+		{
+			name:     "a rule with a non-numeric clause and test number is an error naming its line number",
+			data:     listWithBadLine("ISO 14289-1:2014 q-w"),
 			wantErr:  true,
 			wantLine: 5,
 		},
@@ -599,6 +726,74 @@ func TestCheck(t *testing.T) {
 				stale(ruleTagged),
 				unlisted(marker, ruleMetadata),
 				unlisted(marker, ruleFont),
+			},
+		},
+		{
+			name: "an unlisted problem whose file name sorts before a stale rule is ordered by rendered message (forward)",
+			report: ratchet.Report{
+				Files: []string{aPageFile, marker},
+				Failures: []ratchet.Failure{
+					{File: marker, Rule: ruleTagged},
+					{File: aPageFile, Rule: ruleFont},
+				},
+			},
+			wantFiles: []string{marker, aPageFile},
+			expected:  []string{ruleTagged, ruleMetadata},
+			want: []ratchet.Problem{
+				unlisted(aPageFile, ruleFont),
+				stale(ruleMetadata),
+			},
+		},
+		{
+			name: "an unlisted problem whose file name sorts before a stale rule is ordered by rendered message (reversed)",
+			report: ratchet.Report{
+				Files: []string{marker, aPageFile},
+				Failures: []ratchet.Failure{
+					{File: aPageFile, Rule: ruleFont},
+					{File: marker, Rule: ruleTagged},
+				},
+			},
+			wantFiles: []string{aPageFile, marker},
+			expected:  []string{ruleMetadata, ruleTagged},
+			want: []ratchet.Problem{
+				unlisted(aPageFile, ruleFont),
+				stale(ruleMetadata),
+			},
+		},
+		{
+			name: "missing, unlisted, stale and not-a-golden problems are sorted by rendered message (forward)",
+			report: ratchet.Report{
+				Files: []string{"C-failing.pdf", "Z-stray.pdf"},
+				Failures: []ratchet.Failure{
+					{File: "C-failing.pdf", Rule: ruleFont},
+				},
+			},
+			wantFiles: []string{"A-missing.pdf", "C-failing.pdf"},
+			expected:  []string{ruleTagged, ruleMetadata},
+			want: []ratchet.Problem{
+				missing("A-missing.pdf"),
+				unlisted("C-failing.pdf", ruleFont),
+				stale(ruleTagged),
+				stale(ruleMetadata),
+				notGolden("Z-stray.pdf"),
+			},
+		},
+		{
+			name: "missing, unlisted, stale and not-a-golden problems are sorted by rendered message (reversed)",
+			report: ratchet.Report{
+				Files: []string{"Z-stray.pdf", "C-failing.pdf"},
+				Failures: []ratchet.Failure{
+					{File: "C-failing.pdf", Rule: ruleFont},
+				},
+			},
+			wantFiles: []string{"C-failing.pdf", "A-missing.pdf"},
+			expected:  []string{ruleMetadata, ruleTagged},
+			want: []ratchet.Problem{
+				missing("A-missing.pdf"),
+				unlisted("C-failing.pdf", ruleFont),
+				stale(ruleTagged),
+				stale(ruleMetadata),
+				notGolden("Z-stray.pdf"),
 			},
 		},
 	}
