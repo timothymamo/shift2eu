@@ -2673,7 +2673,10 @@ first layer for pi, and the refusal above the second.
 What it does not do:
 
 - The workspace share stays writable, all of it, the main checkout's `.git` included: what a pi role writes
-  there (test code, a project setting, `.git/config`) is later read or run by roles outside the sandbox.
+  there (test code, a project setting, `.git/config`) is later read or run by roles outside the sandbox. The
+  refusal's issue #999 patterns refuse pi's own direct writes of the repository's git configuration
+  ([ADR 0044](adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)), a lexical second
+  layer that a program pi writes gets past.
 - Network egress is not limited.
 - Other panes' terminals under `/dev/pts` stay the user's, so a program pi runs can write to and read from
   them.

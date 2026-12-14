@@ -2835,7 +2835,9 @@ agents-host's.
   open, send it out. The agents' own (write) token is in neither role's sandbox.
 - **What the sandbox does not do.** The workspace share stays writable, all of it, the main checkout's `.git`
   included, so what a pi role writes there (test code, a project setting, `.git/config`) is later read or run
-  by roles outside the sandbox. Network egress is not limited. Other panes' terminals under `/dev/pts` stay
+  by roles outside the sandbox; the issue #999 amendment above refuses pi's own direct writes of the
+  repository's git configuration, a lexical second layer that a program pi writes gets past. Network egress
+  is not limited. Other panes' terminals under `/dev/pts` stay
   the user's, so a program pi runs can write to and read from them. The tester and the reviewer share `~/.pi`
   and the sandbox's Go caches: the sandbox is between pi and the VM user's files, not between the two roles.
 
