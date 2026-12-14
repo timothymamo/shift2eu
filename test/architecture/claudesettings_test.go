@@ -1773,6 +1773,14 @@ var claudeProjectSharedPathAllowedCommands = []string{
 	"git config -z -l",
 	"git config --get -z user.name",
 	"git config -lz",
+	// A path that holds `config` and a later `-e...` word beside git's own config word (issue #999, round 6): the
+	// editor-cluster rules read the path as the verb word when no blank follows `config`, so each read stays allowed.
+	"git log -p -- internal/config/doc.go | grep -e foo",
+	"git show HEAD:release-please-config.json | jq -e .packages",
+	"git log --oneline -- release-please-config.json && sed -e s/a/b/ x",
+	"git show HEAD:internal/config/config.go | grep -n -e foo",
+	"git diff origin/main...HEAD -- docs/config.md | grep -n -e foo",
+	"git ls-files internal/config.go && find . -name x -exec true {} +",
 	"git config --get-regexp '^remote\\.'",
 	"git remote show origin",
 	"git remote -v",
