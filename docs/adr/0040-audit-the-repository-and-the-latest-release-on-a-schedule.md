@@ -5658,10 +5658,12 @@ gitleaks v8.30.1's bundled `age-secret-key` rule knows only the legacy `AGE-SECR
 post-quantum age private key (`AGE-SECRET-KEY-PQ-1...`, the identity `age-keygen` makes by default from age
 v1.4.0, and the keys' form once issue #948 lands) passed every gitleaks scan. The repository now holds one gitleaks
 configuration, `dev/gitleaks.toml`: `[extend] useDefault = true` and one rule, `age-secret-key-pq`,
-`(?i)AGE-SECRET-KEY-PQ-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}` with the keyword `age-secret-key-pq-`. It
-names the post-quantum form only: legacy keys stay with the default `age-secret-key` rule, so each key is one
-finding and one `.gitleaksignore` fingerprint, not two (a rule matching both forms made every legacy key a
-double finding). It holds no allowlist, no `disabledRules` and no path, so it can only add findings (test/lint,
+`(?i:AGE-SECRET-KEY-PQ-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58})|age-secret-key-1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58}`
+with the keywords `age-secret-key-pq-` and `age-secret-key-1`. It names the post-quantum form in any case and the
+lower-case legacy form: the default `age-secret-key` rule is case-sensitive, and Bech32 is not, so a lower-case
+legacy key is the same key once upper-cased and no default rule reports it (mixed case is not valid Bech32).
+Upper-case legacy keys stay with the default rule, so each key is one finding and one `.gitleaksignore`
+fingerprint, not two (a rule matching the upper-case legacy form too made every such key a double finding). It holds no allowlist, no `disabledRules` and no path, so it can only add findings (test/lint,
 `TestDevGitleaksConfigAddsThePostQuantumAgeRule`). The data part is 58 characters for both forms: age v1.4.0's
 `HybridIdentity.String` Bech32-encodes the ML-KEM-768+X25519 private key under the HRP `AGE-SECRET-KEY-PQ-`, and
 that key is its 32-byte seed (Go's `crypto/hpke` refuses any other length): 52 data characters and a 6-character
