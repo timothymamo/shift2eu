@@ -647,6 +647,7 @@ func TestCheck(t *testing.T) {
 			wantFiles: []string{marker, otherFile},
 			expected:  []string{ruleTagged, ruleMarkInfo},
 			want: []ratchet.Problem{
+				stale(ruleMarkInfo),
 				unlisted(otherFile, ruleFont),
 				unlisted(marker, ruleMetadata),
 			},
@@ -664,6 +665,7 @@ func TestCheck(t *testing.T) {
 			wantFiles: []string{otherFile, marker},
 			expected:  []string{ruleMarkInfo, ruleTagged},
 			want: []ratchet.Problem{
+				stale(ruleMarkInfo),
 				unlisted(otherFile, ruleFont),
 				unlisted(marker, ruleMetadata),
 			},
