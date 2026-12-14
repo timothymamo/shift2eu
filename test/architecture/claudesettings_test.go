@@ -1715,6 +1715,15 @@ func repoGitConfigShellWriteCommands() []string {
 		"git config -f .git/config --edit",
 		"git config --file .git/config --edit",
 		"git config -f .git/config -e",
+		// A short-option cluster with `e` opens the editor on the configuration (issue #999, round 5): git reads
+		// the cluster's letters one by one, so `-e` ends no word here. `-l` and `--get` stay reads.
+		"git config -ef .git/config",
+		"git config -ef.git/config",
+		"git config -ez --local",
+		"git config -ze --local",
+		"git config -et bool --local",
+		"git config -zef .git/config",
+		"git config --local -ze",
 		"git config -f .git/config --rename-section x diff",
 		// Section renames reach any key, diff.external included (issue #999, round 3).
 		"git config --rename-section x core",
@@ -1758,6 +1767,12 @@ var claudeProjectSharedPathAllowedCommands = []string{
 	// read that a refusal of remote writes must leave alone.
 	"git config --get user.email",
 	"git config --list --show-origin",
+	// The short read options beside an editor-cluster refusal (issue #999, round 5): listing and reading the
+	// configuration stays allowed in every spelling that opens no editor.
+	"git config -l",
+	"git config -z -l",
+	"git config --get -z user.name",
+	"git config -lz",
 	"git config --get-regexp '^remote\\.'",
 	"git remote show origin",
 	"git remote -v",

@@ -2027,6 +2027,12 @@ var piEnvDenySharedPathAllowedCommands = []string{
 	// read that a refusal of remote writes must leave alone.
 	"git config --get user.email",
 	"git config --list --show-origin",
+	// The short read options beside an editor-cluster refusal (issue #999, round 5): listing and reading the
+	// configuration stays allowed in every spelling that opens no editor.
+	"git config -l",
+	"git config -z -l",
+	"git config --get -z user.name",
+	"git config -lz",
 	"git config --get-regexp '^remote\\.'",
 	"git remote show origin",
 	"git remote -v",
