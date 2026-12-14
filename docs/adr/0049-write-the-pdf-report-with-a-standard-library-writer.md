@@ -13,6 +13,11 @@
   resources, each comparison target starts a new page, blocks and boxes that fit a page are not split,
   and the contact banner stands at the foot of the page after each Cost estimate, each Resource details
   and About this report, superseding the PRD's decision 17 (*Layout*, below).
+  *Amended 2026-12-14 (PRD #891 milestone 2):* the PDF is tagged: a structure tree, marked content and
+  artifacts, with `BDC`, `BMC` and `EMC` added to the operator set, the structure tree root and the
+  structure elements to the object types, and the tagging keys to the catalog and the pages (*Drawing:
+  the operator set*, *No active content*, *The tagged PDF*, *Final answers*, below). Tagged PDF, "not
+  done" in milestone 3's final answers, is done.
 - Date: 2026-11-26
 
 ## Context
@@ -125,6 +130,14 @@ table are this set, operand shape for operand shape:
 | `Tf` | Select a font | a constant font resource name (`/F1` to `/F3`), an integer size |
 | `Tm` | Set the text matrix (`1 0 0 1 x y`) | six integers |
 | `Tj` | Show a literal string | a literal string |
+| `BDC` | Begin a marked-content sequence with a property list (PRD #891 milestone 2) | a constant structure type name and `<< /MCID n >>`, or `/Artifact` and `<< /Type /Pagination >>` |
+| `BMC` | Begin a marked-content sequence (PRD #891 milestone 2) | the name `/Artifact` |
+| `EMC` | End the marked-content sequence (PRD #891 milestone 2) | none |
+
+*Amended 2026-12-14 (PRD #891 milestone 2):* the set grows from sixteen to nineteen operators with the
+three marked-content operators of the tagged PDF (*The tagged PDF*, below). They draw nothing and reach
+no resource: each names a constant structure type or `/Artifact`, and its property list is a constant
+dictionary holding at most an integer MCID. The tests' operator table is these nineteen.
 
 `G`, milestone 1's grey stroking operator, is gone: `RG` replaces it. Not used, and not in the table:
 `B` and `b` (a rectangle is filled and its rule drawn as separate paths), curves (`c`, `v`, `y`: the
@@ -203,7 +216,8 @@ with no terminal check, and the golden files diff as text.
 No link annotation, URI or launch action, JavaScript, open action, additional action, form, embedded
 file, rich media or XFA: none of `/Annots`, `/URI`, `/Launch`, `/JavaScript`, `/JS`, `/OpenAction`,
 `/AA`, `/AcroForm`, `/EmbeddedFile`, `/RichMedia` or `/XFA` appears, and no reference to an outside
-resource. Object types are limited to catalog, pages, page, font, content stream and info. The catalog
+resource. Object types are limited to catalog, pages, page, font, content stream and info, and since PRD
+#891 milestone 2 the structure tree root and the structure elements (*The tagged PDF*). The catalog
 snapshots' source URLs are shown as text. Some viewers make URL-shaped text clickable on their own; only
 a click follows it. *Amended 2026-11-28 (PRD #584 milestone 1b):* the same holds for the contact
 banner's address, `info@shift2eu.com`, which is plain text on a gold box, never a link.
@@ -278,7 +292,9 @@ tagged PDF; the maintainer decided both finally in milestone 3.
   which no budget limits; the costs above outweigh that.
 - **Tagged PDF: not done; filed as issue #831.** A structure tree (PDF/UA) is substantial work for a
   standard-library writer. The page's HTML report stays the accessible view, under PRD #297's
-  accessibility criteria.
+  accessibility criteria. *Amended 2026-12-14:* **done in PRD #891 milestone 2** (*The tagged PDF*,
+  below), which supersedes issue #831; PRD #891 milestone 3 makes the PDF conform to PDF/UA-1. Compression
+  stays as decided above.
 
 ### Layout after the polish round (milestone 3)
 
@@ -305,6 +321,78 @@ PDF-only; the Markdown, JSON and HTML reports are unchanged.
 
 None of this adds an operator, a font or an object type: the trust argument and the invariants are
 unchanged.
+
+### The tagged PDF (PRD #891 milestone 2)
+
+*Amended 2026-12-14 (PRD #891 milestone 2,
+[prds/891-tagged-pdf.md](../../prds/891-tagged-pdf.md)):* the PDF is a tagged PDF (ISO 32000-1, 14.8).
+Its look, layout, words and sections do not change: every golden draws the same runs and shapes at the
+same positions, in the same fonts and colours, as before.
+
+- **Catalog and pages.** The catalog adds `/MarkInfo << /Marked true >>`, `/Lang (en-GB)` (the report's
+  own words are British English; values get no language of their own), `/StructTreeRoot` and
+  `/ViewerPreferences << /DisplayDocTitle true >>`. Every page adds `/StructParents`, its index from 0,
+  and `/Tabs /S`.
+- **Object types.** Two new types follow the pages: the structure tree root (`/Type /StructTreeRoot`,
+  with `/K`, an inline `/ParentTree << /Nums [...] >>` and `/ParentTreeNextKey`) and one structure
+  element per element (`/Type /StructElem` with `/S`, `/P`, `/Pg` where it holds content, `/K`, and for a
+  header cell `/A << /O /Table /Scope /Column >>`). The ParentTree is one flat number tree keyed by page,
+  each entry the elements of the page's MCIDs in order; a structure element's content on another page
+  than its `/Pg` is a marked-content reference (`/Type /MCR`). The writer numbers the root after the
+  last content stream and the elements after it in reading order, so the bytes stay deterministic; the
+  lookups it keeps are never ranged over.
+- **Structure.** Standard types only, so no role map: one `Document` holds headings `H1` to `H3` (from
+  the layout's levels: `title`, `section`, a box's heading, a Resource details ID), paragraphs `P`
+  (`body`, `paragraph`, the title band, and the contact banner's eyebrow, heading, text and address),
+  lists `L` > `LI` > `Lbl` + `LBody` (`item` and the boxes' bullets, and the summary's tile row, one item
+  per tile: its label, then its figure and caption) and tables `Table` > `TR` > `TH` / `TD` (`drawTable`;
+  the header row's cells are `TH` with `/Scope /Column`). No figure: every icon, badge shape, box and rule
+  is decoration beside a word (*Drawing: the operator set*), so no alt text is needed.
+- **Marked content.** Consecutive runs of one element are one `/<type> << /MCID n >> BDC ... EMC`
+  sequence, a page's MCIDs numbered from 0 in content order. Every shape is inside the page's one
+  `/Artifact BMC ... EMC` sequence. The page header and footer, a heading drawn again on a continued page
+  (`continuedHeading`) and a table's header row drawn again on a continued page are pagination artifacts,
+  `/Artifact << /Type /Pagination >> BDC ... EMC`: each heading and header row is in the structure once.
+  An element the layout draws no text into, such as an empty table cell, gets an empty sequence, so no
+  element is empty and every row has as many cells as the header row. Sequences never nest, and they lie
+  inside the page's one text object.
+- **How the layout carries it.** The layout builds the elements as it draws, and every text run points
+  to its element: `moveTail` and `moveFrom` move runs to a new page with their structure, and
+  `measure`'s document (behind `keepWhole` and the boxes' measuring) builds a tree of its own that
+  nothing writes. A table's cells are drawn cell after cell, not line by line across the cells, so a
+  cell's text is read whole and the tree's text in tree order is the content's; a row split over pages
+  is one row per page. The drawn positions do not change.
+- **Invariants.** The tests' reader reads the three operators, the structure objects and the tagging
+  keys; the invariants hold on every golden, the fuzz inputs and the audit's hostile corpus: every text
+  run in exactly one sequence, every shape in an artifact, every MCID in exactly one element and listed
+  in its page's ParentTree entry, headings from `H1` with no skipped level, tables and lists shaped as
+  above, and the tree's text in tree order equal to the non-artifact text in content order. A structure
+  golden per golden PDF (`testdata/*.structure.golden`) pins the tree as text. The banned names, the
+  printable-ASCII file, determinism across release targets and the CLI/site parity are unchanged.
+- **veraPDF (ADR 0058).** The expected-failure list shrinks from seven rules to two: 7.1-8 (the catalog
+  has no `/Metadata` stream, which carries the PDF/UA identification; with no stream veraPDF reports
+  no clause 5 rule) and 7.21.4.1-1 (no embedded font). Milestone 3 adds both.
+- **Measured on 2026-12-14** with `TestWebModuleStaysWithinTheSizeBudget`: the module grows from
+  7,101,423 to 7,156,627 bytes (+55,204), its script from 9,468,596 to 9,542,204 bytes decoded (+73,608;
+  82.1% to 82.7% of the 11 MiB budget) and from 2,652,637 to 2,669,882 bytes gzip-compressed (+17,245;
+  84.3% to 84.9% of the 3 MiB budget), somewhat above the PRD's estimate (+5 to 15 KB gzip, +20 to 40 KB
+  decoded) and within both budgets. The goldens grow 1.6 to 2.5 times, the structure elements and their
+  cross-reference lines most of it:
+
+  | Golden | Before (bytes) | After (bytes) |
+  |---|---|---|
+  | `comparison-hostile` | 144,145 | 225,328 |
+  | `comparison-three` | 44,410 | 96,697 |
+  | `comparison-two` | 23,678 | 46,323 |
+  | `report-empty` | 13,440 | 24,408 |
+  | `report-estimates` | 25,803 | 51,441 |
+  | `report-hostile` | 75,302 | 117,990 |
+  | `report-long` | 59,566 | 146,556 |
+  | `report-no-estimates` | 19,037 | 36,928 |
+  | `report-region` | 25,775 | 51,413 |
+  | `report-workloads` | 18,052 | 35,330 |
+  | e2e `assess-all` | 93,231 | 202,352 |
+  | e2e `assess-ovhcloud` | 33,911 | 70,364 |
 
 ## Alternatives considered
 
@@ -343,7 +431,12 @@ unchanged.
   worked out* explains them.
 - The PDF names the inventory's file name, which a user who passes the PDF on may want to rename first.
 - The PDF is not accessible to screen readers: it is not tagged (issue #831, milestone 3's final
-  answer); the page's HTML report is the accessible view.
+  answer); the page's HTML report is the accessible view. *Amended 2026-12-14 (PRD #891 milestone 2):*
+  the PDF is tagged, so the HTML report is no longer the only accessible view: a screen reader reads the
+  PDF's headings, paragraphs, lists and tables in reading order and skips its page furniture. It does not
+  yet conform to PDF/UA-1, which needs the embedded fonts and the XMP identification of milestone 3. The
+  writer keeps the structure model and the three marked-content operators to maintain, and the goldens
+  are about twice the size.
 - *Amended 2026-11-28 (PRD #584 milestone 1b):* the operator table the tests pin grows from eleven
   operators to the sixteen above, each a fixed operand shape; every new one draws paths or sets a
   DeviceRGB colour, and none reaches a resource, so the trust argument is unchanged. The goldens grow by
