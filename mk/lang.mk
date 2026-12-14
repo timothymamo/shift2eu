@@ -40,6 +40,19 @@ override GOTOOLCHAIN := $(if $(GO_LINE),go$(GO_LINE))
 endif
 export GOTOOLCHAIN
 
+# No go env file for any go command make runs (issue #977): GOENV=off, so the go command neither reads a go env
+# file nor writes one (go env -w then fails). Every role runs go as the same user, so a go env file one role writes,
+# or one a role points GOENV at, would change every other role's go command, hooks such as GOFLAGS=-toolexec=...
+# and -exec included. The VM's agents-host template already points GOENV at an empty, root-owned file; off holds
+# the same where that file is absent (CI, a laptop). It is an override, so no value of the caller's, from the
+# environment or the command line, reaches a recipe, and exported, so it reaches every recipe, sub-make, the
+# scripts under dev/ and the go commands ci/sitebuild runs. Nothing make runs needs a go env file: what it sets for
+# the go command, it sets in the environment (GOTOOLCHAIN above, make lint's GOFLAGS). The cost for a caller: a
+# setting a developer keeps in a go env file (GOPROXY, GOPRIVATE, GOFLAGS, GOMODCACHE) no longer reaches make's go
+# commands; put it in the environment instead.
+override GOENV := off
+export GOENV
+
 BINARY  := shift2eu
 PKG     := github.com/timothymamo/shift2eu
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
@@ -81,11 +94,10 @@ fmt: ## Format the code (gofumpt and goimports, through golangci-lint)
 # site's module) with cgo off, and last runs the source rules in test/lint natively, with
 # SHIFT2EU_LINT_PROBES=require so the forbidigo probes must run. shellcheck and actionlint, which do not depend on
 # the target, are make lint-core's. Each golangci-lint run waits for golangci-lint's lock (--allow-serial-runners)
-# instead of failing while another worktree lints, and sees the same build settings: GOFLAGS=-mod=readonly (a
-# non-empty GOFLAGS also overrides the go env file's, so a -tags of yours cannot take files out of lint),
-# GOAMD64=v1 and GOARM64=v8.0 (the levels the release builds at), GOWORK=off (a go.work in a parent directory
-# would switch the run into workspace mode), and no GOEXPERIMENT. A `go env -w GOEXPERIMENT` value still applies,
-# as an empty variable cannot clear it; CI has none. Each run gets a cache directory of its own, as a cache entry
+# instead of failing while another worktree lints, and sees the same build settings: GOFLAGS=-mod=readonly (so a -tags
+# of yours cannot take files out of lint), GOAMD64=v1 and GOARM64=v8.0 (the levels the release builds at), GOWORK=off
+# (a go.work in a parent directory would switch the run into workspace mode), and no GOEXPERIMENT; no go env file
+# adds to them, as GOENV=off above reads none (issue #977). Each run gets a cache directory of its own, as a cache entry
 # of one target can hide another target's issues: native-<goos>-<goarch>-cgo<0|1> for the native run, named after
 # what it lints so one cache root can serve two hosts (e.g. a macOS host and the Lima VM), and <goos>-<goarch>
 # for a release target. The root is $XDG_CACHE_HOME/shift2eu/golangci-lint, else ~/.cache/shift2eu/golangci-lint,

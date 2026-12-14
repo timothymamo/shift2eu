@@ -2118,7 +2118,33 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   shell's command. `read -r` loops, `printf -v` of another name, `set -e`, `set -u`, `set -x`,
   `set -euo pipefail` (also `set -euo pipefail; ls testdata; go test ./...`), `bash -c`,
   `bash -euo pipefail -c`, `sh -c` and `bash dev/tofu.sh` stay allowed. A role that needs a `GOFLAGS` writes
-  it on the go command's own line, with no expansion in it (`GOFLAGS=-mod=mod go test ./...`). Any
+  it on the go command's own line, with no expansion in it (`GOFLAGS=-mod=mod go test ./...`). Setting
+  `GOENV`, which names the go env file the go command reads at every start, is refused in every spelling
+  the `GOFLAGS` rules cover (issue #977): every role runs go as the same user, so a role that points `GOENV`
+  at a file of its own gives every allowed `go test`, `go build` and `go vet` that file's
+  `GOFLAGS=-toolexec=...`. Unlike `GOFLAGS`, no assignment to `GOENV` is harmless, so any text holding
+  `GOENV` and later a `=` is refused (`GOENV=/tmp/x go build ./...`, `env GOENV=...`, `export GOENV=...`,
+  `GOENV+=`, `${GOENV:=...}`, `xargs -I{} env GOENV={}`), and so is `GOENV` after `export `, `read `,
+  `printf ... -v`, `declare `, `typeset `, `local `, `eval ` or `xargs `, or after `for ` or `select ` as a
+  loop variable. `go env GOENV` and `go env -json GOENV` stay allowed. `XDG_CONFIG_HOME` and `HOME` move the
+  default go env file only when `GOENV` is unset: the VM sets it, and removing it by name is refused too
+  (`GOENV` after `unset `, a `-u` such as `env -u`, `env -uGOENV` or `env --unset=GOENV`, `mapfile ` or
+  `readarray `, which reassign it and drop its export, or `getopts `), so is removing it with the whole
+  environment, after which a `HOME` beside it moves the default file (`exec -c`, `exec -lc`, `exec -a x -c`,
+  `env -`, `env -i`, a cluster or later flag holding `i` such as `env -vi` or `env -u FOO -i`,
+  `env --ignore-environment` and its abbreviations, `env -S'-i ...'`, wherever `env` stands on the line,
+  behind `command`, `timeout` or `xargs` too, a lone `-` after other flags such as `env -u FOO -` or
+  `env -v -`, or inside `-S` such as `env -S'- ...'`, which GNU and uutils `env` read as `-i`, and
+  `setpriv --reset-env` and its abbreviations such as `setpriv --res`), and so is any text holding
+  `XDG_CONFIG_HOME` and later a `=`. A `HOME`
+  assignment is not refused, since a rule for it would refuse every command that names a home of its own:
+  where `GOENV` is absent (a CI runner, a laptop), a role's own command can still move the default file
+  through `HOME`, and make's `GOENV=off` holds for make there. `rg XDG_CONFIG_HOME docs/`,
+  `echo $XDG_CONFIG_HOME` and `echo $HOME` stay allowed. Every make target runs its go commands
+  with `GOENV=off` (`mk/lang.mk`, an exported override no environment or command line changes), so make
+  reads and writes no go env file even where the VM's empty, root-owned one is absent (CI, a laptop). The
+  cost for a caller: a setting a developer keeps in a go env file (`GOPROXY`, `GOPRIVATE`, `GOFLAGS`,
+  `GOMODCACHE`) no longer reaches make's go commands; put it in the environment instead. Any
   command naming `daemon.env`, `.config/dot-agent-deck`, `telegram.env`, `shift2eu-notify` or the go
   command's env file `.config/go/env` (so `cp`, `tee` or a `>>` redirect cannot write it) or expanding a
   `$..._API_KEY` or `$..._TOKEN`, reading `/proc`,
@@ -2140,8 +2166,27 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   has them, including the dispatch worktrees the deck creates. The go hook denies are defence in depth, not a
   boundary: an allowed `go test` or `make test` still runs code the agent writes, and a quote pair with a
   character inside the flag, `$'...'`, a variable or a command substitution still reaches the flag, the bypass
-  class ADR 0052 accepts; so do a quoted subcommand (`go 'env' -w`), a `GOENV` or `XDG_CONFIG_HOME` that
-  points the go command at another env file, a function or alias whose text names no `go env`
+  class ADR 0052 accepts; so do a quoted subcommand (`go 'env' -w`), a `HOME` that moves the default
+  go env file where `GOENV` is absent (a CI runner, a laptop; with the VM's `GOENV` it is inert against
+  the spellings the rules refuse: removing `GOENV` by name, and clearing the environment with `exec -c`,
+  `exec -lc`, `exec -a x -c`, `env -`, `env -i` and its clusters, later flags, `--ignore-environment`
+  abbreviations and `-S'-i ...'` wherever `env` stands on the line (`Bash(*env - *)`, `Bash(*env -*i*)`),
+  a lone `-` after other flags or inside `-S` (`Bash(*env -* - *)`, `Bash(*env *-S*- *)`), or
+  `setpriv --reset-env` and its abbreviations (`Bash(*--reset-env*)`, `Bash(*setpriv *--res*)`); they
+  also refuse `env -` with any later `i`, such as
+  `go env -json GOROOT && git status` or `rg "env -json" docs/ | grep -i goroot`, and any text naming
+  `--reset-env`, while `go env -json` stays allowed; the matcher collapses runs of spaces and tabs, issue
+  #830, so the two-space and tab spellings are refused too), a runner that clears or replaces the
+  environment under another name (an interpreter's exec with an environment of its own, `python3 -c` with
+  `os.execve` or `perl` emptying `%ENV`, or `sudo`, which resets it, though a role with sudo could rewrite
+  the root-owned file anyway; these rules are defence in depth behind the VM's root-owned file and make's
+  `GOENV=off`), a `GOENV`
+  whose name or builtin is split or produced by the shell (`GO''ENV=x`, `$'GOENV'`, `uns''et GOENV`,
+  `e''xec -c`, `e''nv -i`), a quoted flag, which the shell unquotes after the rules have read the text
+  (`command env "-i"`, `command env '-i'`, `command env "-"`), so no rule for the unquoted flag can refuse it,
+  a script or sourced file that sets and exports `GOENV`, removes it or assigns
+  `XDG_CONFIG_HOME` itself (`. ./x.env` with an `export` inside; issue #977, held for make by its
+  `GOENV=off` and in the VM by the root-owned file), a function or alias whose text names no `go env`
   (`f(){ go "$@"; }; GOFLAGS=-w f env CC=x`), a shell profile (`~/.bashrc`, `~/.profile`) edited to export
   `GOFLAGS`, `GOENV` or `XDG_CONFIG_HOME`, allexport switched on by an option spelling or cluster, which no
   `*` glob can tell from the `a` of `pipefail` in `set -euo pipefail` (`set -ua && ...`, `set -e -a;`,
@@ -2165,14 +2210,31 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   `go env | sort -u f`, `go env GOMODCACHE && wc -w f`, and a harmless `GOFLAGS` before a `go env`, after
   it or in an `export`: `GOFLAGS=-mod=mod go env GOPATH`, `go env GOPATH; GOFLAGS=-mod=mod go test ./...`,
   `export GOFLAGS=-mod=mod`; and, for issue #955's rules, any text naming `GOFLAGS` after the letters
-  `read `, `declare `, `typeset `, `local `, `eval `, `printf ` or `xargs ` (`rg -n "read GOFLAGS" docs/`,
+  `read `, `declare `, `typeset `, `local `, `eval `, `printf ... -v` or `xargs ` (`rg -n "read GOFLAGS" docs/`,
   `git commit -m "thread GOFLAGS"`), the words `for GOFLAGS` or `select GOFLAGS`, followed by anything,
   any `GOFLAGS+=` or `GOFLAGS:=` (`GOFLAGS+=-mod=mod go test ./...`), any `GOFLAGS=` with a `$` or a
   backtick anywhere later on the line, also in a later command and with no hook in the variable
   (`GOFLAGS=-mod=mod go test ./... | tee "$LOG"`), any text holding `set -a`, `set '-a` or `set "-a`
   (`git reset -a`) or naming `allexport` or `BASH_ENV`, any text holding `sh -a`, that is any word ending in
   `sh` before ` -a...` (`ssh -a`, `git stash -a`, `git stash push -a`, `./bin/push -addr :8080`), and one
-  that holds `sh -` and later `a -c` or `ac ` (`bash -c 'go test -a -count=1 ./...'`, `sh -c 'ls mac x'`).
+  that holds `sh -` and later `a -c` or `ac ` (`bash -c 'go test -a -count=1 ./...'`, `sh -c 'ls mac x'`);
+  and, for issue #977's rules, any text holding `GOENV` and later a `=` anywhere on the line, also in a
+  later command (`rg -n "GOENV=" docs/`, `go env GOENV && go test -run=TestX ./...`), and any text naming
+  `GOENV` after the letters `export `, `read `, `declare `, `typeset `, `local `, `eval `, `printf ... -v`,
+  `xargs `, `for `, `select `, `unset `, `mapfile `, `readarray `, `getopts `, `--unset` or any `-u`
+  (`git commit -m "thread GOENV"`, `GOTOOLCHAIN=local go env GOENV`, `printf -v msg '%s' GOENV`,
+  `sort -u GOENV.txt`, `git log -u -S GOENV`), any text holding `exec -c`, `exec -` and later a `c` before
+  a space, `exec -a ` and later ` -c`, `env - `, `env -` and any later `i`, also in a later command
+  (`printenv -i`, `rg "env -i" docs/`, `go env -json GOROOT && git status`,
+  `rg "env -json" docs/ | grep -i goroot`, and a package path ending in `env` before flags:
+  `go test ./test/devenv -run TestMakeRecipesAndSubMakesSeeGoEnvOff`; put the flags first,
+  `go test -run TestMakeRecipesAndSubMakesSeeGoEnvOff ./test/devenv`, or
+  run `make test`), any text holding `env -` and later ` - ` (`go env -json | cat - out.txt`), `env ` and
+  later `-S` and `- ` (`go env GOPATH && git log -S foo -- docs/`), any text holding `--reset-env`
+  (`rg -- --reset-env docs/`), any text holding `setpriv ` and later `--res`
+  (`man setpriv | grep -- --res`), and any text holding `XDG_CONFIG_HOME` and later a `=`, also in a later
+  command (`rg XDG_CONFIG_HOME docs/ && go test -run=TestX ./...`); `go env -json`, `go env -json GOENV`,
+  `find . -type f -exec wc -c {} +` and `find . -name '*.go' -exec grep -c GOENV {} +` stay allowed.
   Run the same test or build through
   `make` or rewrite the pattern, and pass such text by file: `git commit -F <file>`,
   `gh pr create --body-file <file>`, `dot-agent-deck work-done --task-file <file>`, a pattern file for `rg -f`.

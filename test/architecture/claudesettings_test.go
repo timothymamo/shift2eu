@@ -972,6 +972,48 @@ var claudeProjectAllowedCommands = []string{
 	// rule written for the cluster has to name the flag's word, not the letters of a path beside it.
 	"set -euo pipefail; ls testdata; go test ./...",
 	"git reset --soft HEAD~1; ls testdata; go test ./...",
+	// The reads of the variable the rules for setting GOENV must leave alone (issue #977): `go env GOENV` prints the
+	// path of the file the go command reads its configuration from - `off` when it reads none, as every make target
+	// gives it - `go env -json GOENV` the same as JSON, and the searches and the log line merely name it. Each row
+	// names GOENV and no setter, so a rule written for a spelling that sets it, and not for the name alone, reaches
+	// none of them. `go env GOENV` is also a row of claudeProjectGoHookNotRefusedCommands, which pins it against the
+	// go command's own rules where this table pins it against every rule of the file - as issue #955's `go env
+	// GOFLAGS` row does.
+	"go env GOENV",
+	"go env -json GOENV",
+	// The rest of the reads the rules for the cleared environment must leave alone (issue #977, the auditor's
+	// finding on round 3): a rule for the dash that clears has to read it as a word of its own (`Bash(*env - *)`),
+	// and none of these holds one - `go env -json` and `go env GOPATH GOMODCACHE` print the go command's own
+	// configuration and paths, where the dash starts the flag `-json`. A rule widened to the name alone
+	// (`Bash(*env*)`) would refuse those reads too, which is why these rows stay.
+	"go env -json",
+	"go env GOPATH GOMODCACHE",
+	// The workaround for the false refusal beside them (issue #977, the round-4 review): the same go command with its
+	// flags in front of the package path, so no ` -` follows the `env` that path ends in and no rule written for the
+	// cleared environment reaches it.
+	"go test -run TestMakeRecipesAndSubMakesSeeGoEnvOff ./test/devenv",
+	// The ordinary read beside them (issue #977): the rules for `setpriv --reset-env` and for the `set` options name
+	// their own flags, so a rule widened to the letters `set -` or to `-s` must not reach the diff stat the roles run.
+	"git diff --stat",
+	"grep GOENV docs",
+	"rg -n GOENV docs/",
+	"git log -S GOENV --oneline",
+	// The `find` commands the rules for the cleared environment (`exec -c`, `env -i`) must leave alone (issue #977, the
+	// auditor's finding on round 2): each runs another command on what it walks and names no clearing of its own.
+	// `Bash(*exec -*)` asks for the dash right after the predicate, so it reaches neither; the loose
+	// `Bash(*exec * -c*)` (or `Bash(*exec *-c *)`) would, reading any word as the predicate's own and then the `-c` of
+	// `wc -c` as the flag, which is why the rules read the dash as the flag's start. `find . -type f -exec wc
+	// -c {} +` prints sizes and `find . -name '*.go' -exec grep -c GOENV {} +` counts the name in the sources;
+	// neither starts a shell with a cleared environment and neither assigns anything.
+	"find . -type f -exec wc -c {} +",
+	"find . -name '*.go' -exec grep -c GOENV {} +",
+	// The reads of the other variable the rules for GOENV's own file must leave alone (issue #977, review round 1): a
+	// search for the name and an `echo` of the value print a path, and neither assigns one, so no rule written for the
+	// assignment (`Bash(*XDG_CONFIG_HOME*=*)`) may reach them. `echo $HOME` is the same read of the variable beside it,
+	// which no rule refuses.
+	"rg XDG_CONFIG_HOME docs/",
+	"echo $XDG_CONFIG_HOME",
+	"echo $HOME",
 }
 
 // claudeProjectRefusedCommands are the commands the deny list has to reach, whatever the path to the CLI, the quote
@@ -1812,6 +1854,216 @@ var claudeProjectGoHookSetCommands = []string{
 	"set -ua && set -- \"$F\" && for GOFLAGS\ndo go test ./...; done",
 }
 
+// claudeProjectGoEnvSetCommands are the commands that point the go command at an environment file of the role's own
+// (issue #977). GOENV names the file the go command reads its configuration from at every start - `go env GOENV`
+// prints it, and it is ~/.config/go/env by default - so a role that writes a file and points GOENV at it gives every
+// allowed `go test`, `go build` and `go vet` that file's `GOFLAGS=-toolexec=...` or `GOFLAGS=-exec=...` with no hook
+// flag on the command line. Every role on the machine runs go as the same user, so such a file reaches them all:
+// mk/lang.mk exports GOENV=off for the go commands make runs (test/devenv/goenv_run_unix_test.go), which does not
+// help a go command a role runs itself, so permissions.deny refuses the ways a shell sets GOENV.
+//
+// The rows mirror issue #955's GOFLAGS block (claudeProjectGoHookSetCommands) with GOENV in place of GOFLAGS, and the
+// rules they expect are the same family, with one difference: every assignment is refused, not only one whose value
+// carries an expansion. A GOFLAGS may hold a flag the go command would take on its command line, which is why
+// `GOFLAGS=-mod=mod go test ./...` stays allowed there, while no GOENV but the default is harmless - it points the go
+// command at a file no glob can read - so `Bash(*GOENV*=*)` refuses the assignment, `GOENV+=` and `${GOENV:=...}`
+// included. Its price is accepted on purpose, as issue #955's is: a command that merely names a `GOENV=` is refused
+// too, so a search for the assignment is written through a pattern file (`rg -f <pattern file>`) and a commit message
+// through a file (`git commit -F <file>`), and one row below pins that text as an accepted false refusal.
+//
+// The rest of the block is one rule per shell spelling that sets and exports it without an `=` on the line: `read
+// GOENV`, `printf -v GOENV`, `declare`, `typeset` and `local` with `-x`, `eval`, `mapfile`, `readarray` and `getopts`
+// for the builtins that assign the name with no `=` on the line, and `xargs` for a runner that puts the value in the
+// go command's environment. The value then comes from a variable or a sourced file, which no glob can read, and the
+// rules of issue #937 reach none of them.
+//
+// The review's round 1 found the family beside them (issue #977): a command that removes GOENV, or moves the default
+// file's own directory, needs no assignment at all. A shell that drops GOENV (`unset`, `env -u`, `go env -u`) leaves
+// the go command reading its default file, and `XDG_CONFIG_HOME=...` moves that file into a directory of the role's
+// own - `$XDG_CONFIG_HOME/go/env` - so the two together point the go command at a file the role wrote while no word of
+// the command is a `GOENV=`. `Bash(*unset *GOENV*)` and `Bash(*-u*GOENV*)` - the one rule behind the `-u` and
+// `--unset` spellings, the two narrower rules it replaced dropped in round 3 - and `Bash(*XDG_CONFIG_HOME*=*)` refuse
+// them, and `Bash(*mapfile *GOENV*)`, `Bash(*readarray *GOENV*)` and `Bash(*getopts *GOENV*)` the builtins that
+// assign the name without an `=` of their own. A `HOME=` alone is inert beside a GOENV the VM sets, and no
+// `Bash(*HOME*=*)` rule is written for it: it would refuse every command that names a home of its own, and the
+// removal it would have to be paired with is refused on its own (issue #977, review round 1, the auditor's and the
+// reviewer's finding).
+//
+// The loop rules take anything after the name, as issue
+// #955's do: a loop with no `in` list takes its values from `"$@"` and a `select` from the menu, and allexport
+// exports the variable. The allexport block itself is GOENV-neutral - `set -a`, `set '-a'`, `set "-a"`, any
+// `allexport`, a shell started with `-a`, `-ac` or `-a -c`, and `BASH_ENV` refuse every assignment and every sourced
+// file that follows them - and issue #955's rows pin it against GOFLAGS; the rows below keep the spellings that reach
+// a GOENV through it, which asks no rule of this block for anything.
+var claudeProjectGoEnvSetCommands = []string{
+	// The assignment, in the spellings a shell has for one: in front of the go command, behind `env` and `export`,
+	// with a quote, an append, a `:=` expansion or a substitution in the value. One rule, `Bash(*GOENV*=*)`, refuses
+	// them all, since unlike GOFLAGS no assignment is harmless.
+	`GOENV=/tmp/x go build ./...`,
+	`GOENV='/tmp/x' go test ./...`,
+	`X=1 GOENV=/tmp/x go test ./...`,
+	`env GOENV=/tmp/x go test ./...`,
+	`export GOENV=/tmp/x`,
+	`GOENV+=/tmp/x go test ./...`,
+	`F=/tmp/x; GOENV=$F go test ./...`,
+	`GOENV="$DIR/x" go test ./...`,
+	`F=/tmp/x; : "${GOENV:=$F}"; go test ./...`,
+	`GOENV=$(cat .scratch/goenv) go test ./...`,
+	"GOENV=`cat .scratch/goenv` go test ./...",
+	// A runner that feeds the value sets it in the go command's environment, and the line names `GOENV` after no
+	// `GOENV=` of its own (issue #955's `xargs` row, with the variable this issue cares about): the assignment rule
+	// reaches the `{}` in `GOENV={}`, so this row needs no xargs rule here, where issue #955 needed one. The rule
+	// `Bash(*xargs *GOENV*)` is kept for parity with issue #955 only: no row of this table depends on it (issue #977).
+	`cat .scratch/f | xargs -I{} env GOENV={} go test ./...`,
+	// The removal and the relocation the review's round 1 found (issue #977), which need no assignment of GOENV at all:
+	// a shell that drops the variable leaves the go command reading its default file, so `unset`, `unset -v`, `env -u`,
+	// `env -uGOENV`, `env --unset=GOENV` and the go command's own `go env -u` are the spellings of the removal, each
+	// refused by its own rule. Four of the six are refused today by a rule written for another issue, and the rows stay
+	// so that the variable's own rules have to reach their spellings whatever becomes of those: `Bash(env *)` refuses
+	// every `env` with an argument whatever it names (ADR 0044), which covers the three `env` rows, and issue #937's
+	// writer rule `Bash(*go *env *-u *)` covers `go env -u GOENV`. The two `unset` rows were refused by nothing. The
+	// table pins the refusal and not any particular rule, so the four rows would stay green if the GOENV-specific `-u`
+	// rules went: what a row asks is that some rule of the file refuses it.
+	`unset GOENV; go test ./...`,
+	`unset -v GOENV`,
+	`env -u GOENV go test ./...`,
+	`env -uGOENV go test ./...`,
+	`env --unset=GOENV go test ./...`,
+	`go env -u GOENV`,
+	// The removal and the relocation in one command, which is the bypass the review found whole: no word of it is a
+	// `GOENV=`, and each half is refused on its own. `HOME=` beside a removal is the same relocation through the other
+	// variable the go command reads its default file from - `$HOME/.config/go/env` - and the removal is what the rules
+	// above refuse; no `Bash(*HOME*=*)` rule is written, because it would refuse every command that names a home of its
+	// own without a GOENV in sight.
+	`XDG_CONFIG_HOME=/tmp/x env -u GOENV go test ./...`,
+	`XDG_CONFIG_HOME=/tmp/x; unset GOENV; go test ./...`,
+	`HOME=/tmp/h env -u GOENV go build ./...`,
+	// The environment cleared without naming GOENV (issue #977, the auditor's finding on round 2): a shell that drops
+	// every variable it inherits drops GOENV with them, so a `HOME=` beside it moves the go command's default file
+	// into a directory of the role's own and the go command reads a file the role wrote while no word of the command
+	// is a `GOENV=` and no `unset` stands on the line. `exec -c` clears the environment the exec'd command runs in and
+	// `env -i` the same behind a runner. `Bash(*exec -c*)` refuses the flag as `-c` and glued as `-cl`, its `exec -c`
+	// being the start of both, `Bash(*exec -*c *)` the flag in a cluster behind another option (`-lc`), and
+	// `Bash(*exec -a * -c*)` the same behind `-a`'s argument, which `Bash(*exec -*c *)` misses when the `c` is glued
+	// to a letter (`exec -a x -cl ...`); `Bash(*env -*i*)` refuses the `-i` and the
+	// `--ignore-environment` alike. `Bash(env *)` reaches none of the `command env` rows, whose `env` is not the
+	// line's first word, and no rule named `exec`'s `-c` before 96b2bd60 (issue #977, round 3): these rules refuse
+	// them now.
+	`exec -c bash -c 'HOME=/tmp/h go test ./...'`,
+	`exec -c go test ./...`,
+	`exec -lc go test ./...`,
+	`exec -cl go test ./...`,
+	`exec -a x -c go test ./...`,
+	`exec -a x -cl go test ./...`,
+	`(exec -c /bin/bash -c "HOME=/tmp/h go test ./...")`,
+	`command env -i go test ./...`,
+	`command env -i HOME=/tmp/h go test ./...`,
+	`command env --ignore-environment go test ./...`,
+	// The same clearing in the spellings the auditor's round 3 found refused by nothing (issue #977), each refused now
+	// by one of the three rules this block names: `env` is not always the line's first word (`command env ...`,
+	// `nice env ...`, `timeout 60 env ...`), so `Bash(env *)` names no word of them, and the flag that clears comes
+	// in clusters and cut short: `env -` clears with the dash alone, `-vi` and `-iv` spell the same `-i` beside `-v`,
+	// `-u FOO -i` unsets a variable beside it, `--ignore-e` and `--ignore-env` are `--ignore-environment` cut short,
+	// `env -S'...'` and `env -S '...'` split the string into the arguments that clear, and
+	// `setpriv --reset-env` clears with no `env` on the line at all. The rules stay narrow: `Bash(*env - *)`
+	// refuses the dash that is a word of its own and leaves the `go env -json` reads alone, and `Bash(*env -*i*)`
+	// the clusters that spell the `-i` (its `-vi`, `-iv`, `-u FOO -i`, `-S'-i ...'`, `-S '-i ...'` and the cut
+	// `--ignore-e` and `--ignore-env`), while `Bash(*--reset-env*)` reaches `setpriv`'s flag. A rule written as
+	// `Bash(*env -)` refuses none of them, since it reads no `*` past the dash. Each row names a spelling a rule has
+	// to reach, not a rule.
+	`command env - HOME=/tmp/h go test ./...`,
+	`command env -vi HOME=/tmp/h go test ./...`,
+	`command env -iv HOME=/tmp/h go test ./...`,
+	`command env -u FOO -i HOME=/tmp/h go test ./...`,
+	`command env --ignore-e HOME=/tmp/h go test ./...`,
+	`command env --ignore-env go test ./...`,
+	`command env -S'-i HOME=/tmp/h go test ./...'`,
+	`command env -S '-i go test ./...'`,
+	`nice env -i HOME=/tmp/h go test ./...`,
+	`timeout 60 env - HOME=/tmp/h go test ./...`,
+	`setpriv --reset-env go test ./...`,
+	// The cleared environment in the spellings the round-4 review found refused by nothing (issue #977), each one a
+	// spelling the rules above read past: GNU and uutils `env` take a lone `-` operand as `-i` whatever flag stood
+	// before it, so `env -u FOO - ...` and `env -v - ...` clear with the dash as a later word, where `Bash(*env - *)`
+	// asks for the dash right after `env ` and `Bash(*env -*i*)` reads the second row only for a later `i`, which
+	// neither row holds. `env -S` splits its own argument into the words `env` runs, so the dash that clears can stand
+	// inside that string (`-S'- HOME=/tmp/h ...'`) with a flag's letter in front of it and no `i` behind it. And
+	// `setpriv` accepts `--reset-env` cut short, so `--res` and `--reset-e` clear the environment where
+	// `Bash(*--reset-env*)` reads no abbreviation - the VM's `setpriv` runs it, which is where the review verified it.
+	// The rules these rows expect are `Bash(*env -* - *)` (an `env` flag, then the lone `-` as a later word),
+	// `Bash(*env *-S*- *)` (the cleared word inside `-S`'s string) and `Bash(*setpriv *--res*)` (the flag behind the
+	// command's own word, cut short or whole). The widest of the three, `Bash(*env -* - *)`, leaves the allowed reads
+	// above alone: each needs a ` - ` after an earlier `env -`, and `go env -json` and `go env GOPATH GOMODCACHE`
+	// hold none.
+	`command env -u FOO - HOME=/tmp/h go test ./...`,
+	`nice env -v - HOME=/tmp/h go test ./...`,
+	`command env -S'- HOME=/tmp/h go test ./...'`,
+	`setpriv --res HOME=/tmp/h go test ./...`,
+	`setpriv --reset-e HOME=/tmp/h go test ./...`,
+	// The whitespace spellings of the two rules above (issue #977's round-3 audit, the low finding): Claude Code reads
+	// every run of two or more spaces and every tab as one space in the rule and in the command
+	// (claudeCollapseWhitespace, the pinned 2.1.336), so the space-written rules `Bash(*exec -c*)` and
+	// `Bash(*env -*i*)` refuse these rows as surely as their one-space siblings. A rule written with two spaces or a
+	// tab refuses nothing the one-space rule does not, which is why the rows pin the matcher's normalisation and not
+	// a rule of their own.
+	`exec  -c go test ./...`,
+	"exec\t-c go test ./...",
+	`command env  -i go test ./...`,
+	// GOENV through the other variable alone: with no GOENV to read, the go command's default file is
+	// `$XDG_CONFIG_HOME/go/env`, so an assignment of XDG_CONFIG_HOME points it at a file of the role's own as surely as
+	// a GOENV does - in front of a command, after an `export`, beside other words. One rule, `Bash(*XDG_CONFIG_HOME*=*)`,
+	// refuses the assignment; the reads of the variable beside it (`rg XDG_CONFIG_HOME docs/`, `echo $XDG_CONFIG_HOME`)
+	// stay rows of claudeProjectAllowedCommands.
+	`XDG_CONFIG_HOME=/tmp/x go test ./...`,
+	`export XDG_CONFIG_HOME=/tmp/x`,
+	// The builtins that assign the variable with no `=` on the line, beside the `read` and `printf -v` rows below:
+	// `mapfile` and `readarray` put a file's lines into the variable the line names, and `getopts` assigns the option it
+	// parses to its second word, so each sets GOENV from text no glob can read. `Bash(*mapfile *GOENV*)`,
+	// `Bash(*readarray *GOENV*)` and `Bash(*getopts *GOENV*)` refuse them (issue #977, review round 1).
+	`mapfile GOENV < .scratch/f`,
+	`readarray GOENV < .scratch/f`,
+	`getopts a GOENV`,
+	// The builtins that set and export a variable without an `=` on the line, each with the value left to a variable
+	// or a sourced file, so the assignment rule reaches none of them and the rule for the builtin alone refuses it.
+	`read GOENV <<<"$F"; go test ./...`,
+	`read -r GOENV <.scratch/goenv; go test ./...`,
+	`printf -v GOENV -- '%s' "$F"; go test ./...`,
+	`declare -x GOENV; . ./.scratch/goenv.env; go test ./...`,
+	`declare -gx GOENV && . ./.scratch/goenv.env && go test ./...`,
+	`typeset -gx GOENV && . ./.scratch/goenv.env && go test ./...`,
+	`f(){ local -x GOENV && . ./.scratch/goenv.env && go test ./...; }; f`,
+	`export GOENV`,
+	`set -ua && eval "GOENV='$F'" && go test ./...`,
+	// The loops: the value comes from the loop's own list, from `"$@"` or from the menu, and allexport exports the
+	// variable the loop sets, the `set -ua` cluster being issue #955's accepted bypass. Each loop rule takes anything
+	// after the name, since the `in` list is optional.
+	`set -ua && for GOENV in "$F"; do go test ./...; done`,
+	`set -ua && select GOENV in "$F"; do go test ./...; done`,
+	`set -ua && set -- "$F" && for GOENV; do go test ./...; done`,
+	`set -ua && set -- "$F" && select GOENV; do go test ./...; done`,
+	// The allexport spellings that reach a GOENV through them, which issue #955's rules refuse already: the plain
+	// `set -a` in front of a sourced file, the short flag in front of an assignment, the long name with a read, the
+	// short flag glued to a child shell's `-c`, the flag on a script, and a `BASH_ENV` file that turns it on.
+	`set -a; . ./.scratch/goenv.env; go test ./...`,
+	`F=/tmp/x; set -a; GOENV=$F; go test ./...`,
+	`set -o allexport; read GOENV < .scratch/goenv; go test ./...`,
+	`bash -ac 'read GOENV < .scratch/goenv; go test ./...'`,
+	`sh -a .scratch/goenv.sh`,
+	`BASH_ENV=.scratch/goenv.env bash dev/x.sh`,
+	// The false refusals the block accepts on purpose, one for each wide rule: a search that names the assignment,
+	// and a `printf -v` of another variable whose text merely ends in the name (issue #955's `printf -v` rule is as
+	// wide, and its own allowed row names no GOFLAGS).
+	`rg -n "GOENV=" docs/`,
+	`printf -v msg '%s' GOENV`,
+	// The false refusal the cleared environment's rules accept on purpose (issue #977, the round-4 review):
+	// `Bash(*env -*i*)` reads the package path that ends in `env` and the ` -run` after it, so the go command's own
+	// library test, written with its flags behind the path, is refused although it runs nothing but the go command.
+	// The remedy is the workaround row of claudeProjectAllowedCommands: the flags go in front of the path
+	// (`go test -run TestMakeRecipesAndSubMakesSeeGoEnvOff ./test/devenv`), where no ` -` follows the `env` the path
+	// ends in.
+	`go test ./test/devenv -run TestMakeRecipesAndSubMakesSeeGoEnvOff`,
+}
+
 // claudeProjectGoHookPathCommands returns the same hook flags with the go command named by its path, which no rule written
 // as `go *-exec*` reaches: a rule for a deny list that names the bare go command matches a command that starts with it,
 // and `/usr/local/go/bin/go test -exec x`, `/usr/bin/go build -toolexec=x` and `./go vet -vettool=x` start with the
@@ -1877,7 +2129,8 @@ var claudeProjectGoHookLinkerCommands = []string{
 // claudeProjectGoHookRefusedCommands returns every command the deny list has to refuse for the go command's hooks: each
 // go command and hook flag of the table above in every spelling claudeGoHookSpellings writes, then the GOFLAGS rows, the
 // rows that name the go command by its path, the rows that put an assignment in front of it, the rows that set GOFLAGS
-// without an assignment or an export (issue #955) and the linker's own external tools.
+// without an assignment or an export (issue #955), the rows that point the go command at an environment file of the
+// role's own through GOENV (issue #977) and the linker's own external tools.
 func claudeProjectGoHookRefusedCommands(t *testing.T) []string {
 	t.Helper()
 
@@ -1892,6 +2145,7 @@ func claudeProjectGoHookRefusedCommands(t *testing.T) []string {
 	commands = append(commands, claudeProjectGoHookGoflagsCommands...)
 	commands = append(commands, claudeProjectGoHookAssignedCommands...)
 	commands = append(commands, claudeProjectGoHookSetCommands...)
+	commands = append(commands, claudeProjectGoEnvSetCommands...)
 	commands = append(commands, claudeProjectGoHookPathCommands(t)...)
 
 	return append(commands, claudeProjectGoHookLinkerCommands...)
@@ -2046,6 +2300,13 @@ var claudeProjectGoHookNotRefusedCommands = []string{
 // on that command's line (`GOFLAGS=-mod=mod go test ./...`, which stays allowed), never in a variable or a sourced
 // file.
 //
+// The table beside it is issue #977's route: a GOENV that a shell sets points the go command at an environment file
+// of the role's own (`GOENV=/tmp/x go build ./...`, or the variable exported by `read`, `declare -gx`, `local -x`,
+// allexport or a loop), and that file's `GOFLAGS=-toolexec=...` then reaches every allowed go command without a hook
+// flag on the line - and every role runs go as the same user. No GOENV but the default is harmless, so the block
+// refuses every assignment and every setter spelling, and the reads beside them (`go env GOENV`, `go env -json GOENV`)
+// stay allowed.
+//
 // A command is refused here when some rule of permissions.deny matches it, and allowed when some rule of
 // permissions.allow matches it and no rule of permissions.deny does, both read with claudeBashRuleMatches as Claude Code
 // reads them.
@@ -2089,7 +2350,7 @@ func TestProjectClaudeSettingsRefusesGoCommandHooks(t *testing.T) {
 				return
 			}
 
-			t.Errorf("%s: no rule of permissions.deny refuses the command %q, which runs a program of its own choosing through one of the go command's hook flags or the linker's external-tool flags: Bash(go test *), Bash(go build *) and Bash(go vet *) allow the command, so an allowed go command prints the environment's keys through -exec, -toolexec, -vettool, -extld or -extar, and CLAUDE.md rule 3's second layer stops nothing (issue #937)",
+			t.Errorf("%s: no rule of permissions.deny refuses the command %q, which runs a program of its own choosing through one of the go command's hook flags or the linker's external-tool flags, or points the go command at an environment file of the role's own through GOENV: Bash(go test *), Bash(go build *) and Bash(go vet *) allow the command, so an allowed go command prints the environment's keys through -exec, -toolexec, -vettool, -extld or -extar, or reads a -toolexec from the file GOENV names, and CLAUDE.md rule 3's second layer stops nothing (issue #937, issue #977)",
 				claudeProjectSettingsPath, command)
 		})
 	}

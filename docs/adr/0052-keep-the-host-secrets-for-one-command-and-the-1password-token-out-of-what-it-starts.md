@@ -230,3 +230,68 @@ the switch on the host) are milestone 2.
     the file's, not the command line's;
   - a function or alias whose text names none of the builtins, and a shell profile edited to export
     `GOFLAGS`.
+- Amended (2026-12-13, issue #977): every role runs go as the same user, so a go env file one role writes,
+  or one it points `GOENV` at, hands its `GOFLAGS=-toolexec=...` or `-exec=...` to every other role's go
+  command. Three layers hold it. In the VM, agents-host points `GOENV` at an empty, root-owned file for every
+  role, so `go env -w` fails and a written `~/.config/go/env` is never read (the maintainer's change). In this
+  repository, `mk/lang.mk` exports `GOENV=off` as an override, so every recipe, sub-make and go command make
+  runs reads and writes no go env file, whatever the environment or the command line says, also where the
+  VM's file is absent (CI, a laptop); nothing make runs needs one. And `.claude/settings.json` refuses
+  setting `GOENV` in a role's own command, in the spellings issue #955's `GOFLAGS` rules cover: since no
+  `GOENV` but the default is harmless, one rule, `Bash(*GOENV*=*)`, refuses every assignment (in front of a
+  command, behind `env` or `export`, `GOENV+=`, `${GOENV:=...}`, `xargs ... env GOENV={}`), and one rule
+  each refuses `GOENV` after `export `, `read `, `printf ... -v`, `declare `, `typeset `, `local `, `eval `
+  and `xargs `, and as a `for` or `select` loop variable; allexport is already refused by issue #955's rules.
+  `go env GOENV` and `go env -json GOENV` stay allowed. The rule for the assignment is wide on purpose and
+  refuses any text holding `GOENV` and later a `=`, also in a later command (`rg -n "GOENV=" docs/`,
+  `go env GOENV && go test -run=TestX ./...`), and the setter rules any text naming `GOENV` after their
+  words (`GOTOOLCHAIN=local go env GOENV`, `printf -v msg '%s' GOENV`, a commit message "thread GOENV"):
+  such text goes by file. `XDG_CONFIG_HOME` and `HOME` move the default go env file only when `GOENV` is
+  unset. The VM sets `GOENV`, and further rules refuse removing it by name (`Bash(*unset *GOENV*)` for
+  `unset`, `Bash(*-u*GOENV*)` for `env -u`, `env -uGOENV` and `env --unset=GOENV`;
+  `Bash(*mapfile *GOENV*)` and `Bash(*readarray *GOENV*)`, which reassign it and drop its export;
+  `Bash(*getopts *GOENV*)`, which assigns it with no `=`), removing it with the whole environment
+  (`Bash(*exec -c*)`, `Bash(*exec -*c *)` and `Bash(*exec -a * -c*)` for `exec -c`, `exec -lc` and
+  `exec -a x -c`; `Bash(*env - *)` for `env`'s lone dash, `Bash(*env -*i*)` for `env -i`, a flag cluster
+  holding `i` (`env -vi`), `-i` after other flags (`env -u FOO -i`), `--ignore-environment` and its
+  abbreviations (`env --ignore-e`) and `env -S'-i ...'`, wherever `env` stands on the line (behind
+  `command`, `timeout 60`, `xargs`); `Bash(*env -* - *)` for a lone dash after other flags
+  (`env -u FOO - HOME=...`, `env -v - HOME=...`), which GNU and uutils `env` read as `-i`;
+  `Bash(*env *-S*- *)` for a lone dash inside `-S` (`env -S'- HOME=...'`); `Bash(*--reset-env*)` for
+  `setpriv --reset-env` and `Bash(*setpriv *--res*)` for its abbreviations, which getopt_long accepts
+  (`setpriv --res`, `setpriv --reset-e`)), after which a `HOME`
+  beside it moves the default file, and assigning `XDG_CONFIG_HOME`
+  (`Bash(*XDG_CONFIG_HOME*=*)`). A `HOME` assignment is not refused, since a rule for it would refuse every
+  command that names a home of its own: where `GOENV` is absent (a CI runner, a laptop), a role's own
+  command can still move the default file through `HOME`, and make's `GOENV=off` holds for make there.
+  These rules refuse some ordinary text on purpose: any `-u` before `GOENV` (`sort -u GOENV.txt`,
+  `git log -u -S GOENV`), any `unset`, `mapfile`, `readarray` or `getopts` before it, also in a commit
+  message, any text holding `exec -c`, `exec -` and later a `c` before a space, `exec -a ` and later
+  ` -c`, `env - ` (a lone dash after any word ending in `env`), `env -` and any later `i`, also in a later
+  command (`printenv -i`, `rg "env -i" docs/`, `go env -json GOROOT && git status`,
+  `rg "env -json" docs/ | grep -i goroot`, and a package path ending in `env` before flags:
+  `go test ./test/devenv -run TestMakeRecipesAndSubMakesSeeGoEnvOff`, which runs as
+  `go test -run TestMakeRecipesAndSubMakesSeeGoEnvOff ./test/devenv` or under
+  `make test`), any text holding `env -` and later ` - ` (`go env -json | cat - out.txt`), `env `
+  and later `-S` and `- ` (`go env GOPATH && git log -S foo -- docs/`), any text holding `--reset-env`
+  (`rg -- --reset-env docs/`), any text holding `setpriv ` and later `--res`
+  (`man setpriv | grep -- --res`), and any text holding `XDG_CONFIG_HOME` and later a `=`, also in a later
+  command (`rg XDG_CONFIG_HOME docs/ && go test -run=TestX ./...`); such text goes by file or by a narrower
+  command.
+  `go env -json`, `go env -json GOENV`, `find . -type f -exec wc -c {} +`,
+  `find . -name '*.go' -exec grep -c GOENV {} +`, `rg XDG_CONFIG_HOME docs/`, `echo $XDG_CONFIG_HOME` and
+  `echo $HOME` stay allowed; a wider `Bash(*env -*)` would refuse `go env -json`, and a wider
+  `Bash(*exec *-c *)` the `find ... -exec wc -c` reads, so neither is used. Claude Code's matcher collapses
+  runs of spaces and tabs before it matches (issue #830), so the rules written with one space also refuse
+  the two-space and tab spellings. Out of reach, as for `GOFLAGS`: the name or the builtin split or
+  produced by the shell (`GO''ENV=x`, `$'GOENV'`, `uns''et GOENV`, `e''xec -c`, `e''nv -i`), a quoted
+  flag, which the shell unquotes after the matcher has read the text (`command env "-i"`,
+  `command env '-i'`, `command env "-"`), so no rule written for the unquoted flag can refuse it, a script or
+  sourced file that sets and exports `GOENV`, removes it or assigns `XDG_CONFIG_HOME`, a function or alias
+  whose text names neither, a shell profile edited to export them, and a runner that clears or replaces
+  the environment under another name: an interpreter's exec with an environment of its own
+  (`python3 -c` with `os.execve`, `perl` emptying `%ENV`), or `sudo`, which resets the environment, though
+  a role with sudo could rewrite the root-owned file itself. These rules are defence in depth behind the
+  two layers that hold: such a bypass changes the go command of the command that makes it; the shared file
+  every role's go command reads is the VM's root-owned one, which no role can write without sudo, and
+  make's go commands read none (`GOENV=off`).

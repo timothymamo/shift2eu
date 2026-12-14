@@ -31,8 +31,8 @@ The Makefile is the template's core, and includes, in this order, `mk/shift2eu.m
   (issue #347's reasoning, unchanged), and nothing in it runs `$(shell ...)` while make reads it.
 - `mk/lang.mk` is the template's go pack, adapted where shift2eu's guarantees need it: `make lint` also
   lints js/wasm (`LINT_EXTRA_TARGETS`) and ends with test/lint, warns when the host's cgo is off,
-  `GOTOOLCHAIN` is cleared before the `$(shell ...)` that reads go.mod's go line, and `make image` also
-  tags `:latest` (ADR 0013).
+  `GOTOOLCHAIN` is cleared before the `$(shell ...)` that reads go.mod's go line, `make image` also
+  tags `:latest` (ADR 0013), and exports `GOENV=off` (issue #977).
 - `mk/gate-check.mk` is the template's, unchanged.
 
 `make check` runs `lint-core`, `lint`, `test`, `vuln` and `check-extra` (`tidy-check` and `infra-check`),
