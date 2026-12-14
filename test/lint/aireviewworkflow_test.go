@@ -442,14 +442,14 @@ func TestAIReviewWorkflowCallsAgentCIsReusableWorkflowReadsThePin(t *testing.T) 
 }
 
 // aiReviewEntry returns the entry of the mapping lines for key, and false when the mapping holds none.
-func aiReviewEntry(t *testing.T, lines []yamlread.Line, key string) (yamlread.Entry, bool) {
+func aiReviewEntry(t aiReviewTB, lines []yamlread.Line, key string) (yamlread.Entry, bool) {
 	t.Helper()
 
 	return aiReviewFind(aiReviewFields(t, lines, key), key)
 }
 
 // aiReviewFields returns the entries of the block mapping lines.
-func aiReviewFields(t *testing.T, lines []yamlread.Line, where string) []yamlread.Entry {
+func aiReviewFields(t aiReviewTB, lines []yamlread.Line, where string) []yamlread.Entry {
 	t.Helper()
 
 	fields, err := yamlread.Mapping(lines)
@@ -472,7 +472,7 @@ func aiReviewFind(fields []yamlread.Entry, key string) (yamlread.Entry, bool) {
 }
 
 // aiReviewScalar reads the value of e as one scalar, with a trailing comment removed.
-func aiReviewScalar(t *testing.T, e yamlread.Entry) string {
+func aiReviewScalar(t aiReviewTB, e yamlread.Entry) string {
 	t.Helper()
 
 	value, err := yamlread.Single(e)
@@ -519,7 +519,7 @@ func aiReviewShellWords(line string) []string {
 }
 
 // aiReviewStepFields returns the keys of one step.
-func aiReviewStepFields(t *testing.T, step yamlread.Item) []yamlread.Entry {
+func aiReviewStepFields(t aiReviewTB, step yamlread.Item) []yamlread.Entry {
 	t.Helper()
 
 	return aiReviewFields(t, step.Lines, "a step's keys")
@@ -527,7 +527,7 @@ func aiReviewStepFields(t *testing.T, step yamlread.Item) []yamlread.Entry {
 
 // aiReviewUses returns the action one step uses, as written, and false when the step uses none. The value
 // is read as a scalar, so a version comment after the pin (" # v7.0.1") is no part of it.
-func aiReviewUses(t *testing.T, fields []yamlread.Entry) (string, bool) {
+func aiReviewUses(t aiReviewTB, fields []yamlread.Entry) (string, bool) {
 	t.Helper()
 
 	uses, ok := aiReviewFind(fields, "uses")
@@ -549,7 +549,7 @@ func aiReviewText(e yamlread.Entry) string {
 }
 
 // aiReviewWithFields returns the entries of one step's with: block, and false when the step has none.
-func aiReviewWithFields(t *testing.T, fields []yamlread.Entry) ([]yamlread.Entry, bool) {
+func aiReviewWithFields(t aiReviewTB, fields []yamlread.Entry) ([]yamlread.Entry, bool) {
 	t.Helper()
 
 	with, ok := aiReviewFind(fields, "with")
@@ -562,7 +562,7 @@ func aiReviewWithFields(t *testing.T, fields []yamlread.Entry) ([]yamlread.Entry
 
 // aiReviewWithScalar returns the value of key in one step's with: block, and false when the step has no
 // with: block or it does not set key.
-func aiReviewWithScalar(t *testing.T, fields []yamlread.Entry, key string) (string, bool) {
+func aiReviewWithScalar(t aiReviewTB, fields []yamlread.Entry, key string) (string, bool) {
 	t.Helper()
 
 	withFields, ok := aiReviewWithFields(t, fields)

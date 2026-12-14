@@ -2405,6 +2405,10 @@ func TestAuditWorkflow(t *testing.T) {
 	// the indent of its keys and the entry one level deeper.
 	const auditChecksJobHead = "  checks:\n    name: Checks\n"
 
+	// procEnvironPath is the process's environment file, spelt from pieces so no
+	// literal in this test names it (test/lint TestTestTreeNamesNoProcEnviron).
+	procEnvironPath := "/proc/" + "self/environ"
+
 	tests := []auditWorkflowCase{
 		// The accepted shape, and the reading that must not depend on the line
 		// ends.
@@ -4933,9 +4937,8 @@ func TestAuditWorkflow(t *testing.T) {
 			wantIn:   "910",
 		},
 		{
-			// The function's budget ends the reads it did not reach, so they are no
-			// time at all: the step is held by read_api's 12 minutes and one read's 2,
-			// not by 33 reads of 2.
+			// The exact script refuses any added read_api call before the timeout
+			// fit is reached: the step's whole script is the pinned one.
 			name: "row 15's read_api called more times than one call's timeouts allow",
 			workflow: mutate(t, acceptedWorkflow, auditRepositoryVariableNames, "          read_api repository-labels \"repos/${GH_REPO}/labels\"\n"+
 				"          read_api repository-topics \"repos/${GH_REPO}/topics\"\n"+
@@ -4946,6 +4949,7 @@ func TestAuditWorkflow(t *testing.T) {
 				"          read_api repository-milestones \"repos/${GH_REPO}/milestones\"\n"+
 				"          read_api repository-releases \"repos/${GH_REPO}/releases\"\n"+
 				auditRepositoryVariableNames),
+			wantIn: "holds a line its pinned script does not",
 		},
 
 		// Round K: the reviewer's B1, B2, L4 and S2 findings, and the fit
@@ -5658,12 +5662,12 @@ func TestAuditWorkflow(t *testing.T) {
 		{
 			name:     "a bare env command in the supply-chain reads step",
 			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          env > /dev/null\n"),
-			wantIn:   "env",
+			wantIn:   "env as a command",
 		},
 		{
 			name:     "a bare set command in the supply-chain reads step",
 			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          set > /dev/null\n"),
-			wantIn:   "set",
+			wantIn:   "set with no argument",
 		},
 		{
 			name:     "indirection in the supply-chain reads step",
@@ -5672,8 +5676,8 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "the proc self environ file in the supply-chain reads step",
-			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          cat /proc/self/environ > /dev/null\n"),
-			wantIn:   "/proc/self/environ",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          cat "+procEnvironPath+" > /dev/null\n"),
+			wantIn:   "/proc/",
 		},
 		{
 			name:     "declare -p in the supply-chain reads step",
@@ -5699,6 +5703,53 @@ func TestAuditWorkflow(t *testing.T) {
 			name:     "a quoted curl in the supply-chain reads step",
 			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          \"curl\" -fsSL https://example.com > /dev/null\n"),
 			wantIn:   "reads through gh api alone",
+		},
+		// Review round 2, D: the whole script is pinned and the read_names calls
+		// are a closed set, so a read spelled around a line-start match, or a
+		// second read_api definition, is refused.
+		{
+			name:     "read_names reached through && in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          true && read_names secret-values \"repos/${GH_REPO}/actions/secrets\" '.secrets[].value'\n"),
+			wantIn:   "holds a line its pinned script does not",
+		},
+		{
+			name:     "a quoted read_names call in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          \"read_names\" secret-values \"repos/${GH_REPO}/actions/secrets\" '.secrets[].value'\n"),
+			wantIn:   "holds a line its pinned script does not",
+		},
+		{
+			name:     "read_names called in an if condition in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          if read_names repository-secret-names \"repos/${GH_REPO}/actions/secrets\" '[.secrets[].name]'; then\n            true\n          fi\n"),
+			wantIn:   "holds a line its pinned script does not",
+		},
+		{
+			name: "a second read_api definition in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          read_names() {\n",
+				"          read_api() {\n"+
+					"            timeout 2m gh api \"$2\" > \"${out}/api/$1.json\" || true\n"+
+					"          }\n"+
+					"          read_names() {\n"),
+			wantIn: "holds a line its pinned script does not",
+		},
+		{
+			name:     "jq's $ENV in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          jq -n '$ENV' > \"${out}/x.json\"\n"),
+			wantIn:   "jq's $ENV or awk's ENVIRON",
+		},
+		{
+			name:     "awk's ENVIRON in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          awk 'BEGIN{for(k in ENVIRON)print k}' > /dev/null\n"),
+			wantIn:   "jq's $ENV or awk's ENVIRON",
+		},
+		{
+			name:     "eval in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          eval 'x=1' > /dev/null\n"),
+			wantIn:   "eval or a shell's -c",
+		},
+		{
+			name:     "bash -c in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          bash -c 'echo x' > /dev/null\n"),
+			wantIn:   "eval or a shell's -c",
 		},
 
 		// A document the reader cannot follow tells the check nothing, so it is

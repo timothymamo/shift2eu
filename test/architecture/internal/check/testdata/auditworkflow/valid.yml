@@ -1268,7 +1268,7 @@ jobs:
             echo "supply-chain: the secrets reader's token was not minted (its client ID or key missing, or the mint refused): the secret and environment variable names were not read: not run (read refused)" >> "${results}/limits.txt"
           fi
           if [ -s "${out}/read-refused.txt" ]; then
-            echo "supply-chain: reads refused to the job's token, listed in supply-chain/read-refused.txt: not run (read refused)" >> "${results}/limits.txt"
+            echo "supply-chain: reads refused to the job's token or the secrets reader's, listed in supply-chain/read-refused.txt: not run (read refused)" >> "${results}/limits.txt"
           fi
           if [ -s "${out}/read-skipped.txt" ]; then
             echo "supply-chain: the budget of 12 minutes ran out before these reads, listed in supply-chain/read-skipped.txt" >> "${results}/limits.txt"

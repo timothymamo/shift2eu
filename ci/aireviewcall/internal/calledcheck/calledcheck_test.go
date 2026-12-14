@@ -846,6 +846,164 @@ func checkCases(t *testing.T) []checkCase {
 				"          go build -trimpath -o \"${RUNNER_TEMP}/aireview\" ./ci/aireview\n",
 			),
 		},
+
+		// Review round 2, A: more ways a run reaches the pull request's code, and
+		// the payload references it may not name.
+		{
+			name: "a run that diffs the pull request and applies it",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				doc := mutate(t, src, "          CALLED_SHA: ${{ job.workflow_sha }}\n",
+					"          CALLED_SHA: ${{ job.workflow_sha }}\n          N: ${{ github.event.pull_request.number }}\n")
+
+				return mutate(t, doc, "          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n",
+					"          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n"+
+						"          gh pr diff \"$N\" | git apply\n")
+			},
+			rule: "checkout-ref",
+			lines: markerLines(
+				"          N: ${{ github.event.pull_request.number }}\n",
+				"          gh pr diff \"$N\" | git apply\n",
+			),
+		},
+		{
+			name: "a run that fetches the pull request's head commit through gh pr view",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				doc := mutate(t, src, "          CALLED_SHA: ${{ job.workflow_sha }}\n",
+					"          CALLED_SHA: ${{ job.workflow_sha }}\n          N: ${{ github.event.pull_request.number }}\n")
+
+				return mutate(t, doc, "          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n",
+					"          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n"+
+						"          git fetch origin \"$(gh pr view \"$N\" --json headRefOid -q .headRefOid)\"\n")
+			},
+			rule: "checkout-ref",
+			lines: markerLines(
+				"          N: ${{ github.event.pull_request.number }}\n",
+				"          git fetch origin \"$(gh pr view \"$N\" --json headRefOid -q .headRefOid)\"\n",
+			),
+		},
+		{
+			name: "a run that names the pull request's patch URL",
+			doc: changed("          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n",
+				"          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n"+
+					"          curl -fsSL \"${{ github.event.pull_request.patch_url }}\" > /dev/null\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          curl -fsSL \"${{ github.event.pull_request.patch_url }}\" > /dev/null\n"),
+		},
+		{
+			name: "a run that names the pull request's diff URL",
+			doc: changed("          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n",
+				"          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n"+
+					"          echo \"${{ github.event.pull_request.diff_url }}\"\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          echo \"${{ github.event.pull_request.diff_url }}\"\n"),
+		},
+		{
+			name: "a run that names github.event.number",
+			doc: changed("          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n",
+				"          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n"+
+					"          echo \"${{ github.event.number }}\"\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          echo \"${{ github.event.number }}\"\n"),
+		},
+
+		// Review round 2, B: toJSON(steps), every steps reference and bracket
+		// output before the install, and the action allow-list.
+		{
+			name: "toJSON(steps) in the build step's env",
+			doc: changed("          GOTOOLCHAIN: local\n",
+				"          GOTOOLCHAIN: local\n          EARLY: ${{ toJSON(steps) }}\n"),
+			rule:  "secret-before-build",
+			lines: markerLines("          EARLY: ${{ toJSON(steps) }}\n"),
+		},
+		{
+			name: "toJSON(steps.app.outputs) in the build step's env",
+			doc: changed("          GOTOOLCHAIN: local\n",
+				"          GOTOOLCHAIN: local\n          EARLY: ${{ toJSON(steps.app.outputs) }}\n"),
+			rule:  "secret-before-build",
+			lines: markerLines("          EARLY: ${{ toJSON(steps.app.outputs) }}\n"),
+		},
+		{
+			name: "steps.app.outputs[format(...)] in the build step's env",
+			doc: changed("          GOTOOLCHAIN: local\n",
+				"          GOTOOLCHAIN: local\n          EARLY: ${{ steps.app.outputs[format('{0}','token')] }}\n"),
+			rule:  "secret-before-build",
+			lines: markerLines("          EARLY: ${{ steps.app.outputs[format('{0}','token')] }}\n"),
+		},
+		{
+			name: "a non-actions checkout action in mixed case",
+			doc: changed("      - name: Check out the project's base branch, as data\n        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n",
+				"      - name: Check out the project's base branch, as data\n        uses: Evil/Checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("        uses: Evil/Checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n"),
+		},
+		{
+			name: "a non-actions checkout action in quotes",
+			doc: changed("      - name: Check out the project's base branch, as data\n        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n",
+				"      - name: Check out the project's base branch, as data\n        uses: 'evil/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("        uses: 'evil/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'\n"),
+		},
+		{
+			name: "an action outside the allow-list",
+			doc: changed("      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n",
+				"      - uses: someone/other@d8cbb8045d7f43706b9177cceb36c1f91a6644d5\n"),
+			rule:  "action",
+			lines: markerLines("      - uses: someone/other@d8cbb8045d7f43706b9177cceb36c1f91a6644d5\n"),
+		},
+		{
+			name: "a multi-line if: with a quoted brace before a secret",
+			doc: changed("      - name: Check which agent-ci commit was called\n        env:\n",
+				"      - name: Check which agent-ci commit was called\n        if: >-\n"+
+					"          ${{ format('}}', 'x')\n"+
+					"          && secrets.CLAUDE_CODE_OAUTH_TOKEN != 'x' }}\n"+
+					"        env:\n"),
+			rule:  "secret-before-build",
+			lines: markerLines("          && secrets.CLAUDE_CODE_OAUTH_TOKEN != 'x' }}\n"),
+		},
+
+		// Review round 2, C: an install named only in a comment does not exempt a
+		// later step, and an if false build/install block in step 1 is no build or
+		// install at all.
+		{
+			name: "an install-only comment in the build step and a secret in the pin step",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				doc := mutate(t, src,
+					"          go build -trimpath -o \"${RUNNER_TEMP}/aireview\" ./ci/aireview\n",
+					"          go build -trimpath -o \"${RUNNER_TEMP}/aireview\" ./ci/aireview\n          # agent-ci/.github/scripts/install-claude-code.sh later\n")
+
+				return mutate(t, doc,
+					"      - name: Read the Claude Code pin\n        id: claude-code-pin\n        run: |\n",
+					"      - name: Read the Claude Code pin\n        id: claude-code-pin\n        env:\n          EARLY_SECRET: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n        run: |\n")
+			},
+			rule:  "secret-before-build",
+			lines: markerLines("  review:\n"),
+		},
+		{
+			name: "an if false build and install block in step 1 and a secret in the pin step",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				doc := mutate(t, src,
+					"        run: |\n          if ! [[ \"${CALLED_REPOSITORY}\" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] ||",
+					"        run: |\n          if false; then\n"+
+						"            go build -trimpath -o \"${RUNNER_TEMP}/aireview\" ./ci/aireview\n"+
+						"            agent-ci/.github/scripts/install-claude-code.sh \"${RUNNER_TEMP}/claude-code\" \"@anthropic-ai/claude-code-linux-x64@${CLAUDE_CODE_PIN_VERSION}\" \"${CLAUDE_CODE_PIN_INTEGRITY}\"\n"+
+						"          fi\n"+
+						"          if ! [[ \"${CALLED_REPOSITORY}\" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] ||")
+
+				return mutate(t, doc,
+					"      - name: Read the Claude Code pin\n        id: claude-code-pin\n        run: |\n",
+					"      - name: Read the Claude Code pin\n        id: claude-code-pin\n        env:\n          EARLY_SECRET: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n        run: |\n")
+			},
+			rule:  "secret-before-build",
+			lines: markerLines("          EARLY_SECRET: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n"),
+		},
 	}
 }
 
@@ -1075,6 +1233,17 @@ func TestCheckUnreadable(t *testing.T) {
 					"      - name: Check out the project's base branch, as data\n        uses: |\n          actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n")
 			},
 			lines: markerLines("        uses: |\n"),
+		},
+		{
+			name: "a folded block scalar for the mint step's uses",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				return mutate(t, src,
+					"      - name: Mint the reviewer App's token\n        id: app\n        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0\n",
+					"      - name: Mint the reviewer App's token\n        id: app\n        uses: >-\n          actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc\n")
+			},
+			lines: markerLines("        uses: >-\n"),
 		},
 		{
 			name: "a with: that is a block scalar",
