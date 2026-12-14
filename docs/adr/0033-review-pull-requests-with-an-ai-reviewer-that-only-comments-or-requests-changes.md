@@ -986,7 +986,10 @@ the list is reviewed here, which is the intent.
   top-level `on:`, its own line to the line before the next top-level key, comments included, is
   unreadable at that line (review round 5): the rules scan the jobs alone, so a `workflow_call` input's
   `default:` or `description:` holding the pull request head's sha or `github.head_ref` would reach a step
-  as `inputs.<name>` unchecked, and the real file holds no expression there.
+  as `inputs.<name>` unchecked, and the real file holds no expression there. Any backslash on those lines
+  is unreadable at its line too (review round 6): a double-quoted escape (`\x24`, `$`,
+  `\U00000024`, or the brace as `\x7b`) spells the opener without its bytes, and the real file's `on:`
+  holds no backslash.
 
 The workflow `.github/workflows/ai-review-called.yml` runs it: on pull requests into `main` and pushes to
 `main` that change `ai-review.yml`, itself, `ci/aireviewcall/**` or `go.mod`, and weekly. Its one job has

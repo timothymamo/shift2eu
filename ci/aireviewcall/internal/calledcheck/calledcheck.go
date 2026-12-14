@@ -381,7 +381,10 @@ func structure(top []*entry, raw []string) ([]*entry, *Violation) {
 // comments included (review round 5, V). The rules scan the jobs alone, so a
 // workflow_call input's default or description holding an expression, such as
 // the pull request head's sha, would reach a step as inputs.<name> unchecked;
-// agent-ci's file at c247fc5f holds none there.
+// agent-ci's file at c247fc5f holds none there. Any backslash on those lines is
+// refused too (review round 6): a double-quoted escape (\x24, $,
+// \U00000024, \x7b) spells the opener without its bytes, and the real on:
+// holds no backslash.
 func onExpression(top []*entry, raw []string) *Violation {
 	for i, e := range top {
 		if e.key != "on" {
@@ -396,6 +399,10 @@ func onExpression(top []*entry, raw []string) *Violation {
 		for n := e.num; n <= end; n++ {
 			if strings.Contains(raw[n-1], "${{") {
 				return unreadable(n, "an expression under on:, whose value the rules do not follow into the steps")
+			}
+
+			if strings.Contains(raw[n-1], `\`) {
+				return unreadable(n, "a backslash under on:, whose escape could spell an expression the rules do not see")
 			}
 		}
 	}
