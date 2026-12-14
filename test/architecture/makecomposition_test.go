@@ -147,3 +147,45 @@ func TestLangPackCommitStampIsGitsShortHead(t *testing.T) {
 		t.Errorf("mk/lang.mk's COMMIT is %q, want `git rev-parse --short HEAD` and no fixed length: the template's `--short=12` was taken by mistake, and a fixed cut is what the release binaries use instead of git's abbreviation (docs/adr/0015:118)", strings.TrimSpace(assignments[0]))
 	}
 }
+
+// TestMakefileGitHooksTargetSetsOnlyTheRepositoryHooksPath pins issue #999's optional check: the Makefile's git-hooks
+// target sets core.hooksPath to the repository's own .githooks directory and nothing else, so the one git config write
+// the roles still run through make keeps the repository's hooks rather than a directory of anyone's choosing.
+func TestMakefileGitHooksTargetSetsOnlyTheRepositoryHooksPath(t *testing.T) {
+	t.Parallel()
+
+	sources := readMakeSources(t, repositoryRoot(t))
+
+	var recipe []string
+
+	inTarget := false
+
+	for _, line := range strings.Split(sources["Makefile"], "\n") {
+		if strings.HasPrefix(line, "git-hooks:") {
+			inTarget = true
+
+			continue
+		}
+
+		if !inTarget {
+			continue
+		}
+
+		if strings.HasPrefix(line, "\t") {
+			recipe = append(recipe, strings.TrimSpace(strings.TrimPrefix(line, "\t")))
+
+			continue
+		}
+
+		if strings.TrimSpace(line) == "" || strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+
+		break
+	}
+
+	want := []string{"git config core.hooksPath .githooks"}
+	if diff := cmp.Diff(want, recipe); diff != "" {
+		t.Errorf("the Makefile's git-hooks target must set core.hooksPath to the repository's own .githooks and nothing else (issue #999) (-want +got):\n%s", diff)
+	}
+}

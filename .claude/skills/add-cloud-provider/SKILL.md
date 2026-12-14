@@ -69,7 +69,11 @@ clean (CLAUDE.md, rule 9).
    web page or part of one and that `allowedSavedPages` does not name: a `.html`, `.htm`, `.xhtml`,
    `.xht`, `.shtml`, `.mhtml`, `.mht` or `.webarchive` file, in any case, or a file in a `*_files/`
    directory, the asset directory a "Webpage, Complete" save writes (issue #212). Cite the page in the
-   package's `SOURCES.md` instead.
+   package's `SOURCES.md` instead. Read documentation kept in a public GitHub repository (Scaleway's
+   `scaleway/docs-content`) one file at a time at a pinned commit, with
+   `gh api repos/<owner>/<repo>/contents/<path>?ref=<sha> -H Accept:application/vnd.github.raw`, never from
+   raw.githubusercontent.com or a web search: no allow rule grants those (issue #994, ADR 0052), so an
+   unattended pane would stop at a prompt (issue #251).
 3. Every offering declares its taxonomy categories, capabilities, sizes and the EU regions it is offered in.
 4. Tests: the shared suite in `internal/adapter/target/targettest`, plus a golden test of the parsed catalog.
 

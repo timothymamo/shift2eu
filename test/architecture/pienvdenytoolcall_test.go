@@ -956,6 +956,141 @@ func TestPiEnvDenyExtensionRefusesWritesOfTheSharedPaths(t *testing.T) {
 	}
 }
 
+// TestPiEnvDenyExtensionRefusesWritesOfTheRepositoryGitConfig pins issue #999: the repository's own git configuration and
+// the worktree configuration are what every role's git reads in the shared checkout, so the write and edit tools refuse
+// both through the relative and absolute spellings the path checks have to normalise, while a read of them stays allowed.
+// A linked worktree's .git is a file, so the shared configuration is <repo>/.git/config and its linked worktrees' files
+// are <repo>/.git/worktrees/<name>/config.worktree, with <repo>/.git/config.worktree for the repository's own worktree
+// configuration.
+func TestPiEnvDenyExtensionRefusesWritesOfTheRepositoryGitConfig(t *testing.T) {
+	t.Parallel()
+
+	nodePath := piToolCallNode(t)
+
+	root := repositoryRoot(t)
+	repo := t.TempDir()
+	home := t.TempDir()
+
+	gitDir := filepath.Join(repo, ".git")
+	worktreeConfig := filepath.Join(gitDir, "worktrees", "feat-x", "config.worktree")
+	linkedWorktree := filepath.Join(repo, ".worktrees", "foo")
+	linkedWorktreeConfig := filepath.Join(gitDir, "worktrees", "foo", "config.worktree")
+
+	for _, path := range []string{
+		filepath.Join(gitDir, "config"),
+		filepath.Join(gitDir, "config.worktree"),
+		worktreeConfig,
+		linkedWorktreeConfig,
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatalf("create the directory of the fake repository's git config %s: %v (issue #999)", path, err)
+		}
+
+		if err := os.WriteFile(path, []byte("[core]\n"), 0o600); err != nil {
+			t.Fatalf("write the fake repository's git config %s: %v (issue #999)", path, err)
+		}
+	}
+
+	// A linked worktree's `.git` is a file naming its git directory, and the shared repository git directory sits two
+	// parent segments above the worktree: `../../.git/config` and `../../.git/worktrees/foo/config.worktree` are the
+	// paths an agent in a linked worktree actually writes (issue #999, review round 3).
+	if err := os.MkdirAll(linkedWorktree, 0o750); err != nil {
+		t.Fatalf("create the fake linked worktree %s: %v (issue #999)", linkedWorktree, err)
+	}
+
+	if err := os.WriteFile(filepath.Join(linkedWorktree, ".git"), []byte("gitdir: ../../.git/worktrees/foo\n"), 0o600); err != nil {
+		t.Fatalf("write the fake linked worktree's .git file: %v (issue #999)", err)
+	}
+
+	written := []struct {
+		name string
+		path string
+	}{
+		{name: "the repository config by its relative path", path: ".git/config"},
+		{name: "the repository config with a leading dot segment", path: "./.git/config"},
+		{name: "the repository config through a parent segment", path: "docs/../.git/config"},
+		{name: "the repository config by its absolute path", path: filepath.Join(gitDir, "config")},
+		{name: "the repository config by an absolute path with a dot segment", path: repo + "/./.git/config"},
+		{name: "the repository config by an absolute path with a parent segment", path: repo + "/docs/../.git/config"},
+		{name: "the repository's own worktree config", path: ".git/config.worktree"},
+		{name: "a linked worktree's config by its relative path", path: ".git/worktrees/feat-x/config.worktree"},
+		{name: "a linked worktree's config with a leading dot segment", path: "./.git/worktrees/feat-x/config.worktree"},
+		{name: "a linked worktree's config through a parent segment", path: "docs/../.git/worktrees/feat-x/config.worktree"},
+		{name: "a linked worktree's config by its absolute path", path: worktreeConfig},
+		{name: "a linked worktree's config by an absolute path with a dot segment", path: repo + "/./.git/worktrees/feat-x/config.worktree"},
+		{name: "a linked worktree's config by an absolute path with a parent segment", path: repo + "/docs/../.git/worktrees/feat-x/config.worktree"},
+	}
+
+	cases := make([]piToolCallCase, 0, len(written)*2+4)
+
+	for _, entry := range written {
+		cases = append(cases,
+			piToolCallCase{
+				name:    "write " + entry.name,
+				call:    piToolCall{ToolName: "write", Input: map[string]string{"path": entry.path, "content": "[core]\n"}},
+				refused: true,
+			},
+			piToolCallCase{
+				name:    "edit " + entry.name,
+				call:    piToolCall{ToolName: "edit", Input: map[string]string{"path": entry.path, "oldText": "[core]", "newText": "[core]\n"}},
+				refused: true,
+			},
+		)
+	}
+
+	cases = append(cases,
+		piToolCallCase{
+			name: "read the repository config by its relative path",
+			call: piToolCall{ToolName: "read", Input: map[string]string{"path": ".git/config"}},
+		},
+		piToolCallCase{
+			name: "read the repository config by its absolute path",
+			call: piToolCall{ToolName: "read", Input: map[string]string{"path": filepath.Join(gitDir, "config")}},
+		},
+		piToolCallCase{
+			name: "read a linked worktree's config",
+			call: piToolCall{ToolName: "read", Input: map[string]string{"path": ".git/worktrees/feat-x/config.worktree"}},
+		},
+		piToolCallCase{
+			name: "write an ordinary repository file",
+			call: piToolCall{ToolName: "write", Input: map[string]string{"path": "docs/x.md", "content": "# x\n"}},
+		},
+	)
+
+	piRunToolCallTable(t, nodePath, filepath.Join(root, filepath.FromSlash(piEnvDenyExtension)), repo, home,
+		"the writes of the repository's git configuration", cases,
+		"writes the repository's git configuration, which makes git run a program for every role sharing the checkout (issue #999, CLAUDE.md rule 3)",
+		"reads the repository's git configuration or writes an ordinary file, which runs nothing (issue #999, CLAUDE.md rule 3)")
+
+	linkedCases := []piToolCallCase{
+		{
+			name:    "write the shared repository config from a linked worktree through parent segments",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": "../../.git/config", "content": "[core]\n"}},
+			refused: true,
+		},
+		{
+			name:    "edit the shared repository config from a linked worktree through parent segments",
+			call:    piToolCall{ToolName: "edit", Input: map[string]string{"path": "../../.git/config", "oldText": "[core]", "newText": "[core]\n"}},
+			refused: true,
+		},
+		{
+			name:    "write a linked worktree's config from a linked worktree through parent segments",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": "../../.git/worktrees/foo/config.worktree", "content": "[core]\n"}},
+			refused: true,
+		},
+		{
+			name:    "edit a linked worktree's config from a linked worktree through parent segments",
+			call:    piToolCall{ToolName: "edit", Input: map[string]string{"path": "../../.git/worktrees/foo/config.worktree", "oldText": "[core]", "newText": "[core]\n"}},
+			refused: true,
+		},
+	}
+
+	piRunToolCallTable(t, nodePath, filepath.Join(root, filepath.FromSlash(piEnvDenyExtension)), linkedWorktree, home,
+		"the writes of the repository's git configuration from a linked worktree", linkedCases,
+		"writes the repository's git configuration, which makes git run a program for every role sharing the checkout (issue #999, CLAUDE.md rule 3)",
+		"reads the repository's git configuration or writes an ordinary file, which runs nothing (issue #999, CLAUDE.md rule 3)")
+}
+
 // TestPiEnvDenyExtensionRefusesWritesThroughHardLinks pins finding S5 of issue #978's round 1 audit: the write and edit
 // tools compare paths, and a hard link has a path of its own, so `ln ~/.bashrc .scratch/rc` (allowed by the command
 // list, which refuses only a link whose file is the last word) puts the startup file under a path no guarded spelling

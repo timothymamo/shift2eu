@@ -2669,6 +2669,136 @@ exception, and each passes the node timing check.
 - The `perl` window of `patterns[70]` stays as round 2 recorded it: the `-i` cluster is read among up to eight words
   before and after it, and a `-i` farther away is out of reach.
 
+## Amendment (2026-12-14, issue #999): the repository's own git configuration
+
+Every role of a unit shares one clone, so a key written to the repository's `.git/config`, `.git/config.worktree`
+or a linked worktree's `.git/worktrees/<name>/config.worktree` runs a program for the next role's git and the
+maintainer's. #978 left the repository configuration open because `make git-hooks` must keep setting the hooks
+path (ADR 0052's amendment of the same date records the Claude Code side).
+
+One pattern is appended to `patterns`, which both roles read, as `patterns[75]`, so every earlier index stays as
+cited above. It passes the shape check with no new exception (the list keeps its eight) and the node timing check
+of the #979 amendment above.
+
+- `patterns[75]`: `git` (by path too, behind up to eight git options, `-C <dir>` and `--git-dir=.git` among them)
+  `config`, then up to eight options with an optional operand or the subcommand `set` (`--local`, `--worktree`,
+  `--add`, `--replace-all`, `-f .git/config`, `--file .git/config`), then a key that makes git run a program,
+  optionally quoted, then a blank and a value: `core.hooksPath`, `core.fsmonitor`, `core.sshCommand`,
+  `core.editor`, `core.pager`, `alias.<name>`, `filter.<driver>.clean`, `smudge` or `process`,
+  `diff.<driver>.textconv` or `command`, `credential.helper` and `credential.<url>.helper`, `include.path` and
+  `includeIf.<condition>.path`. Every letter of a key is a two-letter class (`[Cc][Oo][Rr][Ee]`), so every case
+  git reads alike is refused; JavaScript and RE2 share no inline case flag the list could use. The runs inside a
+  key (`alias.`'s name, a driver, a URL, an `includeIf` condition) are bounded at 256 bytes and end at a blank or
+  a quote. A read stays allowed, since a key followed by no blank and value is a read: `git config core.hooksPath`,
+  `git config --get credential.helper`, `--list`, `--get-regexp alias`; so do a harmless key
+  (`git config user.name x`, `git config branch.x.description foo`), `make git-hooks` and `make worktree`, whose
+  own `git config` runs inside make, where no pattern reads it. A key followed by anything after a blank reads as
+  a write, so a read with a redirect after it (`git config --get core.hooksPath 2>/dev/null`) and a command whose
+  text names a write (`git commit -m "... git config include.path ..."`) are accepted false refusals: write the
+  message with `git commit -F` or `gh pr create --body-file`.
+- Since the review of round 1 (round 2 of the issue), `patterns[75]` also reads `diff.external`, `gpg.program`,
+  `gpg.<format>.program` and `gpg.ssh.defaultKeyCommand`, which run a program on every plain `git diff` or
+  signed commit, and five patterns follow it, `patterns[76]` to `patterns[80]`, so every earlier index stays as
+  cited. All six pass the shape check with no new exception (the list keeps its eight) and the node timing check.
+  - `patterns[76]`: the same `git ... config` prefix, then a key word that opens with a letter and holds a
+    backslash, or a quote followed by a quote, a letter, a digit or a dot (`core.hooksPath""`,
+    `core.hooks''Path`, `core\.hooksPath`): bash removes both before git reads the key, so the key is one
+    `patterns[75]` refuses. A quoted whole key (`git config 'user.name' x`) stays allowed.
+  - `patterns[77]`: git's own editor of the configuration and, since round 3, a section rename: `git ... config`,
+    then up to eight options, each with an optional operand as in the `git` prefix (`--local`, `--worktree`,
+    `-f .git/config`, `--file .git/config`), then `-e`, `--edit`, the `edit` subcommand, `--rename-section` or the
+    `rename-section` subcommand, followed by a blank, a separator, a quote, an `=` or the end, in any scope. git
+    takes the `edit` subcommand only as the first word after `config` (`git config edit --local`) and rejects
+    `git config --local edit`; the pattern reads `edit` behind options too, which refuses more than git runs.
+  - `patterns[78]`: a quoted git word before `config` (`"/usr/bin/git" config`, `'git' config`) or a quoted
+    `config` after git (`git "config"`, `git 'config'`), whatever follows.
+  - `patterns[79]`: the shell writers of `.git/config`, `.git/config.worktree` and
+    `.git/worktrees/<name>/config.worktree` (relative, through `../../` or absolute): a redirect (`>`, `>>`, `>|`,
+    `&>`), `tee`, `sed -i` or `--in-place`, `cp`, `mv` or `install`, mirroring `patterns[66]` and `[71]` for
+    `~/.gitconfig`. A copy from the file (`cp .git/config x`) is an accepted false refusal; `cat .git/config` and
+    `grep x .git/config` stay allowed.
+  - `patterns[80]`: `dd ... of=` and `perl` with an `-i` cluster before the same paths, as `patterns[70]` reads
+    them for the home's files.
+- Since the audit and review of round 2 (round 3 of the issue), `patterns[75]` also reads the programs a fetch or
+  a push starts and every editor key: `core.gitProxy`, `protocol.<name>.allow` and `protocol.allow` (which let an
+  `ext::` URL run its command), `url.<base>.insteadOf` and `pushInsteadOf` (which rewrite a later fetch's URL into
+  one), `remote.<name>.uploadpack` and `receivepack`, and any key ending in `.editor` (`sequence.editor` too).
+  `patterns[76]` now wants the rest of the key, a blank and a value after the quote or backslash, the way
+  `patterns[75]` wants a value, so a lone read with a quoted regex (`git config --get-regexp 'core\.hooksPath'`,
+  `'alias\.'`, `'gpg\.'`) stays allowed. `patterns[77]` reads `--edit` behind options and their operands
+  (`git config --local --edit`, `git config -f .git/config --edit`) and the section rename, above: writing `x.external` and renaming `x` to `diff` sets `diff.external` with no key pattern
+  reading it. One pattern follows, `patterns[81]`: `git ... remote`, up to four options, `add` or `set-url`, up to
+  eight words (`--push`, the name) and an `ext::` URL, optionally quoted; `git remote -v`, `git remote get-url
+  origin` and `git fetch origin` stay allowed. Every pattern passes the shape check with no new exception (the list
+  keeps its eight) and the node timing check.
+- Since the audit and review of round 3 (round 4 of the issue), no new index; the list still passes the shape check
+  with its eight exceptions and the node timing check:
+  - `patterns[75]` also reads a write of the remote's URL, `remote.<name>.url` and `pushurl` (a fetch or a push
+    runs an `ext::` URL; a read without a value, `git config --get remote.origin.url`, stays allowed), and a key
+    quoted whole and read to its closing quote, bounded at 256 bytes, whose last word is one of the keys' last
+    words (`insteadOf`, `pushInsteadOf`, `uploadpack`, `receivepack`, `url`, `pushurl`, `clean`, `smudge`,
+    `process`, `textconv`, `command`, `helper`, `path`, `program`, `editor`, `allow`), so a subsection holding a
+    blank (`"url.ext::sh -c touch x.insteadOf"`, `'url.ext::sh -c x.insteadOf'`, `"remote.a b.uploadpack"`) is
+    refused. The camelCase `uploadPack` and `receivePack` were already refused, every letter being a class.
+  - `patterns[77]` reads the verb word with a quote or a backslash anywhere in it (`'edit'`, `"edit"`, `e''dit`,
+    `e\dit`, `--e''dit`, `'rename-section'`, `'rename'-section`, `--rename''-section`) and an abbreviated long
+    option, since git takes any unambiguous prefix of one: `--ed` and `--edi` for `--edit`, and `--ren` followed by
+    up to sixteen letters, dashes, quotes or backslashes for `--rename-section` (`--ren`, `--rename-sec`).
+  - `patterns[81]` refuses every `git remote add` and `set-url`, whatever the URL, with a quote or a backslash
+    anywhere in the verb word; it refused only an `ext::` URL before. Claude Code's `Bash(*git *remote *add *)` and
+    `Bash(*git *remote *set-url*)` refuse the same verbs written plainly: Claude Code's matcher reads a verb word
+    literally, and its quote rules spell only the empty pairs `''` and `""` on a `git ... config` line, the quoted
+    `git` and `config` words (`git" `, `git' `, `"config"`, `'config'`) and a trailing quote after `edit` or
+    `rename` (`edit'`, `edit"`, `rename'`, `rename"`), so a verb or option word split by quotes
+    (`git remote 'add' upstream https://example.com/r.git`, `git remote se''t-url origin ...`, `git config ed"it"`,
+    `git config --e"dit"`, `git config ren'ame'-section x diff`) and a whole quoted option word (`git config "-ze"`,
+    `git config '-e'`, `git config "-ef"`) are refused by pi alone and stay out of Claude's reach (ADR 0052); a
+    quoted long `--edit` (`git config "--edit"`, `git config '--edit'`) is still refused in Claude, by the `--ed`,
+    `edit"` and `edit'` rules.
+    `git remote -v`, `git remote show origin`,
+    `git remote get-url origin` and `git fetch origin` stay allowed.
+  - Accepted false refusals, added to those above: every `git remote add` and `set-url`
+    (`git remote add upstream https://example.com/r.git` included); a quoted key with a value whose last word is
+    one of the last words above, harmless or not; a text or log search whose searched text holds a blank before
+    `git config`, then a key fragment, a blank and another word (`rg 'run git config protocol.ext' docs`,
+    `git log -S 'run git config protocol.ext' --oneline`); with a quote right before `git` the pattern's leading
+    boundary does not match, so `rg 'git config protocol.ext' docs` stays allowed in pi.
+- Since the review of round 4 (round 5 of the issue), no new index; the list still passes the shape check with its
+  eight exceptions and the node timing check. `patterns[77]` reads `e` inside a single-dash short-option cluster,
+  which git reads letter by letter (git 2.53.0 opens the editor for each): its short branch is now a dash, any
+  `l`, `z`, quote or backslash characters, then `e` and the rest of the word, so `git config -ef .git/config`,
+  `-ef.git/config`, `-ez --local`, `-ze --local`, `-et bool --local`, `-zef .git/config` and `git config --local -ze`
+  are refused. Only `l` and `z` stand before the `e` because `-f` and `-t` take the rest of the cluster as their
+  operand. `git config -l`, `-z -l`, `-lz`, `--get -z user.name` and `--list --show-origin` stay allowed, and a long
+  option (`--get`, `--replace-all`, `--type`) never reaches the branch, which wants a letter after the single dash.
+  Accepted false refusal: a single-dash word of `l` and `z` letters, then `e`, among the `git config` command's
+  words (`git config --get user.name -lexical`), and a pipe written with no blank before it after a long option,
+  `git config --list|grep -ei x`, since the option word's `-\S*` reads `--list|grep` as one word and the
+  pattern goes on to `-ei`.
+- The extension refuses the write and edit tools a path whose last components are `.git/config`,
+  `.git/config.worktree` or `.git/worktrees/<name>/config.worktree`, as written (resolved against the working
+  directory, dot segments normalised) and with its links resolved, for a reason of its own; the comparison ignores
+  case, for a checkout on a case-insensitive file system. No repository root is known to the extension, so the
+  files are found by their path's shape. A read of them stays allowed.
+
+What stays out of reach: `pager.<cmd>`, `core.askPass` and `merge.<driver>.driver`: a pager runs only when git
+writes to a terminal, which the agents' git never does, `core.askPass` only when git prompts for a credential, and
+a merge driver only for a path a `.gitattributes` line names, a tracked file the diff shows; other keys not named
+here; a write of the file by a program the patterns do not name, or through a path or key held in a variable; a
+quote or a backslash inside the `config` word (`co"nfig"`, `co\nfig`); a key or a verb after more than eight
+options or option operands, since `patterns[75]`, `[76]` and `[77]` bound the option group at eight
+(`){0,8}`, the bound the shape check holds every group repeat to); and a
+hard link to one of the files written with the file tools (the inode comparison covers the home's guarded paths
+only). `git config --unset` stays allowed on purpose: it removes a value and runs nothing. The boundary stays
+agents-host.
+
+The principle, since round 4 the last round that chases a spelling: these patterns are a second layer that matches a
+command's text, not what the shell makes of it. A determined shell spelling stays out of reach: a backslash in
+Claude Code's rules (ADR 0052), a key or a verb held in a variable, `eval`, a here-string, more than eight options in
+pi, a `-c` given per command (`git -c core.hooksPath=... <cmd>`). A gap of that kind found later is recorded here,
+not chased with another pattern. The gate is the maintainer's review and merge of every pull request, and the
+agents-host notes, where a per-role clone or a root-owned configuration closes the shared file itself.
+
 ## Amendment (2026-12-14, issue #946): pi runs in a sandbox, and the refusal is the second layer
 
 The amendments above say the refusal is not a boundary: pi ran as the VM's one user, so the keys file, the App's
