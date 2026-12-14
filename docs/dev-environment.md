@@ -2226,7 +2226,8 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   split by quotes that are not an empty pair on a `git ... config` line (`git remote 'add' upstream ...`,
   `git remote se''t-url origin ...`, `git config ed"it"`, `git config --e"dit"`,
   `git config ren'ame'-section x diff`), a whole quoted option word (`git config "-ze"`, `git config '-e'`,
-  `git config "--edit"`) and a short-option cluster with three or more `l` or `z` before its `e` or a
+  `git config "-ef"`; a quoted long `--edit` is still refused in Claude, by the `--ed`, `edit"` and `edit'`
+  rules) and a short-option cluster with three or more `l` or `z` before its `e` or a
   quote inside it (`-zzle`, `-z'e'`) are out of reach in Claude, where pi's `patterns[75]` to `[77]` and `[81]` read
   every case, the backslash, the quotes and the cluster; these refusals match a
   command's text, so a determined shell spelling (a key or a verb held in a variable, `eval`, a here-string, more

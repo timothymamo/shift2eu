@@ -2750,7 +2750,9 @@ of the #979 amendment above.
     `rename` (`edit'`, `edit"`, `rename'`, `rename"`), so a verb or option word split by quotes
     (`git remote 'add' upstream https://example.com/r.git`, `git remote se''t-url origin ...`, `git config ed"it"`,
     `git config --e"dit"`, `git config ren'ame'-section x diff`) and a whole quoted option word (`git config "-ze"`,
-    `git config '-e'`, `git config "--edit"`) are refused by pi alone and stay out of Claude's reach (ADR 0052).
+    `git config '-e'`, `git config "-ef"`) are refused by pi alone and stay out of Claude's reach (ADR 0052); a
+    quoted long `--edit` (`git config "--edit"`, `git config '--edit'`) is still refused in Claude, by the `--ed`,
+    `edit"` and `edit'` rules.
     `git remote -v`, `git remote show origin`,
     `git remote get-url origin` and `git fetch origin` stay allowed.
   - Accepted false refusals, added to those above: every `git remote add` and `set-url`
