@@ -1,5 +1,5 @@
 # The repository's gitleaks configuration (issue #975, ADR 0057). Every gitleaks run passes it explicitly with
-# --config: dev/gitleaks.sh (make lint-core, the pre-commit hook, CI's Lint check) and the scheduled audit's
+# --config: dev/gitleaks.sh (make lint-core and CI's Lint check) and the scheduled audit's
 # history and stdin scans (.github/workflows/scheduled-security-audit.yml, ADR 0040).
 #
 # It lives here, not at the repository root as .gitleaks.toml, on purpose: gitleaks reads a root .gitleaks.toml
@@ -14,14 +14,16 @@
 [extend]
 useDefault = true
 
-# Age private keys, the post-quantum hybrid identity as well as the legacy X25519 one. gitleaks' default
-# age-secret-key rule knows only the legacy prefix, AGE-SECRET-KEY-1. age v1.4.0's default identity
-# (pq.go, HybridIdentity.String) is Bech32 with the HRP AGE-SECRET-KEY-PQ-, upper-cased, over the
-# ML-KEM-768+X25519 private key, which is its 32-byte seed (Go's crypto/hpke hybridKEM.NewPrivateKey refuses
-# any other length): 52 data characters and a 6-character checksum, 58 after the separator 1, as long as the
-# legacy key's. The same shape as ci/auditpublish/internal/publish's scan (issue #947).
+# Post-quantum age private keys only. gitleaks' default age-secret-key rule knows only the legacy prefix,
+# AGE-SECRET-KEY-1, and keeps reporting legacy keys: this rule leaves them to it, so a legacy key is one
+# finding (one .gitleaksignore fingerprint), not two. age v1.4.0's default identity (pq.go,
+# HybridIdentity.String) is Bech32 with the HRP AGE-SECRET-KEY-PQ-, upper-cased, over the ML-KEM-768+X25519
+# private key, which is its 32-byte seed (Go's crypto/hpke hybridKEM.NewPrivateKey refuses any other length):
+# 52 data characters and a 6-character checksum, 58 after the separator 1, as long as the legacy key's.
+# ci/auditpublish/internal/publish's scan (issue #947) matches the same 58-character data part, but over
+# [0-9A-Z] rather than the Bech32 alphabet used here, so the core's pattern is the broader of the two.
 [[rules]]
 id = "age-secret-key-pq"
-description = "An age private key, post-quantum (AGE-SECRET-KEY-PQ-1...) or legacy"
-regex = '''(?i)AGE-SECRET-KEY-(?:PQ-)?1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}'''
-keywords = ["age-secret-key-"]
+description = "A post-quantum age private key (AGE-SECRET-KEY-PQ-1...); legacy keys are the default age-secret-key rule's"
+regex = '''(?i)AGE-SECRET-KEY-PQ-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}'''
+keywords = ["age-secret-key-pq-"]

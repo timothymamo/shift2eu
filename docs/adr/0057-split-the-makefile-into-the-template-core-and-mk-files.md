@@ -93,7 +93,8 @@ history; the scheduled audit downloads the same actionlint release by its linux_
 - Amended (2026-12-14, issue #975): the configuration it does choose is `dev/gitleaks.toml`, passed with
   `--config` and resolved from the script's own directory. It extends gitleaks' default rules
   (`[extend] useDefault = true`) with a rule for post-quantum age private keys, which the bundled
-  `age-secret-key` rule misses, and holds no allowlist, disabled rule or path. It sits at a non-default path,
+  `age-secret-key` rule misses; legacy keys stay with that rule, so each key is one finding. It holds no
+  allowlist, disabled rule or path. It sits at a non-default path,
   not at `.gitleaks.toml`, so gitleaks reads it only where a run names it, and the refusal above stands. The
   scheduled audit's scans pass it too (ADR 0040, its amendment of the same date).
 - The Makefile includes the `mk/` files by its own directory (`MAKEFILE_DIR`), not by the template's plain

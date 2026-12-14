@@ -2485,7 +2485,7 @@ jobs:
           set -euo pipefail
           # --config: the repository's dev/gitleaks.toml from this job's checkout of the main commit (issue #975).
           if ! gitleaks stdin --config "${GITHUB_WORKSPACE}/dev/gitleaks.toml" --ignore-gitleaks-allow --redact --no-banner --log-level error < "${RUNNER_TEMP}/result.json" > /dev/null 2>&1; then
-            echo "::error title=Audit publish::gitleaks refused the result: see runbook step 11"
+            echo "::error title=Audit publish::gitleaks refused the result or could not run (its configuration unreadable, say): see runbook step 11"
             exit 1
           fi
       # The audit App's token, minted here alone, for this repository alone (no
