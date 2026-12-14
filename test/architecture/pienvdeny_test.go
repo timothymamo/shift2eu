@@ -1950,6 +1950,12 @@ var piEnvDenySharedPathRefusedCommands = append([]string{
 	`git config core.hooks""Path /tmp/x`,
 	`git config core.hooks''Path /tmp/x`,
 	`git config core\.hooksPath /tmp/x`,
+	// A quoted git command word or `config` subcommand (issue #999, round 3): bash removes the quotes before git reads
+	// the words, so each spelling is the same write to the repository's git configuration.
+	`git "config" core.hooksPath /tmp/h`,
+	"git 'config' core.hooksPath /tmp/h",
+	`"/usr/bin/git" config core.hooksPath /tmp/h`,
+	"/usr/bin/git config core.hooksPath /tmp/h",
 }, append(repoGitConfigWriteCommands(), repoGitConfigShellWriteCommands()...)...)
 
 // piEnvDenySharedPathAllowedCommands are the writes and reads of the shared paths that the refusal of issue #978 must

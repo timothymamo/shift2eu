@@ -1845,6 +1845,12 @@ var claudeProjectSharedPathRefusedCommands = append([]string{
 	`git config core.hooks""Path /tmp/x`,
 	`git config core.hooks''Path /tmp/x`,
 	`git config core\.hooksPath /tmp/x`,
+	// A quoted git command word or `config` subcommand (issue #999, round 3): bash removes the quotes before git reads
+	// the words, so each spelling is the same write to the repository's git configuration.
+	`git "config" core.hooksPath /tmp/h`,
+	"git 'config' core.hooksPath /tmp/h",
+	`"/usr/bin/git" config core.hooksPath /tmp/h`,
+	"/usr/bin/git config core.hooksPath /tmp/h",
 }, append(repoGitConfigWriteCommands(), repoGitConfigShellWriteCommands()...)...)
 
 // claudeProjectSharedPathDeny are the file rules the project's settings must hold for the same paths (issue #978):
@@ -1882,8 +1888,9 @@ var claudeProjectSharedPathDeny = []string{
 // claudeProjectInstallAndSharedPathBashDeny are the `Bash` rules the settings file gained for the decisions of
 // issues #958 (CLAUDE.md rule 11: a package manager, a download piped into a shell, `sudo`, `go install`, a global npm
 // install) and #978 (the paths every role shares: git's global configuration and the shell startup files): every rule
-// the file holds from `Bash(apt)`, the first rule of issue #958, to `Bash(*|*/env *sh *)`, the last rule
-// this branch added before the older rules of issue #540 resume at `Bash(ps e*)`, in the file's own order. The tables
+// the file holds from `Bash(apt)`, the first rule of issue #958, to `Bash(*|*/env *sh *)`, the last rule of that
+// range, in the file's own order. The repository git config rules of issue #999 follow that range, before the older
+// rules of issue #540 resume at `Bash(ps e*)`. The tables
 // below refuse a command for each family, but a table only asks that *some* rule match a command, so deleting or
 // mistyping one of these rules leaves that suite green while ADR 0052 and the ADRs' amendments present it as a rule
 // the roles run under. This table names every one of them, and the test compares it with the file's own range both
@@ -2179,6 +2186,34 @@ var claudeProjectInstallAndSharedPathBashDeny = []string{
 	"Bash(*|*/env *sh *)",
 }
 
+// The first and last rules of the contiguous range of issue #999's repository git configuration `Bash` rules in
+// permissions.deny. claudeProjectRepoGitConfigBashDeny is a data table: the coder appends any rule a later finding
+// adds to the file to the table, and moves the last marker to the new last rule.
+const (
+	claudeRepoGitConfigBashDenyFirst = "Bash(*git *config *ooks* *)"
+	claudeRepoGitConfigBashDenyLast  = "Bash(*git *config *nclude* *)"
+)
+
+// claudeProjectRepoGitConfigBashDeny are the `Bash` rules the settings file gained for issue #999 (the repository's
+// own git configuration: the keys that make git run a program), every rule the file holds from
+// `Bash(*git *config *ooks* *)`, the first, to `Bash(*git *config *nclude* *)`, the last, in the file's own order.
+// It is a data table the coder may append to when a later finding adds a rule to the file; the test compares it with
+// the file's own range both ways, so the file cannot gain, lose or reorder a rule there without a reader of this test
+// seeing it.
+var claudeProjectRepoGitConfigBashDeny = []string{
+	"Bash(*git *config *ooks* *)",
+	"Bash(*git *config *smonitor* *)",
+	"Bash(*git *config *sh*ommand* *)",
+	"Bash(*git *config *ditor* *)",
+	"Bash(*git *config *ore.*ager* *)",
+	"Bash(*git *config *lias.* *)",
+	"Bash(*git *config *ilter.* *)",
+	"Bash(*git *config *extconv* *)",
+	"Bash(*git *config *iff.*ommand* *)",
+	"Bash(*git *config *redential.*elper* *)",
+	"Bash(*git *config *nclude* *)",
+}
+
 // TestProjectClaudeSettingsDeniesTheInstallAndSharedPathBashRules pins the `Bash` rules the two decisions above added,
 // one row each, the way TestProjectClaudeSettingsDeniesWritingTheSharedPaths pins the `Edit` rules: the file has to
 // hold every rule of the table, and no rule the table names may sit in permissions.allow, where a later reader takes
@@ -2235,6 +2270,66 @@ func TestProjectClaudeSettingsDeniesTheInstallAndSharedPathBashRules(t *testing.
 	if diff := cmp.Diff(claudeProjectInstallAndSharedPathBashDeny, denyRules[start:end+1]); diff != "" {
 		t.Errorf("%s: the Bash rules permissions.deny holds from Bash(apt) to Bash(*|*/env *sh *) differ from the presence table (-table +deny):\n%s\nEvery rule of that range has to be listed and every listed rule has to stand in the file, in the file's own order, so a later rule cannot be added unpinned and the comment stays true (issues #958, #978, #980)",
 			claudeProjectSettingsPath, diff)
+	}
+}
+
+// TestProjectClaudeSettingsDeniesTheRepoGitConfigBashRules pins the `Bash` rules issue #999 added for the repository's
+// own git configuration, one row each, the way the test above pins issues #958's and #978's rules: every rule of the
+// table has to stand in permissions.deny and in no permissions.allow, and the table is compared with the file's own
+// contiguous range both ways, so a deleted, mistyped, added or reordered rule fails here. The table is a data table
+// the coder appends to when a later finding adds a rule to the file.
+func TestProjectClaudeSettingsDeniesTheRepoGitConfigBashRules(t *testing.T) {
+	t.Parallel()
+
+	data := readRepositoryFile(t, claudeProjectSettingsPath)
+
+	doc, err := decodeJSONDocument(data)
+	if err != nil {
+		t.Fatalf("%s: %v", claudeProjectSettingsPath, err)
+	}
+
+	allow, deny := projectPermissionRules(t, doc, claudeProjectSettingsPath)
+	denyRules := projectRuleList(t, projectPermissions(t, doc, claudeProjectSettingsPath), "deny", claudeProjectSettingsPath)
+
+	piEnvDenyUniqueRows(t, "the repository git config rules the project's settings deny (issue #999)", claudeProjectRepoGitConfigBashDeny)
+
+	for _, rule := range claudeProjectRepoGitConfigBashDeny {
+		if _, ok := deny[rule]; !ok {
+			t.Errorf("%s: permissions.deny does not hold %q, so a role may set a repository git configuration key that makes git run a program for every role sharing the checkout (issue #999)",
+				claudeProjectSettingsPath, rule)
+		}
+
+		if _, ok := allow[rule]; ok {
+			t.Errorf("%s: permissions.allow holds %q, which permissions.deny refuses and must not be handed back (issue #999)",
+				claudeProjectSettingsPath, rule)
+		}
+	}
+
+	if claudeProjectRepoGitConfigBashDeny[len(claudeProjectRepoGitConfigBashDeny)-1] != claudeRepoGitConfigBashDenyLast {
+		t.Errorf("%s: the repository git config presence table's last row is %q, not the end marker %q: the table's last rule has to be the marker the range is compared to",
+			claudeProjectSettingsPath, claudeProjectRepoGitConfigBashDeny[len(claudeProjectRepoGitConfigBashDeny)-1], claudeRepoGitConfigBashDenyLast)
+	}
+
+	start, end := -1, -1
+
+	for i, rule := range denyRules {
+		if rule == claudeRepoGitConfigBashDenyFirst && start < 0 {
+			start = i
+		}
+
+		if rule == claudeRepoGitConfigBashDenyLast {
+			end = i
+		}
+	}
+
+	if start < 0 || end < start {
+		t.Fatalf("%s: permissions.deny does not hold the range from %s to %s, so the presence table cannot be compared with it (issue #999)",
+			claudeProjectSettingsPath, claudeRepoGitConfigBashDenyFirst, claudeRepoGitConfigBashDenyLast)
+	}
+
+	if diff := cmp.Diff(claudeProjectRepoGitConfigBashDeny, denyRules[start:end+1]); diff != "" {
+		t.Errorf("%s: the Bash rules permissions.deny holds from %s to %s differ from the presence table (-table +deny):\n%s\nEvery rule of that range has to be listed and every listed rule has to stand in the file, in the file's own order; the coder appends a rule added for a later finding to the table and moves the end marker to it (issue #999)",
+			claudeProjectSettingsPath, claudeRepoGitConfigBashDenyFirst, claudeRepoGitConfigBashDenyLast, diff)
 	}
 }
 
