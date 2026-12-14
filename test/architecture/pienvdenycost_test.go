@@ -392,7 +392,9 @@ type piPatternShape struct {
 //     skipped or may consume exactly what its runs consume, so the runs inside it are runs of the sequence around it,
 //     the text before the group meeting the text after it where the group consumed nothing - the substitution arm of
 //     patterns[62] is the shape, whose first two runs stand in `(...)?` groups (round 6's audit, finding L1), and a `?`
-//     over a cluster, whose body holds no run of one class, stays the one atom it was. The rule reads no run inside a
+//     over a cluster, whose body holds no run of one class, stays the one atom it was. A non-capturing group around one
+//     run, `(?:[^a]{0,512})?`, leaves no group node, the `?` standing over the repeat itself: it is read as that run with
+//     its minimum lowered to none, of the run's maximum plus one lengths (issue #979). The rule reads no run inside a
 //     group that a bounded repeat repeats (the blind spots below).
 //
 // Within the shapes they read, the rules err toward refusing rather than toward passing: a finding says the shape can grow
@@ -937,7 +939,8 @@ func piPatternMultipliedBy(choices, lengths int) int {
 
 // piPatternBoundedRunChoices returns the number of lengths re can take at one start position, the bytes of the text it
 // consumes, and whether re is a bounded run of one class: a repeat of a fixed or a variable count over a character class
-// or the dot, `[^a]{0,512}`, `[^a]{512}` and `[^a]{2,8}`, or the `?` of one, `[^a]?`. A repeat over anything else - the
+// or the dot, `[^a]{0,512}`, `[^a]{512}` and `[^a]{2,8}`, the `?` of one class, `[^a]?`, or the `?` of such a repeat,
+// `(?:[^a]{1,512})?`, which takes the repeat's lengths and none (issue #979). A repeat over anything else - the
 // body of a cluster such as the option groups of `patterns[59]` - is no one class, and a run of it is no split of one
 // text; a repeat with no upper bound is the rules above this one's.
 func piPatternBoundedRunChoices(re *syntax.Regexp) (int, piPatternBytes, bool) {
@@ -960,6 +963,18 @@ func piPatternBoundedRunChoices(re *syntax.Regexp) (int, piPatternBytes, bool) {
 	// text a split of it takes either way (round 6's review, finding BC, issue #957).
 	for body.Op == syntax.OpCapture {
 		body = body.Sub[0]
+	}
+
+	// A `?` whose body is itself a bounded run, `(?:[^a]{0,512})?`, which the parser leaves as the `?` over the repeat
+	// with no group around it: the `?` may skip the run or consume any length the run takes, so it is that run with
+	// its minimum lowered to none, of one length more than the run's maximum (issue #979).
+	if re.Op == syntax.OpQuest && body.Op == syntax.OpRepeat {
+		lengths, set, ok := piPatternBoundedRunChoices(body)
+		if !ok {
+			return 0, piPatternBytes{}, false
+		}
+
+		return lengths + body.Min, set, true
 	}
 
 	switch body.Op {

@@ -2439,3 +2439,23 @@ patterns. Go and node give every row the same answer, and every allowed and `acc
 - The rows (findings BC and BD). The bounded-run rule unwraps a capture around a run's body; the rule's doc and blind
   spot 7's example are corrected; `go run env GOENV | xargs cp /tmp/e` and `go test env GOENV | xargs cp /tmp/e` are
   allowed rows.
+
+## Amendment (2026-12-14, issue #979): the substitution arm counts words, and the shape check reads a non-capturing `?` run
+
+**The shape check.** The multiplied-runs rule read a `?` group's runs only when the group was a capture or a concat.
+A non-capturing group around one run, `(?:[^a]{0,512})?`, leaves no group node: the parser makes it a `?` directly
+over the repeat, which the rule read as neither a group nor a run of one class, so `^[^a]{0,512}(?:[^a]{0,512})?$`
+was counted as one run of 513 lengths while one start position tries 513 times 513 splits. A `?` over a bounded run
+of one class is now read as that run with its minimum lowered to none, of one length more than the run's maximum,
+and the row `TestPiPatternSuperLinearShapes` holds for it is refused. Every pattern of both lists still passes, and
+the recorded exceptions are unchanged.
+
+**The substitution arm of `patterns[62]`.** Round 6 (the amendment above) joined the arm's runs from the opener to
+the go word with one blank each, `\s`, so a doubled blank spent two of its eight joins: the arm counted blanks, not
+words. Each join is now a bounded run of blanks, `\s{1,8}`. A blank and the word class `[^)`\s]` share no byte, so
+each join still ends the run before it and adds no multiplied sequence, and the shape check accepts the arm with no
+exception. `\s` is kept, not `[ \t]`, so that a newline inside the substitution (`"$(\n go env GOENV)"`, a refused
+row) is still a join. The arm now reads nine words before the go word whatever the blanks between them, up to eight
+per join; a tenth word, or more than eight blanks in one join, is the arm's bound and stays an accepted limit
+(`cp /tmp/e $(a b c d e f g h i j go env GOENV)` is still an allowed row). Every verdict of the refused and allowed
+tables is unchanged.
