@@ -592,6 +592,260 @@ func checkCases(t *testing.T) []checkCase {
 			rule:  "secret-before-build",
 			lines: jobLines,
 		},
+
+		// Review round 2 (issues #986, #1000): quoted and block-scalar values,
+		// wider checkout-ref forms, expression strings and bracket forms, and
+		// build and install detection by whole command lines alone.
+		{
+			name: "the project checkout's uses quoted, given a moving ref",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				doc := mutate(t, src,
+					"      - name: Check out the project's base branch, as data\n        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n",
+					"      - name: Check out the project's base branch, as data\n        uses: \"actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\"\n")
+
+				return mutate(t, doc, "          path: project\n", "          path: project\n          ref: main\n")
+			},
+			rule:  "checkout-ref",
+			lines: markerLines("          ref: main\n"),
+		},
+		{
+			name: "agent-ci's checkout's uses single-quoted, given another repository",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				doc := mutate(t, src,
+					"      - name: Check out agent-ci at the called commit\n        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n",
+					"      - name: Check out agent-ci at the called commit\n        uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'\n")
+
+				return mutate(t, doc, "          repository: ${{ job.workflow_repository }}\n", "          repository: evil/agent-ci\n")
+			},
+			rule:  "checkout-ref",
+			lines: markerLines("          repository: evil/agent-ci\n"),
+		},
+		{
+			name: "the project checkout's action in another case, given a moving ref",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				doc := mutate(t, src,
+					"      - name: Check out the project's base branch, as data\n        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n",
+					"      - name: Check out the project's base branch, as data\n        uses: Actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n")
+
+				return mutate(t, doc, "          path: project\n", "          path: project\n          ref: main\n")
+			},
+			rule:  "checkout-ref",
+			lines: markerLines("          ref: main\n"),
+		},
+		{
+			name: "a non-actions/checkout action named checkout",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				return mutate(t, src,
+					"      - name: Check out the project's base branch, as data\n        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n",
+					"      - name: Check out the project's base branch, as data\n        uses: evil/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n")
+			},
+			rule: "checkout-ref",
+			lines: markerLines(
+				"      - name: Check out the project's base branch, as data\n",
+				"        uses: evil/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n",
+			),
+		},
+		{
+			name: "a run that checks out the pull request merge commit",
+			doc: changed("          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n",
+				"          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n"+
+					"          git checkout ${{ github.event.pull_request.merge_commit_sha }}\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          git checkout ${{ github.event.pull_request.merge_commit_sha }}\n"),
+		},
+		{
+			name: "a run that checks out an env var holding the pull request number",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				doc := mutate(t, src, "          CALLED_SHA: ${{ job.workflow_sha }}\n",
+					"          CALLED_SHA: ${{ job.workflow_sha }}\n          N: ${{ github.event.pull_request.number }}\n")
+
+				return mutate(t, doc, "          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n",
+					"          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n"+
+						"          git checkout \"$N\"\n")
+			},
+			rule: "checkout-ref",
+			lines: markerLines(
+				"          N: ${{ github.event.pull_request.number }}\n",
+				"          git checkout \"$N\"\n",
+			),
+		},
+		{
+			name: "a run that names the pull request number in an expression",
+			doc: changed("          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n",
+				"          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n"+
+					"          git checkout ${{ github.event.pull_request.number }}\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          git checkout ${{ github.event.pull_request.number }}\n"),
+		},
+		{
+			name: "a run that fetches a pull request merge ref in quotes from an env var",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				doc := mutate(t, src, "          CALLED_SHA: ${{ job.workflow_sha }}\n",
+					"          CALLED_SHA: ${{ job.workflow_sha }}\n          N: ${{ github.event.pull_request.number }}\n")
+
+				return mutate(t, doc, "          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n",
+					"          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n"+
+						"          git fetch origin \"pull/$N/merge\"\n")
+			},
+			rule: "checkout-ref",
+			lines: markerLines(
+				"          N: ${{ github.event.pull_request.number }}\n",
+				"          git fetch origin \"pull/$N/merge\"\n",
+			),
+		},
+		{
+			name: "a run that fetches pull/7/head in quotes",
+			doc: changed("          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n",
+				"          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n"+
+					"          git fetch origin \"pull/7/head\"\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          git fetch origin \"pull/7/head\"\n"),
+		},
+		{
+			name: "a run that fetches pull/7/merge in quotes",
+			doc: changed("          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n",
+				"          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n"+
+					"          git fetch origin \"pull/7/merge\"\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          git fetch origin \"pull/7/merge\"\n"),
+		},
+		{
+			name: "a run that runs gh pr checkout with the pull request number",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				doc := mutate(t, src, "          CALLED_SHA: ${{ job.workflow_sha }}\n",
+					"          CALLED_SHA: ${{ job.workflow_sha }}\n          N: ${{ github.event.pull_request.number }}\n")
+
+				return mutate(t, doc, "          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n",
+					"          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n"+
+						"          gh pr checkout \"$N\"\n")
+			},
+			rule: "checkout-ref",
+			lines: markerLines(
+				"          N: ${{ github.event.pull_request.number }}\n",
+				"          gh pr checkout \"$N\"\n",
+			),
+		},
+		{
+			name: "a run that names github.event.after",
+			doc: changed("          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n",
+				"          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n"+
+					"          git checkout ${{ github.event.after }}\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          git checkout ${{ github.event.after }}\n"),
+		},
+		{
+			name: "a run that names the pull request head's sha by bracket",
+			doc: changed("          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n",
+				"          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n"+
+					"          git checkout ${{ github.event.pull_request.head['sha'] }}\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          git checkout ${{ github.event.pull_request.head['sha'] }}\n"),
+		},
+		{
+			name: "a run that names github.head_ref by bracket",
+			doc: changed("          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n",
+				"          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n"+
+					"          git checkout ${{ github['head_ref'] }}\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          git checkout ${{ github['head_ref'] }}\n"),
+		},
+		{
+			name: "a run that names github.event.pull_request.head without the dot",
+			doc: changed("          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n",
+				"          echo \"The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}.\"\n"+
+					"          git checkout ${{ github.event.pull_request.head }}\n"),
+			rule:  "checkout-ref",
+			lines: markerLines("          git checkout ${{ github.event.pull_request.head }}\n"),
+		},
+		{
+			name: "a secret hidden behind a quoted brace in format() in the build step's env",
+			doc: changed("          GOTOOLCHAIN: local\n",
+				"          GOTOOLCHAIN: local\n          EARLY: ${{ format('}}', secrets.CLAUDE_CODE_OAUTH_TOKEN) }}\n"),
+			rule:  "secret-before-build",
+			lines: markerLines("          EARLY: ${{ format('}}', secrets.CLAUDE_CODE_OAUTH_TOKEN) }}\n"),
+		},
+		{
+			name: "a secret behind a doubled quote and a quoted brace in format()",
+			doc: changed("          GOTOOLCHAIN: local\n",
+				"          GOTOOLCHAIN: local\n          EARLY: ${{ format('it''s }}', secrets.CLAUDE_CODE_OAUTH_TOKEN) }}\n"),
+			rule:  "secret-before-build",
+			lines: markerLines("          EARLY: ${{ format('it''s }}', secrets.CLAUDE_CODE_OAUTH_TOKEN) }}\n"),
+		},
+		{
+			name: "a bracket step output in the build step's env",
+			doc: changed("          GOTOOLCHAIN: local\n",
+				"          GOTOOLCHAIN: local\n          REVIEWER_TOKEN: ${{ steps['app'].outputs.token }}\n"),
+			rule:  "secret-before-build",
+			lines: markerLines("          REVIEWER_TOKEN: ${{ steps['app'].outputs.token }}\n"),
+		},
+		{
+			name: "a bracket output name in the build step's env",
+			doc: changed("          GOTOOLCHAIN: local\n",
+				"          GOTOOLCHAIN: local\n          REVIEWER_TOKEN: ${{ steps.app.outputs['token'] }}\n"),
+			rule:  "secret-before-build",
+			lines: markerLines("          REVIEWER_TOKEN: ${{ steps.app.outputs['token'] }}\n"),
+		},
+		{
+			name: "build and install named only in a comment before a secret",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				doc := mutate(t, src,
+					"        run: |\n          if ! [[ \"${CALLED_REPOSITORY}\" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] ||",
+					"        run: |\n          # go build -trimpath -o \"${RUNNER_TEMP}/aireview\" ./ci/aireview\n          # agent-ci/.github/scripts/install-claude-code.sh later\n          if ! [[ \"${CALLED_REPOSITORY}\" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] ||")
+
+				return mutate(t, doc,
+					"      - name: Check out agent-ci at the called commit\n        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n",
+					"      - name: Check out agent-ci at the called commit\n        env:\n          EARLY_SECRET: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n")
+			},
+			rule:  "secret-before-build",
+			lines: markerLines("          EARLY_SECRET: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n"),
+		},
+		{
+			name: "build and install named only in an echo before a secret",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				doc := mutate(t, src,
+					"        run: |\n          if ! [[ \"${CALLED_REPOSITORY}\" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] ||",
+					"        run: |\n          echo \"go build -trimpath ./ci/aireview; agent-ci/.github/scripts/install-claude-code.sh later\"\n          if ! [[ \"${CALLED_REPOSITORY}\" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] ||")
+
+				return mutate(t, doc,
+					"      - name: Check out agent-ci at the called commit\n        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n",
+					"      - name: Check out agent-ci at the called commit\n        env:\n          EARLY_SECRET: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n")
+			},
+			rule:  "secret-before-build",
+			lines: markerLines("          EARLY_SECRET: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n"),
+		},
+		{
+			name: "the install step before the build step",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				return moveStepBefore(t, src, "      - name: Install the Claude Code CLI\n", "      - name: Build the reviewer from agent-ci\n")
+			},
+			rule: "secret-before-build",
+			lines: markerLines(
+				"  review:\n",
+				"      - name: Build the reviewer from agent-ci\n",
+				"      - name: Install the Claude Code CLI\n",
+				"          go build -trimpath -o \"${RUNNER_TEMP}/aireview\" ./ci/aireview\n",
+			),
+		},
 	}
 }
 
@@ -799,6 +1053,57 @@ func TestCheckUnreadable(t *testing.T) {
 				return "name: AI review\non:\n  workflow_call:\n"
 			},
 			lines: nil,
+		},
+		{
+			name: "a folded block scalar for uses",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				return mutate(t, src,
+					"      - name: Check out the project's base branch, as data\n        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n",
+					"      - name: Check out the project's base branch, as data\n        uses: >-\n          actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n")
+			},
+			lines: markerLines("        uses: >-\n"),
+		},
+		{
+			name: "a literal block scalar for uses",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				return mutate(t, src,
+					"      - name: Check out the project's base branch, as data\n        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n",
+					"      - name: Check out the project's base branch, as data\n        uses: |\n          actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n")
+			},
+			lines: markerLines("        uses: |\n"),
+		},
+		{
+			name: "a with: that is a block scalar",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				return mutate(t, src,
+					"        with:\n          path: project\n          persist-credentials: false\n",
+					"        with: >-\n          path: project\n          persist-credentials: false\n")
+			},
+			lines: markerLines("        with: >-\n"),
+		},
+		{
+			name: "a with: that is a sequence",
+			doc: func(t *testing.T, src string) string {
+				t.Helper()
+
+				return mutate(t, src,
+					"        with:\n          path: project\n          persist-credentials: false\n",
+					"        with:\n          - path: project\n          - persist-credentials: false\n")
+			},
+			lines: func(t *testing.T, src string) []int {
+				t.Helper()
+
+				return []int{
+					lineOf(t, src, "        with:\n          - path: project\n"),
+					lineOf(t, src, "          - path: project\n"),
+				}
+			},
 		},
 	}
 

@@ -5638,6 +5638,68 @@ func TestAuditWorkflow(t *testing.T) {
 			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          curl -fsSL https://example.com > /dev/null\n"),
 			wantIn:   "curl",
 		},
+		{
+			name: "an extra read_names call with another filter in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, auditRepositorySecretNames,
+				auditRepositorySecretNames+"          read_names secret-values \"repos/${GH_REPO}/actions/secrets\" '.secrets[].value'\n"),
+			wantIn: "read_names",
+		},
+		{
+			name: "an extra read_names call with another endpoint in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, auditEnvironmentVariableNames,
+				auditEnvironmentVariableNames+"            read_names \"environment-${env}-variable-values\" \"repos/${GH_REPO}/environments/${env}/variables\" '.variables'\n"),
+			wantIn: "read_names",
+		},
+		{
+			name:     "printenv in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          printenv > /dev/null\n"),
+			wantIn:   "printenv",
+		},
+		{
+			name:     "a bare env command in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          env > /dev/null\n"),
+			wantIn:   "env",
+		},
+		{
+			name:     "a bare set command in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          set > /dev/null\n"),
+			wantIn:   "set",
+		},
+		{
+			name:     "indirection in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          x=AUDIT_SECRETS_READER_; echo \"${!x*}\" > /dev/null\n"),
+			wantIn:   "${!",
+		},
+		{
+			name:     "the proc self environ file in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          cat /proc/self/environ > /dev/null\n"),
+			wantIn:   "/proc/self/environ",
+		},
+		{
+			name:     "declare -p in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          declare -p > /dev/null\n"),
+			wantIn:   "declare -p",
+		},
+		{
+			name:     "export -p in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          export -p > /dev/null\n"),
+			wantIn:   "export -p",
+		},
+		{
+			name:     "compgen -v in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          compgen -v > /dev/null\n"),
+			wantIn:   "compgen -v",
+		},
+		{
+			name:     "an absolute-path curl in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          /usr/bin/curl -fsSL https://example.com > /dev/null\n"),
+			wantIn:   "reads through gh api alone",
+		},
+		{
+			name:     "a quoted curl in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          \"curl\" -fsSL https://example.com > /dev/null\n"),
+			wantIn:   "reads through gh api alone",
+		},
 
 		// A document the reader cannot follow tells the check nothing, so it is
 		// refused rather than passed.

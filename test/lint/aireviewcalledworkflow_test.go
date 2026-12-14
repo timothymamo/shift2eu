@@ -53,6 +53,10 @@ var aiReviewCalledJobKeys = []string{
 
 var aiReviewCalledUsesLine = regexp.MustCompile(`^ *-? *uses: [A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$`)
 
+// aiReviewCalledSecretsWord matches the word secrets in any case, anywhere in
+// the workflow: the workflow reads no secret, in any spelling (issue #1000).
+var aiReviewCalledSecretsWord = regexp.MustCompile(`(?i)\bsecrets\b`)
+
 func readAIReviewCalledWorkflow(t *testing.T) ([]byte, []string, []yamlread.Line, yamlread.Entry, []yamlread.Item) {
 	t.Helper()
 
@@ -121,6 +125,32 @@ func TestAIReviewCalledWorkflowShape(t *testing.T) {
 		slices.Sort(keys)
 		if !slices.Equal(aiReviewCalledTopKeys, keys) {
 			t.Errorf("%s: the workflow's keys are %v, want exactly %v", aiReviewCalledWorkflowPath, keys, aiReviewCalledTopKeys)
+		}
+
+		concurrency, ok := aiReviewEntry(t, lines, "concurrency")
+		if !ok || concurrency.Value != "" {
+			t.Fatalf("%s: want a top-level concurrency: block", aiReviewCalledWorkflowPath)
+		}
+
+		concurrencyFields := aiReviewFields(t, concurrency.Block, "concurrency:")
+		concurrencyKeys := make([]string, 0, len(concurrencyFields))
+		for _, field := range concurrencyFields {
+			concurrencyKeys = append(concurrencyKeys, field.Key)
+		}
+
+		slices.Sort(concurrencyKeys)
+		if want := []string{"cancel-in-progress", "group"}; !slices.Equal(concurrencyKeys, want) {
+			t.Errorf("%s: concurrency: keys are %v, want exactly %v", aiReviewCalledWorkflowPath, concurrencyKeys, want)
+		}
+
+		for _, want := range []struct{ key, value string }{
+			{key: "group", value: "${{ github.workflow }}-${{ github.ref }}"},
+			{key: "cancel-in-progress", value: "${{ github.event_name == 'pull_request' }}"},
+		} {
+			field, ok := aiReviewFind(concurrencyFields, want.key)
+			if !ok || aiReviewScalar(t, field) != want.value {
+				t.Errorf("%s: concurrency: %s is not %q", aiReviewCalledWorkflowPath, want.key, want.value)
+			}
 		}
 	})
 
@@ -226,11 +256,8 @@ func TestAIReviewCalledWorkflowShape(t *testing.T) {
 		}
 
 		for i, line := range raw {
-			lower := strings.ToLower(line)
-			for _, form := range []string{"secrets.", "secrets[", "tojson(secrets)"} {
-				if strings.Contains(lower, form) {
-					t.Errorf("%s: line %d: %q names %s, and the workflow uses no secret", aiReviewCalledWorkflowPath, i+1, strings.TrimSpace(line), form)
-				}
+			if aiReviewCalledSecretsWord.MatchString(line) {
+				t.Errorf("%s: line %d: %q names secrets, and the workflow uses no secret", aiReviewCalledWorkflowPath, i+1, strings.TrimSpace(line))
 			}
 		}
 
@@ -260,8 +287,33 @@ func TestAIReviewCalledWorkflowShape(t *testing.T) {
 			t.Errorf("%s: job %s: name: is not %q", aiReviewCalledWorkflowPath, aiReviewCalledJobID, aiReviewCalledJobName)
 		}
 
+		jobTimeout, ok := aiReviewFind(jobFields, "timeout-minutes")
+		if !ok || aiReviewScalar(t, jobTimeout) != "10" {
+			t.Errorf("%s: job %s: timeout-minutes is not 10", aiReviewCalledWorkflowPath, aiReviewCalledJobID)
+		}
+
 		if len(steps) != 5 {
 			t.Fatalf("%s: job %s has %d steps, want 5", aiReviewCalledWorkflowPath, aiReviewCalledJobID, len(steps))
+		}
+
+		wantStepKeys := [][]string{
+			{"uses", "with"},
+			{"uses", "with"},
+			{"id", "name", "run"},
+			{"env", "name", "run", "timeout-minutes"},
+			{"name", "run"},
+		}
+		for i, step := range steps {
+			fields := aiReviewStepFields(t, step)
+			keys := make([]string, 0, len(fields))
+			for _, field := range fields {
+				keys = append(keys, field.Key)
+			}
+
+			slices.Sort(keys)
+			if !slices.Equal(keys, wantStepKeys[i]) {
+				t.Errorf("%s: step %d's keys are %v, want exactly %v: no if, continue-on-error, shell or working-directory beyond the current shape", aiReviewCalledWorkflowPath, i+1, keys, wantStepKeys[i])
+			}
 		}
 
 		var usesLines []string
@@ -372,29 +424,16 @@ func TestAIReviewCalledWorkflowShape(t *testing.T) {
 			t.Fatalf("%s: step 4 has no run:", aiReviewCalledWorkflowPath)
 		}
 
-		script := aiReviewCalledRunText(t, raw, fetchRun)
-		guard := `[[ ! "${AGENT_CI_SHA}" =~ ^[0-9a-f]{40}$ ]]`
-		accept := "-H 'Accept: application/vnd.github.raw+json'"
-		endpoint := `"repos/timothymamo/agent-ci/contents/.github/workflows/ai-review.yml?ref=${AGENT_CI_SHA}"`
-		timeout := "timeout 2m gh api"
-		output := `> "${RUNNER_TEMP}/agent-ci-ai-review.yml"`
-
-		for _, want := range []string{"set -euo pipefail", "exit 1"} {
-			if !aiReviewCalledHasLine(script, want) {
-				t.Errorf("%s: step 4's script lacks the line %q", aiReviewCalledWorkflowPath, want)
-			}
-		}
-
-		gi, xi, ti := strings.Index(script, guard), strings.Index(script, "exit 1"), strings.Index(script, timeout)
-		ai, ei, oi := strings.Index(script, accept), strings.Index(script, endpoint), strings.Index(script, output)
-		if gi < 0 || xi < 0 || ti < 0 || ai < 0 || ei < 0 || oi < 0 {
-			t.Errorf("%s: step 4's script lacks the shape guard, exit 1, the timeout fetch, the Accept header, the endpoint or the output path", aiReviewCalledWorkflowPath)
-		} else if gi >= xi || xi >= ti || ti >= ai || ai >= ei || ei >= oi {
-			t.Errorf("%s: step 4's shape guard, exit 1, timeout fetch, Accept header, endpoint and output path are out of order", aiReviewCalledWorkflowPath)
-		}
-
-		if strings.Contains(script, "curl") {
-			t.Errorf("%s: step 4's script names curl, want gh api with the job's token", aiReviewCalledWorkflowPath)
+		wantFetchScript := "set -euo pipefail\n" +
+			"if [[ ! \"${AGENT_CI_SHA}\" =~ ^[0-9a-f]{40}$ ]]; then\n" +
+			"  echo \"::error title=AI review called workflow::the agent-ci pin is no 40-hex commit\"\n" +
+			"  exit 1\n" +
+			"fi\n" +
+			"timeout 2m gh api -H 'Accept: application/vnd.github.raw+json' \\\n" +
+			"  \"repos/timothymamo/agent-ci/contents/.github/workflows/ai-review.yml?ref=${AGENT_CI_SHA}\" \\\n" +
+			"  > \"${RUNNER_TEMP}/agent-ci-ai-review.yml\""
+		if got := aiReviewCalledRunText(t, raw, fetchRun); got != wantFetchScript {
+			t.Errorf("%s: step 4 runs %q, want exactly %q", aiReviewCalledWorkflowPath, got, wantFetchScript)
 		}
 
 		checkStep := aiReviewStepFields(t, steps[4])
@@ -403,8 +442,9 @@ func TestAIReviewCalledWorkflowShape(t *testing.T) {
 			t.Fatalf("%s: step 5 has no run:", aiReviewCalledWorkflowPath)
 		}
 
-		if got := strings.TrimSpace(aiReviewCalledRunText(t, raw, checkRun)); got != `go run ./ci/aireviewcall check -called "${RUNNER_TEMP}/agent-ci-ai-review.yml"` {
-			t.Errorf("%s: step 5 runs %q, want go run ./ci/aireviewcall check -called \"${RUNNER_TEMP}/agent-ci-ai-review.yml\"", aiReviewCalledWorkflowPath, got)
+		wantCheckRun := `go run ./ci/aireviewcall check -called "${RUNNER_TEMP}/agent-ci-ai-review.yml"`
+		if got := aiReviewCalledRunText(t, raw, checkRun); got != wantCheckRun {
+			t.Errorf("%s: step 5 runs %q, want exactly %q", aiReviewCalledWorkflowPath, got, wantCheckRun)
 		}
 
 		for i, line := range raw {
@@ -421,16 +461,6 @@ func TestAIReviewCalledWorkflowShape(t *testing.T) {
 			t.Errorf("%s: no persist-credentials: false", aiReviewCalledWorkflowPath)
 		}
 	})
-}
-
-func aiReviewCalledHasLine(script, want string) bool {
-	for _, line := range strings.Split(script, "\n") {
-		if strings.TrimSpace(line) == want {
-			return true
-		}
-	}
-
-	return false
 }
 
 func aiReviewCalledRunText(t *testing.T, raw []string, run yamlread.Entry) string {
