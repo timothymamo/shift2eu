@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -493,9 +494,9 @@ func TestMeasuringPassesLeaveNoStructureElements(t *testing.T) {
 // TestStructureGolden pins each golden PDF's structure tree as a text dump in
 // testdata/<name>.structure.golden (and, for the e2e goldens,
 // test/e2e/testdata/<name>.structure.golden), one element per line indented by
-// depth, with its type, /Scope where present and its text in reading order, and
-// checks that the tree's text in tree order equals the report's non-artifact
-// text in content order.
+// depth, with its type, /Scope where present and its text in reading order as a
+// quoted string so no golden line ends in a space, and checks that the tree's
+// text in tree order equals the report's non-artifact text in content order.
 func TestStructureGolden(t *testing.T) {
 	t.Parallel()
 
@@ -656,7 +657,9 @@ func (v *structView) allText() string {
 }
 
 // dump returns the tree as text: one element per line, indented two spaces per
-// depth, with its type, /Scope where present, and its text in reading order.
+// depth, with its type, /Scope where present, and its text in reading order as
+// a quoted string, so a text ending in a space does not make a golden line end
+// in one.
 func (v *structView) dump() string {
 	var b strings.Builder
 
@@ -670,7 +673,7 @@ func (v *structView) dump() string {
 		}
 
 		if text := v.elemText(elem); text != "" {
-			line += ": " + text
+			line += ": " + strconv.Quote(text)
 		}
 
 		b.WriteString(line)

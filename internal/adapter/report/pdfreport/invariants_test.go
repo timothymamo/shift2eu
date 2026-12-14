@@ -360,11 +360,21 @@ func checkInfo(tb testing.TB, file *testPDF) {
 	}
 }
 
+// invariantReporter is the part of testing.TB the invariant checks report
+// through, so a test can hand a check a recorder and require a failure without
+// failing the test that runs it.
+type invariantReporter interface {
+	Helper()
+	Errorf(format string, args ...any)
+	Fatalf(format string, args ...any)
+}
+
 // checkBannedNames checks that no name of any dictionary, outside a string, is
 // one of the names that would make a reader act on the file or name varying
-// metadata. It scans the BDC property-list operands of every content stream
-// too. A value that merely spells one of them inside a string is no finding.
-func checkBannedNames(tb testing.TB, file *testPDF) {
+// metadata. It scans the marked-content names of every content stream too: its
+// BDC and BMC tags and its BDC property-list dictionaries. A value that merely
+// spells one of them inside a string is no finding.
+func checkBannedNames(tb invariantReporter, file *testPDF) {
 	tb.Helper()
 
 	names := make(map[string]bool)
@@ -375,7 +385,7 @@ func checkBannedNames(tb testing.TB, file *testPDF) {
 	}
 
 	for _, page := range file.pages {
-		for name := range page.bdcNames {
+		for name := range page.markedNames {
 			names[name] = true
 		}
 	}
@@ -1884,6 +1894,104 @@ func TestReaderAcceptsEveryOperatorOfTheTable(t *testing.T) {
 	if len(page.mcids) != 1 || page.mcids[0] != 0 {
 		t.Errorf("the page's MCIDs are %v, want [0]", page.mcids)
 	}
+
+	if got := page.mcidTags; len(got) != 1 || got[0] != "H1" {
+		t.Errorf("the page's MCID tags are %v, want MCID 0 /H1", got)
+	}
+
+	if len(page.markedNames) != 3 {
+		t.Errorf("the page's marked-content names are %v, want the BMC tag /Artifact, the BDC tag /H1 and the property name /MCID", page.markedNames)
+	}
+
+	for _, name := range []string{"Artifact", "H1", "MCID"} {
+		if !page.markedNames[name] {
+			t.Errorf("the page's marked-content names %v miss /%s", page.markedNames, name)
+		}
+	}
+}
+
+// invariantFailure is what a recordingTB's Fatalf panics with: a real
+// testing.T's Fatalf stops the check at once, and a recorder stops it the same
+// way.
+type invariantFailure struct{}
+
+// recordingTB records the failures an invariant check reports instead of
+// failing the test that runs it.
+type recordingTB struct{ failures []string }
+
+func (r *recordingTB) Helper() {}
+
+func (r *recordingTB) Errorf(format string, args ...any) {
+	r.failures = append(r.failures, fmt.Sprintf(format, args...))
+}
+
+func (r *recordingTB) Fatalf(format string, args ...any) {
+	r.failures = append(r.failures, fmt.Sprintf(format, args...))
+	panic(invariantFailure{})
+}
+
+// recordInvariantFailures runs a check against a recorder and returns the
+// failures it reported.
+func recordInvariantFailures(run func(tb invariantReporter)) []string {
+	var recorder recordingTB
+
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				if _, ok := r.(invariantFailure); !ok {
+					panic(r)
+				}
+			}
+		}()
+
+		run(&recorder)
+	}()
+
+	return recorder.failures
+}
+
+// TestCheckBannedNamesRejectsAMarkedContentTag pins that the banned-name scan
+// covers the BDC tag itself, not only its property dictionary: a content stream
+// that marks content with a banned tag name must fail checkBannedNames.
+func TestCheckBannedNamesRejectsAMarkedContentTag(t *testing.T) {
+	t.Parallel()
+
+	file := openTestPDF(t, buildPagePDF(t, "/JavaScript << /MCID 0 >> BDC\nEMC"))
+
+	failures := recordInvariantFailures(func(tb invariantReporter) { checkBannedNames(tb, file) })
+	if len(failures) == 0 {
+		t.Fatal("checkBannedNames accepted a content stream whose BDC tag is /JavaScript, want it refused")
+	}
+
+	if !strings.Contains(failures[0], "/JavaScript") {
+		t.Errorf("checkBannedNames failed with %q, want it to name the banned name /JavaScript", failures[0])
+	}
+}
+
+// TestCheckStructureTreeRejectsAMismatchedEmptySequence pins that the BDC tag
+// of every MCID a structure element references equals the element's /S even
+// when the sequence draws no text: an empty /Link sequence referenced by a /TD
+// element must fail checkStructureTree.
+func TestCheckStructureTreeRejectsAMismatchedEmptySequence(t *testing.T) {
+	t.Parallel()
+
+	file := openTestPDF(t, buildTaggedPDF(t,
+		"/Link << /MCID 0 >> BDC\nEMC",
+		[]string{"<< /Type /StructElem /S /TD /P 7 0 R /Pg 3 0 R /K 0 >>"},
+		"8 0 R", "8 0 R"))
+
+	if tag := file.pages[0].mcidTags[0]; tag != "Link" {
+		t.Fatalf("the page's MCID 0 tag is %q, want /Link", tag)
+	}
+
+	failures := recordInvariantFailures(func(tb invariantReporter) { checkStructureTree(tb, file) })
+	if len(failures) == 0 {
+		t.Fatal("checkStructureTree accepted an empty /Link sequence referenced by a /TD element, want it to require the BDC tag to equal the element's /S")
+	}
+
+	if !strings.Contains(failures[0], "/Link") || !strings.Contains(failures[0], "/TD") {
+		t.Errorf("checkStructureTree failed with %q, want it to name the /Link tag and the /TD element", failures[0])
+	}
 }
 
 // checkTaggedPDF checks every structural invariant of the tagged PDF (PRD #891
@@ -2014,7 +2122,7 @@ var writerStructTypes = map[string]bool{
 // listed in its page's ParentTree entry in MCID order; no empty or unreachable
 // structure element; and every piece of non-artifact text in exactly one
 // structure element.
-func checkStructureTree(tb testing.TB, file *testPDF) {
+func checkStructureTree(tb invariantReporter, file *testPDF) {
 	tb.Helper()
 
 	tree := file.structTree
@@ -2193,15 +2301,46 @@ func checkStructureTree(tb testing.TB, file *testPDF) {
 			}
 		}
 
-		for mcid, elems := range refs {
+		mcids := make([]int, 0, len(refs))
+		for mcid := range refs {
+			mcids = append(mcids, mcid)
+		}
+
+		slices.Sort(mcids)
+
+		for _, mcid := range mcids {
+			elems := refs[mcid]
+
 			if mcid < 0 || mcid >= len(page.mcids) {
 				tb.Errorf("pdf: a structure element references MCID %d on page %d, whose content stream opens no such marked-content sequence",
 					mcid, pageIndex+1)
+
+				continue
 			}
 
 			if len(elems) != 1 {
 				tb.Errorf("pdf: page %d's MCID %d is referenced by %d structure elements (%v), want exactly one",
 					pageIndex+1, mcid, len(elems), elems)
+
+				continue
+			}
+
+			elem := tree.elems[elems[0]]
+			if elem == nil {
+				continue
+			}
+
+			tag, ok := page.mcidTags[mcid]
+			if !ok {
+				tb.Errorf("pdf: page %d's MCID %d has no marked-content tag in its content stream, want its element's /S /%s",
+					pageIndex+1, mcid, elem.role)
+
+				continue
+			}
+
+			if tag != elem.role {
+				tb.Errorf("pdf: page %d's MCID %d is drawn inside /%s, but belongs to structure element %d (/%s): every content-stream BDC tag must equal its element's /S, even for a sequence that draws no text",
+					pageIndex+1, mcid, tag, elem.num, elem.role)
 			}
 		}
 
@@ -2241,13 +2380,6 @@ func checkStructureTree(tb testing.TB, file *testPDF) {
 			if len(refs[run.MCID]) != 1 {
 				tb.Errorf("pdf: page %d draws the text %s with MCID %d, which is in %d structure elements, want exactly one",
 					pageIndex+1, shortened(run.Text), run.MCID, len(refs[run.MCID]))
-
-				continue
-			}
-
-			if elem := tree.elems[refs[run.MCID][0]]; elem != nil && run.Tag != elem.role {
-				tb.Errorf("pdf: page %d draws the text %s inside /%s, but MCID %d belongs to structure element %d (/%s): every content-stream BDC tag must equal its element's /S",
-					pageIndex+1, shortened(run.Text), run.Tag, run.MCID, elem.num, elem.role)
 			}
 		}
 	}
@@ -2306,7 +2438,7 @@ func structElemScope(elem *pdfStructElem) (string, bool) {
 // checkTableElem checks a Table element: its rows are TR, each row's cells are
 // TH or TD, every row has as many cells as the header row, the header row's
 // cells are TH, and every TH has a /Scope of /Column or /Row.
-func checkTableElem(tb testing.TB, tree *pdfStructTree, elem *pdfStructElem) {
+func checkTableElem(tb invariantReporter, tree *pdfStructTree, elem *pdfStructElem) {
 	tb.Helper()
 
 	var rows []*pdfStructElem
@@ -2396,7 +2528,7 @@ func structRole(tree *pdfStructTree, num int) string {
 
 // checkListElem checks a list element: L > LI, and every LI holds one Lbl and
 // one LBody in reading order.
-func checkListElem(tb testing.TB, tree *pdfStructTree, elem *pdfStructElem) {
+func checkListElem(tb invariantReporter, tree *pdfStructTree, elem *pdfStructElem) {
 	tb.Helper()
 
 	items := 0

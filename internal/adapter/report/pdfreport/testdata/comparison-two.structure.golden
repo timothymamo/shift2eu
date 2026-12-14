@@ -1,180 +1,180 @@
 Document
-  P: Migration assessment: OVHcloud, Scaleway
-  P: Inventory file: inventory.json
-  P: Source: aws
-  P: Catalog: OVHcloud snapshot from https://www.ovhcloud.com/en/public-cloud/prices/, retrieved 2026-11-08
-  P: Catalog: Scaleway snapshot from https://www.scaleway.com/en/pricing/, retrieved 2026-11-01
-  H1: OVHcloud
-  H2: Summary
+  P: "Migration assessment: OVHcloud, Scaleway"
+  P: "Inventory file: inventory.json"
+  P: "Source: aws"
+  P: "Catalog: OVHcloud snapshot from https://www.ovhcloud.com/en/public-cloud/prices/, retrieved 2026-11-08"
+  P: "Catalog: Scaleway snapshot from https://www.scaleway.com/en/pricing/, retrieved 2026-11-01"
+  H1: "OVHcloud"
+  H2: "Summary"
   L
     LI
-      Lbl: Direct
+      Lbl: "Direct"
       LBody
-        Span: 2
-        Span: of 3 resources
+        Span: "2"
+        Span: "of 3 resources"
     LI
-      Lbl: Partial
+      Lbl: "Partial"
       LBody
-        Span: 1
-        Span: of 3 resources
+        Span: "1"
+        Span: "of 3 resources"
     LI
-      Lbl: None
+      Lbl: "None"
       LBody
-        Span: 0
-        Span: of 3 resources
-  H2: Resources
+        Span: "0"
+        Span: "of 3 resources"
+  H2: "Resources"
   Table
     TR
-      TH /Scope /Column: ID
-      TH /Scope /Column: Category
-      TH /Scope /Column: Fit
-      TH /Scope /Column: Best offering
+      TH /Scope /Column: "ID"
+      TH /Scope /Column: "Category"
+      TH /Scope /Column: "Fit"
+      TH /Scope /Column: "Best offering"
     TR
-      TD: bucket-example
-      TD: storage.object
-      TD: Direct
-      TD: Object Storage
+      TD: "bucket-example"
+      TD: "storage.object"
+      TD: "Direct"
+      TD: "Object Storage"
     TR
-      TD: db-example
-      TD: database.postgresql
-      TD: Direct
-      TD: Managed PostgreSQL
+      TD: "db-example"
+      TD: "database.postgresql"
+      TD: "Direct"
+      TD: "Managed PostgreSQL"
     TR
-      TD: partial-example
-      TD: compute.vm
-      TD: Partial
-      TD: Public Cloud Instances
-  H2: Required changes
-  P: not offered:
+      TD: "partial-example"
+      TD: "compute.vm"
+      TD: "Partial"
+      TD: "Public Cloud Instances"
+  H2: "Required changes"
+  P: "not offered:"
   L
     LI
-      Lbl: •
-      LBody: partial-example: node-high-availability by Public Cloud Instances
-  H2: Blockers
-  P: None.
-  H2: Resource details
-  P: 2 direct resources are not listed: they move as they are
-  H3: partial-example
-  P: Raw type: AWS::EC2::Instance
-  P: Category: compute.vm
-  P: Region: eu-west-1
-  P: Fit: partial
-  P: Best offering: Public Cloud Instances
+      Lbl: "•"
+      LBody: "partial-example: node-high-availability by Public Cloud Instances"
+  H2: "Blockers"
+  P: "None."
+  H2: "Resource details"
+  P: "2 direct resources are not listed: they move as they are"
+  H3: "partial-example"
+  P: "Raw type: AWS::EC2::Instance"
+  P: "Category: compute.vm"
+  P: "Region: eu-west-1"
+  P: "Fit: partial"
+  P: "Best offering: Public Cloud Instances"
   Table
     TR
-      TH /Scope /Column: Offering
-      TH /Scope /Column: Fit
-      TH /Scope /Column: Missing capabilities
+      TH /Scope /Column: "Offering"
+      TH /Scope /Column: "Fit"
+      TH /Scope /Column: "Missing capabilities"
     TR
-      TD: Public Cloud Instances
-      TD: Partial
-      TD: node-high-availability
-  P: Reasons: Public Cloud Instances does not offer node-high-availability
-  P: Required changes: node-high-availability
-  P: Blockers: none
-  P: Planning a migration?
-  P: Questions about your results, or how to move forward?
-  P: We're happy to help you read an assessment, weigh the EU options, or plan the move itself. Email info@shift2eu.com.
-  P: info@shift2eu.com
-  H1: Scaleway
-  H2: Summary
+      TD: "Public Cloud Instances"
+      TD: "Partial"
+      TD: "node-high-availability"
+  P: "Reasons: Public Cloud Instances does not offer node-high-availability"
+  P: "Required changes: node-high-availability"
+  P: "Blockers: none"
+  P: "Planning a migration?"
+  P: "Questions about your results, or how to move forward?"
+  P: "We're happy to help you read an assessment, weigh the EU options, or plan the move itself. Email info@shift2eu.com."
+  P: "info@shift2eu.com"
+  H1: "Scaleway"
+  H2: "Summary"
   L
     LI
-      Lbl: Direct
+      Lbl: "Direct"
       LBody
-        Span: 2
-        Span: of 3 resources
+        Span: "2"
+        Span: "of 3 resources"
     LI
-      Lbl: Partial
+      Lbl: "Partial"
       LBody
-        Span: 1
-        Span: of 3 resources
+        Span: "1"
+        Span: "of 3 resources"
     LI
-      Lbl: None
+      Lbl: "None"
       LBody
-        Span: 0
-        Span: of 3 resources
-  H2: Resources
+        Span: "0"
+        Span: "of 3 resources"
+  H2: "Resources"
   Table
     TR
-      TH /Scope /Column: ID
-      TH /Scope /Column: Category
-      TH /Scope /Column: Fit
-      TH /Scope /Column: Best offering
+      TH /Scope /Column: "ID"
+      TH /Scope /Column: "Category"
+      TH /Scope /Column: "Fit"
+      TH /Scope /Column: "Best offering"
     TR
-      TD: bucket-example
-      TD: storage.object
-      TD: Direct
-      TD: Object Storage
+      TD: "bucket-example"
+      TD: "storage.object"
+      TD: "Direct"
+      TD: "Object Storage"
     TR
-      TD: db-example
-      TD: database.postgresql
-      TD: Direct
-      TD: Managed Database for PostgreSQL (tie: Managed Database for PostgreSQL and MySQL)
+      TD: "db-example"
+      TD: "database.postgresql"
+      TD: "Direct"
+      TD: "Managed Database for PostgreSQL (tie: Managed Database for PostgreSQL and MySQL)"
     TR
-      TD: partial-example
-      TD: compute.vm
-      TD: Partial
-      TD: Instances
-  H2: Required changes
-  P: not offered:
+      TD: "partial-example"
+      TD: "compute.vm"
+      TD: "Partial"
+      TD: "Instances"
+  H2: "Required changes"
+  P: "not offered:"
   L
     LI
-      Lbl: •
-      LBody: partial-example: node-high-availability, snapshots by Instances
-  H2: Blockers
-  P: None.
-  H2: Resource details
-  P: 2 direct resources are not listed: they move as they are
-  H3: partial-example
-  P: Raw type: AWS::EC2::Instance
-  P: Category: compute.vm
-  P: Region: eu-west-1
-  P: Fit: partial
-  P: Best offering: Instances
+      Lbl: "•"
+      LBody: "partial-example: node-high-availability, snapshots by Instances"
+  H2: "Blockers"
+  P: "None."
+  H2: "Resource details"
+  P: "2 direct resources are not listed: they move as they are"
+  H3: "partial-example"
+  P: "Raw type: AWS::EC2::Instance"
+  P: "Category: compute.vm"
+  P: "Region: eu-west-1"
+  P: "Fit: partial"
+  P: "Best offering: Instances"
   Table
     TR
-      TH /Scope /Column: Offering
-      TH /Scope /Column: Fit
-      TH /Scope /Column: Missing capabilities
+      TH /Scope /Column: "Offering"
+      TH /Scope /Column: "Fit"
+      TH /Scope /Column: "Missing capabilities"
     TR
-      TD: Instances
-      TD: Partial
-      TD: node-high-availability, snapshots
-  P: Reasons: Instances does not offer node-high-availability; Instances does not offer snapshots
-  P: Required changes: node-high-availability, snapshots
-  P: Blockers: none
-  P: Planning a migration?
-  P: Questions about your results, or how to move forward?
-  P: We're happy to help you read an assessment, weigh the EU options, or plan the move itself. Email info@shift2eu.com.
-  P: info@shift2eu.com
-  H1: How this report is worked out
-  P: Fits. A resource's fit is direct when an offering of the target serves its taxonomy category and offers every capability the resource uses, partial when the offering serving the category lacks some of them, and none when no offering serves the category or the resource is not classified.
-  P: Best offering. Every offering that serves the category is a candidate. Candidates are ordered direct before partial, then by how few capabilities they lack, then by name; the first is the best offering. A tie names the other candidates with the same fit and as many missing capabilities, which would serve as well.
-  P: Required changes and blockers. A required change is a capability the resource uses that its best offering does not offer: the resource moves once it no longer depends on it. A blocker is a resource with fit none: nothing in the catalog serves it. A resource that depends on or is a replica of a blocked resource is affected by a blocker on it; the note is not transitive.
-  P: Workloads. Resources are grouped by the workload the inventory names, and those that name none form the No workload group. A workload's counts and blockers are those of its resources.
-  P: Estimates. Estimates were off for this report (--no-estimate): it shows no plan and no amount.
-  P: Values. Every value from the inventory or a catalog is shown in Courier, as it is stored. A character the PDF's core fonts cannot show is written as a visible escape in Go's style: \u and four hex digits up to U+FFFF (\u0416 is the Cyrillic letter Zhe), \U and eight hex digits above it, \x and two hex digits for a byte that is not valid UTF-8, and \\ for a backslash, so an escape never looks like a value's own text. A no-break space and a soft hyphen are escaped too, so they never pass for a space or for nothing.
-  P: Readiness score. shift2eu gives no readiness score: the fits, blockers, required changes and estimates above are the assessment.
-  H1: About this report
-  P: Version: shift2eu 0.15.0 (commit 1a2b3c4d5e6f, built 2026-11-25T00:00:00Z)
+      TD: "Instances"
+      TD: "Partial"
+      TD: "node-high-availability, snapshots"
+  P: "Reasons: Instances does not offer node-high-availability; Instances does not offer snapshots"
+  P: "Required changes: node-high-availability, snapshots"
+  P: "Blockers: none"
+  P: "Planning a migration?"
+  P: "Questions about your results, or how to move forward?"
+  P: "We're happy to help you read an assessment, weigh the EU options, or plan the move itself. Email info@shift2eu.com."
+  P: "info@shift2eu.com"
+  H1: "How this report is worked out"
+  P: "Fits. A resource's fit is direct when an offering of the target serves its taxonomy category and offers every capability the resource uses, partial when the offering serving the category lacks some of them, and none when no offering serves the category or the resource is not classified."
+  P: "Best offering. Every offering that serves the category is a candidate. Candidates are ordered direct before partial, then by how few capabilities they lack, then by name; the first is the best offering. A tie names the other candidates with the same fit and as many missing capabilities, which would serve as well."
+  P: "Required changes and blockers. A required change is a capability the resource uses that its best offering does not offer: the resource moves once it no longer depends on it. A blocker is a resource with fit none: nothing in the catalog serves it. A resource that depends on or is a replica of a blocked resource is affected by a blocker on it; the note is not transitive."
+  P: "Workloads. Resources are grouped by the workload the inventory names, and those that name none form the No workload group. A workload's counts and blockers are those of its resources."
+  P: "Estimates. Estimates were off for this report (--no-estimate): it shows no plan and no amount."
+  P: "Values. Every value from the inventory or a catalog is shown in Courier, as it is stored. A character the PDF's core fonts cannot show is written as a visible escape in Go's style: \\u and four hex digits up to U+FFFF (\\u0416 is the Cyrillic letter Zhe), \\U and eight hex digits above it, \\x and two hex digits for a byte that is not valid UTF-8, and \\\\ for a backslash, so an escape never looks like a value's own text. A no-break space and a soft hyphen are escaped too, so they never pass for a space or for nothing."
+  P: "Readiness score. shift2eu gives no readiness score: the fits, blockers, required changes and estimates above are the assessment."
+  H1: "About this report"
+  P: "Version: shift2eu 0.15.0 (commit 1a2b3c4d5e6f, built 2026-11-25T00:00:00Z)"
   L
     LI
-      Lbl: •
-      LBody: Catalog: OVHcloud snapshot from https://www.ovhcloud.com/en/public-cloud/prices/, retrieved 2026-11-08, default region for estimates gra
+      Lbl: "•"
+      LBody: "Catalog: OVHcloud snapshot from https://www.ovhcloud.com/en/public-cloud/prices/, retrieved 2026-11-08, default region for estimates gra"
     LI
-      Lbl: •
-      LBody: Catalog: Scaleway snapshot from https://www.scaleway.com/en/pricing/, retrieved 2026-11-01, default region for estimates fr-par
+      Lbl: "•"
+      LBody: "Catalog: Scaleway snapshot from https://www.scaleway.com/en/pricing/, retrieved 2026-11-01, default region for estimates fr-par"
     LI
-      Lbl: •
-      LBody: Estimates: off
+      Lbl: "•"
+      LBody: "Estimates: off"
     LI
-      Lbl: •
-      LBody: Inventory file: inventory.json
+      Lbl: "•"
+      LBody: "Inventory file: inventory.json"
     LI
-      Lbl: •
-      LBody: Source: aws
-  P: Planning a migration?
-  P: Questions about your results, or how to move forward?
-  P: We're happy to help you read an assessment, weigh the EU options, or plan the move itself. Email info@shift2eu.com.
-  P: info@shift2eu.com
+      Lbl: "•"
+      LBody: "Source: aws"
+  P: "Planning a migration?"
+  P: "Questions about your results, or how to move forward?"
+  P: "We're happy to help you read an assessment, weigh the EU options, or plan the move itself. Email info@shift2eu.com."
+  P: "info@shift2eu.com"

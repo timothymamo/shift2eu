@@ -414,9 +414,15 @@ type pdfContent struct {
 	// MCIDs lists the marked-content identifiers a page's tagged sequences open
 	// with, in content-stream order.
 	MCIDs []int
-	// BDCPropertyNames holds every name of every BDC property-list dictionary,
-	// so the banned-name scan covers the marked-content operands too.
-	BDCPropertyNames map[string]bool
+	// MCIDTags maps each MCID a tagged sequence opens to its BDC tag, so the
+	// structure check compares every MCID's tag with its element's role, even
+	// when the sequence draws no text.
+	MCIDTags map[int]string
+	// MarkedContentNames holds every marked-content name of the content stream:
+	// the BDC and BMC tags and every name of a BDC property-list dictionary, so
+	// the banned-name scan covers every marked-content name, not only the
+	// property dictionaries.
+	MarkedContentNames map[string]bool
 }
 
 // pdfPage is one page of the page tree: what its content stream draws.
@@ -428,7 +434,8 @@ type pdfPage struct {
 	shapes           []pdfShape
 	colours          []pdfRGB
 	mcids            []int
-	bdcNames         map[string]bool
+	mcidTags         map[int]string
+	markedNames      map[string]bool
 	structParents    int
 	hasStructParents bool
 	tabs             string
@@ -1122,14 +1129,15 @@ func parsePageTree(tb testing.TB, file *testPDF) {
 		drawn := parseContentStream(index, content.stream)
 
 		pageRead := &pdfPage{
-			num:      kid.ref,
-			content:  contents,
-			runs:     drawn.Runs,
-			rules:    drawn.Rules,
-			shapes:   drawn.Shapes,
-			colours:  drawn.Colours,
-			mcids:    drawn.MCIDs,
-			bdcNames: drawn.BDCPropertyNames,
+			num:         kid.ref,
+			content:     contents,
+			runs:        drawn.Runs,
+			rules:       drawn.Rules,
+			shapes:      drawn.Shapes,
+			colours:     drawn.Colours,
+			mcids:       drawn.MCIDs,
+			mcidTags:    drawn.MCIDTags,
+			markedNames: drawn.MarkedContentNames,
 		}
 
 		if value, ok := page.dict.get("StructParents"); ok {
@@ -1512,11 +1520,12 @@ func parseContentStream(page int, stream []byte) pdfContent {
 				props := operands[1].dict
 				seq := markedSeq{tag: tag}
 
-				if content.BDCPropertyNames == nil {
-					content.BDCPropertyNames = make(map[string]bool)
+				if content.MarkedContentNames == nil {
+					content.MarkedContentNames = make(map[string]bool)
 				}
 
-				collectValueNames(operands[1], content.BDCPropertyNames)
+				content.MarkedContentNames[tag] = true
+				collectValueNames(operands[1], content.MarkedContentNames)
 
 				if tag == "Artifact" {
 					typ, ok := props.get("Type")
@@ -1543,6 +1552,12 @@ func parseContentStream(page int, stream []byte) pdfContent {
 					seq.mcid = mcid.num
 					seq.hasMCID = true
 					content.MCIDs = append(content.MCIDs, mcid.num)
+
+					if content.MCIDTags == nil {
+						content.MCIDTags = make(map[int]string)
+					}
+
+					content.MCIDTags[mcid.num] = tag
 				}
 
 				marked = append(marked, seq)
@@ -1556,6 +1571,11 @@ func parseContentStream(page int, stream []byte) pdfContent {
 					lexer.fail("the content stream marks /%s with BMC, but the writer marks only /Artifact with BMC", operands[0].name)
 				}
 
+				if content.MarkedContentNames == nil {
+					content.MarkedContentNames = make(map[string]bool)
+				}
+
+				content.MarkedContentNames[operands[0].name] = true
 				marked = append(marked, markedSeq{tag: "Artifact", artifact: true})
 			case "EMC":
 				if len(marked) == 0 {
@@ -1841,6 +1861,10 @@ func TestReaderParsesATaggedMinimalPDF(t *testing.T) {
 		t.Errorf("the second run is %+v, want World tagged /P with MCID 1", run)
 	}
 
+	if got := page.mcidTags; len(got) != 2 || got[0] != "H1" || got[1] != "P" {
+		t.Errorf("the page's MCID tags are %v, want MCID 0 /H1 and MCID 1 /P", got)
+	}
+
 	if len(page.shapes) != 2 {
 		t.Fatalf("the page draws %d shapes, want 2", len(page.shapes))
 	}
@@ -1856,8 +1880,57 @@ func TestReaderParsesATaggedMinimalPDF(t *testing.T) {
 	}
 }
 
+// buildTaggedPDF builds a tagged one-page file of the writer's subset with the
+// content stream given and one structure element per entry of elements, each
+// object 8+i referenced by the structure tree root's /K through kids and by the
+// ParentTree's entry for key 0 through parents. Its cross-reference offsets are
+// computed as it is assembled.
+func buildTaggedPDF(tb testing.TB, content string, elements []string, kids, parents string) []byte {
+	tb.Helper()
+
+	parentTreeObject := 8 + len(elements)
+
+	objects := []string{
+		"<< /Type /Catalog /Pages 2 0 R /MarkInfo << /Marked true >> /Lang (en-GB) " +
+			"/StructTreeRoot 7 0 R /ViewerPreferences << /DisplayDocTitle true >> >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] " +
+			"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R /StructParents 0 /Tabs /S >>",
+		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+		fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(content), content),
+		"<< /Title (shift2eu migration assessment) >>",
+		fmt.Sprintf("<< /Type /StructTreeRoot /K [%s] /ParentTree %d 0 R /ParentTreeNextKey 1 >>", kids, parentTreeObject),
+	}
+	objects = append(objects, elements...)
+	objects = append(objects, fmt.Sprintf("<< /Nums [0 [%s]] >>", parents))
+
+	var buf bytes.Buffer
+
+	buf.WriteString(pdfMagic)
+
+	offsets := make([]int, len(objects)+1)
+	for i, body := range objects {
+		offsets[i+1] = buf.Len()
+		fmt.Fprintf(&buf, "%d 0 obj\n%s\nendobj\n", i+1, body)
+	}
+
+	xrefOffset := buf.Len()
+
+	fmt.Fprintf(&buf, "xref\n0 %d\n", len(objects)+1)
+	buf.WriteString("0000000000 65535 f \n")
+	for i := 1; i <= len(objects); i++ {
+		fmt.Fprintf(&buf, "%010d 00000 n \n", offsets[i])
+	}
+
+	fmt.Fprintf(&buf, "trailer\n<< /Size %d /Root 1 0 R /Info 6 0 R >>\nstartxref\n%d\n",
+		len(objects)+1, xrefOffset)
+	buf.WriteString(pdfEOFMarker)
+
+	return buf.Bytes()
+}
+
 // buildTaggedMinimalPDF builds a two-element tagged one-page file of the
-// writer's subset, with its cross-reference offsets computed as it is assembled.
+// writer's subset.
 func buildTaggedMinimalPDF(tb testing.TB) []byte {
 	tb.Helper()
 
@@ -1889,44 +1962,10 @@ func buildTaggedMinimalPDF(tb testing.TB) []byte {
 		"Q",
 	}, "\n")
 
-	objects := []string{
-		"<< /Type /Catalog /Pages 2 0 R /MarkInfo << /Marked true >> /Lang (en-GB) " +
-			"/StructTreeRoot 7 0 R /ViewerPreferences << /DisplayDocTitle true >> >>",
-		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] " +
-			"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R /StructParents 0 /Tabs /S >>",
-		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
-		fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(content), content),
-		"<< /Title (shift2eu migration assessment) >>",
-		"<< /Type /StructTreeRoot /K [8 0 R 9 0 R] /ParentTree 10 0 R /ParentTreeNextKey 1 >>",
+	return buildTaggedPDF(tb, content, []string{
 		"<< /Type /StructElem /S /H1 /P 7 0 R /Pg 3 0 R /K 0 >>",
 		"<< /Type /StructElem /S /P /P 7 0 R /K << /Type /MCR /MCID 1 /Pg 3 0 R >> >>",
-		"<< /Nums [0 [8 0 R 9 0 R]] >>",
-	}
-
-	var buf bytes.Buffer
-
-	buf.WriteString(pdfMagic)
-
-	offsets := make([]int, len(objects)+1)
-	for i, body := range objects {
-		offsets[i+1] = buf.Len()
-		fmt.Fprintf(&buf, "%d 0 obj\n%s\nendobj\n", i+1, body)
-	}
-
-	xrefOffset := buf.Len()
-
-	fmt.Fprintf(&buf, "xref\n0 %d\n", len(objects)+1)
-	buf.WriteString("0000000000 65535 f \n")
-	for i := 1; i <= len(objects); i++ {
-		fmt.Fprintf(&buf, "%010d 00000 n \n", offsets[i])
-	}
-
-	fmt.Fprintf(&buf, "trailer\n<< /Size %d /Root 1 0 R /Info 6 0 R >>\nstartxref\n%d\n",
-		len(objects)+1, xrefOffset)
-	buf.WriteString(pdfEOFMarker)
-
-	return buf.Bytes()
+	}, "8 0 R 9 0 R", "8 0 R 9 0 R")
 }
 
 // TestReaderRejectsMalformedMarkedContent pins the reader's strictness over the
