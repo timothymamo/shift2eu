@@ -242,6 +242,13 @@ Arrows are imports. They point inwards only:
   `ci/inventoryscripts` import it (`inventory-guide-importers`); the forbidigo group
   `inventory-scripts-env` refuses every read of the environment in both. Neither constructs an adapter
   or runs a process.
+- **`ci/pdfuacheck`** gives the verdict of `make test-pdfua` (PRD #891 milestone 1,
+  [ADR 0058](adr/0058-validate-the-pdf-report-with-a-pinned-verapdf.md)): the target runs a pinned
+  veraPDF image's PDF/UA-1 profile over every golden PDF, with no network, and the program compares the
+  JSON report with `test/pdfua/expected-failures.txt`, failing on a rule the list does not name or a
+  listed rule no golden fails, so the list only shrinks. Its entry point reads the two files its flags
+  name (`pdfua-check-main`, no `os/exec` or `net`); its library **`ci/pdfuacheck/internal/ratchet`**
+  parses and compares what it is handed, with no I/O (`pdfua-check-library`, no `os` or `syscall`).
 - **`cmd/shift2eu`** is the CLI's composition root, the only place besides `cmd/shift2eu-web` that
   constructs adapters and injects them (and `ci/sitebuild`, which constructs the three targets only to
   read their catalogs). Its imports are a strict allow list (`composition-root`, issue #101): the

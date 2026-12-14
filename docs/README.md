@@ -103,6 +103,7 @@ supersedes it.
 - [0055. Bill node counts and minimum sizes, and price container registries by stored GiB, in target snapshot format version 2](adr/0055-bill-node-counts-and-minimum-sizes-and-price-registries-by-stored-gib.md)
 - [0056. Generate per-source inventory scripts from the inventory guide](adr/0056-generate-per-source-inventory-scripts-from-the-inventory-guide.md)
 - [0057. Split the Makefile into the template core and mk/ files, and pin actionlint and gitleaks as releases](adr/0057-split-the-makefile-into-the-template-core-and-mk-files.md)
+- [0058. Validate the PDF report with a pinned veraPDF](adr/0058-validate-the-pdf-report-with-a-pinned-verapdf.md)
 
 ## Writing a page
 
