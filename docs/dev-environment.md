@@ -57,8 +57,9 @@ troubleshooting are all in agents-host and its documentation. What this reposito
   ([The agents App](#the-agents-app)).
 - **The git hooks.** The workspace checkout's `.githooks` refuse commits and pushes to `main`; `make
   git-hooks`, run in the VM, turns them on (`git config core.hooksPath .githooks`, kept in the workspace's
-  `.git/config`). An agent can unset that local setting, set a worktree-level `core.hooksPath` or edit
-  `.githooks/`, so the protection of `main` on GitHub stays the real gate ([The gate](#the-gate)).
+  `.git/config`). Both agents refuse a direct `git config core.hooksPath` write and the file tools' writes of
+  `.git/config` (issue #999, ADR 0052), but an agent can still unset that local setting or edit `.githooks/`,
+  so the protection of `main` on GitHub stays the real gate ([The gate](#the-gate)).
 - **The VM's size** must let all six roles run `make check` at once.
 
 The maintainer runs the VM's commands from the project's host folder, `~/agents/shift2eu/host`, which stays
@@ -2186,8 +2187,17 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   `~/.bashrc`, `~/.profile`, `~/.bash_profile`, `~/.bash_login`, `~/.bash_logout`, `~/go/bin/`,
   `~/.local/bin/`, `~/.local/state/dot-agent-deck/telemetry/bin/` (the first PATH entry),
   `~/.local/share/claude/` or `~/.local/lib/node_modules/` (where the `claude` and `pi` that `~/.local/bin`
-  links to live) with the file tools (`git config core.hooksPath .githooks`, `git config --get user.name`,
-  `cat ~/.bashrc` and `go clean -cache` stay allowed). These file rules are lexical: a hard link to a guarded
+  links to live) with the file tools (`make git-hooks`, `git config --get user.name`,
+  `cat ~/.bashrc` and `go clean -cache` stay allowed); and, for issue #999, the repository's own git
+  configuration: `git config` with a value for a key that makes git run a program (`core.hooksPath`,
+  `core.fsmonitor`, `core.sshCommand`, `core.editor`, `core.pager`, `alias.*`, `filter.*`, `diff.*.textconv`,
+  `diff.*.command`, `credential.helper`, `credential.<url>.helper`, `include.path`, `includeIf.*.path`; in
+  every form, `--local`, `--worktree`, `--add`, `set`, `--replace-all`, `-C`, `--git-dir`, `-f .git/config`,
+  and in the mixed-case spellings git reads alike, by the 11 `Bash(*git *config *<fragment>* *)` rules), and
+  editing or writing `.git/config`, `.git/config.worktree` or `.git/worktrees/*/config.worktree` with the file
+  tools (`make git-hooks`, `make worktree`, the reads `git config core.hooksPath` and `git config --list`, and
+  `git config user.name x` stay allowed; an all-capital key is out of reach in Claude, where pi's
+  `patterns[75]` reads every case). These file rules are lexical: a hard link to a guarded
   file made some way no rule reads (a variable, `cd ~ && ln .b?shrc /tmp/h`, a glob with no guarded prefix, another tool) and then
   written with the file tools is out of reach in Claude Code, where pi's extension compares device and inode.
   So is a symlink made with `cp -s` (or `cp ... -s`) and a glob that keeps the guarded prefix
@@ -2197,7 +2207,10 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   agents' user); see CLAUDE.md rule 3 and
   [ADR 0044](adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)) and the allow rules
   that name no path (the fixed `make` targets, `go test/build/vet`, `golangci-lint run`,
-  `dot-agent-deck work-done`, web search and the provider documentation sites) live here, so every checkout
+  `dot-agent-deck work-done` and the three provider documentation sites, `docs.ovhcloud.com`,
+  `www.ovhcloud.com` and `www.scaleway.com`; since issue #994 no web search and no
+  `raw.githubusercontent.com`, whose text anyone can publish: `scaleway/docs-content` is read with `gh api`,
+  ADR 0052) live here, so every checkout
   has them, including the dispatch worktrees the deck creates. The go hook denies are defence in depth, not a
   boundary: an allowed `go test` or `make test` still runs code the agent writes, and a quote pair with a
   character inside the flag, `$'...'`, a variable or a command substitution still reaches the flag, the bypass

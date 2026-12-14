@@ -2666,3 +2666,38 @@ exception, and each passes the node timing check.
   the same reason as a hard link: a bash write of it writes the startup file.
 - The `perl` window of `patterns[70]` stays as round 2 recorded it: the `-i` cluster is read among up to eight words
   before and after it, and a `-i` farther away is out of reach.
+
+## Amendment (2026-12-14, issue #999): the repository's own git configuration
+
+Every role of a unit shares one clone, so a key written to the repository's `.git/config`, `.git/config.worktree`
+or a linked worktree's `.git/worktrees/<name>/config.worktree` runs a program for the next role's git and the
+maintainer's. #978 left the repository configuration open because `make git-hooks` must keep setting the hooks
+path (ADR 0052's amendment of the same date records the Claude Code side).
+
+One pattern is appended to `patterns`, which both roles read, as `patterns[75]`, so every earlier index stays as
+cited above. It passes the shape check with no new exception (the list keeps its eight) and the node timing check
+of the #979 amendment above.
+
+- `patterns[75]`: `git` (by path too, behind up to eight git options, `-C <dir>` and `--git-dir=.git` among them)
+  `config`, then up to eight options with an optional operand or the subcommand `set` (`--local`, `--worktree`,
+  `--add`, `--replace-all`, `-f .git/config`, `--file .git/config`), then a key that makes git run a program,
+  optionally quoted, then a blank and a value: `core.hooksPath`, `core.fsmonitor`, `core.sshCommand`,
+  `core.editor`, `core.pager`, `alias.<name>`, `filter.<driver>.clean`, `smudge` or `process`,
+  `diff.<driver>.textconv` or `command`, `credential.helper` and `credential.<url>.helper`, `include.path` and
+  `includeIf.<condition>.path`. Every letter of a key is a two-letter class (`[Cc][Oo][Rr][Ee]`), so every case
+  git reads alike is refused; JavaScript and RE2 share no inline case flag the list could use. The runs inside a
+  key (`alias.`'s name, a driver, a URL, an `includeIf` condition) are bounded at 256 bytes and end at a blank or
+  a quote. A read stays allowed, since a key with no value after it is a read: `git config core.hooksPath`,
+  `git config --get credential.helper`, `--list`, `--get-regexp alias`; so do a harmless key
+  (`git config user.name x`, `git config branch.x.description foo`), `make git-hooks` and `make worktree`, whose
+  own `git config` runs inside make, where no pattern reads it.
+- The extension refuses the write and edit tools a path whose last components are `.git/config`,
+  `.git/config.worktree` or `.git/worktrees/<name>/config.worktree`, as written (resolved against the working
+  directory, dot segments normalised) and with its links resolved, for a reason of its own; the comparison ignores
+  case, for a checkout on a case-insensitive file system. No repository root is known to the extension, so the
+  files are found by their path's shape. A read of them stays allowed.
+
+What stays out of reach: a key the issue did not name (`pager.<cmd>`, `core.askPass`, `gpg.program`,
+`diff.external`, `merge.<driver>.driver`), `git config --edit` and a write of the file by a redirect, `cp`, `sed -i`
+or another program, a key held in a variable, and a hard link to one of the files written with the file tools (the
+inode comparison covers the home's guarded paths only). The boundary stays agents-host.

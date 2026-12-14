@@ -33,7 +33,9 @@
  *   (~/.bashrc, ~/.profile, ~/.bash_profile, ~/.bash_login, ~/.bash_logout) and the directories every role's
  *   shell searches before the system's (~/go/bin, ~/.local/bin, issue #958), and the trees that hold the programs
  *   every role starts (~/.local/state/dot-agent-deck/telemetry/bin, ~/.local/share/claude,
- *   ~/.local/lib/node_modules, issue #958's round-2 audit), each group with its own reason. For
+ *   ~/.local/lib/node_modules, issue #958's round-2 audit), and the repository's own git configuration
+ *   (.git/config, .git/config.worktree, .git/worktrees/<name>/config.worktree, found by the path's shape, issue
+ *   #999), each group with its own reason. For
  *   these write checks the path is read twice, as written and with the links of its deepest existing ancestor
  *   resolved, so a link made earlier to one of the directories is the directory (finding Q), a dangling link
  *   followed to its target (finding X, at most 40 links); a path whose ancestor cannot be resolved for a reason
@@ -418,6 +420,18 @@ const sharedPathGroups: { paths: string[]; reason: string }[] = [
 	},
 ];
 
+// The repository's own git configuration (issue #999, ADR 0044): every role's git in the shared checkout reads
+// <repo>/.git/config, <repo>/.git/config.worktree and a linked worktree's <repo>/.git/worktrees/<name>/config.worktree,
+// so core.hooksPath, core.fsmonitor, an alias with a `!`, a filter or diff driver, a credential helper or an include
+// written there runs a program for the next role's git. The files are found by their path's shape, since no repository
+// root is known to the extension: a path whose last components are one of these is refused, as written and with its
+// links resolved. The flag ignores case, for a checkout on a case-insensitive file system. A read changes nothing, and
+// git config in the repository, which the bash list reads, is the way to set a harmless value (make git-hooks).
+const repositoryGitConfigFile = /\/\.git\/(config(\.worktree)?|worktrees\/[^/]+\/config\.worktree)$/i;
+
+const repositoryGitConfigReason =
+	"Refused: .git/config, .git/config.worktree and .git/worktrees/<name>/config.worktree are the repository's git configuration, which every role's git in the shared checkout reads, so a hook path, an alias, a filter or diff driver, a credential helper or an include written there runs a program for the next role; never write or edit them. make git-hooks sets the repository's hooks (CLAUDE.md, rule 3, issue #999, ADR 0044).";
+
 // The guarded directories whose entries the hard-link check leaves out: the go command's caches hold hundreds of
 // thousands of files, which no call can stat, and the go command itself writes them (issue #958's audit, finding S5;
 // ADR 0044 records the gap).
@@ -614,7 +628,15 @@ export default function (pi: ExtensionAPI) {
 									group.paths.some((path) => guarded(join(homedir(), path))),
 								);
 
-								return shared?.reason;
+								if (shared !== undefined) {
+									return shared.reason;
+								}
+
+								if (targets.some((target) => repositoryGitConfigFile.test(target))) {
+									return repositoryGitConfigReason;
+								}
+
+								return undefined;
 							};
 
 							const writeReason =

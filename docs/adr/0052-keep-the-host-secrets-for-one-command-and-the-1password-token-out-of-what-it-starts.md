@@ -399,7 +399,9 @@ the switch on the host) are milestone 2.
     `Bash(*GIT_CONFIG_SYSTEM=*)`, a redirect or `tee` into `.gitconfig` or `.config/git/`, and since round 1's
     review (findings 1 and 2, audit S2) a `cp `, `mv `, `sed ` with `-i` or `install ` before
     `.gitconfig` or `.config/git` (eight rules; `ln` is under the hard links below). `git config core.hooksPath
-    .githooks` (`make git-hooks`) and `git config --get user.name` stay allowed.
+    .githooks` (`make git-hooks`) and `git config --get user.name` stay allowed (since the amendment of issue
+    #999 below, `make git-hooks` alone sets the hooks path: the direct `git config core.hooksPath .githooks` is
+    refused with every other hooks path).
   - The startup files' command-line writers: a `>` before, or a `tee `, `sed ` with `-i`, `cp ` or `mv `
     before, `.bashrc`, `.profile`, `.bash_profile`, `.bash_login` or, since round 1, `.bash_logout` (one rule per
     writer and name), and since round 1 (audit S2, S6) `install ` before each of them, and `dd ` with `of=` and
@@ -444,5 +446,53 @@ the switch on the host) are milestone 2.
     audit, finding S8): the roles of a unit share one clone, so `git config core.hooksPath /tmp/h`,
     `core.fsmonitor` or an alias with a `!` reaches the next role's git; no rule refuses it, since
     `git config core.hooksPath .githooks` (`make git-hooks`) must stay allowed and no narrow rule was obvious,
-    and it is a follow-up for the dispatcher. The boundary is agents-host: a per-role or read-only module and
-    build cache, root-owned PATH directories, and a root-owned git configuration and shell profile.
+    and it is a follow-up for the dispatcher (closed by the amendment of issue #999 below). The boundary is
+    agents-host: a per-role or read-only module and build cache, root-owned PATH directories, and a root-owned
+    git configuration and shell profile.
+- Amended (2026-12-14, issue #994): `permissions.allow` no longer holds `WebFetch(domain:raw.githubusercontent.com)`
+  or `WebSearch` (audit report PR #993, finding fp-cfe544042078). raw.githubusercontent.com serves the raw content
+  of every public repository, so anyone can put text there, and a search can surface any page; every role runs
+  unattended in auto mode, so fetched text is a prompt-injection path into a role that can push branches. The
+  three vendor documentation domains stay allowed (`WebFetch(domain:docs.ovhcloud.com)`,
+  `WebFetch(domain:www.ovhcloud.com)`, `WebFetch(domain:www.scaleway.com)`): the catalog units read them, and only
+  the vendor publishes there. What used the two allows: the catalog units' reads of Scaleway's documentation
+  source, `scaleway/docs-content`, cited by commit throughout `internal/adapter/target/scaleway/SOURCES.md`; no
+  skill, PRD or doc named either allow. That repository is read through `gh api
+  repos/scaleway/docs-content/contents/<path>?ref=<sha>`, one named repository at a pinned commit with the
+  App's read access, which the `add-cloud-provider` skill now says; a fetch of any other host, or a web search,
+  asks, so an unattended pane stops at the prompt (issue #251) rather than reading what it found.
+  `TestProjectClaudeSettingsAllowListKeepsNoBlanketWebAccess` pins the allow list: no bare `WebFetch`, no
+  `WebSearch` entry, and no `WebFetch(domain:...)` but the three vendor domains. agents-host's template
+  settings take the same change.
+- Amended (2026-12-14, issue #999): the repository's own git configuration is refused in `.claude/settings.json`.
+  Every role of a unit shares one clone, so a key written to `.git/config` or a worktree's `config.worktree`
+  runs a program for the next role's git and the maintainer's.
+  - The command-line writers of the keys that make git run a program, each read as `git`, then `config`, then a
+    fragment of the key and a blank before its value: `Bash(*git *config *ooks* *)` (`core.hooksPath`),
+    `Bash(*git *config *smonitor* *)` (`core.fsmonitor`), `Bash(*git *config *sh*ommand* *)`
+    (`core.sshCommand`), `Bash(*git *config *ditor* *)` (`core.editor`, `sequence.editor` too),
+    `Bash(*git *config *ore.*ager* *)` (`core.pager`), `Bash(*git *config *lias.* *)` (`alias.*`),
+    `Bash(*git *config *ilter.* *)` (`filter.*.clean`, `smudge`, `process`), `Bash(*git *config *extconv* *)`
+    (`diff.*.textconv`), `Bash(*git *config *iff.*ommand* *)` (`diff.*.command`),
+    `Bash(*git *config *redential.*elper* *)` (`credential.helper`, `credential.<url>.helper`) and
+    `Bash(*git *config *nclude* *)` (`include.path`, `includeIf.*.path`). The fragments leave out each word's first
+    letter and the letters after a dot, so the mixed-case spellings git reads alike (`core.HooksPath`,
+    `Core.hookspath`) match too, in every form the issue names: `--local`, `--worktree`, `--add`, `set`,
+    `--replace-all`, `git -C <dir> config`, `git --git-dir=.git config`, `-f .git/config`, `--file .git/config`.
+  - The file tools: `Edit(**/.git/config)`, `Edit(**/.git/config.worktree)` and
+    `Edit(**/.git/worktrees/*/config.worktree)`.
+  - Still allowed: `make git-hooks`, the one writer of the hooks path, which runs `git config core.hooksPath
+    .githooks` inside make where no rule reads it (`TestMakefileGitHooksTargetSetsOnlyTheRepositoryHooksPath`
+    pins that recipe to that one line), `make worktree`, a read of a key (`git config core.hooksPath`,
+    `git config credential.helper`, `--get`, `--list`, `--get-regexp alias`) and a harmless key
+    (`git config user.name x`, `git config branch.x.description foo`).
+  - Accepted false refusals: any `git ... config` line holding one of the fragments before a later blank, such as
+    `git config --get core.hooksPath && echo x`, a `--get` with a value pattern, or a harmless key whose value
+    names a fragment (`git config branch.x.description 'alias. y'`).
+  - Out of reach: an all-capital key (`CORE.HOOKSPATH`) or one with a capital inside a fragment
+    (`core.hookSPath`): Claude Code's matcher compares letters exactly, where pi's pattern reads every case;
+    `pager.<cmd>`, `core.askPass`, `gpg.program`, `diff.external`, `merge.*.driver` and other keys the issue did
+    not name; `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n` for one command (they change nothing shared); a write of the
+    file by a redirect, `cp`, `sed -i` or `git config --edit`, a path held in a variable or reached through a
+    `cd`, and a hard link to the file written with the file tools (pi compares no inode for these files either).
+    The boundary stays agents-host: a per-role clone or a root-owned configuration.
