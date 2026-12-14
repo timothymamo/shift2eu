@@ -1,0 +1,88 @@
+name: AI review called workflow
+
+# ai-review-called (issue #1000, ADR 0033's amendment): the AI review's safety rests on agent-ci's called
+# workflow, at the commit .github/workflows/ai-review.yml pins, more than on the caller: the called job
+# checks out nothing of the pull request, runs only on a ready pull request from this repository under
+# pull_request_target, names the ai-review environment, and builds the reviewer and installs the Claude
+# Code CLI before any step holds a secret. This job holds that file to those four properties. It reads the
+# pin with ci/aireviewcall (the one pin line test/lint's aireviewworkflow_test.go pins), fetches agent-ci's
+# ai-review.yml at exactly that commit read-only through gh api with the job's own token (agent-ci is
+# public, and a file addressed by commit cannot change, so no checksum pin is needed), and runs
+# ci/aireviewcall's tested rules on it (ci/aireviewcall/internal/calledcheck). A file the check cannot read
+# fails it, never passes it.
+#
+# Advice, not a required check: the paths: filter runs it only when the pin, this file, the check or go.mod
+# (whose go line picks the Go that builds the check) changes. The pull_request run builds the pull
+# request's own copy of the check with a read-only token, no secret and no environment, as ci.yml runs the
+# pull request's code. The weekly schedule re-proves the rules and the fetch on main.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/ai-review.yml
+      - .github/workflows/ai-review-called.yml
+      - ci/aireviewcall/**
+      - go.mod
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/ai-review.yml
+      - .github/workflows/ai-review-called.yml
+      - ci/aireviewcall/**
+      - go.mod
+  schedule:
+    # Weekly, Monday 05:23 UTC.
+    - cron: '23 5 * * 1'
+
+permissions: {}
+
+# A newer push to a pull request cancels its superseded run; a push to main never cancels a main run in
+# progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  called:
+    name: AI review called workflow
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No cache: the check is a standard-library program that builds in seconds, and a job that restores
+      # nothing cannot be handed another run's build.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # The commit the caller pins: one 40-hex line, or the step fails.
+      - name: Read the agent-ci pin
+        id: pin
+        run: |
+          set -euo pipefail
+          sha="$(go run ./ci/aireviewcall pin -caller .github/workflows/ai-review.yml)"
+          echo "sha=${sha}" >> "${GITHUB_OUTPUT}"
+      # The pin reaches the script through env: alone, and only a 40-hex commit reaches the URL. The raw
+      # media type returns the file itself; it goes to the job's temporary directory, never the log.
+      - name: Fetch agent-ci's ai-review.yml at the pin
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AGENT_CI_SHA: ${{ steps.pin.outputs.sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${AGENT_CI_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error title=AI review called workflow::the agent-ci pin is no 40-hex commit"
+            exit 1
+          fi
+          timeout 2m gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/timothymamo/agent-ci/contents/.github/workflows/ai-review.yml?ref=${AGENT_CI_SHA}" \
+            > "${RUNNER_TEMP}/agent-ci-ai-review.yml"
+      # Prints one line on a pass, and one escaped ::error line per violation, so no text of the fetched
+      # file can become a workflow command.
+      - name: Check the called workflow
+        run: go run ./ci/aireviewcall check -called "${RUNNER_TEMP}/agent-ci-ai-review.yml"

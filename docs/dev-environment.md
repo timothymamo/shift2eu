@@ -978,13 +978,32 @@ installation's scope on every run.
 # PASS: Contents, Pull requests, Issues and Repository security advisories write, Metadata read, and nothing else
 ```
 
+Then create **the secrets reader App** (issue #1000, ADR 0040's amendment of that issue; the name
+`shift2eu-audit-secrets` is a proposal). Its token is minted in the checks job, for row 15's secret and
+environment variable names alone: Secrets read and Environments read, nothing else (Metadata read comes with
+every App), no webhook, installed on this repository only. Make its private key and keep it for step 2.
+The workflow asks for exactly those two permissions, so a mint the App cannot serve fails, and the run then
+records those names reads "not run (read refused)" instead of ending. Until you create it, every run records
+them so. Giving it Variables read too, with a `permission-variables: read` input, would let the run read the
+repository's variable names, which stay "not run (read refused)" today; that is your choice and not yet
+designed in.
+
+```bash
+# GitHub, the installation's settings page: by hand
+# PASS: "Only select repositories" with only this one
+# GitHub, the App's settings page, Permissions & events: by hand
+# PASS: Secrets read, Environments read, Metadata read, and nothing else
+```
+
 **2. Create the `security-audit` environment.** *Done 2026-11-22.* Deployment branches `main` only, no
 required reviewers (a scheduled run cannot wait for one). Make **two key pairs** with the encryption tool
 on your own machine, the model key and the publish key, and a random **fingerprint key** of at least 32
 bytes (for example `openssl rand -hex 32`). Add the variables (the App's client ID, both public halves)
 and the secrets (`AUDIT_APP_PRIVATE_KEY`, `AUDIT_MODEL_PRIVATE_KEY`, `AUDIT_PUBLISH_PRIVATE_KEY`,
-`AUDIT_FINGERPRINT_KEY`, and `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`). Record the token's dates
-above. Delete the two private key files from the machine once stored, and keep no copy of the fingerprint
+`AUDIT_FINGERPRINT_KEY`, and `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`). Add the secrets reader
+App's client ID as the variable `AUDIT_SECRETS_READER_CLIENT_ID` and its key as the secret
+`AUDIT_SECRETS_READER_PRIVATE_KEY`, in this environment too (issue #1000): until both are there, the checks
+below list the names without them. Record the token's dates above. Delete the two private key files from the machine once stored, and keep no copy of the fingerprint
 key (replacing it only makes the next run file existing private findings as new drafts). The encryption
 tool is `age` (ADR 0040, The workflow): each private half is a legacy `AGE-SECRET-KEY-1...` identity,
 each public half its `age1...` recipient. Pairs made with another tool before PR 5b are made again with
@@ -1003,9 +1022,11 @@ gh api repos/timothymamo/shift2eu/environments/security-audit --jq '.deployment_
 gh api repos/timothymamo/shift2eu/environments/security-audit --jq '.protection_rules | map(.type) | tojson'
 # PASS: no required_reviewers entry
 gh api repos/timothymamo/shift2eu/environments/security-audit/secrets --jq '[.secrets[].name] | sort | tojson'
-# PASS: ["AUDIT_APP_PRIVATE_KEY","AUDIT_FINGERPRINT_KEY","AUDIT_MODEL_PRIVATE_KEY","AUDIT_PUBLISH_PRIVATE_KEY","CLAUDE_CODE_OAUTH_TOKEN"]
+# PASS: ["AUDIT_APP_PRIVATE_KEY","AUDIT_FINGERPRINT_KEY","AUDIT_MODEL_PRIVATE_KEY","AUDIT_PUBLISH_PRIVATE_KEY","AUDIT_SECRETS_READER_PRIVATE_KEY","CLAUDE_CODE_OAUTH_TOKEN"]
+#   (before the secrets reader App's key is stored, the same list without AUDIT_SECRETS_READER_PRIVATE_KEY)
 gh api repos/timothymamo/shift2eu/environments/security-audit/variables --jq '[.variables[].name] | sort | tojson'
-# PASS: ["AUDIT_APP_CLIENT_ID","AUDIT_MODEL_PUBLIC_KEY","AUDIT_PUBLISH_PUBLIC_KEY"]
+# PASS: ["AUDIT_APP_CLIENT_ID","AUDIT_MODEL_PUBLIC_KEY","AUDIT_PUBLISH_PUBLIC_KEY","AUDIT_SECRETS_READER_CLIENT_ID"]
+#   (before the secrets reader App's client ID is stored, the same list without AUDIT_SECRETS_READER_CLIENT_ID)
 gh api --paginate repos/timothymamo/shift2eu/actions/secrets --jq '.secrets[].name' | grep -E '^AUDIT_|^CLAUDE_CODE_OAUTH_TOKEN$'
 gh api --paginate repos/timothymamo/shift2eu/actions/variables --jq '.variables[].name' | grep -E '^AUDIT_|^CLAUDE_CODE_OAUTH_TOKEN$'
 # PASS: no output (repository level holds none of the five secrets and three variables)
@@ -1349,6 +1370,18 @@ gh api /user/installations --paginate --jq '.installations[] | select(.app_slug 
 #   permissions differ from the App's: an update not yet accepted, or one changed)
 # The installation's repositories
 gh api /user/installations/<installation id>/repositories --paginate --jq '.repositories[].full_name'
+# PASS: exactly one line, timothymamo/shift2eu; FAIL: any other or further line
+```
+
+The secrets reader App (step 1, issue #1000) gets the same check: its token asks for exactly Secrets read and
+Environments read, but the App's installation is still what any leaked key could mint a full token of.
+
+```bash
+# Mac (admin), as yourself, read-only (the App's name as you created it in step 1)
+gh api /user/installations --paginate --jq '.installations[] | select(.app_slug == "shift2eu-audit-secrets") | [.id, .repository_selection, (.permissions == {"environments":"read","metadata":"read","secrets":"read"})] | @tsv'
+# PASS: one row, <reader installation id>  selected  true; or no row before you create it (step 1)
+# FAIL: more than one row, "all", or false
+gh api /user/installations/<reader installation id>/repositories --paginate --jq '.repositories[].full_name'
 # PASS: exactly one line, timothymamo/shift2eu; FAIL: any other or further line
 ```
 
@@ -1747,9 +1780,11 @@ gh workflow run scheduled-security-audit.yml --repo timothymamo/shift2eu --ref m
 ```bash
 # Mac (admin), as yourself: the check, read-only, after any renewal or rotation and its test run
 gh api repos/timothymamo/shift2eu/environments/security-audit/secrets --jq '[.secrets[].name] | sort | tojson'
-# PASS: ["AUDIT_APP_PRIVATE_KEY","AUDIT_FINGERPRINT_KEY","AUDIT_MODEL_PRIVATE_KEY","AUDIT_PUBLISH_PRIVATE_KEY","CLAUDE_CODE_OAUTH_TOKEN"]
+# PASS: ["AUDIT_APP_PRIVATE_KEY","AUDIT_FINGERPRINT_KEY","AUDIT_MODEL_PRIVATE_KEY","AUDIT_PUBLISH_PRIVATE_KEY","AUDIT_SECRETS_READER_PRIVATE_KEY","CLAUDE_CODE_OAUTH_TOKEN"]
+#   (before the secrets reader App's key is stored, the same list without AUDIT_SECRETS_READER_PRIVATE_KEY)
 gh api repos/timothymamo/shift2eu/environments/security-audit/variables --jq '[.variables[].name] | sort | tojson'
-# PASS: ["AUDIT_APP_CLIENT_ID","AUDIT_MODEL_PUBLIC_KEY","AUDIT_PUBLISH_PUBLIC_KEY"]
+# PASS: ["AUDIT_APP_CLIENT_ID","AUDIT_MODEL_PUBLIC_KEY","AUDIT_PUBLISH_PUBLIC_KEY","AUDIT_SECRETS_READER_CLIENT_ID"]
+#   (before the secrets reader App's client ID is stored, the same list without AUDIT_SECRETS_READER_CLIENT_ID)
 gh run list --repo timothymamo/shift2eu --workflow scheduled-security-audit.yml --event workflow_dispatch --user <your login> --limit 1 --json databaseId --jq '.[].databaseId'
 # PASS: an ID other than the action's <previous id>: the <run_id>
 # FAIL: the <previous id> or no output: the run is not listed yet (the dispatch is asynchronous); wait a few seconds and list again

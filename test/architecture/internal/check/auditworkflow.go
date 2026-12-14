@@ -47,6 +47,12 @@ const (
 	// auditAppTokenOutput is the audit App's token, the App token step's
 	// output, which only the publish step reads.
 	auditAppTokenOutput = "steps.app.outputs.token" //nolint:gosec // an expression's name, no credential
+	// auditSecretsReaderOutput is the secrets reader's token, its token step's
+	// output, which only the supply-chain reads step reads (issue #1000).
+	auditSecretsReaderOutput = "steps.secrets-reader.outputs.token"
+	// auditSecretsReaderTokenVar is the supply-chain reads step's variable
+	// that holds the secrets reader's token.
+	auditSecretsReaderTokenVar = "AUDIT_SECRETS_READER_TOKEN" //nolint:gosec // a variable's name, no credential
 )
 
 // auditStep is one step of the workflow, as the check holds it: its name, the
@@ -58,6 +64,23 @@ type auditStep struct {
 	uses string
 	// artifact is the name the step uploads, for an upload step.
 	artifact string
+	// id, when not "", is the step's id:, exactly: the name another step reads
+	// its outputs by (issue #1000).
+	id string
+	// continueOnError is the one step that holds continue-on-error: true, the
+	// secrets reader's token step, whose failed mint must not end the job
+	// (issue #1000, ADR 0040's amendment); every other step holds no
+	// continue-on-error.
+	continueOnError bool
+	// appPermissions, for an App token step, are its permission-* inputs,
+	// exactly: none for the publish job's mint, which inherits the App's
+	// installation permissions (issue #984), and the exact read pair for the
+	// secrets reader's (issue #1000).
+	appPermissions []auditRead
+	// tokenVar, when not "", is a shell variable holding a token, which the
+	// step's script names on exactly two lines: read_names's guard and its
+	// call (issue #1000).
+	tokenVar string
 	// env and with are the credentials and variables the step reads, each one
 	// key whose value is exactly one expression.
 	env, with []auditRead
@@ -519,12 +542,65 @@ var (
 		`local name="$1" endpoint="$2" filter="${3:-.}" rc=0 in read_api: its third argument is the jq filter, "." when none is given`)
 	readAPIJq = command(regexp.QuoteMeta(`timeout 2m gh api "${endpoint}" --jq "${filter}" > "${out}/api/${name}.json"`),
 		`timeout 2m gh api "${endpoint}" --jq "${filter}" > "${out}/api/${name}.json" in read_api: every read through its filter`)
+	// The secret names and the environment variable names are read with the
+	// secrets reader's token, through read_names, never with the job's token
+	// (issue #1000); the repository variable names stay on the job's token,
+	// since the secrets reader holds no Variables read.
 	namesReads = []auditCommand{
 		namesRead(`read_api repository-variable-names "repos/${GH_REPO}/actions/variables" '[.variables[].name]'`),
-		namesRead(`read_api "environment-${env}-variable-names" "repos/${GH_REPO}/environments/${env}/variables" '[.variables[].name]'`),
-		namesRead(`read_api repository-secret-names "repos/${GH_REPO}/actions/secrets" '[.secrets[].name]'`),
-		namesRead(`read_api "environment-${env}-secret-names" "repos/${GH_REPO}/environments/${env}/secrets" '[.secrets[].name]'`),
+		namesRead(`read_names "environment-${env}-variable-names" "repos/${GH_REPO}/environments/${env}/variables" '[.variables[].name]'`),
+		namesRead(`read_names repository-secret-names "repos/${GH_REPO}/actions/secrets" '[.secrets[].name]'`),
+		namesRead(`read_names "environment-${env}-secret-names" "repos/${GH_REPO}/environments/${env}/secrets" '[.secrets[].name]'`),
 	}
+	// namesReadsRefused are the same reads with the job's token, which would
+	// send them where the job's token can hold no permission (issue #1000).
+	namesReadsRefused = []auditCommand{
+		command(`(?m)^[ \t]*read_api repository-secret-names\b`,
+			`read_api repository-secret-names: the secret names are read through read_names with the secrets reader's token, never the job's (issue #1000)`),
+		command(`(?m)^[ \t]*read_api "environment-\$\{env\}-secret-names"`,
+			`read_api "environment-${env}-secret-names": the environment secret names are read through read_names with the secrets reader's token, never the job's (issue #1000)`),
+		command(`(?m)^[ \t]*read_api "environment-\$\{env\}-variable-names"`,
+			`read_api "environment-${env}-variable-names": the environment variable names are read through read_names with the secrets reader's token, never the job's (issue #1000)`),
+	}
+	// readNamesGuard is read_names's fail-closed branch, the first lines of the
+	// function: with no token from the secrets reader the read is recorded
+	// refused and nothing is sent.
+	readNamesGuard = command(`(?m)^[ \t]*`+regexp.QuoteMeta(`read_names() {`)+`\n`+
+		wholeLines(`if [ "${AUDIT_SECRETS_READER_OUTCOME}" != success ] || [ -z "${`+auditSecretsReaderTokenVar+`}" ]; then`,
+			`echo "$1" >> "${out}/read-refused.txt"`, `return 0`, `fi`)+`$`,
+		`read_names's guard, the function's first lines, each on a line of its own: read_names() {, if [ "${AUDIT_SECRETS_READER_OUTCOME}" != success ] || [ -z "${AUDIT_SECRETS_READER_TOKEN}" ]; then, `+
+			`echo "$1" >> "${out}/read-refused.txt", return 0 and fi: with no token from the secrets reader nothing is sent and the read is not run (read refused) (issue #1000)`)
+	// readNamesCall is read_names's one read, right after its guard and last
+	// in the function: read_api with the secrets reader's token for that call
+	// alone.
+	readNamesCall = command(`(?m)^[ \t]*fi\n`+wholeLines(`GH_TOKEN="${`+auditSecretsReaderTokenVar+`}" read_api "$@"`, `}`)+`$`,
+		`GH_TOKEN="${AUDIT_SECRETS_READER_TOKEN}" read_api "$@" in read_names, whole on its line after the guard's fi and before the function's }: the names reads go out with the secrets reader's token alone (issue #1000)`)
+	// readerNotMinted is the step's limits line for a token that was not
+	// minted.
+	readerNotMinted = command(`(?m)^[ \t]*`+regexp.QuoteMeta(`if [ "${AUDIT_SECRETS_READER_OUTCOME}" != success ]; then`)+
+		`\n[ \t]+echo "supply-chain: the secrets reader's token was not minted[^"\n]*not run \(read refused\)" >> "\$\{results\}/limits\.txt"\n[ \t]*fi$`,
+		`the limits line for a secrets reader token that was not minted, each on a line of its own: if [ "${AUDIT_SECRETS_READER_OUTCOME}" != success ]; then, `+
+			`echo "supply-chain: the secrets reader's token was not minted ...: not run (read refused)" >> "${results}/limits.txt" and fi (issue #1000)`)
+
+	// agentCIPinRead reads the agent-ci commit ai-review.yml pins, by one
+	// fixed shape (issue #1000).
+	agentCIPinRead = command(wholeLine(`agent_ci_sha="$(sed -nE 's#^[[:space:]]*uses:[[:space:]]*timothymamo/agent-ci/\.github/workflows/ai-review\.yml@([0-9a-f]{40})[[:space:]]+\#[[:space:]]*v[0-9]+\.[0-9]+\.[0-9]+[[:space:]]*$#\1#p' .github/workflows/ai-review.yml)"`),
+		`the agent-ci pin's read, whole on its line: agent_ci_sha="$(sed -nE '<the one pin shape>' .github/workflows/ai-review.yml)" (issue #1000)`)
+	// agentCIRead fetches agent-ci's called workflow at that commit, decoded.
+	agentCIRead = command(wholeLine(`read_api agent-ci-ai-review "repos/timothymamo/agent-ci/contents/.github/workflows/ai-review.yml?ref=${agent_ci_sha}" '.content | @base64d'`),
+		`read_api agent-ci-ai-review "repos/timothymamo/agent-ci/contents/.github/workflows/ai-review.yml?ref=${agent_ci_sha}" '.content | @base64d', whole on its line: agent-ci's called workflow at the pinned commit, decoded through @base64d (issue #1000)`)
+	// agentCIPinShape is the guard around that fetch: only a 40-hex commit
+	// reaches the URL, and any other pin is a limits line.
+	agentCIPinShape = command(`(?m)^[ \t]*`+regexp.QuoteMeta(`if [[ "${agent_ci_sha}" =~ ^[0-9a-f]{40}$ ]]; then`)+`\n`+
+		wholeLines(`printf 'agent_ci_sha=%s\n' "${agent_ci_sha}" > "${out}/agent-ci.txt"`,
+			`read_api agent-ci-ai-review "repos/timothymamo/agent-ci/contents/.github/workflows/ai-review.yml?ref=${agent_ci_sha}" '.content | @base64d'`,
+			`else`)+
+		`\n[ \t]+echo "supply-chain: [^"\n]*agent-ci's ai-review\.yml was not fetched" >> "\$\{results\}/limits\.txt"\n[ \t]*fi$`,
+		`the agent-ci pin's shape guard, each on a line of its own: if [[ "${agent_ci_sha}" =~ ^[0-9a-f]{40}$ ]]; then, printf 'agent_ci_sha=%s\n' "${agent_ci_sha}" > "${out}/agent-ci.txt", `+
+			`the read, else, echo "supply-chain: ... agent-ci's ai-review.yml was not fetched" >> "${results}/limits.txt" and fi: only a 40-hex commit reaches the URL (issue #1000)`)
+	// anyCurl is a download in the supply-chain reads step, which reads
+	// through gh api alone: a curl would need a checksum pin (issue #941).
+	anyCurl = command(`(?m)(?:^|[\s;&|(])curl(?:$|\s)`, `curl: the supply-chain reads step reads through gh api alone, agent-ci's file included (issue #1000)`)
 
 	// anyTmpfs is a tmpfs in a container that needs none.
 	anyTmpfs = command(`--tmpfs`, "--tmpfs, a writable path in a container that needs none: row 14's is the workflow's one tmpfs")
@@ -1889,18 +1965,46 @@ var auditJobs = []auditJob{
 				runs:  []auditCommand{fuzzDiscovery, goImage, fuzzShape, fuzzCreate, fuzzTmpfs, fuzzEnv, fuzzTime},
 				order: []auditCommand{fuzzDiscovery, goImage, fuzzShape, fuzzCreate, fuzzTmpfs, fuzzEnv},
 			},
+			// Row 15's secret and environment names (issue #1000, ADR 0040's
+			// amendment): the secrets reader App's token, minted last before
+			// the one step that reads it, narrowed to the exact read pair. Its
+			// failed mint must not end the job: the next step records the
+			// names reads not run (read refused).
+			{
+				name:            "Mint the secrets reader's token",
+				id:              "secrets-reader",
+				minutes:         2,
+				continueOnError: true,
+				uses:            auditAppToken,
+				with: []auditRead{
+					{key: "client-id", value: varValue("AUDIT_SECRETS_READER_CLIENT_ID")},
+					{key: "private-key", value: secretValue("AUDIT_SECRETS_READER_PRIVATE_KEY")},
+				},
+				appPermissions: []auditRead{
+					{key: "permission-secrets", value: "read"},
+					{key: "permission-environments", value: "read"},
+				},
+			},
 			{
 				name: "Supply-chain reads", githubToken: true,
+				env: []auditRead{
+					{key: auditSecretsReaderTokenVar, value: "${{ " + auditSecretsReaderOutput + " }}"},
+					{key: "AUDIT_SECRETS_READER_OUTCOME", value: "${{ steps.secrets-reader.outcome }}"},
+				},
+				envNames: []string{"GH_TOKEN", "GH_REPO", auditSecretsReaderTokenVar, "AUDIT_SECRETS_READER_OUTCOME"},
+				tokenVar: auditSecretsReaderTokenVar,
 				runs: append([]auditCommand{
-					readAPIFilter, readAPIBudget, readAPIJq, rulesetShape, rulesetRead,
+					readAPIFilter, readAPIBudget, readAPIJq, readNamesGuard, readNamesCall, rulesetShape, rulesetRead,
+					agentCIPinRead, agentCIPinShape, agentCIRead,
 					renovateDashboardRead, renovatePullsRead, renovatePullsStop, renovatePullsCount,
-					renovatePullsUnder, renovatePullsLimit, renovateDashboardMissing, readSkippedLimits,
+					renovatePullsUnder, renovatePullsLimit, renovateDashboardMissing, readerNotMinted, readSkippedLimits,
 				}, namesReads...),
-				refuses: []auditCommand{renovateSearchRead},
+				refuses: append([]auditCommand{renovateSearchRead, anyCurl}, namesReadsRefused...),
 				order: []auditCommand{
-					readAPIFilter, readAPIBudget, readAPIJq, rulesetShape, rulesetRead, renovateDashboardRead,
+					readAPIFilter, readAPIBudget, readAPIJq, readNamesGuard, readNamesCall, rulesetShape, rulesetRead,
+					agentCIPinRead, agentCIPinShape, renovateDashboardRead,
 					renovatePullsRead, renovatePullsStop, renovatePullsCount, renovatePullsUnder, renovatePullsLimit,
-					renovateDashboardMissing, readSkippedLimits,
+					renovateDashboardMissing, readerNotMinted, readSkippedLimits,
 				},
 			},
 			{
@@ -2125,6 +2229,7 @@ var auditJobs = []auditJob{
 			},
 			{
 				name: "Mint the audit App's token",
+				id:   "app",
 				uses: auditAppToken,
 				with: []auditRead{
 					{key: "client-id", value: varValue("AUDIT_APP_CLIENT_ID")},
@@ -2158,16 +2263,19 @@ const auditScheduleCron = "17 4 3 * *"
 // auditReadWhere says, for each credential and variable, where the workflow
 // reads it: the one place a message names.
 var auditReadWhere = map[string]string{ //nolint:gosec // the names of secrets and where they are read, no credential
-	"secrets.CLAUDE_CODE_OAUTH_TOKEN":   "in the model step's step-level env: alone",
-	"secrets.AUDIT_MODEL_PRIVATE_KEY":   "in the model job's decrypt step's step-level env: alone",
-	"secrets.AUDIT_PUBLISH_PRIVATE_KEY": "in the publish job's decrypt step's step-level env: alone",
-	"secrets.AUDIT_APP_PRIVATE_KEY":     "in the publish job's App token step's with: alone",
-	"secrets.AUDIT_FINGERPRINT_KEY":     "in the publish step's step-level env: alone",
-	"vars.AUDIT_MODEL_PUBLIC_KEY":       "in the checks job's encryption step's step-level env: alone",
-	"vars.AUDIT_PUBLISH_PUBLIC_KEY":     "in the model job's encryption step's step-level env: alone",
-	"vars.AUDIT_APP_CLIENT_ID":          "in the publish job's App token step's with: alone",
-	auditGitHubToken:                    "as GH_TOKEN in the step-level env: of the steps that read GitHub's API with it",
-	auditAppTokenOutput:                 "as GH_TOKEN in the publish step's step-level env: alone",
+	"secrets.CLAUDE_CODE_OAUTH_TOKEN":          "in the model step's step-level env: alone",
+	"secrets.AUDIT_MODEL_PRIVATE_KEY":          "in the model job's decrypt step's step-level env: alone",
+	"secrets.AUDIT_PUBLISH_PRIVATE_KEY":        "in the publish job's decrypt step's step-level env: alone",
+	"secrets.AUDIT_APP_PRIVATE_KEY":            "in the publish job's App token step's with: alone",
+	"secrets.AUDIT_FINGERPRINT_KEY":            "in the publish step's step-level env: alone",
+	"vars.AUDIT_MODEL_PUBLIC_KEY":              "in the checks job's encryption step's step-level env: alone",
+	"vars.AUDIT_PUBLISH_PUBLIC_KEY":            "in the model job's encryption step's step-level env: alone",
+	"vars.AUDIT_APP_CLIENT_ID":                 "in the publish job's App token step's with: alone",
+	auditGitHubToken:                           "as GH_TOKEN in the step-level env: of the steps that read GitHub's API with it",
+	auditAppTokenOutput:                        "as GH_TOKEN in the publish step's step-level env: alone",
+	"secrets.AUDIT_SECRETS_READER_PRIVATE_KEY": "in the checks job's secrets reader token step's with: alone",
+	"vars.AUDIT_SECRETS_READER_CLIENT_ID":      "in the checks job's secrets reader token step's with: alone",
+	auditSecretsReaderOutput:                   "as " + auditSecretsReaderTokenVar + " in the supply-chain step's step-level env: alone",
 }
 
 // auditCredentialRef matches a credential or variable an expression reads: a
@@ -3404,7 +3512,7 @@ func (a *auditReader) steps(e yamlread.Entry, path string, spec auditJob) []audi
 	for i, it := range items {
 		stepPath := fmt.Sprintf("%s: step %d (line %d)", path, i+1, it.Num)
 
-		keys := a.keys(it.Lines, stepPath, []string{"name", "id", "uses", "with", "env", "run", "timeout-minutes"}, []string{"name"})
+		keys := a.keys(it.Lines, stepPath, []string{"name", "id", "uses", "with", "env", "run", "timeout-minutes", "continue-on-error"}, []string{"name"})
 		if keys == nil {
 			continue
 		}
@@ -3557,6 +3665,9 @@ func (a *auditReader) step(s auditParsedStep, path string, want *auditStep, down
 
 	env := a.env(s, path)
 
+	a.stepID(s, path, want)
+	a.continueOnError(s, path, want)
+
 	if want != nil {
 		a.reads(path, want, env)
 	}
@@ -3571,6 +3682,40 @@ func (a *auditReader) step(s auditParsedStep, path string, want *auditStep, down
 
 	if hasRun {
 		a.run(run, path, want, env, downloaded, minutes)
+	}
+}
+
+// stepID checks the id: of a step whose spec names one: exactly that id, the
+// name the steps that read its outputs use (issue #1000).
+func (a *auditReader) stepID(s auditParsedStep, path string, want *auditStep) {
+	if want == nil || want.id == "" {
+		return
+	}
+
+	e, ok := s.keys["id"]
+	if !ok {
+		a.r.fail("%s has no id:, want id: %s, the name its outputs are read by (issue #1000)", path, want.id)
+
+		return
+	}
+
+	a.exact(e, path+": id", want.id, ": the name its outputs are read by (issue #1000)")
+}
+
+// continueOnError refuses continue-on-error on every step but the one whose
+// spec holds it, the secrets reader's token step, which must hold exactly
+// continue-on-error: true: a failed mint there must not end the job, and a
+// failure anywhere else must (issue #1000, ADR 0040's amendment).
+func (a *auditReader) continueOnError(s auditParsedStep, path string, want *auditStep) {
+	e, ok := s.keys["continue-on-error"]
+
+	switch {
+	case want != nil && want.continueOnError && !ok:
+		a.r.fail("%s has no continue-on-error: true: a failed mint of the secrets reader's token must not end the job; the names reads are then recorded not run (read refused) (issue #1000)", path)
+	case want != nil && want.continueOnError:
+		a.exact(e, path+": continue-on-error", "true", ": a failed mint of the secrets reader's token must not end the job (issue #1000)")
+	case ok:
+		a.r.fail("line %d: %s holds continue-on-error, which only the secrets reader's token step holds: a failure of any other step ends the job (issue #1000)", e.Num, path)
 	}
 }
 
@@ -3824,16 +3969,18 @@ func (a *auditReader) upload(with yamlread.Entry, path, artifact string) {
 	}
 }
 
-// appToken checks the App token step's with:: the App's client ID and key, and
-// no permission-* input, so the token inherits exactly the App's installation
-// permissions (ADR 0040, Decision 1; issues #632 and #984).
+// appToken checks an App token step's with:: the App's client ID and key, and
+// its permission-* inputs exactly as its spec lists them: none on the publish
+// job's mint, so the token inherits exactly the App's installation permissions
+// (ADR 0040, Decision 1; issues #632 and #984), and the exact read pair on the
+// secrets reader's (issue #1000).
 func (a *auditReader) appToken(with yamlread.Entry, path string, want *auditStep) {
 	if want == nil {
 		return
 	}
 
 	inputs := []string{"client-id", "private-key"}
-	allowed := append(slices.Clone(inputs), a.appPermissions(with, path)...)
+	allowed := append(slices.Clone(inputs), a.appPermissions(with, path, want.appPermissions)...)
 	keys := a.withKeys(with, path, allowed, inputs)
 
 	for _, read := range want.with {
@@ -3847,15 +3994,18 @@ func (a *auditReader) appToken(with yamlread.Entry, path string, want *auditStep
 	}
 }
 
-// appPermissions refuses every permission-* input of the App token step's
-// with:, each with its own reason, and returns their keys, so that withKeys
-// does not refuse them a second time as unknown keys. The keys are read off
-// the block's own lines, lower-cased before the prefix check, since the
-// mapping reader refuses an upper-case key outright and GitHub Actions reads
-// an input's name without regard to case: a case variant is refused by this
-// rule, by name. A with: that is missing or no mapping is left to withKeys to
-// report.
-func (a *auditReader) appPermissions(with yamlread.Entry, path string) []string {
+// appPermissions holds the permission-* inputs of an App token step's with:
+// to want, exactly, and returns their keys, so that withKeys does not refuse
+// them a second time as unknown keys. With want empty (the publish job's
+// mint) every permission-* input is refused, each with its own reason; with
+// want given (the secrets reader's), an input want does not list, a value
+// other than its own, and an input of want missing are each refused. The keys
+// are read off the block's own lines, lower-cased before the prefix check,
+// since the mapping reader refuses an upper-case key outright and GitHub
+// Actions reads an input's name without regard to case: a case variant is
+// refused by this rule, by name, and never stands in for want's key. A with:
+// that is missing or no mapping is left to withKeys to report.
+func (a *auditReader) appPermissions(with yamlread.Entry, path string, want []auditRead) []string {
 	if with.Num == 0 {
 		return nil
 	}
@@ -3867,21 +4017,65 @@ func (a *auditReader) appPermissions(with yamlread.Entry, path string) []string 
 
 	var found []string
 
+	seen := map[string]bool{}
+
 	for _, l := range lines {
 		if l.Indent != lines[0].Indent {
 			continue
 		}
 
-		key, _, ok := strings.Cut(l.Text, ":")
+		key, rest, ok := strings.Cut(l.Text, ":")
 		if !ok || !strings.HasPrefix(strings.ToLower(key), auditAppPermissionPrefix) {
 			continue
 		}
 
 		found = append(found, key)
-		a.r.fail("line %d: %s: with: holds %s: the step asks for no permission-* input, so the token inherits exactly the App's installation permissions; a permission the App does not hold fails the mint (run 45780739586), and with the four the report needs the report's branch write was refused (run 49137905240, issue #984); the App's own setup bounds what the token can do (ADR 0040, Decision 1)", l.Num, path, key)
+
+		if len(want) > 0 {
+			a.wantedPermission(l.Num, path, key, strings.TrimSpace(rest), want, seen)
+
+			continue
+		}
+
+		a.r.fail("line %d: %s: with: holds %s: the step asks for no permission-* input, so the token inherits exactly the App's installation permissions; a permission the App does not hold fails the mint (run 45780739586), and with the four the report needs the report's branch write was refused (run 49137905240, issue #984; its cause is open, issue #986); the App's own setup bounds what the token can do (ADR 0040, Decision 1)", l.Num, path, key)
+	}
+
+	for _, p := range want {
+		if !seen[p.key] {
+			a.r.fail("%s: with: holds no %s: %s: the secrets reader's token asks for exactly %s, so a mint the App cannot serve fails closed (issue #1000)", path, p.key, p.value, permissionList(want))
+		}
 	}
 
 	return found
+}
+
+// wantedPermission checks one permission-* input of an App token step whose
+// spec lists its permissions: key must be one of want, by its exact
+// lower-case name, given once, with want's value.
+func (a *auditReader) wantedPermission(num int, path, key, value string, want []auditRead, seen map[string]bool) {
+	i := slices.IndexFunc(want, func(p auditRead) bool { return p.key == key })
+	if i < 0 {
+		a.r.fail("line %d: %s: with: holds %s: the secrets reader's token asks for exactly %s, by those lower-case names, and no other permission (issue #1000)", num, path, key, permissionList(want))
+
+		return
+	}
+
+	seen[key] = true
+
+	if value != want[i].value {
+		a.r.fail("line %d: %s: with: %s is %q, want %s: the secrets reader's token reads names alone (issue #1000)", num, path, key, value, want[i].value)
+	}
+}
+
+// permissionList names an App token step's permission-* inputs as the
+// messages give them.
+func permissionList(want []auditRead) string {
+	parts := make([]string, 0, len(want))
+	for _, p := range want {
+		parts = append(parts, p.key+": "+p.value)
+	}
+
+	return strings.Join(parts, " and ")
 }
 
 // run checks a run: step's script; minutes is the step's timeout-minutes, 0
@@ -3970,6 +4164,10 @@ func (a *auditReader) run(e yamlread.Entry, path string, want *auditStep, env []
 
 	a.order(code, path, want.order)
 
+	if want.tokenVar != "" {
+		a.tokenLines(code, path, want.tokenVar)
+	}
+
 	if want.check != "" {
 		a.bounded(code, path, want.check)
 	}
@@ -3997,6 +4195,27 @@ func (a *auditReader) run(e yamlread.Entry, path string, want *auditStep, env []
 
 	for _, o := range want.outcomes {
 		a.toolOutcomes(code, path, o)
+	}
+}
+
+// auditTokenLines is how many code lines name the secrets reader's token
+// variable: read_names's guard and its call (issue #1000).
+const auditTokenLines = 2
+
+// tokenLines refuses a script whose code names name on any line but two,
+// read_names's guard and its call, which the step's runs pin: a third line
+// could print the token or send it elsewhere (issue #1000).
+func (a *auditReader) tokenLines(code, path, name string) {
+	var lines []string
+
+	for l := range strings.SplitSeq(code, "\n") {
+		if strings.Contains(l, name) {
+			lines = append(lines, strings.TrimSpace(l))
+		}
+	}
+
+	if len(lines) != auditTokenLines {
+		a.r.fail("%s names %s on %d script lines (%q), want exactly %d, read_names's guard and its call: the secrets reader's token goes to its names reads alone (issue #1000)", path, name, len(lines), lines, auditTokenLines)
 	}
 }
 
