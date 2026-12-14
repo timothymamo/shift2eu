@@ -150,7 +150,10 @@ test-bash32: ## Run the inventory scripts' e2e rows under bash 3.2.57 (macOS /bi
 # run. ci/pdfuacheck gives the verdict against test/pdfua/expected-failures.txt and the goldens' base names: a
 # golden the report leaves out, a file that is no golden, a failed rule the list does not name, or a listed rule
 # no golden fails, fails the run and is named; so does a report showing a file was not fully validated. Pulling the image is the only network
-# access. The directory is removed on every exit, an interrupt, a termination and a hang-up included. Outside
+# access. The container runs with every capability dropped, no-new-privileges, a read-only root file system and
+# the caller's uid and gid; veraPDF's one writable path is a tmpfs on /tmp, where it puts its configuration. The
+# golden names are word-split into the loop and the container's arguments, so a golden path with whitespace or a
+# glob character is refused before anything runs. The directory is removed on every exit, an interrupt, a termination and a hang-up included. Outside
 # make test and make check, which stay container-free; CI's Test job runs it after make test-bash32.
 PDFUA_GOLDENS = $(wildcard internal/adapter/report/pdfreport/testdata/*.pdf test/e2e/testdata/*.pdf.golden)
 
@@ -161,6 +164,11 @@ test-pdfua: ## Check every golden PDF against PDF/UA-1 with the pinned veraPDF i
 	@[ -n "$(strip $(PDFUA_GOLDENS))" ] || { \
 		echo "test-pdfua: no golden PDF found under internal/adapter/report/pdfreport/testdata or test/e2e/testdata" >&2; exit 1; }
 	@set -eu; \
+	for f in internal/adapter/report/pdfreport/testdata/*.pdf test/e2e/testdata/*.pdf.golden; do \
+		[ -e "$$f" ] || continue; \
+		case "$$f" in *[[:space:]]*|*[][*?]*) \
+			echo "test-pdfua: refusing golden path \"$$f\": it contains whitespace or a glob character" >&2; exit 1;; esac; \
+	done; \
 	dir=; \
 	trap 'if [ -n "$$dir" ]; then rm -rf "$$dir"; fi' EXIT; \
 	trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; \
@@ -175,7 +183,8 @@ test-pdfua: ## Check every golden PDF against PDF/UA-1 with the pinned veraPDF i
 	done; \
 	chmod 755 "$$dir/pdf"; chmod 644 "$$dir"/pdf/*; \
 	status=0; \
-	$(DOCKER) run --rm --network none -v "$$dir/pdf:/data:ro" $(VERAPDF_IMAGE) \
+	$(DOCKER) run --rm --network none --cap-drop ALL --security-opt no-new-privileges --read-only \
+		--tmpfs /tmp --user "$$(id -u):$$(id -g)" -v "$$dir/pdf:/data:ro" $(VERAPDF_IMAGE) \
 		--flavour ua1 --format json --nonpdfext $$names > "$$dir/report.json" || status=$$?; \
 	if [ "$$status" -ne 0 ] && [ "$$status" -ne 1 ]; then \
 		echo "test-pdfua: veraPDF exited $$status (0 compliant, 1 not compliant; anything else is a processing error)" >&2; \

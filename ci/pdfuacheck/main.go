@@ -22,7 +22,8 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-// run is the program without os.Exit, its environment passed in. The
+// run is the program without os.Exit, its arguments and standard streams
+// passed in. The
 // positional arguments are the base names of the goldens the report must
 // cover, no more and no fewer.
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {

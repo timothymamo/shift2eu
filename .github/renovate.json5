@@ -316,7 +316,7 @@
     {
       // The container image pins of mk/shift2eu.mk, which the Makefile includes (docs/adr/0057; PRD #297
       // milestone 2: make test-browser's headless Chromium, which CI's browser job runs through make, so this
-      // is its one copy; issue #848: make test-bash32's bash): "# renovate: datasource=docker
+      // is its one copy; issue #848: make test-bash32's bash; PRD #891: make test-pdfua's veraPDF): "# renovate: datasource=docker
       // depName=<image>" above "NAME := <image>:<tag>@sha256:<digest>", NAME upper case and digits
       // (BASH32_IMAGE). Renovate updates the tag and the digest together.
       description: 'Container images pinned by tag and digest in mk/shift2eu.mk',
