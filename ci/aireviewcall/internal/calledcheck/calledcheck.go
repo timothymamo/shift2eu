@@ -77,7 +77,25 @@ var commitRef = regexp.MustCompile(`^[0-9a-f]{40}$`)
 // the pull request's code: its ref in any form, or a command that fetches,
 // checks out, reads or applies it.
 var headRef = regexp.MustCompile(`(?i)refs/pull/|\bpull/[^/\s]+/(?:head|merge)\b|pull/\$\{\{|` +
-	`\bgh\s+pr\s+(?:checkout|diff|view)\b|\bgit\s+apply\b`)
+	`\bgh\s+pr\s+(?:checkout|diff|view)\b|\bgit\s+apply\b|` +
+	// The runner's variables of the head and base branches and of the event
+	// file, and the event file's own path (review round 3, L).
+	`\bGITHUB_(?:HEAD_REF|BASE_REF|EVENT_PATH)\b|_github_workflow|\bevent\.json\b`)
+
+// gitCommand is a script line that names git as a word: agent-ci's file at
+// c247fc5f runs no git command, so any is refused (review round 3, L); the
+// checkouts are actions/checkout's alone.
+var gitCommand = regexp.MustCompile(`(?i)\bgit\b`)
+
+// githubRef is a github context reference in an expression, its bracket
+// dereferences read as dots, with the member it names, "" for none (a bare
+// github, github[...] by anything but a quoted literal, toJSON(github)).
+var githubRef = regexp.MustCompile(`(?i)\bgithub\b(?:\s*\.\s*([A-Za-z0-9_-]+))?`)
+
+// allowedGithubMembers are the github members a step's expression may name
+// (allow-list, review round 3, L). event and head_ref are eventRef's, which
+// allows only allowedEventRef; token is a secret to secretRef.
+var allowedGithubMembers = []string{"event_name", "repository", "run_id", "run_attempt", "server_url", "token"}
 
 // eventRef is a reference to the event's payload or the head branch, the
 // whole github.event included: outside the job's if:, only the pull request's
@@ -94,10 +112,11 @@ const allowedEventRef = "github.event.pull_request.number"
 var bracketDeref = regexp.MustCompile(`\[\s*'([^'\]]*)'\s*\]`)
 
 // secretRef is what an expression, its bracket dereferences read as dots,
-// must not name before the build and the install: a secret, or any steps
-// reference but the pin step's two outputs (allowedStepsRef), toJSON(steps)
-// included (allow-list, review round 2, B').
-var secretRef = regexp.MustCompile(`(?i)\bsecrets\b|\bsteps\b`)
+// must not name before the build and the install: a secret, the job's
+// github.token (review round 3, M), or any steps reference but the pin step's
+// two outputs (allowedStepsRef), toJSON(steps) included (allow-list, review
+// round 2, B').
+var secretRef = regexp.MustCompile(`(?i)\bsecrets\b|\bsteps\b|\bgithub\s*\.\s*token\b`)
 
 // allowedStepsRef is the one steps reference an expression may hold before
 // the install: the Claude Code pin step's version and integrity outputs.
@@ -114,6 +133,49 @@ const (
 	buildScript   = `go build -trimpath -o "${RUNNER_TEMP}/aireview" ./ci/aireview`
 	installScript = `agent-ci/.github/scripts/install-claude-code.sh "${RUNNER_TEMP}/claude-code" "@anthropic-ai/claude-code-linux-x64@${CLAUDE_CODE_PIN_VERSION}" "${CLAUDE_CODE_PIN_INTEGRITY}"`
 )
+
+// stepSpec is the whole shape of the build or the install step in agent-ci's
+// file at c247fc5f (review round 3, K): its script, the keys it holds besides
+// name (each required, no other), its working directory ("" for none) and its
+// env, exactly (each pair a name and its value).
+type stepSpec struct {
+	what       string
+	script     string
+	keys       []string
+	workingDir string
+	env        [][2]string
+}
+
+var (
+	buildSpec = stepSpec{
+		what:       "build",
+		script:     buildScript,
+		keys:       []string{"working-directory", "env", "run"},
+		workingDir: "agent-ci",
+		env:        [][2]string{{"GOFLAGS", "-mod=readonly"}, {"GOPROXY", "off"}, {"GOTOOLCHAIN", "local"}},
+	}
+	installSpec = stepSpec{
+		what:   "install",
+		script: installScript,
+		keys:   []string{"env", "run"},
+		env: [][2]string{
+			{"CLAUDE_CODE_PIN_VERSION", "${{ steps.claude-code-pin.outputs.version }}"},
+			{"CLAUDE_CODE_PIN_INTEGRITY", "${{ steps.claude-code-pin.outputs.integrity }}"},
+		},
+	}
+)
+
+// envValue returns spec's value of an env name; ok is false for a name spec
+// does not set.
+func (spec stepSpec) envValue(name string) (string, bool) {
+	for _, p := range spec.env {
+		if p[0] == name {
+			return p[1], true
+		}
+	}
+
+	return "", false
+}
 
 // derefs reads an expression's bracket dereferences as dots.
 func derefs(s string) string {
@@ -182,10 +244,22 @@ func Check(called []byte) []Violation {
 
 	var out []Violation
 
-	exempt, mints := map[int]bool{}, map[int]bool{}
+	exempt, mints, bare := map[int]bool{}, map[int]bool{}, map[int]string{}
 
 	for _, job := range jobs {
 		steps := find(job.mapping, "steps").items
+
+		ifs := []map[int]string{bareIf(job.mapping)}
+		for _, s := range steps {
+			ifs = append(ifs, bareIf(s.mapping))
+		}
+
+		for _, m := range ifs {
+			for k, v := range m {
+				bare[k] = v
+			}
+		}
+
 		out = append(out, actions(steps)...)
 		out = append(out, checkoutRef(job, steps, raw)...)
 
@@ -207,7 +281,7 @@ func Check(called []byte) []Violation {
 		}
 	}
 
-	out = append(out, secretLines(raw, exempt, mints)...)
+	out = append(out, secretLines(raw, exempt, mints, bare)...)
 
 	if len(out) == 0 {
 		return nil
@@ -392,6 +466,101 @@ func checkoutRef(job *entry, steps []*item, raw []string) []Violation {
 		}
 	}
 
+	return append(out, githubAndGit(job, steps, raw)...)
+}
+
+// githubAndGit holds rule checkout-ref's allow-lists over a job's steps and
+// env (review round 3, L): an expression names github only as github.<member>
+// of allowedGithubMembers (event and head_ref are eventRef's), never bare,
+// never github[...] by anything but a quoted literal, never github.event_path;
+// and no script line names git.
+func githubAndGit(job *entry, steps []*item, raw []string) []Violation {
+	var out []Violation
+
+	scan := func(i int, segs []string) {
+		for _, seg := range segs {
+			for _, m := range githubRef.FindAllStringSubmatch(derefs(seg), -1) {
+				member := strings.ToLower(m[1])
+				if member == "event" || member == "head_ref" || slices.Contains(allowedGithubMembers, member) {
+					continue
+				}
+
+				out = append(out, Violation{Line: i + 1, Rule: RuleCheckoutRef, Message: fmt.Sprintf(
+					"%s names %s: an expression names github only as github.<member>, the member one of %s (github.event only as %s)",
+					strings.TrimSpace(raw[i]), strings.TrimSpace(m[0]), strings.Join(allowedGithubMembers, ", "), allowedEventRef)})
+			}
+		}
+	}
+
+	if env := find(job.mapping, "env"); env != nil {
+		for _, e := range env.mapping {
+			var x exprScanner
+
+			scan(e.num-1, x.segments(raw[e.num-1]))
+		}
+	}
+
+	for _, s := range steps {
+		bare := bareIf(s.mapping)
+
+		var x exprScanner
+
+		for i := s.first; i <= s.last; i++ {
+			segs := x.segments(raw[i])
+			if e, ok := bare[i]; ok {
+				segs = append(segs, e)
+			}
+
+			scan(i, segs)
+		}
+
+		for _, i := range runLines(s) {
+			if gitCommand.MatchString(raw[i]) {
+				out = append(out, Violation{Line: i + 1, Rule: RuleCheckoutRef, Message: fmt.Sprintf(
+					"%s runs git: no step runs git, the checkouts are actions/checkout's alone", strings.TrimSpace(raw[i]))})
+			}
+		}
+	}
+
+	return out
+}
+
+// bareIf returns the lines of a job's or a step's if: written without ${{ }},
+// which GitHub evaluates as an expression all the same (review round 3, N),
+// each with its text; an if: with ${{ }} is the expression scanner's.
+func bareIf(m []*entry) map[int]string {
+	out := map[int]string{}
+
+	e := find(m, "if")
+	if e == nil {
+		return out
+	}
+
+	if e.isBlock {
+		for _, l := range e.block {
+			if strings.Contains(l.text, "${{") {
+				return map[int]string{}
+			}
+		}
+
+		for _, l := range e.block {
+			out[l.num-1] = l.text
+		}
+
+		return out
+	}
+
+	if strings.Contains(e.value, "${{") {
+		return out
+	}
+
+	v, ok := unquote(e.value)
+	if !ok {
+		v = e.value
+	}
+
+	out[e.num-1] = v
+
 	return out
 }
 
@@ -442,22 +611,47 @@ func runLines(s *item) []int {
 	return out
 }
 
-// checkoutWith holds a checkout's with:: ref: and repository: only together,
-// and then only agent-ci at the called commit.
+// findFold returns the entry of key, matched in any case, nil for none: an
+// action's inputs are case-insensitive (review round 3, L).
+func findFold(m []*entry, key string) *entry {
+	for _, e := range m {
+		if strings.EqualFold(e.key, key) {
+			return e
+		}
+	}
+
+	return nil
+}
+
+// checkoutWith holds a checkout's with:: its keys are read in any case, two
+// keys that differ only in case are refused, and ref: and repository: are
+// held only together, and then only agent-ci at the called commit.
 func checkoutWith(with *entry) []Violation {
 	if with == nil {
 		return nil
 	}
 
-	ref, repo := find(with.mapping, "ref"), find(with.mapping, "repository")
+	var out []Violation
+
+	seen := map[string]bool{}
+
+	for _, e := range with.mapping {
+		k := strings.ToLower(e.key)
+		if seen[k] {
+			out = append(out, Violation{Line: e.num, Rule: RuleCheckoutRef, Message: fmt.Sprintf(
+				"%s: a checkout input given twice, in two cases: an action reads its inputs in any case", e.key)})
+		}
+
+		seen[k] = true
+	}
+
+	ref, repo := findFold(with.mapping, "ref"), findFold(with.mapping, "repository")
 	if ref == nil && repo == nil {
-		return nil
+		return out
 	}
 
 	const why = "a checkout with ref: or repository: holds both, exactly repository: " + agentCIRepository +
 		" and ref: " + agentCISHA + " (agent-ci at the called commit); the project's checkout holds neither, so it is the base branch"
-
-	var out []Violation
 
 	for _, e := range []*entry{repo, ref} {
 		if e == nil {
@@ -465,7 +659,7 @@ func checkoutWith(with *entry) []Violation {
 		}
 
 		want := agentCISHA
-		if e.key == "repository" {
+		if e == repo {
 			want = agentCIRepository
 		}
 
@@ -571,35 +765,126 @@ func isScript(s *item, script string) bool {
 	return strings.TrimSpace(runText(s)) == script
 }
 
-// buildFirst finds a job's build and install steps, each by its whole script
-// (buildScript, installScript), and returns the steps after the install, the
-// only ones that may hold a secret; with either missing, or the install
-// before the build, it returns the violation and every step, so the job's
-// steps draw no other message of the rule.
-func buildFirst(job *entry, steps []*item) ([]Violation, []*item) {
-	build, install := -1, -1
+// shapeOf holds a step whose script is spec's to spec's whole shape (review
+// round 3, K): besides name, exactly spec's keys, its working directory and
+// its env, each value exactly. Each departure is a violation at its line (the
+// step's for a missing key), so a step with the build's or the install's
+// script but another if:, shell:, env: or working-directory: never silently
+// counts as it.
+func shapeOf(s *item, spec stepSpec) []Violation {
+	var out []Violation
 
-	for i, s := range steps {
-		if build < 0 && isScript(s, buildScript) {
-			build = i
-		}
+	bad := func(num int, what string) {
+		out = append(out, Violation{Line: num, Rule: RuleSecretBeforeBuild, Message: fmt.Sprintf(
+			"a step with the %s's script %s: the %s step holds name and %s alone, exactly as agent-ci's file at c247fc5f does",
+			spec.what, what, spec.what, strings.Join(spec.keys, ", "))})
+	}
 
-		if install < 0 && isScript(s, installScript) {
-			install = i
+	for _, e := range s.mapping {
+		if e.key != "name" && !slices.Contains(spec.keys, e.key) {
+			bad(e.num, "holds the key "+e.key)
 		}
 	}
 
+	for _, k := range spec.keys {
+		if find(s.mapping, k) == nil {
+			bad(s.num, "holds no key "+k)
+		}
+	}
+
+	if wd := find(s.mapping, "working-directory"); wd != nil && spec.workingDir != "" {
+		if v, ok := scalar(wd); !ok || v != spec.workingDir {
+			bad(wd.num, "runs in working-directory: "+wd.value+", want "+spec.workingDir)
+		}
+	}
+
+	env := find(s.mapping, "env")
+	if env == nil {
+		return out
+	}
+
+	if env.mapping == nil || env.isBlock || env.items != nil {
+		bad(env.num, "holds an env: that is no block mapping")
+
+		return out
+	}
+
+	for _, e := range env.mapping {
+		want, known := spec.envValue(e.key)
+		if v, ok := scalar(e); !known || !ok || v != want {
+			bad(e.num, "sets "+e.key+" to "+e.value+", want exactly "+envWant(spec))
+		}
+	}
+
+	for _, p := range spec.env {
+		if find(env.mapping, p[0]) == nil {
+			bad(env.num, "sets no "+p[0]+", want exactly "+envWant(spec))
+		}
+	}
+
+	return out
+}
+
+// envWant names spec's env.
+func envWant(spec stepSpec) string {
+	parts := make([]string, 0, len(spec.env))
+	for _, p := range spec.env {
+		parts = append(parts, p[0]+"="+p[1])
+	}
+
+	return strings.Join(parts, ", ")
+}
+
+// buildFirst finds a job's build and install steps, each by its whole script
+// (buildScript, installScript) and held to its whole shape (shapeOf): the
+// first step of the right shape is the build (or the install), or, with none,
+// the first with its script, whose shape draws the violations. It returns the
+// steps after the install, the only ones that may hold a secret; with either
+// missing, or the install before the build, it returns the violation and
+// every step, so the job's steps draw no other message of the rule.
+func buildFirst(job *entry, steps []*item) ([]Violation, []*item) {
+	var out []Violation
+
+	locate := func(spec stepSpec) int {
+		first, shaped := -1, -1
+
+		for i, s := range steps {
+			if !isScript(s, spec.script) {
+				continue
+			}
+
+			v := shapeOf(s, spec)
+			out = append(out, v...)
+
+			if first < 0 {
+				first = i
+			}
+
+			if shaped < 0 && len(v) == 0 {
+				shaped = i
+			}
+		}
+
+		if shaped >= 0 {
+			return shaped
+		}
+
+		return first
+	}
+
+	build, install := locate(buildSpec), locate(installSpec)
+
 	if build < 0 || install < 0 {
-		return []Violation{{Line: job.num, Rule: RuleSecretBeforeBuild, Message: "the job " + job.key +
-			": the build or the CLI install step was not found, so no step can be shown to hold no secret before them"}}, steps
+		return append(out, Violation{Line: job.num, Rule: RuleSecretBeforeBuild, Message: "the job " + job.key +
+			": the build or the CLI install step was not found, so no step can be shown to hold no secret before them"}), steps
 	}
 
 	if install <= build {
-		return []Violation{{Line: steps[install].num, Rule: RuleSecretBeforeBuild, Message: "the job " + job.key +
-			": the CLI install step runs before the reviewer's build, want the build, then the install, then the first secret"}}, steps
+		return append(out, Violation{Line: steps[install].num, Rule: RuleSecretBeforeBuild, Message: "the job " + job.key +
+			": the CLI install step runs before the reviewer's build, want the build, then the install, then the first secret"}), steps
 	}
 
-	return nil, steps[install+1:]
+	return out, steps[install+1:]
 }
 
 // exprScanner follows ${{ ... }} expressions over the document's lines: a
@@ -653,8 +938,8 @@ func (x *exprScanner) segments(l string) []string {
 // expression names a secret or any steps reference but the Claude Code pin
 // step's version and integrity outputs, and no step mints an App token (mints
 // are the uses: lines of such steps). An expression may run over several
-// lines.
-func secretLines(raw []string, exempt, mints map[int]bool) []Violation {
+// lines; the lines of an if: without ${{ }} (bare) are expressions whole.
+func secretLines(raw []string, exempt, mints map[int]bool, bare map[int]string) []Violation {
 	var out []Violation
 
 	var x exprScanner
@@ -668,7 +953,12 @@ func secretLines(raw []string, exempt, mints map[int]bool) []Violation {
 
 		hit := mints[i] || appTokenUses.MatchString(l)
 
-		for _, seg := range x.segments(l) {
+		segs := x.segments(l)
+		if e, ok := bare[i]; ok {
+			segs = append(segs, e)
+		}
+
+		for _, seg := range segs {
 			if secretRef.MatchString(allowedStepsRef.ReplaceAllString(derefs(seg), "")) {
 				hit = true
 			}

@@ -1031,8 +1031,8 @@ gh api --paginate repos/timothymamo/shift2eu/actions/secrets --jq '.secrets[].na
 gh api --paginate repos/timothymamo/shift2eu/actions/variables --jq '.variables[].name' | grep -E '^AUDIT_|^CLAUDE_CODE_OAUTH_TOKEN$'
 # PASS: no output (repository level holds none of the five secrets and three variables)
 # FAIL: a name listed, or an error line from gh (a failed fetch prints its error, never a name)
-ls <the model key's private file> <the publish key's private file>
-# PASS: No such file or directory (both)
+ls <the model key's private file> <the publish key's private file> <the secrets reader App's private key file>
+# PASS: No such file or directory (all three)
 ```
 
 **3. Create the `security` label, and confirm advisory creation.** *Done 2026-11-22; the array check
@@ -1041,7 +1041,8 @@ passed.* Mint an installation token by hand: sign a short-lived JWT with the App
 itself have to be merged to `main` to reach the environment). With that token,
 `POST /repos/timothymamo/shift2eu/security-advisories` creates a draft advisory, a `PATCH` with
 `state: draft` updates it, then close it. Then delete the App's private key file from the machine (it
-lives only in the environment secret); the installation token expires within an hour. Milestone 2 is
+lives only in the environment secret), as the secrets reader App's key file was deleted in step 2 (it
+lives only in `AUDIT_SECRETS_READER_PRIVATE_KEY`); the installation token expires within an hour. Milestone 2 is
 blocked until this check passes (Decision 2).
 
 ```bash

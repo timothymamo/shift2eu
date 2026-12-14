@@ -924,9 +924,20 @@ the list is reviewed here, which is the intent.
   variable no script line of the job names: today the review step's `AI_REVIEW_PR_NUMBER`, which the
   reviewer program reads itself. So `head.*`, `merge_commit_sha`, `github.event.after`,
   `github.event.number`, `patch_url` and `diff_url` are violations anywhere in the steps. No step line
-  names `refs/pull/`, `pull/<anything>/head`, `pull/<anything>/merge` or `pull/${{`, or runs
-  `gh pr checkout`, `gh pr diff`, `gh pr view` or `git apply`: the pull request's code reached another
-  way.
+  names `refs/pull/`, `pull/<anything>/head`, `pull/<anything>/merge` or `pull/${{`, the runner's
+  variables `GITHUB_HEAD_REF`, `GITHUB_BASE_REF` or `GITHUB_EVENT_PATH` (in any case, braced or bare),
+  the event file's path (`_github_workflow`, `event.json`), or runs `gh pr checkout`, `gh pr diff`,
+  `gh pr view` or `git apply`. No script line names `git` as a word at all: agent-ci's file at `c247fc5f`
+  runs no git command and reads no event file, and its checkouts are `actions/checkout`'s alone (review
+  round 3). In a step's expressions (an `if:` without `${{ }}` included) and the job's `env:`, `github`
+  appears only as `github.<member>`, the member one of `event_name`, `repository`, `run_id`,
+  `run_attempt`, `server_url` and `token` (an allow-list; `event` and `head_ref` are held as above, and
+  `token` is a secret to secret-before-build): so a bare `github`, `toJSON(github)`,
+  `fromJSON(toJSON(github))`, `github[...]` by anything but a quoted literal and `github.event_path` are
+  violations. An `actions/checkout`'s `with:` keys are read in any case (an action's inputs are), so
+  `Ref:` is a `ref:`, and two keys that differ only in case are a violation. The check does not pin every
+  run script: the `gh`/`pull/` forms above remain a list of refusals, bounded by the commit pin and the
+  maintainer's review of every pin bump (an accepted residual risk).
 - **guard.** Every job has an `if:` that, joined and stripped of its outer `${{ }}`, holds no `||` and no
   parenthesis, and whose `&&` conjuncts include `github.event_name == 'pull_request_target'`,
   `!github.event.pull_request.draft` and
@@ -937,15 +948,27 @@ the list is reviewed here, which is the intent.
   by its whole script, exactly agent-ci's at `c247fc5f`: `go build -trimpath -o "${RUNNER_TEMP}/aireview"
   ./ci/aireview` and `agent-ci/.github/scripts/install-claude-code.sh "${RUNNER_TEMP}/claude-code"
   "@anthropic-ai/claude-code-linux-x64@${CLAUDE_CODE_PIN_VERSION}" "${CLAUDE_CODE_PIN_INTEGRITY}"`; a
-  comment, an echo or an `if false` block naming either elsewhere counts for neither. No step up to the
-  install holds an expression naming `secrets` (in any case, `secrets.`, `secrets[` or as an argument) or
+  comment, an echo or an `if false` block naming either elsewhere counts for neither. Each is also held
+  to its whole step shape at `c247fc5f` (review round 3): besides `name:`, the build step holds exactly
+  `working-directory: agent-ci`, `env:` and `run:`, its `env:` exactly `GOFLAGS: -mod=readonly`,
+  `GOPROXY: off` and `GOTOOLCHAIN: local`; the install step holds exactly `env:` and `run:`, its `env:`
+  exactly `CLAUDE_CODE_PIN_VERSION` and `CLAUDE_CODE_PIN_INTEGRITY` from
+  `${{ steps.claude-code-pin.outputs.version }}` and `.integrity`. A step with either script but any
+  other key (`if:`, `shell:`, `continue-on-error:`, `id:`, ...), another working directory or another
+  env (a `GOFLAGS` with `-toolexec`, an extra variable) is a violation at that line, and counts as the
+  build or install only when no step of the right shape has its script, so a disabled copy placed before
+  the real pair never exempts the steps after it. No step up to the
+  install holds an expression naming `secrets` (in any case, `secrets.`, `secrets[` or as an argument),
+  `github.token` (or `github['token']`) or
   any `steps` reference but `steps.claude-code-pin.outputs.version` and `.integrity` (so
   `toJSON(steps)`, `steps['app']` and `outputs['token']` too), or mints an App token (its `uses:` read
   unquoted and in lower case); no such expression appears outside the steps either (a job's or the
   workflow's `env:` reaches every step). Expressions are scanned with their single-quoted string literals
   (`''` an escaped quote) skipped, over as many lines as they run (a block `if: >-` included), so a
-  `'}}'` inside one closes none. A missing build or install step, or an install before the build, is a
-  violation.
+  `'}}'` inside one closes none. A job's or a step's `if:` written without `${{ }}` is an expression
+  too, scanned whole (so `if: secrets.X != ''` on an early step, or a `secrets` or `steps` conjunct
+  added to the job's guard, is a violation). A missing build or install step, or an install before the
+  build, is a violation.
 - **unreadable.** A tab, a second document, a directive, an anchor, an alias, a merge key, a tag, a flow
   collection (but `permissions: {}`), a duplicate key, a key the reader cannot read, a step key no
   workflow step has, a step's `uses:` that is a block scalar or a double-quoted scalar with an escape, a

@@ -29,8 +29,18 @@
 //     github.event.pull_request.number, and only as the value of an env:
 //     variable that no script line of the job names (the review step's
 //     AI_REVIEW_PR_NUMBER, which the reviewer reads). No step line names
-//     refs/pull/, pull/<x>/head, pull/<x>/merge or pull/${{, or runs gh pr
-//     checkout, gh pr diff, gh pr view or git apply.
+//     refs/pull/, pull/<x>/head, pull/<x>/merge or pull/${{, the runner's
+//     GITHUB_HEAD_REF, GITHUB_BASE_REF or GITHUB_EVENT_PATH (any case), the
+//     event file's path (_github_workflow, event.json), or runs gh pr
+//     checkout, gh pr diff, gh pr view or git apply; no script line names git
+//     as a word (agent-ci's file runs none). In a step's expressions (a bare
+//     if: included) and the job's env:, github appears only as
+//     github.<member>, the member one of event_name, repository, run_id,
+//     run_attempt, server_url and token (event and head_ref held as above):
+//     never bare (toJSON(github)), never github[...] by anything but a quoted
+//     literal, never github.event_path. An actions/checkout's with: keys are
+//     read in any case (Ref: is ref:), and two that differ only in case are a
+//     violation.
 //   - guard: every job's if: is a chain of && alone, with no || and no
 //     parenthesis, holding the event (pull_request_target), the draft and the
 //     fork conjuncts; other conjuncts can only narrow it.
@@ -40,15 +50,22 @@
 //     whole script is agent-ci's build line, go build -trimpath -o
 //     "${RUNNER_TEMP}/aireview" ./ci/aireview) and then the Claude Code CLI's
 //     install (the step whose whole script is agent-ci's install line) run
-//     before any step whose lines, in an expression, name a secret or any
-//     steps reference but steps.claude-code-pin.outputs.version and
-//     .integrity (toJSON(steps) included), or mint an App token, and no
-//     expression outside the steps names either: nothing that holds a secret
-//     runs before the code that will hold it is built and installed. A
-//     comment, an echo or an if false block naming the build or the install
-//     counts as neither. Expressions are scanned with their single-quoted
+//     before any step whose lines, in an expression, name a secret,
+//     github.token or any steps reference but
+//     steps.claude-code-pin.outputs.version and .integrity (toJSON(steps)
+//     included), or mint an App token, and no expression outside the steps
+//     names either: nothing that holds a secret runs before the code that
+//     will hold it is built and installed. A comment, an echo or an if false
+//     block naming the build or the install counts as neither. Both steps are
+//     held to their whole shape at c247fc5f (stepSpec): besides name:, the
+//     build holds exactly working-directory: agent-ci, env: (GOFLAGS
+//     -mod=readonly, GOPROXY off, GOTOOLCHAIN local) and run:, the install
+//     exactly env: (the pin step's two outputs) and run:; a step with either
+//     script and any other key (if:, shell:, ...), directory or env value is
+//     a violation at that line, and counts only when no step of the right
+//     shape has the script. Expressions are scanned with their single-quoted
 //     string literals skipped, over as many lines as they run, so a '}}'
-//     inside one closes none.
+//     inside one closes none; an if: without ${{ }} is an expression whole.
 //   - unreadable: the document is outside the subset this reader follows: a
 //     tab, a second document, a directive, an anchor, an alias, a merge key, a
 //     tag, a flow collection (but permissions: {}), a duplicate key, a key it
