@@ -948,6 +948,9 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 			"    if [ \"${oom}\" = \"true\" ]; then\n" +
 			"      echo \"fuzzing: ${pkg} ${name} was killed for memory\" >> \"${results}/limits.txt\"\n" +
 			"    fi\n" +
+			"    if [ \"${oom}\" != \"true\" ] && [ -n \"${started}\" ] && [ \"${rc}\" -eq 137 ] && [ \"${elapsed}\" -lt \"$(( ${secs} + 120 ))\" ]; then\n" +
+			"      echo \"fuzzing: ${pkg} ${name} was killed (exit 137) before its deadline\" >> \"${results}/limits.txt\"\n" +
+			"    fi\n" +
 			"  fi\n"
 		if !strings.Contains(script, wantOutcome) {
 			t.Errorf("the %q step's start outcome differs from %q, want a StartedAt of 0001-01-01T00:00:00Z recorded as docker start failed in the limits with tool_failed=1 and no ran_any, ran_targets or share_secs, and an empty or unreadable state recorded as its state could not be read while counted as ran with an OOM kill recorded as killed for memory (issue #1016)", auditFuzzStepName, wantOutcome)
@@ -977,12 +980,10 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 
 		elapsedAt := slices.Index(trimmedCode, "elapsed=$((SECONDS - t0))")
 		if elapsedAt < 0 {
-			// Until the elapsed line lands, fall back to the exit line so the
-			// outcome cases still show what the state and timeout records miss.
-			elapsedAt = slices.Index(trimmedCode, `echo "${rc}" > "${out}/targets/${n}-${name}.exit"`)
+			t.Fatalf("the %q step holds no elapsed line %q, want the elapsed time read once right after the start (issue #1016)", auditFuzzStepName, "elapsed=$((SECONDS - t0))")
 		}
 		rmAt := slices.Index(trimmedCode, `timeout 1m docker rm -f "${cid}" > /dev/null || true`)
-		if elapsedAt < 0 || rmAt <= elapsedAt {
+		if rmAt <= elapsedAt {
 			t.Fatalf("the %q step holds no start outcome between its elapsed time and its docker rm, want the state read, never-started, unreadable-state, OOM and timeout records between them (issue #1016)", auditFuzzStepName)
 		}
 
@@ -1007,33 +1008,35 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 				state: "2026-01-01T00:00:00Z true", rc: 137, seconds: 420,
 				wantRan: "1", wantToolFail: "0", wantRanTarget: true,
 				wantLimits: []string{"fuzzing: internal/fuzz/pkg00 FuzzTarget00 was killed for memory"},
-				notLimits:  []string{"timed out after"},
+				notLimits:  []string{"timed out after", "before its deadline"},
 			},
 			{
 				name:  "an rc 137 at the deadline is a timeout",
 				state: "2026-01-01T00:00:00Z false", rc: 137, seconds: 420,
 				wantRan: "1", wantToolFail: "0", wantRanTarget: true,
 				wantLimits: []string{"timed out after its 300 seconds of fuzzing and 120 more"},
-				notLimits:  []string{"was killed for memory"},
+				notLimits:  []string{"was killed for memory", "before its deadline"},
 			},
 			{
 				name:  "an rc 137 short of the deadline is no timeout",
 				state: "2026-01-01T00:00:00Z false", rc: 137, seconds: 400,
 				wantRan: "1", wantToolFail: "0", wantRanTarget: true,
-				notLimits: []string{"timed out after", "was killed for memory"},
+				wantLimits: []string{"fuzzing: internal/fuzz/pkg00 FuzzTarget00 was killed (exit 137) before its deadline"},
+				notLimits:  []string{"timed out after", "was killed for memory"},
 			},
 			{
 				name:  "an rc 137 past the elapsed deadline only after a slow inspect is no timeout",
 				state: "2026-01-01T00:00:00Z false", rc: 137, seconds: 400, inspectDelay: 100,
 				wantRan: "1", wantToolFail: "0", wantRanTarget: true,
-				notLimits: []string{"timed out after", "was killed for memory"},
+				wantLimits: []string{"fuzzing: internal/fuzz/pkg00 FuzzTarget00 was killed (exit 137) before its deadline"},
+				notLimits:  []string{"timed out after", "was killed for memory"},
 			},
 			{
 				name:  "an rc 124 is a timeout",
 				state: "2026-01-01T00:00:00Z false", rc: 124, seconds: 10,
 				wantRan: "1", wantToolFail: "0", wantRanTarget: true,
 				wantLimits: []string{"timed out after its 300 seconds of fuzzing and 120 more"},
-				notLimits:  []string{"was killed for memory"},
+				notLimits:  []string{"was killed for memory", "before its deadline"},
 			},
 			{
 				name:  "a finding is a target that ran",

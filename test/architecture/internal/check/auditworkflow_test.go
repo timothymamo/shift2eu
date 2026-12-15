@@ -1382,6 +1382,9 @@ const (
 		"              if [ \"${oom}\" = \"true\" ]; then\n" +
 		"                echo \"fuzzing: ${pkg} ${name} was killed for memory\" >> \"${results}/limits.txt\"\n" +
 		"              fi\n" +
+		"              if [ \"${oom}\" != \"true\" ] && [ -n \"${started}\" ] && [ \"${rc}\" -eq 137 ] && [ \"${elapsed}\" -lt \"$(( ${secs} + 120 ))\" ]; then\n" +
+		"                echo \"fuzzing: ${pkg} ${name} was killed (exit 137) before its deadline\" >> \"${results}/limits.txt\"\n" +
+		"              fi\n" +
 		"            fi\n" +
 		"            if [ \"${oom}\" != \"true\" ] && { [ \"${rc}\" -eq 124 ] || { [ \"${started}\" != \"\" ] && [ \"${started}\" != \"0001-01-01T00:00:00Z\" ] && [ \"${rc}\" -eq 137 ] && [ \"${elapsed}\" -ge \"$((secs + 120))\" ]; }; }; then\n" +
 		"              timeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
@@ -1576,6 +1579,9 @@ const (
 		"              if [ \"${oom}\" = \"true\" ]; then\n" +
 		"                echo \"fuzzing: ${pkg} ${name} was killed for memory\" >> \"${results}/limits.txt\"\n" +
 		"              fi\n" +
+		"              if [ \"${oom}\" != \"true\" ] && [ -n \"${started}\" ] && [ \"${rc}\" -eq 137 ] && [ \"${elapsed}\" -lt \"$(( ${secs} + 120 ))\" ]; then\n" +
+		"                echo \"fuzzing: ${pkg} ${name} was killed (exit 137) before its deadline\" >> \"${results}/limits.txt\"\n" +
+		"              fi\n" +
 		"            fi\n" +
 		"            if [ \"${oom}\" != \"true\" ] && { [ \"${rc}\" -eq 124 ] || { [ \"${started}\" != \"\" ] && [ \"${started}\" != \"0001-01-01T00:00:00Z\" ] && [ \"${rc}\" -eq 137 ] && [ \"${elapsed}\" -ge \"$((secs + 120))\" ]; }; }; then\n" +
 		"              timeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
@@ -1608,6 +1614,9 @@ const (
 		"              fi\n" +
 		"              if [ \"${oom}\" = \"true\" ]; then\n" +
 		"                echo \"fuzzing: ${pkg} ${name} was killed for memory\" >> \"${results}/limits.txt\"\n" +
+		"              fi\n" +
+		"              if [ \"${oom}\" != \"true\" ] && [ -n \"${started}\" ] && [ \"${rc}\" -eq 137 ] && [ \"${elapsed}\" -lt \"$(( ${secs} + 120 ))\" ]; then\n" +
+		"                echo \"fuzzing: ${pkg} ${name} was killed (exit 137) before its deadline\" >> \"${results}/limits.txt\"\n" +
 		"              fi\n" +
 		"            fi\n"
 	auditFuzzStartTimeout = "            if [ \"${oom}\" != \"true\" ] && { [ \"${rc}\" -eq 124 ] || { [ \"${started}\" != \"\" ] && [ \"${started}\" != \"0001-01-01T00:00:00Z\" ] && [ \"${rc}\" -eq 137 ] && [ \"${elapsed}\" -ge \"$((secs + 120))\" ]; }; }; then\n" +
@@ -5696,6 +5705,36 @@ func TestAuditWorkflow(t *testing.T) {
 			wantAll:  []string{"IFS", "shell"},
 		},
 		{
+			name:     "a checks step's env: adding BASH_FUNC_timeout%%",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesStepHead, auditGoModulesStepHead+"        env:\n          BASH_FUNC_timeout%%: \"() { /bin/true; }\"\n"),
+			wantAll:  []string{"BASH_FUNC_timeout%%", "shell"},
+		},
+		{
+			name:     "a checks step's env: adding ENV",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesStepHead, auditGoModulesStepHead+"        env:\n          ENV: /tmp/x\n"),
+			wantAll:  []string{"ENV", "shell"},
+		},
+		{
+			name:     "a checks step's env: adding SHELLOPTS",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesStepHead, auditGoModulesStepHead+"        env:\n          SHELLOPTS: \"xtrace\"\n"),
+			wantAll:  []string{"SHELLOPTS", "shell"},
+		},
+		{
+			name:     "a checks step's env: adding BASHOPTS",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesStepHead, auditGoModulesStepHead+"        env:\n          BASHOPTS: \"nullglob\"\n"),
+			wantAll:  []string{"BASHOPTS", "shell"},
+		},
+		{
+			name:     "a checks step's env: adding PROMPT_COMMAND",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesStepHead, auditGoModulesStepHead+"        env:\n          PROMPT_COMMAND: \"true\"\n"),
+			wantAll:  []string{"PROMPT_COMMAND", "shell"},
+		},
+		{
+			name:     "a checks step's env: adding PS4",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesStepHead, auditGoModulesStepHead+"        env:\n          PS4: \"x\"\n"),
+			wantAll:  []string{"PS4", "shell"},
+		},
+		{
 			name: "the checks job's Download the Go modules step appending SECONDS to GITHUB_ENV",
 			workflow: mutate(t, acceptedWorkflow, auditGoModulesRunHead,
 				auditGoModulesRunHead+"          echo \"SECONDS=-100000\" >> \"${GITHUB_ENV}\"\n"),
@@ -5712,6 +5751,62 @@ func TestAuditWorkflow(t *testing.T) {
 			workflow: mutate(t, acceptedWorkflow, auditGoModulesRunHead,
 				auditGoModulesRunHead+"          echo \"${RUNNER_TEMP}/bin\" >> \"${GITHUB_PATH}\"\n"),
 			wantAll: []string{"GITHUB_PATH"},
+		},
+		// Round 10 of issue #1016: the checks job's runner-file writes and the
+		// pinned tools directory are narrowed to the exact lines and names it
+		// uses today.
+		{
+			name: "the checks job's Download the Go modules step reading the runner's file commands",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesRunHead,
+				auditGoModulesRunHead+"          f=\"$(ls \"${RUNNER_TEMP}\"/_runner_file_commands/set_env_* | head -n 1)\"\n"+
+					"          echo \"SECONDS=-100000\" >> \"${f}\"\n"),
+			wantAll: []string{"_runner_file_commands"},
+		},
+		{
+			name: "the checks job's Download the Go modules step naming GITHUB_ENV through an indirect expansion",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesRunHead,
+				auditGoModulesRunHead+"          v=GITHUB_\n"+
+					"          v=\"${v}ENV\"\n"+
+					"          echo \"SECONDS=-100000\" >> \"${!v}\"\n"),
+			wantAll: []string{"${!"},
+		},
+		{
+			name: "the checks job's Download the Go modules step using an unknown GITHUB_ name",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesRunHead,
+				auditGoModulesRunHead+"          echo \"${GITHUB_STEP_SUMMARY_X}\"\n"),
+			wantAll: []string{"GITHUB_STEP_SUMMARY_X"},
+		},
+		{
+			name: "the checks job's Download the Go modules step copying a program into the pinned bin",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesRunHead,
+				auditGoModulesRunHead+"          cp /bin/true \"${RUNNER_TEMP}/bin/timeout\"\n"),
+			wantAll: []string{"PATH", "bin", "timeout"},
+		},
+		{
+			name: "the checks job's Download the Go modules step linking a program through an alias of the pinned bin",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesRunHead,
+				auditGoModulesRunHead+"          b=\"${RUNNER_TEMP}/bin\"\n"+
+					"          ln -s /bin/true \"${b}/docker\"\n"),
+			wantAll: []string{"PATH", "bin"},
+		},
+		{
+			name: "the checks job's Download the Go modules step extracting an archive into the pinned bin with no member",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesRunHead,
+				auditGoModulesRunHead+"          tar -C \"${bin}\" -xzf x.tar.gz\n"),
+			wantAll: []string{"PATH", "bin"},
+		},
+		{
+			name: "the checks job's Download the Go modules step installing a program into the pinned bin",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesRunHead,
+				auditGoModulesRunHead+"          install -m 0755 \"${dl}/x\" \"${bin}/docker\"\n"),
+			wantAll: []string{"PATH", "bin", "docker"},
+		},
+		{
+			name: "the checks job's pinned bin changed to add a directory",
+			workflow: mutate(t, acceptedWorkflow,
+				"          bin=\"${RUNNER_TEMP}/bin\"\n          mkdir -p \"${bin}\"\n",
+				"          bin=\"${RUNNER_TEMP}/bin:${RUNNER_TEMP}/evil\"\n          mkdir -p \"${bin}\"\n"),
+			wantAll: []string{"PATH", "bin"},
 		},
 		{
 			name: "row 14's fuzz step with a blank line after a line continuation differs from its verbatim pin",

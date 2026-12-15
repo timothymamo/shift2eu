@@ -1212,6 +1212,9 @@ jobs:
               if [ "${oom}" = "true" ]; then
                 echo "fuzzing: ${pkg} ${name} was killed for memory" >> "${results}/limits.txt"
               fi
+              if [ "${oom}" != "true" ] && [ -n "${started}" ] && [ "${rc}" -eq 137 ] && [ "${elapsed}" -lt "$(( ${secs} + 120 ))" ]; then
+                echo "fuzzing: ${pkg} ${name} was killed (exit 137) before its deadline" >> "${results}/limits.txt"
+              fi
             fi
             if [ "${oom}" != "true" ] && { [ "${rc}" -eq 124 ] || { [ "${started}" != "" ] && [ "${started}" != "0001-01-01T00:00:00Z" ] && [ "${rc}" -eq 137 ] && [ "${elapsed}" -ge "$((secs + 120))" ]; }; }; then
               timeout 1m docker kill "${cid}" > /dev/null 2>&1 || true
