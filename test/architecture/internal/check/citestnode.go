@@ -230,7 +230,7 @@ var ciTestJobKeys = ciKeys{
 	where:   "test-arch job",
 	allowed: []string{"name", "runs-on", "steps", "timeout-minutes"},
 	why: map[string]string{
-		"if":                "a condition on the job can turn it off, and CI passes with TestPiEnvDenyExtensionLoads never run",
+		"if":                "a condition on the job can turn it off, and TestPiEnvDenyExtensionLoads never runs: the Test summary then fails on a skipped job",
 		"continue-on-error": "a test-arch job that fails then reports success, so the Test summary passes with the tests broken",
 		"needs":             "a job it needs can be skipped or fail, and test-arch is skipped with it: the Test summary then fails, but on that job, with TestPiEnvDenyExtensionLoads never run",
 		"defaults":          "a default shell such as true {0} makes every run: step a no-op while CI stays green",

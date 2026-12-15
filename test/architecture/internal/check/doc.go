@@ -93,41 +93,40 @@
 // holds ci.yml's image job, the release's dry run, to the release's build
 // settings for each image, tag rules, latest decision, SBOM settings, action
 // pins and BuildKit image, and to the verify job's container run of each
-// image; ci.yml's test-tools job to running make site and make site-programs before
-// the archive check, release.yml's site-programs job to running make
-// site-programs, and
-// its browser job to the release's own path to a real Chromium, in order: make
-// site, the archive unpacked into bin/release-bundle as release.yml's
-// site-browser job unpacks it (without its digest check, under the untagged
-// version dev), and make test-browser TEST_BROWSER_BUNDLE=bin/release-bundle,
-// the step that job runs on the release's own bundle, at the same checkout and
-// setup-go commits (PRD #297 milestone 3).
+// image; ci.yml's test-tools job to running make site and make site-programs
+// before the archive check, release.yml's site-programs job to running make
+// site-programs, and its browser job to the release's own path to a real
+// Chromium, in order: make site, the archive unpacked into bin/release-bundle
+// as release.yml's site-browser job unpacks it (without its digest check, under
+// the untagged version dev), and make test-browser
+// TEST_BROWSER_BUNDLE=bin/release-bundle, the step that job runs on the
+// release's own bundle, at the same checkout and setup-go commits (PRD #297
+// milestone 3).
 //
 // The four Node steps through which ci.yml's test-arch job and release.yml's
 // Test job run TestPiEnvDenyExtensionLoads on the Node each of them pins
 // itself (issues #548, ADR 0044, #913) are declared once, by nodeSteps (issue
-// #554): the pin
-// of the release, held in the step's env: as NODE_VERSION with the Renovate
-// rule that moves it on the line above and written to the step's output after
-// its strict X.Y.Z check, actions/setup-node pinned by commit installing that
-// version with its package-manager cache off, the check that the node on the
-// PATH is that one, and the tests with SHIFT2EU_REQUIRE_NODE: "1". The two
-// workflows differ only in the file the check's error names and in the name and
-// command of the step the tests run in. ReleaseWorkflow's closed schema holds
-// release.yml's Test job to them; CITestJobNode holds ci.yml's test-arch job
-// (issue #1010), read
-// with yamlread, to exactly one of each, compared with the declaration by the
-// step comparison release.yml's steps go through, so with exactly the declared
-// keys and values, in that order. The job's keys are closed to name, runs-on,
-// steps and timeout-minutes (issue #1009, a bound that can only fail the job)
-// and the workflow's top level to name, on, permissions, concurrency
-// and jobs, so no if:, needs:, continue-on-error:, defaults: or env: can skip
-// the job or make its run: steps no-ops; each part an edit could break is also
-// named on its own. PinnedNodeVersion reads a workflow's own NODE_VERSION pin,
-// with the Renovate rule above it, for TestPiEnvDenyExtensionLoads to name the
-// Node it needs and for the pin tests to hold ci.yml's and release.yml's to one
-// release, and refuses a document with no such line, with two of them, with no
-// rule above the line or with an empty value.
+// #554): the pin of the release, held in the step's env: as NODE_VERSION with
+// the Renovate rule that moves it on the line above and written to the step's
+// output after its strict X.Y.Z check, actions/setup-node pinned by commit
+// installing that version with its package-manager cache off, the check that
+// the node on the PATH is that one, and the tests with SHIFT2EU_REQUIRE_NODE:
+// "1". The two workflows differ only in the file the check's error names and in
+// the name and command of the step the tests run in. ReleaseWorkflow's closed
+// schema holds release.yml's Test job to them; CITestJobNode holds ci.yml's
+// test-arch job (issue #1010), read with yamlread, to exactly one of each,
+// compared with the declaration by the step comparison release.yml's steps go
+// through, so with exactly the declared keys and values, in that order. The
+// job's keys are closed to name, runs-on, steps and timeout-minutes (issue
+// #1009, a bound that can only fail the job) and the workflow's top level to
+// name, on, permissions, concurrency and jobs, so no if:, needs:,
+// continue-on-error:, defaults: or env: can skip the job or make its run: steps
+// no-ops; each part an edit could break is also named on its own.
+// PinnedNodeVersion reads a workflow's own NODE_VERSION pin, with the Renovate
+// rule above it, for TestPiEnvDenyExtensionLoads to name the Node it needs and
+// for the pin tests to hold ci.yml's and release.yml's to one release, and
+// refuses a document with no such line, with two of them, with no rule above
+// the line or with an empty value.
 //
 // SiteCheckWorkflow holds the scheduled live site check,
 // .github/workflows/site-check.yml, to PRD #297 milestone 4 and ADR 0043 as a
