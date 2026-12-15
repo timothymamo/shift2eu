@@ -1369,18 +1369,21 @@ const (
 		"            started=\"\"\n" +
 		"            oom=\"\"\n" +
 		"            read -r started oom < \"${out}/targets/${n}-${name}.state\" || true\n" +
-		"            if [ -z \"${started}\" ] || [ \"${started}\" = \"0001-01-01T00:00:00Z\" ]; then\n" +
+		"            if [ \"${started}\" = \"0001-01-01T00:00:00Z\" ]; then\n" +
 		"              echo \"fuzzing: ${pkg} ${name}: docker start failed with exit ${rc}\" >> \"${results}/limits.txt\"\n" +
 		"              tool_failed=1\n" +
 		"            else\n" +
 		"              ran_any=1\n" +
 		"              ran_targets=\"${ran_targets} ${pkg} ${name} (${secs} seconds);\"\n" +
 		"              share_secs=\"${secs}\"\n" +
+		"              if [ -z \"${started}\" ]; then\n" +
+		"                echo \"fuzzing: ${pkg} ${name}: its state could not be read, exit ${rc}\" >> \"${results}/limits.txt\"\n" +
+		"              fi\n" +
 		"              if [ \"${oom}\" = \"true\" ]; then\n" +
 		"                echo \"fuzzing: ${pkg} ${name} was killed for memory\" >> \"${results}/limits.txt\"\n" +
 		"              fi\n" +
 		"            fi\n" +
-		"            if [ \"${oom}\" != \"true\" ] && { [ \"${rc}\" -eq 124 ] || { [ \"${rc}\" -eq 137 ] && [ \"$((SECONDS - t0))\" -ge \"$((secs + 120))\" ]; }; }; then\n" +
+		"            if [ \"${oom}\" != \"true\" ] && { [ \"${rc}\" -eq 124 ] || { [ \"${started}\" != \"\" ] && [ \"${started}\" != \"0001-01-01T00:00:00Z\" ] && [ \"${rc}\" -eq 137 ] && [ \"${elapsed}\" -ge \"$((secs + 120))\" ]; }; }; then\n" +
 		"              timeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
 		"              echo \"fuzzing: ${pkg} ${name} timed out after its ${secs} seconds of fuzzing and 120 more\" >> \"${results}/limits.txt\"\n" +
 		"            fi\n"
@@ -1561,17 +1564,20 @@ const (
 		"            started=\"\"\n" +
 		"            oom=\"\"\n" +
 		"            read -r started oom < \"${out}/targets/${n}-${name}.state\" || true\n" +
-		"            if [ -z \"${started}\" ] || [ \"${started}\" = \"0001-01-01T00:00:00Z\" ]; then\n" +
+		"            if [ \"${started}\" = \"0001-01-01T00:00:00Z\" ]; then\n" +
 		"              echo \"fuzzing: ${pkg} ${name}: docker start failed with exit ${rc}\" >> \"${results}/limits.txt\"\n" +
 		"              tool_failed=1\n" +
 		"            else\n" +
 		"              ran_targets=\"${ran_targets} ${pkg} ${name} (${secs} seconds);\"\n" +
 		"              share_secs=\"${secs}\"\n" +
+		"              if [ -z \"${started}\" ]; then\n" +
+		"                echo \"fuzzing: ${pkg} ${name}: its state could not be read, exit ${rc}\" >> \"${results}/limits.txt\"\n" +
+		"              fi\n" +
 		"              if [ \"${oom}\" = \"true\" ]; then\n" +
 		"                echo \"fuzzing: ${pkg} ${name} was killed for memory\" >> \"${results}/limits.txt\"\n" +
 		"              fi\n" +
 		"            fi\n" +
-		"            if [ \"${oom}\" != \"true\" ] && { [ \"${rc}\" -eq 124 ] || { [ \"${rc}\" -eq 137 ] && [ \"$((SECONDS - t0))\" -ge \"$((secs + 120))\" ]; }; }; then\n" +
+		"            if [ \"${oom}\" != \"true\" ] && { [ \"${rc}\" -eq 124 ] || { [ \"${started}\" != \"\" ] && [ \"${started}\" != \"0001-01-01T00:00:00Z\" ] && [ \"${rc}\" -eq 137 ] && [ \"${elapsed}\" -ge \"$((secs + 120))\" ]; }; }; then\n" +
 		"              timeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
 		"              echo \"fuzzing: ${pkg} ${name} timed out after its ${secs} seconds of fuzzing and 120 more\" >> \"${results}/limits.txt\"\n" +
 		"            fi\n"
@@ -1590,18 +1596,21 @@ const (
 	auditFuzzNeverStarted = "            started=\"\"\n" +
 		"            oom=\"\"\n" +
 		"            read -r started oom < \"${out}/targets/${n}-${name}.state\" || true\n" +
-		"            if [ -z \"${started}\" ] || [ \"${started}\" = \"0001-01-01T00:00:00Z\" ]; then\n" +
+		"            if [ \"${started}\" = \"0001-01-01T00:00:00Z\" ]; then\n" +
 		"              echo \"fuzzing: ${pkg} ${name}: docker start failed with exit ${rc}\" >> \"${results}/limits.txt\"\n" +
 		"              tool_failed=1\n" +
 		"            else\n" +
 		"              ran_any=1\n" +
 		"              ran_targets=\"${ran_targets} ${pkg} ${name} (${secs} seconds);\"\n" +
 		"              share_secs=\"${secs}\"\n" +
+		"              if [ -z \"${started}\" ]; then\n" +
+		"                echo \"fuzzing: ${pkg} ${name}: its state could not be read, exit ${rc}\" >> \"${results}/limits.txt\"\n" +
+		"              fi\n" +
 		"              if [ \"${oom}\" = \"true\" ]; then\n" +
 		"                echo \"fuzzing: ${pkg} ${name} was killed for memory\" >> \"${results}/limits.txt\"\n" +
 		"              fi\n" +
 		"            fi\n"
-	auditFuzzStartTimeout = "            if [ \"${oom}\" != \"true\" ] && { [ \"${rc}\" -eq 124 ] || { [ \"${rc}\" -eq 137 ] && [ \"$((SECONDS - t0))\" -ge \"$((secs + 120))\" ]; }; }; then\n" +
+	auditFuzzStartTimeout = "            if [ \"${oom}\" != \"true\" ] && { [ \"${rc}\" -eq 124 ] || { [ \"${started}\" != \"\" ] && [ \"${started}\" != \"0001-01-01T00:00:00Z\" ] && [ \"${rc}\" -eq 137 ] && [ \"${elapsed}\" -ge \"$((secs + 120))\" ]; }; }; then\n" +
 		"              timeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
 		"              echo \"fuzzing: ${pkg} ${name} timed out after its ${secs} seconds of fuzzing and 120 more\" >> \"${results}/limits.txt\"\n" +
 		"            fi\n"
@@ -2514,6 +2523,12 @@ func TestAuditWorkflow(t *testing.T) {
 	// that step an env: entry anchor on it, before its timeout-minutes: the
 	// reader takes a step's keys by name, in whatever order they stand.
 	const auditGoModulesStepHead = auditToolchainEnv + "      - name: Download the Go modules\n"
+
+	// auditGoModulesRunHead is that step through its run script's first command:
+	// the cases that add a line to its run script anchor on it, so the line lands
+	// inside the checks job's step alone, never the model job's step of the same
+	// name.
+	const auditGoModulesRunHead = auditGoModulesStepHead + "        timeout-minutes: 13\n        run: |\n          set -euo pipefail\n          go mod download\n"
 
 	// auditChecksJobHead is the checks job's opening, its key and its name line:
 	// the case that gives the job an env: entry anchors on it, the job's env: at
@@ -5533,22 +5548,22 @@ func TestAuditWorkflow(t *testing.T) {
 		{
 			name: "row 14's never-started target reading only an empty state",
 			workflow: mutate(t, acceptedWorkflow,
-				`[ -z "${started}" ] || [ "${started}" = "0001-01-01T00:00:00Z" ]`,
-				`[ -z "${started}" ]`),
-			wantAll: []string{"verbatim", "0001-01-01T00:00:00Z"},
+				`if [ "${started}" = "0001-01-01T00:00:00Z" ]; then`,
+				`if [ -z "${started}" ]; then`),
+			wantAll: []string{"verbatim", "0001-01-01T00:00:00Z", "auditfuzzscript.go", "valid.yml", "maxdepth-node-search.yml"},
 		},
 		{
 			name: "row 14's target killed for memory still labelled a timeout",
 			workflow: mutate(t, acceptedWorkflow, auditFuzzStartTimeout,
 				strings.Replace(auditFuzzStartTimeout, `[ "${oom}" != "true" ] && `, "", 1)),
-			wantAll: []string{"verbatim", "oom"},
+			wantAll: []string{"verbatim", "oom", "auditfuzzscript.go", "valid.yml", "maxdepth-node-search.yml"},
 		},
 		{
 			name: "row 14's target killed for memory recorded as timed out",
 			workflow: mutate(t, acceptedWorkflow,
 				`echo "fuzzing: ${pkg} ${name} was killed for memory" >> "${results}/limits.txt"`,
 				`echo "fuzzing: ${pkg} ${name} timed out" >> "${results}/limits.txt"`),
-			wantAll: []string{"verbatim", "was killed for memory"},
+			wantAll: []string{"verbatim", "was killed for memory", "auditfuzzscript.go", "valid.yml", "maxdepth-node-search.yml"},
 		},
 		{
 			name: "row 14's never-started target without its docker start failed limits line",
@@ -5589,27 +5604,27 @@ func TestAuditWorkflow(t *testing.T) {
 			name: "row 14's quote-split secs printf -v past the gate",
 			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopNext,
 				"            printf -v 's''ecs' '%s' 9000\n"+auditFuzzLoopNext),
-			wantAll: []string{"verbatim", "printf -v 's''ecs' '%s' 9000"},
+			wantAll: []string{"verbatim", "printf -v 's''ecs' '%s' 9000", "auditfuzzscript.go", "valid.yml", "maxdepth-node-search.yml"},
 		},
 		{
 			name: "row 14's quote-split SECONDS printf -v before the loop",
 			workflow: mutate(t, acceptedWorkflow,
 				"          while read -r action secs pkg name; do\n",
 				"          printf -v 'SEC''ONDS' '%s' 0\n          while read -r action secs pkg name; do\n"),
-			wantAll: []string{"verbatim", "printf -v 'SEC''ONDS' '%s' 0"},
+			wantAll: []string{"verbatim", "printf -v 'SEC''ONDS' '%s' 0", "auditfuzzscript.go", "valid.yml", "maxdepth-node-search.yml"},
 		},
 		{
 			name: "row 14's redirected quote-split eval of SECONDS past the gate",
 			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopNext,
 				"            >/dev/null eval 'SECO''NDS=0'\n"+auditFuzzLoopNext),
-			wantAll: []string{"verbatim", ">/dev/null eval 'SECO''NDS=0'"},
+			wantAll: []string{"verbatim", ">/dev/null eval 'SECO''NDS=0'", "auditfuzzscript.go", "valid.yml", "maxdepth-node-search.yml"},
 		},
 		{
 			name: "row 14's quote-split nameref to SECONDS before the loop",
 			workflow: mutate(t, acceptedWorkflow,
 				"          while read -r action secs pkg name; do\n",
 				"          declare -n n='SEC''ONDS'\n          while read -r action secs pkg name; do\n"),
-			wantAll: []string{"verbatim", "declare -n n='SEC''ONDS'"},
+			wantAll: []string{"verbatim", "declare -n n='SEC''ONDS'", "auditfuzzscript.go", "valid.yml", "maxdepth-node-search.yml"},
 		},
 		{
 			name: "row 14's quote-split arithmetically expanded SECONDS reset before the loop",
@@ -5620,14 +5635,104 @@ func TestAuditWorkflow(t *testing.T) {
 				return mutate(t, doc, auditFuzzLoopNext,
 					"            : \"$((reset))\"\n"+auditFuzzLoopNext)
 			}(),
-			wantAll: []string{"verbatim", "reset='SEC''ONDS=0'"},
+			wantAll: []string{"verbatim", "reset='SEC''ONDS=0'", "auditfuzzscript.go", "valid.yml", "maxdepth-node-search.yml"},
 		},
 		{
 			name: "row 14's fuzz step with two spaces inside one line",
 			workflow: mutate(t, acceptedWorkflow,
 				`timeout -s KILL "$((secs + 120))s" docker start --attach`,
 				`timeout  -s KILL "$((secs + 120))s" docker start --attach`),
-			wantAll: []string{"verbatim", "timeout  -s KILL"},
+			wantAll: []string{"verbatim", "timeout  -s KILL", "auditfuzzscript.go", "valid.yml", "maxdepth-node-search.yml"},
+		},
+
+		// Round 9 of issue #1016: the environment around the verbatim pin is closed
+		// too - the step's env: names, the shell-startup names in every env:, and the
+		// job's GITHUB_ENV and GITHUB_PATH - and a blank line after a line
+		// continuation is refused, in the fuzz step and in any other step, while the
+		// verbatim message names its pin, its fixtures and the differing column of a
+		// long line.
+		{
+			name: "row 14's env: adding SECONDS",
+			workflow: mutate(t, acceptedWorkflow,
+				"          GOFLAGS: -mod=readonly\n          GOPROXY: \"off\"\n",
+				"          GOFLAGS: -mod=readonly\n          GOPROXY: \"off\"\n          SECONDS: \"-100000\"\n"),
+			wantAll: []string{"SECONDS"},
+		},
+		{
+			name: "row 14's env: adding BASH_ENV",
+			workflow: mutate(t, acceptedWorkflow,
+				"          GOFLAGS: -mod=readonly\n          GOPROXY: \"off\"\n",
+				"          GOFLAGS: -mod=readonly\n          GOPROXY: \"off\"\n          BASH_ENV: /tmp/x\n"),
+			wantAll: []string{"BASH_ENV"},
+		},
+		{
+			name: "another step's env: adding BASH_ENV",
+			workflow: mutate(t, acceptedWorkflow,
+				"      - name: Record the audited commit and the latest release tag\n        timeout-minutes: 5\n        env:\n",
+				"      - name: Record the audited commit and the latest release tag\n        timeout-minutes: 5\n        env:\n          BASH_ENV: /tmp/x\n"),
+			wantAll: []string{"BASH_ENV", "shell"},
+		},
+		{
+			name:     "the checks job's env: adding BASH_ENV",
+			workflow: mutate(t, acceptedWorkflow, auditChecksJobHead, auditChecksJobHead+"    env:\n      BASH_ENV: /tmp/x\n"),
+			wantAll:  []string{"BASH_ENV", "shell"},
+		},
+		{
+			name: "the workflow's top-level env: adding BASH_ENV",
+			workflow: mutate(t, acceptedWorkflow, "name: Scheduled security audit\n",
+				"name: Scheduled security audit\nenv:\n  BASH_ENV: /tmp/x\n"),
+			wantAll: []string{"BASH_ENV", "shell"},
+		},
+		{
+			name:     "a checks step's env: adding IFS",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesStepHead, auditGoModulesStepHead+"        env:\n          IFS: \":\"\n"),
+			wantAll:  []string{"IFS", "shell"},
+		},
+		{
+			name: "the checks job's Download the Go modules step appending SECONDS to GITHUB_ENV",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesRunHead,
+				auditGoModulesRunHead+"          echo \"SECONDS=-100000\" >> \"${GITHUB_ENV}\"\n"),
+			wantAll: []string{"GITHUB_ENV"},
+		},
+		{
+			name: "the checks job's Download the Go modules step appending BASH_ENV to GITHUB_ENV",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesRunHead,
+				auditGoModulesRunHead+"          echo \"BASH_ENV=${RUNNER_TEMP}/x.sh\" >> \"${GITHUB_ENV}\"\n"),
+			wantAll: []string{"GITHUB_ENV"},
+		},
+		{
+			name: "the checks job's Download the Go modules step appending to GITHUB_PATH",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesRunHead,
+				auditGoModulesRunHead+"          echo \"${RUNNER_TEMP}/bin\" >> \"${GITHUB_PATH}\"\n"),
+			wantAll: []string{"GITHUB_PATH"},
+		},
+		{
+			name: "row 14's fuzz step with a blank line after a line continuation differs from its verbatim pin",
+			workflow: mutate(t, acceptedWorkflow,
+				"              \"audit-fuzz:${GITHUB_RUN_ID}\" \\\n",
+				"              \"audit-fuzz:${GITHUB_RUN_ID}\" \\\n\n"),
+			wantAll: []string{"verbatim"},
+		},
+		{
+			name: "row 14's fuzz step with a blank line after a line continuation names the blank line",
+			workflow: mutate(t, acceptedWorkflow,
+				"              \"audit-fuzz:${GITHUB_RUN_ID}\" \\\n",
+				"              \"audit-fuzz:${GITHUB_RUN_ID}\" \\\n\n"),
+			wantAll: []string{"blank line"},
+		},
+		{
+			name: "another step with a blank line after a line continuation is refused",
+			workflow: mutate(t, acceptedWorkflow,
+				"            --source-ref \"refs/tags/${tag}\" \\\n"+auditVerifyFlagLine,
+				"            --source-ref \"refs/tags/${tag}\" \\\n\n"+auditVerifyFlagLine),
+			wantAll: []string{"blank line"},
+		},
+		{
+			name: "row 14's fuzz step with the long sh -c line's last bytes changed",
+			workflow: mutate(t, acceptedWorkflow,
+				`2> /dev/null; exit "${rc}"')`+"\" || rc=$?",
+				`2> /dev/null; exit 0')`+"\" || rc=$?"),
+			wantAll: []string{"verbatim", "auditfuzzscript.go", "valid.yml", "maxdepth-node-search.yml", "column", "exit 0"},
 		},
 		{
 			// A whole comment line is dropped from the script the check compares,

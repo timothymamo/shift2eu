@@ -1193,23 +1193,27 @@ jobs:
             rc=0
             t0="${SECONDS}"
             timeout -s KILL "$((secs + 120))s" docker start --attach "${cid}" > "${out}/targets/${n}-${name}.tar" 2> "${out}/targets/${n}-${name}.log" < /dev/null || rc=$?
+            elapsed=$((SECONDS - t0))
             echo "${rc}" > "${out}/targets/${n}-${name}.exit"
             timeout 1m docker inspect --format '{{.State.StartedAt}} {{.State.OOMKilled}}' "${cid}" > "${out}/targets/${n}-${name}.state" 2>/dev/null || true
             started=""
             oom=""
             read -r started oom < "${out}/targets/${n}-${name}.state" || true
-            if [ -z "${started}" ] || [ "${started}" = "0001-01-01T00:00:00Z" ]; then
+            if [ "${started}" = "0001-01-01T00:00:00Z" ]; then
               echo "fuzzing: ${pkg} ${name}: docker start failed with exit ${rc}" >> "${results}/limits.txt"
               tool_failed=1
             else
               ran_any=1
               ran_targets="${ran_targets} ${pkg} ${name} (${secs} seconds);"
               share_secs="${secs}"
+              if [ -z "${started}" ]; then
+                echo "fuzzing: ${pkg} ${name}: its state could not be read, exit ${rc}" >> "${results}/limits.txt"
+              fi
               if [ "${oom}" = "true" ]; then
                 echo "fuzzing: ${pkg} ${name} was killed for memory" >> "${results}/limits.txt"
               fi
             fi
-            if [ "${oom}" != "true" ] && { [ "${rc}" -eq 124 ] || { [ "${rc}" -eq 137 ] && [ "$((SECONDS - t0))" -ge "$((secs + 120))" ]; }; }; then
+            if [ "${oom}" != "true" ] && { [ "${rc}" -eq 124 ] || { [ "${started}" != "" ] && [ "${started}" != "0001-01-01T00:00:00Z" ] && [ "${rc}" -eq 137 ] && [ "${elapsed}" -ge "$((secs + 120))" ]; }; }; then
               timeout 1m docker kill "${cid}" > /dev/null 2>&1 || true
               echo "fuzzing: ${pkg} ${name} timed out after its ${secs} seconds of fuzzing and 120 more" >> "${results}/limits.txt"
             fi

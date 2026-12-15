@@ -905,12 +905,22 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 			t.Errorf("the %q step's line after t0=\"${SECONDS}\" is %q, want the start line %q: the clock is read just before the start (issue #1016)", auditFuzzStepName, next, wantStart)
 		}
 
-		wantBranch := "  if [ \"${oom}\" != \"true\" ] && { [ \"${rc}\" -eq 124 ] || { [ \"${rc}\" -eq 137 ] && [ \"$((SECONDS - t0))\" -ge \"$((secs + 120))\" ]; }; }; then\n" +
+		const wantElapsed = "elapsed=$((SECONDS - t0))"
+		if t0At+2 >= len(trimmed) || trimmed[t0At+2] != wantElapsed {
+			next := "the step's end"
+			if t0At+2 < len(trimmed) {
+				next = trimmed[t0At+2]
+			}
+
+			t.Errorf("the %q step's line after its docker start is %q, want %q: the elapsed time is read once right after the start, so a slow inspect cannot turn a non-OOM 137 into a timeout (issue #1016)", auditFuzzStepName, next, wantElapsed)
+		}
+
+		wantBranch := "  if [ \"${oom}\" != \"true\" ] && { [ \"${rc}\" -eq 124 ] || { [ \"${started}\" != \"\" ] && [ \"${started}\" != \"0001-01-01T00:00:00Z\" ] && [ \"${rc}\" -eq 137 ] && [ \"${elapsed}\" -ge \"$((secs + 120))\" ]; }; }; then\n" +
 			"    timeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
 			"    echo \"fuzzing: ${pkg} ${name} timed out after its ${secs} seconds of fuzzing and 120 more\" >> \"${results}/limits.txt\"\n" +
 			"  fi\n"
 		if !strings.Contains(script, wantBranch) {
-			t.Errorf("the %q step's start timeout branch differs from %q, want rc 124, or rc 137 past the elapsed time since t0, and no OOM kill, to kill the container and write the timed-out limits line: GNU coreutils timeout -s KILL exits 137, and a plain 137 is also an OOM kill under --memory 10g (issue #1016)", auditFuzzStepName, wantBranch)
+			t.Errorf("the %q step's start timeout branch differs from %q, want rc 124, or rc 137 past the elapsed time with a readable state and no OOM kill, to kill the container and write the timed-out limits line: GNU coreutils timeout -s KILL exits 137, and a plain 137 is also an OOM kill under --memory 10g (issue #1016)", auditFuzzStepName, wantBranch)
 		}
 	})
 
@@ -925,19 +935,22 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 		wantOutcome := "  started=\"\"\n" +
 			"  oom=\"\"\n" +
 			"  read -r started oom < \"${out}/targets/${n}-${name}.state\" || true\n" +
-			"  if [ -z \"${started}\" ] || [ \"${started}\" = \"0001-01-01T00:00:00Z\" ]; then\n" +
+			"  if [ \"${started}\" = \"0001-01-01T00:00:00Z\" ]; then\n" +
 			"    echo \"fuzzing: ${pkg} ${name}: docker start failed with exit ${rc}\" >> \"${results}/limits.txt\"\n" +
 			"    tool_failed=1\n" +
 			"  else\n" +
 			"    ran_any=1\n" +
 			"    ran_targets=\"${ran_targets} ${pkg} ${name} (${secs} seconds);\"\n" +
 			"    share_secs=\"${secs}\"\n" +
+			"    if [ -z \"${started}\" ]; then\n" +
+			"      echo \"fuzzing: ${pkg} ${name}: its state could not be read, exit ${rc}\" >> \"${results}/limits.txt\"\n" +
+			"    fi\n" +
 			"    if [ \"${oom}\" = \"true\" ]; then\n" +
 			"      echo \"fuzzing: ${pkg} ${name} was killed for memory\" >> \"${results}/limits.txt\"\n" +
 			"    fi\n" +
 			"  fi\n"
 		if !strings.Contains(script, wantOutcome) {
-			t.Errorf("the %q step's start outcome differs from %q, want a StartedAt of 0001-01-01T00:00:00Z or an empty or failed inspect recorded as docker start failed in the limits with tool_failed=1 and no ran_any, ran_targets or share_secs, and a container that started counted as ran with an OOM kill recorded as killed for memory (issue #1016)", auditFuzzStepName, wantOutcome)
+			t.Errorf("the %q step's start outcome differs from %q, want a StartedAt of 0001-01-01T00:00:00Z recorded as docker start failed in the limits with tool_failed=1 and no ran_any, ran_targets or share_secs, and an empty or unreadable state recorded as its state could not be read while counted as ran with an OOM kill recorded as killed for memory (issue #1016)", auditFuzzStepName, wantOutcome)
 		}
 
 		if strings.Contains(script, `if [ "${rc}" -eq 125 ]; then`) {
@@ -962,13 +975,18 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 			trimmedCode[i] = strings.TrimSpace(line)
 		}
 
-		exitAt := slices.Index(trimmedCode, `echo "${rc}" > "${out}/targets/${n}-${name}.exit"`)
+		elapsedAt := slices.Index(trimmedCode, "elapsed=$((SECONDS - t0))")
+		if elapsedAt < 0 {
+			// Until the elapsed line lands, fall back to the exit line so the
+			// outcome cases still show what the state and timeout records miss.
+			elapsedAt = slices.Index(trimmedCode, `echo "${rc}" > "${out}/targets/${n}-${name}.exit"`)
+		}
 		rmAt := slices.Index(trimmedCode, `timeout 1m docker rm -f "${cid}" > /dev/null || true`)
-		if exitAt < 0 || rmAt <= exitAt {
-			t.Fatalf("the %q step holds no start outcome between its target exit file and its docker rm, want the state read, never-started, OOM and timeout records between them (issue #1016)", auditFuzzStepName)
+		if elapsedAt < 0 || rmAt <= elapsedAt {
+			t.Fatalf("the %q step holds no start outcome between its elapsed time and its docker rm, want the state read, never-started, unreadable-state, OOM and timeout records between them (issue #1016)", auditFuzzStepName)
 		}
 
-		block := strings.Join(code[exitAt+1:rmAt], "\n")
+		block := strings.Join(code[elapsedAt:rmAt], "\n")
 		bash := auditBash(t)
 
 		for _, tc := range []struct {
@@ -977,6 +995,7 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 			inspectRC     int
 			rc            int
 			seconds       int
+			inspectDelay  int
 			wantRan       string
 			wantToolFail  string
 			wantRanTarget bool
@@ -999,7 +1018,13 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 			},
 			{
 				name:  "an rc 137 short of the deadline is no timeout",
-				state: "2026-01-01T00:00:00Z false", rc: 137, seconds: 419,
+				state: "2026-01-01T00:00:00Z false", rc: 137, seconds: 400,
+				wantRan: "1", wantToolFail: "0", wantRanTarget: true,
+				notLimits: []string{"timed out after", "was killed for memory"},
+			},
+			{
+				name:  "an rc 137 past the elapsed deadline only after a slow inspect is no timeout",
+				state: "2026-01-01T00:00:00Z false", rc: 137, seconds: 400, inspectDelay: 100,
 				wantRan: "1", wantToolFail: "0", wantRanTarget: true,
 				notLimits: []string{"timed out after", "was killed for memory"},
 			},
@@ -1014,28 +1039,42 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 				name:  "a finding is a target that ran",
 				state: "2026-01-01T00:00:00Z false", rc: 1, seconds: 10,
 				wantRan: "1", wantToolFail: "0", wantRanTarget: true,
-				notLimits: []string{"timed out after", "was killed for memory", "docker start failed"},
+				notLimits: []string{"timed out after", "was killed for memory", "docker start failed", "its state could not be read"},
 			},
 			{
 				name:  "a zero StartedAt is a start failure that is no run",
 				state: "0001-01-01T00:00:00Z false", rc: 1, seconds: 10,
 				wantRan: "0", wantToolFail: "1",
 				wantLimits: []string{"fuzzing: internal/fuzz/pkg00 FuzzTarget00: docker start failed with exit 1"},
-				notLimits:  []string{"timed out after"},
+				notLimits:  []string{"timed out after", "its state could not be read"},
 			},
 			{
-				name:  "an empty inspect is a start failure that is no run",
+				name:  "an empty inspect is a target that ran whose state could not be read",
 				state: "", rc: 1, seconds: 10,
-				wantRan: "0", wantToolFail: "1",
-				wantLimits: []string{"fuzzing: internal/fuzz/pkg00 FuzzTarget00: docker start failed with exit 1"},
-				notLimits:  []string{"timed out after"},
+				wantRan: "1", wantToolFail: "0", wantRanTarget: true,
+				wantLimits: []string{"fuzzing: internal/fuzz/pkg00 FuzzTarget00: its state could not be read, exit 1"},
+				notLimits:  []string{"timed out after", "was killed for memory", "docker start failed"},
 			},
 			{
-				name:  "a failed inspect is a start failure that is no run",
+				name:  "a failed inspect is a target that ran whose state could not be read",
 				state: "", inspectRC: 1, rc: 1, seconds: 10,
-				wantRan: "0", wantToolFail: "1",
-				wantLimits: []string{"fuzzing: internal/fuzz/pkg00 FuzzTarget00: docker start failed with exit 1"},
-				notLimits:  []string{"timed out after"},
+				wantRan: "1", wantToolFail: "0", wantRanTarget: true,
+				wantLimits: []string{"fuzzing: internal/fuzz/pkg00 FuzzTarget00: its state could not be read, exit 1"},
+				notLimits:  []string{"timed out after", "was killed for memory", "docker start failed"},
+			},
+			{
+				name:  "an empty state is never a timeout on rc 137",
+				state: "", rc: 137, seconds: 440,
+				wantRan: "1", wantToolFail: "0", wantRanTarget: true,
+				wantLimits: []string{"fuzzing: internal/fuzz/pkg00 FuzzTarget00: its state could not be read, exit 137"},
+				notLimits:  []string{"timed out after", "was killed for memory", "docker start failed"},
+			},
+			{
+				name:  "an empty state on rc 124 is still a timeout",
+				state: "", rc: 124, seconds: 10,
+				wantRan: "1", wantToolFail: "0", wantRanTarget: true,
+				wantLimits: []string{"fuzzing: internal/fuzz/pkg00 FuzzTarget00: its state could not be read, exit 124", "timed out after its 300 seconds of fuzzing and 120 more"},
+				notLimits:  []string{"was killed for memory", "docker start failed"},
 			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -1057,8 +1096,9 @@ n=1
 cid=cid
 secs=300
 rc=%d
-t0=0
+unset SECONDS
 SECONDS=%d
+t0=0
 tool_failed=0
 ran_any=0
 ran_targets=""
@@ -1066,13 +1106,13 @@ share_secs=0
 state=%s
 timeout() {
   case "$*" in
-    *"docker inspect"*) printf '%%s' "${state}"; return %d ;;
+    *"docker inspect"*) printf '%%s' "${state}"; SECONDS=$((SECONDS + %d)); return %d ;;
   esac
   return 0
 }
 %s
 printf 'ran_any=%%s\ntool_failed=%%s\nran_targets=%%s\nshare_secs=%%s\n' "${ran_any}" "${tool_failed}" "${ran_targets}" "${share_secs}"
-`, strconv.Quote(results), strconv.Quote(out), tc.rc, tc.seconds, strconv.Quote(tc.state), tc.inspectRC, block)
+`, strconv.Quote(results), strconv.Quote(out), tc.rc, tc.seconds, strconv.Quote(tc.state), tc.inspectDelay, tc.inspectRC, block)
 
 				var stdout, stderr bytes.Buffer
 
