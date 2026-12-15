@@ -4240,11 +4240,17 @@ which the container is killed and removed.
     Bash arithmetic evaluates a variable's text as an expression, so the plan's own output is not
     trusted to be a number where the gate adds it.
   - **Each target.** Its container gets `--env FUZZ_TIME="<seconds>s"` and runs
-    `-fuzztime "${FUZZ_TIME}"`; its `docker start` runs under `timeout "$((secs + 120))s"`, 2 minutes
-    past its fuzzing for the build and the crash inputs' tar stream, with `--sig-proxy=false`: with the
-    proxy on, `timeout`'s SIGTERM goes on to the container's `sh`, which as PID 1 ignores it, so the CLI
-    may not end; with it off the CLI ends, its exit is 124, and the existing `docker kill` stops the
-    container.
+    `-fuzztime "${FUZZ_TIME}"`; its `docker start --attach` runs under
+    `timeout -s KILL "$((secs + 120))s"`, 2 minutes past its fuzzing for the build and the crash
+    inputs' tar stream. An attached `docker start` without a TTY forwards a SIGTERM to the container's
+    `sh`, which as PID 1 ignores it, so under a plain `timeout` the CLI may not end; SIGKILL ends the CLI
+    at the deadline, `timeout` still exits 124, and the existing `docker kill` stops the container. No
+    seconds are added to the gate's 420. *Corrected in round 6 of issue #1016 (the reviewer's
+    finding):* rounds 2 to 5 spelled the start `docker start --sig-proxy=false --attach`, but
+    `docker start` has no `--sig-proxy` flag (only `docker run` and `docker attach` take it), so every
+    target's start failed at once with `unknown flag`, was counted as a target that ran, and the run
+    reported fuzzing that never happened. The check refuses `--sig-proxy` on any `docker start`, and
+    wants the fuzz start under `timeout -s KILL`.
   - **The time gate**, in place of the 25-minute loop budget: a target starts only while
     `SECONDS + 1 + secs + 420 < 2640`. Its 420 seconds are the target's create (120), its start's
     overhead (120), its kill (60), its rm (60) and the image's removal after the loop (60); the 1 is
@@ -4273,18 +4279,27 @@ which the container is killed and removed.
     defines, in any form (`name() {`, `name () {`, a one-line `name() { ...; }`, `function name {`,
     nested definitions included), whatever it writes (round 5, the reviewer's A to E: a heuristic
     exemption for any function declaring `secs` local let a write before the `local`, a `local` in a
-    nested function or an untaken branch, a mis-indented `}` and a nested writer through). The one
-    function exempt from the `secs` check is `fuzz_plan`, by name and shape: its first body line is its
-    `local` line naming `secs`, and its body defines no function; one of another shape, and a function
-    with no closing `}` at its own indentation, are refused. Spellings such as `secs=`,
+    nested function or an untaken branch, a mis-indented `}` and a nested writer through). A function's
+    name is any name bash takes outside POSIX mode, hyphenated ones such as `helper-x` included, and a
+    call is any occurrence of the name no name character extends, so one attached to a redirection
+    (`note>/dev/null`), quoted (`'note'`, `"note"`) or escaped (`\note`) is one (round 6, the
+    reviewer's findings); both err wide. A `trap` anywhere in the step whose line names a step function
+    is refused, since its action runs on a signal, `DEBUG`, `RETURN` or `ERR`, past the gate (round 6,
+    the auditor's L1). The one function exempt from the `secs` check is `fuzz_plan`, by name and shape:
+    its first body line is its `local` line naming `secs`, and its body defines no function; one of
+    another shape, and a function with no closing `}` at its own indentation, are refused, and inside
+    its exempt body a `declare`, `typeset` or `local` whose flags hold `-g` (`-g`, `-gi`, ...) is
+    refused, since it writes the global (round 6, the auditor's L1). Spellings such as `secs=`,
     `(( secs = ... ))`, `let`, `printf -v`, `read`, `declare`, `for secs in`, `SECONDS=0` or
     `SECONDS=$((SECONDS - 600))` are refused alike (round 3, the auditor's L1). The check reads the
     step without its whole comment lines, so a comment line naming either is not seen; a trailing
     comment is refused by the run check on its own. It joins a backslash-newline continuation as bash
     does, removing it outright, so `SECO\` and `NDS=0` on the next line read `SECONDS=0` (round 4, the
     auditor's F1); the join errs wide, since bash leaves a backslash-newline inside single quotes or
-    after an escaped backslash, which only makes the check see more. The scan is textual: indirection, such as a nameref, a dynamically built name or
-    `eval "$cmd"`, is outside the check.
+    after an escaped backslash, which only makes the check see more. The textual check covers
+    assignments, `let`, `printf -v`, `read`, `declare`, `for ... in`, function calls in the loop and
+    `trap` actions that name a step function. The scan is textual: indirection, such as a nameref, a
+    dynamically built name or `eval "$cmd"`, is outside the check.
   - **A known limit.** A target the gate stops is skipped, never shortened to the time left. With one
     target (N = 1, 1500 seconds) the gate starts it only while `SECONDS` is below 719, so a staging
     of 719 seconds or more, though under its own timeouts, skips the only target and the run records
@@ -4293,8 +4308,12 @@ which the container is killed and removed.
   - **The limits.** One line per target the rotation leaves out (`fuzzing: <pkg> <name> not run this
     run, left out by the rotation ...`), one per target the gate stops (`fuzzing: the step's 45 minutes
     ran out before <pkg> <name>`), and one that states the share and names every target that ran with
-    its seconds. `fuzzing tool-failed` is still recorded only when no target ran; a plan that fails is a
-    limits line and runs no target, so it ends in that record. The not-run vocabulary is unchanged.
+    its seconds. Fuzzing is recorded as not run only when no target ran: `fuzzing timed-out` when the
+    time gate stopped a target (the gate's branch sets `gated_out=1`, `gated_out=0` before the loop),
+    since the step's time ran out, and `fuzzing tool-failed` otherwise (round 6, the auditor's L2); a
+    plan that fails is a limits line and runs no target, so it ends in `tool-failed`. The check refuses
+    a gate branch without `gated_out=1` and a gate-stopped record other than `timed-out`. The not-run
+    vocabulary is unchanged.
 
 **To be checked on the first run** (runbook step 8), besides 5b's list: that cosign v3's
 `verify-attestation` reads the attestations `actions/attest` pushed as OCI referrers (`gh attestation
