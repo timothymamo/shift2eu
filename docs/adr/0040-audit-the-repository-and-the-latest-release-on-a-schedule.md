@@ -4253,6 +4253,8 @@ which the container is killed and removed.
     `rc 124`, or `rc 137` with `SECONDS - t0` at or past the start's `secs + 120`: that branch runs the
     `docker kill` and writes the "timed out after its N seconds of fuzzing and 120 more" limits line,
     while a 137 short of the deadline is an OOM kill, a target that ran, whose `.exit` file records it.
+    *(History, superseded by rounds 8 to 10 below: an OOM kill is read from the container's state, never
+    from the exit, and a 137 short of the deadline with no OOM kill writes a limits line of its own.)*
     Round 7 took docker's own failure to start as rc 125. *Corrected in round 8 of issue #1016 (the
     auditor's F3):* `docker start --attach` exits 1, not 125, when docker cannot start the container
     (the CLI returns the daemon's error, and its main exits 1 for an error that is no status error), so
@@ -4275,7 +4277,12 @@ which the container is killed and removed.
     deadline; }`. *Amended in round 9 (the auditor's F5):* the elapsed time is taken once, on the line
     right after the start (`elapsed=$((SECONDS - t0))`), and the branch reads `${elapsed}`, so an
     inspect that is slow (up to its minute) cannot turn a 137 short of the deadline, an OOM kill, into
-    a timeout. The check wants the inspect,
+    a timeout. *Amended in round 10 (the auditor's N2):* a 137 short of the deadline with a readable
+    `StartedAt` and no OOM kill, a kill from outside the step's timeouts, writes `fuzzing: <pkg> <name>
+    was killed (exit 137) before its deadline` in the limits and still counts as a target that ran. Its
+    test reads the gate's variable as `$(( ${secs} + 120 ))`, the one spelling of `secs` in arithmetic
+    the gate's check reads as a plain read (shellcheck's SC2004 dismissed on the line above it). The
+    check wants the inspect,
     the read and the never-started branch with its "docker start failed" limits line and
     `tool_failed=1` right after the start's exit (`startOutcome`). A create that failed sets
     `tool_failed=1` before its `continue`. The step's end records fuzzing as not run only when no
@@ -4354,7 +4361,8 @@ which the container is killed and removed.
   - **The verbatim pin is the bound.** *Amended in round 8 of issue #1016:* round 7's review again met
     bash spellings the textual scan misses, and a pattern scan of bash is no bound. The check now pins
     the fuzz step's whole `run:` script verbatim (`auditFuzzScript`, `verbatimScript`): its whole
-    comment lines and blank lines are dropped and its YAML base indentation removed, and every other
+    comment lines and blank lines are dropped, except a blank line right after a `\` line, which is
+    kept (round 9, E3, below), and its YAML base indentation removed, and every other
     character must match, relative indentation and whitespace inside a line included. Any edit to the
     step's code therefore needs the same edit to the check's constant, in the same pull request, where
     review sees it; a comment may change freely. The refusal says "verbatim" and names the first line
@@ -4371,7 +4379,7 @@ which the container is killed and removed.
     job's and the workflow's `env:` (E1); the checks job naming `$GITHUB_ENV` and `$GITHUB_PATH` only
     on its four pinned lines (`gomod_go`, go.mod's Go's `bin` first on PATH, `GOTOOLCHAIN=local`, and
     the pinned tools' directory), since a line appended to either sets every later step's environment
-    or PATH (E2); and a blank line after a `\` line refused in every `run:` script and kept by the pin
+    or PATH (E2; narrowed in round 10, below); and a blank line after a `\` line refused in every `run:` script and kept by the pin
     (E3), since the blank line ends the command the `\` continues, where a pin that drops blank lines
     would see one command. The textual checks (the gate and its scans of `secs` and
     `SECONDS`, the refusal of `trap`, `eval`, `source` and `.`, the function and call scans, the
@@ -4383,6 +4391,29 @@ which the container is killed and removed.
     word followed by `()` or a quoted `;` inside a string, such as a limits message, reads as a
     definition or a call, and its refusal says the name may come from text inside a string (the
     auditor's F4, the reviewer's finding 4).
+  - **Where the bound ends.** *Added in round 10 of issue #1016, the last round that widens the
+    check:* round 9's review reached the fuzz step through the checks job's earlier steps, by a
+    `$GITHUB_ENV` write that does not spell the name (`v=GITHUB_; v="${v}ENV"; ... >> "${!v}"`, or the
+    runner's own file under `"${RUNNER_TEMP}"/_runner_file_commands/`) and by a program planted in the
+    pinned tools' directory, `${RUNNER_TEMP}/bin`, which is first on PATH (`cp /bin/true
+    "${bin}/timeout"`). The check now refuses, on any checks job line, `_runner_file_commands`, an
+    indirect expansion (`${!`) and any `GITHUB_` name beyond the seven the job uses (`GITHUB_ENV`,
+    `GITHUB_PATH`, `GITHUB_SHA`, `GITHUB_REPOSITORY`, `GITHUB_RUN_ID`, `GITHUB_RUN_NUMBER`,
+    `GITHUB_WORKSPACE`) (H1); it pins `bin="${RUNNER_TEMP}/bin"` and refuses every line naming the
+    directory (`$bin`, `${bin}`, `bin=`, `"${RUNNER_TEMP}"/bin`, ...) other than its listed lines (the
+    pin, its mkdir, each pinned tool's extract by its member or install, the PATH line, each run of a
+    tool by its path, and the binary scan's own local `bin`), and any write there of a program named
+    like a command word of the fuzz step's script (H2). The fuzz step still calls its tools by bare
+    name (H3). This is where the bound ends. **Inside it**, held by the check: the fuzz step's own
+    script, verbatim; its `env:` names; the shell-startup names, refused in every `env:`; the closed
+    job, top-level and step keys and the closed step list; and, as textual defence in depth, the
+    checks job's `$GITHUB_ENV` and `$GITHUB_PATH` lines and its `${bin}` lines (H1, H2), which a
+    spelling the scan does not read (a `cd` then a relative path, a name built at run time) still
+    passes. **Outside it, and trusted**, bounded only by review of the workflow file: the checks job's
+    earlier `run:` scripts beyond those rules and the runner state they can write (such as
+    `~/.docker/config.json`, `.git/config` or any file under `RUNNER_TEMP`), the pinned actions' code,
+    and the runner image. A later review that finds a route beyond this stated end is recorded as
+    residual risk, not chased further in issue #1016.
   - **A known limit.** A target the gate stops is skipped, never shortened to the time left. With one
     target (N = 1, 1500 seconds) the gate starts it only while `SECONDS` is below 659, so a staging
     of 659 seconds or more, though under its own timeouts, skips the only target and the run records
