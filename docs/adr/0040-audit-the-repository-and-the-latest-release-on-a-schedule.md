@@ -4399,19 +4399,26 @@ which the container is killed and removed.
     "${bin}/timeout"`). The check now refuses, on any checks job line, `_runner_file_commands`, an
     indirect expansion (`${!`) and any `GITHUB_` name beyond the seven the job uses (`GITHUB_ENV`,
     `GITHUB_PATH`, `GITHUB_SHA`, `GITHUB_REPOSITORY`, `GITHUB_RUN_ID`, `GITHUB_RUN_NUMBER`,
-    `GITHUB_WORKSPACE`) (H1); it pins `bin="${RUNNER_TEMP}/bin"` and refuses every line naming the
+    `GITHUB_WORKSPACE`) (H1); it allows only `bin="${RUNNER_TEMP}/bin"` as the assignment to `bin`
+    (it does not require it) and refuses every line naming the
     directory (`$bin`, `${bin}`, `bin=`, `"${RUNNER_TEMP}"/bin`, ...) other than its listed lines (the
     pin, its mkdir, each pinned tool's extract by its member or install, the PATH line, each run of a
     tool by its path, and the binary scan's own local `bin`), and any write there of a program named
-    like a command word of the fuzz step's script (H2). The fuzz step still calls its tools by bare
+    like a command word of the fuzz step's script, the command a `timeout` runs among them (`docker`)
+    (H2). The fuzz step still calls its tools by bare
     name (H3). This is where the bound ends. **Inside it**, held by the check: the fuzz step's own
     script, verbatim; its `env:` names; the shell-startup names, refused in every `env:`; the closed
     job, top-level and step keys and the closed step list; and, as textual defence in depth, the
     checks job's `$GITHUB_ENV` and `$GITHUB_PATH` lines and its `${bin}` lines (H1, H2), which a
-    spelling the scan does not read (a `cd` then a relative path, a name built at run time) still
-    passes. **Outside it, and trusted**, bounded only by review of the workflow file: the checks job's
+    spelling the scan does not read still passes: H1 and H2 read each physical line as written, so a
+    `cd` then a relative path, a name built at run time, a `\` line continuation or quotes splitting a
+    name (`"${GITHU\` then `B_ENV}"` on the next line, `GITHUB""_ENV`, `"${RUNNER_TEMP}"/\` then
+    `bin/timeout`), a parameter-expansion spelling of `RUNNER_TEMP` (`${RUNNER_TEMP%/}`,
+    `${RUNNER_TEMP:-x}`) and an alias variable (`b="${RUNNER_TEMP}"; ... "${b}/bin/..."`) all pass.
+    **Outside it, and trusted**, bounded only by review of the workflow file: the checks job's
     earlier `run:` scripts beyond those rules and the runner state they can write (such as
-    `~/.docker/config.json`, `.git/config` or any file under `RUNNER_TEMP`), the pinned actions' code,
+    `~/.docker/config.json`, `.git/config`, any file under `RUNNER_TEMP`, or the Go toolchain's bin,
+    `${goroot}/bin`, which the setup step puts on PATH), the pinned actions' code,
     and the runner image. A later review that finds a route beyond this stated end is recorded as
     residual risk, not chased further in issue #1016.
   - **A known limit.** A target the gate stops is skipped, never shortened to the time left. With one
@@ -4428,7 +4435,9 @@ which the container is killed and removed.
     whose state's `StartedAt` is the zero time), since the step's time ran out, and `fuzzing
     tool-failed` otherwise (round 6, the auditor's L2; rounds 7 to 9). A target whose state could not
     be read writes `fuzzing: <pkg> <name>: its state could not be read, exit <rc>` and counts as ran
-    (round 9). A plan that fails is a limits line and empties the plan file (`: > "${out}/plan.txt"`),
+    (round 9). A target killed short of its deadline (a 137 with a readable `StartedAt` and no OOM
+    kill) writes `fuzzing: <pkg> <name> was killed (exit 137) before its deadline` and counts as ran
+    (round 10). A plan that fails is a limits line and empties the plan file (`: > "${out}/plan.txt"`),
     so the loop runs no line the plan wrote before it failed, no target runs and the run ends in
     `tool-failed`. The check refuses a gate branch without `gated_out=1`, a gate-stopped record other
     than `timed-out` or under a condition without `tool_failed`, a start's outcome other than the
