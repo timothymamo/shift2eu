@@ -2936,12 +2936,13 @@ prefix close them, and two patterns are appended, `patterns[85]` and `patterns[8
 
 - the option and operand reading of the prefix above, in `patterns[82]` and `[84]`;
 - `patterns[85]`, after `git`'s prefix: an option word of git's own that opens with a quote, a backslash or `$`
-  before its dash, or that holds a quote or a backslash before any `=` (`git '-C' /w`, `git "-c" ...`,
-  `git -c'' ...`, `git -c" "alias...`, `git '--git-dir=/w/.git' ...`); and, after the verb `branch`, `push`,
+  before its dash, or that holds a quote or a backslash anywhere up to its first `=`, or anywhere in a word with
+  no `=` (`git '-C' /w`, `git "-c" ...`, `git -c'' ...`, `git -c" "alias...`, `git '--git-dir=/w/.git' ...`,
+  `git -C"$W" status`, `git -c"core.pager=cat" log`); and, after the verb `branch`, `push`,
   `fetch`, `pull`, `tag`, `switch`, `checkout` or `stash` (quoted inside too) and up to eight words, a word of
   the same kind (`git branch -q''D x`, `git branch -q\D x`, `git branch --f''orce`, `git push origin --d''elete
   x`, `git tag -f''d v1`, `git switch -q''C`, `git branch ''$'-D' x`). Normal work writes no quote inside an option
-  word before its `=`, and a value after it stays allowed (`git branch --format='%(refname)'`,
+  word up to its `=`, and a quoted value after the `=` stays allowed (`git branch --format='%(refname)'`,
   `git push --push-option='ci.skip'`);
 - in `patterns[84]`: `stash pop` and `stash branch` beside `drop` and `clear` (the stash stack is shared by every
   worktree: use `git stash apply <sha>`); `filter-branch`, `send-pack`, `fast-import` and `replace` as verbs;
@@ -2982,14 +2983,20 @@ with `--mirror`'s or `--prune`'s abbreviation in a dry run (`git push --mi --dry
 `$` between the letters of a refused word that bash would expand (`git bran$x`); a word opening with `$` after
 `git worktree`, `remote` or `reflog` (`git worktree $'list'`); a `:` in a fetch option's value
 (`git fetch --filter=blob:none origin`, `--filter=tree:0`), read as a `<src>:<dst>` refspec; `git stash -m drop`,
-a message after `-m` without `push`: write `git stash push -m drop`; every `git stash pop` and `stash branch`:
-use `git stash apply <sha>`; an option word of git's own with a quote or a backslash before its `=`
-(`git -C"$W" status`: write `git -C "$W" status`); after `branch`, `push`, `fetch`, `pull`, `tag`, `switch`,
+a message after `-m` without `push`: write `git stash push -m drop`; an option word of git's own that opens with
+a quote, a backslash or `$` before its dash, or holds a quote or a backslash anywhere up to its first `=` (or
+anywhere in a word with no `=`) (`git -C"$W" status`: write `git -C "$W" status`; `git -c"core.pager=cat" log`:
+write `git -c core.pager=cat log`); after `branch`, `push`, `fetch`, `pull`, `tag`, `switch`,
 `checkout` or `stash`, such an option word up to eight words on (`git tag -a v1 -m'msg'`,
 `git stash push -m"wip"`: write the value as a word of its own), a piece of a quoted operand with a blank whose
-later piece opens with a dash and holds a quote included; an assignment to `GIT_CONFIG_PARAMETERS`,
-`GIT_CONFIG_COUNT` or `GIT_CONFIG_KEY_<n>` written as text (`rg 'GIT_CONFIG_COUNT='`: search with the grep tool);
-and `HOME=` before any `git` word in the same command (`HOME=/tmp git status`).
+later piece opens with a dash and holds a quote included, and a quoted value written as its own word that opens
+with a dash (`git tag --sort '-v:refname'`, `git tag -l --sort '-v:refname'`,
+`git branch --format '-%(refname)'`): write the value attached to its `=` (`--sort=-v:refname`); an assignment
+to `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT` or `GIT_CONFIG_KEY_<n>` written as text (`rg 'GIT_CONFIG_COUNT='`:
+search with the grep tool), inside a commit message too (`git commit -m "docs: note GIT_CONFIG_COUNT= and HOME=
+before git"`: write the message with `git commit -F`); and `HOME=` before any `git` word in the same command
+(`HOME=/tmp git status`), a quoted `git` word of another program included (`HOME=/tmp echo "git status"`).
+`git stash pop` and `stash branch` are intended refusals, not false ones (`patterns[84]` above).
 
 What stays out of reach, as for every pattern of this list: a verb or option held in a variable, `eval`, more than
 eight words before the branch option or eight options before the verb, a write made by a program the tester writes,
@@ -3006,7 +3013,9 @@ expansion inside a word (`git bran${x}ch -D x`, `make work${x}tree`, `git push -
 backslash-newline line continuation inside or between the words; a ninth option before the verb, a ninth word
 before the refused option, or an operand with more than eight quoted or escaped pieces; a verb read from standard
 input (`echo branch -D x | xargs git`); `HOME` or a `GIT_CONFIG_*` variable set by an earlier command
-(`export HOME=.scratch; git x`) or through a wrapper the `HOME=` arm does not read past `;`; and an option word that
+(`export HOME=.scratch; git x`), a plain `HOME=` assignment as its own command in the same line included
+(`HOME=/tmp/h; git x`, `HOME=/tmp/h && git x`; refusing every `HOME=` would also refuse `grep -n "HOME=" Makefile`,
+normal tester work), or through a wrapper the `HOME=` arm does not read past `;`; and an option word that
 opens with a dash and then expands a variable (`git -C$dir branch -D x` is read, `git -$opt x` is not). The sandbox
 and the maintainer's review remain the gate.
 

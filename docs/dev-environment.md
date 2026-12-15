@@ -2466,8 +2466,9 @@ allowed), `git repack`, `maintenance`, `pack-refs`, `prune-packed`, `filter-bran
 `replace`, a `git -c` or `--config-env` of an `alias.*`, `include.*` or `includeIf.*` key, an assignment to
 `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT` or `GIT_CONFIG_KEY_<n>`, `HOME=` before a `git` word, and
 `make worktree` (`gmake` too), each with quotes, backslashes or `$'...'` inside its words too
-(`git br''anch -D x`, `git branch $'-D' x`, `git ''$'gc'`), an option word of git's own holding a quote or a
-backslash before its `=` (`git '-C' /w ...`, `git -c'' ...`), and, after `branch`, `push`, `fetch`, `pull`,
+(`git br''anch -D x`, `git branch $'-D' x`, `git ''$'gc'`), an option word of git's own opening with a quote, a
+backslash or `$` before its dash or holding a quote or a backslash anywhere up to its first `=` (anywhere in a word
+with no `=`: `git '-C' /w ...`, `git -c'' ...`, `git -C"$W" status`), and, after `branch`, `push`, `fetch`, `pull`,
 `tag`, `switch`, `checkout` or `stash`, an option word of that kind (`git branch -q''D x`,
 `git push origin --d''elete x`), which the shared list now refuses for the tester too (issue #1021),
 and a file tool call on a path
