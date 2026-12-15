@@ -57,7 +57,8 @@ the GoReleaser release run, the signed image and the site's deploy.
    A 403 on any of these reads is a maintainer check you could not make: say so in the report and go on.
    **The scheduled audit's secrets** (PRD #175, ADR 0040) are checked the same way. The `security-audit`
    environment holds the audit App's key and client ID, the model and publish steps' age key pairs, the
-   fingerprint key and the Claude Code token the model step runs on:
+   fingerprint key, the Claude Code token the model step runs on, and the secrets reader App's key and
+   client ID (issue #1000):
    - `gh api repos/{owner}/{repo}/environments/security-audit` must show
      `deployment_branch_policy.custom_branch_policies` `true` and `protected_branches` `false`, and
      `protection_rules` with no `required_reviewers`, since the audit runs unattended;
@@ -66,14 +67,14 @@ the GoReleaser release run, the signed image and the site's deploy.
      the audit's keys;
    - `gh api repos/{owner}/{repo}/environments/security-audit/secrets --jq '.secrets[].name'` must list
      `AUDIT_APP_PRIVATE_KEY`, `AUDIT_MODEL_PRIVATE_KEY`, `AUDIT_PUBLISH_PRIVATE_KEY`,
-     `AUDIT_FINGERPRINT_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`;
+     `AUDIT_FINGERPRINT_KEY`, `AUDIT_SECRETS_READER_PRIVATE_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`;
    - `gh api repos/{owner}/{repo}/environments/security-audit/variables --jq '.variables[].name'` must
-     list `AUDIT_APP_CLIENT_ID`, `AUDIT_MODEL_PUBLIC_KEY` and `AUDIT_PUBLISH_PUBLIC_KEY`, the age public
-     halves and the App's client ID (not secrets);
+     list `AUDIT_APP_CLIENT_ID`, `AUDIT_MODEL_PUBLIC_KEY`, `AUDIT_PUBLISH_PUBLIC_KEY` and
+     `AUDIT_SECRETS_READER_CLIENT_ID`, the age public halves and the two Apps' client IDs (not secrets);
    - the repository-level listings of the skill's step 2 (`actions/secrets` and `actions/variables`) must
      list none of `AUDIT_APP_PRIVATE_KEY`, `AUDIT_MODEL_PRIVATE_KEY`, `AUDIT_PUBLISH_PRIVATE_KEY`,
-     `AUDIT_FINGERPRINT_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`: a key at repository level
-     would reach every workflow.
+     `AUDIT_FINGERPRINT_KEY`, `AUDIT_SECRETS_READER_PRIVATE_KEY`, `AUDIT_SECRETS_READER_CLIENT_ID` or
+     `CLAUDE_CODE_OAUTH_TOKEN`: a key at repository level would reach every workflow.
    On a mismatch, report it and stop. A 403 on any of these reads is a maintainer check you could not
    make: say so in the report and go on.
    **The audit schedule's staleness check** (PRD #175 milestone 3, ADR 0040). GitHub disables a public
