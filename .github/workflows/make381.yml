@@ -27,7 +27,10 @@ on:
 permissions:
   contents: read
 
-# A newer push to a pull request cancels its superseded run; a run on main is never cancelled.
+# A newer push to a pull request cancels its superseded run; a run on main is never cancelled. With
+# cancel-in-progress false, though, a run on main still waiting for the running one is replaced by a
+# newer push's, so a middle push's range may get no run on main: its pull request and the weekly run
+# cover it.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -115,14 +118,15 @@ jobs:
           # the old path of a rename too. In a case pattern * crosses /, so the directory patterns match
           # nested files too. A file make reads by itself, makefile, GNUmakefile or Makefile in any case,
           # or an included *.mk, matches anywhere in the tree, its last component compared in lower case.
-          # test/devenv runs the dev/ scripts and reads infra/tofu.yaml, infra/site/ and go.mod.
+          # The directory and file patterns are compared in lower case too: on the maintainer's
+          # case-insensitive APFS, Dev/tofu.sh is dev/tofu.sh. test/devenv runs the dev/ scripts and reads infra/tofu.yaml, infra/site/ and go.mod.
           while IFS= read -r -d '' path || [ -n "$path" ]; do
             lower="${path,,}"
             matched=false
             case "${lower##*/}" in
               makefile | gnumakefile | *.mk) matched=true ;;
             esac
-            case "$path" in
+            case "$lower" in
               mk/* | test/devenv/* | dev/* | infra/tofu.yaml | infra/site/* | go.mod | .github/workflows/make381.yml)
                 matched=true
                 ;;

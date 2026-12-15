@@ -253,14 +253,14 @@ a directory under `internal/adapter` that has no deny entry of its own in `adapt
 or a file placed there directly, so a new adapter subtree cannot escape the rule. `test/lint`'s
 `TestAdaptersBuiltInCmdProbe` runs depguard alone, through the forbidigo probe harness, on a probe
 module that imports an adapter from each subtree, and each subtree's root, outside the composition roots, and runs with
-`SHIFT2EU_LINT_PROBES=require` in `make lint` and every lint-target matrix entry (since issue #1009,
-in CI's one `lint-rules` job instead: *Amended (issue #1009)*, below).
+`SHIFT2EU_LINT_PROBES=require` in `make lint` and, since issue #1009, in CI's one `lint-rules` job
+instead of every lint-target matrix entry (*Amended (issue #1009)*, below).
 
 *Amended (issue #1009):* `test/lint` depends on no release target, yet each of the eight lint-target
 entries ran it, the same probes eight times. It now runs once in CI, in the `lint-rules` job of
 `ci.yml`, which installs the golangci-lint lint-target pins (the same action at the same commit and
 version, `install-only`, which puts the binary on the PATH the probes look it up in) and runs
-`go test ./test/lint/` with `SHIFT2EU_LINT_PROBES=require`. The `Lint` check needs it beside
+`go test -count=1 -timeout 20m ./test/lint/` with `SHIFT2EU_LINT_PROBES=require`. The `Lint` check needs it beside
 lint-target and lint-shell, so the required check still gates the probes; `test/architecture`'s
 `TestCILintProbesRunOnce` holds the shape. `make lint` is unchanged.
 
