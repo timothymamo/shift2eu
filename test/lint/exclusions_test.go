@@ -34,6 +34,7 @@ var forbidigoTags = []string{
 	inventoryScriptsEnvTag,
 	pdfuaCheckEnvTag,
 	claudeCodePinEnvTag,
+	aiReviewCallEnvTag,
 	siteCheckEnvTag,
 	auditExecEnvTag,
 	auditRunEnvTag,
@@ -120,6 +121,10 @@ const pdfuaCheckEnvTag = "pdfua-check-env"
 // claudeCodePinEnvTag is the tag of the Claude Code pin check's environment
 // group (issue #276).
 const claudeCodePinEnvTag = "claude-code-pin-env"
+
+// aiReviewCallEnvTag is the tag of the called AI review workflow check's
+// environment group (issue #1000).
+const aiReviewCallEnvTag = "ai-review-call-env"
 
 // siteCheckEnvTag is the tag of the live site check's environment group (PRD
 // #297 milestone 3).
@@ -272,6 +277,12 @@ func TestForbidigoExclusionsDropOneGroup(t *testing.T) {
 		// _test.go files included.
 		claudeCodePinEnvTag: {
 			{"path-except": `^ci/claudecodepin/`, "text": groupText(claudeCodePinEnvTag)},
+		},
+		// The called AI review workflow check (issue #1000): one rule for every
+		// path outside ci/aireviewcall/, so the group holds there and nowhere
+		// else, _test.go files included.
+		aiReviewCallEnvTag: {
+			{"path-except": `^ci/aireviewcall/`, "text": groupText(aiReviewCallEnvTag)},
 		},
 		// The live site check (PRD #297 milestone 3): one rule for every path
 		// outside ci/sitecheck/, so the group holds there and nowhere else,

@@ -194,7 +194,7 @@ import (
 //     calls many times must hold a budget of its own, and then the step's bound
 //     is that budget plus one call's timeouts: row 15's read_api is 12 minutes
 //     plus one read's 2, 14 of its 15, however many reads it makes. The checks
-//     job's steps add up to 351, with the job's 5 minutes of set-up and post
+//     job's steps add up to 353, with the job's 5 minutes of set-up and post
 //     steps inside its 358.
 //   - Every step that can fail with a cause the box lists ends with an
 //     `::error title=Audit <job>::<kind>: see runbook step <N>` line on that
@@ -981,9 +981,44 @@ const (
 	// two secrets endpoints return each entry's value or nothing, so each call
 	// passes the filter that keeps the names.
 	auditRepositoryVariableNames  = "          read_api repository-variable-names \"repos/${GH_REPO}/actions/variables\" '[.variables[].name]'\n"
-	auditEnvironmentVariableNames = "            read_api \"environment-${env}-variable-names\" \"repos/${GH_REPO}/environments/${env}/variables\" '[.variables[].name]'\n"
-	auditRepositorySecretNames    = "          read_api repository-secret-names \"repos/${GH_REPO}/actions/secrets\" '[.secrets[].name]'\n"
-	auditEnvironmentSecretNames   = "            read_api \"environment-${env}-secret-names\" \"repos/${GH_REPO}/environments/${env}/secrets\" '[.secrets[].name]'\n"
+	auditEnvironmentVariableNames = "            read_names \"environment-${env}-variable-names\" \"repos/${GH_REPO}/environments/${env}/variables\" '[.variables[].name]'\n"
+	auditRepositorySecretNames    = "          read_names repository-secret-names \"repos/${GH_REPO}/actions/secrets\" '[.secrets[].name]'\n"
+	auditEnvironmentSecretNames   = "            read_names \"environment-${env}-secret-names\" \"repos/${GH_REPO}/environments/${env}/secrets\" '[.secrets[].name]'\n"
+
+	// Issue #1000's anchors: the secrets reader's App token step, its token in the
+	// supply-chain reads step's env:, the fail-closed names reads, and the fetch of
+	// agent-ci's called AI review workflow into the results.
+	auditSecretsReaderPrivateKey    = "          private-key: ${{ secrets.AUDIT_SECRETS_READER_PRIVATE_KEY }}\n"
+	auditSecretsReaderPermissionOne = "          permission-secrets: read\n"
+	auditSecretsReaderPermissionTwo = "          permission-environments: read\n"
+	auditSecretsReaderStep          = "      - name: Mint the secrets reader's token\n" +
+		"        id: secrets-reader\n" +
+		"        timeout-minutes: 2\n" +
+		"        continue-on-error: true\n" +
+		"        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0\n" +
+		"        with:\n" +
+		"          client-id: ${{ vars.AUDIT_SECRETS_READER_CLIENT_ID }}\n" +
+		auditSecretsReaderPrivateKey +
+		auditSecretsReaderPermissionOne +
+		auditSecretsReaderPermissionTwo
+	auditSecretsReaderTokenEnv   = "          AUDIT_SECRETS_READER_TOKEN: ${{ steps.secrets-reader.outputs.token }}\n"
+	auditSecretsReaderOutcomeEnv = "          AUDIT_SECRETS_READER_OUTCOME: ${{ steps.secrets-reader.outcome }}\n"
+	auditReadNamesGuard          = "            if [ \"${AUDIT_SECRETS_READER_OUTCOME}\" != success ] || [ -z \"${AUDIT_SECRETS_READER_TOKEN}\" ]; then\n" +
+		"              echo \"$1\" >> \"${out}/read-refused.txt\"\n" +
+		"              return 0\n" +
+		"            fi\n"
+	auditReadNamesCall   = "            GH_TOKEN=\"${AUDIT_SECRETS_READER_TOKEN}\" read_api \"$@\"\n"
+	auditReaderNotMinted = "          if [ \"${AUDIT_SECRETS_READER_OUTCOME}\" != success ]; then\n" +
+		"            echo \"supply-chain: the secrets reader's token was not minted (its client ID or key missing, or the mint refused): the secret and environment variable names were not read: not run (read refused)\" >> \"${results}/limits.txt\"\n" +
+		"          fi\n"
+	auditAgentCIPinRead  = "          agent_ci_sha=\"$(sed -nE 's#^[[:space:]]*uses:[[:space:]]*timothymamo/agent-ci/\\.github/workflows/ai-review\\.yml@([0-9a-f]{40})[[:space:]]+\\#[[:space:]]*v[0-9]+\\.[0-9]+\\.[0-9]+[[:space:]]*$#\\1#p' .github/workflows/ai-review.yml)\"\n"
+	auditAgentCIPinShape = "          if [[ \"${agent_ci_sha}\" =~ ^[0-9a-f]{40}$ ]]; then\n" +
+		"            printf 'agent_ci_sha=%s\\n' \"${agent_ci_sha}\" > \"${out}/agent-ci.txt\"\n" +
+		"            read_api agent-ci-ai-review \"repos/timothymamo/agent-ci/contents/.github/workflows/ai-review.yml?ref=${agent_ci_sha}\" '.content | @base64d'\n" +
+		"          else\n" +
+		"            echo \"supply-chain: .github/workflows/ai-review.yml holds no single agent-ci pin: agent-ci's ai-review.yml was not fetched\" >> \"${results}/limits.txt\"\n" +
+		"          fi\n"
+	auditAgentCIRead = "            read_api agent-ci-ai-review \"repos/timothymamo/agent-ci/contents/.github/workflows/ai-review.yml?ref=${agent_ci_sha}\" '.content | @base64d'\n"
 
 	// The five checks job's rows that read release bytes record a failure of
 	// theirs as a check that did not run, not as a step that stops the job. Row
@@ -2370,6 +2405,11 @@ func TestAuditWorkflow(t *testing.T) {
 	// the indent of its keys and the entry one level deeper.
 	const auditChecksJobHead = "  checks:\n    name: Checks\n"
 
+	// procStatusPath is another path under /proc/, which the supply-chain reads
+	// rule refuses: no literal in this test names the process's environment file
+	// (test/lint TestTestTreeNamesNoProcEnviron).
+	procStatusPath := "/proc/1/status"
+
 	tests := []auditWorkflowCase{
 		// The accepted shape, and the reading that must not depend on the line
 		// ends.
@@ -2730,7 +2770,7 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "an App token action pinned by tag",
-			workflow: mutate(t, acceptedWorkflow, "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0", "actions/create-github-app-token@v3.4.0"),
+			workflow: mutateEvery(t, acceptedWorkflow, "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0", "actions/create-github-app-token@v3.4.0"),
 			wantIn:   "create-github-app-token@v3.4.0",
 		},
 		{
@@ -4377,7 +4417,7 @@ func TestAuditWorkflow(t *testing.T) {
 			wantIn:   "hostile-inventories",
 		},
 		{
-			// The checks job's steps add up to 351 minutes: with the job's 5 minutes
+			// The checks job's steps add up to 353 minutes: with the job's 5 minutes
 			// of set-up and post steps they stay within its 358, and a step raised by
 			// 17 puts them past it.
 			name:     "a checks step adding up past the job's timeout",
@@ -4898,9 +4938,8 @@ func TestAuditWorkflow(t *testing.T) {
 			wantIn:   "910",
 		},
 		{
-			// The function's budget ends the reads it did not reach, so they are no
-			// time at all: the step is held by read_api's 12 minutes and one read's 2,
-			// not by 33 reads of 2.
+			// The exact script refuses any added read_api call before the timeout
+			// fit is reached: the step's whole script is the pinned one.
 			name: "row 15's read_api called more times than one call's timeouts allow",
 			workflow: mutate(t, acceptedWorkflow, auditRepositoryVariableNames, "          read_api repository-labels \"repos/${GH_REPO}/labels\"\n"+
 				"          read_api repository-topics \"repos/${GH_REPO}/topics\"\n"+
@@ -4911,6 +4950,7 @@ func TestAuditWorkflow(t *testing.T) {
 				"          read_api repository-milestones \"repos/${GH_REPO}/milestones\"\n"+
 				"          read_api repository-releases \"repos/${GH_REPO}/releases\"\n"+
 				auditRepositoryVariableNames),
+			wantIn: "holds a line its pinned script does not",
 		},
 
 		// Round K: the reviewer's B1, B2, L4 and S2 findings, and the fit
@@ -5303,6 +5343,414 @@ func TestAuditWorkflow(t *testing.T) {
 			workflow: mutate(t, acceptedWorkflow, auditBinaryUnpackFailure,
 				strings.Replace(auditBinaryUnpackFailure, "              echo \"binary-vulnerabilities: ${name} was not scanned: its unpack exited ${rc} (141: the 128 MiB cap, 124: the 2-minute timeout)\" >> \"${results}/limits.txt\"\n", "", 1)),
 			wantIn: "was not scanned: its unpack exited",
+		},
+
+		// Issue #1000 (ADR 0040's amendment): the secrets reader's token in the
+		// checks job, the exact pair of permissions it asks for, continue-on-error
+		// on that step alone, the names reads through read_names, and agent-ci's
+		// called AI review workflow fetched into the results.
+		{
+			name:     "no secrets reader token step",
+			workflow: withoutStep(auditSecretsReaderStep),
+			wantIn:   "Mint the secrets reader's token",
+		},
+		{
+			name:     "the secrets reader token step after Supply-chain reads",
+			workflow: moveStep("      - name: Encrypt the checks' results to the model key\n", auditSecretsReaderStep),
+			wantIn:   "Mint the secrets reader's token",
+		},
+		{
+			name:     "the secrets reader step's timeout raised",
+			workflow: mutate(t, acceptedWorkflow, "        timeout-minutes: 2\n", "        timeout-minutes: 3\n"),
+			wantIn:   "timeout-minutes",
+		},
+		{
+			name:     "the secrets reader step with another id",
+			workflow: mutate(t, acceptedWorkflow, "        id: secrets-reader\n", "        id: reader\n"),
+			wantIn:   "secrets-reader",
+		},
+		{
+			name:     "the publish App token step with another id",
+			workflow: mutate(t, acceptedWorkflow, "        id: app\n", "        id: publish-app\n"),
+			wantIn:   `id is "publish-app", want app`,
+		},
+		{
+			name:     "the secrets reader step without continue-on-error",
+			workflow: mutate(t, acceptedWorkflow, "        continue-on-error: true\n", ""),
+			wantIn:   "continue-on-error",
+		},
+		{
+			name:     "the secrets reader step with continue-on-error false",
+			workflow: mutate(t, acceptedWorkflow, "        continue-on-error: true\n", "        continue-on-error: false\n"),
+			wantIn:   "continue-on-error",
+		},
+		{
+			name:     "continue-on-error on another step",
+			workflow: mutate(t, acceptedWorkflow, "      - name: Supply-chain reads\n        timeout-minutes: 15\n", "      - name: Supply-chain reads\n        timeout-minutes: 15\n        continue-on-error: true\n"),
+			wantIn:   "continue-on-error",
+		},
+		{
+			name:     "continue-on-error on the publish App token step",
+			workflow: mutate(t, acceptedWorkflow, "        id: app\n", "        id: app\n        continue-on-error: true\n"),
+			wantIn:   "continue-on-error",
+		},
+		{
+			name:     "continue-on-error on a check step that must end the job",
+			workflow: mutate(t, acceptedWorkflow, "      - name: Verify the release's files, signature and attestations\n        timeout-minutes: 50\n", "      - name: Verify the release's files, signature and attestations\n        timeout-minutes: 50\n        continue-on-error: true\n"),
+			wantIn:   "continue-on-error",
+		},
+		{
+			name:     "the secrets reader step with continue-on-error as an expression",
+			workflow: mutate(t, acceptedWorkflow, "        continue-on-error: true\n", "        continue-on-error: ${{ true }}\n"),
+			wantIn:   "continue-on-error",
+		},
+		{
+			name:     "job-level continue-on-error on the checks job",
+			workflow: mutate(t, acceptedWorkflow, "  checks:\n    name: Checks\n", "  checks:\n    name: Checks\n    continue-on-error: true\n"),
+			wantIn:   "continue-on-error",
+		},
+		{
+			name:     "job-level continue-on-error on the publish job",
+			workflow: mutate(t, acceptedWorkflow, "  publish:\n    name: Publish\n", "  publish:\n    name: Publish\n    continue-on-error: true\n"),
+			wantIn:   "continue-on-error",
+		},
+		{
+			name:     "the secrets reader step without permission-secrets",
+			workflow: mutate(t, acceptedWorkflow, auditSecretsReaderPermissionOne, ""),
+			wantIn:   "permission-secrets",
+		},
+		{
+			name:     "the secrets reader step without permission-environments",
+			workflow: mutate(t, acceptedWorkflow, auditSecretsReaderPermissionTwo, ""),
+			wantIn:   "permission-environments",
+		},
+		{
+			name:     "the secrets reader step with an extra permission",
+			workflow: mutate(t, acceptedWorkflow, auditSecretsReaderPermissionTwo, auditSecretsReaderPermissionTwo+"          permission-contents: read\n"),
+			wantIn:   "permission-contents",
+		},
+		{
+			name:     "the secrets reader step with a write permission",
+			workflow: mutate(t, acceptedWorkflow, auditSecretsReaderPermissionOne, "          permission-secrets: write\n"),
+			wantIn:   "permission-secrets",
+		},
+		{
+			name:     "the secrets reader step's environment permission written",
+			workflow: mutate(t, acceptedWorkflow, auditSecretsReaderPermissionTwo, "          permission-environments: write\n"),
+			wantIn:   "permission-environments",
+		},
+		{
+			name:     "the secrets reader step's permission in another case",
+			workflow: mutate(t, acceptedWorkflow, auditSecretsReaderPermissionOne, "          Permission-secrets: read\n"),
+			wantIn:   "Permission-secrets",
+		},
+		{
+			name:     "a secrets permission on the publish App token",
+			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          permission-secrets: read\n"),
+			wantAll:  []string{"permission-secrets", "the step asks for no permission-* input"},
+		},
+		{
+			name:     "an environments permission on the publish App token",
+			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          permission-environments: read\n"),
+			wantAll:  []string{"permission-environments", "the step asks for no permission-* input"},
+		},
+		{
+			name:     "an owner on the secrets reader's token step",
+			workflow: mutate(t, acceptedWorkflow, auditSecretsReaderPermissionTwo, auditSecretsReaderPermissionTwo+"          owner: example\n"),
+			wantIn:   "owner",
+		},
+		{
+			name:     "repositories on the secrets reader's token step",
+			workflow: mutate(t, acceptedWorkflow, auditSecretsReaderPermissionTwo, auditSecretsReaderPermissionTwo+"          repositories: example\n"),
+			wantIn:   "repositories",
+		},
+		{
+			name:     "another client-id on the secrets reader's token step",
+			workflow: mutate(t, acceptedWorkflow, "          client-id: ${{ vars.AUDIT_SECRETS_READER_CLIENT_ID }}\n", "          client-id: example-client\n"),
+			wantIn:   "client-id",
+		},
+		{
+			name:     "another private-key on the secrets reader's token step",
+			workflow: mutate(t, acceptedWorkflow, auditSecretsReaderPrivateKey, "          private-key: example-key\n"),
+			wantIn:   "private-key",
+		},
+		{
+			name:     "the secrets reader's key outside its token step",
+			workflow: mutate(t, acceptedWorkflow, auditModelKeyVar, auditModelKeyVar+"          AUDIT_SECRETS_READER_PRIVATE_KEY: ${{ secrets.AUDIT_SECRETS_READER_PRIVATE_KEY }}\n"),
+			wantIn:   "AUDIT_SECRETS_READER_PRIVATE_KEY",
+		},
+		{
+			name:     "the secrets reader's client ID outside its token step",
+			workflow: mutate(t, acceptedWorkflow, auditModelKeyVar, auditModelKeyVar+"          AUDIT_SECRETS_READER_CLIENT_ID: ${{ vars.AUDIT_SECRETS_READER_CLIENT_ID }}\n"),
+			wantIn:   "AUDIT_SECRETS_READER_CLIENT_ID",
+		},
+		{
+			name:     "the secrets reader's token output outside the supply-chain step's env",
+			workflow: mutate(t, acceptedWorkflow, "          AUDIT_FINGERPRINT_KEY: ${{ secrets.AUDIT_FINGERPRINT_KEY }}\n", "          AUDIT_FINGERPRINT_KEY: ${{ secrets.AUDIT_FINGERPRINT_KEY }}\n          AUDIT_SECRETS_READER_TOKEN: ${{ steps.secrets-reader.outputs.token }}\n"),
+			wantIn:   "steps.secrets-reader.outputs.token",
+		},
+		{
+			name:     "an extra variable in the supply-chain step's env",
+			workflow: mutate(t, acceptedWorkflow, auditSecretsReaderOutcomeEnv, auditSecretsReaderOutcomeEnv+"          EXTRA: value\n"),
+			wantAll:  []string{"EXTRA", "AUDIT_SECRETS_READER_TOKEN", "AUDIT_SECRETS_READER_OUTCOME"},
+		},
+		{
+			name:     "the supply-chain step without the secrets reader's token",
+			workflow: mutate(t, acceptedWorkflow, auditSecretsReaderTokenEnv, "          AUDIT_SECRETS_READER_TOKEN: ${{ github.token }}\n"),
+			wantIn:   "AUDIT_SECRETS_READER_TOKEN",
+		},
+		{
+			name:     "the supply-chain step with another reader outcome",
+			workflow: mutate(t, acceptedWorkflow, auditSecretsReaderOutcomeEnv, "          AUDIT_SECRETS_READER_OUTCOME: ${{ steps.secrets-reader.outcome2 }}\n"),
+			wantIn:   "AUDIT_SECRETS_READER_OUTCOME",
+		},
+		{
+			name:     "the supply-chain step with the reader conclusion in place of its outcome",
+			workflow: mutate(t, acceptedWorkflow, auditSecretsReaderOutcomeEnv, "          AUDIT_SECRETS_READER_OUTCOME: ${{ steps.secrets-reader.conclusion }}\n"),
+			wantIn:   "AUDIT_SECRETS_READER_OUTCOME",
+		},
+		{
+			name:     "the read_names guard removed",
+			workflow: mutate(t, acceptedWorkflow, auditReadNamesGuard, ""),
+			wantIn:   "read_names",
+		},
+		{
+			name: "the read_names guard without its token check",
+			workflow: mutate(t, acceptedWorkflow, auditReadNamesGuard,
+				strings.Replace(auditReadNamesGuard, ` || [ -z "${AUDIT_SECRETS_READER_TOKEN}" ]`, "", 1)),
+			wantIn: "runs no read_names's guard",
+		},
+		{
+			name: "the read_names guard writing to another file",
+			workflow: mutate(t, acceptedWorkflow, "              echo \"$1\" >> \"${out}/read-refused.txt\"\n",
+				"              echo \"$1\" >> \"${out}/other.txt\"\n"),
+			wantIn: "runs no read_names's guard",
+		},
+		{
+			name: "the read_names guard returning non-zero",
+			workflow: mutate(t, acceptedWorkflow, "              echo \"$1\" >> \"${out}/read-refused.txt\"\n              return 0\n",
+				"              echo \"$1\" >> \"${out}/read-refused.txt\"\n              return 1\n"),
+			wantIn: "runs no read_names's guard",
+		},
+		{
+			name: "the read_names guard without its fi",
+			workflow: mutate(t, acceptedWorkflow, auditReadNamesGuard+auditReadNamesCall,
+				strings.Replace(auditReadNamesGuard, "            fi\n", "", 1)+auditReadNamesCall),
+			wantIn: "runs no read_names's guard",
+		},
+		{
+			name: "the read_names guard moved out of its function",
+			workflow: mutate(t, acceptedWorkflow,
+				"          read_names() {\n"+auditReadNamesGuard+auditReadNamesCall+"          }\n",
+				auditReadNamesGuard+"          read_names() {\n"+auditReadNamesCall+"          }\n"),
+			wantIn: "read_names",
+		},
+		{
+			name:     "the read_names call without the reader's token",
+			workflow: mutate(t, acceptedWorkflow, auditReadNamesCall, "            read_api \"$@\"\n"),
+			wantIn:   "AUDIT_SECRETS_READER_TOKEN",
+		},
+		{
+			name:     "the repository secret names read with read_api",
+			workflow: mutate(t, acceptedWorkflow, auditRepositorySecretNames, strings.Replace(auditRepositorySecretNames, "read_names", "read_api", 1)),
+			wantIn:   "read_api",
+		},
+		{
+			name:     "the environment secret names read with read_api",
+			workflow: mutate(t, acceptedWorkflow, auditEnvironmentSecretNames, strings.Replace(auditEnvironmentSecretNames, "read_names", "read_api", 1)),
+			wantIn:   "read_api",
+		},
+		{
+			name:     "the environment variable names read with read_api",
+			workflow: mutate(t, acceptedWorkflow, auditEnvironmentVariableNames, strings.Replace(auditEnvironmentVariableNames, "read_names", "read_api", 1)),
+			wantIn:   "read_api",
+		},
+		{
+			name:     "the secrets reader's token on a third script line",
+			workflow: mutate(t, acceptedWorkflow, auditReadNamesCall, auditReadNamesCall+"            echo \"${AUDIT_SECRETS_READER_TOKEN}\" > /dev/null\n"),
+			wantIn:   "AUDIT_SECRETS_READER_TOKEN",
+		},
+		{
+			name:     "the secrets reader's bare token on a third script line",
+			workflow: mutate(t, acceptedWorkflow, auditReadNamesCall, auditReadNamesCall+"            echo $AUDIT_SECRETS_READER_TOKEN > /dev/null\n"),
+			wantIn:   "AUDIT_SECRETS_READER_TOKEN",
+		},
+		{
+			name:     "the secrets reader's token printed by printenv on a third script line",
+			workflow: mutate(t, acceptedWorkflow, auditReadNamesCall, auditReadNamesCall+"            printenv AUDIT_SECRETS_READER_TOKEN > /dev/null\n"),
+			wantIn:   "AUDIT_SECRETS_READER_TOKEN",
+		},
+		{
+			name:     "the limits line for a secrets reader token that was not minted removed",
+			workflow: mutate(t, acceptedWorkflow, auditReaderNotMinted, ""),
+			wantIn:   "not minted",
+		},
+		{
+			name:     "the agent-ci pin read removed",
+			workflow: mutate(t, acceptedWorkflow, auditAgentCIPinRead, ""),
+			wantIn:   "agent-ci",
+		},
+		{
+			name:     "the agent-ci pin shape guard weakened",
+			workflow: mutate(t, acceptedWorkflow, "          if [[ \"${agent_ci_sha}\" =~ ^[0-9a-f]{40}$ ]]; then\n", "          if [ -n \"${agent_ci_sha}\" ]; then\n"),
+			wantIn:   "agent_ci_sha",
+		},
+		{
+			name:     "the agent-ci called workflow read without its decoding filter",
+			workflow: mutate(t, acceptedWorkflow, "'.content | @base64d'", "'.content'"),
+			wantIn:   "@base64d",
+		},
+		{
+			name:     "the agent-ci called workflow read removed",
+			workflow: mutate(t, acceptedWorkflow, auditAgentCIRead, ""),
+			wantIn:   "agent-ci-ai-review",
+		},
+		{
+			name:     "the limits line for an agent-ci pin of another shape removed",
+			workflow: mutate(t, acceptedWorkflow, "            echo \"supply-chain: .github/workflows/ai-review.yml holds no single agent-ci pin: agent-ci's ai-review.yml was not fetched\" >> \"${results}/limits.txt\"\n", ""),
+			wantIn:   "not fetched",
+		},
+		{
+			name:     "the agent-ci called workflow fetched at main instead of the pin",
+			workflow: mutate(t, acceptedWorkflow, "?ref=${agent_ci_sha}", "?ref=main"),
+			wantIn:   "agent-ci-ai-review",
+		},
+		{
+			name:     "the agent-ci called workflow fetched without a ref",
+			workflow: mutate(t, acceptedWorkflow, "?ref=${agent_ci_sha}", ""),
+			wantIn:   "agent-ci-ai-review",
+		},
+		{
+			name: "the agent-ci called workflow fetched from another owner",
+			workflow: func() string {
+				doc := mutate(t, acceptedWorkflow, `timothymamo/agent-ci/\.github`, `evil/agent-ci/\.github`)
+				return mutate(t, doc, `repos/timothymamo/agent-ci/contents`, `repos/evil/agent-ci/contents`)
+			}(),
+			wantIn: "agent-ci",
+		},
+		{
+			name:     "the agent-ci pin's written copy removed",
+			workflow: mutate(t, acceptedWorkflow, "            printf 'agent_ci_sha=%s\\n' \"${agent_ci_sha}\" > \"${out}/agent-ci.txt\"\n", ""),
+			wantIn:   "agent-ci.txt",
+		},
+		{
+			name:     "the agent-ci pin read's 40-hex capture loosened",
+			workflow: mutate(t, acceptedWorkflow, "([0-9a-f]{40})", "([0-9a-f]+)"),
+			wantIn:   "agent-ci",
+		},
+		{
+			name:     "a curl in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          curl -fsSL https://example.com > /dev/null\n"),
+			wantIn:   "curl",
+		},
+		{
+			name: "an extra read_names call with another filter in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, auditRepositorySecretNames,
+				auditRepositorySecretNames+"          read_names secret-values \"repos/${GH_REPO}/actions/secrets\" '.secrets[].value'\n"),
+			wantIn: "read_names",
+		},
+		{
+			name: "an extra read_names call with another endpoint in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, auditEnvironmentVariableNames,
+				auditEnvironmentVariableNames+"            read_names \"environment-${env}-variable-values\" \"repos/${GH_REPO}/environments/${env}/variables\" '.variables'\n"),
+			wantIn: "read_names",
+		},
+		{
+			name:     "printenv in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          printenv > /dev/null\n"),
+			wantIn:   "printenv",
+		},
+		{
+			name:     "a bare env command in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          env > /dev/null\n"),
+			wantIn:   "env as a command",
+		},
+		{
+			name:     "a bare set command in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          set > /dev/null\n"),
+			wantIn:   "set with no argument",
+		},
+		{
+			name:     "indirection in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          x=AUDIT_SECRETS_READER_; echo \"${!x*}\" > /dev/null\n"),
+			wantIn:   "${!",
+		},
+		{
+			name:     "a proc status path in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          cat "+procStatusPath+" > /dev/null\n"),
+			wantIn:   "/proc/",
+		},
+		{
+			name:     "declare -p in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          declare -p > /dev/null\n"),
+			wantIn:   "declare -p",
+		},
+		{
+			name:     "export -p in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          export -p > /dev/null\n"),
+			wantIn:   "export -p",
+		},
+		{
+			name:     "compgen -v in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          compgen -v > /dev/null\n"),
+			wantIn:   "compgen -v",
+		},
+		{
+			name:     "an absolute-path curl in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          /usr/bin/curl -fsSL https://example.com > /dev/null\n"),
+			wantIn:   "reads through gh api alone",
+		},
+		{
+			name:     "a quoted curl in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          \"curl\" -fsSL https://example.com > /dev/null\n"),
+			wantIn:   "reads through gh api alone",
+		},
+		// Review round 2, D: the whole script is pinned and the read_names calls
+		// are a closed set, so a read spelled around a line-start match, or a
+		// second read_api definition, is refused.
+		{
+			name:     "read_names reached through && in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          true && read_names secret-values \"repos/${GH_REPO}/actions/secrets\" '.secrets[].value'\n"),
+			wantIn:   "holds a line its pinned script does not",
+		},
+		{
+			name:     "a quoted read_names call in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          \"read_names\" secret-values \"repos/${GH_REPO}/actions/secrets\" '.secrets[].value'\n"),
+			wantIn:   "holds a line its pinned script does not",
+		},
+		{
+			name:     "read_names called in an if condition in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          if read_names repository-secret-names \"repos/${GH_REPO}/actions/secrets\" '[.secrets[].name]'; then\n            true\n          fi\n"),
+			wantIn:   "holds a line its pinned script does not",
+		},
+		{
+			name: "a second read_api definition in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          read_names() {\n",
+				"          read_api() {\n"+
+					"            timeout 2m gh api \"$2\" > \"${out}/api/$1.json\" || true\n"+
+					"          }\n"+
+					"          read_names() {\n"),
+			wantIn: "holds a line its pinned script does not",
+		},
+		{
+			name:     "jq's $ENV in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          jq -n '$ENV' > \"${out}/x.json\"\n"),
+			wantIn:   "jq's $ENV or awk's ENVIRON",
+		},
+		{
+			name:     "awk's ENVIRON in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          awk 'BEGIN{for(k in ENVIRON)print k}' > /dev/null\n"),
+			wantIn:   "jq's $ENV or awk's ENVIRON",
+		},
+		{
+			name:     "eval in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          eval 'x=1' > /dev/null\n"),
+			wantIn:   "eval or a shell's -c",
+		},
+		{
+			name:     "bash -c in the supply-chain reads step",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          bash -c 'echo x' > /dev/null\n"),
+			wantIn:   "eval or a shell's -c",
 		},
 
 		// A document the reader cannot follow tells the check nothing, so it is

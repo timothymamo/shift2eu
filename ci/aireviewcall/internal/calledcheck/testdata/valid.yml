@@ -1,0 +1,217 @@
+# agent-ci/.github/workflows/ai-review.yml at c247fc5fd63a698476cf9d49f511692eae33dddc (v0.2.1).
+name: AI review
+
+# The AI reviewer as a reusable workflow. A project calls it from a workflow of its own that runs on
+# pull_request_target (README.md has the exact caller). ci/aireview reads the pull request through the
+# GitHub API as data, asks Claude for findings with the project's CLAUDE.md and its review-change and
+# security-audit skills (each skill's SKILL.md and, where the project has one, its PROJECT.md), through the
+# Claude Code CLI on the maintainer's Claude subscription (one run for most pull requests, up to four for a
+# large diff, and one more try per run after an unusable answer), and posts one review as the reviewer App, COMMENT or REQUEST_CHANGES, never an approval. The review is
+# advice: it is never a required check, and a failed run (GitHub or the model failing, the subscription's
+# usage limit reached, an expired token) is a failing check, not a silent pass. A diff too large to
+# review or two unusable answers end in the skipped outcome: a COMMENT review saying so, a warning
+# annotation and a job summary line, with a passing check.
+#
+# What runs, and from where:
+# - The reviewer's program, the Claude Code pin and its install script come from agent-ci at the commit
+#   the caller names (job.workflow_sha), never from the project. A project pins that commit by SHA.
+# - The project is checked out at its base branch only, as data: its CLAUDE.md and its two skills, with
+#   their PROJECT.md files, are the reviewer's instructions. Nothing of the pull request is ever checked out, built or run; the pull
+#   request reaches the model as text, through the API.
+#
+# pull_request_target runs the base branch's copy of the caller, in the base repository's context,
+# whatever the pull request changes, and only it can read the ai-review environment's secrets for a pull
+# request. A pull request that edits the caller, CLAUDE.md or the skills is reviewed by the base branch's
+# versions of them, and no pull request of a project can change the reviewer it is reviewed by.
+#
+# A called workflow's job runs in the caller's repository: the github context, the environment named
+# below and its secrets are the caller's. The caller passes the three secrets by name; because the job
+# names the environment, each resolves to that environment's secret of the same name.
+on:
+  workflow_call:
+    inputs:
+      model:
+        description: >-
+          The Anthropic model the review asks, passed to the Claude Code CLI's --model: letters,
+          digits, "." and "-" only, starting with a letter or digit. Empty is the reviewer's default.
+        type: string
+        required: false
+        default: ""
+      own-hosts:
+        description: >-
+          The project's own host names, separated by spaces (for example "example.com www.example.com").
+          The scan of the golden files left out of a review allows each name exactly, and no name below
+          it. At most 16. Empty allows none.
+        type: string
+        required: false
+        default: ""
+      request-changes:
+        description: >-
+          Whether a review with a blocking finding is posted as REQUEST_CHANGES. False posts every
+          review as COMMENT.
+        type: boolean
+        required: false
+        default: false
+    secrets:
+      # required: true only checks that the caller passes the name, not that it has a value: an unset
+      # secret fails at the step that needs it.
+      AI_REVIEWER_APP_CLIENT_ID:
+        description: The reviewer GitHub App's client ID.
+        required: true
+      AI_REVIEWER_APP_PRIVATE_KEY:
+        description: The reviewer GitHub App's private key.
+        required: true
+      CLAUDE_CODE_OAUTH_TOKEN:
+        description: The maintainer's Claude subscription token (claude setup-token).
+        required: true
+
+# Nothing through GITHUB_TOKEN writes: the reviewer App's short-lived token posts the review.
+permissions: {}
+
+jobs:
+  review:
+    name: AI review
+    # Only under pull_request_target: on any other event the job is skipped, so a caller on pull_request
+    # (which would run the pull request's copy of the caller) never reaches the secrets. Drafts are
+    # skipped (marking one ready starts a review), and so are pull requests from forks: the agents,
+    # Renovate and release-please push branches to the project's repository, and a fork must not be able
+    # to spend the maintainer's subscription usage. Only pull requests into the default branch are
+    # reviewed, whatever branches the caller's trigger names: the instructions are read from the base
+    # branch, and they are the default branch's or none. Each shows as a skipped check.
+    if: >-
+      ${{ github.event_name == 'pull_request_target' && !github.event.pull_request.draft
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.event.pull_request.base.ref == github.event.repository.default_branch }}
+    runs-on: ubuntu-latest
+    # The model's answer can take minutes (the program gives each call at most ten minutes and the whole
+    # run fifteen); nothing else here is slow.
+    timeout-minutes: 20
+    # The caller's environment. It holds the reviewer App's client ID and key and the maintainer's Claude
+    # subscription token, and is limited to the project's main branch, so only main's copy of the caller
+    # ever reads them.
+    environment: ai-review
+    # One review per pull request at a time: a new push cancels the review in progress and reviews the new
+    # head, so two runs never spend the subscription's usage on the same pull request. It is set here, on
+    # the job, so a caller cannot forget it; a caller sets no concurrency group of this name.
+    concurrency:
+      group: ai-review-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    # GITHUB_TOKEN reads only, for the two checkouts; the program never uses it. A called workflow can
+    # only lower what its caller grants, so the caller's job grants exactly these.
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      # The two values the next step checks out by. An empty repository or ref would make that checkout
+      # fall back to the project itself, and the reviewer would be built from the project: fail instead.
+      # Both reach the script through env: only.
+      - name: Check which agent-ci commit was called
+        env:
+          CALLED_REPOSITORY: ${{ job.workflow_repository }}
+          CALLED_SHA: ${{ job.workflow_sha }}
+        run: |
+          if ! [[ "${CALLED_REPOSITORY}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] ||
+            ! [[ "${CALLED_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error title=AI review::the called workflow's repository or commit is not known (job.workflow_repository, job.workflow_sha): the reviewer is built from agent-ci at the called commit or not at all"
+            exit 1
+          fi
+          echo "The reviewer comes from ${CALLED_REPOSITORY} at ${CALLED_SHA}."
+      # agent-ci itself, at the commit of this workflow file that the caller pinned: the reviewer, the
+      # Claude Code pin and the install script are read from here and nowhere else. No credential is left
+      # in .git/config.
+      - name: Check out agent-ci at the called commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: agent-ci
+          persist-credentials: false
+      # No ref: and no repository: on purpose. Under pull_request_target the checkout is the base branch,
+      # never the pull request's head or merge commit: the instructions the reviewer reads (CLAUDE.md and
+      # the two skills) are the base branch's. Giving this checkout a ref would hand the pull request the
+      # reviewer's instructions in a job that then mints the reviewer's token.
+      - name: Check out the project's base branch, as data
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: project
+          persist-credentials: false
+      # No cache: a job that holds secrets restores nothing another run saved, and the reviewer is a
+      # standard-library program that builds in seconds.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: agent-ci/go.mod
+          cache: false
+      # Built before any secret is in a step's environment, from agent-ci's checkout. GOPROXY=off and
+      # GOTOOLCHAIN=local: the program imports the standard library only, so the build downloads nothing,
+      # and fails if a change ever made it need to.
+      - name: Build the reviewer from agent-ci
+        working-directory: agent-ci
+        env:
+          GOFLAGS: -mod=readonly
+          GOPROXY: "off"
+          GOTOOLCHAIN: local
+        run: |
+          go build -trimpath -o "${RUNNER_TEMP}/aireview" ./ci/aireview
+      # The reviewer asks the model through the Claude Code CLI on the maintainer's subscription.
+      # Installed before any secret is in a step's environment, at an exact version, from the linux-x64
+      # platform package (ubuntu-latest is x64). agent-ci's .github/scripts/install-claude-code.sh
+      # downloads it with npm pack, which runs no install script, compares the tarball with the npm
+      # integrity pinned in agent-ci's .github/claude-code.yaml and only then extracts its one binary,
+      # package/claude. It fails when the runner image ships /etc/claude-code, whose managed policy the CLI
+      # would apply under every flag. The step below reads the pin's two lines, each held to its exact
+      # shape (one line each, an exact MAJOR.MINOR.PATCH version, a sha512 integrity), and hands them to
+      # the install step as step outputs, which reach its script through env: only, never through an
+      # expression.
+      - name: Read the Claude Code pin
+        id: claude-code-pin
+        run: |
+          pin=agent-ci/.github/claude-code.yaml
+          version="$(grep -E '^version: [0-9]+\.[0-9]+\.[0-9]+$' "${pin}" || true)"
+          integrity="$(grep -E '^integrity: sha512-[A-Za-z0-9+/]{86}==$' "${pin}" || true)"
+          if [ "$(grep -c '^version:' "${pin}")" != 1 ] || [ "$(grep -c '^integrity:' "${pin}")" != 1 ] ||
+            [ -z "${version}" ] || [ -z "${integrity}" ]; then
+            echo "::error title=Claude Code pin::${pin} holds no single exact version: line and sha512 integrity: line"
+            exit 1
+          fi
+          {
+            printf 'version=%s\n' "${version#version: }"
+            printf 'integrity=%s\n' "${integrity#integrity: }"
+          } >> "${GITHUB_OUTPUT}"
+      - name: Install the Claude Code CLI
+        env:
+          CLAUDE_CODE_PIN_VERSION: ${{ steps.claude-code-pin.outputs.version }}
+          CLAUDE_CODE_PIN_INTEGRITY: ${{ steps.claude-code-pin.outputs.integrity }}
+        run: agent-ci/.github/scripts/install-claude-code.sh "${RUNNER_TEMP}/claude-code" "@anthropic-ai/claude-code-linux-x64@${CLAUDE_CODE_PIN_VERSION}" "${CLAUDE_CODE_PIN_INTEGRITY}"
+      # A token of the reviewer App for the caller's repository, revoked when the job ends, with exactly
+      # Pull requests write (to post and dismiss its reviews) and Contents read. client-id, never the
+      # deprecated app-id.
+      - name: Mint the reviewer App's token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.AI_REVIEWER_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AI_REVIEWER_APP_PRIVATE_KEY }}
+          permission-contents: read
+          permission-pull-requests: write
+      # Run in the project's checkout, where the program reads CLAUDE.md, the two skills and, where the
+      # project has them, the PROJECT.md beside each skill. Every value reaches the program through env:
+      # only, never through an expression in the script, the three inputs included. The program prints no credential and escapes every line it prints, so no text of the
+      # pull request or the model can become a workflow command. It hands CLAUDE_CODE_OAUTH_TOKEN to the
+      # CLI in an environment of its own, which inherits nothing else of this step's.
+      # No ANTHROPIC_API_KEY, here or anywhere: Claude Code prefers an API key over the subscription
+      # whenever one is set and bills the API instead, so the program refuses to run beside one.
+      # TMPDIR is the job's own temporary directory, so the CLI's empty working directory, its HOME and
+      # the system prompt file are made under a directory only this job writes to.
+      - name: Review the pull request
+        working-directory: project
+        env:
+          TMPDIR: ${{ runner.temp }}
+          AI_REVIEW_PR_NUMBER: ${{ github.event.pull_request.number }}
+          AI_REVIEWER_APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          AI_REVIEWER_TOKEN: ${{ steps.app.outputs.token }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          AI_REVIEW_MODEL: ${{ inputs.model }}
+          AI_REVIEW_OWN_HOSTS: ${{ inputs.own-hosts }}
+          AI_REVIEW_REQUEST_CHANGES: ${{ inputs.request-changes }}
+        run: |
+          "${RUNNER_TEMP}/aireview" "${RUNNER_TEMP}/claude-code/package/claude"

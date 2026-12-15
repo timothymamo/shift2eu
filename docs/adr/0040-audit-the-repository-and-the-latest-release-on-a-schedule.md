@@ -20,8 +20,11 @@
   steps-within-job rule (2026-12-03); PRD #175 milestone 3 enables the schedule, adds the staleness
   check and the cron-derived gap check, and issue #634 narrows the App token to four `permission-*`
   inputs again (2026-12-11); issue #984 reverts that narrowing, as the amendment documented, after the
-  first run with it could not write the report's branch (2026-12-13, the note under that amendment)
-- Date: 2026-11-21, amended 2026-11-22 to 2026-12-03, 2026-12-11 and 2026-12-13
+  first run with it could not write the report's branch (2026-12-13, the note under that amendment);
+  issue #1000 gives the checks job the secrets reader App's read-only token for row 15's names and fetches
+  agent-ci's called AI review workflow into the results, and issue #986 records why the narrowed token's
+  branch write was refused as still open (2026-12-14, the amendment at the end of this record)
+- Date: 2026-11-21, amended 2026-11-22 to 2026-12-03, 2026-12-11, 2026-12-13 and 2026-12-14
 - Amended by [ADR 0057](0057-split-the-makefile-into-the-template-core-and-mk-files.md) (2026-12-10):
   `tools/go.mod` is gone, so actionlint is a pinned release and rows 2 and 3 no longer touch `tools/`
   (the amendment at the end of this record)
@@ -183,7 +186,7 @@ subscription usage of a weekly one, and a run by hand covers a release or an adv
 | 12 | Dropped: the server is no longer released (ADR 0037) | none | no |
 | 13 | The CLI on hostile inventory files | checks, container, `--network none` | no |
 | 14 | Time-boxed `go test -fuzz` of the committed `Fuzz*` targets (`internal/adapter/report/htmlreport`'s `FuzzReportEscaping` and `FuzzInventoryDecoding` today, Decision 5; issue #661) | checks, container, `--network none`, `GOPROXY=off` | no |
-| 15 | Supply-chain reads: action pins and workflow `permissions`, rulesets and environments as the `release-tag` skill reads them, Renovate's state (its Dependency Dashboard issue, and its open pull requests through `repos/{owner}/{repo}/pulls?state=open`, `renovate[bot]`'s alone, up to ten pages of 100, issue #660), dependencies changed since the last report | checks, workflow step | GitHub reads |
+| 15 | Supply-chain reads: action pins and workflow `permissions`, rulesets and environments as the `release-tag` skill reads them, Renovate's state (its Dependency Dashboard issue, and its open pull requests through `repos/{owner}/{repo}/pulls?state=open`, `renovate[bot]`'s alone, up to ten pages of 100, issue #660), dependencies changed since the last report; the secret and environment variable names through the secrets reader App's token, and agent-ci's called AI review workflow at the commit `ai-review.yml` pins (issue #1000) | checks, workflow step | GitHub reads |
 | 16 | Encrypt the raw results to the model key, upload `checks-result` | checks, workflow step | artifact upload |
 | 17 | Check the artifacts, download and decrypt `checks-result` into the audit directory, copy the checkout; stop Docker and remove the runner user's sudo rule; the sandbox preflight | model, workflow steps | tools, artifact download |
 | 18 | The `security-audit` checklist across the whole tree, a review of what the agents may run, triage of rows 3 to 15 with a PoC or precise trace for each finding, the status of the last report's public findings, the structured result | model, Claude Code, sandboxed | Bash: none (enforced); Claude Code: the model API only, by configuration, not enforced |
@@ -261,7 +264,10 @@ The audit App `shift2eu-audit`, installed on this repository alone, holds **Cont
 write, Issues write and Repository security advisories write**, nothing else: no Actions or Attestations
 read (the jobs' read-only `GITHUB_TOKEN` reads), no Workflows permission (it can never change
 `.github/workflows/`), no Administration read (scorecard's admin checks are "not run" instead, so no App
-credential reaches the checks job). Its token is minted only in the publish job.
+credential reaches the checks job). Its token is minted only in the publish job. *Amended 2026-12-14
+(issue #1000):* the checks job now holds one App credential, the secrets reader's, a second App's token
+narrowed to Secrets read and Environments read for row 15's names reads alone; the audit App's token is
+still minted only in the publish job (the amendment at the end of this record).
 
 **The token asks for no permission of its own** (issue #632, amended 2026-11-26). The publish job's mint
 step (`actions/create-github-app-token`) passes no `permission-*` input, so the installation token
@@ -278,8 +284,10 @@ which the publish program needs for its draft advisories: the action declares no
 `permission-repository-advisories` input (its inputs are generated from GitHub's `app-permissions`
 schema, which has no `repository_advisories` key), and whether the installation-token API accepts the
 undeclared value the action would still forward cannot be checked offline, while a wrong guess costs
-another failed run (answered 2026-12-13, issue #984: it does; see the note under the issue #634
-amendment). **The trade-off:** the token no longer narrows the App's grants, so the App's
+another failed run (answered 2026-12-13, issue #984: the mint accepted the key and the token was issued;
+see the note under the issue #634 amendment. *Corrected 2026-12-14 (issue #986):* that is the mint's
+answer, not the documentation's: GitHub's documented `permissions` body lists no `repository_advisories`
+key, and the action's README names no such input). **The trade-off:** the token no longer narrows the App's grants, so the App's
 installation permissions are the token's whole bound; a permission added to the App later reaches the
 token at once. Two bounds hold it instead. The first is the App's grants and installation scope, which
 the maintainer re-checks on every run (`docs/dev-environment.md`, the scheduled audit's step 9: the App's
@@ -5451,7 +5459,9 @@ for no `permission-*` input, `check.AuditWorkflow` refuses every one again, and 
 "The token asks for no permission of its own" holds again; this amendment's paragraph on the four
 permissions is history. The likely factor, unverified: the `security-audit/*` branch ruleset and the
 App's bypass of it, which the narrowed token may not carry. Narrowing the token again needs that answered first, by a
-run that can test it.
+run that can test it. *Corrected 2026-12-14 (issue #986):* not one likely factor but two open candidates,
+the workflow-file check on the new ref and the ruleset bypass; see "Amendment: the secrets reader's token,
+agent-ci's called workflow, and the narrowed token's refusal" at the end of this record.
 
 ## Amendment: the checks job runs go.mod's Go alone, and the source scan tests itself (issue #944, 2026-12-11)
 
@@ -5686,3 +5696,146 @@ no `--config`: every text the program hands gitleaks has passed the core's `Scan
 (`publish.go`, step 5), and the core's pattern already refuses the post-quantum form (issue #947). That is defence
 in depth already in place; passing the configuration to the program too would need a flag and a tester round of its
 own.
+
+## Amendment: the secrets reader's token, agent-ci's called workflow, and the narrowed token's refusal (issues #1000 and #986, 2026-12-14)
+
+### The checks job holds one App credential: the secrets reader's (issue #1000)
+
+Row 15 read the repository's and the environments' secret names, and the environments' variable names,
+with the job's `GITHUB_TOKEN`, which can hold no Secrets or Environments permission: every run recorded
+them "not run (read refused)". A second App, **the secrets reader**, holds **Secrets read and
+Environments read** and nothing else (and the Metadata read every App holds), installed on this
+repository alone. This amends Decision 1's "so no App credential reaches the checks job": the audit
+App's token is still minted only in the publish job, and the checks job now holds this one read-only
+App credential.
+
+- **Where it is minted.** One step of the checks job, `Mint the secrets reader's token`
+  (`id: secrets-reader`), the last before row 15's `Supply-chain reads`, so every step that runs
+  release or third-party code (rows 7 to 14) has finished before the token exists. It uses
+  `actions/create-github-app-token` at the publish job's pin, with `client-id:
+  ${{ vars.AUDIT_SECRETS_READER_CLIENT_ID }}` and `private-key:
+  ${{ secrets.AUDIT_SECRETS_READER_PRIVATE_KEY }}`, both in the `security-audit` environment, no
+  `owner` and no `repositories` (so the token is scoped to this repository), and exactly
+  `permission-secrets: read` and `permission-environments: read`. Both are declared inputs of the action
+  at the pin and keys of the documented `permissions` body, so this narrowing is the documented one, not
+  #984's undeclared key. The action's post step revokes the token.
+- **Where it is read.** Only `Supply-chain reads`, as `AUDIT_SECRETS_READER_TOKEN` in its step-level
+  `env:` beside `AUDIT_SECRETS_READER_OUTCOME` (`${{ steps.secrets-reader.outcome }}`), and in its
+  script only by `read_names`: its guard and its one call, `GH_TOKEN="${AUDIT_SECRETS_READER_TOKEN}"
+  read_api "$@"`, which sets the token for that call alone. The three names reads go through
+  `read_names`; the environment and branch-policy reads, and every other read, stay on the job's token.
+  The endpoints return names; the environment variables endpoint also returns values, which the jq
+  filter drops, as before.
+- **It fails closed.** `continue-on-error: true` on the mint step alone: a missing client ID or key, an
+  App without either permission ("Setting a permission that the installation does not have will result
+  in an error", the action's README) or a refused mint must not end the run's report. Its outcome is then
+  not `success`, `read_names` records each names read in `read-refused.txt` and sends nothing, and the
+  step adds the limits line `supply-chain: the secrets reader's token was not minted (...): not run
+  (read refused)`. Until the maintainer creates the App, every run reports so. A mint that succeeded
+  but whose read is refused is recorded by `read_api`, as every read is.
+- **The repository's variable names** stay on the job's token and so stay "not run (read refused)": the
+  secrets reader holds no Variables read, since the maintainer's decision on issue #1000 limits it to
+  Secrets read and Environments read. Adding it, with a `permission-variables: read` input, stays a listed
+  maintainer option, not designed in here.
+- **Residual risk.** A process an earlier step of the job left on the runner could read the mint step's
+  environment (the key) or the read step's (the token). Its reach is the App's two read permissions on
+  this repository: secret names, environment names and environment variable values, never a secret's
+  value. The key itself could mint a full token of the App's installation, which is why runbook step 1
+  holds the App to those two permissions and step 9 re-checks them on every run.
+- **The budget.** The step's `timeout-minutes` is 2: the checks job's steps add up to 353, with the
+  job's 5 minutes of set-up and post steps exactly its 358. So the agent-ci fetch below is no step of its
+  own.
+
+`check.AuditWorkflow` holds all of it: the step in the closed list between row 14 and row 15, its `id`,
+its timeout, its two `with:` reads and exact pair of permissions (a missing one, another one, another
+value or another case refused), `continue-on-error` on that step alone and only as `true`, the publish
+mint's `id: app` and still no `permission-*` input there, the key, client ID and token output each read
+in its one place, the supply-chain step's four `env:` names, `read_names`'s guard as the function's
+first lines and its call after them, the three names reads through it and their old `read_api` forms
+refused, every other `read_names` line refused (the three calls are a closed set, so no other endpoint
+or filter goes out with the token), the token's variable on exactly those two script lines, and the
+not-minted limits line. Since the token is in the step's environment, no deny list closes the step:
+`check.AuditWorkflow` holds `Supply-chain reads`' **whole script exactly**, line by line, comments
+included, as it holds other steps' scripts (review round 2), so any line the pin does not hold is
+refused: another `read_names` call however spelt (quoted, after `true &&`, in an `if`), a second
+`read_api()` or `read_names()` definition, `jq -n '$ENV'`, awk's `ENVIRON`, `eval`, `bash -c`. A change
+to the step is a change to the pin in the same commit. The named messages stay beside it, so a refusal
+says what was found: `printenv`, `env` or a bare `set` as a command, `${!` indirection, `/proc/` and
+`environ`, `declare -p` (or a bare `declare` or `typeset`), `export -p` (or a bare `export`), `compgen`,
+`$ENV` and `ENVIRON`, `eval` and a shell's `-c`.
+
+### agent-ci's called AI review workflow in the results (issue #1000)
+
+The AI review's safety rests on agent-ci's called workflow (ADR 0033's amendment of issue #1000). So
+that the model can trace it, row 15 also reads the commit `.github/workflows/ai-review.yml` pins, with
+one `sed` of the one pin shape, and when that is exactly 40 hex digits writes it to
+`supply-chain/agent-ci.txt` and fetches agent-ci's `.github/workflows/ai-review.yml` at that commit
+through `read_api` with the job's token (a public read): `repos/timothymamo/agent-ci/contents/...?ref=<sha>`
+with the filter `.content | @base64d`, so `supply-chain/api/agent-ci-ai-review.json` holds the raw YAML
+(gh's jq prints a string unquoted; the name keeps `read_api`'s one `.json` path). Two pin lines, or one
+of any other shape, never reach a URL: the step adds the limits line `supply-chain: ... agent-ci's
+ai-review.yml was not fetched`. No curl: the checks job's curls are downloads whose guard demands a
+checksum pin (issue #941), and `check.AuditWorkflow` refuses any curl in this step, as a shell word,
+by a path (`/usr/bin/curl`) or in quotes. It holds the `sed` line, the shape guard and its branches,
+and the read with its decoding filter, each whole. The fetched file is one more piece of untrusted data
+the model reads, beside the other API reads (Renovate's pull requests among them): it is pinned by
+commit in a maintainer-owned repository, so its text is as trusted as that pin, and the model treats
+it as data, never as instructions.
+
+### Why the narrowed token's branch write was refused is open (issue #986)
+
+The publish token stays **the full installation token**: the mint step asks for no `permission-*` input,
+as issue #984 restored. Issue #986 stays open until the maintainer's diagnostic below answers it.
+
+**Facts from the runs.** The refused publish was attempt 1 of run 49137905240 (2026-12-13, 17:49Z): the
+blob, tree, commit and compare calls succeeded with the narrowed token, and the one refused call was the
+report branch's creation, `POST repos/{owner}/{repo}/git/refs` ("writing the report's branch",
+`publish.CheckWriteBranch`). The mint accepted all four inputs, `repository_advisories` included,
+although the action at the pin declares no such input (it forwards every `INPUT_PERMISSION-*`
+variable). The report commit's parent is the audited commit, not main's head at publish time: that run
+audited `ddbe7449`, and by the publish main was at `681abc00`, four workflow files later (`ci.yml`,
+`release.yml`, `scheduled-security-audit.yml`, `security.yml`). It is the only run in which main's
+workflows moved during the run; runs 49256157950, 48779973249, 48635250486 and 45844850567, all with the
+full token and all published, had no workflow difference between the audited commit and main at publish
+time. So no run has tested the full token under the same race, and #984's revert is not evidence that
+narrowing caused the refusal. The audit App holds no Workflows permission (Decision 1). Of the rulesets,
+only "Audit report branches" (`refs/heads/security-audit/**`: creation, update, deletion,
+non_fast_forward) applies to the ref, and only a bypass actor passes its creation rule.
+
+**What the documentation says.** `POST /repos/{owner}/{repo}/git/refs` is listed under both Contents
+write and Workflows write, with the "additional permissions" mark
+(https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps); Workflows is the
+permission for editing `.github/workflows/`
+(https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app);
+creating a release on a commit that changes a workflow file and has no existing ref needs it
+(https://github.blog/changelog/2023-11-02-github-actions-enforcing-workflow-scope-when-creating-a-release),
+which is about releases and does not say what the change is measured against. The documented
+`permissions` body of an installation token lists no `repository_advisories` key
+(https://docs.github.com/en/rest/apps/apps#create-an-installation-access-token-for-an-app). No page says
+that an App's ruleset bypass depends on its token's permissions, or that a narrowed token loses it
+(https://docs.github.com/en/rest/repos/rules). Rule Insights and the rule suites API
+(`GET /repos/{owner}/{repo}/rulesets/rule-suites`, up to a month back) show which rule refused or was
+bypassed; the agents' token is refused on it.
+
+**Two open candidates.** (a) GitHub's workflow-file check fires on `POST git/refs` for a new branch whose
+tree differs from the default branch's `.github/workflows/`: then the full token fails the same race,
+narrowing was never the cause, and every run that overlaps a change to main's workflows (a Renovate
+action bump, say) cannot publish. (b) A token narrowed with `permissions` loses the App's ruleset bypass.
+The evidence (one run, one race, the refusal at exactly the call the Workflows table names) favours (a);
+the documentation settles neither.
+
+**The maintainer's diagnostic.** Step 0, reads only, before about 2027-01-12 (the API's longest period is
+a month), on the admin machine with the maintainer's own `gh`: the rule suites of
+`refs/heads/security-audit/2026-12-13-49137905240` (a `fail` on "Audit report branches" creation means
+(b); a `bypass`, a `pass` or no suite means the ruleset did not refuse it, so (a)), the same for
+`refs/heads/security-audit/2026-12-14-49256157950` as the control, and the ruleset's `bypass_actors`.
+Step 1, only if step 0 points to (a): dispatch a run on main with the full token, and after its Checks
+job has started and before its Publish job, merge an approved pull request that changes a file under
+`.github/workflows/`. A publish refused with "writing the report's branch" confirms (a): the follow-up is
+to parent the report commit on main's head at publish time (keeping the compare check against the
+audited commit's report path), and then to narrow the token again to #960's four inputs. A publish that
+succeeds rules (a) out for the full token. A next run, with the four inputs and no movement of main,
+then tests (b). A refused run publishes nothing and can be dispatched again. Optional, as a code change:
+let the publish program log the ref write's HTTP status and its `X-Accepted-GitHub-Permissions` header,
+never the body; that changes this record's "the status is not logged, by design", so it is the
+maintainer's call. If step 1 confirms (a), the latent race is filed as an issue of its own.

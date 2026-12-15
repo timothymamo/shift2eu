@@ -2155,6 +2155,57 @@ linters:
               desc: "the Claude Code pin check's library opens no file; ci/claudecodepin hands it readers (issue #276)"
             - pkg: net
               desc: "the Claude Code pin check's library opens no connection; ci/claudecodepin fetches the registry's document (issue #276)"
+        # The called AI review workflow check (issue #1000, ADR 0033's
+        # amendment) is no part of the product: ci/aireviewcall is a main
+        # package, which Go refuses to import, run by
+        # .github/workflows/ai-review-called.yml, and its library
+        # ci/aireviewcall/internal/calledcheck is under an internal directory
+        # whose parent is ci/aireviewcall, so Go's internal rule keeps it out of
+        # reach of cmd/ and internal/. Both are held all the same, each to the
+        # standard packages it imports, ending in $. The entry point reads the
+        # two files its subcommands name (os) and exits; it starts no process
+        # (os/exec) and opens no connection (net): the workflow fetches
+        # agent-ci's file. The forbidigo group ai-review-call-env refuses every
+        # read of the environment.
+        ai-review-call-main:
+          list-mode: strict
+          files:
+            - "**/ci/aireviewcall/**"
+            - "!**/ci/aireviewcall/internal/**"
+            - "!$test"
+          allow:
+            - bytes$
+            - errors$
+            - flag$
+            - fmt$
+            - io$
+            - os$
+            - strings$
+            - github.com/timothymamo/shift2eu/ci/aireviewcall/internal/calledcheck$
+          deny:
+            - pkg: os/exec
+              desc: "the called AI review workflow check runs no program; it reads the two files it is named (issue #1000)"
+            - pkg: net
+              desc: "the called AI review workflow check opens no connection; its workflow fetches agent-ci's file (issue #1000)"
+        # The called workflow check's library does no I/O of its own: it reads
+        # the bytes it is given, so it is held to pure standard packages,
+        # without os, net, syscall or unsafe, and to no package of the product.
+        ai-review-call-library:
+          list-mode: strict
+          files:
+            - "**/ci/aireviewcall/internal/**"
+            - "!$test"
+          allow:
+            - errors$
+            - fmt$
+            - regexp$
+            - slices$
+            - strings$
+          deny:
+            - pkg: os
+              desc: "the called AI review workflow check's library opens no file; ci/aireviewcall hands it the bytes (issue #1000)"
+            - pkg: net
+              desc: "the called AI review workflow check's library opens no connection (issue #1000)"
         # The audit's publish core (PRD #175 milestone 2, ADR 0040, "The
         # publish program's core") is no part of the product: it is under an
         # internal directory whose parent is ci/auditpublish, so Go's internal
@@ -2929,6 +2980,16 @@ linters:
         - pattern: '^os\.(?:Getenv|LookupEnv|ExpandEnv|Environ|StartProcess|UserHomeDir|UserConfigDir|UserCacheDir|TempDir)$'
           pkg: '^os$'
           msg: 'claude-code-pin-env: the Claude Code pin check reads no environment variable, locates no home, config, cache or temp directory and starts no process; it reads the workflow and one public registry document (CLAUDE.md rule 3)'
+        # Group ai-review-call-env (issue #1000): the called AI review workflow
+        # check reads no environment variable, starts no process and locates no
+        # home, config, cache or temp directory: it reads the two files it is
+        # named and holds no credential (CLAUDE.md rule 3). depguard keeps
+        # os/exec and net out of it (ai-review-call-main,
+        # ai-review-call-library). Scope: every file under ci/aireviewcall/,
+        # _test.go files included; its exclusion rule drops it everywhere else.
+        - pattern: '^os\.(?:Getenv|LookupEnv|ExpandEnv|Environ|StartProcess|UserHomeDir|UserConfigDir|UserCacheDir|TempDir)$'
+          pkg: '^os$'
+          msg: 'ai-review-call-env: the called AI review workflow check reads no environment variable, locates no home, config, cache or temp directory and starts no process; it reads the two files it is named (CLAUDE.md rule 3)'
         # Group site-check-env (PRD #297 milestone 3): the live site check
         # reads no environment variable, starts no process and locates no home,
         # config, cache or temp directory: it reads the files its flags name and
@@ -3261,6 +3322,12 @@ linters:
         linters:
           - forbidigo
         text: 'because "claude-code-pin-env: [^"]*"$'
+      # ai-review-call-env: the group holds for every file under
+      # ci/aireviewcall/, _test.go files included, and nowhere else.
+      - path-except: ^ci/aireviewcall/
+        linters:
+          - forbidigo
+        text: 'because "ai-review-call-env: [^"]*"$'
       # site-check-env: the group holds for every file under ci/sitecheck/,
       # _test.go files included, and nowhere else.
       - path-except: ^ci/sitecheck/

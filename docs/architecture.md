@@ -162,6 +162,16 @@ Arrows are imports. They point inwards only:
   `ci/claudecodepin/internal/pincheck` parses the readers it is given and does no I/O
   (`claude-code-pin-library`, no `os` or `net`); the forbidigo group `claude-code-pin-env` refuses every
   read of the environment in both.
+  `ci/aireviewcall` is the called AI review workflow check (issue #1000, ADR 0033's amendment):
+  `.github/workflows/ai-review-called.yml` reads the agent-ci commit `ai-review.yml` pins
+  (`aireviewcall pin`), fetches agent-ci's `ai-review.yml` at that commit read-only with the job's token,
+  and holds it to the caller's safety properties (`aireviewcall check`: action, checkout-ref, guard, environment,
+  secret-before-build, and unreadable for a file its reader cannot follow). Its entry point reads the one
+  file its flag names, at most 1 MiB, and starts no process and opens no connection
+  (`ai-review-call-main`, no `os/exec` or `net`); its library `ci/aireviewcall/internal/calledcheck`
+  holds the rules and its own reader for a workflow's YAML subset, and does no I/O
+  (`ai-review-call-library`, no `os` or `net`); the forbidigo group `ai-review-call-env` refuses every read
+  of the environment in both.
   `ci/auditexec` is the scheduled audit's command wrapper, installed as `/srv/audit/bin/audit-exec`
   (issue #277, ADR 0040): it maps a command name to a fixed absolute path, runs git only with its
   read-only subcommands and its own `-C /srv/audit/checkout`, and refuses with exit 126 every other

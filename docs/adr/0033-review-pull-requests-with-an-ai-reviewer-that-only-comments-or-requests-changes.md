@@ -11,7 +11,8 @@
   issue #918 (the trusted instructions also include `.claude/skills/review-change/PROJECT.md` and
   `.claude/skills/security-audit/PROJECT.md`, read from main's checkout like the skills), 2026-12-10.
   Amended by issue #949 (the reviewer is agent-ci's reusable workflow, `timothymamo/agent-ci`, at a pinned
-  commit; `ci/aireview` is removed; the check is `review / AI review`), 2026-12-11
+  commit; `ci/aireview` is removed; the check is `review / AI review`), 2026-12-11. Amended by issue
+  #1000 (the called workflow's properties are held by a check, `ci/aireviewcall`), 2026-12-14
 - Date: 2026-11-18
 
 ## Context
@@ -880,6 +881,129 @@ Renovate pull request that moves the pin say so, not this ADR. The residual risk
 the review runs code from another repository, pinned by commit, so a change there reaches this repository
 only through a reviewed pin bump. If Settings → Actions → General restricts which actions and reusable
 workflows may run, `timothymamo/agent-ci` and the actions its called job uses must be allowed.
+
+### Amended by issue #1000: the called workflow's properties are held by a check (2026-12-14)
+
+**Problem.** Since issue #949 the review's safety rests on agent-ci's called workflow at the pinned
+commit, and nothing here checked that file: `test/lint/aireviewworkflow_test.go` pins the caller alone. A
+pin bump could move to a called workflow that checks out the pull request, drops the draft or fork guard,
+names no environment or hands a secret to a step before the reviewer is built, and only a reader of the
+bump's diff in agent-ci would see it.
+
+**Decision.** A check of agent-ci's file at the pin, in two packages that follow `ci/claudecodepin`:
+
+- `ci/aireviewcall`, the entry point (depguard `ai-review-call-main`: `bytes`, `errors`, `flag`, `fmt`,
+  `io`, `os`, `strings` and its library; `os/exec` and `net` denied). `pin -caller <file>` prints the
+  commit of the caller's one pin line (the shape the caller's test pins), `check -called <file>` holds
+  the called workflow to the rules below. It reads one file of at most 1 MiB, starts no process, opens no
+  connection and reads no environment variable (forbidigo `ai-review-call-env`, every file under
+  `ci/aireviewcall/`). A pass prints one line and exits 0; a failure, an unreadable or oversized file
+  included, prints one escaped `::error title=AI review called workflow::` line per violation and exits
+  1; a usage error exits 2.
+- `ci/aireviewcall/internal/calledcheck`, the rules, with no I/O (depguard `ai-review-call-library`:
+  `errors`, `fmt`, `regexp`, `slices`, `strings`). It carries its own line reader for the YAML
+  subset a workflow uses, since Go's internal rule keeps `test/internal/yamlread` out of reach.
+
+The rules, each failing closed. Every value a rule compares (`uses:`, `ref:`, `repository:`,
+`environment:`, `if:`) is read unquoted first: a single-quoted scalar with its `''` as `'`, a
+double-quoted one without escapes. An expression's bracket dereference by a quoted name (`['name']`) is
+read as `.name` before a rule matches it. Where a rule can be an allow-list it is one (review round 2):
+agent-ci's file is pinned by commit, so a pin bump that changes what a list holds fails the check until
+the list is reviewed here, which is the intent.
+
+- **action.** Every step's action, compared in lower case, is one of `actions/checkout`,
+  `actions/setup-go` and `actions/create-github-app-token`, each at a 40-hex commit: the actions
+  agent-ci's file at `c247fc5f` runs. Any other action is a violation (one named `checkout` is a
+  checkout-ref one instead).
+- **checkout-ref.** An `actions/checkout` with `ref:` or `repository:` holds both, exactly
+  `repository: ${{ job.workflow_repository }}` and `ref: ${{ job.workflow_sha }}` (agent-ci at the
+  called commit); any other is the project's checkout taking a ref or a repository. Outside the job's
+  `if:` (where the guard's `draft`, `head.repo.full_name` and `base.ref` belong), a step names the
+  event's payload or the head branch (`github.event`, any `github.event.*`,
+  `github.head_ref`) only as `github.event.pull_request.number`, and that only as the value of an `env:`
+  variable no script line of the job names: today the review step's `AI_REVIEW_PR_NUMBER`, which the
+  reviewer program reads itself. So `head.*`, `merge_commit_sha`, `github.event.after`,
+  `github.event.number`, `patch_url` and `diff_url` are violations anywhere in the steps. No step line
+  names `refs/pull/`, `pull/<anything>/head`, `pull/<anything>/merge` or `pull/${{`, the runner's
+  variables `GITHUB_HEAD_REF`, `GITHUB_BASE_REF` or `GITHUB_EVENT_PATH` (in any case, braced or bare),
+  the event file's path (`_github_workflow`, `event.json`), or runs `gh pr checkout`, `gh pr diff`,
+  `gh pr view` or `git apply`. No script line names `git` as a word at all: agent-ci's file at `c247fc5f`
+  runs no git command and reads no event file, and its checkouts are `actions/checkout`'s alone (review
+  round 3). In a step's expressions (an `if:` without `${{ }}` and its `env:` included), `github`
+  appears only as `github.<member>`, the member one of `event_name`, `repository`, `run_id`,
+  `run_attempt`, `server_url` and `token` (an allow-list; `event` and `head_ref` are held as above, and
+  `token` is a secret to secret-before-build): so a bare `github`, `toJSON(github)`,
+  `fromJSON(toJSON(github))`, `github[...]` by anything but a quoted literal and `github.event_path` are
+  violations. An `actions/checkout`'s `with:` keys are read in any case (an action's inputs are), so
+  `Ref:` is a `ref:`, and two keys that differ only in case are a violation. The check does not pin every
+  run script: the `gh`/`pull/` forms above remain a list of refusals, bounded by the commit pin and the
+  maintainer's review of every pin bump (an accepted residual risk).
+- **guard.** Every job has an `if:` that, joined and stripped of its outer `${{ }}`, holds no `||` and no
+  parenthesis, and whose `&&` conjuncts include `github.event_name == 'pull_request_target'`,
+  `!github.event.pull_request.draft` and
+  `github.event.pull_request.head.repo.full_name == github.repository`. Other conjuncts can only narrow
+  it.
+- **environment.** Every job names `environment: ai-review`, as a plain or quoted scalar.
+- **secret-before-build.** In every job, the build step and then the CLI's install step are found, each
+  by its whole script, exactly agent-ci's at `c247fc5f`: `go build -trimpath -o "${RUNNER_TEMP}/aireview"
+  ./ci/aireview` and `agent-ci/.github/scripts/install-claude-code.sh "${RUNNER_TEMP}/claude-code"
+  "@anthropic-ai/claude-code-linux-x64@${CLAUDE_CODE_PIN_VERSION}" "${CLAUDE_CODE_PIN_INTEGRITY}"`; a
+  comment, an echo or an `if false` block naming either elsewhere counts for neither. Each is also held
+  to its whole step shape at `c247fc5f` (review round 3): besides `name:`, the build step holds exactly
+  `working-directory: agent-ci`, `env:` and `run:`, its `env:` exactly `GOFLAGS: -mod=readonly`,
+  `GOPROXY: off` and `GOTOOLCHAIN: local`; the install step holds exactly `env:` and `run:`, its `env:`
+  exactly `CLAUDE_CODE_PIN_VERSION` and `CLAUDE_CODE_PIN_INTEGRITY` from
+  `${{ steps.claude-code-pin.outputs.version }}` and `.integrity`. A step with either script but any
+  other key (`if:`, `shell:`, `continue-on-error:`, `id:`, ...), another working directory or another
+  env (a `GOFLAGS` with `-toolexec`, an extra variable) is a violation at that line, and counts as the
+  build or install only when no step of the right shape has its script, so a disabled copy placed before
+  the real pair never exempts the steps after it. No step up to the
+  install holds an expression naming `secrets` (in any case, `secrets.`, `secrets[` or as an argument),
+  `github.token` (or `github['token']`) or
+  any `steps` reference but `steps.claude-code-pin.outputs.version` and `.integrity` (so
+  `toJSON(steps)`, `steps['app']` and `outputs['token']` too), or mints an App token (its `uses:` read
+  unquoted and in lower case); no such expression appears outside the steps either (a job's or the
+  workflow's `env:`, which would reach every step, is unreadable in any case). Expressions are scanned with their single-quoted string literals
+  (`''` an escaped quote) skipped, over as many lines as they run (a block `if: >-` included), so a
+  `'}}'` inside one closes none. A job's or a step's `if:` written without `${{ }}` is an expression
+  too, scanned whole (so `if: secrets.X != ''` on an early step, or a `secrets` or `steps` conjunct
+  added to the job's guard, is a violation). A missing build or install step, or an install before the
+  build, is a violation.
+- **unreadable.** A tab, a second document, a directive, an anchor, an alias, a merge key, a tag, a flow
+  collection (but `permissions: {}`), a duplicate key, a key the reader cannot read, a step key no
+  workflow step has, a step's `uses:` that is a block scalar or a double-quoted scalar with an escape, a
+  `with:` or a step's `env:` that is no block mapping, no jobs, or a job without steps: the first such
+  line is the one violation, and no other rule runs on a file the reader cannot follow. Above the steps
+  the keys are allow-lists too (review round 4): the top level holds only `name`, `on`, `permissions` and
+  `jobs`, and a job only `name`, `if`, `runs-on`, `timeout-minutes`, `environment`, `concurrency`,
+  `permissions` and `steps`, exactly the keys agent-ci's file at `c247fc5f` holds. Any other key is
+  unreadable at its line: a workflow or job `env:` or `defaults:`, a job's `container:`, `services:`,
+  `strategy:`, `outputs:`, `needs:` or `uses:` would reach every step past the step-level rules (a
+  `defaults: run: shell:` rewrites every script, an `env:` names the head sha to every step), and the
+  real file holds none of them. A step `env:` value that is a block scalar (`>`, `|`, with any chomping
+  indicator) or a collection is unreadable too: the rules scan an `env:` value on its entry's line, and
+  the real file holds only inline scalars there. An expression opener (`${{`) on any line under the
+  top-level `on:`, its own line to the line before the next top-level key, comments included, is
+  unreadable at that line (review round 5): the rules scan the jobs alone, so a `workflow_call` input's
+  `default:` or `description:` holding the pull request head's sha or `github.head_ref` would reach a step
+  as `inputs.<name>` unchecked, and the real file holds no expression there. Any backslash on those lines
+  is unreadable at its line too (review round 6): a double-quoted escape (`\x24`, `\u0024`,
+  `\U00000024`, or the brace as `\x7b`) spells the opener without its bytes, and the real file's `on:`
+  holds no backslash.
+
+The workflow `.github/workflows/ai-review-called.yml` runs it: on pull requests into `main` and pushes to
+`main` that change `ai-review.yml`, itself, `ci/aireviewcall/**` or `go.mod`, and weekly. Its one job has
+`contents: read` alone, no secret and no environment; it reads the pin, fetches agent-ci's file at exactly
+that commit with `gh api` and the job's own token (a public read, addressed by commit, so no checksum pin;
+never curl), and runs the check. `test/lint/aireviewcalledworkflow_test.go` pins that workflow's shape.
+The scheduled audit fetches the same file into its results, so the model can trace the caller's safety
+properties too (ADR 0040, the amendment of issues #1000 and #986).
+
+**Consequences.** The check is advice and not a required check, like the review: its `paths:` filter means
+it does not report on every pull request. Making it required would take `claude-code-pin.yml`'s always-run
+pattern (issue #452: the job runs on every pull request and a changes step decides whether to check);
+that is the maintainer's choice. A Renovate bump of agent-ci's pin runs it on the bump's pull request,
+against the new commit's file, before the merge. Today's file, `c247fc5f` (v0.2.1), passes every rule.
 
 ## Alternatives considered
 

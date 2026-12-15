@@ -1,0 +1,12 @@
+# A caller of agent-ci's AI review at one pinned commit (ADR 0033, issue #949).
+name: AI review
+on:
+  pull_request_target:
+    branches: [main]
+permissions: {}
+jobs:
+  review:
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: timothymamo/agent-ci/.github/workflows/ai-review.yml@c247fc5fd63a698476cf9d49f511692eae33dddc # v0.2.1

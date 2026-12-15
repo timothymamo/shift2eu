@@ -1600,6 +1600,53 @@ var pinnedDepguardRules = []check.DepguardRule{
 		Deny: []string{"os", "net"},
 	},
 	{
+		// The called AI review workflow check's entry point (issue #1000, ADR
+		// 0033's amendment): a main package no root can import, held to the
+		// standard packages it imports and its library, each exact. os reads the
+		// two files its subcommands name; it starts no process and opens no
+		// connection, and the forbidigo group ai-review-call-env refuses every
+		// read of the environment.
+		Name:     "ai-review-call-main",
+		ListMode: "strict",
+		Files: []string{
+			"**/ci/aireviewcall/**",
+			"!**/ci/aireviewcall/internal/**",
+			"!$test",
+		},
+		Allow: []string{
+			"bytes$",
+			"errors$",
+			"flag$",
+			"fmt$",
+			"io$",
+			"os$",
+			"strings$",
+			"github.com/timothymamo/shift2eu/ci/aireviewcall/internal/calledcheck$",
+		},
+		Deny: []string{"os/exec", "net"},
+	},
+	{
+		// The called workflow check's library (issue #1000, ADR 0033's
+		// amendment): it parses the bytes its caller hands it and does no I/O of
+		// its own, so it is held to pure standard packages, without os, net,
+		// syscall or unsafe. Go's internal rule keeps it out of reach of cmd/
+		// and internal/.
+		Name:     "ai-review-call-library",
+		ListMode: "strict",
+		Files: []string{
+			"**/ci/aireviewcall/internal/**",
+			"!$test",
+		},
+		Allow: []string{
+			"errors$",
+			"fmt$",
+			"regexp$",
+			"slices$",
+			"strings$",
+		},
+		Deny: []string{"os", "net"},
+	},
+	{
 		// The audit's publish core (PRD #175 milestone 2, ADR 0040): it
 		// validates, places, fingerprints, escapes, renders and scans the bytes
 		// its entry point passes and does no I/O of its own, so it is held to
