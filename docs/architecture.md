@@ -63,7 +63,8 @@ Arrows are imports. They point inwards only:
   reporter writes only to the `io.Writer` it is given: it reads no file, no environment and no clock,
   and makes no network call. The PDF reporter, `adapter/report/pdfreport`
   ([ADR 0049](adr/0049-write-the-pdf-report-with-a-standard-library-writer.md), PRD #584), carries its
-  own small PDF writer on the standard library: integer layout, the standard core fonts, every value
+  own small PDF writer on the standard library: integer layout, three embedded subset fonts (Arimo,
+  Arimo Bold and Cousine, a generated constant `make pdf-fonts` writes, PRD #891 milestone 3), every value
   escaped into a literal string, the bytes the same on every release target. Since PRD #584 milestone
   1b it draws the site's look with ADR 0049's sixteen content-stream operators: the site's light-theme
   colours, fit badges whose vector icons sit beside their word, summary tiles, the required-changes and
@@ -73,7 +74,9 @@ Arrows are imports. They point inwards only:
   for pieces drawn apart in one element) in reading order, its text in marked-content sequences, its
   shapes as artifacts, and its page header and footer, a heading drawn again on a continued page and a
   table's header row drawn again as pagination artifacts, with
-  `BDC`, `BMC` and `EMC` added to the operator set, nineteen in all (ADR 0049). It cannot import
+  `BDC`, `BMC` and `EMC` added to the operator set, nineteen in all (ADR 0049). Since milestone 3 it
+  embeds its fonts and an XMP metadata stream and conforms to PDF/UA-1, which `make test-pdfua` checks
+  with a pinned veraPDF ([ADR 0058](adr/0058-validate-the-pdf-report-with-a-pinned-verapdf.md)). It cannot import
   `internal/version`, so the composition root passes it the version line its footer shows
   (`pdfreport.New(version.String())`); `cmd/shift2eu` constructs it for `--format pdf`, and
   `cmd/shift2eu-web/internal/wire` for the site's one download (PRD #584 milestone 2). Its public render

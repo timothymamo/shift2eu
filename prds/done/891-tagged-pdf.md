@@ -1,18 +1,22 @@
 # PRD #891: A tagged, accessible PDF report
 
-**Status:** Accepted; the maintainer took every recommendation on 2026-12-05 (see *Decisions*). Milestone 1
+**Status:** Done. The maintainer took every recommendation on 2026-12-05 (see *Decisions*). Milestone 1
 (the validator, `make test-pdfua`,
-[ADR 0058](../docs/adr/0058-validate-the-pdf-report-with-a-pinned-verapdf.md)) is done in its PR.
-Milestone 2 (the tagged PDF, ADR 0049 amended) is done in its PR except for the maintainer's first
-screen-reader check, still open. Milestone 3 is not started.
+[ADR 0058](../../docs/adr/0058-validate-the-pdf-report-with-a-pinned-verapdf.md)) is done in its PR.
+Milestone 2 (the tagged PDF, ADR 0049 amended) is done in its PR; its screen-reader check passed
+(maintainer, 2026-12-15). Milestone 3 (PDF/UA-1, ADR 0049 amended again) is done in its PR, with the
+maintainer's second screen-reader check still open. Decision 3's width check failed for every
+candidate (Arimo on 6 characters, Liberation Sans on 5, TeX Gyre Heros on 3); Arimo and Cousine were
+kept, and the writer's sans tables take Arimo's widths on the six characters `ƒ ¯ ± µ · ÷`, none of
+which a golden shows (pending the maintainer's confirmation; ADR 0049, *Embedded fonts and PDF/UA-1*).
 **Issue:** #891 (supersedes issue #831, which PRD #584 milestone 3 filed; the PR that completes this PRD
 closes both)
 
 ## Problem
 
 `shift2eu assess --format pdf` and the site's one download, **Download PDF**, write the same PDF
-(PRD #584, [prds/done/584-pdf-report.md](done/584-pdf-report.md);
-[ADR 0049](../docs/adr/0049-write-the-pdf-report-with-a-standard-library-writer.md)). That PDF is
+(PRD #584, [prds/done/584-pdf-report.md](584-pdf-report.md);
+[ADR 0049](../../docs/adr/0049-write-the-pdf-report-with-a-standard-library-writer.md)). That PDF is
 untagged. It has no structure tree, no marked content and no reading order beyond the order the
 content streams draw in. A screen reader that opens it gets an unstructured run of text. Headings are
 not announced, a table's cells are read as loose words with no column header, the page header and
@@ -226,6 +230,20 @@ as PRD #584 did.
   depends on its availability and pull rate limit; a failed pull fails the job (it fails closed), and the
   digest keeps the image's integrity.
 
+**Measured.** Recorded in ADR 0049 (*The tagged PDF*, *Embedded fonts and PDF/UA-1*), with
+`TestWebModuleStaysWithinTheSizeBudget`:
+
+| | Before milestone 2 | After milestone 2 | After milestone 3 |
+|---|---|---|---|
+| Module | 7,101,423 | 7,164,934 | 7,227,649 |
+| Script, decoded (of 11 MiB) | 9,468,596 (82.1%) | 9,553,280 (82.8%) | 9,636,900 (83.6%) |
+| Script, gzip-compressed (of 3 MiB) | 2,652,637 (84.3%) | 2,676,668 (85.1%) | 2,729,644 (86.8%) |
+
+Milestone 3 added +62,714 bytes to the module, +83,620 decoded and +53,694 gzip-compressed, within its
+estimate. Every PDF grew by about 55.4 KB in milestone 3, the three font programs 50,648 bytes of it
+(`report-empty` 25,345 to 80,697 bytes, `report-long` 147,273 to 202,968, `comparison-hostile` 228,493
+to 283,854). The generated constant, `fontdata_generated.go`, is 66,559 bytes.
+
 ## Acceptance criteria
 
 ### Milestone 1: the validator
@@ -260,22 +278,23 @@ as PRD #584 did.
   test hold unchanged.
 - [x] The module stays within both budgets, and the PR records its size before and after, and the
   goldens' sizes.
-- [ ] The maintainer's screen-reader check of the bundled examples' PDFs is recorded in the PR.
+- [x] The maintainer's screen-reader check of the bundled examples' PDFs is recorded in the PR.
+  Passed (maintainer, 2026-12-15).
 
 ### Milestone 3: PDF/UA-1
 
-- [ ] Every PDF embeds its three fonts as subsets. Each `/Widths` equals the writer's width table for
+- [x] Every PDF embeds its three fonts as subsets. Each `/Widths` equals the writer's width table for
   every WinAnsiEncoding character it shows, and each subset holds exactly those glyphs. The content
   streams are byte-identical to milestone 2's for every golden: only font and metadata objects differ.
-- [ ] Every PDF has an XMP metadata stream, uncompressed and printable ASCII, with `dc:title`
+- [x] Every PDF has an XMP metadata stream, uncompressed and printable ASCII, with `dc:title`
   "shift2eu migration assessment" and `pdfuaid:part` 1, and no date.
-- [ ] `make test-pdfua` passes with an empty expected-failure list. The list and its handling may then
+- [x] `make test-pdfua` passes with an empty expected-failure list. The list and its handling may then
   go, so any failure fails the run.
-- [ ] The font licence's text is in the repository beside the generated constant and in every release
+- [x] The font licence's text is in the repository beside the generated constant and in every release
   archive. The privacy page's sentence "no embedded file or font" and the guide's "uses the PDF's
   standard fonts" say what is true now: three embedded subset fonts, no other embedded file. Both say
   the PDF is tagged for screen readers.
-- [ ] The module stays within both budgets, with sizes recorded as in milestone 2.
+- [x] The module stays within both budgets, with sizes recorded as in milestone 2.
 - [ ] The maintainer's screen-reader check is recorded again. The PR moves this PRD to `prds/done/` and
   says `Closes #891` and `Closes #831`.
 
@@ -287,11 +306,11 @@ Each milestone ships as one PR, in dependency order.
    list from today's PDFs, and the CI step. A new ADR, *Validate the PDF report with a pinned veraPDF*,
    records the pin, the licence and the list's ratchet. No product change. This milestone first makes
    today's failures visible, so milestones 2 and 3 can show their progress as a shrinking list.
-2. [ ] **The tagged PDF** (size: large). The structure model in the layout and the writer. The three
+2. [x] **The tagged PDF** (size: large). The structure model in the layout and the writer. The three
    operators, the structure and catalog objects. The reader, the invariants, the structure goldens, and
    every PDF golden regenerated. ADR 0049 is amended (operators, object types, *Final answers*: tagged
    PDF done). The first screen-reader check.
-3. [ ] **PDF/UA-1** (size: medium). The subset fonts and their generator, the XMP metadata, the empty
+3. [x] **PDF/UA-1** (size: medium). The subset fonts and their generator, the XMP metadata, the empty
    expected-failure list, and the font licence. ADR 0049 is amended (embedded fonts: why the
    prohibition no longer holds, and what limits it). The privacy page and the guide. The second
    screen-reader check. The PRD moves to `done/`.
