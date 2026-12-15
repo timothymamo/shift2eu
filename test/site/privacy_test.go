@@ -474,6 +474,14 @@ func TestPagesThatListTheBundlesFilesNameTheScripts(t *testing.T) {
 					name:     "NOTICE",
 					sentence: "Besides the pages, the stylesheet, the page scripts and the module",
 				},
+				{
+					name:     "internal/adapter/report/pdfreport/fonts/Arimo-OFL.txt",
+					sentence: "Besides the pages, the stylesheet, the page scripts and the module",
+				},
+				{
+					name:     "internal/adapter/report/pdfreport/fonts/Cousine-OFL.txt",
+					sentence: "Besides the pages, the stylesheet, the page scripts and the module",
+				},
 			},
 		},
 	}

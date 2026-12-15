@@ -25,6 +25,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/timothymamo/shift2eu/internal/adapter/report/pdfreport"
 )
 
 const (
@@ -580,16 +582,19 @@ func preview(data []byte) string {
 }
 
 // parseNumber reads the writer's next number and returns it as an integer or a
-// decimal value. ADR 0049 fixes both written forms: an integer is ASCII digits
-// only, a decimal is ASCII digits, a dot and exactly three digits, and neither
-// has a sign or an exponent. A number that departs from its form is a failure,
-// never a value, whichever operator takes it.
+// decimal value. ADR 0049 fixes the content streams' written forms: an integer
+// is ASCII digits only, a decimal is ASCII digits, a dot and exactly three
+// digits, and neither has a sign or an exponent. A dictionary value may carry a
+// negative integer, as a font descriptor's /FontBBox and /Descent do. A number
+// that departs from its form is a failure, never a value, whichever operator
+// takes it.
 func (l *pdfLexer) parseNumber() pdfValue {
 	start := l.pos
+	negative := false
 
-	if l.peek() == '-' || l.peek() == '+' {
-		l.fail("the number %q starts with a sign, but neither an integer nor a decimal of the writer has one",
-			preview(l.data[start:]))
+	if c := l.peek(); c == '-' || c == '+' {
+		negative = c == '-'
+		l.pos++
 	}
 
 	digits := l.pos
@@ -609,7 +614,7 @@ func (l *pdfLexer) parseNumber() pdfValue {
 		return pdfValue{kind: pdfValueInteger, num: l.parseIntegerDigits(start, l.pos)}
 	}
 
-	whole := l.parseIntegerDigits(start, l.pos)
+	whole := l.parseIntegerDigits(digits, l.pos)
 
 	l.pos++
 
@@ -628,7 +633,12 @@ func (l *pdfLexer) parseNumber() pdfValue {
 		l.fail("want a decimal, found %q: %v", preview(l.data[start:l.pos]), err)
 	}
 
-	return pdfValue{kind: pdfValueDecimal, dec: whole*1000 + thousandths}
+	value := whole*1000 + thousandths
+	if negative {
+		value = -value
+	}
+
+	return pdfValue{kind: pdfValueDecimal, dec: value}
 }
 
 // parseInteger reads an integer, the form a dictionary entry, a cross-reference
@@ -1782,21 +1792,90 @@ func buildMinimalPDF(tb testing.TB) []byte {
 	return buildPagePDF(tb, "BT /F1 10 Tf 1 0 0 1 50 700 Tm (Hello \\(x\\) \\351) Tj ET\n")
 }
 
+// testMetadataStream is the constant XMP packet the hand-built fixtures embed:
+// the title and the PDF/UA identification, with no date or time.
+const testMetadataStream = "<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n" +
+	"<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n" +
+	" <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n" +
+	"  <rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:pdfuaid=\"http://www.aiim.org/pdfua/ns/id/\">\n" +
+	"   <dc:title>\n" +
+	"    <rdf:Alt>\n" +
+	"     <rdf:li xml:lang=\"x-default\">shift2eu migration assessment</rdf:li>\n" +
+	"    </rdf:Alt>\n" +
+	"   </dc:title>\n" +
+	"   <pdfuaid:part>1</pdfuaid:part>\n" +
+	"  </rdf:Description>\n" +
+	" </rdf:RDF>\n" +
+	"</x:xmpmeta>\n" +
+	"<?xpacket end=\"w\"?>"
+
+// testWidthsList writes a font program's 224 advance widths as a PDF array's
+// contents.
+func testWidthsList(widths [224]int) string {
+	parts := make([]string, 0, len(widths))
+	for _, width := range widths {
+		parts = append(parts, strconv.Itoa(width))
+	}
+
+	return strings.Join(parts, " ")
+}
+
+// testFontObjectBody returns the TrueType font dictionary of program p,
+// referring to the /FontDescriptor object descNum.
+func testFontObjectBody(p pdfreport.TestFontProgram, descNum int) string {
+	return fmt.Sprintf("<< /Type /Font /Subtype /TrueType /BaseFont /%s /Encoding /WinAnsiEncoding "+
+		"/FirstChar 32 /LastChar 255 /Widths [%s] /FontDescriptor %d 0 R >>",
+		p.BaseFont, testWidthsList(p.Widths), descNum)
+}
+
+// testFontDescriptorBody returns the /FontDescriptor dictionary of program p,
+// referring to the /FontFile2 stream object fileNum.
+func testFontDescriptorBody(p pdfreport.TestFontProgram, fileNum int) string {
+	return fmt.Sprintf("<< /Type /FontDescriptor /FontName /%s /Flags %d /FontBBox [%d %d %d %d] "+
+		"/ItalicAngle %d /Ascent %d /Descent %d /CapHeight %d /XHeight %d /StemV %d /FontFile2 %d 0 R >>",
+		p.BaseFont, p.Flags, p.FontBBox[0], p.FontBBox[1], p.FontBBox[2], p.FontBBox[3],
+		p.ItalicAngle, p.Ascent, p.Descent, p.CapHeight, p.XHeight, p.StemV, fileNum)
+}
+
+// testFontFileStreamBody returns the /FontFile2 stream object body of program p.
+func testFontFileStreamBody(p pdfreport.TestFontProgram) string {
+	return fmt.Sprintf("<< /Length %d /Length1 %d /Filter [/ASCII85Decode /FlateDecode] >>\nstream\n%s\nendstream",
+		len(p.FontFile), p.Length1, p.FontFile)
+}
+
+// testMetadataStreamBody returns the catalog metadata stream object body.
+func testMetadataStreamBody() string {
+	return fmt.Sprintf("<< /Type /Metadata /Subtype /XML /Length %d >>\nstream\n%s\nendstream",
+		len(testMetadataStream), testMetadataStream)
+}
+
 // buildPagePDF builds a one-page file of the writer's subset whose content stream
 // is the one given, with its cross-reference offsets computed as it is assembled.
 // Object 6 is the info dictionary; the trailer names it too, so the file covers
-// every object type of the writer's set.
+// every object type of the writer's set, the embedded TrueType fonts, their
+// descriptors and font programs, and the XMP metadata stream.
 func buildPagePDF(tb testing.TB, content string) []byte {
 	tb.Helper()
 
+	programs := pdfreport.FontPrograms()
+
 	objects := []string{
-		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Catalog /Pages 2 0 R /Metadata 15 0 R >>",
 		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
 		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] " +
-			"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
-		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+			"/Resources << /Font << /F1 4 0 R /F2 7 0 R /F3 8 0 R >> >> /Contents 5 0 R >>",
+		testFontObjectBody(programs[0], 9),
 		fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(content), content),
 		"<< /Title (shift2eu migration assessment) >>",
+		testFontObjectBody(programs[1], 10),
+		testFontObjectBody(programs[2], 11),
+		testFontDescriptorBody(programs[0], 12),
+		testFontDescriptorBody(programs[1], 13),
+		testFontDescriptorBody(programs[2], 14),
+		testFontFileStreamBody(programs[0]),
+		testFontFileStreamBody(programs[1]),
+		testFontFileStreamBody(programs[2]),
+		testMetadataStreamBody(),
 	}
 
 	var buf bytes.Buffer
@@ -1888,21 +1967,39 @@ func TestReaderParsesATaggedMinimalPDF(t *testing.T) {
 func buildTaggedPDF(tb testing.TB, content string, elements []string, kids, parents string) []byte {
 	tb.Helper()
 
+	programs := pdfreport.FontPrograms()
 	parentTreeObject := 8 + len(elements)
+	font2, font3 := parentTreeObject+1, parentTreeObject+2
+	desc1, desc2, desc3 := parentTreeObject+3, parentTreeObject+4, parentTreeObject+5
+	file1, file2, file3 := parentTreeObject+6, parentTreeObject+7, parentTreeObject+8
+	metadata := parentTreeObject + 9
 
 	objects := []string{
 		"<< /Type /Catalog /Pages 2 0 R /MarkInfo << /Marked true >> /Lang (en-GB) " +
+			fmt.Sprintf("/Metadata %d 0 R ", metadata) +
 			"/StructTreeRoot 7 0 R /ViewerPreferences << /DisplayDocTitle true >> >>",
 		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
 		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] " +
-			"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R /StructParents 0 /Tabs /S >>",
-		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+			fmt.Sprintf("/Resources << /Font << /F1 4 0 R /F2 %d 0 R /F3 %d 0 R >> >> ", font2, font3) +
+			"/Contents 5 0 R /StructParents 0 /Tabs /S >>",
+		testFontObjectBody(programs[0], desc1),
 		fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(content), content),
 		"<< /Title (shift2eu migration assessment) >>",
 		fmt.Sprintf("<< /Type /StructTreeRoot /K [%s] /ParentTree %d 0 R /ParentTreeNextKey 1 >>", kids, parentTreeObject),
 	}
 	objects = append(objects, elements...)
-	objects = append(objects, fmt.Sprintf("<< /Nums [0 [%s]] >>", parents))
+	objects = append(objects,
+		fmt.Sprintf("<< /Nums [0 [%s]] >>", parents),
+		testFontObjectBody(programs[1], desc2),
+		testFontObjectBody(programs[2], desc3),
+		testFontDescriptorBody(programs[0], file1),
+		testFontDescriptorBody(programs[1], file2),
+		testFontDescriptorBody(programs[2], file3),
+		testFontFileStreamBody(programs[0]),
+		testFontFileStreamBody(programs[1]),
+		testFontFileStreamBody(programs[2]),
+		testMetadataStreamBody(),
+	)
 
 	var buf bytes.Buffer
 

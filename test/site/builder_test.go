@@ -40,9 +40,15 @@ var pageNames = []string{"about.html", "index.html", "inventory.html", "privacy.
 
 // licenseFiles are the files the project redistributes beside its work: the
 // Apache License 2.0 and the NOTICE attribution Apache-2.0 section 4 asks every
-// redistribution to carry (issue #495). They sit at the bundle's root, as at
-// the repository's.
-var licenseFiles = []string{"LICENSE", "NOTICE"}
+// redistribution to carry (issue #495), and the two OFL licences of the
+// embedded subset fonts (PRD #891 milestone 3). The Apache files sit at the
+// bundle's root, as at the repository's; the font licences sit at their
+// repository path beside the generated constant.
+var licenseFiles = []string{
+	"LICENSE", "NOTICE",
+	"internal/adapter/report/pdfreport/fonts/Arimo-OFL.txt",
+	"internal/adapter/report/pdfreport/fonts/Cousine-OFL.txt",
+}
 
 // assetKinds are the bundle's content-addressed assets: a prefix, the suffix of
 // its file name, and the cache lifetime reason it is addressed by content.
@@ -63,8 +69,9 @@ func inventoryScriptBundleName(script inventoryScript) string {
 
 // wantedFileNames returns the bundle's contract set: the pages, the manifest,
 // the one content-addressed file of each kind, the three inventory scripts
-// (PRD #828 milestone 3), and the licence and the NOTICE attribution Apache-2.0
-// section 4 asks a redistribution to carry (issue #495).
+// (PRD #828 milestone 3), the licence and the NOTICE attribution Apache-2.0
+// section 4 asks a redistribution to carry (issue #495), and the embedded
+// subset fonts' OFL licences (PRD #891 milestone 3).
 func wantedFileNames(t *testing.T, bundle *bundle) []string {
 	t.Helper()
 

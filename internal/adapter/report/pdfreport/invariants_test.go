@@ -69,7 +69,9 @@ var pdfContentOperators = map[string][]pdfValueKind{
 // the document ID and the producer). ADR 0049's amendment adds the six names of
 // its own: no /Link beside the banner's address, no /XObject, /ExtGState,
 // /Pattern, /Shading or /ColorSpace anywhere, since each page's /Resources holds
-// only /Font.
+// only /Font. /FontFile2 is no longer banned: PRD #891 milestone 3 embeds each
+// font's TrueType program there, and checkStreamFilters allows it only in a
+// /FontDescriptor.
 var pdfBannedNames = []string{
 	"Annots",
 	"URI",
@@ -83,7 +85,6 @@ var pdfBannedNames = []string{
 	"RichMedia",
 	"XFA",
 	"FontFile",
-	"FontFile2",
 	"FontFile3",
 	"CreationDate",
 	"ModDate",
@@ -112,6 +113,8 @@ func checkPDFStructure(tb testing.TB, data []byte) *testPDF {
 	file := openTestPDF(tb, data)
 	checkObjectTypes(tb, file)
 	checkFonts(tb, file)
+	checkStreamFilters(tb, file)
+	checkMetadata(tb, file)
 	checkInfo(tb, file)
 	checkBannedNames(tb, file)
 	checkColoursComeFromThePalette(tb, file)
@@ -142,10 +145,11 @@ func checkPrintableASCII(tb testing.TB, data []byte) {
 }
 
 // checkObjectTypes checks that every object is one of the writer's types: the
-// catalog, the page tree, a page, a font, a content stream, the info dictionary,
-// or - once the file is tagged - the structure tree root, a structure element or
-// the ParentTree's number tree object. The reader has already checked the trees
-// and the stream framing.
+// catalog, the page tree, a page, a font, its /FontDescriptor and /FontFile2
+// stream, a content stream, the info dictionary, the catalog's /Metadata
+// stream, or - once the file is tagged - the structure tree root, a structure
+// element or the ParentTree's number tree object. The reader has already
+// checked the trees and the stream framing.
 func checkObjectTypes(tb testing.TB, file *testPDF) {
 	tb.Helper()
 
@@ -160,6 +164,11 @@ func checkObjectTypes(tb testing.TB, file *testPDF) {
 		}
 
 		info = value.ref
+	}
+
+	metadata := -1
+	if value, ok := catalog.get("Metadata"); ok && value.kind == pdfValueRef {
+		metadata = value.ref
 	}
 
 	structRoot := -1
@@ -183,6 +192,28 @@ func checkObjectTypes(tb testing.TB, file *testPDF) {
 		contents[page.content] = true
 	}
 
+	descriptors := make(map[int]bool)
+	fontFile2s := make(map[int]bool)
+
+	for _, obj := range file.order {
+		if name, ok := obj.typeName(); !ok || name != "Font" {
+			continue
+		}
+
+		value, ok := obj.dict.get("FontDescriptor")
+		if !ok || value.kind != pdfValueRef {
+			continue
+		}
+
+		descriptors[value.ref] = true
+
+		if desc, ok := file.objects[value.ref]; ok {
+			if ff, ok := desc.dict.get("FontFile2"); ok && ff.kind == pdfValueRef {
+				fontFile2s[ff.ref] = true
+			}
+		}
+	}
+
 	for _, obj := range file.order {
 		switch {
 		case obj.num == root:
@@ -203,11 +234,29 @@ func checkObjectTypes(tb testing.TB, file *testPDF) {
 			if name, ok := obj.typeName(); ok {
 				tb.Fatalf("pdf: the info object %d has /Type /%s, want no type", obj.num, name)
 			}
+		case obj.num == metadata:
+			mustType(tb, obj, "Metadata")
+			if !obj.hasStream {
+				tb.Fatalf("pdf: the metadata object %d is not a stream", obj.num)
+			}
 		case obj.num == structRoot:
 			mustType(tb, obj, "StructTreeRoot")
 		case obj.num == parentTree:
 			if name, ok := obj.typeName(); ok && name != "ParentTree" {
 				tb.Fatalf("pdf: the ParentTree object %d has /Type /%s, want no type", obj.num, name)
+			}
+		case descriptors[obj.num]:
+			mustType(tb, obj, "FontDescriptor")
+			if obj.hasStream {
+				tb.Fatalf("pdf: the FontDescriptor object %d is a stream", obj.num)
+			}
+		case fontFile2s[obj.num]:
+			if !obj.hasStream {
+				tb.Fatalf("pdf: the FontFile2 object %d is not a stream", obj.num)
+			}
+
+			if name, ok := obj.typeName(); ok && name != "FontFile2" {
+				tb.Fatalf("pdf: the FontFile2 object %d has /Type /%s, want no type", obj.num, name)
 			}
 		default:
 			name, ok := obj.typeName()
@@ -216,7 +265,7 @@ func checkObjectTypes(tb testing.TB, file *testPDF) {
 			}
 
 			if !ok || name != "Font" {
-				tb.Fatalf("pdf: object %d has /Type /%s, outside the writer's catalog, pages, page, font, content stream, info, structure root, structure element and ParentTree objects",
+				tb.Fatalf("pdf: object %d has /Type /%s, outside the writer's catalog, pages, page, font, font descriptor, FontFile2 stream, content stream, info, metadata, structure root, structure element and ParentTree objects",
 					obj.num, name)
 			}
 		}
@@ -290,37 +339,41 @@ func checkPageFonts(tb testing.TB, file *testPDF, page *pdfPage, obj *pdfObject)
 	}
 }
 
-// checkFonts checks every font object: one of the writer's three core fonts, a
-// standard Type 1 font with WinAnsiEncoding, and never an embedded font file.
+// checkFonts checks every font object: the three embedded subset TrueType
+// fonts of PRD #891 milestone 3, each with its /FontDescriptor and /FontFile2.
 func checkFonts(tb testing.TB, file *testPDF) {
 	tb.Helper()
 
-	fonts := 0
+	checkEmbeddedFonts(tb, file)
+}
+
+// checkStreamFilters checks that a stream's /Filter appears on a /FontFile2
+// stream only, never on a content or metadata stream, and that /FontFile2 is an
+// entry of a /FontDescriptor alone.
+func checkStreamFilters(tb testing.TB, file *testPDF) {
+	tb.Helper()
+
+	fontFile2s := make(map[int]bool)
 
 	for _, obj := range file.order {
-		if name, ok := obj.typeName(); !ok || name != "Font" {
-			continue
-		}
+		if _, ok := obj.dict.get("FontFile2"); ok {
+			if name, _ := obj.typeName(); name != "FontDescriptor" {
+				tb.Fatalf("pdf: object %d holds a /FontFile2 entry outside a /FontDescriptor", obj.num)
+			}
 
-		fonts++
+			value, ok := obj.dict.get("FontFile2")
+			if !ok || value.kind != pdfValueRef {
+				tb.Fatalf("pdf: the FontDescriptor object %d's /FontFile2 is not an indirect reference", obj.num)
+			}
 
-		if subtype := obj.dict.mustName(tb, "a font object", "Subtype"); subtype != "Type1" {
-			tb.Fatalf("pdf: a font's /Subtype is /%s, want the standard Type 1 font /Type1", subtype)
-		}
-
-		switch base := obj.dict.mustName(tb, "a font object", "BaseFont"); base {
-		case "Helvetica", "Helvetica-Bold", "Courier":
-		default:
-			tb.Fatalf("pdf: a font's /BaseFont is /%s, want one of the writer's core fonts Helvetica, Helvetica-Bold or Courier", base)
-		}
-
-		if encoding := obj.dict.mustName(tb, "a font object", "Encoding"); encoding != "WinAnsiEncoding" {
-			tb.Fatalf("pdf: a font's /Encoding is /%s, want /WinAnsiEncoding", encoding)
+			fontFile2s[value.ref] = true
 		}
 	}
 
-	if fonts == 0 {
-		tb.Fatalf("pdf: the file holds no font object")
+	for _, obj := range file.order {
+		if _, ok := obj.dict.get("Filter"); ok && !fontFile2s[obj.num] {
+			tb.Fatalf("pdf: object %d holds a /Filter, but only a /FontFile2 stream may be filtered", obj.num)
+		}
 	}
 }
 

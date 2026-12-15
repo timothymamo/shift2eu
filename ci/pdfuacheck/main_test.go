@@ -80,6 +80,34 @@ func TestRun(t *testing.T) {
 			},
 		},
 		{
+			name:     "a clean run with an empty comment-only expected-failure list passes",
+			wantCode: 0,
+			prepare: func(t *testing.T, dir string) ([]string, string, []string, []string) {
+				t.Helper()
+
+				report := testWrite(t, dir, "report.json", testReportJSON(testJobJSON("/data/"+testGolden)))
+				list := testWrite(t, dir, "expected-failures.txt", "# no expected failures\n\n")
+
+				return []string{"-report", report, "-list", list, testGolden}, "", []string{
+					"pdfuacheck: passed: 1 golden PDFs checked, 0 expected-failure rules listed, each still failing, no other rule failing",
+				}, nil
+			},
+		},
+		{
+			name:     "any failure with an empty comment-only expected-failure list fails naming the file and the rule",
+			wantCode: 1,
+			prepare: func(t *testing.T, dir string) ([]string, string, []string, []string) {
+				t.Helper()
+
+				report := testWrite(t, dir, "report.json", testReportJSON(testJobJSON("/data/"+testGolden, ruleFontJSON)))
+				list := testWrite(t, dir, "expected-failures.txt", "# no expected failures\n\n")
+
+				return []string{"-report", report, "-list", list, testGolden}, "", []string{
+					testGolden + ": " + testRuleFont + " failed but is not listed in " + list,
+				}, []string{"1 problem(s)", list}
+			},
+		},
+		{
 			name:     "an unlisted failing rule and a stale listed rule are problems naming the -list path given",
 			wantCode: 1,
 			prepare: func(t *testing.T, dir string) ([]string, string, []string, []string) {
