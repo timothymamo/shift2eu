@@ -477,8 +477,13 @@ and `Cousine-OFL.txt` (the deploy program admits only fixed root names).
 equal the writer's Helvetica tables, with Liberation and TeX Gyre as fallbacks. The check failed for
 every candidate, each on a few characters: Arimo on 6, Liberation Sans on 5, TeX Gyre Heros on 3 (the
 monospace fonts all match Courier's 600). Arimo and Cousine were kept, pending the maintainer's
-confirmation, and the writer's sans tables now take Arimo's widths from the embedded programs, the same
-table each `/Widths` holds. They differ from Helvetica's only on `ƒ`, `¯`, `±`, `µ`, `·` and `÷` (0x83,
+confirmation, although Heros mismatches on fewer characters: they give all three fonts one licence, the
+SIL OFL 1.1 with no reserved font name, so no subset is renamed, and they are TrueType programs embedded
+as `/FontFile2` with `/Length1`, as the PRD planned. TeX Gyre Heros and Cursor are CFF programs
+(`/FontFile3`) under the GUST Font License, whose derived-work conditions would apply to the subsets,
+and taking them would have meant mixing families or licences; Liberation Sans fails on 5 characters
+and its reserved font name would force a rename. The writer's sans tables now take Arimo's widths from
+the embedded programs, the same table each `/Widths` holds. They differ from Helvetica's only on `ƒ`, `¯`, `±`, `µ`, `·` and `÷` (0x83,
 0xAF, 0xB1, 0xB5, 0xB7, 0xF7), none of which any golden shows, so no line break or position moved.
 
 **What limits it.**
@@ -505,11 +510,14 @@ PDF/UA-1 profile reports no failure on any of the twelve golden PDFs.
 fonts cannot show" some characters. The PRD keeps the report's words and its content streams
 byte-identical, so that wording is left as it is; it stays true of the characters, which are the same.
 
-**Measured on 2026-12-15** with `TestWebModuleStaysWithinTheSizeBudget`: the module grows from 7,164,935
-to 7,227,649 bytes (+62,714), its script from 9,553,280 to 9,636,900 bytes decoded (+83,620; 82.8% to
-83.6% of the 11 MiB budget) and from 2,675,950 to 2,729,644 bytes gzip-compressed (+53,694; 85.1% to
-86.8% of the 3 MiB budget), within the PRD's estimate (+50 to 75 KB gzip, +80 to 120 KB decoded) and both
-budgets. Every PDF grows by about 55.4 KB, of which the three font programs are 50,648 bytes and the
+**Measured on 2026-12-15** with `TestWebModuleStaysWithinTheSizeBudget`, on main's 3b8747b9 (milestone 2
+merged) and on this milestone's 8799fb25: the module grows from 7,164,935 to 7,227,649 bytes (+62,714),
+its script from 9,553,280 to 9,636,900 bytes decoded (+83,620; 82.8% to 83.6% of the 11 MiB budget) and
+from 2,675,950 to 2,729,648 bytes gzip-compressed (+53,698; 85.1% to 86.8% of the 3 MiB budget). The
+baseline is milestone 2's code re-measured at its merge commit, not the 7,164,934 and 2,676,668 bytes
+*The tagged PDF* recorded on milestone 2's branch: the build stamps the commit, so the same code
+measures slightly differently on another commit (see that paragraph). The growth is within the PRD's
+estimate (+50 to 75 KB gzip, +80 to 120 KB decoded) and both budgets. Every PDF grows by about 55.4 KB, of which the three font programs are 50,648 bytes and the
 widths, descriptors and metadata the rest:
 
 | Golden | Before (bytes) | After (bytes) |
