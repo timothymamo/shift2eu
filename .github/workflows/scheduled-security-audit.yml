@@ -1091,13 +1091,16 @@ jobs:
       # fuzzing, 1500 seconds, across the N targets of the expected shape, 1500/min(N, 5) seconds each,
       # never under the floor of 300. Up to five targets all run; past five, five consecutive targets run,
       # from the offset (run number * 5) mod N, so every target runs within N runs, and every other one is
-      # a limits line. Each plan line is guarded before any arithmetic: run or skip, seconds of 1 to 5
-      # digits, the target's shape again. A target starts only while SECONDS + 1 + secs + 420 < 2640: its
+      # a limits line. Each plan line's action must be run or skip, and each run line is guarded before
+      # any arithmetic: seconds of 1 to 5 digits, the target's shape again (a skip line is only named in
+      # the limits, and the plan writes only targets of shaped.txt). A target starts only while
+      # SECONDS + 1 + secs + 420 < 2640: its
       # 420 seconds are its create (120), its start's overhead past its fuzzing (120), its kill (60), its
       # rm (60) and the image's removal after the loop (60), and the 1 is SECONDS counting whole seconds,
       # so the step's own last timeout fires by 2639 seconds, 61 under its 45 minutes, a margin for what
-      # no timeout counts; a target the gate stops is a limits line, never shortened to the time left. Its
-      # docker start runs with --sig-proxy=false, so its timeout ends the CLI and the kill the container.
+      # no timeout counts; a target the gate stops is a limits line, never shortened to the time left, and
+      # a run whose every target the gate stopped is recorded timed-out. Its docker start runs under
+      # timeout -s KILL, so SIGKILL ends the CLI at the deadline and the kill stops the container.
       - name: Fuzz the committed Fuzz targets
         timeout-minutes: 45
         env:
@@ -1271,10 +1274,12 @@ jobs:
           n=0
           ran_targets=""
           share_secs=0
+          gated_out=0
           while read -r action secs pkg name; do
             # The plan line's guard: each word is checked where it is used, since bash arithmetic evaluates
-            # a variable's text as an expression. An action other than run or skip, seconds other than 1 to
-            # 5 digits with no leading zero, or a target that fails the shape guard is a limits line.
+            # a variable's text as an expression. An action other than run or skip, or a run line whose
+            # seconds are other than 1 to 5 digits with no leading zero or whose target fails the shape
+            # guard, is a limits line.
             if [ "${action}" != "run" ] && [ "${action}" != "skip" ]; then
               echo "fuzzing: a plan line of an unexpected action was not run" >> "${results}/limits.txt"
               continue
@@ -1293,8 +1298,10 @@ jobs:
             # The time gate (issue #1016): a target starts only while SECONDS + 1 + secs + 420 < 2640, so
             # its fuzzing, the 420 seconds of its own timeouts and the image's removal end by 2639 seconds,
             # 61 under the step's 45 minutes: the margin covers what no timeout counts (the discovery, go
-            # env, fuzz_plan, the echoes, each timeout's latency). The targets it did not reach are recorded.
+            # env, fuzz_plan, the echoes, each timeout's latency). The targets it did not reach are recorded,
+            # and gated_out marks that it stopped one.
             if [ "$((SECONDS + 1 + secs + 420))" -ge 2640 ]; then
+              gated_out=1
               echo "fuzzing: the step's 45 minutes ran out before ${pkg} ${name}" >> "${results}/limits.txt"
               continue
             fi
@@ -1318,9 +1325,10 @@ jobs:
               continue
             fi
             rc=0
-            # --sig-proxy=false: timeout's SIGTERM ends the CLI rather than reaching the container's sh, which
-            # ignores it; the docker kill below then stops the container.
-            timeout "$((secs + 120))s" docker start --sig-proxy=false --attach "${cid}" > "${out}/targets/${n}-${name}.tar" 2> "${out}/targets/${n}-${name}.log" < /dev/null || rc=$?
+            # -s KILL: docker start has no --sig-proxy flag, and an attached start without a TTY forwards a
+            # SIGTERM to the container's sh, which ignores it, so the CLI might not end; SIGKILL ends the CLI
+            # at the deadline (timeout still exits 124), and the docker kill below then stops the container.
+            timeout -s KILL "$((secs + 120))s" docker start --attach "${cid}" > "${out}/targets/${n}-${name}.tar" 2> "${out}/targets/${n}-${name}.log" < /dev/null || rc=$?
             echo "${rc}" > "${out}/targets/${n}-${name}.exit"
             ran_any=1
             ran_targets="${ran_targets} ${pkg} ${name} (${secs} seconds);"
@@ -1336,9 +1344,13 @@ jobs:
             echo "fuzzing: the 25-minute budget was shared, ${share_secs} seconds a target (1500 / min(N, 5)), across the targets that ran:${ran_targets}" >> "${results}/limits.txt"
           fi
           # Each target's outcome is a limits line: fuzzing is recorded as not run only when no target of
-          # the loop ran at all.
+          # the loop ran at all: timed-out when the time gate stopped the targets, else tool-failed.
           if [ "${ran_any}" -eq 0 ]; then
-            echo "fuzzing tool-failed" >> "${results}/not-run.txt"
+            if [ "${gated_out}" -eq 1 ]; then
+              echo "fuzzing timed-out" >> "${results}/not-run.txt"
+            else
+              echo "fuzzing tool-failed" >> "${results}/not-run.txt"
+            fi
           fi
           echo "finished"
       # Row 15's secret and environment names (issue #1000, ADR 0040's amendment): a token of the secrets
