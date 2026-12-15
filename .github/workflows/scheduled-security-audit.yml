@@ -1102,15 +1102,20 @@ jobs:
       # shortened to the time left. Its docker start runs under timeout -s KILL, so SIGKILL ends the CLI
       # at the deadline and the kill stops the container.
       # The records (issue #1016): a target's outcome comes from the container's state, read by docker
-      # inspect after its start. A target that never started (an empty or failed inspect, or a StartedAt
-      # of 0001-01-01T00:00:00Z) is a "docker start failed" limits line and a tool failure, never a run;
-      # every other target ran, whatever its exit. An OOM kill is a "was killed for memory" limits line
-      # and never a timeout; a timeout is exit 124, or exit 137 at or past the start's deadline, and is a
-      # limits line. A failed create, a target that never started and a failed plan set the tool failure.
-      # Fuzzing is recorded as not run only when no target ran: timed-out only when the time gate stopped
-      # a target (gated_out=1) and no tool failed (tool_failed=0), otherwise tool-failed.
+      # inspect after its start. A StartedAt of 0001-01-01T00:00:00Z never started: a "docker start
+      # failed" limits line and a tool failure, never a run. An empty state (the inspect failed or timed
+      # out) may hide a run: it counts as ran, with a "state could not be read" limits line, and is a
+      # timeout only on exit 124. Every other target ran, whatever its exit. An OOM kill is a "was killed
+      # for memory" limits line and never a timeout. Exit 137 is a timeout only with a readable non-zero
+      # StartedAt and the elapsed time, taken on the line right after the start, at or past secs + 120;
+      # short of that, with no OOM kill, it is a "was killed (exit 137) before its deadline" limits line
+      # and still a run. A timeout is a limits line. A failed create, a target that never started and a
+      # failed plan set the tool failure. Fuzzing is recorded as not run only when no target ran:
+      # timed-out only when the time gate stopped a target (gated_out=1) and no tool failed
+      # (tool_failed=0), otherwise tool-failed.
       # The check (test/architecture, row 14) pins this step's script verbatim, comments and blank lines
-      # aside: an edit to the script needs the same edit to the check's constant.
+      # aside, except a blank line right after a line ending in \, which the pin keeps: an edit to the
+      # script needs the same edit to the check's constant and to its two fixtures.
       - name: Fuzz the committed Fuzz targets
         timeout-minutes: 45
         env:
@@ -1374,6 +1379,12 @@ jobs:
               fi
               if [ "${oom}" = "true" ]; then
                 echo "fuzzing: ${pkg} ${name} was killed for memory" >> "${results}/limits.txt"
+              fi
+              # A 137 short of the deadline with no OOM kill is a kill from outside the step's timeouts: it
+              # ran, and its limits line says so, never a timeout.
+              # shellcheck disable=SC2004 # the deadline comparison reads the gate's secs as ${secs}, the one spelling the time gate's check reads past the timeout's (issue #1016)
+              if [ "${oom}" != "true" ] && [ -n "${started}" ] && [ "${rc}" -eq 137 ] && [ "${elapsed}" -lt "$(( ${secs} + 120 ))" ]; then
+                echo "fuzzing: ${pkg} ${name} was killed (exit 137) before its deadline" >> "${results}/limits.txt"
               fi
             fi
             if [ "${oom}" != "true" ] && { [ "${rc}" -eq 124 ] || { [ "${started}" != "" ] && [ "${started}" != "0001-01-01T00:00:00Z" ] && [ "${rc}" -eq 137 ] && [ "${elapsed}" -ge "$((secs + 120))" ]; }; }; then

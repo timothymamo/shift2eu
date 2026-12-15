@@ -2720,9 +2720,100 @@ var auditChecksRunnerFileLines = []string{
 	`echo "${bin}" >> "${GITHUB_PATH}"`,
 }
 
+// auditChecksGitHubNames are the only GITHUB_ names a checks job line may
+// name (round 10 of issue #1016, H1), the ones it uses today: any other,
+// GITHUB_OUTPUT or GITHUB_STEP_SUMMARY among them, is a file or a value the
+// check has no reason for, so the job's GITHUB_ names stay the ones review
+// has read.
+var auditChecksGitHubNames = []string{
+	"GITHUB_ENV", "GITHUB_PATH", "GITHUB_SHA", "GITHUB_REPOSITORY",
+	"GITHUB_RUN_ID", "GITHUB_RUN_NUMBER", "GITHUB_WORKSPACE",
+}
+
+// auditGitHubName matches a GITHUB_ name.
+var auditGitHubName = mustCompile(`GITHUB_[A-Za-z0-9_]*`)
+
+// auditChecksBinLines are the only checks job lines that may name the pinned
+// tools' directory, $RUNNER_TEMP/bin, which the job puts first on PATH for
+// every later step, the fuzz step's included (round 10 of issue #1016, H2):
+// its pin, its mkdir, each pinned tool's extract (by its member) or install,
+// its PATH line, each run of a tool by its path, and the binary scan's own
+// local bin, which names a release binary and no directory. The fixtures'
+// shorter spellings of the same lines are listed with them.
+var auditChecksBinLines = []string{
+	// The pin, the directory and its PATH line.
+	`bin="${RUNNER_TEMP}/bin"`,
+	`mkdir -p "${bin}" "${dl}"`,
+	`mkdir -p "${bin}"`,
+	`echo "${bin}" >> "${GITHUB_PATH}"`,
+	// The workflow's pinned tools.
+	`tar -C "${bin}" -xzf "${dl}/gitleaks.tar.gz" gitleaks`,
+	`install -m 0755 "${dl}/osv-scanner" "${bin}/osv-scanner"`,
+	`tar -C "${bin}" -xzf "${dl}/zizmor.tar.gz" zizmor`,
+	`tar -C "${bin}" -xzf "${dl}/actionlint.tar.gz" actionlint`,
+	`install -m 0755 "${dl}/age/age" "${bin}/age"`,
+	`tar -C "${bin}" -xzf "${dl}/scorecard.tar.gz" scorecard`,
+	`install -m 0755 "${dl}/cosign" "${bin}/cosign"`,
+	`tar -C "${bin}" -xzf "${dl}/trivy.tar.gz" trivy`,
+	`if ! GOTOOLCHAIN="go${gomod_go}" GOBIN="${bin}" timeout 3m go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"; then`,
+	// The fixtures' pinned tools.
+	`tar -C "${bin}" -xzf "${RUNNER_TEMP}/gitleaks.tar.gz" gitleaks`,
+	`install -m 0755 "${RUNNER_TEMP}/osv-scanner" "${bin}/osv-scanner"`,
+	`tar -C "${bin}" -xzf "${RUNNER_TEMP}/zizmor.tar.gz" zizmor`,
+	`tar -C "${bin}" -xzf "${RUNNER_TEMP}/actionlint.tar.gz" actionlint`,
+	`install -m 0755 "${RUNNER_TEMP}/age/age" "${bin}/age"`,
+	`tar -C "${bin}" -xzf "${RUNNER_TEMP}/scorecard.tar.gz" scorecard`,
+	`install -m 0755 "${RUNNER_TEMP}/cosign" "${bin}/cosign"`,
+	`tar -C "${bin}" -xzf "${RUNNER_TEMP}/trivy.tar.gz" trivy`,
+	`mv "$(go env GOPATH)/bin/govulncheck" "${bin}/govulncheck"`,
+	// Each run of a tool by its path.
+	`timeout 10m "${bin}/trivy" image --download-db-only --cache-dir "${RUNNER_TEMP}/trivy-cache" --skip-version-check --disable-telemetry --no-progress > "${RUNNER_TEMP}/results/trivy-db.stdout" 2> "${RUNNER_TEMP}/results/trivy-db.stderr" || rc=$?`,
+	`built="$(go version "${RUNNER_TEMP}/bin/govulncheck")"`,
+	`"${RUNNER_TEMP}/bin/age" --encrypt --recipient "${AUDIT_MODEL_PUBLIC_KEY}" --output "${RUNNER_TEMP}/checks-result.age" "${RUNNER_TEMP}/checks.tar"`,
+	// The binary scan's local bin: a release binary found in its archive.
+	`bin="$(find "${dir}" -maxdepth 1 -type f -size +0 \( -name shift2eu -o -name shift2eu.exe \) -print -quit)"`,
+	`if [ -z "${bin}" ]; then`,
+	`GOFLAGS=-mod=readonly GOPROXY=off timeout 5m govulncheck -mode=binary -format json "${bin}" > "${out}/${name}.json" 2> "${out}/${name}.stderr" || rc=$?`,
+}
+
+// auditBinNamed matches a line that names the pinned tools' directory in any
+// spelling the check reads: the variable bin expanded ($bin, ${bin},
+// ${bin:-...}), set (bin=, bin+=) or declared or read (for, read, local,
+// declare, typeset, export, readonly), or $RUNNER_TEMP's bin ("${RUNNER_TEMP}"/bin,
+// $RUNNER_TEMP//bin, ${RUNNER_TEMP}/./bin).
+var auditBinNamed = mustCompile(`\$\{?bin\b|(?:^|[^A-Za-z0-9_])bin\+?=|\b(?:for|read|local|declare|typeset|export|readonly)\b[^;&|]*\sbin\b|RUNNER_TEMP[}"']*/[/.]*bin\b`)
+
+// auditBinTarget matches a path under the pinned tools' directory and takes
+// its first name below it.
+var auditBinTarget = mustCompile(`(?:\$\{?bin\}?|RUNNER_TEMP[}"']*/[/.]*bin)["']?/+([A-Za-z0-9_.+-]+)`)
+
 // checksRunnerFiles refuses a checks job line that names GITHUB_ENV or
-// GITHUB_PATH and is none of auditChecksRunnerFileLines.
+// GITHUB_PATH and is none of auditChecksRunnerFileLines; that reads the
+// runner's file commands or expands a name indirectly; that names a GITHUB_
+// name beyond auditChecksGitHubNames; or that names the pinned tools'
+// directory and is none of auditChecksBinLines, or writes a program there
+// named like a command of the fuzz step (round 10 of issue #1016, H1 and H2:
+// textual defence in depth, ADR 0040 states where the bound ends).
 func (a *auditReader) checksRunnerFiles(num int, trimmed string) {
+	if strings.Contains(trimmed, "_runner_file_commands") {
+		a.r.fail("line %d: the checks job reads the runner's file commands, _runner_file_commands (%q): a line written to the runner file behind $GITHUB_ENV or $GITHUB_PATH "+
+			"sets the environment or the PATH of every later step of the job, the fuzz step's included; want no line naming it (issue #1016, ADR 0040)", num, trimmed)
+	}
+
+	if strings.Contains(trimmed, "${!") {
+		a.r.fail("line %d: the checks job expands a name indirectly, ${! (%q): the name it reads, $GITHUB_ENV or $GITHUB_PATH among them, is spelled on no line the check reads; "+
+			"want every name spelled out (issue #1016, ADR 0040)", num, trimmed)
+	}
+
+	for _, name := range auditGitHubName.FindAllString(trimmed, -1) {
+		if !slices.Contains(auditChecksGitHubNames, name) {
+			a.r.fail("line %d: the checks job names %s (%q), want only %s: another GITHUB_ name could be the runner file behind $GITHUB_ENV or $GITHUB_PATH, "+
+				"or a value review has not read (issue #1016, ADR 0040)", num, name, trimmed, strings.Join(auditChecksGitHubNames, ", "))
+		}
+	}
+
+	a.checksBin(num, trimmed)
+
 	if slices.Contains(auditChecksRunnerFileLines, trimmed) {
 		return
 	}
@@ -2734,6 +2825,49 @@ func (a *auditReader) checksRunnerFiles(num int, trimmed string) {
 				num, name, trimmed, strings.Join(auditChecksRunnerFileLines, ", "))
 		}
 	}
+}
+
+// checksBin refuses a checks job line that names the pinned tools' directory
+// and is none of auditChecksBinLines, and a line that writes there a program
+// named like a command word of the fuzz step (round 10 of issue #1016, H2):
+// the directory is first on PATH for every later step, so a program planted
+// there runs in place of the one the fuzz step's verbatim script calls.
+func (a *auditReader) checksBin(num int, trimmed string) {
+	if !auditBinNamed.MatchString(trimmed) {
+		return
+	}
+
+	for _, m := range auditBinTarget.FindAllStringSubmatch(trimmed, -1) {
+		if slices.Contains(auditFuzzCommandWords(), m[1]) {
+			a.r.fail("line %d: the checks job writes %s under the pinned bin, ${bin} (%q): the bin is first on PATH for every later step, so a program named %s there runs "+
+				"in place of the one the fuzz step calls by that name; want no program there named like a command of the fuzz step (issue #1016, ADR 0040)",
+				num, m[1], trimmed, m[1])
+		}
+	}
+
+	if slices.Contains(auditChecksBinLines, trimmed) {
+		return
+	}
+
+	a.r.fail("line %d: the checks job names the pinned bin, ${bin} or ${RUNNER_TEMP}/bin (%q), want only its pinned lines (the pin bin=\"${RUNNER_TEMP}/bin\", its mkdir, "+
+		"each pinned tool's extract by its member or install, its PATH line and each run of a tool by its path): the bin is first on PATH for every later step, "+
+		"so a program planted there runs in place of the one the fuzz step calls (issue #1016, ADR 0040)", num, trimmed)
+}
+
+// auditFuzzCommandWords returns the command words of auditFuzzScript, each
+// once: the names a program planted on PATH would run in place of.
+func auditFuzzCommandWords() []string {
+	var words []string
+
+	for line := range strings.SplitSeq(auditFuzzScript, "\n") {
+		for _, w := range commandWords(line) {
+			if !slices.Contains(words, w) {
+				words = append(words, w)
+			}
+		}
+	}
+
+	return words
 }
 
 // auditToolchainSet matches a GOTOOLCHAIN= assignment and its value, quoted
