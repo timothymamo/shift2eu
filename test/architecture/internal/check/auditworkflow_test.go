@@ -1242,11 +1242,13 @@ const (
 	// auditFuzzTree, auditFuzzStagingCopy and auditFuzzLoopBudget are row 14's
 	// staging extraction, its copy of the tree into the staging container and its
 	// loop budget: each command under a timeout of its own with its exit
-	// recorded, and no target's fuzzing started after the step's 25th minute (M2).
+	// recorded, and, since issue #1016, the loop's time gate: no target's
+	// fuzzing starts unless its planned seconds and the 420 seconds of its
+	// timeouts and the image's removal end within the step's 45 minutes (M2).
 	auditFuzzTree        = "          git archive --format=tar \"${GITHUB_SHA}\" | timeout 2m tar -C \"${src}\" -xf - 2> \"${out}/tree.stderr\" || rc=$?\n"
 	auditFuzzStagingCopy = "          timeout 2m docker cp \"${src}\" \"${staging}:/src\" 2> \"${out}/staging-src.stderr\" || rc=$?\n"
-	auditFuzzLoopBudget  = "            if [ \"${SECONDS}\" -ge 1500 ]; then\n" +
-		"              echo \"fuzzing: the budget of 25 minutes ran out before ${pkg} ${name}\" >> \"${results}/limits.txt\"\n" +
+	auditFuzzLoopBudget  = "            if [ \"$((SECONDS + 1 + secs + 420))\" -ge 2700 ]; then\n" +
+		"              echo \"fuzzing: the step's 45 minutes ran out before ${pkg} ${name}\" >> \"${results}/limits.txt\"\n" +
 		"              continue\n" +
 		"            fi\n"
 
@@ -1357,9 +1359,11 @@ const (
 		"            fi\n"
 	auditFuzzTargetStart = "            echo \"${rc}\" > \"${out}/targets/${n}-${name}.exit\"\n" +
 		"            ran_any=1\n" +
+		"            ran_targets=\"${ran_targets} ${pkg} ${name} (${secs} seconds);\"\n" +
+		"            share_secs=\"${secs}\"\n" +
 		"            if [ \"${rc}\" -eq 124 ]; then\n" +
 		"              timeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
-		"              echo \"fuzzing: ${pkg} ${name} timed out after 12 minutes\" >> \"${results}/limits.txt\"\n" +
+		"              echo \"fuzzing: ${pkg} ${name} timed out after its ${secs} seconds of fuzzing and 120 more\" >> \"${results}/limits.txt\"\n" +
 		"            fi\n"
 
 	// auditHostileRunCreateWhole and auditFuzzTargetCreateWhole are those two
@@ -1531,9 +1535,11 @@ const (
 		"                echo \"hostile-inventories: ${run} timed out after 60 seconds, a finding candidate of the run\" >> \"${results}/limits.txt\"\n" +
 		"              fi\n"
 	auditFuzzTargetStartUnmarked = "            echo \"${rc}\" > \"${out}/targets/${n}-${name}.exit\"\n" +
+		"            ran_targets=\"${ran_targets} ${pkg} ${name} (${secs} seconds);\"\n" +
+		"            share_secs=\"${secs}\"\n" +
 		"            if [ \"${rc}\" -eq 124 ]; then\n" +
 		"              timeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
-		"              echo \"fuzzing: ${pkg} ${name} timed out after 12 minutes\" >> \"${results}/limits.txt\"\n" +
+		"              echo \"fuzzing: ${pkg} ${name} timed out after its ${secs} seconds of fuzzing and 120 more\" >> \"${results}/limits.txt\"\n" +
 		"            fi\n"
 
 	// auditHostileRunFindingCandidate is row 13's finding-candidate limits line,
@@ -4847,6 +4853,64 @@ func TestAuditWorkflow(t *testing.T) {
 			name:     "row 14's fuzz loop without its budget",
 			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopBudget, ""),
 			wantIn:   "no loop budget",
+		},
+		{
+			// Issue #1016: a reserve short of the round's 360 seconds of
+			// timeouts and the image's removal lets the step's own timeouts
+			// outrun its 45 minutes.
+			name:     "row 14's time gate reserving too little",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopBudget, strings.Replace(auditFuzzLoopBudget, "secs + 420", "secs + 360", 1)),
+			wantIn:   "add up to 2759 seconds",
+		},
+		{
+			// Without the 1, the gate's sum reaches the step's timeout itself.
+			name:     "row 14's time gate without SECONDS' second",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopBudget, strings.Replace(auditFuzzLoopBudget, "SECONDS + 1 + secs", "SECONDS + secs", 1)),
+			wantIn:   "no loop budget",
+		},
+		{
+			name:     "row 14's time gate past the step's timeout",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopBudget, strings.Replace(auditFuzzLoopBudget, "-ge 2700", "-ge 2760", 1)),
+			wantIn:   "is past its timeout-minutes of 45",
+		},
+		{
+			name:     "row 14's time gate without its continue",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopBudget, strings.Replace(auditFuzzLoopBudget, "              continue\n", "", 1)),
+			wantIn:   "no loop budget",
+		},
+		{
+			name:     "row 14's start timeout of a variable the gate does not name",
+			workflow: mutate(t, acceptedWorkflow, `timeout "$((secs + 120))s" docker start`, `timeout "$((share_secs + 120))s" docker start`),
+			wantIn:   "names share_secs, not its time gate's secs",
+		},
+		{
+			name:     "row 14's planned seconds set again past the gate",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopBudget, auditFuzzLoopBudget+"            secs=$((secs * 2))\n"),
+			wantIn:   "sets secs past its time gate",
+		},
+		{
+			name: "row 14's planned seconds read again past the gate",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopBudget,
+				auditFuzzLoopBudget+"            read -r secs < \"${out}/plan.txt\"\n"),
+			wantIn: "sets secs past its time gate",
+		},
+		{
+			name: "row 14's second gated timeout in one round",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzTargetRm,
+				strings.Replace(auditFuzzTargetRm, "timeout 1m docker rm", `timeout "$((secs + 60))s" docker rm`, 1)),
+			wantIn: "with 2 gated timeouts, want at most one",
+		},
+		{
+			name: "row 14's gated timeout outside the gated loop",
+			workflow: mutate(t, acceptedWorkflow, `          timeout 1m docker image rm "audit-fuzz:${GITHUB_RUN_ID}"`,
+				`          timeout "$((secs + 60))s" docker image rm "audit-fuzz:${GITHUB_RUN_ID}"`),
+			wantIn: "outside a loop whose time gate names that variable",
+		},
+		{
+			name: "row 14's timeout before its time gate",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopBudget,
+				"            timeout 1m true || true\n"+auditFuzzLoopBudget),
+			wantIn: "with a timeout before its time gate",
 		},
 		{
 			name:     "row 11's exit state read without its timeout",

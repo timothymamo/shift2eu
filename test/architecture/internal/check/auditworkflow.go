@@ -118,8 +118,9 @@ type auditStep struct {
 	// ends the step and the run's report.
 	check string
 	// budget is a step whose loop stops at an if [ "${SECONDS}" -ge <n> ]
-	// below its own timeout-minutes, so that the loop, not the step's
-	// timeout, ends it.
+	// below its own timeout-minutes, or at a time gate (auditGate, issue
+	// #1016) whose limit is at most its timeout-minutes, so that the loop, not
+	// the step's timeout, ends it.
 	budget bool
 	// guardsChecksums is a download step whose every checksum check is a
 	// guard that names the tool and fails the step (PRD #175, "A failed run
@@ -512,7 +513,27 @@ var (
 		auditFuzzTmpfs+` \, exactly, on the line after --user 65534:65534 \: the fuzz container's one writable path`)
 	fuzzEnv = command(`(?m)`+regexp.QuoteMeta(auditFuzzTmpfs+` \`)+`\n[ \t]+`+regexp.QuoteMeta(`--env GOFLAGS --env GOPROXY `),
 		"--env GOFLAGS --env GOPROXY on the line after the tmpfs: the step's GOFLAGS=-mod=readonly and GOPROXY=off handed to go test in the container")
-	fuzzTime = command(`-fuzztime 10m `, "-fuzztime 10m, each target's fuzzing budget")
+	// Row 14's shared budget (issue #1016): the inline planner, called with the
+	// run number on the targets of the expected shape, the target loop reading
+	// its plan, every target the rotation leaves out a limits line, the time
+	// gate before each target, and the target's fuzzing and start timeout
+	// taken from its planned seconds.
+	fuzzTime = command(regexp.QuoteMeta(`-fuzztime "${FUZZ_TIME}" `),
+		`-fuzztime "${FUZZ_TIME}", each target's planned share of the 25-minute budget (issue #1016)`)
+	fuzzPlanDef = command(wholeLine(`fuzz_plan() {`),
+		`fuzz_plan() {, on a line of its own: the planner of the shared budget, inline, since ADR 0040 runs no code from the audited tree on the runner (issue #1016)`)
+	fuzzPlanCall = command(wholeLine(`fuzz_plan "${GITHUB_RUN_NUMBER}" < "${out}/shaped.txt" > "${out}/plan.txt" 2> "${out}/plan.stderr" || rc=$?`),
+		`fuzz_plan "${GITHUB_RUN_NUMBER}" < "${out}/shaped.txt" > "${out}/plan.txt" 2> "${out}/plan.stderr" || rc=$?, on a line of its own: the plan of the targets of the expected shape, rotated by the run number (issue #1016)`)
+	fuzzPlanLoop = command(wholeLine(`done < "${out}/plan.txt"`),
+		`done < "${out}/plan.txt", on a line of its own: the target loop runs the plan, never the targets as discovered (issue #1016)`)
+	fuzzRotation = command(wholeLine(`echo "fuzzing: ${pkg} ${name} not run this run, left out by the rotation of the shared budget across more than five targets" >> "${results}/limits.txt"`),
+		`echo "fuzzing: ${pkg} ${name} not run this run, left out by the rotation of the shared budget across more than five targets" >> "${results}/limits.txt", on a line of its own: every target the rotation leaves out is named in the limits (issue #1016)`)
+	fuzzGate = command(`(?m)^[ \t]*`+regexp.QuoteMeta(`if [ "$((SECONDS + 1 + secs + 420))" -ge 2700 ]; then`)+
+		`\n[ \t]+`+regexp.QuoteMeta(`echo "fuzzing: the step's 45 minutes ran out before ${pkg} ${name}" >> "${results}/limits.txt"`)+`\n[ \t]+continue\n[ \t]*fi$`,
+		`the target loop's time gate: if [ "$((SECONDS + 1 + secs + 420))" -ge 2700 ]; then, echo "fuzzing: the step's 45 minutes ran out before ${pkg} ${name}" >> "${results}/limits.txt", continue and fi, `+
+			`each on a line of its own: a target starts only when its fuzzing and the 420 seconds of its create, start overhead, kill, rm and the image's removal end within the step's 45 minutes (issue #1016)`)
+	fuzzStart = command(`(?m)^[ \t]*`+regexp.QuoteMeta(`timeout "$((secs + 120))s" docker start --attach "${cid}" `)+`[^\n]* \|\| rc=\$\?$`,
+		`timeout "$((secs + 120))s" docker start --attach "${cid}" ... || rc=$?: the target's run ends 120 seconds past its planned fuzzing (issue #1016)`)
 
 	// Row 15: each ruleset ID's shape refused before it reaches a URL, and
 	// recorded, never the end of the step (review round I of PR 5c, L6): an ID
@@ -1947,8 +1968,9 @@ var fuzzCreateLines = []string{
 	auditFuzzTmpfs + ` \`,
 	`--env GOFLAGS --env GOPROXY --env GOTOOLCHAIN=local --env GOMODCACHE=/modcache --env GOCACHE=/scratch/go-build \`,
 	`--env GOTMPDIR=/scratch --env TMPDIR=/scratch --env HOME=/scratch --env FUZZ_PKG="${pkg}" --env FUZZ_NAME="${name}" \`,
+	`--env FUZZ_TIME="${secs}s" \`,
 	`"audit-fuzz:${GITHUB_RUN_ID}" \`,
-	`sh -c 'cp -R /src /scratch/src && cd /scratch/src && go test -run "^$" -fuzz "^${FUZZ_NAME}\$" -fuzztime 10m "./${FUZZ_PKG}" >&2; rc=$?; ` +
+	`sh -c 'cp -R /src /scratch/src && cd /scratch/src && go test -run "^$" -fuzz "^${FUZZ_NAME}\$" -fuzztime "${FUZZ_TIME}" "./${FUZZ_PKG}" >&2; rc=$?; ` +
 		`tar -C /scratch/src -cf - "${FUZZ_PKG}/testdata/fuzz" 2> /dev/null; exit "${rc}"')" || rc=$?`,
 }
 
@@ -2103,8 +2125,14 @@ var auditJobs = []auditJob{
 					key: "GO_IMAGE", re: goImageDigest,
 					want: `a tag and its @sha256:<64 hex> digest, so the image is the one Renovate pinned`,
 				}},
-				runs:  []auditCommand{fuzzDiscovery, goImage, fuzzShape, fuzzCreate, fuzzTmpfs, fuzzEnv, fuzzTime},
-				order: []auditCommand{fuzzDiscovery, goImage, fuzzShape, fuzzCreate, fuzzTmpfs, fuzzEnv},
+				runs: []auditCommand{
+					fuzzDiscovery, goImage, fuzzShape, fuzzPlanDef, fuzzPlanCall, fuzzRotation, fuzzGate,
+					fuzzCreate, fuzzTmpfs, fuzzEnv, fuzzTime, fuzzStart, fuzzPlanLoop,
+				},
+				order: []auditCommand{
+					fuzzDiscovery, goImage, fuzzShape, fuzzPlanDef, fuzzPlanCall, fuzzRotation, fuzzGate,
+					fuzzCreate, fuzzTmpfs, fuzzEnv, fuzzStart, fuzzPlanLoop,
+				},
 			},
 			// Row 15's secret and environment names (issue #1000, ADR 0040's
 			// amendment): the secrets reader App's token, minted last before
@@ -5017,6 +5045,25 @@ func (a *auditReader) verifications(code, path, check string) {
 // minutes (m), seconds (s) or a bare number of seconds.
 var auditStepTimeout = mustCompile(`(?:^|[\s;&|(])timeout (?:-\S+ )*([0-9]+)([sm]?)(?:\s|$)`)
 
+// auditGatedSpelling is a gated timeout's duration (issue #1016): a shell
+// variable's seconds plus a fixed number of seconds, timeout
+// "$((<var> + <N>))s". Only a loop whose time gate (auditGate) names the same
+// variable may run one, since the gate, not the duration, bounds the
+// variable's seconds; fit counts its <N> alone and refuses it anywhere else.
+const auditGatedSpelling = `"\$\(\([a-z_]+ \+ [0-9]+\)\)s"`
+
+// auditGatedTimeout matches one gated timeout of a line: the variable in the
+// first group, the fixed seconds in the second.
+var auditGatedTimeout = mustCompile(`(?:^|[\s;&|(])timeout "\$\(\(([a-z_]+) \+ ([0-9]+)\)\)s"(?:\s|$)`)
+
+// auditGate matches a loop's time gate whole (issue #1016): a round starts only
+// while SECONDS + 1 + <var> + <reserve> stays below <limit>, else it records a
+// limits line and continues. The variable is in the first group, the reserve
+// in the second and the limit in the third. The 1 is SECONDS counting whole
+// seconds: SECONDS + 1 bounds the time the step has spent.
+var auditGate = mustCompile(`(?m)^[ \t]*if \[ "\$\(\(SECONDS \+ 1 \+ ([a-z_]+) \+ ([0-9]+)\)\)" -ge ([0-9]+) \]; then\n` +
+	`[ \t]+echo "[^"\n]*" >> "\$\{results\}/limits\.txt"\n[ \t]+continue\n[ \t]*fi$`)
+
 // auditLoopStart and auditLoopEnd are a while, until or for loop's first and
 // last lines; a loop may be the last command of a pipeline.
 var (
@@ -5106,6 +5153,16 @@ func lineTimeouts(line string) (int, []string) {
 
 		seconds += n
 		parts = append(parts, "timeout "+m[1]+m[2])
+	}
+
+	for _, m := range auditGatedTimeout.FindAllStringSubmatch(line, -1) {
+		n, err := strconv.Atoi(m[2])
+		if err != nil {
+			continue
+		}
+
+		seconds += n
+		parts = append(parts, fmt.Sprintf(`timeout "$((%s + %s))s", %s seconds past its gate's %s`, m[1], m[2], m[2], m[1]))
 	}
 
 	return seconds, parts
@@ -5250,6 +5307,92 @@ func (b *stepBound) budgeted(what string, budget, round int, roundParts []string
 	b.parts = []string{desc}
 }
 
+// timeGate is a loop's time gate (issue #1016): a round starts only while
+// SECONDS + 1 + v + reserve < limit, v being the variable whose seconds the
+// round's gated timeout adds to its fixed ones.
+type timeGate struct {
+	v       string
+	reserve int
+	limit   int
+}
+
+// gated counts a loop its time gate stops: a round starts only while
+// SECONDS + 1 + v + reserve < limit, so, counting the start as SECONDS + 1 as
+// a budget's is, its start plus v is at most limit - 1 - reserve, and the
+// round, whose gated timeout is v plus its fixed seconds, ends by
+// limit - 1 - reserve plus the round's fixed timeouts. It is budgeted with
+// that budget, v folded into it; what follows adds to it.
+func (b *stepBound) gated(header string, g timeGate, round int, roundParts []string) {
+	budget := g.limit - 1 - g.reserve
+	desc := fmt.Sprintf(`the loop %q's time gate (if [ "$((SECONDS + 1 + %s + %d))" -ge %d ]), which starts its last round with %s at most %d seconds in, and the timeouts of that round past %s (%s)`,
+		header, g.v, g.reserve, g.limit, g.v, budget, g.v, strings.Join(roundParts, ", "))
+
+	if budget+round < b.seconds {
+		b.parts = append(b.parts, desc+", which end within the timeouts before it")
+
+		return
+	}
+
+	b.seconds = budget + round
+	b.parts = []string{desc}
+}
+
+// gate returns the time gate a loop's body holds, and whether it holds one
+// (issue #1016). The gate holds the round whole only when nothing it does not
+// see happens: the body holds one gate, before every timeout of the round, the
+// round runs at most one gated timeout and it names the gate's variable, and
+// nothing assigns that variable past the gate. Each break of that is refused.
+func (a *auditReader) gate(body []string, path, header string) (timeGate, bool) {
+	joined := strings.Join(body, "\n")
+
+	found := auditGate.FindAllStringSubmatchIndex(joined, -1)
+	if len(found) == 0 {
+		return timeGate{}, false
+	}
+
+	m := found[0]
+	g := timeGate{v: joined[m[2]:m[3]]}
+	g.reserve, _ = strconv.Atoi(joined[m[4]:m[5]])
+	g.limit, _ = strconv.Atoi(joined[m[6]:m[7]])
+	at := strings.Count(joined[:m[0]], "\n")
+
+	if len(found) > 1 {
+		a.r.fail(`%s runs the loop %q with %d time gates, want one: a round's gated timeout is bounded by the one gate before it (issue #1016, ADR 0040)`, path, header, len(found))
+	}
+
+	gatedRuns := 0
+
+	v := regexp.QuoteMeta(g.v)
+	assign := mustCompile(`(?:^|[\s;&|(])(?:` + v + `\+?=|(?:read|mapfile|readarray|printf -v|declare|local|let)\s[^\n]*\s` + v + `(?:\s|$))`)
+
+	for j, line := range body {
+		if j > at && assign.MatchString(line) {
+			a.r.fail(`%s runs the loop %q, which sets %s past its time gate (%q): the gate bounds the seconds it read, so a later value could outrun it (issue #1016, ADR 0040)`,
+				path, header, g.v, strings.TrimSpace(line))
+		}
+
+		if _, p := lineTimeouts(line); len(p) > 0 && j < at {
+			a.r.fail(`%s runs the loop %q with a timeout before its time gate (%q): the gate bounds a round only from where it stands, so every timeout of the round follows it (issue #1016, ADR 0040)`,
+				path, header, strings.TrimSpace(line))
+		}
+
+		for _, t := range auditGatedTimeout.FindAllStringSubmatch(line, -1) {
+			gatedRuns++
+
+			if t[1] != g.v {
+				a.r.fail(`%s runs the loop %q, whose gated timeout (%q) names %s, not its time gate's %s: the gate bounds %s's seconds alone (issue #1016, ADR 0040)`,
+					path, header, strings.TrimSpace(line), t[1], g.v, g.v)
+			}
+		}
+	}
+
+	if gatedRuns > 1 {
+		a.r.fail(`%s runs the loop %q with %d gated timeouts, want at most one: its time gate reserves %s's seconds once (issue #1016, ADR 0040)`, path, header, gatedRuns, g.v)
+	}
+
+	return g, true
+}
+
 // loopEnd returns the index of the done that closes the loop lines[i] starts,
 // len(lines) when none does.
 func loopEnd(lines []string, i int) int {
@@ -5286,7 +5429,11 @@ func loopEnd(lines []string, i int) int {
 // the loop's body starts no loop of its own. A loop that holds a timeout and is
 // none of these is refused (review round I, M1): nothing bounds how often it
 // runs, so nothing bounds the step. Only a budgeted loop's body is searched for
-// inner loops (innerLoops); a function's body is not.
+// inner loops (innerLoops); a function's body is not. A loop with a time gate
+// (issue #1016), if [ "$((SECONDS + 1 + v + R))" -ge L ], sets T to
+// max(T, L - 1 - R + T_iter), T_iter counting its one gated timeout
+// timeout "$((v + N))s" as N (gate, stepBound.gated); a gated timeout anywhere
+// else is refused, since nothing bounds its variable.
 func (a *auditReader) fit(code, path string, minutes int) {
 	if minutes <= 0 {
 		return
@@ -5298,6 +5445,10 @@ func (a *auditReader) fit(code, path string, minutes int) {
 	a.fitShapes(lines, path)
 
 	var bound stepBound
+
+	// gated are the lines whose gated timeouts a loop's time gate bounds: any
+	// other gated timeout is refused below.
+	gated := map[int]bool{}
 
 	for i := 0; i < len(lines); i++ {
 		switch {
@@ -5328,6 +5479,7 @@ func (a *auditReader) fit(code, path string, minutes int) {
 			bound.add(scriptTimeouts(lines[i:min(end+1, len(lines))]))
 			i = end
 		case auditLoopStart.MatchString(lines[i]):
+			start := i
 			end := loopEnd(lines, i)
 			body := lines[i+1 : end]
 			header := strings.TrimSpace(lines[i])
@@ -5335,6 +5487,20 @@ func (a *auditReader) fit(code, path string, minutes int) {
 
 			s, p := scriptTimeouts(body)
 			if len(p) == 0 {
+				continue
+			}
+
+			if g, ok := a.gate(body, path, header); ok {
+				a.innerLoops(body, path, header)
+
+				for j, line := range body {
+					if auditGatedTimeout.MatchString(line) {
+						gated[start+1+j] = true
+					}
+				}
+
+				bound.gated(header, g, s, p)
+
 				continue
 			}
 
@@ -5361,6 +5527,15 @@ func (a *auditReader) fit(code, path string, minutes int) {
 		}
 	}
 
+	for j, line := range lines {
+		if auditGatedTimeout.MatchString(line) && !gated[j] {
+			a.r.fail(`%s runs %q, a timeout of a variable's seconds, outside a loop whose time gate names that variable `+
+				`(if [ "$((SECONDS + 1 + <var> + <reserve>))" -ge <limit> ]; then, its limits line, continue and fi): nothing bounds the variable's seconds, `+
+				`so the step's own timeouts could outrun its timeout-minutes, which ends the job before the encrypt step (issue #1016, ADR 0040)`,
+				path, strings.TrimSpace(line))
+		}
+	}
+
 	if bound.seconds >= minutes*60 {
 		a.r.fail("%s's own timeouts and its budgets, counted in the script's order, add up to %d seconds (%s), not below and so past its timeout-minutes of %d, %d seconds: "+
 			"a step's timeout firing ends the job and skips every later step, the encrypt step included, so each of its own timeouts fires first (ADR 0040)",
@@ -5377,7 +5552,7 @@ func (a *auditReader) fit(code, path string, minutes int) {
 // the auditor's L1), so one inside a quoted sh -c string is seen, and refused.
 var (
 	auditTimeoutWord     = mustCompile(`(?:^|[\s;&|('"])timeout(?:[ \t]|$)`)
-	auditTimeoutSpelling = mustCompile(`^ [0-9]+[sm]? \S`)
+	auditTimeoutSpelling = mustCompile(`^ (?:[0-9]+[sm]?|` + auditGatedSpelling + `) \S`)
 	auditLoopWord        = mustCompile(`(?:^|[\s;&|(])(?:for|while|until)\s`)
 	auditOneLineLoop     = mustCompile(`(?:^|[\s;&|(])(?:for|while|until)\s.*;\s*do\s+\S`)
 	auditPerArgument     = mustCompile(`(?:^|[\s;&|(])(?:xargs|find\s[^\n]*-exec(?:dir)?)\s(?:[^\n]*[\s;&|('"])?timeout(?:\s|$)`)
@@ -5531,7 +5706,7 @@ var (
 	// auditBoundedStart the docker start that bounds it: timeout and rc=$? are
 	// that line's, not the container's script's.
 	auditContainerTest = mustCompile(`docker create [^\n]*\ssh -c '[^'\n]*$`)
-	auditBoundedStart  = mustCompile(`(?m)^[ \t]*timeout [0-9]+[ms] docker start [^\n]* \|\| rc=\$\?$`)
+	auditBoundedStart  = mustCompile(`(?m)^[ \t]*timeout (?:[0-9]+[ms]|` + auditGatedSpelling + `) docker start [^\n]* \|\| rc=\$\?$`)
 )
 
 // toolRuns holds every tool run of a checks step to a timeout of its own and
@@ -5590,7 +5765,7 @@ func (a *auditReader) toolRun(code, path, line, tool string, pos int) {
 
 // auditDockerTimeout is the timeout right before a docker command: whole
 // minutes, seconds or a bare number of seconds.
-var auditDockerTimeout = mustCompile(`(?:^|[\s;&|(])timeout (?:-\S+ )*[0-9]+[sm]? $`)
+var auditDockerTimeout = mustCompile(`(?:^|[\s;&|(])timeout (?:(?:-\S+ )*[0-9]+[sm]?|` + auditGatedSpelling + `) $`)
 
 // dockerRuns holds every docker command of a checks step to a timeout of its
 // own and its exit handled (review round I of PR 5c, L1): timeout <N> right
@@ -5680,7 +5855,22 @@ var auditBudget = mustCompile(`(?m)^[ \t]*if \[ "\$\{SECONDS\}" -ge ([0-9]+) \];
 // (review round D of PR 5c, A3): the loop, not the step's timeout, ends it,
 // and what it did not reach is recorded.
 func (a *auditReader) budget(code, path, check string, minutes int) {
+	// A loop's time gate (issue #1016) is its budget too: it starts no round
+	// unless the round's own seconds and its reserve end below its limit, which
+	// is at most the step's timeout-minutes; fit proves the reserve covers what
+	// follows.
+	for _, m := range auditGate.FindAllStringSubmatch(code, -1) {
+		if n, err := strconv.Atoi(m[3]); err != nil || (minutes > 0 && n > minutes*60) {
+			a.r.fail(`%s's time gate's limit of %s seconds (if [ "$((SECONDS + 1 + %s + %s))" -ge %s ]) is past its timeout-minutes of %d, %d seconds: the step's timeout would end the loop first`,
+				path, m[3], m[1], m[2], m[3], minutes, minutes*60)
+		}
+	}
+
 	found := auditBudget.FindAllStringSubmatch(code, -1)
+	if len(found) == 0 && auditGate.MatchString(code) {
+		return
+	}
+
 	if len(found) == 0 {
 		a.r.fail(`%s has no loop budget (if [ "${SECONDS}" -ge <seconds> ]; then, on a line of its own): its loop stops below the step's timeout-minutes, so that what %s did not reach is recorded in the limits, `+
 			`not lost to the step's timeout (PRD #175 milestone 2, ADR 0040)`, path, check)
