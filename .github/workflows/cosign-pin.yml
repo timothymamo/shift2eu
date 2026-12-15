@@ -17,16 +17,21 @@ name: Cosign pin
 #      for the pin; its one line for exactly cosign-linux-amd64 must equal COSIGN_SHA256.
 #   3. The asset is downloaded from the tag and its SHA-256 must equal the pin, and gh release verify-asset
 #      checks GitHub's signed release attestation that this digest is an asset of the release at that tag.
-# It runs on every pull request, so the maintainer can make it a required status check without leaving other
-# PRs waiting for it (a path-filtered workflow never reports on PRs outside its paths, so it could not be
-# required); the weekly run catches an asset replaced under a tag already pinned, which Renovate reports only
-# as a digest PR.
+# The job runs on every pull request, so it can be a required status check without leaving other PRs waiting
+# for it (a path-filtered workflow never reports on PRs outside its paths, so it could not be required), but
+# it verifies the pin only when the pull request touches it (issue #1011): its changes step,
+# .github/scripts/pin-paths-changed.sh (whose header holds the contract), writes pin=false only when the merge
+# commit changes none of the audit's workflow, this file and the decision script, and every later step is
+# guarded by it, so the job then passes without downloading anything. It fails closed: any other case, a
+# push, the schedule or a missing output, runs the check. The push: paths list the same paths. The weekly run
+# catches an asset replaced under a tag already pinned, which Renovate reports only as a digest PR.
 on:
   push:
     branches: [main]
     paths:
       - .github/workflows/scheduled-security-audit.yml
       - .github/workflows/cosign-pin.yml
+      - .github/scripts/pin-paths-changed.sh
   pull_request:
   schedule:
     - cron: "0 6 * * 1" # Mondays, with the Security workflow
@@ -45,11 +50,18 @@ jobs:
     permissions:
       contents: read
     steps:
+      # Two commits deep: the merge commit and its first parent, the two the changes step diffs.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
+      - name: Decide whether this change touches the cosign pin
+        id: changes
+        run: .github/scripts/pin-paths-changed.sh .github/workflows/scheduled-security-audit.yml .github/workflows/cosign-pin.yml .github/scripts/pin-paths-changed.sh
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: steps.changes.outputs.pin != 'false'
       - name: Verify COSIGN_SHA256 against cosign's signed release
+        if: steps.changes.outputs.pin != 'false'
         env:
           # gh release verify-asset reads the release and its attestation through the API (public data).
           GH_TOKEN: ${{ github.token }}
