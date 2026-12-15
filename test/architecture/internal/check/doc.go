@@ -116,8 +116,9 @@
 // release.yml's Test job to them; CITestJobNode holds ci.yml's Test job, read
 // with yamlread, to exactly one of each, compared with the declaration by the
 // step comparison release.yml's steps go through, so with exactly the declared
-// keys and values, in that order. The job's keys are closed to name, runs-on
-// and steps and the workflow's top level to name, on, permissions, concurrency
+// keys and values, in that order. The job's keys are closed to name, runs-on,
+// steps and timeout-minutes (issue #1009, a bound that can only fail the job)
+// and the workflow's top level to name, on, permissions, concurrency
 // and jobs, so no if:, needs:, continue-on-error:, defaults: or env: can skip
 // the job or make its run: steps no-ops; each part an edit could break is also
 // named on its own. PinnedNodeVersion reads a workflow's own NODE_VERSION pin,

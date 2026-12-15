@@ -26,6 +26,12 @@ var ciMatrixEntry = regexp.MustCompile(`^- \{ goos: ([a-z0-9]+), goarch: ([a-z0-
 // (issue #723).
 var githubJobID = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
 
+// golangciLintActionPin matches a golangci-lint action step's uses: as the
+// workflow pins it: a 40-hex commit and the version comment Renovate moves with
+// it. A tag or branch floats, and a pin without the comment hides which release
+// the SHA is (issue #1009).
+var golangciLintActionPin = regexp.MustCompile(`^golangci/golangci-lint-action@[0-9a-f]{40}[ \t]+# v[0-9]+\.[0-9]+\.[0-9]+$`)
+
 // ciLine is one content line of a workflow: neither blank nor only a comment,
 // with the number of spaces before it.
 type ciLine struct {
@@ -141,7 +147,7 @@ func TestCILintMatrixCoversEveryReleaseTarget(t *testing.T) {
 	// The job is read as a closed schema: a key beyond the ones named here holds
 	// a condition, an environment, a runner change or an excuse for a failing
 	// entry that would decide what CI lints without this test seeing it.
-	wantKeys(t, "lint-target job", job, "name", "runs-on", "strategy", "steps")
+	wantKeys(t, "lint-target job", job, "name", "runs-on", "timeout-minutes", "strategy", "steps")
 
 	// The cgo "1" matrix entry lints the runner's own platform, so the runner
 	// must be the one that entry names.
@@ -376,24 +382,52 @@ func TestCILintMatrixCoversEveryReleaseTarget(t *testing.T) {
 		"cache: false",
 	})
 
-	// test/lint runs the forbidigo probes with the golangci-lint the step above
-	// installs, and SHIFT2EU_LINT_PROBES=require makes a missing golangci-lint
-	// fail them rather than skip them.
-	probes := slices.IndexFunc(items, func(item ciItem) bool {
-		_, run, ok := ciScalar(item.lines, "run")
+	// test/lint runs once, in a job of its own (issue #1009): no step of
+	// lint-target runs it, so the matrix's eight entries do not run the same
+	// probes eight times and one target cannot stand for all of them.
+	for _, item := range items {
+		script, ok, err := ciRunScript(item.lines)
+		if err != nil {
+			t.Errorf("line %d: the lint-target job's run: step: %v", item.num, err)
 
-		return ok && run == "go test -count=1 -timeout 20m ./test/lint/"
-	})
-	if probes < 0 {
-		t.Fatalf("no step of the lint-target job runs go test -count=1 -timeout 20m ./test/lint/, so CI never runs the lint probes")
+			continue
+		}
+
+		if !ok {
+			continue
+		}
+
+		for _, l := range script {
+			if strings.Contains(l.text, "./test/lint/") {
+				t.Errorf("line %d: the lint-target job runs ./test/lint/, want it in one job of its own outside the matrix: the lint probes depend on no target (issue #1009)",
+					l.num)
+			}
+		}
 	}
 
-	if probesEnv, ok := ciBlock(items[probes].lines, "env"); !ok {
-		t.Errorf("line %d: the test/lint step holds no env: block, want SHIFT2EU_LINT_PROBES: require so the probes fail rather than skip",
-			items[probes].num)
-	} else if _, got, ok := ciScalar(probesEnv, "SHIFT2EU_LINT_PROBES"); !ok || got != "require" {
-		t.Errorf("line %d: the test/lint step sets SHIFT2EU_LINT_PROBES to %q, want require so the probes fail rather than skip",
-			items[probes].num, got)
+	// The job that runs test/lint once, outside the matrix: the Lint check
+	// needs it beside lint-target and lint-shell.
+	testLintJobs := ciJobsRunningTestLint(t, jobs)
+
+	probeID := ""
+
+	for _, id := range testLintJobs {
+		if id == "lint-target" {
+			continue
+		}
+
+		if probeID != "" {
+			t.Errorf("ci.yml runs go test ... ./test/lint/ in more than one job outside lint-target (%s and %s), want exactly one (issue #1009)",
+				probeID, id)
+
+			continue
+		}
+
+		probeID = id
+	}
+
+	if probeID == "" {
+		t.Fatalf("no job of ci.yml outside lint-target runs go test ... ./test/lint/, so the lint probes would run nowhere once they leave the matrix (issue #1009)")
 	}
 
 	// Lint is a required status check on main, and a matrix reports one check
@@ -405,7 +439,6 @@ func TestCILintMatrixCoversEveryReleaseTarget(t *testing.T) {
 
 	wantAggregateLines := []string{
 		"name: Lint",
-		"needs: [lint-target, lint-shell]",
 		"if: ${{ !cancelled() }}",
 	}
 
@@ -422,13 +455,6 @@ func TestCILintMatrixCoversEveryReleaseTarget(t *testing.T) {
 
 	for _, want := range []struct{ key, value string }{
 		{"name", "Lint"},
-		// lint-shell runs shellcheck, actionlint and gitleaks once (issue
-		// #164, docs/adr/0057): the Lint check gates it as it gates the
-		// matrix, so the required check needs no new name. It needs no co-author job (issue #723): that
-		// check is coauthor-trailers.yml's own and required on its own, so
-		// the Lint check must report nothing about it, which a Lint that
-		// still waited on it would either block or report wrongly.
-		{"needs", "[lint-target, lint-shell]"},
 		// Not always(): a run cancelled by a newer push must not report a red
 		// Lint, and a failed or skipped entry still runs this job, which fails.
 		{"if", "${{ !cancelled() }}"},
@@ -437,6 +463,32 @@ func TestCILintMatrixCoversEveryReleaseTarget(t *testing.T) {
 			t.Errorf("the lint job holds no %s: key, want %q", want.key, want.value)
 		} else if got != want.value {
 			t.Errorf("line %d: the lint job's %s is %q, want %q", num, want.key, got, want.value)
+		}
+	}
+
+	// lint-shell runs shellcheck, actionlint and gitleaks once (issue #164,
+	// docs/adr/0057), and the job that runs the lint probes runs once (issue
+	// #1009): the Lint check gates them all as it gates the matrix. It needs
+	// no co-author job (issue #723): that check is coauthor-trailers.yml's own
+	// and required on its own, so the Lint check must report nothing about it,
+	// which a Lint that still waited on it would either block or report wrongly.
+	needs, hasNeeds, err := jobNeeds(aggregate)
+	if err != nil {
+		t.Errorf("the lint job's needs: %v", err)
+	}
+
+	if !hasNeeds {
+		t.Errorf("the lint job holds no needs: key, want lint-target, lint-shell and %s", probeID)
+	} else {
+		wantNeeds := []string{"lint-target", "lint-shell", probeID}
+		slices.Sort(wantNeeds)
+
+		gotNeeds := slices.Clone(needs)
+		slices.Sort(gotNeeds)
+
+		if diff := cmp.Diff(wantNeeds, gotNeeds); diff != "" {
+			t.Errorf("the lint job's needs (-want +got):\n%s\nWant the matrix, lint-shell and %s, the job that runs the lint probes, and nothing else",
+				diff, probeID)
 		}
 	}
 
@@ -468,17 +520,58 @@ func TestCILintMatrixCoversEveryReleaseTarget(t *testing.T) {
 		t.Fatalf("line %d: the lint job's step holds no env: block, so it reads no matrix result", step.num)
 	}
 
-	wantExactLines(t, fmt.Sprintf("env: block of the lint job's step on line %d", step.num), stepEnv, []string{
-		"RESULT: ${{ needs.lint-target.result }}",
-		"SHELL_RESULT: ${{ needs.lint-shell.result }}",
-	})
+	stepEnvValues, err := ciEnvMapping(stepEnv)
+	if err != nil {
+		t.Fatalf("line %d: env: block of the lint job's step: %v", step.num, err)
+	}
+
+	wantFixedEnv := map[string]string{
+		"RESULT":       "${{ needs.lint-target.result }}",
+		"SHELL_RESULT": "${{ needs.lint-shell.result }}",
+	}
+
+	probeVar := ""
+
+	for name, value := range stepEnvValues {
+		if want, ok := wantFixedEnv[name]; ok {
+			if value != want {
+				t.Errorf("line %d: the lint job's step env: %s is %q, want %q", step.num, name, value, want)
+			}
+
+			delete(wantFixedEnv, name)
+
+			continue
+		}
+
+		if value == fmt.Sprintf("${{ needs.%s.result }}", probeID) {
+			if probeVar != "" {
+				t.Errorf("line %d: the lint job's step env: reads %s's result twice (%s and %s), want once", step.num, probeID, probeVar, name)
+			}
+
+			probeVar = name
+
+			continue
+		}
+
+		t.Errorf("line %d: the lint job's step env: %s is %q, want %q, %q or ${{ needs.%s.result }}",
+			step.num, name, value, "${{ needs.lint-target.result }}", "${{ needs.lint-shell.result }}", probeID)
+	}
+
+	for name := range wantFixedEnv {
+		t.Errorf("line %d: the lint job's step env: holds no %s", step.num, name)
+	}
+
+	if probeVar == "" {
+		t.Errorf("line %d: the lint job's step env: holds no variable reading ${{ needs.%s.result }}, want it to check the lint probe job's result as it checks lint-target and lint-shell (issue #1009)",
+			step.num, probeID)
+	}
 
 	run, ok := ciBlock(step.lines, "run")
 	if !ok {
 		t.Fatalf("line %d: the lint job's step holds no run: script, so it fails on nothing", step.num)
 	}
 
-	// The script is pinned whole, in order: a check by substring lets
+	// The script is pinned whole, block by block: a check by substring lets
 	// `... && false; then` or `exit 1 || true` through.
 	if num, got, _ := ciScalar(step.lines, "run"); got != "|" {
 		t.Errorf("line %d: the lint job's step opens its run: with %q, want a plain block scalar %q", num, got, "|")
@@ -489,20 +582,45 @@ func TestCILintMatrixCoversEveryReleaseTarget(t *testing.T) {
 		script = append(script, l.text)
 	}
 
-	wantScript := []string{
-		`if [ "$RESULT" != "success" ]; then`,
-		`echo "lint-target finished with result '$RESULT', want 'success'" >&2`,
-		`exit 1`,
-		`fi`,
-		`if [ "$SHELL_RESULT" != "success" ]; then`,
-		`echo "lint-shell finished with result '$SHELL_RESULT', want 'success'" >&2`,
-		`exit 1`,
-		`fi`,
+	type resultCheck struct {
+		job      string
+		variable string
 	}
 
-	if diff := cmp.Diff(wantScript, script); diff != "" {
-		t.Errorf("the lint job's run: script on line %d (-want +got):\n%s\nWant a non-success result of the matrix or of lint-shell to fail the Lint check, and nothing else: the co-author check is its own required workflow (issue #723), so no result of it can excuse or fail this one",
-			step.num, diff)
+	wantChecks := []resultCheck{
+		{job: "lint-target", variable: "RESULT"},
+		{job: "lint-shell", variable: "SHELL_RESULT"},
+	}
+	if probeVar != "" {
+		wantChecks = append(wantChecks, resultCheck{job: probeID, variable: probeVar})
+	}
+
+	var wantBlocks, gotBlocks []string
+
+	for _, check := range wantChecks {
+		wantBlocks = append(wantBlocks, strings.Join([]string{
+			`if [ "$` + check.variable + `" != "success" ]; then`,
+			`echo "` + check.job + ` finished with result '$` + check.variable + `', want 'success'" >&2`,
+			`exit 1`,
+			`fi`,
+		}, "\n"))
+	}
+
+	if len(script)%4 != 0 || len(script) == 0 {
+		t.Errorf("the lint job's run: script on line %d holds %d lines, want whole 4-line result checks, one per needed job",
+			step.num, len(script))
+	} else {
+		for i := 0; i < len(script); i += 4 {
+			gotBlocks = append(gotBlocks, strings.Join(script[i:i+4], "\n"))
+		}
+	}
+
+	slices.Sort(wantBlocks)
+	slices.Sort(gotBlocks)
+
+	if diff := cmp.Diff(wantBlocks, gotBlocks); diff != "" {
+		t.Errorf("the lint job's run: script on line %d (-want +got):\n%s\nWant a non-success result of the matrix, of lint-shell or of %s, the job that runs the lint probes, to fail the Lint check, and nothing else: the co-author check is its own required workflow (issue #723), so no result of it can excuse or fail this one",
+			step.num, diff, probeID)
 	}
 
 	checkLintShellJob(t, jobs)
@@ -1100,4 +1218,445 @@ func ciItems(block []ciLine) ([]ciItem, error) {
 	}
 
 	return items, nil
+}
+
+// TestCILintProbesRunOnce pins test/lint's move out of the lint-target matrix
+// (issue #1009): no step of lint-target runs ./test/lint/, exactly one other
+// job of ci.yml runs `go test -count=1 -timeout 20m ./test/lint/` with
+// SHIFT2EU_LINT_PROBES: require, and before that go test it installs the same
+// pinned golangci-lint action as lint-target (same uses: commit and comment,
+// same version, with skip-cache: true and install-only: true), so the probes
+// find the binary they run. The probe job is read as a closed schema: no job
+// key beyond name, runs-on, timeout-minutes and steps, and no step skipped or
+// excused, as no step of lint-target may.
+func TestCILintProbesRunOnce(t *testing.T) {
+	t.Parallel()
+
+	ci := readRepositoryFile(t, ".github/workflows/ci.yml")
+
+	jobs, err := workflowJobs(string(ci))
+	if err != nil {
+		t.Fatalf("read .github/workflows/ci.yml: %v", err)
+	}
+
+	lintTarget, ok := jobs["lint-target"]
+	if !ok {
+		t.Fatalf(".github/workflows/ci.yml has no lint-target job under jobs:")
+	}
+
+	lintItems := ciStepsOf(t, "the lint-target job of .github/workflows/ci.yml", lintTarget)
+
+	for _, item := range lintItems {
+		script, ok, err := ciRunScript(item.lines)
+		if err != nil {
+			t.Errorf("line %d: the lint-target job's run: step: %v", item.num, err)
+
+			continue
+		}
+
+		if ok && ciScriptRunsTestLint(script) {
+			t.Errorf("line %d: a step of lint-target runs ./test/lint/, want no step of the matrix to run it (issue #1009)", item.num)
+		}
+	}
+
+	var probeIDs []string
+
+	for _, id := range ciJobsRunningTestLint(t, jobs) {
+		if id != "lint-target" {
+			probeIDs = append(probeIDs, id)
+		}
+	}
+
+	if len(probeIDs) != 1 {
+		t.Fatalf("ci.yml runs go test ... ./test/lint/ in %d job(s) outside lint-target (%v), want exactly one (issue #1009)", len(probeIDs), probeIDs)
+	}
+
+	probeID := probeIDs[0]
+	probeItems := ciStepsOf(t, probeID+" job of .github/workflows/ci.yml", jobs[probeID])
+
+	// The probe job is read as a closed schema: a job-level condition,
+	// environment, runner change or excuse for a failure could decide whether
+	// the lint probes run or fail without this test seeing it.
+	wantKeys(t, probeID+" job", jobs[probeID], "name", "runs-on", "timeout-minutes", "steps")
+
+	// The same rule cilint_test.go holds lint-target to: no step skipped or
+	// excused, so a probe job cannot pass without running the probes.
+	for _, item := range probeItems {
+		keys, err := ciKeys(item.lines)
+		if err != nil {
+			t.Errorf("the %s job's steps: %v", probeID, err)
+
+			continue
+		}
+
+		for _, key := range keys {
+			if key.name == "continue-on-error" || key.name == "if" {
+				t.Errorf("line %d: a step of the %s job holds %q, want no step skipped or excused: the lint probes must fail Lint (issue #1009)",
+					key.num, probeID, key.name)
+			}
+		}
+	}
+
+	testLintStep := -1
+
+	var testLintScript []ciLine
+
+	for i, item := range probeItems {
+		script, ok, err := ciRunScript(item.lines)
+		if err != nil {
+			t.Errorf("line %d: the %s job's run: step: %v", item.num, probeID, err)
+
+			continue
+		}
+
+		if !ok || !ciScriptRunsTestLint(script) {
+			continue
+		}
+
+		if testLintStep >= 0 {
+			t.Errorf("line %d: a second step of the %s job runs ./test/lint/, want exactly one", item.num, probeID)
+		}
+
+		testLintStep = i
+		testLintScript = script
+	}
+
+	if testLintStep < 0 {
+		t.Fatalf("no step of the %s job runs go test ... ./test/lint/, so CI never runs the lint probes", probeID)
+	}
+
+	// The probe step's command is pinned whole, line by line: the loose
+	// matcher above finds it and forbids it elsewhere, so a command that runs
+	// a narrower or a different test set fails here (issue #1009).
+	wantExactScript(t, fmt.Sprintf("run: script of the %s job's test/lint step on line %d", probeID, probeItems[testLintStep].num), testLintScript, []string{
+		"go test -count=1 -timeout 20m ./test/lint/",
+	})
+
+	probesEnv, ok := ciBlock(probeItems[testLintStep].lines, "env")
+	if !ok {
+		t.Errorf("line %d: the test/lint step holds no env: block, want SHIFT2EU_LINT_PROBES: require so the probes fail rather than skip",
+			probeItems[testLintStep].num)
+	} else if _, got, ok := ciScalar(probesEnv, "SHIFT2EU_LINT_PROBES"); !ok || got != "require" {
+		t.Errorf("line %d: the test/lint step sets SHIFT2EU_LINT_PROBES to %q (set %t), want require so the probes fail rather than skip",
+			probeItems[testLintStep].num, got, ok)
+	}
+
+	lintTargetUses := ""
+	lintTargetVersion := ""
+
+	for _, item := range lintItems {
+		_, uses, ok := ciScalar(item.lines, "uses")
+		if !ok || !strings.HasPrefix(uses, "golangci/golangci-lint-action@") {
+			continue
+		}
+
+		uses = strings.TrimSpace(uses)
+		if lintTargetUses != "" && uses != lintTargetUses {
+			t.Errorf("line %d: lint-target holds two golangci-lint pins (%s and %s)", item.num, lintTargetUses, uses)
+		}
+
+		lintTargetUses = uses
+
+		with, ok := ciBlock(item.lines, "with")
+		if !ok {
+			t.Fatalf("line %d: the lint-target job's golangci-lint step holds no with: block, so its version floats", item.num)
+		}
+
+		num, got, ok := ciScalar(with, "version")
+		version := unquoteYAMLScalar(strings.TrimSpace(got))
+		if !ok || version == "" {
+			t.Errorf("line %d: the lint-target job's golangci-lint step sets no version, want a non-empty version the probes pin too", num)
+		} else {
+			lintTargetVersion = version
+		}
+	}
+
+	if lintTargetUses == "" {
+		t.Fatalf("lint-target holds no golangci/golangci-lint-action@ step to take the pin from")
+	}
+
+	if lintTargetVersion == "" {
+		t.Fatalf("lint-target's golangci-lint step pins no version, so the probes have no version to match")
+	}
+
+	lintProbeStep := -1
+
+	for i, item := range probeItems {
+		_, uses, ok := ciScalar(item.lines, "uses")
+		if !ok || !strings.HasPrefix(uses, "golangci/golangci-lint-action@") {
+			continue
+		}
+
+		if lintProbeStep >= 0 {
+			t.Errorf("line %d: a second step of the %s job uses golangci-lint, want one", item.num, probeID)
+		}
+
+		lintProbeStep = i
+
+		uses = strings.TrimSpace(uses)
+		if !golangciLintActionPin.MatchString(uses) {
+			t.Errorf("line %d: the %s job's golangci-lint step uses %q, want golangci/golangci-lint-action@<40-hex commit> # vX.Y.Z", item.num, probeID, uses)
+		}
+
+		if uses != lintTargetUses {
+			t.Errorf("line %d: the %s job's golangci-lint step uses %s, lint-target pins %s: the probes run the same pinned action as the matrix, comment included (issue #1009)",
+				item.num, probeID, uses, lintTargetUses)
+		}
+
+		with, ok := ciBlock(item.lines, "with")
+		if !ok {
+			t.Errorf("line %d: the %s job's golangci-lint step holds no with: block, want version, skip-cache: true and install-only: true", item.num, probeID)
+
+			continue
+		}
+
+		wantKeys(t, fmt.Sprintf("golangci-lint step's with: block of the %s job", probeID), with, "version", "skip-cache", "install-only")
+
+		num, got, ok := ciScalar(with, "version")
+		version := unquoteYAMLScalar(strings.TrimSpace(got))
+		if !ok || version == "" {
+			t.Errorf("line %d: the %s job's golangci-lint step sets no version, want lint-target's %s", num, probeID, lintTargetVersion)
+		} else if version != lintTargetVersion {
+			t.Errorf("line %d: the %s job's golangci-lint step sets version to %q, lint-target pins %q: the probes run the linter the matrix pins (issue #1009)", num, probeID, version, lintTargetVersion)
+		}
+
+		for _, want := range []struct{ key, value, why string }{
+			{"skip-cache", "true", "the action's cache key names only the runner OS"},
+			{"install-only", "true", "the probes find golangci-lint on the PATH, so the action must install it and run no lint itself"},
+		} {
+			if num, got, ok := ciScalar(with, want.key); !ok || unquoteYAMLScalar(strings.TrimSpace(got)) != want.value {
+				t.Errorf("line %d: the %s job's golangci-lint step sets %s to %q (set %t), want %s: %s", num, probeID, want.key, got, ok, want.value, want.why)
+			}
+		}
+	}
+
+	if lintProbeStep < 0 {
+		t.Fatalf("no step of the %s job uses golangci/golangci-lint-action@..., so the lint probes find no linter to run (issue #1009)", probeID)
+	}
+
+	if lintProbeStep > testLintStep {
+		t.Errorf("line %d: the %s job runs golangci-lint after the go test on line %d, want the linter installed before the probes run (issue #1009)",
+			probeItems[lintProbeStep].num, probeID, probeItems[testLintStep].num)
+	}
+}
+
+// TestCIJobTimeouts pins issue #1009's timeouts on ci.yml's two longest jobs:
+// the Test job 40 minutes, covering every make target it runs, and lint-target
+// 20 minutes so a stuck matrix entry fails rather than waits out the runner's
+// default.
+func TestCIJobTimeouts(t *testing.T) {
+	t.Parallel()
+
+	ci := readRepositoryFile(t, ".github/workflows/ci.yml")
+
+	jobs, err := workflowJobs(string(ci))
+	if err != nil {
+		t.Fatalf("read .github/workflows/ci.yml: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		job  string
+		want string
+	}{
+		{name: "the Test job", job: "test", want: "40"},
+		{name: "the lint-target job", job: "lint-target", want: "20"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			block, ok := jobs[tc.job]
+			if !ok {
+				t.Fatalf(".github/workflows/ci.yml has no %s job under jobs:", tc.job)
+			}
+
+			num, got, ok := ciScalar(block, "timeout-minutes")
+			if !ok {
+				t.Errorf("the %s job holds no timeout-minutes:, want timeout-minutes: %s (issue #1009)", tc.job, tc.want)
+
+				return
+			}
+
+			if got != tc.want {
+				t.Errorf("line %d: the %s job's timeout-minutes is %s, want %s (issue #1009)", num, tc.job, got, tc.want)
+			}
+		})
+	}
+}
+
+// ciStepsOf returns the steps: list of a job's block, failing the test when the
+// job has none or its list has a shape ciItems cannot read.
+func ciStepsOf(t *testing.T, what string, job []ciLine) []ciItem {
+	t.Helper()
+
+	steps, ok := ciKeyBlock(job, "steps")
+	if !ok {
+		t.Fatalf("%s holds no steps: list", what)
+	}
+
+	items, err := ciItems(steps)
+	if err != nil {
+		t.Fatalf("the steps of %s: %v", what, err)
+	}
+
+	return items
+}
+
+// ciEnvMapping returns the NAME: value entries of an env: block, failing on a
+// line that is no entry, an empty name or a name set twice.
+func ciEnvMapping(block []ciLine) (map[string]string, error) {
+	out := make(map[string]string)
+	if len(block) == 0 {
+		return out, nil
+	}
+
+	indent := ciKeyIndent(block)
+
+	for _, l := range block {
+		if l.indent != indent {
+			continue
+		}
+
+		name, value, ok := strings.Cut(l.text, ": ")
+		if !ok || name == "" {
+			return nil, fmt.Errorf("line %d: %q is not a `NAME: value` entry", l.num, l.text)
+		}
+
+		if _, dup := out[name]; dup {
+			return nil, fmt.Errorf("line %d: %s is set twice", l.num, name)
+		}
+
+		out[name] = value
+	}
+
+	return out, nil
+}
+
+// jobNeeds returns the job ids a job's needs: key names, reading the scalar,
+// flow-list and block-list forms, and whether the job holds needs: at all.
+func jobNeeds(block []ciLine) ([]string, bool, error) {
+	if len(block) == 0 {
+		return nil, false, nil
+	}
+
+	indent := ciKeyIndent(block)
+
+	for i, l := range block {
+		if l.indent != indent {
+			continue
+		}
+
+		if l.text != "needs:" && !strings.HasPrefix(l.text, "needs: ") {
+			continue
+		}
+
+		value := strings.TrimSpace(strings.TrimPrefix(l.text, "needs:"))
+		if value != "" {
+			if strings.HasPrefix(value, "[") {
+				if !strings.HasSuffix(value, "]") {
+					return nil, true, fmt.Errorf("line %d: needs: %q is not a closed flow list", l.num, value)
+				}
+
+				inner := strings.TrimSpace(value[1 : len(value)-1])
+				if inner == "" {
+					return nil, true, nil
+				}
+
+				var out []string
+
+				for _, part := range strings.Split(inner, ",") {
+					item := unquoteYAMLScalar(strings.TrimSpace(part))
+					if item == "" {
+						return nil, true, fmt.Errorf("line %d: needs: %q holds an empty job id", l.num, value)
+					}
+
+					out = append(out, item)
+				}
+
+				return out, true, nil
+			}
+
+			return []string{unquoteYAMLScalar(value)}, true, nil
+		}
+
+		var list []ciLine
+
+		for _, below := range block[i+1:] {
+			if below.indent <= l.indent {
+				break
+			}
+
+			list = append(list, below)
+		}
+
+		items, err := ciItems(list)
+		if err != nil {
+			return nil, true, fmt.Errorf("line %d: needs: %w", l.num, err)
+		}
+
+		var out []string
+
+		for _, item := range items {
+			if len(item.lines) == 0 {
+				return nil, true, fmt.Errorf("line %d: empty needs: item", item.num)
+			}
+
+			out = append(out, unquoteYAMLScalar(strings.TrimSpace(item.lines[0].text)))
+		}
+
+		return out, true, nil
+	}
+
+	return nil, false, nil
+}
+
+// ciScriptRunsTestLint reports whether a run: script runs go test with
+// ./test/lint/.
+func ciScriptRunsTestLint(script []ciLine) bool {
+	for _, l := range script {
+		if strings.Contains(l.text, "go test") && strings.Contains(l.text, "./test/lint/") {
+			return true
+		}
+	}
+
+	return false
+}
+
+// ciJobsRunningTestLint returns the ids, sorted, of the jobs of a workflow
+// whose steps run go test with ./test/lint/.
+func ciJobsRunningTestLint(t *testing.T, jobs map[string][]ciLine) []string {
+	t.Helper()
+
+	var ids []string
+
+	for _, id := range jobIDs(jobs) {
+		steps, ok := ciKeyBlock(jobs[id], "steps")
+		if !ok {
+			continue
+		}
+
+		items, err := ciItems(steps)
+		if err != nil {
+			t.Errorf("the %s job's steps: %v", id, err)
+
+			continue
+		}
+
+		for _, item := range items {
+			script, ok, err := ciRunScript(item.lines)
+			if err != nil {
+				t.Errorf("line %d: the %s job's run: step: %v", item.num, id, err)
+
+				continue
+			}
+
+			if ok && ciScriptRunsTestLint(script) {
+				ids = append(ids, id)
+
+				break
+			}
+		}
+	}
+
+	return ids
 }

@@ -17,8 +17,8 @@ import (
 )
 
 // probeEnv names the variable that turns a missing golangci-lint from a skip
-// into a failure. make lint and every entry of CI's lint-target matrix, which
-// have golangci-lint, set it to require.
+// into a failure. make lint and CI's lint-rules job, which have golangci-lint,
+// set it to require.
 const probeEnv = "SHIFT2EU_LINT_PROBES"
 
 // astPrefix starts the message of a rule test/lint checks itself, on the AST,
@@ -88,7 +88,7 @@ func runForbidigoProbe(t *testing.T, p forbidigoProbe) map[string]bool {
 		if os.Getenv(probeEnv) == "require" {
 			t.Fatalf("golangci-lint is not on PATH, and %s=require: %v", probeEnv, err)
 		}
-		t.Skipf("golangci-lint is not on PATH; make lint and every entry of CI's lint-target matrix run this probe (%s=require)", probeEnv)
+		t.Skipf("golangci-lint is not on PATH; make lint and CI's lint-rules job run this probe (%s=require)", probeEnv)
 	}
 	root := moduleRoot(t)
 	if got, want := golangciLintVersion(t, bin), pinnedGolangciLintVersion(t, root); got != want {

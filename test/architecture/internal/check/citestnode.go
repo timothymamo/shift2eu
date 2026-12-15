@@ -215,15 +215,16 @@ type ciKeys struct {
 	otherWhy string
 }
 
-// ciTestJobKeys closes ci.yml's test job to the keys it holds: name, runs-on
-// and steps (issue #554). Any other key decides whether the job runs, whether
-// its failure fails the run, or what its run: steps run in: if: and needs: can
-// skip it, continue-on-error: lets it fail unseen, and defaults: (a shell such
-// as true {0}) or env: (BASH_ENV, ENV) can make every run: step a no-op while
-// CI stays green.
+// ciTestJobKeys closes ci.yml's test job to the keys it holds: name, runs-on,
+// steps (issue #554) and timeout-minutes (issue #1009), which can only fail
+// the job, never skip it or pass it. Any other key decides whether the job
+// runs, whether its failure fails the run, or what its run: steps run in: if:
+// and needs: can skip it, continue-on-error: lets it fail unseen, and
+// defaults: (a shell such as true {0}) or env: (BASH_ENV, ENV) can make every
+// run: step a no-op while CI stays green.
 var ciTestJobKeys = ciKeys{
 	where:   "test job",
-	allowed: []string{"name", "runs-on", "steps"},
+	allowed: []string{"name", "runs-on", "steps", "timeout-minutes"},
 	why: map[string]string{
 		"if":                "a condition on the job can turn it off, and CI passes with TestPiEnvDenyExtensionLoads never run",
 		"continue-on-error": "a Test job that fails without failing the run leaves CI green with the tests broken",
@@ -318,7 +319,8 @@ func (s ciStep) runLines() []string {
 // setup-node's pin by commit, its version from the pin's with: mapping and its
 // cache off; the check's exit 1 inside its if and its NODE_VERSION from the
 // pin's output; and SHIFT2EU_REQUIRE_NODE: "1" on the tests. The job itself
-// holds only name, runs-on and steps, and the workflow's top level only name,
+// holds only name, runs-on, steps and timeout-minutes (issue #1009), and the
+// workflow's top level only name,
 // on, permissions, concurrency and jobs, so no if:, needs:,
 // continue-on-error:, defaults: or env: decides whether the job runs or turns
 // its run: steps into no-ops; both key sets are read with quotes stripped and

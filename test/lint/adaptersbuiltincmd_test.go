@@ -18,8 +18,7 @@ import "testing"
 // line the rule must refuse, and every issue must match a want, so a rule that
 // stops firing fails here; that is how the shadowing in issue #119 went
 // unnoticed. make lint runs this probe with SHIFT2EU_LINT_PROBES=require on
-// the host, and every entry of CI's lint-target matrix runs the step that sets
-// it.
+// the host, and CI's lint-rules job runs the step that sets it.
 func TestAdaptersBuiltInCmdProbe(t *testing.T) {
 	t.Parallel()
 

@@ -16,10 +16,12 @@ jobs:
   # Lint type-checks only the files that build for the platform it lints, so every target the release
   # builds gets a run of its own (issue #39): one per goos/goarch in .goreleaser.yaml with cgo off, which
   # the cgo "0" entries must match, plus the runner's native run with cgo on, which make test's -race
-  # build compiles.
+  # build compiles. test/lint runs once, in lint-rules below (issue #1009). 20 minutes per entry, so a
+  # stuck entry fails rather than waits out the runner's default.
   lint-target:
     name: Lint ${{ matrix.goos }}/${{ matrix.goarch }} cgo=${{ matrix.cgo }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -61,15 +63,6 @@ jobs:
         with:
           version: v2.16.0
           skip-cache: true
-      # The rules in test/lint, and the probes that run the golangci-lint installed above to prove forbidigo's
-      # groups fire. The step sets no platform, so test/lint runs natively in every entry: the per-target
-      # settings live in the golangci-lint step's own env: only. It runs once per matrix entry, eight times with
-      # the same inputs, because the architecture test (cilint_test.go) forbids if: on a lint-target step.
-      # -timeout 20m, as make lint's line (issue #881): the test/lint runs stay identical.
-      - name: Source rules and lint probes
-        run: go test -count=1 -timeout 20m ./test/lint/
-        env:
-          SHIFT2EU_LINT_PROBES: require
 
   # make lint-core's three checks: shellcheck on every shell script git tracks, actionlint on the workflows,
   # which hands their run: scripts to the same shellcheck (issue #164, ADR 0022), and gitleaks on the git
@@ -132,14 +125,47 @@ jobs:
       - name: gitleaks the history
         run: dev/gitleaks.sh
 
+  # The rules in test/lint, and the probes that run golangci-lint to prove forbidigo's groups fire. None
+  # depends on the target, so they run once, in a job of their own that the Lint check needs (issue
+  # #1009), not in each of lint-target's eight entries. The probes find golangci-lint on the PATH
+  # (exec.LookPath): the action below, lint-target's at the same commit and the same version, installs
+  # the binary, adds its directory to the PATH and, with install-only, runs no lint. SHIFT2EU_LINT_PROBES:
+  # require fails the probes rather than skips them when golangci-lint is missing, and on CI they fail on
+  # a version other than lint-target's pin. -timeout 20m, as make lint's line (issue #881): the test/lint
+  # runs stay identical.
+  lint-rules:
+    name: Source rules and lint probes
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # cache: false, as on every setup-go step of every workflow (issue #627, ADR 0040).
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # skip-cache: true, as lint-target's: the action's cache key names only the runner OS, a 7-day
+      # interval and go.mod, and the probes' own golangci-lint runs must restore no shared entry.
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.16.0
+          skip-cache: true
+          install-only: true
+      - name: Source rules and lint probes
+        run: go test -count=1 -timeout 20m ./test/lint/
+        env:
+          SHIFT2EU_LINT_PROBES: require
+
   # Lint is a required status check, and a matrix reports one check per entry under its own name: this
-  # job reports the whole matrix and lint-shell as the one Lint check, and fails unless every entry and
-  # lint-shell succeeded. It runs after a failed or skipped job too, but not in a run cancelled by a newer
-  # push. The co-author check is not among its needs: it is coauthor-trailers.yml's Co-author trailers
-  # (base), a required check of its own (ADR 0050, issue #723).
+  # job reports the whole matrix, lint-shell and lint-rules as the one Lint check, and fails unless every
+  # entry, lint-shell and lint-rules succeeded. It runs after a failed or skipped job too, but not in a run
+  # cancelled by a newer push. The co-author check is not among its needs: it is coauthor-trailers.yml's
+  # Co-author trailers (base), a required check of its own (ADR 0050, issue #723).
   lint:
     name: Lint
-    needs: [lint-target, lint-shell]
+    needs: [lint-target, lint-shell, lint-rules]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
@@ -147,6 +173,7 @@ jobs:
         env:
           RESULT: ${{ needs.lint-target.result }}
           SHELL_RESULT: ${{ needs.lint-shell.result }}
+          RULES_RESULT: ${{ needs.lint-rules.result }}
         run: |
           if [ "$RESULT" != "success" ]; then
             echo "lint-target finished with result '$RESULT', want 'success'" >&2
@@ -156,10 +183,17 @@ jobs:
             echo "lint-shell finished with result '$SHELL_RESULT', want 'success'" >&2
             exit 1
           fi
+          if [ "$RULES_RESULT" != "success" ]; then
+            echo "lint-rules finished with result '$RULES_RESULT', want 'success'" >&2
+            exit 1
+          fi
 
   test:
     name: Test
     runs-on: ubuntu-latest
+    # 40 minutes cover every make target the job runs (issue #1009), so a stuck step fails rather than
+    # waits out the runner's six-hour default.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -293,39 +327,8 @@ jobs:
       - name: Smoke test the site's bundle in a headless Chromium
         run: make test-browser TEST_BROWSER_BUNDLE=bin/release-bundle
 
-  # test/devenv under GNU Make 3.81 (issue #314): the maintainer's Mac runs the host targets with
-  # /usr/bin/make, GNU Make 3.81, which ends a recipe at a # line inside a continued command where make 4.x,
-  # the Test job's, runs on (issue #437). A macOS runner's /usr/bin/make is that same make, so nothing is
-  # built or pinned. SHIFT2EU_TEST_MAKE points the package's make at it, and SHIFT2EU_TEST_MAKE_VERSION has
-  # TestTestMakeIsTheVersionNamed check that it reports 3.81 and reads that recipe as 3.81 does. Fakes only,
-  # as in make test: no network beyond Go's module fetches, no credential. actions/setup-go exports
-  # GOTOOLCHAIN=local after installing go.mod's go line, as for the other jobs. The job's name, "Makefile
-  # tests under make 3.81", is what a required check would name: renaming it would drop such a check. The
-  # host targets moved to agents-host (issue #916); the Makefile this repository keeps is still read by
-  # the Mac's make 3.81 when the maintainer runs it there, so its tests still run under it.
-  make-381:
-    name: Makefile tests under make 3.81
-    runs-on: macos-26
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # cache: false, as lint-target's: a macOS entry would only take up the repository's cache quota.
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false
-      - name: test/devenv with /usr/bin/make
-        env:
-          SHIFT2EU_TEST_MAKE: /usr/bin/make
-          SHIFT2EU_TEST_MAKE_VERSION: "3.81"
-        # -timeout 25m, below the job's 30: each make run is bounded at 2 min, so a real hang fails fast, and
-        # the package timeout only has to cover a slow but healthy run, up to 7m52 on the 3-vCPU macOS runner,
-        # too close to go test's default 10m (issue #512).
-        run: go test -race -count=1 -timeout 25m ./test/devenv/...
+  # test/devenv under GNU Make 3.81 runs in make381.yml (issue #1009), only when a change touches a
+  # make path (make381.yml's decide job says which), and weekly: ci.yml holds no macOS job.
 
   # The dry run of release-please.yml (issues #142 and #157, ADR 0021): its guard, tag and relabel steps'
   # own scripts, read from the workflow, run against a fake gh with canned API responses, so a change to
