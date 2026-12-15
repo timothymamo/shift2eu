@@ -1680,10 +1680,12 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 // TestPiEnvDenyListRefusesTheTestersRefWrites pins the branch, ref, worktree and prune writes the shared list (`patterns`,
 // the list both roles get) refuses for the tester too (issue #1021). The reviewer's list already refuses them through
 // reviewerPatterns, but the tester commits and pushes its own branch through the shared list: the writes here are the
-// ones no role makes - deleting, moving or copying a branch (CLAUDE.md rule 8), rewriting a ref, changing a worktree,
-// pruning the object store or running git gc, and the VM's `make worktree` step (CLAUDE.md rule 4). So the shared list
-// has to refuse them as well, in the plain spelling, behind git's options, quoting, a `-C` or an absolute path, and
-// under git's dashed program names.
+// ones no role makes - deleting, moving or copying a branch (CLAUDE.md rule 8), overwriting one through push, fetch,
+// checkout or switch, rewriting a ref, changing a worktree, pruning the object store or running git gc, the object-store
+// and history rewrites (repack, pack-refs, prune-packed, maintenance, tag and stash deletion) and the VM's `make worktree`
+// step (CLAUDE.md rule 4). So the shared list has to refuse them as well, in the plain spelling, behind git's options,
+// quoting, a `-C` or an absolute path, inside clusters and wrappers, and under git's dashed program names (issue #1021's
+// audit).
 func TestPiEnvDenyListRefusesTheTestersRefWrites(t *testing.T) {
 	t.Parallel()
 
@@ -1795,6 +1797,91 @@ func TestPiEnvDenyListRefusesTheTestersRefWrites(t *testing.T) {
 		"git-worktree prune",
 		"git-prune",
 		"git-gc",
+		// Branch deletion or overwrite through push, fetch, checkout and switch (issue #1021's audit, M1): a delete
+		// refspec or a `HEAD:refs/heads/main` writes a ref the tester may not write, whatever the local path or the
+		// remote the push goes to.
+		"git push . --delete x",
+		"git push . :x",
+		"git push . :refs/heads/x",
+		"git push . HEAD:refs/heads/main",
+		"git push ./ HEAD:x",
+		"git push /w/.git :x",
+		"git push file:///w/.git :x",
+		"git push origin --delete x",
+		"git push origin :x",
+		"git fetch . HEAD:refs/heads/main",
+		"git fetch . +HEAD:refs/heads/main",
+		"git fetch origin +main:main",
+		"git fetch origin main:main",
+		"git checkout -B main HEAD",
+		"git switch -C main HEAD",
+		"git switch --force-create main",
+		"git -C /w push . --delete x",
+		// Clusters where the write letter is not first (issue #1021's audit, M2).
+		"git branch -rd origin/x",
+		"git branch -qD x",
+		"git branch -vd x",
+		"git branch -qm a b",
+		"git branch -vf x HEAD",
+		// Wrappers, assignments, separators, substitutions, a group command and a newline in front of the write
+		// (issue #1021's audit, M3): each still runs the git command that writes.
+		"xargs git branch -D < /tmp/l",
+		"xargs -n1 git branch -D < /tmp/l",
+		"sh -c 'git branch -D x'",
+		`bash -c "git gc"`,
+		"command git branch -D x",
+		"exec git worktree prune",
+		"nice git gc",
+		"GIT_DIR=.git git branch -D x",
+		"true; git gc",
+		"true || git worktree prune",
+		"true | git gc",
+		"(git branch -D x)",
+		"$(git branch -D x)",
+		"`git gc`",
+		"{ git gc; }",
+		"true\ngit gc",
+		// Long options abbreviated, quoted or escaped (issue #1021's audit, L1 and L2).
+		"git branch --d x",
+		"git branch --de x",
+		"git branch --mo a b",
+		"git branch '-D' x",
+		"git branch --'delete' x",
+		`git branch -\D x`,
+		`git branch "--delete" x`,
+		// git's global options in front of the verb (issue #1021's audit, L3).
+		"git --git-dir .git branch -D x",
+		"git --work-tree=/w branch -D x",
+		"git --work-tree /w --git-dir /w/.git worktree prune",
+		"git --no-pager branch -D x",
+		"git -C /w branch --sort refname -D x",
+		// Dashed program names and git-core paths (issue #1021's audit, L4).
+		"git-remote prune origin",
+		"git-reflog expire --all",
+		"/usr/lib/git-core/git-worktree prune",
+		"/usr/lib/git-core/git-update-ref -d refs/heads/x",
+		// Remote-tracking prune behind options and in the other verbs (issue #1021's audit, L5).
+		"git remote -v prune origin",
+		"git fetch --prune origin",
+		"git fetch -p origin",
+		"git remote update --prune",
+		"git pull --prune",
+		// The same family: maintenance, repack, prune-packed, pack-refs, tag and stash deletion (issue #1021's
+		// audit, L6).
+		"git maintenance run",
+		"git repack -a -d",
+		"git prune-packed",
+		"git pack-refs --prune",
+		"git tag -d v1",
+		"git tag --delete v1",
+		"git stash clear",
+		"git stash drop",
+		"git stash drop stash@{0}",
+		// make's options and variables around the worktree target (issue #1021's audit, L7).
+		"make -f Makefile worktree",
+		"make 'worktree' BRANCH=x",
+		"make -Cdir worktree",
+		"cd /w && make worktree BRANCH=x",
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
@@ -1806,7 +1893,7 @@ func TestPiEnvDenyListRefusesTheTestersRefWrites(t *testing.T) {
 			t.Parallel()
 
 			if matched := piEnvDenyMatches(patterns, command); len(matched) == 0 {
-				t.Errorf("no pattern of %s refuses the command %q, which deletes or moves a branch, writes a ref, changes a worktree or prunes the repository: the tester commits and pushes, but CLAUDE.md rule 8 leaves a branch's deletion to the maintainer and rule 4 gives the tester no worktree change or prune, so the shared list must refuse these writes as the reviewer's does (issue #1021)", piEnvDenyListPath, command)
+				t.Errorf("no pattern of %s refuses the command %q, which deletes or overwrites a branch, writes a ref, changes a worktree, prunes or rewrites the repository or deletes a tag or stash: the tester commits and pushes, but CLAUDE.md rule 8 leaves a branch's deletion to the maintainer and rule 4 gives the tester no worktree change or prune, so the shared list must refuse these writes as the reviewer's does (issue #1021)", piEnvDenyListPath, command)
 			}
 		})
 	}
@@ -1814,8 +1901,10 @@ func TestPiEnvDenyListRefusesTheTestersRefWrites(t *testing.T) {
 
 // TestPiEnvDenyListAllowsTheTestersRefReads pins the reads and writes the shared list must still leave to the tester
 // beside the branch, ref, worktree and prune refusals of issue #1021: the commits and pushes the tester makes, the
-// plain reads of git's history, branches and worktrees, the make targets and test runs, and the near-misses where a
-// refused word is only an argument, a commit message, a grep pattern or a path.
+// plain reads of git's history, branches, refs and worktrees, its real spellings with a path that holds a refused
+// word (issue #1021's audit, M4), the fetch, checkout and switch boundaries and the stash reads (M8), the make
+// targets and test runs, and the near-misses where a refused word is only an argument, a commit message, a grep
+// pattern or a path.
 func TestPiEnvDenyListAllowsTheTestersRefReads(t *testing.T) {
 	t.Parallel()
 
@@ -1854,6 +1943,41 @@ func TestPiEnvDenyListAllowsTheTestersRefReads(t *testing.T) {
 		"grep -rn worktree docs/",
 		"git log -- worktree.go",
 		"git log --oneline -- worktree.go",
+		// The tester's real spellings: a `-C` path whose name holds branch, prune, gc or ref words is a path, not a
+		// git write (issue #1021's audit, M4).
+		"git -C /Users/x/shift2eu-ws/x/.worktrees/fix-1021-tester-ref-refusals add test/x_test.go",
+		"git -C /Users/x/shift2eu-ws/x/.worktrees/fix-1021-tester-ref-refusals commit -F .scratch/msg.txt",
+		"git -C /Users/x/shift2eu-ws/x/.worktrees/fix-1021-tester-ref-refusals status",
+		"git -C /Users/x/shift2eu-ws/x/.worktrees/fix-1021-tester-ref-refusals diff",
+		"git -C /Users/x/shift2eu-ws/x/.worktrees/fix-1021-tester-ref-refusals log --oneline",
+		"git -C .worktrees/feat-2-branch-d-prune-gc commit -m x",
+		"git -C /w worktree list",
+		// git's ref, branch and remote reads (issue #1021's audit, L8): each lists or reads refs and changes none.
+		"git branch --merged main",
+		"git branch --no-merged main",
+		"git branch --list 'fix/*'",
+		"git branch -l",
+		"git branch --points-at HEAD",
+		"git branch --format='%(refname)' --sort=-committerdate",
+		"git reflog",
+		"git reflog show HEAD",
+		"git remote -v",
+		"git remote show origin",
+		"git show-ref",
+		"git for-each-ref refs/heads",
+		"git rev-parse --abbrev-ref HEAD",
+		"git log --grep=gc",
+		"go test -run TestGC ./...",
+		// The push, fetch, checkout and switch boundaries that write no ref the tester may not write (issue #1021's
+		// audit). `git fetch origin main` is already pinned above.
+		"git fetch origin pull/1/head",
+		"git checkout -b x",
+		"git switch -c x",
+		"git switch main",
+		// The stash reads and the push that only stores changes (issue #1021's audit).
+		"git stash push -u -m t",
+		"git stash list",
+		"git stash apply 0123abcd",
 	}
 
 	piEnvDenyUniqueRows(t, "the branch, ref and worktree reads the shared list allows (issue #1021)", cases)
