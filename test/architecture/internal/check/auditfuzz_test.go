@@ -821,13 +821,13 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 			t.Errorf("the %q step's time gate line %q does not set gated_out=1 in its then branch, want a run the gate stopped every target of recorded fuzzing timed-out rather than tool-failed (issue #1016)", auditFuzzStepName, strings.TrimSpace(commands[gateIndex]))
 		}
 
-		wantEnd := "          if [ \"${ran_any}\" -eq 0 ]; then\n" +
-			"            if [ \"${gated_out}\" -eq 1 ]; then\n" +
-			"              echo \"fuzzing timed-out\" >> \"${results}/not-run.txt\"\n" +
-			"            else\n" +
-			"              echo \"fuzzing tool-failed\" >> \"${results}/not-run.txt\"\n" +
-			"            fi\n" +
-			"          fi\n"
+		wantEnd := "if [ \"${ran_any}\" -eq 0 ]; then\n" +
+			"  if [ \"${gated_out}\" -eq 1 ]; then\n" +
+			"    echo \"fuzzing timed-out\" >> \"${results}/not-run.txt\"\n" +
+			"  else\n" +
+			"    echo \"fuzzing tool-failed\" >> \"${results}/not-run.txt\"\n" +
+			"  fi\n" +
+			"fi\n"
 		if !strings.Contains(script, wantEnd) {
 			t.Errorf("the %q step's end record differs from %q, want a run whose time gate stopped every target recorded fuzzing timed-out, and tool-failed only when no target ran for another reason (issue #1016)", auditFuzzStepName, wantEnd)
 		}

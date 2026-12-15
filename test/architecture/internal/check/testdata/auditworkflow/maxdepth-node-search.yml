@@ -928,13 +928,16 @@ jobs:
       # fuzzing, 1500 seconds, across the N targets of the expected shape, 1500/min(N, 5) seconds each,
       # never under the floor of 300. Up to five targets all run; past five, five consecutive targets run,
       # from the offset (run number * 5) mod N, so every target runs within N runs, and every other one is
-      # a limits line. Each plan line is guarded before any arithmetic: run or skip, seconds of 1 to 5
-      # digits, the target's shape again. A target starts only while SECONDS + 1 + secs + 420 < 2640: its
+      # a limits line. Each plan line's action must be run or skip, and each run line is guarded before
+      # any arithmetic: seconds of 1 to 5 digits, the target's shape again (a skip line is only named in
+      # the limits, and the plan writes only targets of shaped.txt). A target starts only while
+      # SECONDS + 1 + secs + 420 < 2640: its
       # 420 seconds are its create (120), its start's overhead past its fuzzing (120), its kill (60), its
       # rm (60) and the image's removal after the loop (60), and the 1 is SECONDS counting whole seconds,
       # so the step's own last timeout fires by 2639 seconds, 61 under its 45 minutes, a margin for what
-      # no timeout counts; a target the gate stops is a limits line, never shortened to the time left. Its
-      # docker start runs under timeout -s KILL, so SIGKILL ends the CLI at the deadline and the kill stops the container.
+      # no timeout counts; a target the gate stops is a limits line, never shortened to the time left, and
+      # a run whose every target the gate stopped is recorded timed-out. Its docker start runs under
+      # timeout -s KILL, so SIGKILL ends the CLI at the deadline and the kill stops the container.
       - name: Fuzz the committed Fuzz targets
         timeout-minutes: 45
         env:
