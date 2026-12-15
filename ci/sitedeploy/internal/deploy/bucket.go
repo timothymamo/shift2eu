@@ -35,7 +35,7 @@ const (
 
 // uploadOrder returns the objects in the order Deploy uploads them: every
 // content-addressed asset and the inventory scripts, then manifest.json,
-// then the other names that hold no digest (the pages, LICENSE and NOTICE),
+// then the other names that hold no digest (the pages and the four legal texts),
 // each group sorted (the manifest's files are sorted already).
 //
 // The inventory scripts go up with the assets, before manifest.json, so the

@@ -24,6 +24,9 @@
 //     characters of the SHA-256 of the file's bytes;
 //   - LICENSE, NOTICE: the licence and the NOTICE attribution (issue #495),
 //     plain text under exactly these names, at the root;
+//   - Arimo-OFL.txt, Cousine-OFL.txt: the OFL licences of the PDF report's
+//     embedded subset fonts (PRD #891 milestone 3), plain text under exactly
+//     these names, at the root like LICENSE and NOTICE;
 //   - shift2eu-inventory-aws.sh, shift2eu-inventory-gcp.sh,
 //     shift2eu-inventory-azure.sh: the inventory scripts the inventory page
 //     links (PRD #828 milestone 3), under exactly these names, at the root;
@@ -36,7 +39,8 @@
 // names above (so no "/", "..", "\", "%", control character, absolute or
 // empty path can become an object key), the manifest does not list exactly
 // the five pages, one asset of each kind (style, page script, wasm_exec,
-// module), LICENSE, NOTICE and the three inventory scripts, an asset's <h>
+// module), LICENSE, NOTICE, the two font licences and the three inventory
+// scripts, an asset's <h>
 // is not its digest's prefix, a listed file is missing or its SHA-256
 // differs, or the bundle holds a file the manifest does not list. The
 // earlier releases' manifests (Config.Manifests) are not held to the
@@ -76,8 +80,8 @@
 //  4. Uploads with PUT only, path-style (<Endpoint>/<Bucket>/<key>): first
 //     every content-addressed asset and the three inventory scripts (so the
 //     manifest never lists a file that answers 404), then manifest.json, then
-//     the names that hold no digest last (LICENSE, NOTICE and the five
-//     pages), each group in sorted order. The first failed upload stops the
+//     the names that hold no digest last (LICENSE, NOTICE, the two font
+//     licences and the five pages), each group in sorted order. The first failed upload stops the
 //     run with an error, so a failure before the pages leaves every page as
 //     it was. The scripts' cost, from the second release that ships them on:
 //     a failure between them and manifest.json leaves the new scripts served
@@ -94,7 +98,9 @@
 //	file                     Content-Type                    Cache-Control                        Content-Encoding
 //	*.html                   text/html; charset=utf-8        public, max-age=300                  (none)
 //	manifest.json            application/json                public, max-age=300                  (none)
-//	LICENSE, NOTICE          text/plain; charset=utf-8       public, max-age=300                  (none)
+//	LICENSE, NOTICE,
+//	Arimo-OFL.txt,
+//	Cousine-OFL.txt          text/plain; charset=utf-8       public, max-age=300                  (none)
 //	shift2eu-inventory-*.sh  text/plain; charset=utf-8       public, max-age=300                  (none)
 //	style.<h>.css            text/css; charset=utf-8         public, max-age=31536000, immutable  (none)
 //	page.<h>.js,

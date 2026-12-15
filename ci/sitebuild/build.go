@@ -51,10 +51,12 @@ const (
 	pageSource  = "page.js"
 )
 
-// licenseFiles are the files of the module the bundle carries under the same
-// paths: the licence and the NOTICE attribution at the root (issue #495), and
-// the OFL licences of the PDF report's embedded subset fonts, which the module
-// redistributes in every PDF it writes (PRD #891 milestone 3).
+// licenseFiles are the module's legal texts the bundle carries at its root,
+// each under its source's base name: the licence and the NOTICE attribution
+// of the module root (issue #495), and the OFL licences of the PDF report's
+// embedded subset fonts, which the module redistributes in every PDF it writes
+// (PRD #891 milestone 3). The font licences drop their directory because
+// ci/sitedeploy admits only fixed root names and no object key holds a slash.
 var licenseFiles = []string{
 	"LICENSE", "NOTICE",
 	"internal/adapter/report/pdfreport/fonts/Arimo-OFL.txt",
@@ -259,14 +261,17 @@ func build(ctx context.Context, opts options) error {
 
 	// Apache-2.0 section 4: the bundle redistributes the work, so it carries the
 	// licence and the NOTICE attribution, the module root's files byte for byte
-	// (issue #495).
-	for _, name := range licenseFiles {
-		text, err := readIn(root, filepath.FromSlash(name))
+	// (issue #495), and the font licences of the PDF it writes (PRD #891
+	// milestone 3), all at the bundle's root.
+	for _, source := range licenseFiles {
+		sourcePath := filepath.FromSlash(source)
+
+		text, err := readIn(root, sourcePath)
 		if err != nil {
-			return fmt.Errorf("read the module root's %s: %w", name, err)
+			return fmt.Errorf("read the module's %s: %w", source, err)
 		}
 
-		files = append(files, bundleFile{name: name, data: text})
+		files = append(files, bundleFile{name: filepath.Base(sourcePath), data: text})
 	}
 
 	// The inventory scripts, the committed files byte for byte under their own
@@ -302,14 +307,7 @@ func build(ctx context.Context, opts options) error {
 	slices.SortFunc(files, func(a, b bundleFile) int { return strings.Compare(a.name, b.name) })
 
 	for _, file := range files {
-		path := filepath.Join(opts.out, filepath.FromSlash(file.name))
-
-		// The font licences sit in subdirectories (licenseFiles).
-		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-			return fmt.Errorf("create the directory of %s: %w", file.name, err)
-		}
-
-		if err := os.WriteFile(path, file.data, 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(opts.out, file.name), file.data, 0o600); err != nil {
 			return fmt.Errorf("write %s: %w", file.name, err)
 		}
 	}
