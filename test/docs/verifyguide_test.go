@@ -465,6 +465,12 @@ func codeElements(page string) []string {
 //   - `LICENSE` and `NOTICE`, the license and the attribution Apache-2.0 section
 //     4 asks a redistribution to carry (issue #495), which sit at the bundle's
 //     root as at the repository's.
+//   - `Arimo-OFL.txt` and `Cousine-OFL.txt`, the OFL licences of the PDF
+//     report's embedded subset fonts (PRD #891 milestone 3), which sit at the
+//     bundle's root; the page currently still names them by their repository
+//     paths (`internal/adapter/report/pdfreport/fonts/Arimo-OFL.txt` and
+//     `internal/adapter/report/pdfreport/fonts/Cousine-OFL.txt`), which are listed
+//     too until the page names the bundle's root names.
 //   - `shift2eu-inventory-aws.sh`, `shift2eu-inventory-gcp.sh` and
 //     `shift2eu-inventory-azure.sh`, the three inventory scripts the inventory
 //     page offers and the bundle holds (PRD #828).
@@ -476,6 +482,10 @@ var codeFileNames = []string{
 	"manifest.json",
 	"LICENSE",
 	"NOTICE",
+	"Arimo-OFL.txt",
+	"Cousine-OFL.txt",
+	"internal/adapter/report/pdfreport/fonts/Arimo-OFL.txt",
+	"internal/adapter/report/pdfreport/fonts/Cousine-OFL.txt",
 	"shift2eu-inventory-aws.sh",
 	"shift2eu-inventory-gcp.sh",
 	"shift2eu-inventory-azure.sh",

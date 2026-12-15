@@ -1286,18 +1286,144 @@ func fixtureProblems(root string) (map[string][]problem, error) {
 // a Windows editor or PowerShell writes one) is decoded from UTF-16, little- or
 // big-endian; any other file is read as UTF-8 with every invalid byte (a stray
 // Latin-1 letter, a binary run) replaced by a space, so one bad byte cannot hide
-// the values in the rest of the file.
+// the values in the rest of the file. In a PDF, the bytes of each /FontFile2
+// stream (a dictionary with /Length1) are blanked and the three namespace hosts
+// of an XMP packet are blanked, preserving lines and offsets (pdfSanitisationText).
 func fixtureText(data []byte) string {
 	if len(data) >= 2 {
 		switch {
 		case data[0] == 0xff && data[1] == 0xfe:
-			return decodeUTF16(data[2:], func(b []byte) uint16 { return uint16(b[0]) | uint16(b[1])<<8 })
+			return pdfSanitisationText(decodeUTF16(data[2:], func(b []byte) uint16 { return uint16(b[0]) | uint16(b[1])<<8 }))
 		case data[0] == 0xfe && data[1] == 0xff:
-			return decodeUTF16(data[2:], func(b []byte) uint16 { return uint16(b[0])<<8 | uint16(b[1]) })
+			return pdfSanitisationText(decodeUTF16(data[2:], func(b []byte) uint16 { return uint16(b[0])<<8 | uint16(b[1]) }))
 		}
 	}
 
-	return strings.ToValidUTF8(string(data), " ")
+	return pdfSanitisationText(strings.ToValidUTF8(string(data), " "))
+}
+
+// pdfNamespaceHosts are the XMP packet's own namespace hosts, which its
+// namespace declarations carry (www.w3.org for rdf, purl.org for dc and
+// www.aiim.org for pdfuaid). They identify the XMP schema, never a customer, and
+// are allowed only inside an XMP packet.
+var pdfNamespaceHosts = []string{"www.w3.org", "purl.org", "www.aiim.org"}
+
+// pdfSanitisationText returns text with the two parts of a PDF that a
+// sanitisation check must not read masked by spaces, keeping every newline and
+// byte offset so reported lines stay true: the data between stream and
+// endstream of an object whose dictionary holds /Length1 (the embedded font
+// programs, whose ASCII85 data can look like host names), and the three XMP
+// namespace hosts inside an xpacket packet only. A non-PDF text is returned as
+// it is; the content streams, text and remaining XMP packets are still checked.
+func pdfSanitisationText(text string) string {
+	if !strings.HasPrefix(text, "%PDF-") {
+		return text
+	}
+
+	return maskXMPNamespaceHosts(maskFontFileStreams(text))
+}
+
+// maskFontFileStreams blanks the data of every stream whose object dictionary
+// contains /Length1, from after the stream keyword to before endstream. The
+// keyword at the start of a line is the PDF syntax, and the search jumps past
+// each endstream so a random word in one stream is never taken for the next.
+func maskFontFileStreams(text string) string {
+	masked := []byte(text)
+
+	for at := 0; at < len(text); {
+		rel := strings.Index(text[at:], "stream")
+		if rel < 0 {
+			break
+		}
+
+		keyword := at + rel
+		if keyword > 0 && text[keyword-1] != '\n' && text[keyword-1] != '\r' {
+			at = keyword + len("stream")
+
+			continue
+		}
+
+		obj := strings.LastIndex(text[:keyword], "obj")
+		if obj < 0 || !strings.Contains(text[obj:keyword], "/Length1") {
+			at = keyword + len("stream")
+
+			continue
+		}
+
+		start := keyword + len("stream")
+		if start < len(text) && text[start] == '\r' {
+			start++
+		}
+
+		if start < len(text) && text[start] == '\n' {
+			start++
+		}
+
+		end := strings.Index(text[start:], "endstream")
+		if end < 0 {
+			at = keyword + len("stream")
+
+			continue
+		}
+
+		for i := start; i < start+end; i++ {
+			if masked[i] != '\n' && masked[i] != '\r' {
+				masked[i] = ' '
+			}
+		}
+
+		at = start + end + len("endstream")
+	}
+
+	return string(masked)
+}
+
+// maskXMPNamespaceHosts blanks the three namespace hosts (pdfNamespaceHosts)
+// inside each xpacket packet and nowhere else, so a host of the same shape in a
+// content stream or an attribute is still reported.
+func maskXMPNamespaceHosts(text string) string {
+	masked := []byte(text)
+
+	for at := 0; at < len(text); {
+		rel := strings.Index(text[at:], "<?xpacket")
+		if rel < 0 {
+			break
+		}
+
+		start := at + rel
+		endRel := strings.Index(text[start:], "<?xpacket end")
+		if endRel < 0 {
+			break
+		}
+
+		end := start + endRel
+		closeRel := strings.Index(text[end:], "?>")
+		if closeRel < 0 {
+			break
+		}
+
+		end += closeRel + len("?>")
+
+		for _, host := range pdfNamespaceHosts {
+			for pos := start; pos < end; {
+				hostRel := strings.Index(text[pos:end], host)
+				if hostRel < 0 {
+					break
+				}
+
+				found := pos + hostRel
+				for i := found; i < found+len(host); i++ {
+					masked[i] = ' '
+				}
+
+				pos = found + len(host)
+			}
+		}
+
+		at = end
+	}
+
+	return string(masked)
 }
 
 // decodeUTF16 returns data, UTF-16 code units in the byte order unit reads,

@@ -457,6 +457,61 @@ func TestPlantedRealDataFailsTheFixtureCheck(t *testing.T) {
 			content: "ip-192-0-2-10, ip-198-51-100-7 and ip-203-0-113-9 are documentation names",
 			want:    []string{"198-51-100-7", "203-0-113-9"},
 		},
+		{
+			// The ASCII85 data of an embedded font program is compressed
+			// binary text whose random runs can look like host names, so a
+			// /Length1 stream is skipped (PRD #891 milestone 3).
+			name:    "PDF font program stream is skipped",
+			path:    "testdata/planted-font.pdf",
+			content: "%PDF-1.7\n1 0 obj\n<< /Length1 24 /Filter [/ASCII85Decode /FlateDecode] /Length 24 >>\nstream\n" + realHost + "\nendstream\nendobj\n",
+			want:    nil,
+		},
+		{
+			// A content stream is not a font program, so a value in it is
+			// still reported: only a /Length1 stream is skipped.
+			name:    "PDF content stream is checked",
+			path:    "testdata/planted-content.pdf",
+			content: "%PDF-1.7\n1 0 obj\n<< /Length 24 >>\nstream\n" + realHost + "\nendstream\nendobj\n",
+			want:    []string{realHost},
+		},
+		{
+			// An XMP packet's three namespace hosts identify the schema, not
+			// a customer, and are allowed inside the packet (PRD #891
+			// milestone 3).
+			name: "PDF XMP namespace hosts are allowed",
+			path: "testdata/planted-xmp.pdf",
+			content: "%PDF-1.7\n1 0 obj\n<< /Type /Metadata /Subtype /XML /Length 300 >>\nstream\n" +
+				"<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n" +
+				"<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n" +
+				" <rdf:Description xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:pdfuaid=\"http://www.aiim.org/pdfua/ns/id/\">\n" +
+				" </rdf:Description>\n" +
+				"</rdf:RDF>\n" +
+				"<?xpacket end=\"r\"?>\n" +
+				"endstream\nendobj\n",
+			want: nil,
+		},
+		{
+			// Only those three hosts are allowed in the XMP packet: another
+			// host in the same packet is reported.
+			name: "PDF XMP packet's other host is reported",
+			path: "testdata/planted-xmp-host.pdf",
+			content: "%PDF-1.7\n1 0 obj\n<< /Type /Metadata /Subtype /XML /Length 300 >>\nstream\n" +
+				"<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n" +
+				"<rdf:RDF xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\n" +
+				" <rdf:Description dc:creator=\"shop.acme.io\"/>\n" +
+				"</rdf:RDF>\n" +
+				"<?xpacket end=\"r\"?>\n" +
+				"endstream\nendobj\n",
+			want: []string{realHost},
+		},
+		{
+			// The namespace hosts are allowed inside an XMP packet only: the
+			// same host in a content stream is still a host name to report.
+			name:    "PDF namespace host outside the XMP packet is reported",
+			path:    "testdata/planted-xmp-outside.pdf",
+			content: "%PDF-1.7\n1 0 obj\n<< /Length 24 >>\nstream\nwww.w3.org\nendstream\nendobj\n",
+			want:    []string{"www.w3.org"},
+		},
 	}
 
 	for _, tc := range tests {

@@ -46,21 +46,32 @@ const (
 	moduleBodyPrefix = "globalThis.__shift2euModule=\"AAAA//8=\";\n"
 )
 
-// The bundle's two fixed names beside the pages, which the module root's files
-// give byte for byte (ci/sitebuild, issue #495): Apache-2.0 section 4 asks every
+// The bundle's four legal texts beside the pages, which the repository's files
+// give byte for byte (ci/sitebuild): Apache-2.0 section 4 asks every
 // redistribution, the site bundle included, to carry the licence and the NOTICE
-// attribution. Neither is content-addressed, so neither name holds a digest.
+// attribution (issue #495), and the two OFL licences of the PDF report's
+// embedded subset fonts sit at the bundle's root too (PRD #891 milestone 3).
+// None is content-addressed, so none holds a digest.
 const (
-	licenseName = "LICENSE"
-	noticeName  = "NOTICE"
+	licenseName        = "LICENSE"
+	noticeName         = "NOTICE"
+	arimoLicenseName   = "Arimo-OFL.txt"
+	cousineLicenseName = "Cousine-OFL.txt"
 
 	// aboutPage is the About page (issue #528): the bundle's fifth page, which
 	// the site holds beside the other four.
 	aboutPage = "about.html"
 
-	licenseBody = "Apache License\nVersion 2.0, January 2004\n"
-	noticeBody  = "shift2eu\nCopyright 2026 the shift2eu authors\n"
+	licenseBody        = "Apache License\nVersion 2.0, January 2004\n"
+	noticeBody         = "shift2eu\nCopyright 2026 the shift2eu authors\n"
+	arimoLicenseBody   = "SIL Open Font License\nVersion 1.1\nArimo\n"
+	cousineLicenseBody = "SIL Open Font License\nVersion 1.1\nCousine\n"
 )
+
+// legalTextNames are the bundle's legal texts at its root: the Apache-2.0
+// licence and NOTICE attribution (issue #495) and the two font licences
+// (PRD #891 milestone 3).
+var legalTextNames = []string{licenseName, noticeName, arimoLicenseName, cousineLicenseName}
 
 // inventoryScriptNames are the three inventory scripts the bundle holds beside
 // its pages (PRD #828 milestone 3): the files site/inventory.html offers for
@@ -122,6 +133,8 @@ func newBundle(t *testing.T, version string) *bundle {
 
 		licenseName:             []byte(licenseBody),
 		noticeName:              []byte(noticeBody),
+		arimoLicenseName:        []byte(arimoLicenseBody),
+		cousineLicenseName:      []byte(cousineLicenseBody),
 		inventoryScriptNames[0]: []byte(inventoryScriptBody),
 		inventoryScriptNames[1]: []byte(inventoryScriptBody),
 		inventoryScriptNames[2]: []byte(inventoryScriptBody),

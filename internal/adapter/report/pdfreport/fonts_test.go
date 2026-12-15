@@ -16,6 +16,9 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"os"
 	"path/filepath"
@@ -1068,6 +1071,373 @@ var milestoneTwoContentStreams = map[string][]string{
 		"1e71125c2c01efdd69b9b4478da92b64d4845fd4c7b9580306d461f01efde086",
 		"1728d27e4af62c9c6a62d11f15e352c619c2dbfd9dce1efe5c99b09702e7753d",
 	},
+}
+
+// TestGeneratedFontFileDeclarations pins the shape of fontdata_generated.go
+// (PRD #891 milestone 3): the generator writes only the fontProgram type, the
+// three font program constants and the three program variables, with no
+// imports and no functions, and every value is a basic literal or a composite
+// literal of literals. The only identifiers in values are fontProgram and the
+// three constants, so the generated data cannot name code outside itself.
+func TestGeneratedFontFileDeclarations(t *testing.T) {
+	t.Parallel()
+
+	src, err := os.ReadFile("fontdata_generated.go")
+	if err != nil {
+		t.Fatalf("read fontdata_generated.go: %v", err)
+	}
+
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "fontdata_generated.go", src, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatalf("parse fontdata_generated.go: %v", err)
+	}
+
+	if len(file.Imports) != 0 {
+		t.Errorf("fontdata_generated.go imports %d packages, want none: the generated file is data only", len(file.Imports))
+	}
+
+	var types, consts, vars []string
+
+	allowedInValues := map[string]bool{
+		"fontProgram":            true,
+		"arimoRegularFontFile":   true,
+		"arimoBoldFontFile":      true,
+		"cousineRegularFontFile": true,
+	}
+
+	for _, decl := range file.Decls {
+		switch d := decl.(type) {
+		case *ast.FuncDecl:
+			t.Errorf("%s: fontdata_generated.go declares func %s, want data declarations only", fset.Position(d.Pos()), d.Name.Name)
+		case *ast.GenDecl:
+			switch d.Tok {
+			case token.TYPE:
+				for _, spec := range d.Specs {
+					ts, ok := spec.(*ast.TypeSpec)
+					if !ok {
+						t.Errorf("%s: unexpected type spec %T", fset.Position(spec.Pos()), spec)
+
+						continue
+					}
+
+					types = append(types, ts.Name.Name)
+				}
+			case token.CONST:
+				for _, spec := range d.Specs {
+					vs, ok := spec.(*ast.ValueSpec)
+					if !ok || len(vs.Names) != 1 || len(vs.Values) != 1 {
+						t.Errorf("%s: want one name and one value per generated constant", fset.Position(spec.Pos()))
+
+						continue
+					}
+
+					consts = append(consts, vs.Names[0].Name)
+
+					if !generatedLiteralExpr(vs.Values[0], nil) {
+						t.Errorf("%s: const %s's value is not a basic literal or concatenation of literals", fset.Position(vs.Pos()), vs.Names[0].Name)
+					}
+				}
+			case token.VAR:
+				for _, spec := range d.Specs {
+					vs, ok := spec.(*ast.ValueSpec)
+					if !ok || len(vs.Names) != 1 || len(vs.Values) != 1 {
+						t.Errorf("%s: want one name and one value per generated variable", fset.Position(spec.Pos()))
+
+						continue
+					}
+
+					vars = append(vars, vs.Names[0].Name)
+
+					if !generatedLiteralExpr(vs.Values[0], allowedInValues) {
+						t.Errorf("%s: var %s's value is not a composite literal of literals", fset.Position(vs.Pos()), vs.Names[0].Name)
+					}
+				}
+			default:
+				t.Errorf("%s: unexpected declaration kind %s", fset.Position(d.Pos()), d.Tok)
+			}
+		default:
+			t.Errorf("%s: unexpected declaration %T", fset.Position(decl.Pos()), decl)
+		}
+	}
+
+	checkNames := func(kind string, got, want []string) {
+		t.Helper()
+
+		slices.Sort(got)
+		slices.Sort(want)
+
+		if !slices.Equal(got, want) {
+			t.Errorf("fontdata_generated.go declares %s %v, want exactly %v", kind, got, want)
+		}
+	}
+
+	checkNames("types", types, []string{"fontProgram"})
+	checkNames("consts", consts, []string{"arimoRegularFontFile", "arimoBoldFontFile", "cousineRegularFontFile"})
+	checkNames("vars", vars, []string{"arimoRegularProgram", "arimoBoldProgram", "cousineRegularProgram"})
+}
+
+// generatedLiteralExpr reports whether expr is a basic literal or a composite
+// literal of literals, allowing only the identifiers listed in allowed (and
+// int for a fixed-size array type).
+func generatedLiteralExpr(expr ast.Expr, allowed map[string]bool) bool {
+	switch e := expr.(type) {
+	case *ast.BasicLit:
+		return true
+	case *ast.Ident:
+		return allowed[e.Name]
+	case *ast.ParenExpr:
+		return generatedLiteralExpr(e.X, allowed)
+	case *ast.UnaryExpr:
+		return (e.Op == token.SUB || e.Op == token.ADD) && generatedLiteralExpr(e.X, allowed)
+	case *ast.BinaryExpr:
+		return e.Op == token.ADD && generatedLiteralExpr(e.X, allowed) && generatedLiteralExpr(e.Y, allowed)
+	case *ast.CompositeLit:
+		if !generatedLiteralType(e.Type, allowed) {
+			return false
+		}
+
+		for _, elt := range e.Elts {
+			if kv, ok := elt.(*ast.KeyValueExpr); ok {
+				switch kv.Key.(type) {
+				case *ast.Ident, *ast.BasicLit:
+				default:
+					return false
+				}
+
+				if !generatedLiteralExpr(kv.Value, allowed) {
+					return false
+				}
+
+				continue
+			}
+
+			if !generatedLiteralExpr(elt, allowed) {
+				return false
+			}
+		}
+
+		return true
+	default:
+		return false
+	}
+}
+
+// generatedLiteralType reports whether expr is a composite literal's type: an
+// allowed identifier (fontProgram) or a fixed-size array of int ([4]int).
+func generatedLiteralType(expr ast.Expr, allowed map[string]bool) bool {
+	switch t := expr.(type) {
+	case *ast.Ident:
+		return allowed[t.Name]
+	case *ast.ArrayType:
+		lit, ok := t.Len.(*ast.BasicLit)
+		if !ok || lit.Kind != token.INT {
+			return false
+		}
+
+		elt, ok := t.Elt.(*ast.Ident)
+
+		return ok && elt.Name == "int"
+	default:
+		return false
+	}
+}
+
+// pdfFontPin is one input of make pdf-fonts, as dev/pdf-fonts/pins.sh and the
+// generated file's header record it.
+type pdfFontPin struct {
+	name   string
+	sha256 string
+}
+
+// pdfFontPins is what dev/pdf-fonts/pins.sh pins: the fonttools version and
+// wheel checksum, the source fonts, the licences and every input in header
+// order.
+type pdfFontPins struct {
+	fonttoolsVersion string
+	fonttoolsSHA256  string
+	licences         []pdfFontPin
+	inputs           []pdfFontPin
+}
+
+// TestGeneratedFontFileMatchesPins pins the generated header against
+// dev/pdf-fonts/pins.sh (PRD #891 milestone 3): the code-generated line, the
+// fonttools version, and every input's name and SHA-256 in pins.sh order (the
+// three source fonts, the two licences and the wheel), followed by the blank
+// line and package clause. Each committed font licence must also have the
+// SHA-256 its input line names. A mismatch names make pdf-fonts, which
+// regenerates the file and the licences.
+func TestGeneratedFontFileMatchesPins(t *testing.T) {
+	t.Parallel()
+
+	pins := readPDFFontPins(t, filepath.Join("..", "..", "..", "..", "dev", "pdf-fonts", "pins.sh"))
+
+	src, err := os.ReadFile("fontdata_generated.go")
+	if err != nil {
+		t.Fatalf("read fontdata_generated.go: %v", err)
+	}
+
+	want := []string{
+		"// Code generated by dev/pdf-fonts.sh (make pdf-fonts); DO NOT EDIT.",
+		"//",
+		"// fonttools " + pins.fonttoolsVersion,
+	}
+
+	for _, input := range pins.inputs {
+		want = append(want, "// input "+input.name+" "+input.sha256)
+	}
+
+	want = append(want, "", "package pdfreport")
+
+	lines := strings.Split(string(src), "\n")
+	if len(lines) < len(want) {
+		t.Fatalf("fontdata_generated.go has %d lines, want at least %d for its header: regenerate it with make pdf-fonts", len(lines), len(want))
+	}
+
+	for i, line := range want {
+		if lines[i] != line {
+			t.Errorf("fontdata_generated.go line %d is %q, want %q from dev/pdf-fonts/pins.sh: regenerate it with make pdf-fonts",
+				i+1, lines[i], line)
+		}
+	}
+
+	commitLicencesAgainstPins(t, pins)
+}
+
+// readPDFFontPins parses dev/pdf-fonts/pins.sh: fonttools_version,
+// fonttools_sha256, pin_fonts=() and pin_licences=(), failing the test when any
+// of them is missing or malformed, so a pins.sh change cannot silently empty
+// the comparison.
+func readPDFFontPins(t *testing.T, path string) pdfFontPins {
+	t.Helper()
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+
+	var pins pdfFontPins
+
+	version := regexp.MustCompile(`(?m)^fonttools_version="([^"]+)"$`).FindStringSubmatch(string(data))
+	if version == nil {
+		t.Fatalf("%s holds no fonttools_version=\"...\" line", path)
+	}
+
+	pins.fonttoolsVersion = version[1]
+
+	sum := regexp.MustCompile(`(?m)^fonttools_sha256="([0-9a-f]{64})"$`).FindStringSubmatch(string(data))
+	if sum == nil {
+		t.Fatalf("%s holds no fonttools_sha256=\"<64 hex>\" line", path)
+	}
+
+	pins.fonttoolsSHA256 = sum[1]
+
+	parseArray := func(variable string) []pdfFontPin {
+		t.Helper()
+
+		var (
+			entries []pdfFontPin
+			inside  bool
+			seen    bool
+		)
+
+		for _, line := range strings.Split(string(data), "\n") {
+			trimmed := strings.TrimSpace(line)
+
+			if trimmed == variable+"=(" {
+				inside, seen = true, true
+
+				continue
+			}
+
+			if !inside {
+				continue
+			}
+
+			if trimmed == ")" {
+				inside = false
+
+				continue
+			}
+
+			if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+				continue
+			}
+
+			if !strings.HasPrefix(trimmed, `"`) || !strings.HasSuffix(trimmed, `"`) {
+				t.Fatalf("%s: %s holds %q, want a quoted entry", path, variable, trimmed)
+			}
+
+			fields := strings.Fields(strings.Trim(trimmed, `"`))
+			if len(fields) != 3 || len(fields[2]) != 64 || strings.Trim(fields[2], "0123456789abcdef") != "" {
+				t.Fatalf("%s: %s holds %q, want a name, a URL and a 64-character lowercase hex SHA-256", path, variable, trimmed)
+			}
+
+			entries = append(entries, pdfFontPin{name: fields[0], sha256: fields[2]})
+		}
+
+		if !seen || inside || len(entries) == 0 {
+			t.Fatalf("%s: %s=( is missing, empty or unterminated", path, variable)
+		}
+
+		return entries
+	}
+
+	pins.inputs = append(pins.inputs, parseArray("pin_fonts")...)
+	pins.licences = parseArray("pin_licences")
+	pins.inputs = append(pins.inputs, pins.licences...)
+	pins.inputs = append(pins.inputs, pdfFontPin{
+		name:   "fonttools-" + pins.fonttoolsVersion + "-py3-none-any.whl",
+		sha256: pins.fonttoolsSHA256,
+	})
+
+	return pins
+}
+
+// commitLicencesAgainstPins holds each committed fonts/*-OFL.txt to its pins.sh
+// input line, and each licence pin to a committed file, so a stale licence or
+// a licence left behind fails and names make pdf-fonts.
+func commitLicencesAgainstPins(t *testing.T, pins pdfFontPins) {
+	t.Helper()
+
+	committed, err := filepath.Glob(filepath.Join("fonts", "*-OFL.txt"))
+	if err != nil || len(committed) == 0 {
+		t.Fatalf("glob fonts/*-OFL.txt = %v, %v: the committed font licences are missing; run make pdf-fonts", committed, err)
+	}
+
+	byName := make(map[string]string, len(pins.licences))
+	for _, pin := range pins.licences {
+		byName[pin.name] = pin.sha256
+	}
+
+	seen := make(map[string]bool, len(committed))
+	for _, path := range committed {
+		name := filepath.Base(path)
+		seen[name] = true
+
+		want, ok := byName[name]
+		if !ok {
+			t.Errorf("%s is committed but dev/pdf-fonts/pins.sh pins no licence named %s: run make pdf-fonts or update pins.sh", path, name)
+
+			continue
+		}
+
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+
+		sum := sha256.Sum256(data)
+		if got := hex.EncodeToString(sum[:]); got != want {
+			t.Errorf("%s has SHA-256 %s, want %s from dev/pdf-fonts/pins.sh's input line: run make pdf-fonts", path, got, want)
+		}
+	}
+
+	for _, pin := range pins.licences {
+		if !seen[pin.name] {
+			t.Errorf("dev/pdf-fonts/pins.sh pins %s but fonts/%s is not committed: run make pdf-fonts", pin.name, pin.name)
+		}
+	}
 }
 
 // TestContentStreamsMatchMilestoneTwo pins that milestone 3 changes only the

@@ -115,14 +115,15 @@ func wantUploadOrder(b *bundle) []string {
 }
 
 // uploadedAfterManifest reports whether name is uploaded after manifest.json:
-// a page, or the licence or the NOTICE attribution, whose names hold no digest
-// and so change with a release. The three inventory scripts are not: they go up
-// with the assets, before the manifest that lists them, so the manifest never
-// lists a file that answers 404. The trade-off is that a deploy that fails
-// between the scripts and manifest.json leaves the site serving the new scripts
-// under the old manifest until a rerun uploads them again.
+// a page, or one of the legal texts (LICENSE, NOTICE and the two font licences),
+// whose names hold no digest and so change with a release. The three inventory
+// scripts are not: they go up with the assets, before the manifest that lists
+// them, so the manifest never lists a file that answers 404. The trade-off is
+// that a deploy that fails between the scripts and manifest.json leaves the site
+// serving the new scripts under the old manifest until a rerun uploads them
+// again.
 func uploadedAfterManifest(name string) bool {
-	return strings.HasSuffix(name, ".html") || name == "LICENSE" || name == "NOTICE"
+	return strings.HasSuffix(name, ".html") || slices.Contains(legalTextNames, name)
 }
 
 // TestDeployUploadsTheAssetsThenTheManifestThenThePages pins the upload order and
@@ -181,8 +182,10 @@ func TestDeployStopsAtTheFirstFailedUpload(t *testing.T) {
 		{name: "the toolchain's script", key: assetName("wasm_exec", ".js", []byte(wasmExecBody))},
 		{name: "the module script", key: assetName("module", ".js", moduleBody)},
 		{name: "the manifest", key: deploy.ManifestName},
-		{name: "the licence", key: "LICENSE"},
-		{name: "the NOTICE", key: "NOTICE"},
+		{name: "the licence", key: licenseName},
+		{name: "the NOTICE", key: noticeName},
+		{name: "the Arimo font licence", key: arimoLicenseName},
+		{name: "the Cousine font licence", key: cousineLicenseName},
 		{name: "a page", key: "inventory.html"},
 	}
 
@@ -351,7 +354,7 @@ func wantHeaders(t *testing.T, name string) headerWant {
 		return headerWant{mediaType: "text/html", charset: "utf-8"}
 	case name == deploy.ManifestName:
 		return headerWant{mediaType: "application/json"}
-	case name == "LICENSE", name == "NOTICE":
+	case slices.Contains(legalTextNames, name):
 		return headerWant{mediaType: "text/plain", charset: "utf-8", cacheControl: shortCache}
 	case slices.Contains(inventoryScriptNames, name):
 		// A script served as text, never as something a browser runs, and with
@@ -848,7 +851,27 @@ func TestDeployRefusesAnInvalidConfigurationOrBundle(t *testing.T) {
 			mutate: func(t *testing.T, dc *deployCase) {
 				t.Helper()
 
-				delete(dc.bundle.files, "NOTICE")
+				delete(dc.bundle.files, noticeName)
+				dc.bundle.manifest = manifestOf(t, dc.bundle.version, dc.bundle.files)
+				dc.useBundle(t)
+			},
+		},
+		{
+			name: "a bundle without the Arimo font licence",
+			mutate: func(t *testing.T, dc *deployCase) {
+				t.Helper()
+
+				delete(dc.bundle.files, arimoLicenseName)
+				dc.bundle.manifest = manifestOf(t, dc.bundle.version, dc.bundle.files)
+				dc.useBundle(t)
+			},
+		},
+		{
+			name: "a bundle without the Cousine font licence",
+			mutate: func(t *testing.T, dc *deployCase) {
+				t.Helper()
+
+				delete(dc.bundle.files, cousineLicenseName)
 				dc.bundle.manifest = manifestOf(t, dc.bundle.version, dc.bundle.files)
 				dc.useBundle(t)
 			},
