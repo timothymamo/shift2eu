@@ -599,6 +599,62 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 		if actionGuard < 0 {
 			t.Errorf("the %q step's plan loop holds no action check for run or skip before its time gate (line %d): an action other than run or skip is a limits line and continue, never one that falls through to the gate (issue #1016)", auditFuzzStepName, gateIndex)
 		}
+
+		if secsGuard < 0 {
+			return
+		}
+
+		// The seconds guard is exercised as the workflow writes it, before any
+		// arithmetic: a run line of 0300 would reach the gate as octal 192
+		// without the leading-zero refusal.
+		guardLine := strings.TrimSpace(commands[secsGuard])
+		if !strings.HasPrefix(guardLine, "if ") || !strings.HasSuffix(guardLine, "; then") {
+			t.Fatalf("the %q step's secs guard line %q is not `if <condition>; then`, want the shape guard that refuses a malformed plan line before the time gate (issue #1016)", auditFuzzStepName, guardLine)
+		}
+
+		condition := strings.TrimSuffix(strings.TrimPrefix(guardLine, "if "), "; then")
+		bash := auditFuzzPlanBash(t)
+
+		for _, tc := range []struct {
+			name     string
+			secs     string
+			wantSkip bool
+		}{
+			{name: "300 seconds is accepted", secs: "300", wantSkip: false},
+			{name: "1500 seconds is accepted", secs: "1500", wantSkip: false},
+			{name: "five digits is accepted", secs: "99999", wantSkip: false},
+			{name: "a leading zero is refused", secs: "0300", wantSkip: true},
+			{name: "zero is refused", secs: "0", wantSkip: true},
+			{name: "a leading zero on a five-digit number is refused", secs: "03000", wantSkip: true},
+			{name: "a sign is refused", secs: "+300", wantSkip: true},
+			{name: "six digits is refused", secs: "100000", wantSkip: true},
+			{name: "an arithmetic expression is refused", secs: "300+1", wantSkip: true},
+			{name: "empty seconds is refused", secs: "", wantSkip: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				script := fmt.Sprintf("set -euo pipefail; secs=$1; name=FuzzTarget00; pkg=internal/fuzz/pkg00; if %s; then echo refuse; else echo accept; fi", condition)
+				out, err := exec.CommandContext(t.Context(), bash, "-c", script, "_", tc.secs).Output()
+				if err != nil {
+					t.Fatalf("evaluating the %q step's secs guard at secs=%q failed: %v, want bash to evaluate the plan-line shape guard before any arithmetic (issue #1016)", auditFuzzStepName, tc.secs, err)
+				}
+
+				got := strings.TrimSpace(string(out))
+				if got != "refuse" && got != "accept" {
+					t.Fatalf("evaluating the %q step's secs guard at secs=%q printed %q, want refuse or accept (issue #1016)", auditFuzzStepName, tc.secs, got)
+				}
+
+				if gotRefuse := got == "refuse"; gotRefuse != tc.wantSkip {
+					want := "accept"
+					if tc.wantSkip {
+						want = "refuse"
+					}
+
+					t.Errorf("the %q step's secs guard at secs=%q yielded %q, want %q: a plan line's seconds must be 1 to 5 digits with no leading zero, a limits line and continue before the gate's arithmetic (issue #1016)", auditFuzzStepName, tc.secs, got, want)
+				}
+			})
+		}
 	})
 
 	t.Run("the time gate is SECONDS plus the planned seconds plus 420 at most 2640", func(t *testing.T) {
