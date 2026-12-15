@@ -45,7 +45,7 @@ var pinnedFontPrograms = []struct {
 }
 
 // fontProgramsByResource returns the generated programs keyed by resource name.
-func fontProgramsByResource(tb testing.TB) map[string]pdfreport.TestFontProgram {
+func fontProgramsByResource(tb invariantReporter) map[string]pdfreport.TestFontProgram {
 	tb.Helper()
 
 	programs := make(map[string]pdfreport.TestFontProgram)
@@ -497,7 +497,7 @@ func goldenPDFPaths(tb testing.TB) []string {
 // carry: one per resource F1 to F3, matching its generated subset program in
 // /BaseFont, /Widths, /FontDescriptor and /FontFile2, with no other font
 // object and no core-font BaseFont left.
-func checkEmbeddedFonts(tb testing.TB, file *testPDF) {
+func checkEmbeddedFonts(tb invariantReporter, file *testPDF) {
 	tb.Helper()
 
 	programs := fontProgramsByResource(tb)
@@ -603,13 +603,15 @@ func checkEmbeddedFonts(tb testing.TB, file *testPDF) {
 			}
 		}
 
+		for idx, want := range program.Widths {
+			if got := widths[idx].num; got != want {
+				tb.Fatalf("pdf: %s's /Widths entry %d (byte %#02x) is %d, want the program's %d", owner, idx, byte(0x20+idx), got, want)
+			}
+		}
+
 		for b, r := range characters {
 			idx := int(b) - 0x20
 			want := program.Widths[idx]
-
-			if got := widths[idx].num; got != want {
-				tb.Fatalf("pdf: %s's /Widths entry for byte %#02x is %d, want the program's %d", owner, b, got, want)
-			}
 
 			if got := pdfreport.TextWidth(resource, 1, string(r)); got != want {
 				tb.Fatalf("pdf: the writer's width for byte %#02x in %s is %d, want the program's %d", b, resource, got, want)
@@ -664,10 +666,8 @@ func checkEmbeddedFonts(tb testing.TB, file *testPDF) {
 			}
 		}
 
-		if value, ok := desc.get("XHeight"); ok {
-			if value.kind != pdfValueInteger || value.num != program.XHeight {
-				tb.Fatalf("pdf: %s's /XHeight is %d (kind %s), want %d", descOwner, value.num, kindName(value.kind), program.XHeight)
-			}
+		if xHeight := desc.mustNumber(tb, descOwner, "XHeight"); xHeight != program.XHeight {
+			tb.Fatalf("pdf: %s's /XHeight is %d, want the program's %d", descOwner, xHeight, program.XHeight)
 		}
 
 		fileRef := desc.mustRef(tb, descOwner, "FontFile2")
@@ -732,7 +732,7 @@ func xmpAttr(el *xmpElement, space, local string) (string, bool) {
 // "shift2eu migration assessment" as an rdf:Alt with x-default and
 // pdfuaid:part 1, no date or time, and an /Info /Title equal to dc:title when
 // present.
-func checkMetadata(tb testing.TB, file *testPDF) {
+func checkMetadata(tb invariantReporter, file *testPDF) {
 	tb.Helper()
 
 	root := file.trailer.mustRef(tb, "the trailer", "Root")
@@ -955,6 +955,178 @@ func TestXMPMetadataInEveryPDF(t *testing.T) {
 		c := assessment.Compare(assessTargets(t, newInventory(t, sourceName, comparisonResources()), threeTargetKeys()))
 		checkMetadata(t, openTestPDF(t, renderComparison(t, c, meta)))
 	})
+}
+
+// TestCheckEmbeddedFontsRejectsNonEmbeddedFonts pins the embedded-font
+// invariant's negative cases: a core-font /Type1 /Helvetica font, a /Widths
+// entry that differs from the program's (one of the 216 shown bytes and one of
+// the 8 slots no shown byte uses), and a /FontDescriptor without /XHeight or
+// with a wrong one. Each row plants the departure in a page file and requires
+// checkEmbeddedFonts to name the object.
+func TestCheckEmbeddedFontsRejectsNonEmbeddedFonts(t *testing.T) {
+	t.Parallel()
+
+	const content = "BT /F1 10 Tf 1 0 0 1 50 700 Tm (Hello) Tj ET\n"
+	programs := pdfreport.FontPrograms()
+	characters := pdfreport.WinAnsiCharacters()
+
+	unshown := -1
+	for idx := range 224 {
+		if _, ok := characters[byte(0x20+idx)]; !ok {
+			unshown = idx
+			break
+		}
+	}
+	if unshown < 0 {
+		t.Fatal("every byte 0x20 to 0xFF is shown, want a slot no shown byte uses to pin the whole /Widths array")
+	}
+
+	tests := []struct {
+		name  string
+		build func() []string
+		want  []string
+	}{
+		{
+			name: "a core-font /Type1 /Helvetica font",
+			build: func() []string {
+				objects := pagePDFObjects(content)
+				core := testFontObjectBody(programs[0], 9)
+				core = strings.Replace(core, "/Subtype /TrueType", "/Subtype /Type1", 1)
+				core = strings.Replace(core, "/BaseFont /"+programs[0].BaseFont, "/BaseFont /Helvetica", 1)
+				objects[3] = core
+				return objects
+			},
+			want: []string{"object 4", "/Type1"},
+		},
+		{
+			name: "a /Widths entry of a shown byte",
+			build: func() []string {
+				objects := pagePDFObjects(content)
+				widths := programs[0].Widths
+				widths['A'-0x20]++
+				objects[3] = testFontObjectBodyWithWidths(programs[0], 9, widths)
+				return objects
+			},
+			want: []string{"object 4", "/Widths", "0x41"},
+		},
+		{
+			name: "a /Widths entry of an unshown byte",
+			build: func() []string {
+				objects := pagePDFObjects(content)
+				widths := programs[0].Widths
+				widths[unshown]++
+				objects[3] = testFontObjectBodyWithWidths(programs[0], 9, widths)
+				return objects
+			},
+			want: []string{"object 4", "/Widths"},
+		},
+		{
+			name: "a FontDescriptor without /XHeight",
+			build: func() []string {
+				objects := pagePDFObjects(content)
+				objects[8] = strings.Replace(testFontDescriptorBody(programs[0], 12),
+					fmt.Sprintf(" /XHeight %d", programs[0].XHeight), "", 1)
+				return objects
+			},
+			want: []string{"object 9", "/XHeight"},
+		},
+		{
+			name: "a FontDescriptor with a wrong /XHeight",
+			build: func() []string {
+				objects := pagePDFObjects(content)
+				objects[8] = strings.Replace(testFontDescriptorBody(programs[0], 12),
+					fmt.Sprintf(" /XHeight %d", programs[0].XHeight),
+					fmt.Sprintf(" /XHeight %d", programs[0].XHeight+1), 1)
+				return objects
+			},
+			want: []string{"object 9", "/XHeight"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			file := openTestPDF(t, assemblePDF(t, tc.build()))
+
+			failures := recordInvariantFailures(func(tb invariantReporter) { checkEmbeddedFonts(tb, file) })
+			if len(failures) == 0 {
+				t.Fatalf("checkEmbeddedFonts accepted %s, want it refused", tc.name)
+			}
+
+			for _, want := range tc.want {
+				if !strings.Contains(failures[0], want) {
+					t.Errorf("checkEmbeddedFonts failed with %q, want it to name %q", failures[0], want)
+				}
+			}
+		})
+	}
+}
+
+// TestCheckMetadataRejectsBadMetadata pins the metadata invariant's negative
+// cases: a date property (xmp:CreateDate), pdfuaid:part other than 1, and a
+// /Filter on the metadata stream. Each row plants the departure and requires
+// checkMetadata to name the metadata stream.
+func TestCheckMetadataRejectsBadMetadata(t *testing.T) {
+	t.Parallel()
+
+	const content = "BT /F1 10 Tf 1 0 0 1 50 700 Tm (Hello) Tj ET\n"
+	withDate := strings.Replace(testMetadataStream, "<pdfuaid:part>1</pdfuaid:part>",
+		"<pdfuaid:part>1</pdfuaid:part>\n   <xmp:CreateDate xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\">2026-01-01</xmp:CreateDate>", 1)
+	withPartTwo := strings.Replace(testMetadataStream, "<pdfuaid:part>1</pdfuaid:part>", "<pdfuaid:part>2</pdfuaid:part>", 1)
+
+	tests := []struct {
+		name  string
+		build func() []string
+		want  []string
+	}{
+		{
+			name: "a date property",
+			build: func() []string {
+				objects := pagePDFObjects(content)
+				objects[14] = testMetadataStreamBodyFor(withDate)
+				return objects
+			},
+			want: []string{"stream 15", "/CreateDate"},
+		},
+		{
+			name: "pdfuaid:part 2",
+			build: func() []string {
+				objects := pagePDFObjects(content)
+				objects[14] = testMetadataStreamBodyFor(withPartTwo)
+				return objects
+			},
+			want: []string{"stream 15", "pdfuaid:part", "\"2\""},
+		},
+		{
+			name: "a /Filter on the metadata stream",
+			build: func() []string {
+				objects := pagePDFObjects(content)
+				objects[14] = testStreamBody("/Type /Metadata /Subtype /XML /Filter [/ASCII85Decode]", testMetadataStream)
+				return objects
+			},
+			want: []string{"stream 15", "/Filter"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			file := openTestPDF(t, assemblePDF(t, tc.build()))
+
+			failures := recordInvariantFailures(func(tb invariantReporter) { checkMetadata(tb, file) })
+			if len(failures) == 0 {
+				t.Fatalf("checkMetadata accepted %s, want it refused", tc.name)
+			}
+
+			for _, want := range tc.want {
+				if !strings.Contains(failures[0], want) {
+					t.Errorf("checkMetadata failed with %q, want it to name %q", failures[0], want)
+				}
+			}
+		})
+	}
 }
 
 // milestoneTwoContentStreams pins the SHA-256 of every page's content stream in

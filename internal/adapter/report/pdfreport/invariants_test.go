@@ -279,7 +279,7 @@ func checkObjectTypes(tb testing.TB, file *testPDF) {
 }
 
 // mustType fails the test unless obj's /Type is want.
-func mustType(tb testing.TB, obj *pdfObject, want string) {
+func mustType(tb invariantReporter, obj *pdfObject, want string) {
 	tb.Helper()
 
 	name, ok := obj.typeName()
@@ -341,16 +341,19 @@ func checkPageFonts(tb testing.TB, file *testPDF, page *pdfPage, obj *pdfObject)
 
 // checkFonts checks every font object: the three embedded subset TrueType
 // fonts of PRD #891 milestone 3, each with its /FontDescriptor and /FontFile2.
-func checkFonts(tb testing.TB, file *testPDF) {
+func checkFonts(tb invariantReporter, file *testPDF) {
 	tb.Helper()
 
 	checkEmbeddedFonts(tb, file)
 }
 
 // checkStreamFilters checks that a stream's /Filter appears on a /FontFile2
-// stream only, never on a content or metadata stream, and that /FontFile2 is an
-// entry of a /FontDescriptor alone.
-func checkStreamFilters(tb testing.TB, file *testPDF) {
+// stream only, never on a content or metadata stream, that /FontFile2 is an
+// entry of a /FontDescriptor alone, and that every stream dictionary holds only
+// its allowed keys: a content stream /Length, a /FontFile2 /Length, /Length1 and
+// /Filter, and the metadata stream /Length, /Type and /Subtype. A /F or
+// /DecodeParms key fails, as does any other extra entry.
+func checkStreamFilters(tb invariantReporter, file *testPDF) {
 	tb.Helper()
 
 	fontFile2s := make(map[int]bool)
@@ -373,6 +376,26 @@ func checkStreamFilters(tb testing.TB, file *testPDF) {
 	for _, obj := range file.order {
 		if _, ok := obj.dict.get("Filter"); ok && !fontFile2s[obj.num] {
 			tb.Fatalf("pdf: object %d holds a /Filter, but only a /FontFile2 stream may be filtered", obj.num)
+		}
+
+		if !obj.hasStream {
+			continue
+		}
+
+		allowed := []string{"Length"}
+
+		typeName, _ := obj.typeName()
+		switch {
+		case fontFile2s[obj.num]:
+			allowed = []string{"Length", "Length1", "Filter"}
+		case typeName == "Metadata":
+			allowed = []string{"Length", "Type", "Subtype"}
+		}
+
+		for _, name := range obj.dict.names() {
+			if !slices.Contains(allowed, name) {
+				tb.Fatalf("pdf: the stream object %d holds /%s, want only the allowed keys %v", obj.num, name, allowed)
+			}
 		}
 	}
 }
@@ -2068,6 +2091,134 @@ func TestCheckStructureTreeRejectsASharedMCID(t *testing.T) {
 
 	if !strings.Contains(failures[0], "referenced by 2 structure elements") {
 		t.Errorf("checkStructureTree failed with %q, want it to name the count of referencing structure elements", failures[0])
+	}
+}
+
+// TestCheckStreamFiltersRejectsDisallowedStreams pins the stream invariant's
+// negative cases: a /Filter on a content stream, the metadata stream or any
+// other stream that is no /FontFile2; a /FontFile2 entry outside a
+// /FontDescriptor; and a stream dictionary key outside its allowed set (/F or
+// /DecodeParms, on every kind of stream). Each row plants the departure in a
+// page file and requires checkStreamFilters to name the object.
+func TestCheckStreamFiltersRejectsDisallowedStreams(t *testing.T) {
+	t.Parallel()
+
+	const content = "BT /F1 10 Tf 1 0 0 1 50 700 Tm (Hello) Tj ET\n"
+	programs := pdfreport.FontPrograms()
+
+	tests := []struct {
+		name  string
+		build func() []string
+		want  []string
+	}{
+		{
+			name: "a content stream with a /Filter",
+			build: func() []string {
+				objects := pagePDFObjects(content)
+				objects[4] = testStreamBody("/Filter [/ASCII85Decode]", content)
+				return objects
+			},
+			want: []string{"object 5", "/Filter"},
+		},
+		{
+			name: "the metadata stream with a /Filter",
+			build: func() []string {
+				objects := pagePDFObjects(content)
+				objects[14] = testStreamBody("/Type /Metadata /Subtype /XML /Filter [/ASCII85Decode]", testMetadataStream)
+				return objects
+			},
+			want: []string{"object 15", "/Filter"},
+		},
+		{
+			name: "a stream that is no /FontFile2 with a /Filter",
+			build: func() []string {
+				objects := pagePDFObjects(content)
+				return append(objects, testStreamBody("/Filter [/ASCII85Decode]", "placeholder"))
+			},
+			want: []string{"object 16", "/Filter"},
+		},
+		{
+			name: "/FontFile2 on an object that is no /FontDescriptor",
+			build: func() []string {
+				objects := pagePDFObjects(content)
+				objects[0] = strings.Replace(objects[0], "/Type /Catalog", "/Type /Catalog /FontFile2 12 0 R", 1)
+				return objects
+			},
+			want: []string{"object 1", "/FontFile2"},
+		},
+		{
+			name: "a content stream with /F",
+			build: func() []string {
+				objects := pagePDFObjects(content)
+				objects[4] = testStreamBody("/F 1", content)
+				return objects
+			},
+			want: []string{"object 5", "/F"},
+		},
+		{
+			name: "a content stream with /DecodeParms",
+			build: func() []string {
+				objects := pagePDFObjects(content)
+				objects[4] = testStreamBody("/DecodeParms << >>", content)
+				return objects
+			},
+			want: []string{"object 5", "/DecodeParms"},
+		},
+		{
+			name: "a /FontFile2 stream with /F",
+			build: func() []string {
+				objects := pagePDFObjects(content)
+				objects[11] = testStreamBody(fmt.Sprintf("/Length1 %d /Filter [/ASCII85Decode /FlateDecode] /F 1", programs[0].Length1), programs[0].FontFile)
+				return objects
+			},
+			want: []string{"object 12", "/F"},
+		},
+		{
+			name: "a /FontFile2 stream with /DecodeParms",
+			build: func() []string {
+				objects := pagePDFObjects(content)
+				objects[11] = testStreamBody(fmt.Sprintf("/Length1 %d /Filter [/ASCII85Decode /FlateDecode] /DecodeParms << >>", programs[0].Length1), programs[0].FontFile)
+				return objects
+			},
+			want: []string{"object 12", "/DecodeParms"},
+		},
+		{
+			name: "the metadata stream with /F",
+			build: func() []string {
+				objects := pagePDFObjects(content)
+				objects[14] = testStreamBody("/Type /Metadata /Subtype /XML /F 1", testMetadataStream)
+				return objects
+			},
+			want: []string{"object 15", "/F"},
+		},
+		{
+			name: "the metadata stream with /DecodeParms",
+			build: func() []string {
+				objects := pagePDFObjects(content)
+				objects[14] = testStreamBody("/Type /Metadata /Subtype /XML /DecodeParms << >>", testMetadataStream)
+				return objects
+			},
+			want: []string{"object 15", "/DecodeParms"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			file := openTestPDF(t, assemblePDF(t, tc.build()))
+
+			failures := recordInvariantFailures(func(tb invariantReporter) { checkStreamFilters(tb, file) })
+			if len(failures) == 0 {
+				t.Fatalf("checkStreamFilters accepted %s, want it refused", tc.name)
+			}
+
+			for _, want := range tc.want {
+				if !strings.Contains(failures[0], want) {
+					t.Errorf("checkStreamFilters failed with %q, want it to name %q", failures[0], want)
+				}
+			}
+		})
 	}
 }
 

@@ -458,17 +458,17 @@ func TestPlantedRealDataFailsTheFixtureCheck(t *testing.T) {
 			want:    []string{"198-51-100-7", "203-0-113-9"},
 		},
 		{
-			// The ASCII85 data of an embedded font program is compressed
-			// binary text whose random runs can look like host names, so a
-			// /Length1 stream is skipped (PRD #891 milestone 3).
-			name:    "PDF font program stream is skipped",
+			// A /Length1 stream whose data is not one of the three generated
+			// font programs is no font program: it is read like any other
+			// stream, so a hand-committed PDF cannot hide real data there.
+			name:    "PDF unknown /Length1 stream is checked",
 			path:    "testdata/planted-font.pdf",
 			content: "%PDF-1.7\n1 0 obj\n<< /Length1 24 /Filter [/ASCII85Decode /FlateDecode] /Length 24 >>\nstream\n" + realHost + "\nendstream\nendobj\n",
-			want:    nil,
+			want:    []string{realHost},
 		},
 		{
 			// A content stream is not a font program, so a value in it is
-			// still reported: only a /Length1 stream is skipped.
+			// still reported: only a known generated font program is skipped.
 			name:    "PDF content stream is checked",
 			path:    "testdata/planted-content.pdf",
 			content: "%PDF-1.7\n1 0 obj\n<< /Length 24 >>\nstream\n" + realHost + "\nendstream\nendobj\n",
@@ -505,12 +505,43 @@ func TestPlantedRealDataFailsTheFixtureCheck(t *testing.T) {
 			want: []string{realHost},
 		},
 		{
-			// The namespace hosts are allowed inside an XMP packet only: the
-			// same host in a content stream is still a host name to report.
+			// The namespace hosts are allowed inside the metadata stream's XMP
+			// packet only: the same host in a content stream is still a host
+			// name to report.
 			name:    "PDF namespace host outside the XMP packet is reported",
 			path:    "testdata/planted-xmp-outside.pdf",
 			content: "%PDF-1.7\n1 0 obj\n<< /Length 24 >>\nstream\nwww.w3.org\nendstream\nendobj\n",
 			want:    []string{"www.w3.org"},
+		},
+		{
+			// An xpacket planted in a content stream is not the metadata
+			// stream's packet, so its namespace URI is still scanned and its
+			// host reported.
+			name: "PDF xpacket in a content stream is still scanned",
+			path: "testdata/planted-xmp-content.pdf",
+			content: "%PDF-1.7\n1 0 obj\n<< /Length 300 >>\nstream\n" +
+				"<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n" +
+				"<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n" +
+				"</rdf:RDF>\n" +
+				"<?xpacket end=\"r\"?>\n" +
+				"endstream\nendobj\n",
+			want: []string{"www.w3.org"},
+		},
+		{
+			// Only the three whole namespace URIs are masked, never a host
+			// substring: a host that merely contains purl.org inside the
+			// metadata stream is still reported.
+			name: "PDF metadata host containing a namespace host is reported",
+			path: "testdata/planted-xmp-mypurl.pdf",
+			content: "%PDF-1.7\n1 0 obj\n<< /Type /Metadata /Subtype /XML /Length 400 >>\nstream\n" +
+				"<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n" +
+				"<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" " +
+				"xmlns:dc=\"http://purl.org/dc/elements/1.1/\" " +
+				"xmlns:myp=\"http://mypurl.org/ns/\">\n" +
+				"</rdf:RDF>\n" +
+				"<?xpacket end=\"r\"?>\n" +
+				"endstream\nendobj\n",
+			want: []string{"mypurl.org"},
 		},
 	}
 
