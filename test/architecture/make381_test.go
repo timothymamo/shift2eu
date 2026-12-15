@@ -25,6 +25,14 @@ const make381WorkflowPath = ".github/workflows/make381.yml"
 // is what the check reported and what the maintainer reads.
 const make381JobName = "Makefile tests under make 3.81"
 
+// make381IfOutputExpr reads the decide job's output name from the macOS job's
+// if:.
+var make381IfOutputExpr = regexp.MustCompile(`needs\.([A-Za-z_][A-Za-z0-9_-]*)\.outputs\.([A-Za-z_][A-Za-z0-9_-]*)`)
+
+// make381OutputValueExpr matches the one value a decide job output may hold:
+// the expression reading the decide step's own output, with that key.
+var make381OutputValueExpr = regexp.MustCompile(`^\$\{\{ steps\.([A-Za-z_][A-Za-z0-9_-]*)\.outputs\.([A-Za-z_][A-Za-z0-9_-]*) \}\}$`)
+
 // readMake381 reads .github/workflows/make381.yml, failing clearly when the
 // workflow does not exist yet.
 func readMake381(t *testing.T) []byte {
@@ -135,9 +143,7 @@ func TestMake381WorkflowShape(t *testing.T) {
 		t.Errorf("the %q job holds no job-level if:, want one reading needs.%s.outputs", make381JobName, decideID)
 	}
 
-	ifOutput := regexp.MustCompile(`needs\.([A-Za-z_][A-Za-z0-9_-]*)\.outputs\.([A-Za-z_][A-Za-z0-9_-]*)`)
-
-	match := ifOutput.FindStringSubmatch(ifLine)
+	match := make381IfOutputExpr.FindStringSubmatch(ifLine)
 	if match == nil {
 		t.Errorf("the %q job's if: is %q, want it to read needs.%s.outputs.<output>", make381JobName, ifLine, decideID)
 	} else {
@@ -151,14 +157,14 @@ func TestMake381WorkflowShape(t *testing.T) {
 		if gotIf != wantIf {
 			t.Errorf("the %q job's if: is %q, want exactly %q: the macOS job runs only when the decide job's output is true", make381JobName, ifLine, wantIf)
 		}
+	}
 
-		outputs, ok := ciKeyBlock(decideJob, "outputs")
-		if !ok {
-			t.Errorf("the %s job holds no outputs: block, want the output its if: reads (%s)", decideID, match[2])
-		} else if keys, err := ciKeys(outputs); err != nil {
-			t.Errorf("the %s job's outputs: %v", decideID, err)
-		} else if !slices.ContainsFunc(keys, func(k ciKey) bool { return k.name == match[2] }) {
-			t.Errorf("the %s job's outputs: holds no %q, which the %q job's if: reads", decideID, match[2], make381JobName)
+	problems, err := make381DecideOutputProblems(doc)
+	if err != nil {
+		t.Errorf("%s: %v", make381WorkflowPath, err)
+	} else {
+		for _, problem := range problems {
+			t.Error(problem)
 		}
 	}
 
@@ -348,6 +354,257 @@ func TestMake381WorkflowShape(t *testing.T) {
 		if fields[4] == "*" || fields[4] == "?" || fields[4] == "" {
 			t.Errorf("%s's cron %q has day-of-week %q, want it set so the schedule runs weekly", make381WorkflowPath, crons[0], fields[4])
 		}
+	}
+}
+
+// make381DecideOutputProblems returns every way doc's decide job fails to wire
+// its make output to the step that decides it (issue #1009's audit finding):
+// the outputs: block holds exactly the one key the macOS job's if: reads, and
+// its value, quotes stripped, is exactly ${{ steps.<id>.outputs.<key> }} with
+// the same key and with <id> the id: of the one step whose run: script reads
+// GITHUB_EVENT_NAME; and that step holds only the keys it has today: name,
+// id, env and run. It returns an error when doc's macOS job, its needs: or its
+// if: cannot be read.
+func make381DecideOutputProblems(doc []byte) ([]string, error) {
+	jobs, err := workflowJobs(string(doc))
+	if err != nil {
+		return nil, err
+	}
+
+	macIDs := ciJobIDsWithName(jobs, make381JobName)
+	if len(macIDs) != 1 {
+		return nil, fmt.Errorf("%s holds %d job(s) named %q, want exactly one", make381WorkflowPath, len(macIDs), make381JobName)
+	}
+
+	macJob := jobs[macIDs[0]]
+
+	needs, hasNeeds, err := jobNeeds(macJob)
+	if err != nil {
+		return nil, fmt.Errorf("read the %q job's needs: %w", make381JobName, err)
+	}
+
+	if !hasNeeds || len(needs) != 1 {
+		return nil, fmt.Errorf("the %q job has needs: %v (set %t), want exactly one job id", make381JobName, needs, hasNeeds)
+	}
+
+	decideID := needs[0]
+
+	decideJob, ok := jobs[decideID]
+	if !ok {
+		return nil, fmt.Errorf("the %q job needs %q, which is no job of the workflow", make381JobName, decideID)
+	}
+
+	_, ifLine, ok := ciScalar(macJob, "if")
+	if !ok {
+		return nil, fmt.Errorf("the %q job holds no if: key", make381JobName)
+	}
+
+	match := make381IfOutputExpr.FindStringSubmatch(ifLine)
+	if match == nil || match[1] != decideID {
+		return nil, fmt.Errorf("the %q job's if: is %q, want it to read needs.%s.outputs.<output>", make381JobName, ifLine, decideID)
+	}
+
+	outName := match[2]
+
+	var problems []string
+
+	// The decide step: the one run: script reading GITHUB_EVENT_NAME.
+	var decideSteps []ciItem
+
+	if steps, ok := ciKeyBlock(decideJob, "steps"); !ok {
+		problems = append(problems, fmt.Sprintf("the %s job holds no steps: list, want the decide step", decideID))
+	} else if items, err := ciItems(steps); err != nil {
+		return nil, fmt.Errorf("read the steps of the %s job: %w", decideID, err)
+	} else {
+		for _, item := range items {
+			script, ok, err := ciRunScript(item.lines)
+			if err != nil {
+				return nil, fmt.Errorf("line %d: the %s job's run: step: %w", item.num, decideID, err)
+			}
+
+			if ok && strings.Contains(ciScriptText(script), "GITHUB_EVENT_NAME") {
+				decideSteps = append(decideSteps, item)
+			}
+		}
+	}
+
+	if len(decideSteps) != 1 {
+		problems = append(problems, fmt.Sprintf("the %s job holds %d run: step(s) reading GITHUB_EVENT_NAME, want exactly one decide step", decideID, len(decideSteps)))
+	}
+
+	stepID := ""
+
+	if len(decideSteps) == 1 {
+		step := decideSteps[0]
+
+		if num, raw, ok := ciScalar(step.lines, "id"); !ok {
+			problems = append(problems, fmt.Sprintf("line %d: the %s job's decide step holds no id:, want the id: the outputs: value reads", step.num, decideID))
+		} else if id := unquoteYAMLScalar(strings.TrimSpace(raw)); id == "" {
+			problems = append(problems, fmt.Sprintf("line %d: the %s job's decide step sets id: to %q, want a step id the outputs: value reads", num, decideID, id))
+		} else {
+			stepID = id
+		}
+
+		keys, err := ciKeys(step.lines)
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("the %s job's decide step: %v", decideID, err))
+		} else {
+			wantStepKeys := []string{"name", "id", "env", "run"}
+
+			have := make([]string, 0, len(keys))
+
+			for _, key := range keys {
+				if !slices.Contains(wantStepKeys, key.name) {
+					problems = append(problems, fmt.Sprintf("line %d: the %s job's decide step holds the key %q, want only %s", key.num, decideID, key.name, strings.Join(wantStepKeys, ", ")))
+				}
+
+				have = append(have, key.name)
+			}
+
+			for _, name := range wantStepKeys {
+				if !slices.Contains(have, name) {
+					problems = append(problems, fmt.Sprintf("the %s job's decide step holds no %q key, want exactly %s", decideID, name, strings.Join(wantStepKeys, ", ")))
+				}
+			}
+		}
+	}
+
+	outputs, ok := ciKeyBlock(decideJob, "outputs")
+	if !ok {
+		problems = append(problems, fmt.Sprintf("the %s job holds no outputs: block, want exactly the one key %q its if: reads", decideID, outName))
+
+		return problems, nil
+	}
+
+	keys, err := ciKeys(outputs)
+	if err != nil {
+		return nil, fmt.Errorf("read the %s job's outputs: %w", decideID, err)
+	}
+
+	if len(keys) != 1 {
+		names := make([]string, 0, len(keys))
+		for _, key := range keys {
+			names = append(names, key.name)
+		}
+
+		problems = append(problems, fmt.Sprintf("the %s job's outputs: holds %d keys (%s), want exactly the one key %q its if: reads", decideID, len(keys), strings.Join(names, ", "), outName))
+	} else if keys[0].name != outName {
+		problems = append(problems, fmt.Sprintf("line %d: the %s job's outputs: holds %q, want exactly %q, which the %q job's if: reads", keys[0].num, decideID, keys[0].name, outName, make381JobName))
+	}
+
+	num, rawValue, ok := ciScalar(outputs, outName)
+	if !ok {
+		problems = append(problems, fmt.Sprintf("the %s job's outputs: holds no %q, which the %q job's if: reads", decideID, outName, make381JobName))
+
+		return problems, nil
+	}
+
+	value := unquoteYAMLScalar(strings.TrimSpace(rawValue))
+
+	expr := make381OutputValueExpr.FindStringSubmatch(value)
+	if expr == nil {
+		problems = append(problems, fmt.Sprintf("line %d: the %s job's outputs: %s is %q, want exactly ${{ steps.<id>.outputs.<key> }}: the macOS job's if: must read the decide step's own output", num, decideID, outName, value))
+
+		return problems, nil
+	}
+
+	if expr[2] != outName {
+		problems = append(problems, fmt.Sprintf("line %d: the %s job's outputs: %s is %q, want steps.<id>.outputs.%s (same key): the macOS job's if: reads %s", num, decideID, outName, value, outName, outName))
+	}
+
+	if stepID != "" && expr[1] != stepID {
+		problems = append(problems, fmt.Sprintf("line %d: the %s job's outputs: %s reads step %q, want the decide step's id %q: the output must come from the step whose run script reads GITHUB_EVENT_NAME", num, decideID, outName, expr[1], stepID))
+	}
+
+	return problems, nil
+}
+
+// TestMake381DecideOutputProblemsBite mutates make381.yml to show that
+// make381DecideOutputProblems rejects each way the decide job's output wiring
+// could lie: a second output, a constant value, an output reading another
+// step or key, a renamed decide step id, and an extra key on the decide step.
+// It also checks that a quoted exact value is accepted, because quotes are
+// stripped before the comparison.
+func TestMake381DecideOutputProblemsBite(t *testing.T) {
+	t.Parallel()
+
+	doc := string(readMake381(t))
+
+	for _, tc := range []struct {
+		name        string
+		old         string
+		replacement string
+		wantProblem string
+	}{
+		{
+			name:        "an extra outputs key",
+			old:         "    outputs:\n      make: ${{ steps.changes.outputs.make }}\n",
+			replacement: "    outputs:\n      make: ${{ steps.changes.outputs.make }}\n      other: ${{ steps.changes.outputs.make }}\n",
+			wantProblem: "want exactly the one key",
+		},
+		{
+			name:        "a constant output value",
+			old:         "      make: ${{ steps.changes.outputs.make }}\n",
+			replacement: "      make: ${{ 'false' }}\n",
+			wantProblem: "want exactly ${{ steps.<id>.outputs.<key> }}",
+		},
+		{
+			name:        "an output reading another step",
+			old:         "      make: ${{ steps.changes.outputs.make }}\n",
+			replacement: "      make: ${{ steps.other.outputs.make }}\n",
+			wantProblem: "the decide step's id",
+		},
+		{
+			name:        "an output reading another key",
+			old:         "      make: ${{ steps.changes.outputs.make }}\n",
+			replacement: "      make: ${{ steps.changes.outputs.other }}\n",
+			wantProblem: "same key",
+		},
+		{
+			name:        "a renamed decide step id",
+			old:         "        id: changes\n",
+			replacement: "        id: decision\n",
+			wantProblem: "the decide step's id",
+		},
+		{
+			name:        "an extra key on the decide step",
+			old:         "        id: changes\n",
+			replacement: "        id: changes\n        continue-on-error: true\n",
+			wantProblem: "want only",
+		},
+		{
+			name:        "a quoted exact value is accepted",
+			old:         "      make: ${{ steps.changes.outputs.make }}\n",
+			replacement: "      make: \"${{ steps.changes.outputs.make }}\"\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			mutated := strings.Replace(doc, tc.old, tc.replacement, 1)
+			if mutated == doc {
+				t.Fatalf("mutation did not change %s: %q not found", make381WorkflowPath, tc.old)
+			}
+
+			problems, err := make381DecideOutputProblems([]byte(mutated))
+			if err != nil {
+				t.Fatalf("read mutated %s: %v", make381WorkflowPath, err)
+			}
+
+			if tc.wantProblem == "" {
+				if len(problems) != 0 {
+					t.Errorf("the mutated workflow drew problems %v, want none: quotes are stripped before the value is compared", problems)
+				}
+
+				return
+			}
+
+			if !slices.ContainsFunc(problems, func(problem string) bool {
+				return strings.Contains(problem, tc.wantProblem)
+			}) {
+				t.Errorf("problems = %v, want one containing %q: the shape check must reject the mutation", problems, tc.wantProblem)
+			}
+		})
 	}
 }
 
