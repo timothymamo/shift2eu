@@ -5780,7 +5780,7 @@ func TestAuditWorkflow(t *testing.T) {
 			name: "the checks job's Download the Go modules step copying a program into the pinned bin",
 			workflow: mutate(t, acceptedWorkflow, auditGoModulesRunHead,
 				auditGoModulesRunHead+"          cp /bin/true \"${RUNNER_TEMP}/bin/timeout\"\n"),
-			wantAll: []string{"PATH", "bin", "timeout"},
+			wantAll: []string{"PATH", "bin", "timeout", "writes timeout under the pinned bin"},
 		},
 		{
 			name: "the checks job's Download the Go modules step linking a program through an alias of the pinned bin",
