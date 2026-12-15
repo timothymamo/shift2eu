@@ -225,7 +225,7 @@ type ciKeys struct {
 // defaults: (a shell such as true {0}) or env: (BASH_ENV, ENV) can make every
 // run: step a no-op while CI stays green.
 var ciTestJobKeys = ciKeys{
-	where:   "test job",
+	where:   "test-arch job",
 	allowed: []string{"name", "runs-on", "steps", "timeout-minutes"},
 	why: map[string]string{
 		"if":                "a condition on the job can turn it off, and CI passes with TestPiEnvDenyExtensionLoads never run",
@@ -357,7 +357,7 @@ func CITestJobNode(src []byte) []string {
 
 	i := slices.IndexFunc(jobs, func(e yamlread.Entry) bool { return e.Key == ciNodeJob })
 	if i < 0 {
-		r.fail("%s holds no test job under jobs:, so no CI run runs the tests the load check is in (issue #548)", ciFile)
+		r.fail("%s holds no test-arch job under jobs:, so no CI run runs the tests the load check is in (issue #548)", ciFile)
 
 		return r.messages
 	}
@@ -368,14 +368,14 @@ func CITestJobNode(src []byte) []string {
 
 	entries, err := yamlread.Mapping(job.Block)
 	if err != nil {
-		r.fail("ci.yml's test job: %v (issue #548)", err)
+		r.fail("ci.yml's test-arch job: %v (issue #548)", err)
 
 		return r.messages
 	}
 
 	j := slices.IndexFunc(entries, func(e yamlread.Entry) bool { return e.Key == "steps" })
 	if j < 0 || entries[j].Value != "" || len(entries[j].Block) == 0 {
-		r.fail("%s's test job holds no steps: list, so it runs no test (issue #548)", ciFile)
+		r.fail("%s's test-arch job holds no steps: list, so it runs no test (issue #548)", ciFile)
 
 		return r.messages
 	}
@@ -436,7 +436,7 @@ func (r *schemaReader) ciClosedKeys(lines []yamlread.Line, keys ciKeys) {
 func (r *schemaReader) ciSteps(block []yamlread.Line) ([]ciStep, bool) {
 	items, err := yamlread.Sequence(block)
 	if err != nil {
-		r.fail("%s's test job's steps: %v", ciFile, err)
+		r.fail("%s's test-arch job's steps: %v", ciFile, err)
 
 		return nil, false
 	}
@@ -446,7 +446,7 @@ func (r *schemaReader) ciSteps(block []yamlread.Line) ([]ciStep, bool) {
 	for _, it := range items {
 		entries, err := yamlread.Mapping(it.Lines)
 		if err != nil {
-			r.fail("%s's test job's step at line %d: %v", ciFile, it.Num, err)
+			r.fail("%s's test-arch job's step at line %d: %v", ciFile, it.Num, err)
 
 			return nil, false
 		}
@@ -503,7 +503,7 @@ func (r *schemaReader) ciOne(steps []ciStep, what string, keep func(ciStep) bool
 		return found[0]
 	}
 
-	r.fail("ci.yml's test job holds %d steps %s, want exactly 1 (issue #548)", len(found), what)
+	r.fail("ci.yml's test-arch job holds %d steps %s, want exactly 1 (issue #548)", len(found), what)
 
 	return -1
 }
@@ -574,7 +574,7 @@ func (r *schemaReader) ciExtraKeys(what string, step ciStep, want releaseStep) {
 
 	for _, e := range step.entries {
 		if !slices.Contains(keys, e.Key) {
-			r.fail("ci.yml's test job's %s (line %d) holds the key %q, want exactly %s: a key beyond these, if: and continue-on-error: above all, turns the step off or lets it fail unseen (issue #548)", what, step.num, e.Key, strings.Join(keys, ", "))
+			r.fail("ci.yml's test-arch job's %s (line %d) holds the key %q, want exactly %s: a key beyond these, if: and continue-on-error: above all, turns the step off or lets it fail unseen (issue #548)", what, step.num, e.Key, strings.Join(keys, ", "))
 		}
 	}
 }
