@@ -4262,14 +4262,18 @@ which the container is killed and removed.
     seconds, so after the worst staging one target runs and the gate records the other three; a round
     that ends as planned takes its 375 seconds of fuzzing and its build, so after a staging of a few
     minutes all four run.
-  - **The check past the gate.** The gate bounds the `secs` it read and the `SECONDS` it saw, so the
-    check refuses, past the gate in the loop's body, every line that names either other than as a
-    plain read (`${secs}`, `${SECONDS}`) or in the round's gated timeout: whatever the spelling,
-    `secs=`, `(( secs = ... ))`, `let`, `eval`, `printf -v`, `read`, `declare`, `for secs in`,
-    `SECONDS=0`, or one not yet thought of, it fails closed.
+  - **The check around the gate.** The gate bounds the `secs` the plan line gave and the step's time
+    `SECONDS` measures, so the check refuses every line that names either textually other than as a
+    plain read (`${secs}`, `${SECONDS}`), the gate itself or, for `secs`, the round's gated timeout:
+    for `SECONDS` anywhere in the step (before the loop, in its body before the gate or past it, a
+    comment included), for `secs` anywhere in the loop's body (the `while read -r action secs pkg name`
+    header stays allowed). Spellings such as `secs=`, `(( secs = ... ))`, `let`, `printf -v`, `read`,
+    `declare`, `for secs in`, `SECONDS=0` or `SECONDS=$((SECONDS - 600))` are refused alike (round 3,
+    the auditor's L1). The scan is textual: indirection, such as a nameref, a dynamically built name
+    or `eval "$cmd"`, is outside the check.
   - **A known limit.** A target the gate stops is skipped, never shortened to the time left. With one
     target (N = 1, 1500 seconds) the gate starts it only while `SECONDS` is below 719, so a staging
-    that takes longer, though under its own timeouts, skips the only target and the run records
+    of 719 seconds or more, though under its own timeouts, skips the only target and the run records
     fuzzing as not run. Shortening a target to fit is the maintainer's decision, not taken here (the
     auditor's N1).
   - **The limits.** One line per target the rotation leaves out (`fuzzing: <pkg> <name> not run this
