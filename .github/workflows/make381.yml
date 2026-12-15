@@ -2,7 +2,7 @@ name: Make 3.81
 
 # test/devenv under GNU Make 3.81 (issues #314 and #1009): the maintainer's Mac runs the Makefile with
 # /usr/bin/make, GNU Make 3.81, which ends a recipe at a # line inside a continued command where make 4.x,
-# ubuntu-latest's, which CI's ci.yml jobs use, runs on (issue #437). A macOS runner's /usr/bin/make is that same make, so nothing is
+# ubuntu-latest's, runs on (issue #437). A macOS runner's /usr/bin/make is that same make, so nothing is
 # built or pinned. The job moved out of ci.yml (issue #1009): it waited on a macOS runner on every pull
 # request, and about a third of its runs were cancelled with none assigned. It now runs only when it
 # matters, and it is no required check of the Protect main ruleset.

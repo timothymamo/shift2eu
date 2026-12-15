@@ -147,7 +147,7 @@ var (
 	// testSteps are the test job's steps: the whole history, the guard that
 	// the tagged commit is on main (ADR 0015) before anything runs repository
 	// code, Go, the Node release the job pins for TestPiEnvDenyExtensionLoads
-	// (issue #548), set up and checked by the same steps as ci.yml's Test job
+	// (issue #548), set up and checked by the same steps as ci.yml's test-arch job
 	// (nodeSteps), and the tests, on a runner of their own, with
 	// SHIFT2EU_REQUIRE_NODE=1 so that check fails rather than skips.
 	testSteps = append([]releaseStep{
@@ -2025,7 +2025,7 @@ type schemaReader struct {
 	// chompedRun reads a step's run: written as a literal block with a
 	// chomping indicator (|- or |+) as the literal block (|) it compares
 	// equal to, the newline after the last line dropped either way: ci.yml's
-	// Test job may write its run: steps so (CITestJobNode), release.yml's
+	// test-arch job may write its run: steps so (CITestJobNode), release.yml's
 	// closed schema may not.
 	chompedRun bool
 }

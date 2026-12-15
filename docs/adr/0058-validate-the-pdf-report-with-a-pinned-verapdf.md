@@ -88,8 +88,9 @@ From PRD #891's decision 2:
 
 - Every pull request now proves that no golden PDF fails a PDF/UA-1 rule it did not fail before, and a
   fix that clears a rule must shrink the list in the same change.
-- CI's Test job pulls a ~57 MB image and spends a few seconds per file. GitHub-hosted runners keep no
-  image cache, so every Test job pulls it from Docker Hub, and the required check depends on Docker Hub's
+- CI's Test job (amended by ADR 0059: now CI's test-tools job, behind the Test check) pulls a ~57 MB
+  image and spends a few seconds per file. GitHub-hosted runners keep no image cache, so every Test job
+  pulls it from Docker Hub, and the required check depends on Docker Hub's
   availability and pull rate limit. It fails closed: a failed pull fails the job, and the digest keeps the
   image's integrity, so an outage delays a merge but never weakens the check.
 - Renovate proposes veraPDF updates. A newer veraPDF may add or renumber rules; its pull request then

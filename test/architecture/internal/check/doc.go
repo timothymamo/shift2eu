@@ -103,9 +103,10 @@
 // the step that job runs on the release's own bundle, at the same checkout and
 // setup-go commits (PRD #297 milestone 3).
 //
-// The four Node steps through which the Test jobs of ci.yml and release.yml
-// run TestPiEnvDenyExtensionLoads on the Node each of them pins itself (issues
-// #548, ADR 0044, #913) are declared once, by nodeSteps (issue #554): the pin
+// The four Node steps through which ci.yml's test-arch job and release.yml's
+// Test job run TestPiEnvDenyExtensionLoads on the Node each of them pins
+// itself (issues #548, ADR 0044, #913) are declared once, by nodeSteps (issue
+// #554): the pin
 // of the release, held in the step's env: as NODE_VERSION with the Renovate
 // rule that moves it on the line above and written to the step's output after
 // its strict X.Y.Z check, actions/setup-node pinned by commit installing that

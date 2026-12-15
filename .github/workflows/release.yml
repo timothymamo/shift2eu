@@ -60,7 +60,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false # see the comment on the goreleaser job
-      # Node for TestPiEnvDenyExtensionLoads (issue #548, ADR 0044), as ci.yml's Test job pins it and
+      # Node for TestPiEnvDenyExtensionLoads (issue #548, ADR 0044), as ci.yml's test-arch job pins it and
       # says why: this workflow's own NODE_VERSION, exactly, checked only by TLS, no cache (issue #913).
       - name: The Node release the tests run on
         id: node
