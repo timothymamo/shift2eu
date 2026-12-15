@@ -5251,7 +5251,8 @@ func caseTimeouts(arms []string) (int, []string) {
 
 // functionEnd returns the index of the } that closes the shell function
 // lines[i] starts, the first one indented as its first line, len(lines) when
-// none does.
+// none does: fit then reads the body to the step's end, and gateOutside, in a
+// step with a time gate, refuses it.
 func functionEnd(lines []string, i int) int {
 	indent := lines[i][:len(lines[i])-len(strings.TrimLeft(lines[i], " \t"))]
 
@@ -5389,8 +5390,10 @@ func (b *stepBound) gated(header string, g timeGate, round int, roundParts []str
 // for v in). The scan is textual: it sees a name only where a line spells it,
 // so an indirect spelling (a nameref, a dynamically built name,
 // eval "$cmd") is outside it. The loop's own header, while read -r ... v ...,
-// is not in the body and stays allowed; the rest of the step outside the body,
-// its functions included, is gateOutside's (round 4).
+// is not in the body and stays allowed. A call from the body to a function the
+// step defines, and the rest of the step outside the body, its functions
+// included, are gateOutside's (rounds 4 and 5): the body calls no step
+// function, and only fuzz_plan, by name and shape, may write the variable.
 func (a *auditReader) gate(body []string, path, header string) (timeGate, bool) {
 	joined := strings.Join(body, "\n")
 
@@ -5456,53 +5459,147 @@ type gatedLoop struct {
 	v          string
 }
 
-// gateOutside holds the gate's variable fixed outside the loop's body (round 4
-// of issue #1016, the reviewer's F2): gate scans the body alone, so a shell
-// function the step defines could write the variable and a call to it, in the
-// body before the gate or past it, leave no spelling of it there. A line of
-// the step outside the loop, a function's body included, may name the
-// variable only as a plain read, ${<name>}; any other mention is refused. The
-// exemptions are the loop's own header, while read -r ... v ..., and the body
-// of a function that declares the name local (fuzz_plan's local ... secs ...),
-// whose writes stay within its own call. Like gate, the scan is textual.
-func (a *auditReader) gateOutside(lines []string, l gatedLoop, path string) {
-	names := namesBeyondRead(l.v, false)
+// The shapes gateOutside reads (round 5 of issue #1016): a shell function's
+// definition anywhere on a line, in every form bash takes (name() {, name () {,
+// a one-line name() { ...; }, function name {, function name() {, nested ones
+// included), and a definition that opens a multi-line body, whose name a
+// refusal of a line inside it gives. The first errs wide: a name it takes
+// from a line that defines nothing only makes the loop's calls checked
+// against one more name.
+var (
+	auditFunctionDef      = mustCompile(`(?:^|[\s;&|(){}])(?:function[ \t]+([A-Za-z_][A-Za-z0-9_]*)|([A-Za-z_][A-Za-z0-9_]*)[ \t]*\([ \t]*\))`)
+	auditFunctionDefStart = mustCompile(`^[ \t]*(?:function[ \t]+([A-Za-z_][A-Za-z0-9_]*)(?:[ \t]*\(\))?|([A-Za-z_][A-Za-z0-9_]*)[ \t]*\(\))[ \t]*\{$`)
+)
 
-	for i := 0; i < len(lines); i++ {
-		if i >= l.start && i <= l.end {
+// auditGatePlanner is the one shell function of a gated step that may write
+// the gate's variable: fuzz_plan, which plans the seconds the loop's header
+// reads (issue #1016).
+const auditGatePlanner = "fuzz_plan"
+
+// stepFunctions returns the names of every shell function lines define, in
+// any form auditFunctionDef reads, in the order they are first defined.
+func stepFunctions(lines []string) []string {
+	var names []string
+
+	for _, line := range lines {
+		for _, m := range auditFunctionDef.FindAllStringSubmatch(line, -1) {
+			name := m[1] + m[2]
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+
+	return names
+}
+
+// callsWord matches a line that runs name as a command word: after the
+// line's start, a blank or an operator, and before a blank, an operator or
+// the line's end.
+func callsWord(name string) *guardedRegexp {
+	return mustCompile(`(?:^|[\s;&|(!{` + "`" + `])` + regexp.QuoteMeta(name) + `(?:[\s;&|)` + "`" + `]|$)`)
+}
+
+// gateOutside holds the gate's variable fixed through the loop's run (rounds 4
+// and 5 of issue #1016, the reviewer's F2 and A to E): gate scans the body
+// alone, and the loop's header, while read -r ... v ..., reads the variable
+// afresh on every round, so only a write while the loop runs matters, and
+// only a function the step defines could make one the body does not spell.
+// The loop's body therefore calls no function the step defines, in any form
+// stepFunctions reads, whatever it writes; a call is refused. Outside the
+// loop, a line may name the variable only as a plain read, ${<name>}; any
+// other mention is refused, with the name of the function it stands in when
+// it stands in one. The one exemption is the body of fuzz_plan
+// (auditGatePlanner), by name and shape: its first body line is a local line
+// that names the variable and its body defines no function; one of another
+// shape is refused. A function whose body has no closing } at its own
+// indentation is refused rather than read to the step's end. Like gate, the
+// scan is textual: an indirect spelling (a nameref, a dynamically built name,
+// eval "$cmd") is outside it.
+func (a *auditReader) gateOutside(lines []string, l gatedLoop, path string) {
+	for _, f := range stepFunctions(lines) {
+		calls := callsWord(f)
+
+		for _, line := range lines[l.start+1 : min(l.end, len(lines))] {
+			if calls.MatchString(line) {
+				a.r.fail(`%s runs the loop %q, which calls the step's function %s inside its time-gated loop (%q): `+
+					`a function the step defines could set %s past the time gate, which bounds the round by the seconds the plan line gave it, `+
+					`so the loop calls none (issue #1016, ADR 0040)`,
+					path, l.header, f, strings.TrimSpace(line), l.v)
+			}
+		}
+	}
+
+	names := namesBeyondRead(l.v, false)
+	// within[i] is the innermost multi-line function lines[i] stands in.
+	within := make([]string, len(lines))
+	// exempt marks the body lines of a fuzz_plan of the expected shape.
+	exempt := make([]bool, len(lines))
+
+	for i, line := range lines {
+		m := auditFunctionDefStart.FindStringSubmatch(line)
+		if m == nil {
 			continue
 		}
 
-		if auditFunctionStart.MatchString(lines[i]) {
-			end := functionEnd(lines, i)
-			if declaresLocal(lines[i+1:min(end, len(lines))], l.v) {
-				i = end
+		name := m[1] + m[2]
 
-				continue
-			}
+		end := functionEnd(lines, i)
+		if end >= len(lines) {
+			a.r.fail(`%s holds the loop %q's time gate and defines the function %s with no closing } at its own indentation (%q): `+
+				`the check reads a function's body to its }, so one it cannot close could hide a write to %s (issue #1016, ADR 0040)`,
+				path, l.header, name, strings.TrimSpace(line), l.v)
 		}
 
-		if names(lines[i]) {
-			a.r.fail(`%s runs the loop %q with a time gate on %s, and names %s outside that loop other than by ${%s} (%q): `+
-				`a function the step defines, called before the time gate or past it, could set %s, which the gate bounds as the plan line gave it; `+
-				`only a function that declares %s local may name it (issue #1016, ADR 0040)`,
-				path, l.header, l.v, l.v, l.v, strings.TrimSpace(lines[i]), l.v, l.v)
+		body := lines[i+1 : min(end, len(lines))]
+		for j := range body {
+			within[i+1+j] = name
 		}
+
+		if name != auditGatePlanner {
+			continue
+		}
+
+		if !plannerShape(body, l.v) {
+			a.r.fail(`%s holds the loop %q's time gate and defines %s other than with its first body line a local line naming %s and no function in its body: `+
+				`%s alone may write %s outside the loop, and only as its own local (issue #1016, ADR 0040)`,
+				path, l.header, auditGatePlanner, l.v, auditGatePlanner, l.v)
+
+			continue
+		}
+
+		for j := range body {
+			exempt[i+1+j] = true
+		}
+	}
+
+	for i, line := range lines {
+		if (i >= l.start && i <= l.end) || exempt[i] || !names(line) {
+			continue
+		}
+
+		in := ""
+		if within[i] != "" {
+			in = fmt.Sprintf(" in the function %s", within[i])
+		}
+
+		a.r.fail(`%s runs the loop %q with a time gate on %s, and names %s outside that loop other than by ${%s}%s (%q): `+
+			`a function the step defines could set %s, which the gate bounds as the plan line gave it; `+
+			`only %s may name it, as its own local (issue #1016, ADR 0040)`,
+			path, l.header, l.v, l.v, l.v, in, strings.TrimSpace(line), l.v, auditGatePlanner)
 	}
 }
 
-// declaresLocal reports whether a shell function's body declares name local
-// on one of its local lines.
-func declaresLocal(body []string, name string) bool {
-	for _, line := range body {
-		if !auditLocalLine.MatchString(line) {
-			continue
-		}
+// plannerShape reports whether fuzz_plan's body has the shape its exemption
+// wants: its first line a local line naming v, and no function defined in it.
+func plannerShape(body []string, v string) bool {
+	if len(body) == 0 || !auditLocalLine.MatchString(body[0]) || len(stepFunctions(body)) > 0 {
+		return false
+	}
 
-		for _, f := range strings.Fields(line)[1:] {
-			if n, _, _ := strings.Cut(f, "="); n == name {
-				return true
-			}
+	for _, f := range strings.Fields(body[0])[1:] {
+		if n, _, _ := strings.Cut(f, "="); n == v {
+			return true
 		}
 	}
 
@@ -6017,7 +6114,10 @@ func dockerSpelled(cmd string) string {
 // removed outright and nothing takes its place (round 4 of issue #1016, the
 // auditor's F1), so SECO\ and NDS=0 read SECONDS=0, as bash runs them. An
 // ordinary continuation keeps its separator from the blank before the
-// backslash or the next line's indentation.
+// backslash or the next line's indentation. The join approximates bash's:
+// bash leaves a backslash-newline inside single quotes, or after an escaped
+// backslash, as it stands, and this joins every one, which only makes the
+// checks see more (round 5).
 func logicalLines(code string) []string {
 	var out []string
 
