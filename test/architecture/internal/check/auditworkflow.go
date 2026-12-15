@@ -2854,16 +2854,31 @@ func (a *auditReader) checksBin(num int, trimmed string) {
 		"so a program planted there runs in place of the one the fuzz step calls (issue #1016, ADR 0040)", num, trimmed)
 }
 
+// auditTimeoutWrapped matches a timeout command on a line unquoted and the
+// command word it runs: past timeout's options (an -s or -k with its value
+// as a separate word, or any other word opening with -) and its duration,
+// an arithmetic expansion such as $((secs + 120))s read as one word.
+var auditTimeoutWrapped = mustCompile(`\btimeout\s+(?:(?:-s|-k|--signal|--kill-after)\s+\S+\s+|-\S+\s+)*(?:\$\(\([^)]*\)\)\S*|\S+)\s+([^\s;&|(){}` + "`" + `!<>]+)`)
+
 // auditFuzzCommandWords returns the command words of auditFuzzScript, each
-// once: the names a program planted on PATH would run in place of.
+// once, and the command each timeout runs (docker, run only as timeout ...
+// docker <verb>): the names a program planted on PATH would run in place of.
 func auditFuzzCommandWords() []string {
 	var words []string
 
+	add := func(w string) {
+		if !slices.Contains(words, w) {
+			words = append(words, w)
+		}
+	}
+
 	for line := range strings.SplitSeq(auditFuzzScript, "\n") {
 		for _, w := range commandWords(line) {
-			if !slices.Contains(words, w) {
-				words = append(words, w)
-			}
+			add(w)
+		}
+
+		for _, m := range auditTimeoutWrapped.FindAllStringSubmatch(unquoted(line), -1) {
+			add(m[1])
 		}
 	}
 
