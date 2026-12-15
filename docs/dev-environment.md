@@ -2461,10 +2461,15 @@ forms), `git update-ref`, `git symbolic-ref`, a `git worktree` write (`git workt
 `git reflog expire` or `delete`, a branch deleted through `git push` (`--delete`, a `:x` refspec), a
 `--mirror` or `--prune` push, a push to a local path (`--repo=.` too), `git fetch` into a ref,
 `git switch -C` or `git checkout -B`, a `-p`, `-P` or `--prune` of `fetch`, `pull` or `remote update`,
-`git tag -d`, `git stash drop` or `clear`, `git repack`, `maintenance`, `pack-refs` and `prune-packed`, a
-`git -c alias.*` or `--config-env=alias.*`, and `make worktree` (`gmake` too), each with quotes, backslashes or
-`$'...'` inside its words too (`git br''anch -D x`, `git branch $'-D' x`), which the shared list now refuses for
-the tester too (issue #1021),
+`git tag -d`, `-f` or `--force`, `git stash drop`, `clear`, `pop` or `branch` (`git stash apply <sha>` stays
+allowed), `git repack`, `maintenance`, `pack-refs`, `prune-packed`, `filter-branch`, `send-pack`, `fast-import` and
+`replace`, a `git -c` or `--config-env` of an `alias.*`, `include.*` or `includeIf.*` key, an assignment to
+`GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT` or `GIT_CONFIG_KEY_<n>`, `HOME=` before a `git` word, and
+`make worktree` (`gmake` too), each with quotes, backslashes or `$'...'` inside its words too
+(`git br''anch -D x`, `git branch $'-D' x`, `git ''$'gc'`), an option word of git's own holding a quote or a
+backslash before its `=` (`git '-C' /w ...`, `git -c'' ...`), and, after `branch`, `push`, `fetch`, `pull`,
+`tag`, `switch`, `checkout` or `stash`, an option word of that kind (`git branch -q''D x`,
+`git push origin --d''elete x`), which the shared list now refuses for the tester too (issue #1021),
 and a file tool call on a path
 under `/proc` or `~/.config/dot-agent-deck`, or naming `daemon.env` or that directory
 ([ADR 0044](adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)). That refusal
