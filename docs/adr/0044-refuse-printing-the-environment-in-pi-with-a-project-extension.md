@@ -2844,3 +2844,80 @@ agents-host's.
 The refusal, its lists and the wrapper's checks are unchanged, and the earlier amendments' limits (lexical
 patterns, a program pi writes gets past them) still describe the refusal; what those amendments say about the
 files a program of the tester's could read was the state before this amendment. The decision stands.
+
+## Amendment (2026-12-15, issue #1021): the tester's branch, ref, worktree and prune refusals
+
+The sandbox amendment above leaves the workspace share writable, the main checkout's `.git` included, so a tester
+that followed an instruction embedded in text it read could delete a branch every unit shares (`git branch -D`) or
+prune the worktrees (`git worktree prune`). `reviewerPatterns` refused these writes for the reviewer since issue
+#784; `patterns`, the list both roles read, did not, and only the tester's prompt and CLAUDE.md rules 4 and 8 kept
+the tester away. There have been no incidents. The tester commits and pushes its own branch, but it never needs to
+delete, move, copy or force a branch, write another ref directly, or add, remove or prune a worktree.
+
+Three patterns are appended to `patterns`, as `patterns[82]` to `patterns[84]`, so every earlier index stays as cited
+above (the shape check's exceptions name `patterns[5]`, `[9]`, `[37]` and `[43]` by index). Both reuse the pieces of
+`reviewerPatterns[0]` and `[4]` unchanged: the boundary before the command word, an optional path, quotes or
+backslashes between the letters of `git` and `make`, git's own options with an optional operand (`-C <dir>`,
+`-c k=v`, `--git-dir=.git`) bounded at eight, and git's dashed programs (`git-branch`, a git-core path,
+`$(git --exec-path)/git-branch`). `reviewerPatterns` is unchanged, and so is the extension. All three pass the shape check
+with no new exception (the list keeps its eight), and the answers of
+`TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes` are unchanged.
+
+- `patterns[82]`: `git` and then, with the verb or subcommand quoted or escaped as a whole (`git 'gc'`,
+  `git "update-ref"`, `git worktree 'prune'`):
+  - `update-ref`, `symbolic-ref`, `prune` and `gc`, in any form;
+  - `worktree` `add`, `remove`, `prune`, `move`, `repair`, `lock` and `unlock`, `remote prune`, and `reflog expire`
+    and `delete`, behind up to eight options of the group word;
+  - after `worktree`, `remote` or `reflog`, any word of letters and dashes holding a quote or a backslash
+    (`git worktree a''dd`, `git worktree \add`), the arm `reviewerPatterns[0]` reads them with;
+  - `branch` (quoted too), up to eight words of any kind (options, their values, names), then a word that is a
+    short cluster holding `d`, `D`, `m`, `M`, `c`, `C` or `f` (`-d`, `-D`, `-df`, `-M`) or a long option that git
+    reads as `--delete`, `--move`, `--copy` or `--force` (`--d...`, `--mo...`, `--cop...`, `--forc...`: the
+    shortest prefixes git does not read as another option of `git branch`), optionally behind one quote or
+    backslash, and with one quote or backslash after either dash (`git "branch" "-D" x`, `git branch -\D x`,
+    `git branch --'delete' x`). Unlike the reviewer's branch arm it leaves the creation of a branch and the
+    upstream options (`-t`, `-u`, `--set-upstream-to`, `--edit-description`) to the tester; the issue names
+    the delete, move, copy and force options only.
+- `patterns[83]`: `make` (spelled as `reviewerPatterns[4]` reads it), an optional run of up to 512 characters of
+  options and variables (`make -C dir worktree`, `make BRANCH=x worktree`), then the target `worktree`, optionally
+  quoted, followed by a blank, a separator, a quote or the end. `make git-hooks` and every other target stay allowed.
+- `patterns[84]`, added after the audit of the tester's first table (its rows M1, M2, L1 to L8): the other ways
+  the same refs are deleted or overwritten, behind the same `git` prefix:
+  - `prune-packed`, `repack`, `maintenance` and `pack-refs`, in any form, and `stash drop` and `stash clear`;
+  - `fetch` with a `<src>:<dst>` refspec, the arm `reviewerPatterns[0]` reads it with (`git fetch origin
+    main:main`, `git fetch . +HEAD:refs/heads/main`; a `:` followed by `/`, a URL's, stays allowed);
+  - `tag`, up to eight words, then `-d` in a short cluster or `--d...`;
+  - `push`, up to eight words, then a delete refspec (`:x`, `+:x`), `-d` in a short cluster or `--de...`
+    (`--dry-run` stays allowed); and `push` behind up to eight options to a local path, a word opening with `.`,
+    `/` or `file:` (`git push . HEAD:refs/heads/main`, `git push ./ HEAD:x`, `git push /w/.git :x`), since a push
+    into the shared clone writes its branches directly;
+  - `switch` or `checkout`, up to eight words, then `-C` or `-B` in a short cluster or `--force-c...`
+    (`git switch -c x` and `git checkout -b x` stay allowed);
+  - `fetch`, `pull` or `remote` (`remote update`), up to eight words, then `-p` in a short cluster or `--pru...`,
+    which deletes the remote-tracking refs the remote no longer has (`--progress` stays allowed).
+
+The tester keeps: `git add`, `git commit` (`--amend` too), `git push origin HEAD`, `git push -u origin <branch>`,
+`git push --force-with-lease origin HEAD`, `git push origin HEAD:<branch>`, `git fetch origin`, `git fetch origin
+<branch>` and `pull/N/head`, `git checkout -b`, `git switch -c`, `git switch <branch>`, `git stash push`, `list`,
+`apply` and `pop`, `git status`, `diff`, `log` and `show`, `git branch` alone, `--show-current`, `-a`, `-r`, `-l`,
+`-v`, `-vv`, `--list`, `--merged`, `--points-at` and `--contains <commit>`, `git worktree list` (`--porcelain` too),
+`git reflog`, `git reflog show`, `git remote -v` and `show`, `git show-ref`, `git for-each-ref`, a `-C` path whose
+name holds a refused word (`.worktrees/fix-1021-tester-ref-refusals`), and a refused word as an argument (`git log
+--grep=prune`, `git log -- worktree.go`, `git commit -m "remove the gc step"`).
+
+Accepted false refusals, added to those above: a quoted or escaped word after `git worktree`, `remote` or `reflog`
+(`git worktree 'list'`); every `git push` to a local path, a dry run included, and every `git repack`,
+`maintenance` or `pack-refs`, read-only modes included; a `git branch` line whose later word, a quoted value included, opens with a dash and one of
+the refused letters (`git branch --format '%h -d'`); and a command whose text names one of these writes
+after a blank (`git commit -m "... git branch -D x"`): write the message with `git commit -F`.
+
+What stays out of reach, as for every pattern of this list: a verb or option held in a variable, `eval`, more than
+eight words before the branch option or eight options before the verb, a write made by a program the tester writes,
+and a direct write of `.git/refs`, `.git/packed-refs` or `.git/worktrees` by a shell command or the file tools. The
+sandbox and the maintainer's review remain the gate.
+
+The same issue adds one sentence to the tester's prompt (`.dot-agent-deck.toml`): with the read-only share,
+`git commit`, `stash`, `switch` and `reset` print `error: Unable to create '.../.git/packed-refs.lock'` and then
+succeed; the tester treats that line as expected, carries on, and never reports it as a failure or works around it.
+After the merge the maintainer carries the list into agents-host's copy and runs `make vm-pi-tester` (CLAUDE.md,
+Multi-agent workflow); agents do neither step.

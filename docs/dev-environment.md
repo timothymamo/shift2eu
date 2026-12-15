@@ -2455,6 +2455,13 @@ directory, `~/go/pkg/mod`, `~/.cache/go-build`, `~/.gitconfig`, `~/.config/git`,
 `~/.local/lib/node_modules` (issue #958; the real boundary for the agents' own programs is agents-host), through a link to one too, a dangling link included, one inside a
 directory reached through a link too (a guarded directory that cannot be resolved is read as written), and
 through a hard link to one of those files,
+a branch delete, move, copy or force (`git branch -d`, `-D`, `-m`, `-c`, `-f` and their long and abbreviated
+forms), `git update-ref`, `git symbolic-ref`, a `git worktree` write (`git worktree list` stays allowed),
+`git prune`, `git gc`, `git remote prune`, `git reflog expire` or `delete`, a branch deleted or overwritten
+through `git push` (`--delete`, a `:x` refspec, a push to a local path), `git fetch` into a ref,
+`git switch -C` or `git checkout -B`, a `--prune` of `fetch`, `pull` or `remote update`, `git tag -d`,
+`git stash drop` or `clear`, `git repack`, `maintenance`, `pack-refs` and `prune-packed`, and `make worktree`,
+which the shared list now refuses for the tester too (issue #1021),
 and a file tool call on a path
 under `/proc` or `~/.config/dot-agent-deck`, or naming `daemon.env` or that directory
 ([ADR 0044](adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)). That refusal

@@ -127,6 +127,9 @@ Search files with the grep tool, never with a quoted word in bash: a bash grep f
 Change files with your file-editing tool, never with a shell command or script that rewrites them.
 Never `rm` a path held in a variable or built at run time; leave scratch directories for the system to
 clean (CLAUDE.md, rule 9).
+With the read-only share, `git commit`, `stash`, `switch` and `reset` print
+`error: Unable to create '.../.git/packed-refs.lock'` and then succeed: that line is expected, so carry on,
+and never report it as a failure or work around it.
 When asked for RED: write or extend the test that pins the requested behaviour, run it, confirm it fails for
 the right reason, commit the failing test on its own, and report the exact failure output.
 End every commit message with exactly one co-author trailer, `Co-Authored-By: pi (DeepSeek V4.1 Flash)`,
