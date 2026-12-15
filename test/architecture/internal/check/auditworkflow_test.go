@@ -1365,15 +1365,22 @@ const (
 		"              echo \"fuzzing: the create for ${pkg} ${name} failed with exit ${rc}\" >> \"${results}/limits.txt\"\n" +
 		"            fi\n"
 	auditFuzzTargetStart = "            echo \"${rc}\" > \"${out}/targets/${n}-${name}.exit\"\n" +
-		"            if [ \"${rc}\" -eq 125 ]; then\n" +
+		"            timeout 1m docker inspect --format '{{.State.StartedAt}} {{.State.OOMKilled}}' \"${cid}\" > \"${out}/targets/${n}-${name}.state\" 2>/dev/null || true\n" +
+		"            started=\"\"\n" +
+		"            oom=\"\"\n" +
+		"            read -r started oom < \"${out}/targets/${n}-${name}.state\" || true\n" +
+		"            if [ -z \"${started}\" ] || [ \"${started}\" = \"0001-01-01T00:00:00Z\" ]; then\n" +
 		"              echo \"fuzzing: ${pkg} ${name}: docker start failed with exit ${rc}\" >> \"${results}/limits.txt\"\n" +
 		"              tool_failed=1\n" +
 		"            else\n" +
 		"              ran_any=1\n" +
 		"              ran_targets=\"${ran_targets} ${pkg} ${name} (${secs} seconds);\"\n" +
 		"              share_secs=\"${secs}\"\n" +
+		"              if [ \"${oom}\" = \"true\" ]; then\n" +
+		"                echo \"fuzzing: ${pkg} ${name} was killed for memory\" >> \"${results}/limits.txt\"\n" +
+		"              fi\n" +
 		"            fi\n" +
-		"            if [ \"${rc}\" -eq 124 ] || { [ \"${rc}\" -eq 137 ] && [ \"$((SECONDS - t0))\" -ge \"$((secs + 120))\" ]; }; then\n" +
+		"            if [ \"${oom}\" != \"true\" ] && { [ \"${rc}\" -eq 124 ] || { [ \"${rc}\" -eq 137 ] && [ \"$((SECONDS - t0))\" -ge \"$((secs + 120))\" ]; }; }; then\n" +
 		"              timeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
 		"              echo \"fuzzing: ${pkg} ${name} timed out after its ${secs} seconds of fuzzing and 120 more\" >> \"${results}/limits.txt\"\n" +
 		"            fi\n"
@@ -1550,14 +1557,21 @@ const (
 		"                echo \"hostile-inventories: ${run} timed out after 60 seconds, a finding candidate of the run\" >> \"${results}/limits.txt\"\n" +
 		"              fi\n"
 	auditFuzzTargetStartUnmarked = "            echo \"${rc}\" > \"${out}/targets/${n}-${name}.exit\"\n" +
-		"            if [ \"${rc}\" -eq 125 ]; then\n" +
+		"            timeout 1m docker inspect --format '{{.State.StartedAt}} {{.State.OOMKilled}}' \"${cid}\" > \"${out}/targets/${n}-${name}.state\" 2>/dev/null || true\n" +
+		"            started=\"\"\n" +
+		"            oom=\"\"\n" +
+		"            read -r started oom < \"${out}/targets/${n}-${name}.state\" || true\n" +
+		"            if [ -z \"${started}\" ] || [ \"${started}\" = \"0001-01-01T00:00:00Z\" ]; then\n" +
 		"              echo \"fuzzing: ${pkg} ${name}: docker start failed with exit ${rc}\" >> \"${results}/limits.txt\"\n" +
 		"              tool_failed=1\n" +
 		"            else\n" +
 		"              ran_targets=\"${ran_targets} ${pkg} ${name} (${secs} seconds);\"\n" +
 		"              share_secs=\"${secs}\"\n" +
+		"              if [ \"${oom}\" = \"true\" ]; then\n" +
+		"                echo \"fuzzing: ${pkg} ${name} was killed for memory\" >> \"${results}/limits.txt\"\n" +
+		"              fi\n" +
 		"            fi\n" +
-		"            if [ \"${rc}\" -eq 124 ] || { [ \"${rc}\" -eq 137 ] && [ \"$((SECONDS - t0))\" -ge \"$((secs + 120))\" ]; }; then\n" +
+		"            if [ \"${oom}\" != \"true\" ] && { [ \"${rc}\" -eq 124 ] || { [ \"${rc}\" -eq 137 ] && [ \"$((SECONDS - t0))\" -ge \"$((secs + 120))\" ]; }; }; then\n" +
 		"              timeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
 		"              echo \"fuzzing: ${pkg} ${name} timed out after its ${secs} seconds of fuzzing and 120 more\" >> \"${results}/limits.txt\"\n" +
 		"            fi\n"
@@ -1567,40 +1581,34 @@ const (
 	auditHostileRunFindingCandidate = "echo \"hostile-inventories: ${run} timed out after 60 seconds, a finding candidate of the run\" >> \"${results}/limits.txt\""
 )
 
-// Round 7's anchors (issue #1016): row 14's start clock, the timeout branch
-// that reads rc 137 past the elapsed time, the outcome of a start on rc 125, a
-// create's failure flag, and the plan failure that empties the plan file.
+// Round 7 and 8's anchors (issue #1016): row 14's start clock, the timeout
+// branch that reads rc 137 past the elapsed time, the inspect of the
+// container's state and its never-started and OOM records, a create's failure
+// flag, and the plan failure that empties the plan file.
 const (
-	auditFuzzStartTimeout = "            if [ \"${rc}\" -eq 124 ] || { [ \"${rc}\" -eq 137 ] && [ \"$((SECONDS - t0))\" -ge \"$((secs + 120))\" ]; }; then\n" +
-		"              timeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
-		"              echo \"fuzzing: ${pkg} ${name} timed out after its ${secs} seconds of fuzzing and 120 more\" >> \"${results}/limits.txt\"\n" +
-		"            fi\n"
-	auditFuzzStartTimeout124 = "            if [ \"${rc}\" -eq 124 ]; then\n" +
-		"              timeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
-		"              echo \"fuzzing: ${pkg} ${name} timed out after its ${secs} seconds of fuzzing and 120 more\" >> \"${results}/limits.txt\"\n" +
-		"            fi\n"
-	auditFuzzStartOutcome = "            if [ \"${rc}\" -eq 125 ]; then\n" +
+	auditFuzzStateInspect = "            timeout 1m docker inspect --format '{{.State.StartedAt}} {{.State.OOMKilled}}' \"${cid}\" > \"${out}/targets/${n}-${name}.state\" 2>/dev/null || true\n"
+	auditFuzzNeverStarted = "            started=\"\"\n" +
+		"            oom=\"\"\n" +
+		"            read -r started oom < \"${out}/targets/${n}-${name}.state\" || true\n" +
+		"            if [ -z \"${started}\" ] || [ \"${started}\" = \"0001-01-01T00:00:00Z\" ]; then\n" +
 		"              echo \"fuzzing: ${pkg} ${name}: docker start failed with exit ${rc}\" >> \"${results}/limits.txt\"\n" +
 		"              tool_failed=1\n" +
 		"            else\n" +
 		"              ran_any=1\n" +
 		"              ran_targets=\"${ran_targets} ${pkg} ${name} (${secs} seconds);\"\n" +
 		"              share_secs=\"${secs}\"\n" +
+		"              if [ \"${oom}\" = \"true\" ]; then\n" +
+		"                echo \"fuzzing: ${pkg} ${name} was killed for memory\" >> \"${results}/limits.txt\"\n" +
+		"              fi\n" +
 		"            fi\n"
-	auditFuzzStartOutcomeNoFlag = "            if [ \"${rc}\" -eq 125 ]; then\n" +
-		"              echo \"fuzzing: ${pkg} ${name}: docker start failed with exit ${rc}\" >> \"${results}/limits.txt\"\n" +
-		"            else\n" +
-		"              ran_any=1\n" +
-		"              ran_targets=\"${ran_targets} ${pkg} ${name} (${secs} seconds);\"\n" +
-		"              share_secs=\"${secs}\"\n" +
+	auditFuzzStartTimeout = "            if [ \"${oom}\" != \"true\" ] && { [ \"${rc}\" -eq 124 ] || { [ \"${rc}\" -eq 137 ] && [ \"$((SECONDS - t0))\" -ge \"$((secs + 120))\" ]; }; }; then\n" +
+		"              timeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
+		"              echo \"fuzzing: ${pkg} ${name} timed out after its ${secs} seconds of fuzzing and 120 more\" >> \"${results}/limits.txt\"\n" +
 		"            fi\n"
-	auditFuzzStartOutcomeStillRan = "            if [ \"${rc}\" -eq 125 ]; then\n" +
-		"              echo \"fuzzing: ${pkg} ${name}: docker start failed with exit ${rc}\" >> \"${results}/limits.txt\"\n" +
-		"              tool_failed=1\n" +
-		"            fi\n" +
-		"            ran_any=1\n" +
-		"            ran_targets=\"${ran_targets} ${pkg} ${name} (${secs} seconds);\"\n" +
-		"            share_secs=\"${secs}\"\n"
+	auditFuzzStartTimeout124 = "            if [ \"${oom}\" != \"true\" ] && [ \"${rc}\" -eq 124 ]; then\n" +
+		"              timeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
+		"              echo \"fuzzing: ${pkg} ${name} timed out after its ${secs} seconds of fuzzing and 120 more\" >> \"${results}/limits.txt\"\n" +
+		"            fi\n"
 	auditFuzzCreateGuard = "            if [ \"${rc}\" -ne 0 ]; then\n" +
 		"              tool_failed=1\n" +
 		"              continue\n" +
@@ -2211,9 +2219,9 @@ func auditWorkflowFixtureBytes(t *testing.T) []byte {
 func auditFuzzGateAtLimit(t *testing.T, doc string, limit int) string {
 	t.Helper()
 
-	gate := regexp.MustCompile(`(?m)^([ \t]*if \[ "\$\(\(SECONDS \+ 1 \+ secs \+ 420\)\)" -ge )([0-9]+)( \]; then)$`)
+	gate := regexp.MustCompile(`(?m)^([ \t]*if \[ "\$\(\(SECONDS \+ 1 \+ secs \+ 480\)\)" -ge )([0-9]+)( \]; then)$`)
 	if got := len(gate.FindAllString(doc, -1)); got != 1 {
-		t.Fatalf("the fixture holds %d row 14 time gates (if [ \"$((SECONDS + 1 + secs + 420))\" -ge <limit> ]; then), want exactly once", got)
+		t.Fatalf("the fixture holds %d row 14 time gates (if [ \"$((SECONDS + 1 + secs + 480))\" -ge <limit> ]; then), want exactly once", got)
 	}
 
 	return gate.ReplaceAllString(doc, "${1}"+strconv.Itoa(limit)+"${3}")
@@ -2225,7 +2233,7 @@ func auditFuzzGateAtLimit(t *testing.T, doc string, limit int) string {
 func auditFuzzLoopGate(t *testing.T, doc string) string {
 	t.Helper()
 
-	gate := regexp.MustCompile(`(?m)^[ \t]*if \[ "\$\(\(SECONDS \+ 1 \+ secs \+ 420\)\)" -ge [0-9]+ \]; then\n[ \t]+gated_out=1\n[ \t]+echo [^\n]*\n[ \t]+continue\n[ \t]*fi(?:\n|$)`)
+	gate := regexp.MustCompile(`(?m)^[ \t]*if \[ "\$\(\(SECONDS \+ 1 \+ secs \+ 480\)\)" -ge [0-9]+ \]; then\n[ \t]+gated_out=1\n[ \t]+echo [^\n]*\n[ \t]+continue\n[ \t]*fi(?:\n|$)`)
 	found := gate.FindAllString(doc, -1)
 	if len(found) != 1 {
 		t.Fatalf("the fixture holds %d row 14 time gates, want exactly once", len(found))
@@ -4961,7 +4969,7 @@ func TestAuditWorkflow(t *testing.T) {
 			// under the step's 45 minutes, short of the 60 seconds round 2
 			// requires.
 			name:     "row 14's time gate reserving too little",
-			workflow: mutate(t, acceptedWorkflow, fuzzGate, strings.Replace(fuzzGate, "secs + 420", "secs + 360", 1)),
+			workflow: mutate(t, acceptedWorkflow, fuzzGate, strings.Replace(fuzzGate, "secs + 480", "secs + 420", 1)),
 			wantIn:   "timeout-minutes of 45",
 		},
 		{
@@ -5517,20 +5525,37 @@ func TestAuditWorkflow(t *testing.T) {
 			wantAll:  []string{"137", "t0"},
 		},
 		{
-			name: "row 14's docker start failure on another exit than 125",
-			workflow: mutate(t, acceptedWorkflow, auditFuzzStartOutcome,
-				strings.Replace(auditFuzzStartOutcome, `[ "${rc}" -eq 125 ]`, `[ "${rc}" -eq 126 ]`, 1)),
-			wantAll: []string{"125", "tool_failed"},
+			name: "row 14's target state inspect without its timeout",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzStateInspect,
+				strings.Replace(auditFuzzStateInspect, "timeout 1m docker inspect", "docker inspect", 1)),
+			wantIn: "runs docker inspect without its timeout",
 		},
 		{
-			name:     "row 14's docker start failure on 125 not marking the tool failed",
-			workflow: mutate(t, acceptedWorkflow, auditFuzzStartOutcome, auditFuzzStartOutcomeNoFlag),
-			wantAll:  []string{"125", "tool_failed"},
+			name: "row 14's never-started target reading only an empty state",
+			workflow: mutate(t, acceptedWorkflow,
+				`[ -z "${started}" ] || [ "${started}" = "0001-01-01T00:00:00Z" ]`,
+				`[ -z "${started}" ]`),
+			wantAll: []string{"verbatim", "0001-01-01T00:00:00Z"},
 		},
 		{
-			name:     "row 14's docker start failure on 125 counted as a run",
-			workflow: mutate(t, acceptedWorkflow, auditFuzzStartOutcome, auditFuzzStartOutcomeStillRan),
-			wantAll:  []string{"125", "ran_any"},
+			name: "row 14's target killed for memory still labelled a timeout",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzStartTimeout,
+				strings.Replace(auditFuzzStartTimeout, `[ "${oom}" != "true" ] && `, "", 1)),
+			wantAll: []string{"verbatim", "oom"},
+		},
+		{
+			name: "row 14's target killed for memory recorded as timed out",
+			workflow: mutate(t, acceptedWorkflow,
+				`echo "fuzzing: ${pkg} ${name} was killed for memory" >> "${results}/limits.txt"`,
+				`echo "fuzzing: ${pkg} ${name} timed out" >> "${results}/limits.txt"`),
+			wantAll: []string{"verbatim", "was killed for memory"},
+		},
+		{
+			name: "row 14's never-started target without its docker start failed limits line",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzNeverStarted,
+				strings.Replace(auditFuzzNeverStarted,
+					"              echo \"fuzzing: ${pkg} ${name}: docker start failed with exit ${rc}\" >> \"${results}/limits.txt\"\n", "", 1)),
+			wantAll: []string{"docker start failed", "limits line"},
 		},
 		{
 			name:     "row 14's failed target create not marking the tool failed",
@@ -5554,6 +5579,69 @@ func TestAuditWorkflow(t *testing.T) {
 			name:     "row 14's failed plan leaving the plan file to the target loop",
 			workflow: mutate(t, acceptedWorkflow, auditFuzzPlanFailed, auditFuzzPlanFailedNoEmpty),
 			wantAll:  []string{"plan.txt", "loop"},
+		},
+
+		// Round 8 of issue #1016: the fuzz step's whole script is pinned verbatim,
+		// so bash spellings the textual gate cannot see are refused, and a comment
+		// line, dropped before the comparison, is accepted; a word() inside a
+		// string is refused with a message saying the name may come from a string.
+		{
+			name: "row 14's quote-split secs printf -v past the gate",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopNext,
+				"            printf -v 's''ecs' '%s' 9000\n"+auditFuzzLoopNext),
+			wantAll: []string{"verbatim", "printf -v 's''ecs' '%s' 9000"},
+		},
+		{
+			name: "row 14's quote-split SECONDS printf -v before the loop",
+			workflow: mutate(t, acceptedWorkflow,
+				"          while read -r action secs pkg name; do\n",
+				"          printf -v 'SEC''ONDS' '%s' 0\n          while read -r action secs pkg name; do\n"),
+			wantAll: []string{"verbatim", "printf -v 'SEC''ONDS' '%s' 0"},
+		},
+		{
+			name: "row 14's redirected quote-split eval of SECONDS past the gate",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopNext,
+				"            >/dev/null eval 'SECO''NDS=0'\n"+auditFuzzLoopNext),
+			wantAll: []string{"verbatim", ">/dev/null eval 'SECO''NDS=0'"},
+		},
+		{
+			name: "row 14's quote-split nameref to SECONDS before the loop",
+			workflow: mutate(t, acceptedWorkflow,
+				"          while read -r action secs pkg name; do\n",
+				"          declare -n n='SEC''ONDS'\n          while read -r action secs pkg name; do\n"),
+			wantAll: []string{"verbatim", "declare -n n='SEC''ONDS'"},
+		},
+		{
+			name: "row 14's quote-split arithmetically expanded SECONDS reset before the loop",
+			workflow: func() string {
+				doc := mutate(t, acceptedWorkflow,
+					"          while read -r action secs pkg name; do\n",
+					"          reset='SEC''ONDS=0'\n          while read -r action secs pkg name; do\n")
+				return mutate(t, doc, auditFuzzLoopNext,
+					"            : \"$((reset))\"\n"+auditFuzzLoopNext)
+			}(),
+			wantAll: []string{"verbatim", "reset='SEC''ONDS=0'"},
+		},
+		{
+			name: "row 14's fuzz step with two spaces inside one line",
+			workflow: mutate(t, acceptedWorkflow,
+				`timeout -s KILL "$((secs + 120))s" docker start --attach`,
+				`timeout  -s KILL "$((secs + 120))s" docker start --attach`),
+			wantAll: []string{"verbatim", "timeout  -s KILL"},
+		},
+		{
+			// A whole comment line is dropped from the script the check compares,
+			// so changing its text draws no message at all.
+			name: "row 14's fuzz step with a comment line's text changed",
+			workflow: mutate(t, acceptedWorkflow,
+				"          # Each target's outcome is a limits line: fuzzing is recorded as not run only when no target of\n",
+				"          # A changed comment line is no code of the step and draws no message\n"),
+		},
+		{
+			name: "row 14's message holding a word() inside a string",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopNext,
+				"            echo \"a word() in a message\"\n"+auditFuzzLoopNext),
+			wantIn: "inside a string",
 		},
 		{
 			// Round 5 of issue #1016 (the auditor's N1): a whole comment line

@@ -489,6 +489,28 @@ func TestAuditFuzzPlanRotatesEveryTargetAndStaysWithinTheBudget(t *testing.T) {
 	}
 }
 
+// auditFuzzComparableLines returns the step's script with its whole comment
+// lines and blank lines dropped and its base indentation removed, every other
+// character exact, as the verbatim pin compares the fuzz step (issue #1016).
+func auditFuzzComparableLines(t *testing.T, doc string) []string {
+	t.Helper()
+
+	code := auditWorkflowStepCode(t, doc, auditFuzzStepName)
+
+	out := make([]string, 0, len(code))
+
+	for _, line := range code {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+
+		out = append(out, line)
+	}
+
+	return out
+}
+
 // TestAuditWorkflowPinsTheSharedFuzzBudget pins issue #1016's new shape in the
 // shipped workflow: row 14's inline fuzz_plan planner, the per-target fuzztime
 // and start timeout derived from its plan, the time gate that keeps the step
@@ -523,6 +545,30 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 		t.Parallel()
 
 		auditFuzzPlan(t)
+	})
+
+	t.Run("the fixtures' fuzz step mirrors the shipped script", func(t *testing.T) {
+		t.Parallel()
+
+		shipped := auditFuzzComparableLines(t, string(auditFuzzWorkflowBytes(t)))
+
+		for _, fixture := range []struct {
+			name string
+			path string
+		}{
+			{"valid.yml", auditWorkflowFixture},
+			{"maxdepth-node-search.yml", auditDepthLimitedNodeSearchFixture},
+		} {
+			src, err := os.ReadFile(filepath.FromSlash(fixture.path))
+			if err != nil {
+				t.Fatalf("read %s: %v, want the fixture that mirrors the shipped fuzz step (issue #1016)", fixture.path, err)
+			}
+
+			got := auditFuzzComparableLines(t, string(src))
+			if diff := cmp.Diff(shipped, got); diff != "" {
+				t.Errorf("the %q step of %s differs from the shipped workflow's (-shipped +fixture):\n%s\nwant both fixtures to mirror the shipped fuzz step so the verbatim pin and the fixtures agree (issue #1016)", auditFuzzStepName, fixture.name, diff)
+			}
+		}
 	})
 
 	t.Run("the plan is called with the workflow run number", func(t *testing.T) {
@@ -592,7 +638,7 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 
 		gateIndex := -1
 		for i := loopIndex + 1; i < len(commands); i++ {
-			if strings.Contains(commands[i], "SECONDS") && strings.Contains(commands[i], "secs") && strings.Contains(commands[i], "420") {
+			if strings.Contains(commands[i], "SECONDS") && strings.Contains(commands[i], "secs") && strings.Contains(commands[i], "480") {
 				gateIndex = i
 
 				break
@@ -685,7 +731,7 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 		}
 	})
 
-	t.Run("the time gate is SECONDS plus the planned seconds plus 420 at most 2640", func(t *testing.T) {
+	t.Run("the time gate is SECONDS plus the planned seconds plus 480 at most 2640", func(t *testing.T) {
 		t.Parallel()
 
 		bash := auditBash(t)
@@ -696,7 +742,7 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 		gateIndex := -1
 		for i, line := range commands {
 			if strings.Contains(line, "SECONDS") && strings.Contains(line, "secs") &&
-				strings.Contains(line, "420") {
+				strings.Contains(line, "480") {
 				gateIndex = i
 
 				break
@@ -704,12 +750,12 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 		}
 
 		if gateIndex < 0 {
-			t.Fatalf("the %q step holds no line gating a target on SECONDS + secs + 420, want the time gate that reserves 420 seconds after a target's fuzzing (create 120, start overhead 120, kill 60, rm 60, image removal 60) and keeps a 60-second margin under the step's 45 minutes (issue #1016)", auditFuzzStepName)
+			t.Fatalf("the %q step holds no line gating a target on SECONDS + secs + 480, want the time gate that reserves 480 seconds after a target's fuzzing (create 120, start overhead 120, inspect 60, kill 60, rm 60, image removal 60) and keeps a 60-second margin under the step's 45 minutes (issue #1016)", auditFuzzStepName)
 		}
 
 		match := gateLine.FindStringSubmatch(commands[gateIndex])
 		if match == nil {
-			t.Fatalf("the %q step's time gate line %q is not `if [ \"$((...))\" <op> <threshold> ]; then`, want `if [ \"$((SECONDS + 1 + secs + 420))\" -ge 2640 ]; then` (issue #1016)", auditFuzzStepName, strings.TrimSpace(commands[gateIndex]))
+			t.Fatalf("the %q step's time gate line %q is not `if [ \"$((...))\" <op> <threshold> ]; then`, want `if [ \"$((SECONDS + 1 + secs + 480))\" -ge 2640 ]; then` (issue #1016)", auditFuzzStepName, strings.TrimSpace(commands[gateIndex]))
 		}
 
 		condition, op, threshold := match[1], match[2], match[3]
@@ -717,8 +763,8 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 			t.Fatalf("the %q step's time gate arithmetic %q uses something besides SECONDS, secs and whole numbers, want the gate computed from the step's elapsed seconds and the target's planned seconds (issue #1016)", auditFuzzStepName, condition)
 		}
 
-		if condition != "SECONDS + 1 + secs + 420" {
-			t.Errorf("the %q step's time gate arithmetic is %q, want SECONDS + 1 + secs + 420: the 1 bounds SECONDS counting whole seconds and the 420 reserves the target's create, start overhead, kill, rm and the image's removal (issue #1016)", auditFuzzStepName, condition)
+		if condition != "SECONDS + 1 + secs + 480" {
+			t.Errorf("the %q step's time gate arithmetic is %q, want SECONDS + 1 + secs + 480: the 1 bounds SECONDS counting whole seconds and the 480 reserves the target's create, start overhead, inspect, kill, rm and the image's removal (issue #1016)", auditFuzzStepName, condition)
 		}
 
 		if op != "-ge" {
@@ -753,8 +799,8 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 		}{
 			{"a 300-second target at the start of the step starts", 0, 300, false},
 			{"a 1500-second target at the start of the step starts", 0, 1500, false},
-			{"a target whose fuzzing and reserve end one second under 2640 starts", 1918, 300, false},
-			{"a target whose fuzzing and reserve reach 2640 is skipped", 1919, 300, true},
+			{"a target whose fuzzing and reserve end one second under 2640 starts", 1858, 300, false},
+			{"a target whose fuzzing and reserve reach 2640 is skipped", 1859, 300, true},
 			{"a target that would end minutes past the budget is skipped", 2280, 300, true},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -777,7 +823,7 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 						want = "skip"
 					}
 
-					t.Errorf("the %q step's time gate %q at SECONDS=%d, secs=%d yielded %q, want %q: a target may start only while its fuzzing and the 420-second reserve end below 2640 seconds, 60 seconds under the step's 2700 seconds (issue #1016)", auditFuzzStepName, condition, tc.seconds, tc.secs, got, want)
+					t.Errorf("the %q step's time gate %q at SECONDS=%d, secs=%d yielded %q, want %q: a target may start only while its fuzzing and the 480-second reserve end below 2640 seconds, 60 seconds under the step's 2700 seconds (issue #1016)", auditFuzzStepName, condition, tc.seconds, tc.secs, got, want)
 				}
 			})
 		}
@@ -801,7 +847,7 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 		gateIndex := -1
 		for i, line := range commands {
 			if strings.Contains(line, "SECONDS") && strings.Contains(line, "secs") &&
-				strings.Contains(line, "420") {
+				strings.Contains(line, "480") {
 				gateIndex = i
 
 				break
@@ -859,28 +905,43 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 			t.Errorf("the %q step's line after t0=\"${SECONDS}\" is %q, want the start line %q: the clock is read just before the start (issue #1016)", auditFuzzStepName, next, wantStart)
 		}
 
-		wantBranch := "  if [ \"${rc}\" -eq 124 ] || { [ \"${rc}\" -eq 137 ] && [ \"$((SECONDS - t0))\" -ge \"$((secs + 120))\" ]; }; then\n" +
+		wantBranch := "  if [ \"${oom}\" != \"true\" ] && { [ \"${rc}\" -eq 124 ] || { [ \"${rc}\" -eq 137 ] && [ \"$((SECONDS - t0))\" -ge \"$((secs + 120))\" ]; }; }; then\n" +
 			"    timeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
 			"    echo \"fuzzing: ${pkg} ${name} timed out after its ${secs} seconds of fuzzing and 120 more\" >> \"${results}/limits.txt\"\n" +
 			"  fi\n"
 		if !strings.Contains(script, wantBranch) {
-			t.Errorf("the %q step's start timeout branch differs from %q, want rc 124, or rc 137 past the elapsed time since t0, to kill the container and write the timed-out limits line: GNU coreutils timeout -s KILL exits 137, and a plain 137 is also an OOM kill under --memory 10g (issue #1016)", auditFuzzStepName, wantBranch)
+			t.Errorf("the %q step's start timeout branch differs from %q, want rc 124, or rc 137 past the elapsed time since t0, and no OOM kill, to kill the container and write the timed-out limits line: GNU coreutils timeout -s KILL exits 137, and a plain 137 is also an OOM kill under --memory 10g (issue #1016)", auditFuzzStepName, wantBranch)
 		}
 	})
 
-	t.Run("a docker start failure on 125 is a tool failure and no run", func(t *testing.T) {
+	t.Run("the start reads the container's state and records a target that never started", func(t *testing.T) {
 		t.Parallel()
 
-		wantOutcome := "  if [ \"${rc}\" -eq 125 ]; then\n" +
+		wantInspect := `timeout 1m docker inspect --format '{{.State.StartedAt}} {{.State.OOMKilled}}' "${cid}" > "${out}/targets/${n}-${name}.state" 2>/dev/null || true`
+		if !slices.Contains(trimmed, wantInspect) {
+			t.Errorf("the %q step holds no state read %q, want the bounded docker inspect that writes each target's StartedAt and OOMKilled to its .state file (issue #1016)", auditFuzzStepName, wantInspect)
+		}
+
+		wantOutcome := "  started=\"\"\n" +
+			"  oom=\"\"\n" +
+			"  read -r started oom < \"${out}/targets/${n}-${name}.state\" || true\n" +
+			"  if [ -z \"${started}\" ] || [ \"${started}\" = \"0001-01-01T00:00:00Z\" ]; then\n" +
 			"    echo \"fuzzing: ${pkg} ${name}: docker start failed with exit ${rc}\" >> \"${results}/limits.txt\"\n" +
 			"    tool_failed=1\n" +
 			"  else\n" +
 			"    ran_any=1\n" +
 			"    ran_targets=\"${ran_targets} ${pkg} ${name} (${secs} seconds);\"\n" +
 			"    share_secs=\"${secs}\"\n" +
+			"    if [ \"${oom}\" = \"true\" ]; then\n" +
+			"      echo \"fuzzing: ${pkg} ${name} was killed for memory\" >> \"${results}/limits.txt\"\n" +
+			"    fi\n" +
 			"  fi\n"
 		if !strings.Contains(script, wantOutcome) {
-			t.Errorf("the %q step's start outcome differs from %q, want rc 125 (docker's own start failure) recorded in the limits with tool_failed=1 and no ran_any, ran_targets or share_secs, while every other exit counts as a target that ran (issue #1016)", auditFuzzStepName, wantOutcome)
+			t.Errorf("the %q step's start outcome differs from %q, want a StartedAt of 0001-01-01T00:00:00Z or an empty or failed inspect recorded as docker start failed in the limits with tool_failed=1 and no ran_any, ran_targets or share_secs, and a container that started counted as ran with an OOM kill recorded as killed for memory (issue #1016)", auditFuzzStepName, wantOutcome)
+		}
+
+		if strings.Contains(script, `if [ "${rc}" -eq 125 ]; then`) {
+			t.Errorf("the %q step still branches on %q, want the dead rc 125 branch replaced by the container's StartedAt read (issue #1016)", auditFuzzStepName, `if [ "${rc}" -eq 125 ]; then`)
 		}
 
 		wantCreate := "  if [ \"${rc}\" -ne 0 ]; then\n" +
@@ -889,6 +950,176 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 			"  fi\n"
 		if !strings.Contains(script, wantCreate) {
 			t.Errorf("the %q step's failed create guard differs from %q, want a create that failed to set tool_failed=1 before its continue, so the end record names the tool failure (issue #1016)", auditFuzzStepName, wantCreate)
+		}
+	})
+
+	t.Run("the start outcome decides from the container's state", func(t *testing.T) {
+		t.Parallel()
+
+		code := auditWorkflowStepCode(t, string(auditFuzzWorkflowBytes(t)), auditFuzzStepName)
+		trimmedCode := make([]string, len(code))
+		for i, line := range code {
+			trimmedCode[i] = strings.TrimSpace(line)
+		}
+
+		exitAt := slices.Index(trimmedCode, `echo "${rc}" > "${out}/targets/${n}-${name}.exit"`)
+		rmAt := slices.Index(trimmedCode, `timeout 1m docker rm -f "${cid}" > /dev/null || true`)
+		if exitAt < 0 || rmAt <= exitAt {
+			t.Fatalf("the %q step holds no start outcome between its target exit file and its docker rm, want the state read, never-started, OOM and timeout records between them (issue #1016)", auditFuzzStepName)
+		}
+
+		block := strings.Join(code[exitAt+1:rmAt], "\n")
+		bash := auditBash(t)
+
+		for _, tc := range []struct {
+			name          string
+			state         string
+			inspectRC     int
+			rc            int
+			seconds       int
+			wantRan       string
+			wantToolFail  string
+			wantRanTarget bool
+			wantLimits    []string
+			notLimits     []string
+		}{
+			{
+				name:  "a target killed for memory is never labelled a timeout",
+				state: "2026-01-01T00:00:00Z true", rc: 137, seconds: 420,
+				wantRan: "1", wantToolFail: "0", wantRanTarget: true,
+				wantLimits: []string{"fuzzing: internal/fuzz/pkg00 FuzzTarget00 was killed for memory"},
+				notLimits:  []string{"timed out after"},
+			},
+			{
+				name:  "an rc 137 at the deadline is a timeout",
+				state: "2026-01-01T00:00:00Z false", rc: 137, seconds: 420,
+				wantRan: "1", wantToolFail: "0", wantRanTarget: true,
+				wantLimits: []string{"timed out after its 300 seconds of fuzzing and 120 more"},
+				notLimits:  []string{"was killed for memory"},
+			},
+			{
+				name:  "an rc 137 short of the deadline is no timeout",
+				state: "2026-01-01T00:00:00Z false", rc: 137, seconds: 419,
+				wantRan: "1", wantToolFail: "0", wantRanTarget: true,
+				notLimits: []string{"timed out after", "was killed for memory"},
+			},
+			{
+				name:  "an rc 124 is a timeout",
+				state: "2026-01-01T00:00:00Z false", rc: 124, seconds: 10,
+				wantRan: "1", wantToolFail: "0", wantRanTarget: true,
+				wantLimits: []string{"timed out after its 300 seconds of fuzzing and 120 more"},
+				notLimits:  []string{"was killed for memory"},
+			},
+			{
+				name:  "a finding is a target that ran",
+				state: "2026-01-01T00:00:00Z false", rc: 1, seconds: 10,
+				wantRan: "1", wantToolFail: "0", wantRanTarget: true,
+				notLimits: []string{"timed out after", "was killed for memory", "docker start failed"},
+			},
+			{
+				name:  "a zero StartedAt is a start failure that is no run",
+				state: "0001-01-01T00:00:00Z false", rc: 1, seconds: 10,
+				wantRan: "0", wantToolFail: "1",
+				wantLimits: []string{"fuzzing: internal/fuzz/pkg00 FuzzTarget00: docker start failed with exit 1"},
+				notLimits:  []string{"timed out after"},
+			},
+			{
+				name:  "an empty inspect is a start failure that is no run",
+				state: "", rc: 1, seconds: 10,
+				wantRan: "0", wantToolFail: "1",
+				wantLimits: []string{"fuzzing: internal/fuzz/pkg00 FuzzTarget00: docker start failed with exit 1"},
+				notLimits:  []string{"timed out after"},
+			},
+			{
+				name:  "a failed inspect is a start failure that is no run",
+				state: "", inspectRC: 1, rc: 1, seconds: 10,
+				wantRan: "0", wantToolFail: "1",
+				wantLimits: []string{"fuzzing: internal/fuzz/pkg00 FuzzTarget00: docker start failed with exit 1"},
+				notLimits:  []string{"timed out after"},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				dir := t.TempDir()
+				results := filepath.Join(dir, "results")
+				out := filepath.Join(results, "fuzzing")
+				if err := os.MkdirAll(filepath.Join(out, "targets"), 0o755); err != nil {
+					t.Fatalf("create the target output directory: %v", err)
+				}
+
+				script := fmt.Sprintf(`set -euo pipefail
+results=%s
+out=%s
+pkg=internal/fuzz/pkg00
+name=FuzzTarget00
+n=1
+cid=cid
+secs=300
+rc=%d
+t0=0
+SECONDS=%d
+tool_failed=0
+ran_any=0
+ran_targets=""
+share_secs=0
+state=%s
+timeout() {
+  case "$*" in
+    *"docker inspect"*) printf '%%s' "${state}"; return %d ;;
+  esac
+  return 0
+}
+%s
+printf 'ran_any=%%s\ntool_failed=%%s\nran_targets=%%s\nshare_secs=%%s\n' "${ran_any}" "${tool_failed}" "${ran_targets}" "${share_secs}"
+`, strconv.Quote(results), strconv.Quote(out), tc.rc, tc.seconds, strconv.Quote(tc.state), tc.inspectRC, block)
+
+				var stdout, stderr bytes.Buffer
+
+				cmd := exec.CommandContext(t.Context(), bash, "-c", script)
+				cmd.Stdout = &stdout
+				cmd.Stderr = &stderr
+
+				if err := cmd.Run(); err != nil {
+					t.Fatalf("running the %q step's start outcome failed: %v, stdout %q, stderr %q", auditFuzzStepName, err, stdout.String(), stderr.String())
+				}
+
+				got := make(map[string]string)
+				for _, line := range strings.Split(strings.TrimSuffix(stdout.String(), "\n"), "\n") {
+					key, value, _ := strings.Cut(line, "=")
+					got[key] = value
+				}
+
+				if got["ran_any"] != tc.wantRan {
+					t.Errorf("the %q step's start outcome with state %q, rc %d and SECONDS %d recorded ran_any=%s, want %s (issue #1016)", auditFuzzStepName, tc.state, tc.rc, tc.seconds, got["ran_any"], tc.wantRan)
+				}
+
+				if got["tool_failed"] != tc.wantToolFail {
+					t.Errorf("the %q step's start outcome with state %q, rc %d and SECONDS %d recorded tool_failed=%s, want %s (issue #1016)", auditFuzzStepName, tc.state, tc.rc, tc.seconds, got["tool_failed"], tc.wantToolFail)
+				}
+
+				if ranTarget := got["ran_targets"] != ""; ranTarget != tc.wantRanTarget {
+					t.Errorf("the %q step's start outcome with state %q, rc %d and SECONDS %d recorded ran_targets %q, want non-empty=%t (issue #1016)", auditFuzzStepName, tc.state, tc.rc, tc.seconds, got["ran_targets"], tc.wantRanTarget)
+				}
+
+				data, err := os.ReadFile(filepath.Join(results, "limits.txt"))
+				if err != nil && !os.IsNotExist(err) {
+					t.Fatalf("read the limits file: %v", err)
+				}
+
+				limits := string(data)
+				for _, want := range tc.wantLimits {
+					if !strings.Contains(limits, want) {
+						t.Errorf("the %q step's start outcome with state %q, rc %d and SECONDS %d wrote limits %q, want %q (issue #1016)", auditFuzzStepName, tc.state, tc.rc, tc.seconds, limits, want)
+					}
+				}
+
+				for _, not := range tc.notLimits {
+					if strings.Contains(limits, not) {
+						t.Errorf("the %q step's start outcome with state %q, rc %d and SECONDS %d wrote limits %q, want none holding %q (issue #1016)", auditFuzzStepName, tc.state, tc.rc, tc.seconds, limits, not)
+					}
+				}
+			})
 		}
 	})
 

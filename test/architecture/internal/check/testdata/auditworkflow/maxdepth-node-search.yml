@@ -931,9 +931,9 @@ jobs:
       # a limits line. Each plan line's action must be run or skip, and each run line is guarded before
       # any arithmetic: seconds of 1 to 5 digits, the target's shape again (a skip line is only named in
       # the limits, and the plan writes only targets of shaped.txt). A target starts only while
-      # SECONDS + 1 + secs + 420 < 2640: its
-      # 420 seconds are its create (120), its start's overhead past its fuzzing (120), its kill (60), its
-      # rm (60) and the image's removal after the loop (60), and the 1 is SECONDS counting whole seconds,
+      # SECONDS + 1 + secs + 480 < 2640: its
+      # 480 seconds are its create (120), its start's overhead past its fuzzing (120), its inspect (60),
+      # its kill (60), its rm (60) and the image's removal after the loop (60), and the 1 is SECONDS counting whole seconds,
       # so the step's own last timeout fires by 2639 seconds, 61 under its 45 minutes, a margin for what
       # no timeout counts; a target the gate stops is a limits line, never shortened to the time left, and
       # a run whose every target the gate stopped is recorded timed-out. Its docker start runs under
@@ -1117,10 +1117,10 @@ jobs:
               echo "fuzzing: a plan line of an unexpected shape was not run" >> "${results}/limits.txt"
               continue
             fi
-            # The loop's time gate: a target starts only when its fuzzing and the 420 seconds of its
+            # The loop's time gate: a target starts only when its fuzzing and the 480 seconds of its
             # timeouts and the image's removal end 60 seconds under the step's timeout, and the targets
             # it did not reach are recorded.
-            if [ "$((SECONDS + 1 + secs + 420))" -ge 2640 ]; then
+            if [ "$((SECONDS + 1 + secs + 480))" -ge 2640 ]; then
               gated_out=1
               echo "fuzzing: the step's 45 minutes ran out before ${pkg} ${name}" >> "${results}/limits.txt"
               continue
@@ -1148,15 +1148,22 @@ jobs:
             t0="${SECONDS}"
             timeout -s KILL "$((secs + 120))s" docker start --attach "${cid}" > "${out}/targets/${n}-${name}.tar" 2> "${out}/targets/${n}-${name}.log" < /dev/null || rc=$?
             echo "${rc}" > "${out}/targets/${n}-${name}.exit"
-            if [ "${rc}" -eq 125 ]; then
+            timeout 1m docker inspect --format '{{.State.StartedAt}} {{.State.OOMKilled}}' "${cid}" > "${out}/targets/${n}-${name}.state" 2>/dev/null || true
+            started=""
+            oom=""
+            read -r started oom < "${out}/targets/${n}-${name}.state" || true
+            if [ -z "${started}" ] || [ "${started}" = "0001-01-01T00:00:00Z" ]; then
               echo "fuzzing: ${pkg} ${name}: docker start failed with exit ${rc}" >> "${results}/limits.txt"
               tool_failed=1
             else
               ran_any=1
               ran_targets="${ran_targets} ${pkg} ${name} (${secs} seconds);"
               share_secs="${secs}"
+              if [ "${oom}" = "true" ]; then
+                echo "fuzzing: ${pkg} ${name} was killed for memory" >> "${results}/limits.txt"
+              fi
             fi
-            if [ "${rc}" -eq 124 ] || { [ "${rc}" -eq 137 ] && [ "$((SECONDS - t0))" -ge "$((secs + 120))" ]; }; then
+            if [ "${oom}" != "true" ] && { [ "${rc}" -eq 124 ] || { [ "${rc}" -eq 137 ] && [ "$((SECONDS - t0))" -ge "$((secs + 120))" ]; }; }; then
               timeout 1m docker kill "${cid}" > /dev/null 2>&1 || true
               echo "fuzzing: ${pkg} ${name} timed out after its ${secs} seconds of fuzzing and 120 more" >> "${results}/limits.txt"
             fi
