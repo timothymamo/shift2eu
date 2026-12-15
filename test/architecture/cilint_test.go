@@ -26,6 +26,12 @@ var ciMatrixEntry = regexp.MustCompile(`^- \{ goos: ([a-z0-9]+), goarch: ([a-z0-
 // (issue #723).
 var githubJobID = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
 
+// golangciLintActionPin matches a golangci-lint action step's uses: as the
+// workflow pins it: a 40-hex commit and the version comment Renovate moves with
+// it. A tag or branch floats, and a pin without the comment hides which release
+// the SHA is (issue #1009).
+var golangciLintActionPin = regexp.MustCompile(`^golangci/golangci-lint-action@[0-9a-f]{40}[ \t]+# v[0-9]+\.[0-9]+\.[0-9]+$`)
+
 // ciLine is one content line of a workflow: neither blank nor only a comment,
 // with the number of spaces before it.
 type ciLine struct {
@@ -1216,11 +1222,13 @@ func ciItems(block []ciLine) ([]ciItem, error) {
 
 // TestCILintProbesRunOnce pins test/lint's move out of the lint-target matrix
 // (issue #1009): no step of lint-target runs ./test/lint/, exactly one other
-// job of ci.yml runs `go test ... ./test/lint/` with SHIFT2EU_LINT_PROBES:
-// require, and before that go test it installs the same pinned golangci-lint
-// action as lint-target (version v2.16.0, skip-cache: true), so the probes
-// find the binary they run. No step of the job may hold if: or
-// continue-on-error, as no step of lint-target may.
+// job of ci.yml runs `go test -count=1 -timeout 20m ./test/lint/` with
+// SHIFT2EU_LINT_PROBES: require, and before that go test it installs the same
+// pinned golangci-lint action as lint-target (same uses: commit and comment,
+// same version, with skip-cache: true and install-only: true), so the probes
+// find the binary they run. The probe job is read as a closed schema: no job
+// key beyond name, runs-on, timeout-minutes and steps, and no step skipped or
+// excused, as no step of lint-target may.
 func TestCILintProbesRunOnce(t *testing.T) {
 	t.Parallel()
 
@@ -1266,6 +1274,11 @@ func TestCILintProbesRunOnce(t *testing.T) {
 	probeID := probeIDs[0]
 	probeItems := ciStepsOf(t, probeID+" job of .github/workflows/ci.yml", jobs[probeID])
 
+	// The probe job is read as a closed schema: a job-level condition,
+	// environment, runner change or excuse for a failure could decide whether
+	// the lint probes run or fail without this test seeing it.
+	wantKeys(t, probeID+" job", jobs[probeID], "name", "runs-on", "timeout-minutes", "steps")
+
 	// The same rule cilint_test.go holds lint-target to: no step skipped or
 	// excused, so a probe job cannot pass without running the probes.
 	for _, item := range probeItems {
@@ -1286,6 +1299,8 @@ func TestCILintProbesRunOnce(t *testing.T) {
 
 	testLintStep := -1
 
+	var testLintScript []ciLine
+
 	for i, item := range probeItems {
 		script, ok, err := ciRunScript(item.lines)
 		if err != nil {
@@ -1303,11 +1318,19 @@ func TestCILintProbesRunOnce(t *testing.T) {
 		}
 
 		testLintStep = i
+		testLintScript = script
 	}
 
 	if testLintStep < 0 {
 		t.Fatalf("no step of the %s job runs go test ... ./test/lint/, so CI never runs the lint probes", probeID)
 	}
+
+	// The probe step's command is pinned whole, line by line: the loose
+	// matcher above finds it and forbids it elsewhere, so a command that runs
+	// a narrower or a different test set fails here (issue #1009).
+	wantExactScript(t, fmt.Sprintf("run: script of the %s job's test/lint step on line %d", probeID, probeItems[testLintStep].num), testLintScript, []string{
+		"go test -count=1 -timeout 20m ./test/lint/",
+	})
 
 	probesEnv, ok := ciBlock(probeItems[testLintStep].lines, "env")
 	if !ok {
@@ -1318,7 +1341,8 @@ func TestCILintProbesRunOnce(t *testing.T) {
 			probeItems[testLintStep].num, got, ok)
 	}
 
-	lintTargetPin := ""
+	lintTargetUses := ""
+	lintTargetVersion := ""
 
 	for _, item := range lintItems {
 		_, uses, ok := ciScalar(item.lines, "uses")
@@ -1326,16 +1350,33 @@ func TestCILintProbesRunOnce(t *testing.T) {
 			continue
 		}
 
-		ref := ciActionRef(uses)
-		if lintTargetPin != "" && ref != lintTargetPin {
-			t.Errorf("line %d: lint-target holds two golangci-lint pins (%s and %s)", item.num, lintTargetPin, ref)
+		uses = strings.TrimSpace(uses)
+		if lintTargetUses != "" && uses != lintTargetUses {
+			t.Errorf("line %d: lint-target holds two golangci-lint pins (%s and %s)", item.num, lintTargetUses, uses)
 		}
 
-		lintTargetPin = ref
+		lintTargetUses = uses
+
+		with, ok := ciBlock(item.lines, "with")
+		if !ok {
+			t.Fatalf("line %d: the lint-target job's golangci-lint step holds no with: block, so its version floats", item.num)
+		}
+
+		num, got, ok := ciScalar(with, "version")
+		version := unquoteYAMLScalar(strings.TrimSpace(got))
+		if !ok || version == "" {
+			t.Errorf("line %d: the lint-target job's golangci-lint step sets no version, want a non-empty version the probes pin too", num)
+		} else {
+			lintTargetVersion = version
+		}
 	}
 
-	if lintTargetPin == "" {
+	if lintTargetUses == "" {
 		t.Fatalf("lint-target holds no golangci/golangci-lint-action@ step to take the pin from")
+	}
+
+	if lintTargetVersion == "" {
+		t.Fatalf("lint-target's golangci-lint step pins no version, so the probes have no version to match")
 	}
 
 	lintProbeStep := -1
@@ -1352,24 +1393,40 @@ func TestCILintProbesRunOnce(t *testing.T) {
 
 		lintProbeStep = i
 
-		if ref := ciActionRef(uses); ref != lintTargetPin {
-			t.Errorf("line %d: the %s job's golangci-lint step uses %s, lint-target pins %s: the probes run the same pinned action as the matrix (issue #1009)",
-				item.num, probeID, ref, lintTargetPin)
+		uses = strings.TrimSpace(uses)
+		if !golangciLintActionPin.MatchString(uses) {
+			t.Errorf("line %d: the %s job's golangci-lint step uses %q, want golangci/golangci-lint-action@<40-hex commit> # vX.Y.Z", item.num, probeID, uses)
+		}
+
+		if uses != lintTargetUses {
+			t.Errorf("line %d: the %s job's golangci-lint step uses %s, lint-target pins %s: the probes run the same pinned action as the matrix, comment included (issue #1009)",
+				item.num, probeID, uses, lintTargetUses)
 		}
 
 		with, ok := ciBlock(item.lines, "with")
 		if !ok {
-			t.Errorf("line %d: the %s job's golangci-lint step holds no with: block, want version: v2.16.0 and skip-cache: true", item.num, probeID)
+			t.Errorf("line %d: the %s job's golangci-lint step holds no with: block, want version, skip-cache: true and install-only: true", item.num, probeID)
 
 			continue
 		}
 
-		if num, got, ok := ciScalar(with, "version"); !ok || got != "v2.16.0" {
-			t.Errorf("line %d: the %s job's golangci-lint step sets version to %q (set %t), want v2.16.0", num, probeID, got, ok)
+		wantKeys(t, fmt.Sprintf("golangci-lint step's with: block of the %s job", probeID), with, "version", "skip-cache", "install-only")
+
+		num, got, ok := ciScalar(with, "version")
+		version := unquoteYAMLScalar(strings.TrimSpace(got))
+		if !ok || version == "" {
+			t.Errorf("line %d: the %s job's golangci-lint step sets no version, want lint-target's %s", num, probeID, lintTargetVersion)
+		} else if version != lintTargetVersion {
+			t.Errorf("line %d: the %s job's golangci-lint step sets version to %q, lint-target pins %q: the probes run the linter the matrix pins (issue #1009)", num, probeID, version, lintTargetVersion)
 		}
 
-		if num, got, ok := ciScalar(with, "skip-cache"); !ok || got != "true" {
-			t.Errorf("line %d: the %s job's golangci-lint step sets skip-cache to %q (set %t), want true: the action's cache key names only the runner OS", num, probeID, got, ok)
+		for _, want := range []struct{ key, value, why string }{
+			{"skip-cache", "true", "the action's cache key names only the runner OS"},
+			{"install-only", "true", "the probes find golangci-lint on the PATH, so the action must install it and run no lint itself"},
+		} {
+			if num, got, ok := ciScalar(with, want.key); !ok || unquoteYAMLScalar(strings.TrimSpace(got)) != want.value {
+				t.Errorf("line %d: the %s job's golangci-lint step sets %s to %q (set %t), want %s: %s", num, probeID, want.key, got, ok, want.value, want.why)
+			}
 		}
 	}
 

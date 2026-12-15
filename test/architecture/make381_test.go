@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -134,8 +135,10 @@ func TestMake381WorkflowShape(t *testing.T) {
 				make381JobName, match[1], match[2], decideID)
 		}
 
-		if !strings.Contains(ifLine, "true") {
-			t.Errorf("the %q job's if: is %q, want it to run when the decide job's output is true", make381JobName, ifLine)
+		gotIf := stripGitHubExpression(ifLine)
+		wantIf := fmt.Sprintf("needs.%s.outputs.%s == 'true'", decideID, match[2])
+		if gotIf != wantIf {
+			t.Errorf("the %q job's if: is %q, want exactly %q: the macOS job runs only when the decide job's output is true", make381JobName, ifLine, wantIf)
 		}
 
 		outputs, ok := ciKeyBlock(decideJob, "outputs")
@@ -208,9 +211,26 @@ func TestMake381WorkflowShape(t *testing.T) {
 		t.Fatalf("the %s job holds %d run: step(s) reading GITHUB_EVENT_NAME, want exactly one decide script", decideID, decideScripts)
 	}
 
-	for _, want := range []string{"Makefile", "mk/", "test/devenv/"} {
-		if !strings.Contains(scriptText, want) {
-			t.Errorf("the %s job's run script does not name %q: it decides whether the change touches the make paths", decideID, want)
+	// The decide script names every path class of issue #1009's path set: a
+	// Makefile or GNUmakefile in any case, a *.mk file anywhere, and the
+	// directories and files below. A missing name is reported here; the
+	// behavioural tests in make381_test.go pin each path matches.
+	lowerScript := strings.ToLower(scriptText)
+
+	for _, want := range []string{
+		"makefile",
+		"gnumakefile",
+		".mk",
+		"mk/",
+		"test/devenv/",
+		"dev/",
+		"infra/tofu.yaml",
+		"infra/site/",
+		"go.mod",
+		".github/workflows/make381.yml",
+	} {
+		if !strings.Contains(lowerScript, want) {
+			t.Errorf("the %s job's run script does not name %q: it decides whether the change touches the make paths (issue #1009)", decideID, want)
 		}
 	}
 
@@ -547,4 +567,1142 @@ func runDecideScriptForEvent(t *testing.T, script, event string) string {
 	}
 
 	return string(data)
+}
+
+// stripGitHubExpression returns value without an outer ${{ ... }} wrapper,
+// trimmed, so a condition written with or without the expression wrapper reads
+// the same.
+func stripGitHubExpression(value string) string {
+	trimmed := strings.TrimSpace(value)
+	if inner, ok := strings.CutPrefix(trimmed, "${{"); ok {
+		if rest, ok := strings.CutSuffix(strings.TrimSpace(inner), "}}"); ok {
+			return strings.TrimSpace(rest)
+		}
+	}
+
+	return trimmed
+}
+
+// actionPinWithVersion matches an action step's uses: as the workflows pin it:
+// a 40-hex commit and the version comment Renovate moves with it (issue #1009).
+var actionPinWithVersion = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}[ \t]+# v[0-9]+\.[0-9]+\.[0-9]+$`)
+
+// workflowStepUse is one uses: entry of one job's steps.
+type workflowStepUse struct {
+	job    string
+	num    int
+	action string
+	value  string
+	lines  []ciLine
+}
+
+// workflowStepUses returns every uses: entry of every job's steps in doc.
+func workflowStepUses(t *testing.T, doc []byte, path string) []workflowStepUse {
+	t.Helper()
+
+	jobs, err := workflowJobs(string(doc))
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+
+	var out []workflowStepUse
+
+	for _, id := range jobIDs(jobs) {
+		steps, ok := ciKeyBlock(jobs[id], "steps")
+		if !ok {
+			continue
+		}
+
+		items, err := ciItems(steps)
+		if err != nil {
+			t.Fatalf("the %s job's steps of %s: %v", id, path, err)
+		}
+
+		for _, item := range items {
+			_, uses, ok := ciScalar(item.lines, "uses")
+			if !ok {
+				continue
+			}
+
+			action, _, _ := strings.Cut(uses, "@")
+			out = append(out, workflowStepUse{
+				job:    id,
+				num:    item.num,
+				action: strings.TrimSpace(action),
+				value:  strings.TrimSpace(uses),
+				lines:  item.lines,
+			})
+		}
+	}
+
+	return out
+}
+
+// TestMake381PinsMacOSStepsAndActions pins the macOS job's steps and the
+// workflow's action pins (issue #1009): checkout without persisted credentials,
+// setup-go with go.mod's version and no cache, and the test/devenv step under
+// /usr/bin/make with SHIFT2EU_TEST_MAKE_VERSION 3.81 and its -timeout 25m
+// command, as the job ran in ci.yml. Every uses: in make381.yml is a 40-hex
+// commit with a version comment and equals ci.yml's pin of the same action, and
+// every checkout of the workflow sets persist-credentials: false.
+func TestMake381PinsMacOSStepsAndActions(t *testing.T) {
+	t.Parallel()
+
+	doc := readMake381(t)
+
+	jobs, err := workflowJobs(string(doc))
+	if err != nil {
+		t.Fatalf("read %s: %v", make381WorkflowPath, err)
+	}
+
+	macIDs := ciJobIDsWithName(jobs, make381JobName)
+	if len(macIDs) != 1 {
+		t.Fatalf("%s holds %d job(s) named %q, want exactly one; jobs: %s",
+			make381WorkflowPath, len(macIDs), make381JobName, strings.Join(jobIDs(jobs), ", "))
+	}
+
+	items := ciStepsOf(t, "the "+make381JobName+" job of "+make381WorkflowPath, jobs[macIDs[0]])
+	if len(items) != 3 {
+		t.Fatalf("the %q job holds %d steps, want 3: the checkout, setup-go and the test/devenv step",
+			make381JobName, len(items))
+	}
+
+	_, checkoutUses, ok := ciScalar(items[0].lines, "uses")
+	if !ok || !strings.HasPrefix(checkoutUses, "actions/checkout@") {
+		t.Errorf("line %d: the first step of the %q job uses %q (set %t), want actions/checkout@<commit>", items[0].num, make381JobName, checkoutUses, ok)
+	}
+
+	checkoutWith, ok := ciBlock(items[0].lines, "with")
+	if !ok {
+		t.Errorf("line %d: the %q job's checkout holds no with: block, want persist-credentials: false", items[0].num, make381JobName)
+	} else if num, got, ok := ciScalar(checkoutWith, "persist-credentials"); !ok || got != "false" {
+		t.Errorf("line %d: the %q job's checkout sets persist-credentials to %q (set %t), want false", num, make381JobName, got, ok)
+	}
+
+	_, setupUses, ok := ciScalar(items[1].lines, "uses")
+	if !ok || !strings.HasPrefix(setupUses, "actions/setup-go@") {
+		t.Errorf("line %d: the second step of the %q job uses %q (set %t), want actions/setup-go@<commit>", items[1].num, make381JobName, setupUses, ok)
+	}
+
+	setupWith, ok := ciBlock(items[1].lines, "with")
+	if !ok {
+		t.Errorf("line %d: the %q job's setup-go step holds no with: block, want go-version-file: go.mod and cache: false", items[1].num, make381JobName)
+	} else {
+		wantExactLines(t, fmt.Sprintf("with: block of the %q job's setup-go step on line %d", make381JobName, items[1].num), setupWith, []string{
+			"go-version-file: go.mod",
+			"cache: false",
+		})
+	}
+
+	env, ok := ciBlock(items[2].lines, "env")
+	if !ok {
+		t.Fatalf("line %d: the %q job's test/devenv step holds no env: block, want SHIFT2EU_TEST_MAKE: /usr/bin/make and SHIFT2EU_TEST_MAKE_VERSION: \"3.81\"",
+			items[2].num, make381JobName)
+	}
+
+	wantKeys(t, fmt.Sprintf("env: block of the %q job's test/devenv step on line %d", make381JobName, items[2].num), env, "SHIFT2EU_TEST_MAKE", "SHIFT2EU_TEST_MAKE_VERSION")
+
+	envValues, err := ciEnvMapping(env)
+	if err != nil {
+		t.Fatalf("line %d: env: block of the %q job's test/devenv step: %v", items[2].num, make381JobName, err)
+	}
+
+	for _, want := range []struct{ name, value string }{
+		{"SHIFT2EU_TEST_MAKE", "/usr/bin/make"},
+		{"SHIFT2EU_TEST_MAKE_VERSION", "3.81"},
+	} {
+		got, ok := envValues[want.name]
+		if !ok {
+			t.Errorf("line %d: the %q job's test/devenv step env: holds no %s, want %q", items[2].num, make381JobName, want.name, want.value)
+
+			continue
+		}
+
+		if got = unquoteYAMLScalar(strings.TrimSpace(got)); got != want.value {
+			t.Errorf("line %d: the %q job's test/devenv step sets %s to %q, want %q", items[2].num, make381JobName, want.name, got, want.value)
+		}
+	}
+
+	script, ok, err := ciRunScript(items[2].lines)
+	if err != nil {
+		t.Fatalf("line %d: the %q job's test/devenv step run: %v", items[2].num, make381JobName, err)
+	}
+
+	if !ok {
+		t.Errorf("line %d: the %q job's test/devenv step holds no run: command", items[2].num, make381JobName)
+	} else {
+		wantExactScript(t, fmt.Sprintf("run: script of the %q job's test/devenv step on line %d", make381JobName, items[2].num), script, []string{
+			"go test -race -count=1 -timeout 25m ./test/devenv/...",
+		})
+	}
+
+	ci := readRepositoryFile(t, ".github/workflows/ci.yml")
+
+	ciPins := map[string]string{}
+	for _, use := range workflowStepUses(t, ci, ".github/workflows/ci.yml") {
+		ciPins[use.action] = use.value
+	}
+
+	makeUses := workflowStepUses(t, doc, make381WorkflowPath)
+
+	for _, use := range makeUses {
+		if !actionPinWithVersion.MatchString(use.value) {
+			t.Errorf("line %d: the %s job of %s uses %q, want <owner>/<action>@<40-hex commit> # vX.Y.Z", use.num, use.job, make381WorkflowPath, use.value)
+		}
+
+		want, ok := ciPins[use.action]
+		if !ok {
+			t.Errorf("line %d: the %s job of %s uses %s, which ci.yml does not pin: every action of this workflow is ci.yml's pin", use.num, use.job, make381WorkflowPath, use.action)
+
+			continue
+		}
+
+		if use.value != want {
+			t.Errorf("line %d: the %s job of %s uses %s, ci.yml pins %s: both workflows run the same pinned action (issue #1009)", use.num, use.job, make381WorkflowPath, use.value, want)
+		}
+	}
+
+	checkouts := 0
+
+	for _, use := range makeUses {
+		if use.action != "actions/checkout" {
+			continue
+		}
+
+		checkouts++
+
+		with, ok := ciBlock(use.lines, "with")
+		if !ok {
+			t.Errorf("line %d: the %s job's checkout holds no with: block, want persist-credentials: false", use.num, use.job)
+
+			continue
+		}
+
+		if num, got, ok := ciScalar(with, "persist-credentials"); !ok || got != "false" {
+			t.Errorf("line %d: the %s job's checkout sets persist-credentials to %q (set %t), want false", num, use.job, got, ok)
+		}
+	}
+
+	if checkouts == 0 {
+		t.Errorf("%s holds no actions/checkout step, want every checkout with persist-credentials: false", make381WorkflowPath)
+	}
+}
+
+// make381DecideScript returns the run: script of make381.yml's decide job (the
+// one that reads GITHUB_EVENT_NAME) and that job's id.
+func make381DecideScript(t *testing.T, doc []byte) (string, string) {
+	t.Helper()
+
+	jobs, err := workflowJobs(string(doc))
+	if err != nil {
+		t.Fatalf("read %s: %v", make381WorkflowPath, err)
+	}
+
+	jobID, scriptText := "", ""
+
+	for _, id := range jobIDs(jobs) {
+		steps, ok := ciKeyBlock(jobs[id], "steps")
+		if !ok {
+			continue
+		}
+
+		items, err := ciItems(steps)
+		if err != nil {
+			t.Fatalf("the %s job's steps of %s: %v", id, make381WorkflowPath, err)
+		}
+
+		for _, item := range items {
+			script, ok, err := ciRunScript(item.lines)
+			if err != nil {
+				t.Fatalf("line %d: the %s job's run: step of %s: %v", item.num, id, make381WorkflowPath, err)
+			}
+
+			if !ok {
+				continue
+			}
+
+			text := ciScriptText(script)
+			if !strings.Contains(text, "GITHUB_EVENT_NAME") {
+				continue
+			}
+
+			if jobID != "" {
+				t.Fatalf("%s holds two decide scripts (in jobs %s and %s), want one", make381WorkflowPath, jobID, id)
+			}
+
+			jobID, scriptText = id, text
+		}
+	}
+
+	if jobID == "" {
+		t.Fatalf("%s holds no decide script reading GITHUB_EVENT_NAME, want the job that decides whether the change touches the make paths", make381WorkflowPath)
+	}
+
+	return jobID, scriptText
+}
+
+// make381RequireTools fails rather than skips when bash, git or jq is absent:
+// the decide step runs in a shell with all three, the dev VM's template
+// installs them and the job runs on ubuntu-latest, so their absence is a broken
+// machine and a skip would let every row below pass unrun.
+func make381RequireTools(t *testing.T) {
+	t.Helper()
+
+	for _, tool := range []string{"bash", "git", "jq"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Fatalf("%s is not on PATH, and the decide step needs bash, git and jq: the dev VM's template installs all three and the job runs on ubuntu-latest, so a machine without them fails here rather than skipping the rows below: %v", tool, err)
+		}
+	}
+}
+
+// make381GitConfig keeps git out of the host's configuration and clock: no
+// global or system config (so no hook and no template of the machine), a fixed
+// identity and one fixed date, so the histories the decide step reads are the
+// same everywhere, and no network.
+var make381GitConfig = []string{
+	"GIT_CONFIG_GLOBAL=/dev/null",
+	"GIT_CONFIG_SYSTEM=/dev/null",
+	"TZ=UTC",
+	"GIT_AUTHOR_NAME=shift2eu test",
+	"GIT_AUTHOR_EMAIL=test@example.com",
+	"GIT_COMMITTER_NAME=shift2eu test",
+	"GIT_COMMITTER_EMAIL=test@example.com",
+	"GIT_AUTHOR_DATE=2024-01-02T03:04:05+0000",
+	"GIT_COMMITTER_DATE=2024-01-02T03:04:05+0000",
+}
+
+// make381ChildEnv returns the environment of a child process: PATH and HOME,
+// the git isolation above, then extra.
+func make381ChildEnv(home string, extra ...string) []string {
+	env := []string{
+		"PATH=" + os.Getenv("PATH"),
+		"HOME=" + home,
+	}
+
+	if tmp, ok := os.LookupEnv("TMPDIR"); ok {
+		env = append(env, "TMPDIR="+tmp)
+	}
+
+	env = append(env, make381GitConfig...)
+
+	return append(env, extra...)
+}
+
+// make381Git runs git args in dir with the test's fixed author and committer,
+// the host's configuration out of the way, and fails when git does.
+func make381Git(t *testing.T, dir string, args ...string) {
+	t.Helper()
+
+	cmd := exec.CommandContext(t.Context(), "git", args...)
+	cmd.Dir = dir
+	cmd.Env = make381ChildEnv(dir)
+
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %s in %s: %v:\n%s", strings.Join(args, " "), dir, err, out)
+	}
+}
+
+// make381Write writes value to the file at path under dir, with the directories
+// above it.
+func make381Write(t *testing.T, dir, path, value string) {
+	t.Helper()
+
+	abs := filepath.Join(dir, filepath.FromSlash(path))
+
+	if err := os.MkdirAll(filepath.Dir(abs), 0o750); err != nil {
+		t.Fatalf("create the directory of %s: %v", path, err)
+	}
+
+	if err := os.WriteFile(abs, []byte(value), 0o600); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+// make381RevParse returns the sha rev names in the repository dir.
+func make381RevParse(t *testing.T, dir, rev string) string {
+	t.Helper()
+
+	cmd := exec.CommandContext(t.Context(), "git", "rev-parse", rev)
+	cmd.Dir = dir
+	cmd.Env = make381ChildEnv(dir)
+
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git rev-parse %s in %s: %v", rev, dir, err)
+	}
+
+	return strings.TrimSpace(string(out))
+}
+
+// make381Decision is what the decide step must do for one history.
+type make381Decision int
+
+const (
+	// make381Skipped: the step writes make=false, so the macOS job is skipped.
+	make381Skipped make381Decision = iota
+	// make381Runs: the step writes make=true, so the macOS job runs.
+	make381Runs
+	// make381StepFails: the step exits non-zero, never writing make=false.
+	make381StepFails
+)
+
+// make381EventHead names whose tip the event file reports as the pull request's
+// head, and the case in which the run has no event file at all.
+type make381EventHead int
+
+const (
+	make381HeadPRTip make381EventHead = iota
+	make381HeadBase
+	make381HeadNoFile
+)
+
+// make381PushBefore names the before value of a push event.
+type make381PushBefore int
+
+const (
+	make381BeforeValid make381PushBefore = iota
+	make381BeforeAllZeros
+	make381BeforeMissing
+	make381BeforeMalformed
+	make381BeforeUnknown
+)
+
+// make381Case is one history the decide step runs in, and what it must do.
+type make381Case struct {
+	name string
+	// event is the GITHUB_EVENT_NAME of the run.
+	event string
+	// baseFiles are extra files the base commit holds, for a case that renames
+	// or deletes one.
+	baseFiles []string
+	// changed are the paths the pull request's branch adds or changes.
+	changed []string
+	// deleted are paths the branch deletes.
+	deleted []string
+	// renamed is a path the branch renames, and its new name.
+	renamed [2]string
+	// singleParent leaves HEAD at the branch's tip (one parent) instead of a
+	// merge commit with two parents.
+	singleParent bool
+	// head names whose tip the event file reports as the pull request's head.
+	head make381EventHead
+	// before names the push event's before value.
+	before make381PushBefore
+	// afterMismatch sets the push event's after to a commit other than HEAD.
+	afterMismatch bool
+	// decision is what the step must do for the history.
+	decision make381Decision
+	// assertNoWorkflowCommand checks that no output line starts with ::.
+	assertNoWorkflowCommand bool
+}
+
+const (
+	make381PullRequest = "pull_request"
+	make381Push        = "push"
+)
+
+// make381History is the repository one case is run in, with the shas the event
+// file and the push event are about.
+type make381History struct {
+	dir   string
+	base  string
+	prTip string
+}
+
+// make381Repo builds the history tc describes in a temporary git repository: a
+// base commit on main, the pull request's branch a commit on top of it, and for
+// a pull request either the branch's tip (one parent) or a merge commit whose
+// first parent is main and whose second is the branch, as actions/checkout
+// gives the step on a pull request.
+func make381Repo(t *testing.T, tc make381Case) make381History {
+	t.Helper()
+
+	dir := t.TempDir()
+
+	make381Git(t, dir, "init", "--quiet", "--initial-branch=main")
+
+	make381Write(t, dir, "README.md", "base\n")
+	for _, path := range tc.baseFiles {
+		make381Write(t, dir, path, "base\n")
+	}
+
+	make381Git(t, dir, "add", "--all")
+	make381Git(t, dir, "commit", "--quiet", "--message=base")
+
+	history := make381History{dir: dir, base: make381RevParse(t, dir, "HEAD")}
+
+	make381Git(t, dir, "checkout", "--quiet", "-b", "pull-request")
+
+	for _, path := range tc.changed {
+		make381Write(t, dir, path, "changed by the pull request\n")
+	}
+
+	for _, path := range tc.deleted {
+		make381Git(t, dir, "rm", "--quiet", path)
+	}
+
+	if tc.renamed != [2]string{} {
+		newAbs := filepath.Join(dir, filepath.FromSlash(tc.renamed[1]))
+		if err := os.MkdirAll(filepath.Dir(newAbs), 0o750); err != nil {
+			t.Fatalf("create the directory of %s: %v", tc.renamed[1], err)
+		}
+
+		make381Git(t, dir, "mv", tc.renamed[0], tc.renamed[1])
+	}
+
+	if len(tc.changed)+len(tc.deleted) > 0 || tc.renamed != [2]string{} {
+		make381Git(t, dir, "add", "--all")
+		make381Git(t, dir, "commit", "--quiet", "--message=pull request")
+		history.prTip = make381RevParse(t, dir, "HEAD")
+	} else {
+		history.prTip = history.base
+	}
+
+	if tc.event != make381PullRequest || tc.singleParent {
+		return history
+	}
+
+	make381Git(t, dir, "checkout", "--quiet", "main")
+	make381Git(t, dir, "merge", "--quiet", "--no-ff", "--message=merge", "pull-request")
+
+	return history
+}
+
+// make381EventFile writes the event file the runner gives the step and returns
+// its path: the sha of the pull request's head the history's event names, or the
+// path of a file it never writes for a run with no event file at all.
+func make381EventFile(t *testing.T, history make381History, head make381EventHead) string {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "event.json")
+
+	sha := ""
+	switch head {
+	case make381HeadPRTip:
+		sha = history.prTip
+	case make381HeadBase:
+		sha = history.base
+	case make381HeadNoFile:
+		return path
+	}
+
+	doc := `{"pull_request":{"head":{"sha":"` + sha + `"}}}`
+	if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
+		t.Fatalf("write the step's GITHUB_EVENT_PATH file: %v", err)
+	}
+
+	return path
+}
+
+// make381PushEnv returns the BEFORE and AFTER variables of a push event.
+func make381PushEnv(history make381History, tc make381Case) []string {
+	if tc.event != make381Push {
+		return nil
+	}
+
+	after := history.prTip
+	if tc.afterMismatch {
+		after = history.base
+	}
+
+	var env []string
+
+	switch tc.before {
+	case make381BeforeValid:
+		env = append(env, "BEFORE="+history.base)
+	case make381BeforeAllZeros:
+		env = append(env, "BEFORE="+strings.Repeat("0", 40))
+	case make381BeforeMissing:
+		// No BEFORE variable, as on an event the runner did not fill in.
+	case make381BeforeMalformed:
+		env = append(env, "BEFORE=not-a-commit")
+	case make381BeforeUnknown:
+		env = append(env, "BEFORE="+strings.Repeat("a", 40))
+	}
+
+	return append(env, "AFTER="+after)
+}
+
+// make381Run runs the decide step's script in the repository dir with the given
+// event and event file, and returns the make output, its output and its error.
+func make381Run(t *testing.T, dir, event, eventPath, script string, extra ...string) (string, []byte, error) {
+	t.Helper()
+
+	output := filepath.Join(t.TempDir(), "github-output")
+
+	if err := os.WriteFile(output, nil, 0o600); err != nil {
+		t.Fatalf("create the step's GITHUB_OUTPUT file: %v", err)
+	}
+
+	env := append([]string{
+		"GITHUB_EVENT_NAME=" + event,
+		"GITHUB_EVENT_PATH=" + eventPath,
+		"GITHUB_OUTPUT=" + output,
+	}, extra...)
+
+	cmd := exec.CommandContext(t.Context(), "bash", "-e", "-c", script)
+	cmd.Dir = dir
+	cmd.Env = make381ChildEnv(dir, env...)
+
+	out, err := cmd.CombinedOutput()
+
+	return make381MakeOutput(t, output), out, err
+}
+
+// make381MakeOutput returns the value the step wrote for make to its
+// GITHUB_OUTPUT file, the last one it wrote, and "" when it wrote none.
+func make381MakeOutput(t *testing.T, path string) string {
+	t.Helper()
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read the step's GITHUB_OUTPUT file: %v", err)
+	}
+
+	value := ""
+	for _, line := range strings.Split(string(data), "\n") {
+		if rest, ok := strings.CutPrefix(line, "make="); ok {
+			value = rest
+		}
+	}
+
+	return value
+}
+
+// runMake381DecideCases runs every case against the decide script.
+func runMake381DecideCases(t *testing.T, script string, cases []make381Case) {
+	t.Helper()
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			history := make381Repo(t, tc)
+			eventPath := make381EventFile(t, history, tc.head)
+
+			got, out, err := make381Run(t, history.dir, tc.event, eventPath, script, make381PushEnv(history, tc)...)
+
+			switch tc.decision {
+			case make381StepFails:
+				if err == nil {
+					t.Errorf("the decide step succeeded for %q, want a failed step (never make=false): wrote make=%q\n%s", tc.name, got, out)
+				}
+
+				if got == "false" {
+					t.Errorf("the decide step wrote make=false for %q, want a failed step, never make=false\n%s", tc.name, out)
+				}
+			case make381Skipped:
+				if err != nil {
+					t.Fatalf("the decide step failed for %q, want make=false: %v\n%s", tc.name, err, out)
+				}
+
+				if got != "false" {
+					t.Errorf("the decide step wrote make=%q for %q, want make=false\n%s", got, tc.name, out)
+				}
+			case make381Runs:
+				if err != nil {
+					t.Fatalf("the decide step failed for %q, want make=true: %v\n%s", tc.name, err, out)
+				}
+
+				if got != "true" {
+					t.Errorf("the decide step wrote make=%q for %q, want make=true\n%s", got, tc.name, out)
+				}
+			}
+
+			if tc.assertNoWorkflowCommand {
+				for _, line := range strings.Split(string(out), "\n") {
+					if strings.HasPrefix(line, "::") {
+						t.Errorf("the decide step printed a line starting with %q for %q, want every matched path escaped so no name can start a workflow command\n%s", line, tc.name, out)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestMake381ChangesStepDecides pins the decide step's behaviour that already
+// holds (issue #1009): a pull request that touches no make path skips the macOS
+// job, a rename out of mk/ or a deletion of the Makefile runs it, a HEAD that
+// is no merge or whose second parent is not the event's head runs it, a missing
+// event file fails the step, a push diffs its pushed range and fails closed on
+// an all-zero, missing, malformed or unknown before or an after that is not
+// HEAD, and any other event, schedule included, runs the job.
+func TestMake381ChangesStepDecides(t *testing.T) {
+	t.Parallel()
+
+	make381RequireTools(t)
+
+	_, script := make381DecideScript(t, readMake381(t))
+
+	cases := []make381Case{
+		{
+			name:     "a pull request that touches no make path skips the make 3.81 job",
+			event:    make381PullRequest,
+			changed:  []string{"README.md"},
+			decision: make381Skipped,
+		},
+		{
+			name:      "a pull request that renames a file out of mk/ runs the make 3.81 job",
+			event:     make381PullRequest,
+			baseFiles: []string{"mk/a"},
+			renamed:   [2]string{"mk/a", "docs/a"},
+			decision:  make381Runs,
+		},
+		{
+			name:      "a pull request that deletes the Makefile runs the make 3.81 job",
+			event:     make381PullRequest,
+			baseFiles: []string{"Makefile"},
+			deleted:   []string{"Makefile"},
+			decision:  make381Runs,
+		},
+		{
+			name:         "a pull request whose HEAD has one parent runs the make 3.81 job",
+			event:        make381PullRequest,
+			changed:      []string{"README.md"},
+			singleParent: true,
+			decision:     make381Runs,
+		},
+		{
+			name:     "a pull request whose event head is not HEAD's second parent runs the make 3.81 job",
+			event:    make381PullRequest,
+			changed:  []string{"README.md"},
+			head:     make381HeadBase,
+			decision: make381Runs,
+		},
+		{
+			name:     "a pull request with no event file fails the step",
+			event:    make381PullRequest,
+			changed:  []string{"README.md"},
+			head:     make381HeadNoFile,
+			decision: make381StepFails,
+		},
+		{
+			name:     "a push whose before is valid and that changes mk/ runs the make 3.81 job",
+			event:    make381Push,
+			changed:  []string{"mk/b"},
+			before:   make381BeforeValid,
+			decision: make381Runs,
+		},
+		{
+			name:     "a push whose before is valid and that touches no make path skips the make 3.81 job",
+			event:    make381Push,
+			changed:  []string{"README.md"},
+			before:   make381BeforeValid,
+			decision: make381Skipped,
+		},
+		{
+			name:     "a push whose before is all zeros runs the make 3.81 job",
+			event:    make381Push,
+			changed:  []string{"README.md"},
+			before:   make381BeforeAllZeros,
+			decision: make381Runs,
+		},
+		{
+			name:     "a push with no before runs the make 3.81 job",
+			event:    make381Push,
+			changed:  []string{"README.md"},
+			before:   make381BeforeMissing,
+			decision: make381Runs,
+		},
+		{
+			name:     "a push whose before is malformed runs the make 3.81 job",
+			event:    make381Push,
+			changed:  []string{"README.md"},
+			before:   make381BeforeMalformed,
+			decision: make381Runs,
+		},
+		{
+			name:     "a push whose before is not in the history runs the make 3.81 job",
+			event:    make381Push,
+			changed:  []string{"README.md"},
+			before:   make381BeforeUnknown,
+			decision: make381Runs,
+		},
+		{
+			name:          "a push whose after is not HEAD runs the make 3.81 job",
+			event:         make381Push,
+			changed:       []string{"README.md"},
+			before:        make381BeforeValid,
+			afterMismatch: true,
+			decision:      make381Runs,
+		},
+		{
+			name:     "a schedule run runs the make 3.81 job",
+			event:    "schedule",
+			changed:  []string{"README.md"},
+			decision: make381Runs,
+		},
+		{
+			name:     "any other event runs the make 3.81 job",
+			event:    "workflow_dispatch",
+			changed:  []string{"README.md"},
+			decision: make381Runs,
+		},
+	}
+
+	runMake381DecideCases(t, script, cases)
+}
+
+// TestMake381ChangesStepTouchesEveryMakePath pins issue #1009's path set: a
+// pull request runs the make 3.81 job when it changes a Makefile or GNUmakefile
+// in any case, a *.mk file anywhere, a file under mk/, test/devenv/ or dev/,
+// infra/tofu.yaml, a file under infra/site/, go.mod or make381.yml itself.
+func TestMake381ChangesStepTouchesEveryMakePath(t *testing.T) {
+	t.Parallel()
+
+	make381RequireTools(t)
+
+	_, script := make381DecideScript(t, readMake381(t))
+
+	paths := []string{
+		"Makefile",
+		"makefile",
+		"GNUmakefile",
+		"sub/MakeFile",
+		"sub/gnumakefile",
+		"x/y.mk",
+		"x/A.MK",
+		"mk/a/b",
+		"test/devenv/x",
+		"dev/x.sh",
+		"infra/tofu.yaml",
+		"infra/site/x.tf",
+		"go.mod",
+		".github/workflows/make381.yml",
+	}
+
+	cases := make([]make381Case, 0, len(paths))
+
+	for _, path := range paths {
+		cases = append(cases, make381Case{
+			name:     "a pull request that changes " + path + " runs the make 3.81 job",
+			event:    make381PullRequest,
+			changed:  []string{path},
+			decision: make381Runs,
+		})
+	}
+
+	runMake381DecideCases(t, script, cases)
+}
+
+// TestMake381ChangesStepPrintsMatchedPathSafely pins issue #1009's escaping: a
+// matched path holding a space, a quote or a newline still runs the make 3.81
+// job, and no output line starts with ::, so a crafted file name cannot inject
+// a workflow command into the log.
+func TestMake381ChangesStepPrintsMatchedPathSafely(t *testing.T) {
+	t.Parallel()
+
+	make381RequireTools(t)
+
+	_, script := make381DecideScript(t, readMake381(t))
+
+	paths := []string{
+		"mk/with space",
+		"mk/it's",
+		`mk/double"quote`,
+		"mk/weird\n::error::injected",
+	}
+
+	cases := make([]make381Case, 0, len(paths))
+
+	for _, path := range paths {
+		cases = append(cases, make381Case{
+			name:                    "a deeply named make path runs the make 3.81 job without a workflow command line: " + fmt.Sprintf("%q", path),
+			event:                   make381PullRequest,
+			changed:                 []string{path},
+			decision:                make381Runs,
+			assertNoWorkflowCommand: true,
+		})
+	}
+
+	runMake381DecideCases(t, script, cases)
+}
+
+// TestMake381AggregateJob pins issue #1009's aggregate job (A1): the job named
+// exactly "Make 3.81" needs both the decide job and the macOS job, runs on
+// ubuntu-latest with if: ${{ !cancelled() }}, reads the needed results and the
+// decide output through env (never ${{ }} in run:), and is read as a closed
+// schema like the Lint aggregate. Its script is run behaviourally for every
+// combination of results: it passes only when changes succeeded and either the
+// macOS job succeeded or it was skipped and the decide output is exactly false.
+func TestMake381AggregateJob(t *testing.T) {
+	t.Parallel()
+
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Fatalf("bash is not on PATH, and the aggregate job's step needs it: %v", err)
+	}
+
+	doc := readMake381(t)
+
+	jobs, err := workflowJobs(string(doc))
+	if err != nil {
+		t.Fatalf("read %s: %v", make381WorkflowPath, err)
+	}
+
+	macIDs := ciJobIDsWithName(jobs, make381JobName)
+	if len(macIDs) != 1 {
+		t.Fatalf("%s holds %d job(s) named %q, want exactly one; jobs: %s",
+			make381WorkflowPath, len(macIDs), make381JobName, strings.Join(jobIDs(jobs), ", "))
+	}
+
+	macID := macIDs[0]
+	macJob := jobs[macID]
+
+	macNeeds, hasNeeds, err := jobNeeds(macJob)
+	if err != nil {
+		t.Fatalf("read the %q job's needs: %v", make381JobName, err)
+	}
+
+	if !hasNeeds || len(macNeeds) != 1 {
+		t.Fatalf("the %q job has needs: %v (set %t), want exactly one job id: the decide job", make381JobName, macNeeds, hasNeeds)
+	}
+
+	decideID := macNeeds[0]
+
+	_, ifLine, ok := ciScalar(macJob, "if")
+	if !ok {
+		t.Fatalf("the %q job holds no job-level if:, so this test cannot read the decide output it gates on", make381JobName)
+	}
+
+	ifMatch := regexp.MustCompile(`needs\.([A-Za-z_][A-Za-z0-9_-]*)\.outputs\.([A-Za-z_][A-Za-z0-9_-]*) == 'true'`).FindStringSubmatch(stripGitHubExpression(ifLine))
+	if ifMatch == nil || ifMatch[1] != decideID {
+		t.Fatalf("the %q job's if: is %q, want needs.%s.outputs.<output> == 'true'", make381JobName, ifLine, decideID)
+	}
+
+	outName := ifMatch[2]
+
+	aggregateIDs := ciJobIDsWithName(jobs, "Make 3.81")
+	if len(aggregateIDs) != 1 {
+		t.Fatalf("%s holds %d job(s) named %q, want exactly one aggregate job; jobs: %s",
+			make381WorkflowPath, len(aggregateIDs), "Make 3.81", strings.Join(jobIDs(jobs), ", "))
+	}
+
+	aggregateID := aggregateIDs[0]
+	aggregate := jobs[aggregateID]
+
+	// Closed schema, as cilint_test.go holds the Lint aggregate: a key of its
+	// own could change what the check reports or excuse a failing run.
+	wantKeys(t, "the "+aggregateID+" aggregate job", aggregate, "name", "needs", "if", "runs-on", "timeout-minutes", "steps")
+
+	if num, got, ok := ciScalar(aggregate, "name"); !ok || got != "Make 3.81" {
+		t.Errorf("line %d: the %s job's name is %q (set %t), want %q", num, aggregateID, got, ok, "Make 3.81")
+	}
+
+	if num, got, ok := ciScalar(aggregate, "if"); !ok || got != "${{ !cancelled() }}" {
+		t.Errorf("line %d: the %s job's if is %q (set %t), want %q: a cancelled run must not report a red Make 3.81, and a failed or skipped job still runs this one", num, aggregateID, got, ok, "${{ !cancelled() }}")
+	}
+
+	if num, got, ok := ciScalar(aggregate, "runs-on"); !ok || got != "ubuntu-latest" {
+		t.Errorf("line %d: the %s job's runs-on is %q (set %t), want ubuntu-latest", num, aggregateID, got, ok)
+	}
+
+	timeoutNum, timeoutValue, ok := ciScalar(aggregate, "timeout-minutes")
+	if !ok {
+		t.Errorf("the %s job holds no timeout-minutes:, want a small timeout: the job only checks results", aggregateID)
+	} else if minutes, err := strconv.Atoi(strings.TrimSpace(timeoutValue)); err != nil || minutes < 1 || minutes > 15 {
+		t.Errorf("line %d: the %s job's timeout-minutes is %q, want a small positive integer (at most 15): the job only checks results", timeoutNum, aggregateID, timeoutValue)
+	}
+
+	aggregateNeeds, hasNeeds, err := jobNeeds(aggregate)
+	if err != nil {
+		t.Errorf("the %s job's needs: %v", aggregateID, err)
+	}
+
+	if !hasNeeds {
+		t.Errorf("the %s job holds no needs:, want %s and %s", aggregateID, decideID, macID)
+	} else {
+		wantNeeds := []string{decideID, macID}
+		slices.Sort(wantNeeds)
+
+		gotNeeds := slices.Clone(aggregateNeeds)
+		slices.Sort(gotNeeds)
+
+		if !slices.Equal(wantNeeds, gotNeeds) {
+			t.Errorf("the %s job's needs are %v, want %v: it gates the decide job and the macOS job", aggregateID, gotNeeds, wantNeeds)
+		}
+	}
+
+	stepItems := ciStepsOf(t, "the "+aggregateID+" aggregate job of "+make381WorkflowPath, aggregate)
+	if len(stepItems) != 1 {
+		t.Fatalf("the %s job holds %d steps, want exactly one step checking the results", aggregateID, len(stepItems))
+	}
+
+	step := stepItems[0]
+
+	for _, key := range []string{"continue-on-error", "if"} {
+		if num, _, ok := ciScalar(step.lines, key); ok {
+			t.Errorf("line %d: the %s job's step holds %q, want no step skipped or excused: the Make 3.81 check must fail whenever it should", num, aggregateID, key)
+		}
+	}
+
+	stepEnv, ok := ciBlock(step.lines, "env")
+	if !ok {
+		t.Fatalf("line %d: the %s job's step holds no env: block, want the results and the decide output passed through env", step.num, aggregateID)
+	}
+
+	envValues, err := ciEnvMapping(stepEnv)
+	if err != nil {
+		t.Fatalf("line %d: env: block of the %s job's step: %v", step.num, aggregateID, err)
+	}
+
+	wantExprs := map[string]string{
+		fmt.Sprintf("${{ needs.%s.result }}", decideID):              "the decide job's result",
+		fmt.Sprintf("${{ needs.%s.result }}", macID):                 "the macOS job's result",
+		fmt.Sprintf("${{ needs.%s.outputs.%s }}", decideID, outName): "the decide job's output",
+	}
+
+	exprVars := map[string]string{}
+
+	for name, value := range envValues {
+		value = unquoteYAMLScalar(strings.TrimSpace(value))
+
+		desc, ok := wantExprs[value]
+		if !ok {
+			t.Errorf("line %d: the %s job's step env: %s is %q, want %q, %q or %q", step.num, aggregateID, name, value,
+				fmt.Sprintf("${{ needs.%s.result }}", decideID),
+				fmt.Sprintf("${{ needs.%s.result }}", macID),
+				fmt.Sprintf("${{ needs.%s.outputs.%s }}", decideID, outName))
+
+			continue
+		}
+
+		if other, dup := exprVars[value]; dup {
+			t.Errorf("line %d: the %s job's step env: reads %s twice (%s and %s), want once", step.num, aggregateID, desc, other, name)
+		}
+
+		exprVars[value] = name
+	}
+
+	for expr, desc := range wantExprs {
+		if _, ok := exprVars[expr]; !ok {
+			t.Errorf("line %d: the %s job's step env: holds no variable reading %s (%s)", step.num, aggregateID, expr, desc)
+		}
+	}
+
+	script, ok, err := ciRunScript(step.lines)
+	if err != nil {
+		t.Fatalf("line %d: the %s job's step run: %v", step.num, aggregateID, err)
+	}
+
+	if !ok {
+		t.Fatalf("line %d: the %s job's step holds no run: script, so it checks nothing", step.num, aggregateID)
+	}
+
+	scriptText := ciScriptText(script)
+	if strings.Contains(scriptText, "${{") {
+		t.Errorf("line %d: the %s job's run: script interpolates ${{ ... }}, want every result passed through env", step.num, aggregateID)
+	}
+
+	if len(exprVars) != len(wantExprs) {
+		t.Fatalf("the %s job's step env: reads %d of %d expressions, so this test cannot run the script for every case", aggregateID, len(exprVars), len(wantExprs))
+	}
+
+	changesVar := exprVars[fmt.Sprintf("${{ needs.%s.result }}", decideID)]
+	macVar := exprVars[fmt.Sprintf("${{ needs.%s.result }}", macID)]
+	makeVar := exprVars[fmt.Sprintf("${{ needs.%s.outputs.%s }}", decideID, outName)]
+
+	type aggregateCase struct {
+		name          string
+		changesResult string
+		macResult     string
+		decideOutput  string
+		wantPass      bool
+	}
+
+	for _, tc := range []aggregateCase{
+		{
+			name:          "a failed decide job fails Make 3.81",
+			changesResult: "failure",
+			macResult:     "success",
+			decideOutput:  "true",
+			wantPass:      false,
+		},
+		{
+			name:          "a failed decide job with decide false and a skipped macOS job fails Make 3.81",
+			changesResult: "failure",
+			macResult:     "skipped",
+			decideOutput:  "false",
+			wantPass:      false,
+		},
+		{
+			name:          "decide false and a skipped macOS job passes Make 3.81",
+			changesResult: "success",
+			macResult:     "skipped",
+			decideOutput:  "false",
+			wantPass:      true,
+		},
+		{
+			name:          "decide true and a successful macOS job passes Make 3.81",
+			changesResult: "success",
+			macResult:     "success",
+			decideOutput:  "true",
+			wantPass:      true,
+		},
+		{
+			name:          "decide true and a skipped macOS job fails Make 3.81",
+			changesResult: "success",
+			macResult:     "skipped",
+			decideOutput:  "true",
+			wantPass:      false,
+		},
+		{
+			name:          "decide true and a failed macOS job fails Make 3.81",
+			changesResult: "success",
+			macResult:     "failure",
+			decideOutput:  "true",
+			wantPass:      false,
+		},
+		{
+			name:          "decide true and a cancelled macOS job fails Make 3.81",
+			changesResult: "success",
+			macResult:     "cancelled",
+			decideOutput:  "true",
+			wantPass:      false,
+		},
+		{
+			name:          "decide false and a successful macOS job passes Make 3.81",
+			changesResult: "success",
+			macResult:     "success",
+			decideOutput:  "false",
+			wantPass:      true,
+		},
+		{
+			name:          "decide false and a failed macOS job fails Make 3.81",
+			changesResult: "success",
+			macResult:     "failure",
+			decideOutput:  "false",
+			wantPass:      false,
+		},
+		{
+			name:          "decide false and a cancelled macOS job fails Make 3.81",
+			changesResult: "success",
+			macResult:     "cancelled",
+			decideOutput:  "false",
+			wantPass:      false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			cmd := exec.CommandContext(t.Context(), "bash", "-e", "-c", scriptText)
+			cmd.Dir = t.TempDir()
+			cmd.Env = []string{
+				"PATH=" + os.Getenv("PATH"),
+				"HOME=" + t.TempDir(),
+				changesVar + "=" + tc.changesResult,
+				macVar + "=" + tc.macResult,
+				makeVar + "=" + tc.decideOutput,
+			}
+
+			out, err := cmd.CombinedOutput()
+
+			if tc.wantPass && err != nil {
+				t.Errorf("the %s job's step failed for %q, want it to pass: %v\n%s", aggregateID, tc.name, err, out)
+			}
+
+			if !tc.wantPass && err == nil {
+				t.Errorf("the %s job's step passed for %q, want it to fail:\n%s", aggregateID, tc.name, out)
+			}
+		})
+	}
 }
