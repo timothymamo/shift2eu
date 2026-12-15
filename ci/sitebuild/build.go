@@ -51,9 +51,15 @@ const (
 	pageSource  = "page.js"
 )
 
-// licenseFiles are the files of the module root the bundle carries under the
-// same names: the licence and the NOTICE attribution (issue #495).
-var licenseFiles = []string{"LICENSE", "NOTICE"}
+// licenseFiles are the files of the module the bundle carries under the same
+// paths: the licence and the NOTICE attribution at the root (issue #495), and
+// the OFL licences of the PDF report's embedded subset fonts, which the module
+// redistributes in every PDF it writes (PRD #891 milestone 3).
+var licenseFiles = []string{
+	"LICENSE", "NOTICE",
+	"internal/adapter/report/pdfreport/fonts/Arimo-OFL.txt",
+	"internal/adapter/report/pdfreport/fonts/Cousine-OFL.txt",
+}
 
 // scriptsDir holds the committed inventory scripts, relative to the module
 // root: make inventory-scripts writes them there from the inventory guide
@@ -255,7 +261,7 @@ func build(ctx context.Context, opts options) error {
 	// licence and the NOTICE attribution, the module root's files byte for byte
 	// (issue #495).
 	for _, name := range licenseFiles {
-		text, err := readIn(root, name)
+		text, err := readIn(root, filepath.FromSlash(name))
 		if err != nil {
 			return fmt.Errorf("read the module root's %s: %w", name, err)
 		}
@@ -296,7 +302,14 @@ func build(ctx context.Context, opts options) error {
 	slices.SortFunc(files, func(a, b bundleFile) int { return strings.Compare(a.name, b.name) })
 
 	for _, file := range files {
-		if err := os.WriteFile(filepath.Join(opts.out, file.name), file.data, 0o600); err != nil {
+		path := filepath.Join(opts.out, filepath.FromSlash(file.name))
+
+		// The font licences sit in subdirectories (licenseFiles).
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			return fmt.Errorf("create the directory of %s: %w", file.name, err)
+		}
+
+		if err := os.WriteFile(path, file.data, 0o600); err != nil {
 			return fmt.Errorf("write %s: %w", file.name, err)
 		}
 	}

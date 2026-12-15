@@ -11,10 +11,12 @@
 # docs/guide/inventory.md builds an inventory with (issue #178): docs/guide/inventory/<source>.jq for
 # aws, azure and gcp, and exactly the committed inventory scripts beside them (PRD #828):
 # docs/guide/inventory/shift2eu-inventory-aws.sh, docs/guide/inventory/shift2eu-inventory-gcp.sh and
-# docs/guide/inventory/shift2eu-inventory-azure.sh. Any other entry fails the run, so a stray file under
+# docs/guide/inventory/shift2eu-inventory-azure.sh, and the OFL licences of the PDF report's embedded fonts
+# (PRD #891 milestone 3), internal/adapter/report/pdfreport/fonts/Arimo-OFL.txt and .../Cousine-OFL.txt,
+# with their directories. Any other entry fails the run, so a stray file under
 # docs/ (a .jq file there that is not one of the three), or any file under examples/ that is not a known
 # sample (a real inventory committed as examples/<name>/inventory.json), never ships unnoticed. Each
-# archive must hold every sample, jq program and inventory script too. Every entry must be a regular
+# archive must hold every sample, jq program, inventory script and font licence too. Every entry must be a regular
 # file or a directory: a symbolic link, hard link or device fails the run too. Every built platform has
 # one archive, and checksums.txt lists and matches every archive and must pass sha256sum -c in dist/ as
 # a whole.
@@ -109,11 +111,12 @@ sift() {
 }
 
 # check_archive archive own: the archive holds exactly one binary, own (or own.exe), at its root, and
-# otherwise only the root files (root_files: LICENSE, NOTICE, README.md, SECURITY.md), Markdown pages
-# under docs/, the inventory guide's jq programs (guide_programs), its inventory scripts (guide_scripts)
-# and the samples (with their directories, sample_dirs), each a regular file or a directory. No other
-# binary is on that list, so an archive holding one fails too. It must hold every root file, sample, jq
-# program and inventory script. Under examples/ it may hold only the samples: one list, so a file there
+# otherwise only the root files (root_files: LICENSE, NOTICE, README.md, SECURITY.md), the font
+# licences (font_licences, with their directories, font_dirs), Markdown pages under docs/, the inventory
+# guide's jq programs (guide_programs), its inventory scripts (guide_scripts) and the samples (with their
+# directories, sample_dirs), each a regular file or a directory. No other binary is on that list, so an
+# archive holding one fails too. It must hold every root file, font licence, sample, jq program and
+# inventory script. Under examples/ it may hold only the samples: one list, so a file there
 # that is not a known sample fails the run.
 check_archive() {
   local archive="$1" own="$2" list long special owns stray sample
@@ -139,7 +142,7 @@ check_archive() {
   if [ -n "${stray}" ]; then
     problem "${archive}: holds entries outside its allow list:"$'\n'"${stray}"
   fi
-  for sample in "${root_files[@]}" "${samples[@]}" "${guide_programs[@]}" "${guide_scripts[@]}"; do
+  for sample in "${root_files[@]}" "${font_licences[@]}" "${samples[@]}" "${guide_programs[@]}" "${guide_scripts[@]}"; do
     grep -qxF "${sample}" <<<"${list}" \
       || problem "${archive}: does not hold ${sample}, which every archive must ship"
   done
@@ -149,6 +152,15 @@ check_archive() {
 # policy (issue #450) and the NOTICE Apache-2.0 asks a redistribution to carry (issue #493) included,
 # and no other file may sit there.
 root_files=(LICENSE NOTICE README.md SECURITY.md)
+# The OFL licences of the PDF report's embedded subset fonts (PRD #891 milestone 3), at their repository
+# paths: the binary carries the fonts, so every archive must hold each licence, and nothing else under
+# internal/ but their directories (font_dirs).
+font_licences=(
+  internal/adapter/report/pdfreport/fonts/Arimo-OFL.txt
+  internal/adapter/report/pdfreport/fonts/Cousine-OFL.txt
+)
+font_dirs=(internal/ internal/adapter/ internal/adapter/report/ internal/adapter/report/pdfreport/
+  internal/adapter/report/pdfreport/fonts/)
 # The samples docs/guide/try-it.md runs on (issue #188): every archive must hold each of them, and
 # examples/ in an archive may hold nothing else but their directories (sample_dirs), so a new sample is
 # added here as well as to .goreleaser.yaml.
@@ -177,7 +189,8 @@ done
 # The allow list beyond the Markdown pages, one exact path a line, for grep -f: a file, not a process
 # substitution, whose status $? would never see.
 allowed="${work}/allowed-files"
-printf '%s\n' "${root_files[@]}" "${samples[@]}" "${sample_dirs[@]}" "${guide_programs[@]}" "${guide_scripts[@]}" >"${allowed}"
+printf '%s\n' "${root_files[@]}" "${font_licences[@]}" "${font_dirs[@]}" "${samples[@]}" "${sample_dirs[@]}" \
+  "${guide_programs[@]}" "${guide_scripts[@]}" >"${allowed}"
 
 shopt -s nullglob
 cli=("${dist}"/shift2eu_*.tar.gz "${dist}"/shift2eu_*.zip)
@@ -261,4 +274,4 @@ fi
 if [ "${fail}" != 0 ]; then
   exit 1
 fi
-echo "${#cli[@]} CLI archives, one per built platform, each holding exactly its binary, LICENSE, NOTICE, README.md, SECURITY.md, docs/**/*.md, the inventory guide's jq programs and inventory scripts and exactly the samples under examples/, all in checksums.txt with the site's bundle ${site_name}"
+echo "${#cli[@]} CLI archives, one per built platform, each holding exactly its binary, LICENSE, NOTICE, README.md, SECURITY.md, the two font licences, docs/**/*.md, the inventory guide's jq programs and inventory scripts and exactly the samples under examples/, all in checksums.txt with the site's bundle ${site_name}"

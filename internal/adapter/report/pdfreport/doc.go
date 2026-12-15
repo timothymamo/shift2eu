@@ -8,22 +8,36 @@
 // The file is PDF 1.7 (ISO 32000-1), A4 portrait (595 × 842 points), and every
 // byte of it is a line feed or printable ASCII. It holds a catalog, a flat page
 // tree, three font objects, an /Info dictionary whose one entry is the constant
-// /Title "shift2eu migration assessment", one page object and one uncompressed
-// content stream per page, the structure tree root and one structure element
-// object per element of the report's structure (# Structure), then the
-// cross-reference table, whose
-// entries are exactly 20 bytes and end in a space and a line feed, and the
-// trailer with /Size, /Root and /Info only. It holds no date, no /ID, no
-// /Producer, no link, action, JavaScript, form, embedded file or embedded font,
-// and every name in it is a constant of the writer with no '#'.
+// /Title "shift2eu migration assessment", the fonts' three /FontDescriptor
+// objects and three /FontFile2 streams, the catalog's /Metadata stream, one
+// page object and one uncompressed content stream per page, the structure tree
+// root and one structure element object per element of the report's structure
+// (# Structure), then the cross-reference table, whose entries are exactly 20
+// bytes and end in a space and a line feed, and the trailer with /Size, /Root
+// and /Info only. It holds no date, no /ID, no /Producer, no link, action,
+// JavaScript, form or embedded file, and every name in it is a constant of the
+// writer with no '#'.
 //
-// Text uses three of the PDF's standard core fonts with /WinAnsiEncoding:
-// Helvetica for the report's own words, Helvetica-Bold for headings, table
-// header cells, badge words, tile figures and the banner's eyebrow, heading
-// and address, and Courier for every value from the inventory, a catalog, the
-// report metadata or the version line. Lines are wrapped with the fonts'
-// standard character widths; all layout arithmetic is integer, in thousandths
-// of a point, so the bytes are the same on every release target.
+// Text uses three fonts with /WinAnsiEncoding, each embedded as a TrueType
+// subset of exactly the 216 characters the escaper keeps (PRD #891 milestone
+// 3, fontdata_generated.go, made by make pdf-fonts; their SIL OFL 1.1 licences
+// are under fonts/): Arimo Regular (/F1) for the report's own words, Arimo
+// Bold (/F2) for headings, table header cells, badge words, tile figures and
+// the banner's eyebrow, heading and address, and Cousine Regular (/F3) for
+// every value from the inventory, a catalog, the report metadata or the version
+// line. Arimo and Cousine are metric-compatible with Helvetica, Helvetica-Bold
+// and Courier. Each font program is the generated constant, already deflated
+// and ASCII85-encoded, copied verbatim into a /FontFile2 stream with /Filter
+// [/ASCII85Decode /FlateDecode]: the writer runs no compressor, and these are
+// the only filtered streams. Lines are wrapped with the embedded fonts' own
+// advance widths, the /Widths each font dictionary holds; all layout
+// arithmetic is integer, in thousandths of a point, so the bytes are the same
+// on every release target.
+//
+// The catalog's /Metadata stream is one constant, uncompressed XMP packet: the
+// dc:title, equal to the /Info /Title, and the PDF/UA-1 identification
+// pdfuaid:part 1, with no date. With the fonts embedded the PDF passes every
+// PDF/UA-1 rule the pinned veraPDF checks (make test-pdfua, ADR 0058).
 //
 // A content stream holds its shapes inside q and Q and one /Artifact BMC ...
 // EMC sequence, then one text object of runs in marked-content sequences, and
@@ -82,7 +96,7 @@
 // # Values
 //
 // Every value is escaped twice. escapeValue first turns it into the text the
-// PDF shows: every character the core fonts show through WinAnsiEncoding is
+// PDF shows: every character the embedded fonts show through WinAnsiEncoding is
 // kept (printable ASCII, the 27 characters of 0x80 to 0x9F and the Latin-1
 // Supplement from U+00A1, except U+00AD), a backslash is doubled, every other
 // rune is written as \u and four lowercase hex digits or \U and eight, and

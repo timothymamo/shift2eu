@@ -25,7 +25,10 @@
 // embedded, base64-encoded, in the one fixed template
 // globalThis.__shift2euModule="<base64>"; and one newline; LICENSE and NOTICE,
 // the module root's files byte for byte (Apache-2.0 section 4, issue #495),
-// never those of -site; shift2eu-inventory-aws.sh, shift2eu-inventory-gcp.sh
+// never those of -site; internal/adapter/report/pdfreport/fonts/Arimo-OFL.txt
+// and .../Cousine-OFL.txt, the OFL licences of the PDF report's embedded
+// subset fonts, byte for byte at their repository paths (PRD #891 milestone
+// 3); shift2eu-inventory-aws.sh, shift2eu-inventory-gcp.sh
 // and shift2eu-inventory-azure.sh, the committed inventory scripts of
 // docs/guide/inventory/ byte for byte under their own names, not
 // content-addressed, since a visitor saves them by name from the inventory

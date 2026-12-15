@@ -21,15 +21,41 @@ const (
 	pageHeight = 842
 )
 
-// The fixed object numbers. Each page then takes two objects, the page and its
-// content stream, from firstPageObject on.
+// The fixed object numbers. Each font takes three objects, its font
+// dictionary, its /FontDescriptor and its /FontFile2 stream, each run in the
+// order of fonts. Each page then takes two objects, the page and its content
+// stream, from firstPageObject on.
 const (
-	catalogObject   = 1
-	pagesObject     = 2
-	firstFontObject = 3 // one object per font, in the order of fonts
-	infoObject      = 6
-	firstPageObject = 7
+	catalogObject             = 1
+	pagesObject               = 2
+	firstFontObject           = 3
+	infoObject                = 6
+	firstFontDescriptorObject = 7
+	firstFontFileObject       = 10
+	metadataObject            = 13
+	firstPageObject           = 14
 )
+
+// xmpMetadata is the catalog's /Metadata stream: one constant XMP packet, in
+// printable ASCII and line feeds, holding the document's title, the same as the
+// /Info /Title, and its PDF/UA-1 identification (ISO 14289-1, 5), with no date
+// or time so the bytes never change.
+const xmpMetadata = `<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">
+   <dc:title>
+    <rdf:Alt>
+     <rdf:li xml:lang="x-default">` + infoTitle + `</rdf:li>
+    </rdf:Alt>
+   </dc:title>
+  </rdf:Description>
+  <rdf:Description rdf:about="" xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/">
+   <pdfuaid:part>1</pdfuaid:part>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>
+<?xpacket end="r"?>`
 
 // textRun is one Tj: text, already escaped where it is a value, drawn in font
 // at size points and in colour with its baseline starting at x, y (points). It
@@ -125,10 +151,43 @@ func (f *pdfFile) object(num int, body string) {
 
 // stream writes object num as a stream holding data, with its exact /Length.
 func (f *pdfFile) stream(num int, data string) {
+	f.streamWith(num, "", data)
+}
+
+// streamWith writes object num as a stream holding data, its dictionary the
+// entries given, each with a leading space, then its exact /Length.
+func (f *pdfFile) streamWith(num int, entries, data string) {
 	f.offsets = append(f.offsets, f.b.Len())
-	f.b.WriteString(strconv.Itoa(num) + " 0 obj\n<< /Length " + strconv.Itoa(len(data)) + " >>\nstream\n")
+	f.b.WriteString(strconv.Itoa(num) + " 0 obj\n<<" + entries + " /Length " + strconv.Itoa(len(data)) + " >>\nstream\n")
 	f.b.WriteString(data)
 	f.b.WriteString("\nendstream\nendobj\n")
+}
+
+// fontDict returns the TrueType font dictionary of p: WinAnsiEncoding, the
+// widths of the bytes 0x20 to 0xFF, and its /FontDescriptor, object desc.
+func fontDict(p *fontProgram, desc int) string {
+	widths := make([]string, 0, len(p.widths))
+	for _, width := range p.widths {
+		widths = append(widths, strconv.Itoa(width))
+	}
+
+	return "<< /Type /Font /Subtype /TrueType /BaseFont /" + p.baseFont + " /Encoding /WinAnsiEncoding" +
+		" /FirstChar 32 /LastChar 255 /Widths [" + strings.Join(widths, " ") + "] /FontDescriptor " + ref(desc) + " >>"
+}
+
+// fontDescriptor returns the /FontDescriptor dictionary of p, its font program
+// the /FontFile2 stream, object file.
+func fontDescriptor(p *fontProgram, file int) string {
+	bbox := make([]string, 0, len(p.fontBBox))
+	for _, n := range p.fontBBox {
+		bbox = append(bbox, strconv.Itoa(n))
+	}
+
+	return "<< /Type /FontDescriptor /FontName /" + p.baseFont + " /Flags " + strconv.Itoa(p.flags) +
+		" /FontBBox [" + strings.Join(bbox, " ") + "] /ItalicAngle " + strconv.Itoa(p.italicAngle) +
+		" /Ascent " + strconv.Itoa(p.ascent) + " /Descent " + strconv.Itoa(p.descent) +
+		" /CapHeight " + strconv.Itoa(p.capHeight) + " /XHeight " + strconv.Itoa(p.xHeight) +
+		" /StemV " + strconv.Itoa(p.stemV) + " /FontFile2 " + ref(file) + " >>"
 }
 
 // The catalog's constant keys of the tagged PDF (PRD #891): the file is tagged,
@@ -141,7 +200,8 @@ const (
 )
 
 // writeFile returns the whole PDF of pages: the header, the catalog, the page
-// tree, the three fonts, the info dictionary, each page and its content stream,
+// tree, the three fonts, the info dictionary, the fonts' descriptors and
+// programs, the XMP metadata, each page and its content stream,
 // the structure tree root and its elements, the cross-reference table with its
 // 20-byte entries, the trailer and the end-of-file marker. Every byte is a line
 // feed or printable ASCII.
@@ -160,7 +220,7 @@ func writeFile(pages []*page) string {
 	f.b.WriteString(fileHeader)
 
 	f.object(catalogObject, "<< /Type /Catalog /Pages "+ref(pagesObject)+" "+markInfo+" "+documentLanguage+
-		" /StructTreeRoot "+ref(tree.rootObject)+" "+viewerPreferences+" >>")
+		" /Metadata "+ref(metadataObject)+" /StructTreeRoot "+ref(tree.rootObject)+" "+viewerPreferences+" >>")
 
 	kids := make([]string, 0, len(pages))
 	for i := range pages {
@@ -170,15 +230,28 @@ func writeFile(pages []*page) string {
 	f.object(pagesObject, "<< /Type /Pages /Kids ["+strings.Join(kids, " ")+"] /Count "+strconv.Itoa(len(pages))+" >>")
 
 	for i, entry := range fonts {
-		f.object(firstFontObject+i, "<< /Type /Font /Subtype /Type1 /BaseFont /"+entry.name+
-			" /Encoding /WinAnsiEncoding >>")
+		f.object(firstFontObject+i, fontDict(entry.program(), firstFontDescriptorObject+i))
 	}
 
 	f.object(infoObject, "<< /Title "+pdfString(infoTitle)+" >>")
 
+	for i, entry := range fonts {
+		f.object(firstFontDescriptorObject+i, fontDescriptor(entry.program(), firstFontFileObject+i))
+	}
+
+	// The font program is the generated constant, copied verbatim: the writer
+	// runs no compressor (PRD #891, Fonts).
+	for i, entry := range fonts {
+		p := entry.program()
+		f.streamWith(firstFontFileObject+i, " /Length1 "+strconv.Itoa(p.length1)+
+			" /Filter [/ASCII85Decode /FlateDecode]", p.fontFile)
+	}
+
+	f.streamWith(metadataObject, " /Type /Metadata /Subtype /XML", xmpMetadata)
+
 	fontResources := make([]string, 0, len(fonts))
 	for i, entry := range fonts {
-		fontResources = append(fontResources, "/"+entry.font.resourceName()+" "+ref(firstFontObject+i))
+		fontResources = append(fontResources, "/"+entry.resourceName()+" "+ref(firstFontObject+i))
 	}
 
 	resources := "/Resources << /Font << " + strings.Join(fontResources, " ") + " >> >>"
