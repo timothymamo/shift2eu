@@ -158,7 +158,7 @@ var cliNoEnvOrProcessAllowed = []rootName{
 // want comment, so an allow entry lost in the rewrite fails here.
 //
 // make lint runs this probe with SHIFT2EU_LINT_PROBES=require on the host, and
-// every entry of CI's lint-target matrix runs the step that sets it.
+// CI's lint-rules job runs the step that sets it.
 func TestCLIImportsProbe(t *testing.T) {
 	t.Parallel()
 

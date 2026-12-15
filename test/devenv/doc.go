@@ -152,8 +152,15 @@
 // (make_test.go, issue #314), make when it is unset, so the suite can run under
 // the Mac's /usr/bin/make, GNU Make 3.81, which reads some recipes differently
 // from the make 4.x of the VM and CI (issue #437). The make-381 job of
-// .github/workflows/ci.yml runs the package on macOS with it set to
-// /usr/bin/make and SHIFT2EU_TEST_MAKE_VERSION=3.81; with that variable set,
+// .github/workflows/make381.yml runs the package on macOS with it set to
+// /usr/bin/make and SHIFT2EU_TEST_MAKE_VERSION=3.81 when a change touches a
+// make path, and on a weekly schedule whatever changed (issue #1009). The make
+// paths: a file named makefile or GNUmakefile in any case, or ending in .mk,
+// anywhere in the tree; anything under mk/, test/devenv/ or dev/;
+// infra/tofu.yaml, anything under infra/site/, go.mod and make381.yml itself.
+// The workflow's Make 3.81 job gathers the outcome into one check: it fails
+// unless the decide job succeeded and the macOS job succeeded or was skipped
+// because the decision was make=false. With SHIFT2EU_TEST_MAKE_VERSION set,
 // TestTestMakeIsTheVersionNamed checks that make --version reports that release
 // and, for 3.81, that a # line inside a continued recipe ends the recipe there,
 // as on the Mac. Without it the test skips. Every make run of runMakeIn goes

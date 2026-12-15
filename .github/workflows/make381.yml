@@ -1,0 +1,216 @@
+name: Make 3.81
+
+# test/devenv under GNU Make 3.81 (issues #314 and #1009): the maintainer's Mac runs the Makefile with
+# /usr/bin/make, GNU Make 3.81, which ends a recipe at a # line inside a continued command where make 4.x,
+# CI's Test job's, runs on (issue #437). A macOS runner's /usr/bin/make is that same make, so nothing is
+# built or pinned. The job moved out of ci.yml (issue #1009): it waited on a macOS runner on every pull
+# request, and about a third of its runs were cancelled with none assigned. It now runs only when it
+# matters, and it is no required check of the Protect main ruleset.
+#
+# A decide job on ubuntu-latest asks first whether the change touches a make path: a makefile,
+# GNUmakefile (any case) or *.mk anywhere, mk/, test/devenv/, dev/, infra/tofu.yaml, infra/site/, go.mod
+# or this file; the macOS job runs only when it says so, so no macOS runner is requested for any other
+# change. The Make 3.81 job gathers both into one result. The weekly schedule runs it whatever changed,
+# so a macOS runner image that drifts from 3.81 shows within a week. A workflow of its own, not a
+# schedule: on ci.yml, which would run every CI job weekly or need an if: on each of them
+# (test/architecture's make381_test.go holds this shape).
+#
+# pull_request, never pull_request_target: the jobs run the pull request's own code with a read-only
+# GITHUB_TOKEN, no secret and no environment, as ci.yml does.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # Mondays at 04:17 UTC.
+    - cron: "17 4 * * 1"
+
+permissions:
+  contents: read
+
+# A newer push to a pull request cancels its superseded run; a run on main is never cancelled. With
+# cancel-in-progress false, though, a run on main still waiting for the running one is replaced by a
+# newer push's, so a middle push's range may get no run on main: its pull request and the weekly run
+# cover it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    name: Decide whether this change touches the Makefile
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      make: ${{ steps.changes.outputs.make }}
+    steps:
+      # The whole history: a push to main diffs the pushed range, whose before may be any number of
+      # commits back.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # Writes make=false only when the change provably touches none of the make paths; make=true or a
+      # failed step otherwise, and a failed step skips the macOS job, so its red decide job shows. As
+      # claude-code-pin.yml's changes step: for a pull request HEAD must be the merge commit whose second
+      # parent is the event's head, so HEAD^1 is main and git diff HEAD^1 HEAD is what the merge changes.
+      # For a push to main the pushed range before..after is diffed, after being HEAD; a before that is
+      # missing, all zeros (a new branch) or no commit of the history (a force push) runs the job. Any
+      # other event, the schedule among them, runs it. The event and the range come from the
+      # environment, so no expression is spliced into the script.
+      - name: Decide whether this change touches the make paths
+        id: changes
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+        run: |
+          set -euo pipefail
+          # Fail closed: every path but the last line writes make=true or fails the step.
+          case "${GITHUB_EVENT_NAME:-}" in
+            pull_request)
+              # HEAD must be the pull request's merge commit: itself and exactly two parents.
+              read -r -a commits <<< "$(git rev-list --parents -n 1 HEAD)"
+              if [ "${#commits[@]}" -ne 3 ]; then
+                echo "HEAD is no merge commit with two parents: running the make 3.81 job."
+                echo "make=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              # A bare assignment, so a missing event file or a failing jq fails the step.
+              head="$(jq -er .pull_request.head.sha "$GITHUB_EVENT_PATH")"
+              if [ "${commits[2]}" != "$head" ]; then
+                echo "HEAD's second parent is not the pull request's head: running the make 3.81 job."
+                echo "make=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              base="${commits[1]}"
+              ;;
+            push)
+              before="${BEFORE:-}"
+              after="${AFTER:-}"
+              if ! [[ "$before" =~ ^[0-9a-f]{40}$ ]] || [[ "$before" =~ ^0+$ ]]; then
+                echo "The push names no earlier commit: running the make 3.81 job."
+                echo "make=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              if [ "$after" != "$(git rev-parse HEAD)" ]; then
+                echo "HEAD is not the pushed commit: running the make 3.81 job."
+                echo "make=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              if ! git cat-file -e "${before}^{commit}" 2> /dev/null; then
+                echo "The push's earlier commit is not in the history: running the make 3.81 job."
+                echo "make=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              base="$before"
+              ;;
+            *)
+              echo "Event ${GITHUB_EVENT_NAME:-unset}: running the make 3.81 job."
+              echo "make=true" >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+          esac
+          # The diff goes to a file first, so a failing git diff fails the step (set -e) instead of
+          # handing the loop an empty list. The file lives in the checkout's git directory, which the
+          # runner discards with the checkout.
+          changed="$(git rev-parse --absolute-git-dir)/make381-changes"
+          git diff --no-renames --name-only -z "$base" HEAD > "$changed"
+          # NUL-separated names: no quote or newline in a name can hide a path, and --no-renames lists
+          # the old path of a rename too. In a case pattern * crosses /, so the directory patterns match
+          # nested files too. A file make reads by itself, makefile, GNUmakefile or Makefile in any case,
+          # or an included *.mk, matches anywhere in the tree, its last component compared in lower case.
+          # The directory and file patterns are compared in lower case too: on the maintainer's
+          # case-insensitive APFS, Dev/tofu.sh is dev/tofu.sh. test/devenv runs the dev/ scripts and
+          # reads infra/tofu.yaml, infra/site/ and go.mod. The script runs under bash 3.2 too (macOS
+          # /bin/bash, where make381_test.go runs it), which has no ${path,,}: tr lowercases ASCII
+          # letters, LC_ALL=C so no byte of a name is an illegal sequence, and the trailing . keeps a
+          # newline that ends a name from being stripped by the command substitution.
+          while IFS= read -r -d '' path || [ -n "$path" ]; do
+            lower="$(printf '%s.' "$path" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+            lower="${lower%.}"
+            matched=false
+            case "${lower##*/}" in
+              makefile | gnumakefile | *.mk) matched=true ;;
+            esac
+            case "$lower" in
+              mk/* | test/devenv/* | dev/* | infra/tofu.yaml | infra/site/* | go.mod | .github/workflows/make381.yml)
+                matched=true
+                ;;
+            esac
+            if [ "$matched" = true ]; then
+              # %q prints the name on one line, so a newline in it cannot start a workflow command.
+              printf 'This change touches %q: running the make 3.81 job.\n' "$path"
+              echo "make=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done < "$changed"
+          echo "No make path changed: the make 3.81 job is skipped and no macOS runner is requested."
+          echo "make=false" >> "$GITHUB_OUTPUT"
+
+  # SHIFT2EU_TEST_MAKE points the package's make at /usr/bin/make, and SHIFT2EU_TEST_MAKE_VERSION has
+  # TestTestMakeIsTheVersionNamed check that it reports 3.81 and reads that recipe as 3.81 does. Fakes only,
+  # as in make test: no network beyond Go's module fetches, no credential. actions/setup-go exports
+  # GOTOOLCHAIN=local after installing go.mod's go line, as for the other jobs. The job keeps the name it
+  # had in ci.yml, "Makefile tests under make 3.81", but is no required check any more (issue #1009):
+  # the Make 3.81 job below is the one check of this workflow a ruleset could require. The host targets moved to agents-host
+  # (issue #916); the Makefile this repository keeps is still read by the Mac's make 3.81 when the
+  # maintainer runs it there, so its tests still run under it.
+  make-381:
+    name: Makefile tests under make 3.81
+    needs: [changes]
+    if: needs.changes.outputs.make == 'true'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # cache: false, as on every setup-go step of every workflow (issue #627, ADR 0040): a macOS entry
+      # would only take up the repository's cache quota.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: test/devenv with /usr/bin/make
+        env:
+          SHIFT2EU_TEST_MAKE: /usr/bin/make
+          SHIFT2EU_TEST_MAKE_VERSION: "3.81"
+        # -timeout 25m, below the job's 30: each make run is bounded at 2 min, so a real hang fails fast, and
+        # the package timeout only has to cover a slow but healthy run, up to 7m52 on the 3-vCPU macOS runner,
+        # too close to go test's default 10m (issue #512).
+        run: go test -race -count=1 -timeout 25m ./test/devenv/...
+
+  # The one result of this workflow, as ci.yml's Lint gathers its jobs. A job skipped by its own if:
+  # reports success, and a failed decide job skips the macOS job, so neither job alone shows every
+  # failure. This one runs unless the run was cancelled and passes only when the decide job succeeded
+  # and the macOS job succeeded, or was skipped because the decide job wrote exactly make=false. It is
+  # no required check yet: the maintainer decides whether the Protect main ruleset requires it. The
+  # results come through env, so no expression is spliced into the script.
+  make-381-result:
+    name: Make 3.81
+    needs: [changes, make-381]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the decide and make 3.81 results
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          MAKE381_RESULT: ${{ needs.make-381.result }}
+          MAKE_DECISION: ${{ needs.changes.outputs.make }}
+        run: |
+          set -euo pipefail
+          if [ "$CHANGES_RESULT" != "success" ]; then
+            echo "The decide job's result is ${CHANGES_RESULT}, want success." >&2
+            exit 1
+          fi
+          if [ "$MAKE381_RESULT" = "success" ]; then
+            echo "The make 3.81 job passed."
+            exit 0
+          fi
+          if [ "$MAKE381_RESULT" = "skipped" ] && [ "$MAKE_DECISION" = "false" ]; then
+            echo "No make path changed: the make 3.81 job was skipped."
+            exit 0
+          fi
+          echo "The make 3.81 job's result is ${MAKE381_RESULT} with make=${MAKE_DECISION}, want success, or skipped with make=false." >&2
+          exit 1

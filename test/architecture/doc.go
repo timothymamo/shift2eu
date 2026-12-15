@@ -24,7 +24,8 @@
 // lint-target matrix and the Lint aggregator of .github/workflows/ci.yml as a
 // closed schema, pins the golangci-lint step to make lint's build settings and
 // the aggregator's script whole, and compares the matrix with .goreleaser.yaml.
-// The aggregator needs exactly lint-target and lint-shell: ci.yml holds no
+// The aggregator needs exactly lint-target, lint-shell and the one job that
+// runs test/lint (TestCILintProbesRunOnce, issue #1009): ci.yml holds no
 // co-author job since issue #723, the co-author check being coauthor-trailers.yml's
 // Co-author trailers (base), required on its own (ADR 0050).
 //

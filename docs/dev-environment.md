@@ -2455,6 +2455,22 @@ directory, `~/go/pkg/mod`, `~/.cache/go-build`, `~/.gitconfig`, `~/.config/git`,
 `~/.local/lib/node_modules` (issue #958; the real boundary for the agents' own programs is agents-host), through a link to one too, a dangling link included, one inside a
 directory reached through a link too (a guarded directory that cannot be resolved is read as written), and
 through a hard link to one of those files,
+a branch delete, move, copy or force (`git branch -d`, `-D`, `-m`, `-c`, `-f` and their long and abbreviated
+forms), `git update-ref`, `git symbolic-ref`, a `git worktree` write (`git worktree list` stays allowed),
+`git prune`, `git gc`, `git remote prune`, `remove`, `rm`, `rename`, `set-head` or `set-branches`,
+`git reflog expire` or `delete`, a branch deleted through `git push` (`--delete`, a `:x` refspec), a
+`--mirror` or `--prune` push, a push to a local path (`--repo=.` too), `git fetch` into a ref,
+`git switch -C` or `git checkout -B`, a `-p`, `-P` or `--prune` of `fetch`, `pull` or `remote update`,
+`git tag -d`, `-f` or `--force`, `git stash drop`, `clear`, `pop` or `branch` (`git stash apply <sha>` stays
+allowed), `git repack`, `maintenance`, `pack-refs`, `prune-packed`, `filter-branch`, `send-pack`, `fast-import` and
+`replace`, a `git -c` or `--config-env` of an `alias.*`, `include.*` or `includeIf.*` key, an assignment to
+`GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT` or `GIT_CONFIG_KEY_<n>`, `HOME=` before a `git` word, and
+`make worktree` (`gmake` too), each with quotes, backslashes or `$'...'` inside its words too
+(`git br''anch -D x`, `git branch $'-D' x`, `git ''$'gc'`), an option word of git's own opening with a quote, a
+backslash or `$` before its dash or holding a quote or a backslash anywhere up to its first `=` (anywhere in a word
+with no `=`: `git '-C' /w ...`, `git -c'' ...`, `git -C"$W" status`), and, after `branch`, `push`, `fetch`, `pull`,
+`tag`, `switch`, `checkout` or `stash`, an option word of that kind (`git branch -q''D x`,
+`git push origin --d''elete x`), which the shared list now refuses for the tester too (issue #1021),
 and a file tool call on a path
 under `/proc` or `~/.config/dot-agent-deck`, or naming `daemon.env` or that directory
 ([ADR 0044](adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)). That refusal

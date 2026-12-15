@@ -2844,3 +2844,183 @@ agents-host's.
 The refusal, its lists and the wrapper's checks are unchanged, and the earlier amendments' limits (lexical
 patterns, a program pi writes gets past them) still describe the refusal; what those amendments say about the
 files a program of the tester's could read was the state before this amendment. The decision stands.
+
+## Amendment (2026-12-15, issue #1021): the tester's branch, ref, worktree and prune refusals
+
+The sandbox amendment above leaves the workspace share writable, the main checkout's `.git` included, so a tester
+that followed an instruction embedded in text it read could delete a branch every unit shares (`git branch -D`) or
+prune the worktrees (`git worktree prune`). `reviewerPatterns` refused these writes for the reviewer since issue
+#784; `patterns`, the list both roles read, did not, and only the tester's prompt and CLAUDE.md rules 4 and 8 kept
+the tester away. There have been no incidents. The tester commits and pushes its own branch, but it never needs to
+delete, move, copy or force a branch, write another ref directly, or add, remove or prune a worktree.
+
+Three patterns are appended to `patterns`, as `patterns[82]` to `patterns[84]`, so every earlier index stays as cited
+above (the shape check's exceptions name `patterns[5]`, `[9]`, `[37]` and `[43]` by index). All three reuse the
+pieces of `reviewerPatterns[0]` and `[4]`: the boundary before the command word, an optional path, quotes or
+backslashes between the letters of `git` and `make`, git's own options with an optional operand (`-C <dir>`,
+`-c k=v`, `--git-dir=.git`) bounded at eight, and git's dashed programs (`git-branch`, a git-core path,
+`$(git --exec-path)/git-branch`). Unlike the reviewer's prefix, an option word and its operand are read as bash
+reads a word: plain text mixed with up to eight quoted strings (blanks inside them too) and backslash escapes
+(`git -C "/a b" branch -D x`, `-C ../"a b"`, `-C a\ b`, `-C '/a'/'b c'`, `--work-tree="/a b"`), so the word after
+them is read as the verb. An option word or operand ends at a blank, `;`, `&`, `|`, `(`, `)`, `<`, `>` or a
+backtick, so `git remote -v|grep 'origin'` is the read it looks like. `reviewerPatterns` is unchanged, and so is the extension. All three pass the shape check with no new
+exception (the list keeps its eight), and the answers of `TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes`
+are unchanged.
+
+Quoting is read inside every refused word, not only around it (the review of the tester's second table): bash removes
+quotes and backslashes before git or make reads the word, so `git br''anch`, `git 'bran'ch`, `git br\anch`,
+`git "update-"ref`, `git g''c`, `git stash dr''op`, `git work''tree prune` and `make work''tree` are the plain
+words. Every letter of a refused verb, subcommand, target and option name is therefore followed by a run of quotes,
+backslashes and `$` (`[$'"\\]*`), and each such word after `git` may open with any run of `$`, quotes and
+backslashes (`make`'s target with `$` and a run of quotes), so ANSI-C quoting
+(`git branch $'-D' x`, `git worktree $'prune'`, `git ''$'gc'`, `git $''$'gc'`, `git branch ''$'-D' x`,
+`make $'worktree'`) and empty quotes before or after a dash
+(`git branch -''D x`, `-""D`, `""-D`, `--''delete`, `git push origin -''-delete x`, `git push origin '':x`,
+`git switch -''C`, `git checkout -''B`, `git tag -''d`) read as the plain spelling too. The runs are unbounded, as the
+`git` and `make` words' already were; each run stands between two mandatory letters, so the shape check reads no
+new finding. The quoted options and values the tester writes stay allowed, since a refused word must stand where git
+reads its verb or option: `git log -S'x'`, `git log --format='%h %s'`, `git -C "/w/.worktrees/fix-1-x" status`,
+`git -C "/a b" log --oneline`, `git commit -m "remove the gc step"`.
+
+- `patterns[82]`: `git` and then, the verb or subcommand quoted or escaped as a whole or inside (`git 'gc'`,
+  `git "update-ref"`, `git worktree 'prune'`, `git sym''bolic-ref`):
+  - `update-ref`, `symbolic-ref`, `prune` and `gc`, in any form;
+  - `worktree` `add`, `remove`, `prune`, `move`, `repair`, `lock` and `unlock`; `remote` `prune`, `remove`, `rm`,
+    `rename`, `set-head` and `set-branches` (the review's rows: each rewrites or deletes the remote's tracking refs
+    or its configuration); and `reflog expire` and `delete`, behind up to eight options of the group word;
+  - after `worktree`, `remote` or `reflog`, any word of letters and dashes holding a quote or a backslash, or
+    opening with `$` (`git worktree a''dd`, `git worktree \add`), the arm `reviewerPatterns[0]` reads them with;
+  - `branch`, up to eight words of any kind (options, their values, names), then a word that is a short cluster
+    holding `d`, `D`, `m`, `M`, `c`, `C` or `f` (`-d`, `-D`, `-df`, `-M`) or a long option that git reads as
+    `--delete`, `--move`, `--copy` or `--force` (`--d...`, `--mo...`, `--cop...`, `--forc...`: the shortest
+    prefixes git does not read as another option of `git branch`), with quotes, backslashes and `$` around and
+    between the dashes (`git "branch" "-D" x`, `git branch -\D x`, `git branch --'delete' x`, `git branch $'-D' x`).
+    Unlike the reviewer's branch arm it leaves the creation of a branch and the upstream options (`-t`, `-u`,
+    `--set-upstream-to`, `--edit-description`) to the tester; the issue names the delete, move, copy and force
+    options only.
+- `patterns[83]`: `make` or `gmake` (spelled as `reviewerPatterns[4]` reads `make`), an optional run of up to 512
+  characters of options and variables (`make -C dir worktree`, `make BRANCH=x worktree`), then the target
+  `worktree`, quoted as a whole or inside (`make "work"tree`, `make w''orktree`, `make $'worktree'`), followed by a
+  blank, a separator, a quote or the end. `make git-hooks` and every other target stay allowed. This supersedes the
+  issue #999 amendment's sentence that leaves `make worktree` allowed: `make worktree` is now refused for both
+  roles, the tester through `patterns[83]` and the reviewer through `reviewerPatterns[4]`, as before.
+- `patterns[84]`, added after the audit of the tester's first table (its rows M1, M2, L1 to L8) and widened after
+  the review of its second: the other ways the same refs are deleted or rewritten, behind the same `git` prefix:
+  - `prune-packed`, `repack`, `maintenance` and `pack-refs`, in any form, and `stash drop` and `stash clear`;
+  - `fetch` with a `<src>:<dst>` refspec, the arm `reviewerPatterns[0]` reads it with (`git fetch origin
+    main:main`, `git fetch . +HEAD:refs/heads/main`; a `:` followed by `/`, a URL's, stays allowed);
+  - `tag`, up to eight words, then `-d` in a short cluster or `--d...`;
+  - `push`, up to eight words, then a delete refspec (`:x`, `+:x`, `'':x`), `-d` in a short cluster, `--de...`
+    (`--dry-run` stays allowed), `--mi...` (`--mirror`, which deletes every remote ref the local repository does
+    not have) or `--pru...` (`--prune`; `--progress` and `--porcelain` stay allowed); `push` behind up to eight
+    options to a local path, a word opening with `.`, `/` or `file:` (`git push . HEAD:refs/heads/main`,
+    `git push ./ HEAD:x`, `git push /w/.git :x`), since a push into the shared clone writes its branches directly;
+    and `push` with `--repo` (or an abbreviation, `--rep...`) whose value, after `=` or a blank, opens with `.`,
+    `/` or `file:` (`git push --repo=. HEAD:refs/heads/main`), the same local push behind an option;
+  - `switch` or `checkout`, up to eight words, then `-C` or `-B` in a short cluster or `--force-c...`
+    (`git switch -c x` and `git checkout -b x` stay allowed);
+  - `fetch`, `pull` or `remote` (`remote update`), up to eight words, then `-p` or `-P` in a short cluster or
+    `--pru...` (`--prune`, `--prune-tags`), which delete the remote-tracking refs or the tags the remote no longer
+    has (`--progress` stays allowed);
+  - git's `-c` or `--config-env` (`=` or a blank after it) naming an `alias.` key, in any case and with quotes
+    inside (`git -c alias.x='branch -D' x`, `git -c ALIAS.x='gc' x`, `git -c 'alias.x=gc' x`,
+    `git --config-env=alias.x=V x`), the alias piece of `reviewerPatterns[0]`: an alias runs any verb under a
+    name no pattern reads. `git -c core.pager=cat log` and `git -c color.ui=never diff` stay allowed.
+
+The second review round (reviewer and auditor) found the quoting above read only where a pattern named a letter, so a
+quote inside an option cluster or a long option's prefix (`git branch -q''D x`, `--m''ove`, `git push -q''d`,
+`git fetch -q''P`, `git push --re''po=.`), a quoted option word of git's own (`git '-C' /w branch -D x`,
+`git -c'' alias.x=gc x`, `git '--config-env' alias.x=V x`) and a partly quoted operand (`git -C ../"a b" branch -D
+x`) still reached the write. Rather than weave every letter of every cluster, two general rules and one widened
+prefix close them, and two patterns are appended, `patterns[85]` and `patterns[86]`, so every earlier index stays:
+
+- the option and operand reading of the prefix above, in `patterns[82]` and `[84]`;
+- `patterns[85]`, after `git`'s prefix: an option word of git's own that opens with a quote, a backslash or `$`
+  before its dash, or that holds a quote or a backslash anywhere up to its first `=`, or anywhere in a word with
+  no `=` (`git '-C' /w`, `git "-c" ...`, `git -c'' ...`, `git -c" "alias...`, `git '--git-dir=/w/.git' ...`,
+  `git -C"$W" status`, `git -c"core.pager=cat" log`); and, after the verb `branch`, `push`,
+  `fetch`, `pull`, `tag`, `switch`, `checkout` or `stash` (quoted inside too) and up to eight words, a word of
+  the same kind (`git branch -q''D x`, `git branch -q\D x`, `git branch --f''orce`, `git push origin --d''elete
+  x`, `git tag -f''d v1`, `git switch -q''C`, `git branch ''$'-D' x`). Normal work writes no quote inside an option
+  word up to its `=`, and a quoted value after the `=` stays allowed (`git branch --format='%(refname)'`,
+  `git push --push-option='ci.skip'`);
+- in `patterns[84]`: `stash pop` and `stash branch` beside `drop` and `clear` (the stash stack is shared by every
+  worktree: use `git stash apply <sha>`); `filter-branch`, `send-pack`, `fast-import` and `replace` as verbs;
+  `git tag -f` in a short cluster and `--forc...` (`--format` stays allowed); and the `-c` or `--config-env` key
+  `include.` or `includeIf.` beside `alias.`, any case, since an included file can define an alias;
+- `patterns[86]`: an assignment to `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT` or `GIT_CONFIG_KEY_<n>` anywhere,
+  text included, and `HOME=` before a `git` word in the same command (up to eight words between): each hands git
+  a configuration, an alias among it, that no `-c` names.
+
+Both new patterns pass the shape check with no new exception (the list keeps its eight), and the answers of
+`TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes` are unchanged.
+
+What these patterns refuse of `git push` is a ref deleted through push (`--delete`, `-d`, a `:x` refspec, `--prune`,
+`--mirror`) and any push to a local path; an ordinary overwrite through push stays allowed, since the tester pushes
+its own branch: `git push origin +HEAD:refs/heads/main` is not refused here, and the remote's branch protection and
+the maintainer's review are what hold `main`.
+
+The tester keeps: `git add`, `git commit` (`--amend` too), `git push origin HEAD`, `git push -u origin <branch>`,
+`git push --force-with-lease origin HEAD`, `git push origin HEAD:<branch>`, `git fetch origin`, `git fetch origin
+<branch>` and `pull/N/head`, `git checkout -b`, `git switch -c`, `git switch <branch>`, `git stash push`, `list`,
+`show -p` and `apply` (`stash@{0}` or a SHA), `git tag -l` and `--list`, `git rebase origin/main`,
+`git pull --rebase origin main`, `git status`, `diff`, `log` and `show`, `git branch` alone, `--show-current`, `-a`, `-r`, `-l`,
+`-v`, `-vv`, `--list`, `--merged`, `--points-at` and `--contains <commit>`, `git worktree list` (`--porcelain` too),
+`git reflog`, `git reflog show`, `git remote -v` and `show`, `git show-ref`, `git for-each-ref`, a `-C` path whose
+name holds a refused word (`.worktrees/fix-1021-tester-ref-refusals`), and a refused word as an argument (`git log
+--grep=prune`, `git log -- worktree.go`, `git commit -m "remove the gc step"`).
+
+Accepted false refusals, added to those above: a quoted or escaped word after `git worktree`, `remote` or `reflog`
+(`git worktree 'list'`); every `git push` to a local path, a dry run included, and every `git repack`,
+`maintenance` or `pack-refs`, read-only modes included; a `git branch` line whose later word, a quoted value included, opens with a dash and one of
+the refused letters (`git branch --format '%h -d'`); a command whose text names one of these writes
+after a blank (`git commit -m "... git branch -D x"`): write the message with `git commit -F`; `git symbolic-ref
+--short HEAD`, a read: use `git rev-parse --abbrev-ref HEAD`; a `git fetch` of a URL with a port
+(`https://example.com:8443/r.git`) or of an scp-style `host:path` URL (`git@example.com:o/r.git`), and a quoted
+wildcard refspec (`git fetch origin 'refs/heads/*:refs/heads/*'`), as the reviewer's amendment records for its own
+fetch arm: fetch through the remote's name; `make -C worktree check`, a directory named `worktree`; a `git push`
+with `--mirror`'s or `--prune`'s abbreviation in a dry run (`git push --mi --dry-run origin`); a quoted `$` or a
+`$` between the letters of a refused word that bash would expand (`git bran$x`); a word opening with `$` after
+`git worktree`, `remote` or `reflog` (`git worktree $'list'`); a `:` in a fetch option's value
+(`git fetch --filter=blob:none origin`, `--filter=tree:0`), read as a `<src>:<dst>` refspec; `git stash -m drop`,
+a message after `-m` without `push`: write `git stash push -m drop`; an option word of git's own that opens with
+a quote, a backslash or `$` before its dash, or holds a quote or a backslash anywhere up to its first `=` (or
+anywhere in a word with no `=`) (`git -C"$W" status`: write `git -C "$W" status`; `git -c"core.pager=cat" log`:
+write `git -c core.pager=cat log`); after `branch`, `push`, `fetch`, `pull`, `tag`, `switch`,
+`checkout` or `stash`, such an option word up to eight words on (`git tag -a v1 -m'msg'`,
+`git stash push -m"wip"`: write the value as a word of its own), a piece of a quoted operand with a blank whose
+later piece opens with a dash and holds a quote included, and a quoted value written as its own word that opens
+with a dash (`git tag --sort '-v:refname'`, `git tag -l --sort '-v:refname'`,
+`git branch --format '-%(refname)'`): write the value attached to its `=` (`--sort=-v:refname`); an assignment
+to `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT` or `GIT_CONFIG_KEY_<n>` written as text (`rg 'GIT_CONFIG_COUNT='`:
+search with the grep tool), inside a commit message too (`git commit -m "docs: note GIT_CONFIG_COUNT= and HOME=
+before git"`: write the message with `git commit -F`); and `HOME=` before any `git` word in the same command
+(`HOME=/tmp git status`), a quoted `git` word of another program included (`HOME=/tmp echo "git status"`).
+`git stash pop` and `stash branch` are intended refusals, not false ones (`patterns[84]` above).
+
+What stays out of reach, as for every pattern of this list: a verb or option held in a variable, `eval`, more than
+eight words before the branch option or eight options before the verb, a write made by a program the tester writes,
+and a direct write of `.git/refs`, `.git/packed-refs` or `.git/worktrees` by a shell command or the file tools. Out of
+reach too: an escape inside ANSI-C quotes that spells a letter or a dash (`git branch $'\x2dD' x`,
+`git $'\x67c'`), a command word or a verb produced by a substitution (`$(which git) branch -D x`,
+`git $(echo gc)`), a brace expansion that builds a refused word (`git {gc,}`; the reviewer's list refuses those), an
+alias defined in a configuration file the tester did not write
+through `-c` (`~/.gitconfig` and `.git/config` are refused as writes by the issue #978 and #999 amendments), a
+`--repo` value that does not open with `.`, `/` or `file:` but names the shared clone (a relative path such as
+`w/.git`, or `~/...`), and a push whose refspec rewrites a branch the tester may not write
+(`git push origin +HEAD:refs/heads/main`, see above). Out of reach too, after the second review round: a parameter
+expansion inside a word (`git bran${x}ch -D x`, `make work${x}tree`, `git push --repo=$PWD/.git HEAD:x`); a
+backslash-newline line continuation inside or between the words; a ninth option before the verb, a ninth word
+before the refused option, or an operand with more than eight quoted or escaped pieces; a verb read from standard
+input (`echo branch -D x | xargs git`); `HOME` or a `GIT_CONFIG_*` variable set by an earlier command
+(`export HOME=.scratch; git x`), a plain `HOME=` assignment as its own command in the same line included
+(`HOME=/tmp/h; git x`, `HOME=/tmp/h && git x`; refusing every `HOME=` would also refuse `grep -n "HOME=" Makefile`,
+normal tester work), or through a wrapper the `HOME=` arm does not read past `;`; and an option word that
+opens with a dash and then expands a variable (`git -C$dir branch -D x` is read, `git -$opt x` is not). The sandbox
+and the maintainer's review remain the gate.
+
+The same issue adds one sentence to the tester's prompt (`.dot-agent-deck.toml`): with the read-only share,
+`git commit`, `stash`, `switch` and `reset` print `error: Unable to create '.../.git/packed-refs.lock'` and then
+succeed; the tester treats that line as expected, carries on, and never reports it as a failure or works around it.
+After the merge the maintainer carries the list into agents-host's copy and runs `make vm-pi-tester` (CLAUDE.md,
+Multi-agent workflow); agents do neither step.
