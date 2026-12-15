@@ -4267,15 +4267,23 @@ which the container is killed and removed.
     plain read (`${secs}`, `${SECONDS}`), the gate itself or, for `secs`, the round's gated timeout:
     for `SECONDS` anywhere in the step (before the loop, in its body before the gate or past it), for
     `secs` anywhere in the step too: in the loop's body, and outside it in the step's own lines and in
-    the body of every shell function the step defines, except a function that declares `secs` local,
-    as `fuzz_plan` does, whose writes stay within its call (round 4, the reviewer's F2); the
-    `while read -r action secs pkg name` header stays allowed. Spellings such as `secs=`,
+    the body of every shell function the step defines (round 4, the reviewer's F2); the
+    `while read -r action secs pkg name` header stays allowed. The header reads `secs` afresh on every
+    round, so only a write while the loop runs matters, and the loop's body calls no function the step
+    defines, in any form (`name() {`, `name () {`, a one-line `name() { ...; }`, `function name {`,
+    nested definitions included), whatever it writes (round 5, the reviewer's A to E: a heuristic
+    exemption for any function declaring `secs` local let a write before the `local`, a `local` in a
+    nested function or an untaken branch, a mis-indented `}` and a nested writer through). The one
+    function exempt from the `secs` check is `fuzz_plan`, by name and shape: its first body line is its
+    `local` line naming `secs`, and its body defines no function; one of another shape, and a function
+    with no closing `}` at its own indentation, are refused. Spellings such as `secs=`,
     `(( secs = ... ))`, `let`, `printf -v`, `read`, `declare`, `for secs in`, `SECONDS=0` or
     `SECONDS=$((SECONDS - 600))` are refused alike (round 3, the auditor's L1). The check reads the
     step without its whole comment lines, so a comment line naming either is not seen; a trailing
     comment is refused by the run check on its own. It joins a backslash-newline continuation as bash
     does, removing it outright, so `SECO\` and `NDS=0` on the next line read `SECONDS=0` (round 4, the
-    auditor's F1). The scan is textual: indirection, such as a nameref, a dynamically built name or
+    auditor's F1); the join errs wide, since bash leaves a backslash-newline inside single quotes or
+    after an escaped backslash, which only makes the check see more. The scan is textual: indirection, such as a nameref, a dynamically built name or
     `eval "$cmd"`, is outside the check.
   - **A known limit.** A target the gate stops is skipped, never shortened to the time left. With one
     target (N = 1, 1500 seconds) the gate starts it only while `SECONDS` is below 719, so a staging
