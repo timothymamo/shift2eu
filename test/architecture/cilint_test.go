@@ -1534,7 +1534,7 @@ func jobNeeds(block []ciLine) ([]string, bool, error) {
 
 		items, err := ciItems(list)
 		if err != nil {
-			return nil, true, fmt.Errorf("line %d: needs: %v", l.num, err)
+			return nil, true, fmt.Errorf("line %d: needs: %w", l.num, err)
 		}
 
 		var out []string

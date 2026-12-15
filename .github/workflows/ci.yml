@@ -188,11 +188,10 @@ jobs:
             exit 1
           fi
 
-  # timeout-minutes, after the steps: 40 minutes cover every make target the job runs (issue #1009), so
-  # a stuck step fails rather than waits out the runner's six-hour default.
   test:
     name: Test
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -290,7 +289,6 @@ jobs:
       # site's bundle (PRD #297 milestone 3).
       - name: Each archive holds its own binary
         run: .github/scripts/verify-archives.sh
-    timeout-minutes: 40
 
   # The site's headless-browser smoke test (PRD #297 milestones 2 and 3, docs/adr/0036): make test-browser
   # serves the bundle make site built and this job unpacked, runs the headless Chromium mk/shift2eu.mk pins by

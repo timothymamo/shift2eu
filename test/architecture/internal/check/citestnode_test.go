@@ -132,6 +132,15 @@ func TestCITestJobNode(t *testing.T) {
 		return jobLines(key + ": " + value)
 	}
 
+	// withoutJobKey returns the workflow with the test job's key and
+	// everything under it removed: the case of an edit that drops a key,
+	// wherever the job holds it.
+	withoutJobKey := func(key string) string {
+		t.Helper()
+
+		return ciDocWithoutJobKey(t, doc, key)
+	}
+
 	// movedAfter returns the workflow with the step holding marker moved after
 	// the step holding anchor.
 	movedAfter := func(marker, anchor string) string {
@@ -211,7 +220,7 @@ func TestCITestJobNode(t *testing.T) {
 		},
 		{
 			name:     "a test job without its steps",
-			workflow: in("  test:\n    name: Test\n    runs-on: ubuntu-latest\n    steps:\n", "  test:\n    name: Test\n    runs-on: ubuntu-latest\n"),
+			workflow: withoutJobKey("steps"),
 			wantIn:   "holds no steps: list, so it runs no test",
 		},
 		{
@@ -657,6 +666,37 @@ func ciDocJobLines(t *testing.T, doc string, lines ...string) string {
 	}
 
 	return strings.Replace(doc, "  test:\n", "  test:\n"+strings.Join(added, "\n")+"\n", 1)
+}
+
+// ciDocWithoutJobKey returns doc with the test job's key and everything under
+// it removed: the case of an edit that drops a job key, whatever its position.
+func ciDocWithoutJobKey(t *testing.T, doc, key string) string {
+	t.Helper()
+
+	lines := strings.Split(doc, "\n")
+
+	job := slices.IndexFunc(lines, func(line string) bool { return line == "  test:" })
+	if job < 0 {
+		t.Fatalf(".github/workflows/ci.yml holds no test job, so the case that drops its %s: would pin nothing (issue #554)", key)
+	}
+
+	rel := slices.IndexFunc(lines[job+1:], func(line string) bool { return line == "    "+key+":" })
+	if rel < 0 {
+		t.Fatalf(".github/workflows/ci.yml's test job holds no %s:, so the case that drops it would pin nothing (issue #554)", key)
+	}
+
+	start := job + 1 + rel
+	end := start + 1
+	for end < len(lines) {
+		line := lines[end]
+		if strings.TrimSpace(line) != "" && ciDocIndent(line) <= 4 {
+			break
+		}
+
+		end++
+	}
+
+	return strings.Join(slices.Concat(lines[:start], lines[end:]), "\n")
 }
 
 // ciSetupNodeLine returns the uses: part of ci.yml's actions/setup-node line,
