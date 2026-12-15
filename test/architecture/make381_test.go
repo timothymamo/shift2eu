@@ -1,7 +1,9 @@
 // Holds .github/workflows/make381.yml to its shape (issue #1009): the make 3.81
 // job moves out of ci.yml, behind a decide job on ubuntu-latest that requests
-// no macOS runner when nothing touched the Makefile, mk/ or test/devenv/, and
-// runs weekly besides. ci.yml keeps no schedule trigger and no macOS job.
+// no macOS runner when nothing touched a make path (a Makefile or GNUmakefile
+// in any case, a *.mk file anywhere, mk/, test/devenv/, dev/, infra/tofu.yaml,
+// infra/site/, go.mod or this workflow itself), and runs weekly besides. ci.yml
+// keeps no schedule trigger and no macOS job.
 package architecture_test
 
 import (
@@ -73,7 +75,9 @@ func ciScriptText(script []ciLine) string {
 // TestMake381WorkflowShape pins issue #1009's make381.yml: the macOS job keeps
 // its exact name, runs on macos-26 only behind a decide job, and its job-level
 // if: reads that job's output. The decide job runs on ubuntu-latest, checks out
-// without persisted credentials, names Makefile, mk/ and test/devenv/, handles
+// without persisted credentials, names every make path of the decide script (a
+// Makefile or GNUmakefile in any case, a *.mk file anywhere, mk/, test/devenv/,
+// dev/, infra/tofu.yaml, infra/site/, go.mod and make381.yml itself), handles
 // pull_request and push, and runs on any other event. The workflow grants
 // contents: read alone, triggers on pull_request, push to main and one weekly
 // schedule cron, and has no job that widens the permissions.
@@ -94,6 +98,11 @@ func TestMake381WorkflowShape(t *testing.T) {
 	}
 
 	macJob := jobs[macIDs[0]]
+
+	// Both the macOS and the decide job are read as closed schemas: a key of
+	// their own could move the runner, skip the job or change its result
+	// without this test seeing it.
+	wantKeys(t, "the "+macIDs[0]+" job of "+make381WorkflowPath, macJob, "name", "needs", "if", "runs-on", "timeout-minutes", "steps")
 
 	if num, got, ok := ciScalar(macJob, "runs-on"); !ok {
 		t.Errorf("the %q job holds no runs-on:, want macos-26", make381JobName)
@@ -118,6 +127,8 @@ func TestMake381WorkflowShape(t *testing.T) {
 		t.Fatalf("%s's %q job needs %q, which is no job of the workflow; jobs: %s",
 			make381WorkflowPath, make381JobName, decideID, strings.Join(jobIDs(jobs), ", "))
 	}
+
+	wantKeys(t, "the "+decideID+" job of "+make381WorkflowPath, decideJob, "name", "runs-on", "timeout-minutes", "outputs", "steps")
 
 	_, ifLine, ok := ciScalar(macJob, "if")
 	if !ok {
@@ -167,6 +178,22 @@ func TestMake381WorkflowShape(t *testing.T) {
 	scriptText := ""
 
 	for _, item := range decideItems {
+		keys, err := ciKeys(item.lines)
+		if err != nil {
+			t.Errorf("line %d: the %s job's step of %s: %v", item.num, decideID, make381WorkflowPath, err)
+
+			continue
+		}
+
+		// Neither a skipped step nor an excused one may hide a change from
+		// the decide job, or excuse a failed decision.
+		for _, key := range keys {
+			if key.name == "continue-on-error" || key.name == "if" {
+				t.Errorf("line %d: a step of the %s job holds %q, want no step skipped or excused: the decide job must always decide",
+					key.num, decideID, key.name)
+			}
+		}
+
 		_, uses, ok := ciScalar(item.lines, "uses")
 		if ok && strings.HasPrefix(uses, "actions/checkout@") {
 			checkouts++
@@ -256,6 +283,8 @@ func TestMake381WorkflowShape(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read %s: %v", make381WorkflowPath, err)
 	}
+
+	wantKeys(t, "top level of "+make381WorkflowPath, topLines, "name", "on", "permissions", "concurrency", "jobs")
 
 	permissions, ok := ciKeyBlock(topLines, "permissions")
 	if !ok {
@@ -524,34 +553,13 @@ func runDecideScriptForEvent(t *testing.T, script, event string) string {
 		t.Fatalf("write file.txt: %v", err)
 	}
 
-	baseEnv := []string{
-		"PATH=" + os.Getenv("PATH"),
-		"HOME=" + dir,
-		"GIT_AUTHOR_NAME=test",
-		"GIT_AUTHOR_EMAIL=test@example.com",
-		"GIT_COMMITTER_NAME=test",
-		"GIT_COMMITTER_EMAIL=test@example.com",
-	}
+	make381Git(t, dir, "init", "-q")
+	make381Git(t, dir, "add", "file.txt")
+	make381Git(t, dir, "commit", "-q", "-m", "initial")
 
-	run := func(name string, args ...string) {
-		t.Helper()
-
-		cmd := exec.Command(name, args...)
-		cmd.Dir = dir
-		cmd.Env = baseEnv
-
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("%s %s: %v\n%s", name, strings.Join(args, " "), err, out)
-		}
-	}
-
-	run("git", "init", "-q")
-	run("git", "add", "file.txt")
-	run("git", "commit", "-q", "-m", "initial")
-
-	cmd := exec.Command("bash", "-c", script)
+	cmd := exec.CommandContext(t.Context(), "bash", "-c", script)
 	cmd.Dir = dir
-	cmd.Env = append(slices.Clone(baseEnv),
+	cmd.Env = make381ChildEnv(dir,
 		"RUNNER_TEMP="+dir,
 		"GITHUB_EVENT_NAME="+event,
 		"GITHUB_OUTPUT="+output,
@@ -665,6 +673,24 @@ func TestMake381PinsMacOSStepsAndActions(t *testing.T) {
 	if len(items) != 3 {
 		t.Fatalf("the %q job holds %d steps, want 3: the checkout, setup-go and the test/devenv step",
 			make381JobName, len(items))
+	}
+
+	// Neither a skipped step nor an excused one may hide a make 3.81 failure
+	// from the macOS job.
+	for _, item := range items {
+		keys, err := ciKeys(item.lines)
+		if err != nil {
+			t.Errorf("line %d: the %q job's step of %s: %v", item.num, make381JobName, make381WorkflowPath, err)
+
+			continue
+		}
+
+		for _, key := range keys {
+			if key.name == "continue-on-error" || key.name == "if" {
+				t.Errorf("line %d: a step of the %q job holds %q, want no step skipped or excused: the macOS job must run every step or fail",
+					key.num, make381JobName, key.name)
+			}
+		}
 	}
 
 	_, checkoutUses, ok := ciScalar(items[0].lines, "uses")
@@ -1363,11 +1389,16 @@ func TestMake381ChangesStepTouchesEveryMakePath(t *testing.T) {
 		"x/y.mk",
 		"x/A.MK",
 		"mk/a/b",
+		"MK/a",
 		"test/devenv/x",
+		"Test/devenv/x",
 		"dev/x.sh",
+		"Dev/x.sh",
 		"infra/tofu.yaml",
 		"infra/site/x.tf",
+		"INFRA/site/x.tf",
 		"go.mod",
+		"Go.mod",
 		".github/workflows/make381.yml",
 	}
 
