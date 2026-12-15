@@ -1,0 +1,666 @@
+Document
+  P: "Migration assessment: Example Cloud"
+  P: "Inventory file: inventory.json"
+  P: "Source: aws"
+  P: "Catalog: Example Cloud snapshot from https://www.example.com/pricing/, retrieved 2026-11-13"
+  H1: "Summary"
+  L
+    LI
+      Lbl: "Direct"
+      LBody
+        Span: "120"
+        Span: "of 120 resources"
+    LI
+      Lbl: "Partial"
+      LBody
+        Span: "0"
+        Span: "of 120 resources"
+    LI
+      Lbl: "None"
+      LBody
+        Span: "0"
+        Span: "of 120 resources"
+  H1: "Resources"
+  Table
+    TR
+      TH /Scope /Column: "ID"
+      TH /Scope /Column: "Category"
+      TH /Scope /Column: "Fit"
+      TH /Scope /Column: "Best offering"
+    TR
+      TD: "instance-a-0000"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-a-0026"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-a-0052"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-a-0078"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-a-0104"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-b-0001"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-b-0027"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-b-0053"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-b-0079"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-b-0105"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-c-0002"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-c-0028"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-c-0054"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-c-0080"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-c-0106"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-d-0003"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-d-0029"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-d-0055"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-d-0081"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-d-0107"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-e-0004"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-e-0030"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-e-0056"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-e-0082"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-e-0108"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-f-0005"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-f-0031"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-f-0057"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-f-0083"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-f-0109"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-g-0006"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-g-0032"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-g-0058"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-g-0084"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-g-0110"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-h-0007"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-h-0033"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-h-0059"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-h-0085"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-h-0111"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-i-0008"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-i-0034"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-i-0060"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-i-0086"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-i-0112"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-j-0009"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-j-0035"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-j-0061"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-j-0087"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-j-0113"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-k-0010"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-k-0036"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-k-0062"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-k-0088"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-k-0114"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-l-0011"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-l-0037"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-l-0063"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-l-0089"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-l-0115"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-m-0012"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-m-0038"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-m-0064"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-m-0090"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-m-0116"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-n-0013"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-n-0039"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-n-0065"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-n-0091"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-n-0117"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-o-0014"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-o-0040"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-o-0066"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-o-0092"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-o-0118"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-p-0015"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-p-0041"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-p-0067"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-p-0093"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-p-0119"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-q-0016"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-q-0042"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-q-0068"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-q-0094"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-r-0017"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-r-0043"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-r-0069"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-r-0095"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-s-0018"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-s-0044"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-s-0070"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-s-0096"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-t-0019"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-t-0045"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-t-0071"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-t-0097"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-u-0020"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-u-0046"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-u-0072"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-u-0098"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-v-0021"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-v-0047"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-v-0073"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-v-0099"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-w-0022"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-w-0048"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-w-0074"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-w-0100"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-x-0023"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-x-0049"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-x-0075"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-x-0101"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-y-0024"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-y-0050"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-y-0076"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-y-0102"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-z-0025"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-z-0051"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-z-0077"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+    TR
+      TD: "instance-z-0103"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Example Virtual Machines"
+  H1: "Required changes"
+  P: "None."
+  H1: "Blockers"
+  P: "None."
+  H1: "Resource details"
+  P: "120 direct resources are not listed: they move as they are"
+  P: "Planning a migration?"
+  P: "Questions about your results, or how to move forward?"
+  P: "We're happy to help you read an assessment, weigh the EU options, or plan the move itself. Email info@shift2eu.com."
+  P: "info@shift2eu.com"
+  H1: "How this report is worked out"
+  P: "Fits. A resource's fit is direct when an offering of the target serves its taxonomy category and offers every capability the resource uses, partial when the offering serving the category lacks some of them, and none when no offering serves the category or the resource is not classified."
+  P: "Best offering. Every offering that serves the category is a candidate. Candidates are ordered direct before partial, then by how few capabilities they lack, then by name; the first is the best offering. A tie names the other candidates with the same fit and as many missing capabilities, which would serve as well."
+  P: "Required changes and blockers. A required change is a capability the resource uses that its best offering does not offer: the resource moves once it no longer depends on it. A blocker is a resource with fit none: nothing in the catalog serves it. A resource that depends on or is a replica of a blocked resource is affected by a blocker on it; the note is not transitive."
+  P: "Workloads. Resources are grouped by the workload the inventory names, and those that name none form the No workload group. A workload's counts and blockers are those of its resources."
+  P: "Estimates. Estimates were off for this report (--no-estimate): it shows no plan and no amount."
+  P: "Values. Every value from the inventory or a catalog is shown in Courier, as it is stored. A character the PDF's core fonts cannot show is written as a visible escape in Go's style: \\u and four hex digits up to U+FFFF (\\u0416 is the Cyrillic letter Zhe), \\U and eight hex digits above it, \\x and two hex digits for a byte that is not valid UTF-8, and \\\\ for a backslash, so an escape never looks like a value's own text. A no-break space and a soft hyphen are escaped too, so they never pass for a space or for nothing."
+  P: "Readiness score. shift2eu gives no readiness score: the fits, blockers, required changes and estimates above are the assessment."
+  H1: "About this report"
+  P: "Version: shift2eu 0.15.0 (commit 1a2b3c4d5e6f, built 2026-11-25T00:00:00Z)"
+  L
+    LI
+      Lbl: "•"
+      LBody: "Catalog: Example Cloud snapshot from https://www.example.com/pricing/, retrieved 2026-11-13, default region for estimates xx-par"
+    LI
+      Lbl: "•"
+      LBody: "Estimates: off"
+    LI
+      Lbl: "•"
+      LBody: "Inventory file: inventory.json"
+    LI
+      Lbl: "•"
+      LBody: "Source: aws"
+  P: "Planning a migration?"
+  P: "Questions about your results, or how to move forward?"
+  P: "We're happy to help you read an assessment, weigh the EU options, or plan the move itself. Email info@shift2eu.com."
+  P: "info@shift2eu.com"

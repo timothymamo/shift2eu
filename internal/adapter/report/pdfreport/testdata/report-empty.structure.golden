@@ -1,0 +1,91 @@
+Document
+  P: "Migration assessment: Example Cloud"
+  P: "Inventory file: inventory.json"
+  P: "Source: aws"
+  P: "Catalog: Example Cloud snapshot from https://www.example.com/pricing/, retrieved 2026-11-13"
+  P: "Region: xx-par (the target's default for estimates)"
+  H1: "Summary"
+  L
+    LI
+      Lbl: "Direct"
+      LBody
+        Span: "0"
+        Span: "of 0 resources"
+    LI
+      Lbl: "Partial"
+      LBody
+        Span: "0"
+        Span: "of 0 resources"
+    LI
+      Lbl: "None"
+      LBody
+        Span: "0"
+        Span: "of 0 resources"
+    LI
+      Lbl: "Estimate"
+      LBody
+        Span: "—"
+        Span: "none of 0 estimated"
+  H1: "Resources"
+  P: "None."
+  H1: "Required changes"
+  P: "None."
+  H1: "Blockers"
+  P: "None."
+  H1: "Cost estimate"
+  L
+    LI
+      Lbl: "•"
+      LBody: "Total: none of 0 resources could be estimated"
+    LI
+      Lbl: "•"
+      LBody: "Estimate: list prices on 2026-11-13, excluding VAT and discounts; a fixed fee is the offering's listed fee"
+    LI
+      Lbl: "•"
+      LBody: "Prices in xx-par"
+    LI
+      Lbl: "•"
+      LBody: "Hours: plan price × count × hours / 730, 730 hours for a resource that gives none"
+    LI
+      Lbl: "•"
+      LBody: "Source cost: none in the inventory"
+  P: "Planning a migration?"
+  P: "Questions about your results, or how to move forward?"
+  P: "We're happy to help you read an assessment, weigh the EU options, or plan the move itself. Email info@shift2eu.com."
+  P: "info@shift2eu.com"
+  H1: "Resource details"
+  P: "0 direct resources are not listed: they move as they are"
+  P: "Planning a migration?"
+  P: "Questions about your results, or how to move forward?"
+  P: "We're happy to help you read an assessment, weigh the EU options, or plan the move itself. Email info@shift2eu.com."
+  P: "info@shift2eu.com"
+  H1: "How this report is worked out"
+  P: "Fits. A resource's fit is direct when an offering of the target serves its taxonomy category and offers every capability the resource uses, partial when the offering serving the category lacks some of them, and none when no offering serves the category or the resource is not classified."
+  P: "Best offering. Every offering that serves the category is a candidate. Candidates are ordered direct before partial, then by how few capabilities they lack, then by name; the first is the best offering. A tie names the other candidates with the same fit and as many missing capabilities, which would serve as well."
+  P: "Required changes and blockers. A required change is a capability the resource uses that its best offering does not offer: the resource moves once it no longer depends on it. A blocker is a resource with fit none: nothing in the catalog serves it. A resource that depends on or is a replica of a blocked resource is affected by a blocker on it; the note is not transitive."
+  P: "Workloads. Resources are grouped by the workload the inventory names, and those that name none form the No workload group. A workload's counts and blockers are those of its resources."
+  P: "Estimates. A resource is matched to the cheapest plan, among its best offering and the offerings tied with it, that covers its vCPUs and memory; a Redis cache is matched on memory alone, and block, object and file storage have no plan: they cost the stored GiB × the price per GiB, × count for block volumes. A plan's monthly estimate is plan price × count × hours / 730, with 730 hours for a resource that gives none and a count of 1 when it gives no count; a plan billed for at most a number of hours a month costs plan price × count × min(hours, cap) / cap. Storage is never scaled by hours. Storage above what the plan includes (none for a Redis cache) is priced per GiB, per node × count except for a managed database, whose storage is counted once. A fixed fee is the offering's fee once per resource × hours / 730, never capped. Amounts are rounded to the cent, half away from zero. Prices are list prices on the catalog's retrieval date, excluding VAT and discounts: an estimate is not a quote."
+  P: "Values. Every value from the inventory or a catalog is shown in Courier, as it is stored. A character the PDF's core fonts cannot show is written as a visible escape in Go's style: \\u and four hex digits up to U+FFFF (\\u0416 is the Cyrillic letter Zhe), \\U and eight hex digits above it, \\x and two hex digits for a byte that is not valid UTF-8, and \\\\ for a backslash, so an escape never looks like a value's own text. A no-break space and a soft hyphen are escaped too, so they never pass for a space or for nothing."
+  P: "Readiness score. shift2eu gives no readiness score: the fits, blockers, required changes and estimates above are the assessment."
+  H1: "About this report"
+  P: "Version: shift2eu 0.15.0 (commit 1a2b3c4d5e6f, built 2026-11-25T00:00:00Z)"
+  L
+    LI
+      Lbl: "•"
+      LBody: "Catalog: Example Cloud snapshot from https://www.example.com/pricing/, retrieved 2026-11-13, default region for estimates xx-par"
+    LI
+      Lbl: "•"
+      LBody: "Region: Example Cloud: xx-par (the target's default for estimates)"
+    LI
+      Lbl: "•"
+      LBody: "Estimates: on"
+    LI
+      Lbl: "•"
+      LBody: "Inventory file: inventory.json"
+    LI
+      Lbl: "•"
+      LBody: "Source: aws"
+  P: "Planning a migration?"
+  P: "Questions about your results, or how to move forward?"
+  P: "We're happy to help you read an assessment, weigh the EU options, or plan the move itself. Email info@shift2eu.com."
+  P: "info@shift2eu.com"

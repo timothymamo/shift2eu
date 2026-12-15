@@ -48,6 +48,17 @@ func badge(fit mapping.Fit, count string) seg {
 	return seg{font: helveticaBold, size: badgeSize, text: text, badge: style}
 }
 
+// spanned returns badge b tagged as a Span of its own: one of several
+// visually separate pieces of its paragraph (document.span). A spanned badge
+// must come after all of the paragraph's own text: the paragraph's own
+// sequences are written before its Spans (elemDict), so own text drawn after a
+// Span would be read out of order.
+func spanned(b seg) seg {
+	b.span = true
+
+	return b
+}
+
 // A badge's geometry, in points: its word's size, the padding at its left, the
 // icon's side and the gap after it, the padding at its right, how far its fill
 // reaches below the baseline and how tall the fill is, and the gap between two
@@ -333,13 +344,15 @@ func (d *document) boxHeading(level int, ink colour, warn bool, segs ...seg) {
 	saved := d.ink
 	d.ink = ink
 
-	for i, line := range layoutSegs(d.width-indent, segs...) {
-		if i == 0 && warn {
-			d.warningTriangle(d.left, d.y-size-1)
-		}
+	d.tagged(headingRole(level), func() {
+		for i, line := range layoutSegs(d.width-indent, segs...) {
+			if i == 0 && warn {
+				d.warningTriangle(d.left, d.y-size-1)
+			}
 
-		d.drawLine(line, d.left+indent, size, leading)
-	}
+			d.drawLine(line, d.left+indent, size, leading)
+		}
+	})
 
 	d.ink = saved
 	d.y -= 2
@@ -410,6 +423,13 @@ func (d *document) tileRow(tiles []tile) {
 
 	top := d.y
 
+	// The row is a list: one item per tile, its label the tile's label and
+	// its body the figure and the caption, each a Span of its own: they are
+	// drawn apart, so a reader must never join them. The list is deliberately
+	// not d.list: the row stands alone, and an item that follows it starts a
+	// new list (listItem).
+	list := d.child(roleList)
+
 	for i, t := range tiles {
 		x := d.left + i*(width+tileGap)
 
@@ -419,24 +439,33 @@ func (d *document) tileRow(tiles []tile) {
 		})
 		d.addShape(fillRect(x, top-tileRule, width, tileRule, t.ink))
 
+		item := addElem(list, roleListItem)
 		inner := x + tilePad
 		label := top - tileRule - tilePad - badgeHeight + badgeBelow
-		d.drawLineAt(layoutSegs(width-2*tilePad, t.label)[0], inner, label)
+		d.into(addElem(item, roleLabel), func() {
+			d.drawLineAt(layoutSegs(width-2*tilePad, t.label)[0], inner, label)
+		})
 
+		body := addElem(item, roleListBody)
 		figure := label - badgeBelow - tileFigureGap
-		for j, line := range figures[i] {
-			if j > 0 {
-				figure -= tileFigureLead
+
+		d.into(addElem(body, roleSpan), func() {
+			for j, line := range figures[i] {
+				if j > 0 {
+					figure -= tileFigureLead
+				}
+
+				d.run(textRun{font: helveticaBold, size: sizes[i], x: inner, y: figure, text: line, colour: t.ink})
 			}
+		})
 
-			d.run(textRun{font: helveticaBold, size: sizes[i], x: inner, y: figure, text: line, colour: t.ink})
-		}
-
-		caption := figure - furnitureLeading - 2
-		for _, line := range captions[i] {
-			d.drawLineAt(colourLine(line, mutedColour), inner, caption)
-			caption -= furnitureLeading
-		}
+		d.into(addElem(body, roleSpan), func() {
+			caption := figure - furnitureLeading - 2
+			for _, line := range captions[i] {
+				d.drawLineAt(colourLine(line, mutedColour), inner, caption)
+				caption -= furnitureLeading
+			}
+		})
 	}
 
 	d.y = top - height
@@ -572,32 +601,42 @@ func (d *document) banner() {
 	d.addShape(fillRect(d.left, top-height, d.width, height, mastColour))
 	d.addShape(fillRect(d.left, top-bannerRule, d.width, bannerRule, goldColour))
 
+	// The eyebrow, the heading, the text and the address are each a paragraph
+	// of the structure, on decorative boxes.
 	y := top - bannerPad
-	d.run(textRun{
-		font: helveticaBold, size: bannerEyebrowSize, x: left, y: y - bannerEyebrowSize,
-		text: bannerEyebrow, colour: mastLinkColour,
+	d.tagged(roleParagraph, func() {
+		d.run(textRun{
+			font: helveticaBold, size: bannerEyebrowSize, x: left, y: y - bannerEyebrowSize,
+			text: bannerEyebrow, colour: mastLinkColour,
+		})
 	})
 	y -= bannerEyebrowLead + bannerGap
 
-	for _, line := range heading {
-		d.drawLineAt(colourLine(line, mastInkColour), left, y-bannerHeadingSize)
-		y -= bannerHeadingLead
-	}
+	d.tagged(roleParagraph, func() {
+		for _, line := range heading {
+			d.drawLineAt(colourLine(line, mastInkColour), left, y-bannerHeadingSize)
+			y -= bannerHeadingLead
+		}
+	})
 
 	y -= bannerGap
 
-	for _, line := range text {
-		d.drawLineAt(colourLine(line, mastTextColour), left, y-bannerTextSize)
-		y -= bannerTextLead
-	}
+	d.tagged(roleParagraph, func() {
+		for _, line := range text {
+			d.drawLineAt(colourLine(line, mastTextColour), left, y-bannerTextSize)
+			y -= bannerTextLead
+		}
+	})
 
 	y -= bannerGap
 
 	box := (textWidth(helveticaBold, bannerAddressSize, bannerAddress)+milli-1)/milli + 2*bannerAddressPad
 	d.addShape(fillRect(left, y-bannerAddressBox, box, bannerAddressBox, goldColour))
-	d.run(textRun{
-		font: helveticaBold, size: bannerAddressSize, x: left + bannerAddressPad, y: y - bannerAddressBox + bannerAddressBelow,
-		text: bannerAddress, colour: goldInkColour,
+	d.tagged(roleParagraph, func() {
+		d.run(textRun{
+			font: helveticaBold, size: bannerAddressSize, x: left + bannerAddressPad,
+			y: y - bannerAddressBox + bannerAddressBelow, text: bannerAddress, colour: goldInkColour,
+		})
 	})
 
 	// The page is full: the next line or freshPage starts a new one.

@@ -98,7 +98,10 @@ func (r *Reporter) layout(subject []seg, draw func(d *document)) string {
 	draw(d)
 
 	for i, p := range d.pages {
-		furniture := &document{pages: []*page{p}, y: headerTop, left: marginLeft, width: contentWidth, ink: mutedColour}
+		// The page header and footer are pagination artifacts.
+		furniture := &document{
+			pages: []*page{p}, y: headerTop, left: marginLeft, width: contentWidth, ink: mutedColour, artifact: true,
+		}
 
 		for _, line := range header {
 			furniture.drawLine(line, marginLeft, furnitureSize, furnitureLeading)
@@ -623,8 +626,10 @@ func writeWorkloads(d *document, a assessment.Assessment, level int) {
 		}
 
 		items := []func(*document){func(d *document) {
-			d.body(words(helvetica, bodySize, "Fit: "), badge(mapping.Direct, strconv.Itoa(w.Summary.Direct)),
-				badge(mapping.Partial, strconv.Itoa(w.Summary.Partial)), badge(mapping.None, strconv.Itoa(w.Summary.None)))
+			// Each badge is a Span of its own, after the paragraph's own words.
+			d.body(words(helvetica, bodySize, "Fit: "), spanned(badge(mapping.Direct, strconv.Itoa(w.Summary.Direct))),
+				spanned(badge(mapping.Partial, strconv.Itoa(w.Summary.Partial))),
+				spanned(badge(mapping.None, strconv.Itoa(w.Summary.None))))
 		}}
 
 		if w.Total != nil {

@@ -1,0 +1,836 @@
+Document
+  P: "Migration assessment: OVHcloud, Scaleway, UpCloud"
+  P: "Inventory file: inventory.json"
+  P: "Source: aws"
+  P: "Catalog: OVHcloud snapshot from https://www.ovhcloud.com/en-ie/public-cloud/prices/, retrieved 2026-12-01"
+  P: "Catalog: Scaleway snapshot from https://www.scaleway.com/en/pricing/, retrieved 2026-12-01"
+  P: "Catalog: UpCloud snapshot from https://upcloud.com/pricing/, retrieved 2026-12-01"
+  P: "Region: OVHcloud: GRA (the target's default for estimates)"
+  P: "Region: Scaleway: fr-par (the target's default for estimates)"
+  P: "Region: UpCloud: de-fra1 (the target's default for estimates)"
+  H1: "OVHcloud"
+  H2: "Summary"
+  L
+    LI
+      Lbl: "Direct"
+      LBody
+        Span: "6"
+        Span: "of 11 resources"
+    LI
+      Lbl: "Partial"
+      LBody
+        Span: "2"
+        Span: "of 11 resources"
+    LI
+      Lbl: "None"
+      LBody
+        Span: "3"
+        Span: "of 11 resources"
+    LI
+      Lbl: "Estimate"
+      LBody
+        Span: "—"
+        Span: "none of 11 estimated"
+  H2: "Resources"
+  Table
+    TR
+      TH /Scope /Column: "ID"
+      TH /Scope /Column: "Category"
+      TH /Scope /Column: "Fit"
+      TH /Scope /Column: "Best offering"
+      TH /Scope /Column: "Plan"
+      TH /Scope /Column: "Monthly estimate"
+    TR
+      TD: "bucket-example"
+      TD: "storage.object"
+      TD: "Direct"
+      TD: "Object Storage (tie: Object Storage 3-AZ)"
+      TD
+      TD: "not estimated: size unknown"
+    TR
+      TD: "cluster-example"
+      TD: "kubernetes.managed"
+      TD: "Direct"
+      TD: "Managed Kubernetes Service 3-AZ"
+      TD
+      TD: "not estimated: size unknown"
+    TR
+      TD: "db-autoscaling-example"
+      TD: "database.postgresql"
+      TD: "Partial"
+      TD: "Managed PostgreSQL (tie: Managed PostgreSQL Multi-node, Managed PostgreSQL Multi-node 3-AZ, Managed PostgreSQL Multi-node Advanced, Managed PostgreSQL Multi-node Advanced 3-AZ)"
+      TD
+      TD: "not estimated: size unknown"
+    TR
+      TD: "db-example"
+      TD: "database.postgresql"
+      TD: "Direct"
+      TD: "Managed PostgreSQL Multi-node Advanced (tie: Managed PostgreSQL Multi-node Advanced 3-AZ)"
+      TD
+      TD: "not estimated: size unknown"
+    TR
+      TD: "db-node-example"
+      TD: "database.postgresql"
+      TD: "Direct"
+      TD: "Managed PostgreSQL Multi-node (tie: Managed PostgreSQL Multi-node 3-AZ, Managed PostgreSQL Multi-node Advanced, Managed PostgreSQL Multi-node Advanced 3-AZ)"
+      TD
+      TD: "not estimated: size unknown"
+    TR
+      TD: "db-zone-example"
+      TD: "database.postgresql"
+      TD: "Direct"
+      TD: "Managed PostgreSQL Multi-node 3-AZ (tie: Managed PostgreSQL Multi-node Advanced 3-AZ)"
+      TD
+      TD: "not estimated: size unknown"
+    TR
+      TD: "fn-example"
+      TD: "serverless.function"
+      TD: "None"
+      TD
+      TD
+      TD: "not estimated: no fit"
+    TR
+      TD: "fn-ipv6-example"
+      TD: "serverless.function"
+      TD: "None"
+      TD
+      TD
+      TD: "not estimated: no fit"
+    TR
+      TD: "i-0123456789abcdef0"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Instances"
+      TD
+      TD: "not estimated: size unknown"
+    TR
+      TD: "misc-example"
+      TD: "unclassified"
+      TD: "None"
+      TD
+      TD
+      TD: "not estimated: no fit"
+    TR
+      TD: "partial-example"
+      TD: "compute.vm"
+      TD: "Partial"
+      TD: "Instances"
+      TD
+      TD: "not estimated: size unknown"
+  H2: "Required changes"
+  P: "not offered:"
+  L
+    LI
+      Lbl: "•"
+      LBody: "db-autoscaling-example: autoscaling by Managed PostgreSQL"
+    LI
+      Lbl: "•"
+      LBody: "partial-example: node-high-availability by Instances"
+  H2: "Blockers"
+  P: "not classified:"
+  L
+    LI
+      Lbl: "•"
+      LBody: "misc-example"
+  P: "no offering:"
+  L
+    LI
+      Lbl: "•"
+      LBody: "fn-example: serverless.function"
+    LI
+      Lbl: "•"
+      LBody: "fn-ipv6-example: serverless.function"
+  H2: "Cost estimate"
+  L
+    LI
+      Lbl: "•"
+      LBody: "Total: none of 11 resources could be estimated (no fit, size unknown)"
+    LI
+      Lbl: "•"
+      LBody: "Estimate: list prices on 2026-12-01, excluding VAT and discounts; a fixed fee is the offering's listed fee"
+    LI
+      Lbl: "•"
+      LBody: "Prices in GRA"
+    LI
+      Lbl: "•"
+      LBody: "Hours: plan price × count × hours / 730, 730 hours for a resource that gives none"
+    LI
+      Lbl: "•"
+      LBody: "Source cost: none in the inventory"
+  P: "Planning a migration?"
+  P: "Questions about your results, or how to move forward?"
+  P: "We're happy to help you read an assessment, weigh the EU options, or plan the move itself. Email info@shift2eu.com."
+  P: "info@shift2eu.com"
+  H2: "Resource details"
+  P: "6 direct resources are not listed: they move as they are"
+  H3: "db-autoscaling-example"
+  P: "Raw type: AWS::RDS::DBCluster"
+  P: "Category: database.postgresql"
+  P: "Region: eu-west-1"
+  P: "Fit: partial"
+  P: "Best offering: Managed PostgreSQL (tie: Managed PostgreSQL Multi-node, Managed PostgreSQL Multi-node 3-AZ, Managed PostgreSQL Multi-node Advanced, Managed PostgreSQL Multi-node Advanced 3-AZ)"
+  Table
+    TR
+      TH /Scope /Column: "Offering"
+      TH /Scope /Column: "Fit"
+      TH /Scope /Column: "Missing capabilities"
+    TR
+      TD: "Managed PostgreSQL"
+      TD: "Partial"
+      TD: "autoscaling"
+    TR
+      TD: "Managed PostgreSQL Multi-node"
+      TD: "Partial"
+      TD: "autoscaling"
+    TR
+      TD: "Managed PostgreSQL Multi-node 3-AZ"
+      TD: "Partial"
+      TD: "autoscaling"
+    TR
+      TD: "Managed PostgreSQL Multi-node Advanced"
+      TD: "Partial"
+      TD: "autoscaling"
+    TR
+      TD: "Managed PostgreSQL Multi-node Advanced 3-AZ"
+      TD: "Partial"
+      TD: "autoscaling"
+  P: "Reasons: Managed PostgreSQL does not offer autoscaling"
+  P: "Required changes: autoscaling"
+  P: "Blockers: none"
+  P: "Estimate: not estimated: size unknown"
+  H3: "fn-example"
+  P: "Raw type: AWS::Lambda::Function"
+  P: "Category: serverless.function"
+  P: "Region: eu-west-1"
+  P: "Fit: none"
+  P: "Best offering: none"
+  P: "No offering in the catalog serves this category."
+  P: "Reasons: no offering in the OVHcloud catalog for serverless.function"
+  P: "Required changes: none"
+  P: "Blockers: no offering in the OVHcloud catalog for serverless.function"
+  P: "Estimate: not estimated: no fit"
+  H3: "fn-ipv6-example"
+  P: "Raw type: AWS::Lambda::Function"
+  P: "Category: serverless.function"
+  P: "Region: eu-west-1"
+  P: "Fit: none"
+  P: "Best offering: none"
+  P: "No offering in the catalog serves this category."
+  P: "Reasons: no offering in the OVHcloud catalog for serverless.function"
+  P: "Required changes: none"
+  P: "Blockers: no offering in the OVHcloud catalog for serverless.function"
+  P: "Estimate: not estimated: no fit"
+  H3: "misc-example"
+  P: "Raw type: AWS::CloudFormation::CustomResource"
+  P: "Category: unclassified"
+  P: "Region: eu-west-1"
+  P: "Fit: none"
+  P: "Best offering: none"
+  P: "No offering in the catalog serves this category."
+  P: "Reasons: not classified"
+  P: "Required changes: none"
+  P: "Blockers: not classified"
+  P: "Estimate: not estimated: no fit"
+  H3: "partial-example"
+  P: "Raw type: AWS::EC2::Instance"
+  P: "Category: compute.vm"
+  P: "Region: eu-west-1"
+  P: "Fit: partial"
+  P: "Best offering: Instances"
+  Table
+    TR
+      TH /Scope /Column: "Offering"
+      TH /Scope /Column: "Fit"
+      TH /Scope /Column: "Missing capabilities"
+    TR
+      TD: "Instances"
+      TD: "Partial"
+      TD: "node-high-availability"
+  P: "Reasons: Instances does not offer node-high-availability"
+  P: "Required changes: node-high-availability"
+  P: "Blockers: none"
+  P: "Estimate: not estimated: size unknown"
+  P: "Planning a migration?"
+  P: "Questions about your results, or how to move forward?"
+  P: "We're happy to help you read an assessment, weigh the EU options, or plan the move itself. Email info@shift2eu.com."
+  P: "info@shift2eu.com"
+  H1: "Scaleway"
+  H2: "Summary"
+  L
+    LI
+      Lbl: "Direct"
+      LBody
+        Span: "5"
+        Span: "of 11 resources"
+    LI
+      Lbl: "Partial"
+      LBody
+        Span: "5"
+        Span: "of 11 resources"
+    LI
+      Lbl: "None"
+      LBody
+        Span: "1"
+        Span: "of 11 resources"
+    LI
+      Lbl: "Estimate"
+      LBody
+        Span: "—"
+        Span: "none of 11 estimated"
+  H2: "Resources"
+  Table
+    TR
+      TH /Scope /Column: "ID"
+      TH /Scope /Column: "Category"
+      TH /Scope /Column: "Fit"
+      TH /Scope /Column: "Best offering"
+      TH /Scope /Column: "Plan"
+      TH /Scope /Column: "Monthly estimate"
+    TR
+      TD: "bucket-example"
+      TD: "storage.object"
+      TD: "Direct"
+      TD: "Object Storage"
+      TD
+      TD: "not estimated: size unknown"
+    TR
+      TD: "cluster-example"
+      TD: "kubernetes.managed"
+      TD: "Direct"
+      TD: "Kubernetes Kapsule Dedicated"
+      TD
+      TD: "not estimated: size unknown"
+    TR
+      TD: "db-autoscaling-example"
+      TD: "database.postgresql"
+      TD: "Partial"
+      TD: "Managed Database for PostgreSQL and MySQL (tie: Managed Database for PostgreSQL and MySQL High Availability)"
+      TD
+      TD: "not estimated: size unknown"
+    TR
+      TD: "db-example"
+      TD: "database.postgresql"
+      TD: "Partial"
+      TD: "Managed Database for PostgreSQL and MySQL (tie: Managed Database for PostgreSQL and MySQL High Availability)"
+      TD
+      TD: "not estimated: size unknown"
+    TR
+      TD: "db-node-example"
+      TD: "database.postgresql"
+      TD: "Direct"
+      TD: "Managed Database for PostgreSQL and MySQL High Availability"
+      TD
+      TD: "not estimated: size unknown"
+    TR
+      TD: "db-zone-example"
+      TD: "database.postgresql"
+      TD: "Partial"
+      TD: "Managed Database for PostgreSQL and MySQL (tie: Managed Database for PostgreSQL and MySQL High Availability)"
+      TD
+      TD: "not estimated: size unknown"
+    TR
+      TD: "fn-example"
+      TD: "serverless.function"
+      TD: "Direct"
+      TD: "Serverless Functions"
+      TD
+      TD: "not estimated: usage-priced"
+    TR
+      TD: "fn-ipv6-example"
+      TD: "serverless.function"
+      TD: "Partial"
+      TD: "Serverless Functions"
+      TD
+      TD: "not estimated: usage-priced"
+    TR
+      TD: "i-0123456789abcdef0"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Instances"
+      TD
+      TD: "not estimated: size unknown"
+    TR
+      TD: "misc-example"
+      TD: "unclassified"
+      TD: "None"
+      TD
+      TD
+      TD: "not estimated: no fit"
+    TR
+      TD: "partial-example"
+      TD: "compute.vm"
+      TD: "Partial"
+      TD: "Instances"
+      TD
+      TD: "not estimated: size unknown"
+  H2: "Required changes"
+  P: "not offered:"
+  L
+    LI
+      Lbl: "•"
+      LBody: "db-autoscaling-example: autoscaling by Managed Database for PostgreSQL and MySQL"
+    LI
+      Lbl: "•"
+      LBody: "db-example: point-in-time-restore by Managed Database for PostgreSQL and MySQL"
+    LI
+      Lbl: "•"
+      LBody: "db-zone-example: zone-high-availability by Managed Database for PostgreSQL and MySQL"
+    LI
+      Lbl: "•"
+      LBody: "fn-ipv6-example: ipv6 by Serverless Functions"
+    LI
+      Lbl: "•"
+      LBody: "partial-example: node-high-availability by Instances"
+  H2: "Blockers"
+  P: "not classified:"
+  L
+    LI
+      Lbl: "•"
+      LBody: "misc-example"
+  H2: "Cost estimate"
+  L
+    LI
+      Lbl: "•"
+      LBody: "Total: none of 11 resources could be estimated (no fit, usage-priced, size unknown)"
+    LI
+      Lbl: "•"
+      LBody: "Estimate: list prices on 2026-12-01, excluding VAT and discounts; a fixed fee is the offering's listed fee"
+    LI
+      Lbl: "•"
+      LBody: "Prices in fr-par"
+    LI
+      Lbl: "•"
+      LBody: "Hours: plan price × count × hours / 730, 730 hours for a resource that gives none"
+    LI
+      Lbl: "•"
+      LBody: "Source cost: none in the inventory"
+  P: "Planning a migration?"
+  P: "Questions about your results, or how to move forward?"
+  P: "We're happy to help you read an assessment, weigh the EU options, or plan the move itself. Email info@shift2eu.com."
+  P: "info@shift2eu.com"
+  H2: "Resource details"
+  P: "5 direct resources are not listed: they move as they are"
+  H3: "db-autoscaling-example"
+  P: "Raw type: AWS::RDS::DBCluster"
+  P: "Category: database.postgresql"
+  P: "Region: eu-west-1"
+  P: "Fit: partial"
+  P: "Best offering: Managed Database for PostgreSQL and MySQL (tie: Managed Database for PostgreSQL and MySQL High Availability)"
+  Table
+    TR
+      TH /Scope /Column: "Offering"
+      TH /Scope /Column: "Fit"
+      TH /Scope /Column: "Missing capabilities"
+    TR
+      TD: "Managed Database for PostgreSQL and MySQL"
+      TD: "Partial"
+      TD: "autoscaling"
+    TR
+      TD: "Managed Database for PostgreSQL and MySQL High Availability"
+      TD: "Partial"
+      TD: "autoscaling"
+  P: "Reasons: Managed Database for PostgreSQL and MySQL does not offer autoscaling"
+  P: "Required changes: autoscaling"
+  P: "Blockers: none"
+  P: "Estimate: not estimated: size unknown"
+  H3: "db-example"
+  P: "Raw type: AWS::RDS::DBInstance"
+  P: "Category: database.postgresql"
+  P: "Region: eu-west-1"
+  P: "Fit: partial"
+  P: "Best offering: Managed Database for PostgreSQL and MySQL (tie: Managed Database for PostgreSQL and MySQL High Availability)"
+  Table
+    TR
+      TH /Scope /Column: "Offering"
+      TH /Scope /Column: "Fit"
+      TH /Scope /Column: "Missing capabilities"
+    TR
+      TD: "Managed Database for PostgreSQL and MySQL"
+      TD: "Partial"
+      TD: "point-in-time-restore"
+    TR
+      TD: "Managed Database for PostgreSQL and MySQL High Availability"
+      TD: "Partial"
+      TD: "point-in-time-restore"
+  P: "Reasons: Managed Database for PostgreSQL and MySQL does not offer point-in-time-restore"
+  P: "Required changes: point-in-time-restore"
+  P: "Blockers: none"
+  P: "Estimate: not estimated: size unknown"
+  H3: "db-zone-example"
+  P: "Raw type: AWS::RDS::DBInstance"
+  P: "Category: database.postgresql"
+  P: "Region: eu-west-1"
+  P: "Fit: partial"
+  P: "Best offering: Managed Database for PostgreSQL and MySQL (tie: Managed Database for PostgreSQL and MySQL High Availability)"
+  Table
+    TR
+      TH /Scope /Column: "Offering"
+      TH /Scope /Column: "Fit"
+      TH /Scope /Column: "Missing capabilities"
+    TR
+      TD: "Managed Database for PostgreSQL and MySQL"
+      TD: "Partial"
+      TD: "zone-high-availability"
+    TR
+      TD: "Managed Database for PostgreSQL and MySQL High Availability"
+      TD: "Partial"
+      TD: "zone-high-availability"
+  P: "Reasons: Managed Database for PostgreSQL and MySQL does not offer zone-high-availability"
+  P: "Required changes: zone-high-availability"
+  P: "Blockers: none"
+  P: "Estimate: not estimated: size unknown"
+  H3: "fn-ipv6-example"
+  P: "Raw type: AWS::Lambda::Function"
+  P: "Category: serverless.function"
+  P: "Region: eu-west-1"
+  P: "Fit: partial"
+  P: "Best offering: Serverless Functions"
+  Table
+    TR
+      TH /Scope /Column: "Offering"
+      TH /Scope /Column: "Fit"
+      TH /Scope /Column: "Missing capabilities"
+    TR
+      TD: "Serverless Functions"
+      TD: "Partial"
+      TD: "ipv6"
+  P: "Reasons: Serverless Functions does not offer ipv6"
+  P: "Required changes: ipv6"
+  P: "Blockers: none"
+  P: "Estimate: not estimated: usage-priced"
+  H3: "misc-example"
+  P: "Raw type: AWS::CloudFormation::CustomResource"
+  P: "Category: unclassified"
+  P: "Region: eu-west-1"
+  P: "Fit: none"
+  P: "Best offering: none"
+  P: "No offering in the catalog serves this category."
+  P: "Reasons: not classified"
+  P: "Required changes: none"
+  P: "Blockers: not classified"
+  P: "Estimate: not estimated: no fit"
+  H3: "partial-example"
+  P: "Raw type: AWS::EC2::Instance"
+  P: "Category: compute.vm"
+  P: "Region: eu-west-1"
+  P: "Fit: partial"
+  P: "Best offering: Instances"
+  Table
+    TR
+      TH /Scope /Column: "Offering"
+      TH /Scope /Column: "Fit"
+      TH /Scope /Column: "Missing capabilities"
+    TR
+      TD: "Instances"
+      TD: "Partial"
+      TD: "node-high-availability"
+  P: "Reasons: Instances does not offer node-high-availability"
+  P: "Required changes: node-high-availability"
+  P: "Blockers: none"
+  P: "Estimate: not estimated: size unknown"
+  P: "Planning a migration?"
+  P: "Questions about your results, or how to move forward?"
+  P: "We're happy to help you read an assessment, weigh the EU options, or plan the move itself. Email info@shift2eu.com."
+  P: "info@shift2eu.com"
+  H1: "UpCloud"
+  H2: "Summary"
+  L
+    LI
+      Lbl: "Direct"
+      LBody
+        Span: "5"
+        Span: "of 11 resources"
+    LI
+      Lbl: "Partial"
+      LBody
+        Span: "3"
+        Span: "of 11 resources"
+    LI
+      Lbl: "None"
+      LBody
+        Span: "3"
+        Span: "of 11 resources"
+    LI
+      Lbl: "Estimate"
+      LBody
+        Span: "—"
+        Span: "none of 11 estimated"
+  H2: "Resources"
+  Table
+    TR
+      TH /Scope /Column: "ID"
+      TH /Scope /Column: "Category"
+      TH /Scope /Column: "Fit"
+      TH /Scope /Column: "Best offering"
+      TH /Scope /Column: "Plan"
+      TH /Scope /Column: "Monthly estimate"
+    TR
+      TD: "bucket-example"
+      TD: "storage.object"
+      TD: "Direct"
+      TD: "Managed Object Storage"
+      TD
+      TD: "not estimated: size unknown"
+    TR
+      TD: "cluster-example"
+      TD: "kubernetes.managed"
+      TD: "Direct"
+      TD: "Managed Kubernetes Production"
+      TD
+      TD: "not estimated: size unknown"
+    TR
+      TD: "db-autoscaling-example"
+      TD: "database.postgresql"
+      TD: "Partial"
+      TD: "Managed PostgreSQL (tie: Managed PostgreSQL Multi-node)"
+      TD
+      TD: "not estimated: size unknown"
+    TR
+      TD: "db-example"
+      TD: "database.postgresql"
+      TD: "Direct"
+      TD: "Managed PostgreSQL Multi-node"
+      TD
+      TD: "not estimated: size unknown"
+    TR
+      TD: "db-node-example"
+      TD: "database.postgresql"
+      TD: "Direct"
+      TD: "Managed PostgreSQL Multi-node"
+      TD
+      TD: "not estimated: size unknown"
+    TR
+      TD: "db-zone-example"
+      TD: "database.postgresql"
+      TD: "Partial"
+      TD: "Managed PostgreSQL (tie: Managed PostgreSQL Multi-node)"
+      TD
+      TD: "not estimated: size unknown"
+    TR
+      TD: "fn-example"
+      TD: "serverless.function"
+      TD: "None"
+      TD
+      TD
+      TD: "not estimated: no fit"
+    TR
+      TD: "fn-ipv6-example"
+      TD: "serverless.function"
+      TD: "None"
+      TD
+      TD
+      TD: "not estimated: no fit"
+    TR
+      TD: "i-0123456789abcdef0"
+      TD: "compute.vm"
+      TD: "Direct"
+      TD: "Cloud Servers"
+      TD
+      TD: "not estimated: size unknown"
+    TR
+      TD: "misc-example"
+      TD: "unclassified"
+      TD: "None"
+      TD
+      TD
+      TD: "not estimated: no fit"
+    TR
+      TD: "partial-example"
+      TD: "compute.vm"
+      TD: "Partial"
+      TD: "Cloud Servers"
+      TD
+      TD: "not estimated: size unknown"
+  H2: "Required changes"
+  P: "not offered:"
+  L
+    LI
+      Lbl: "•"
+      LBody: "db-autoscaling-example: autoscaling by Managed PostgreSQL"
+    LI
+      Lbl: "•"
+      LBody: "db-zone-example: zone-high-availability by Managed PostgreSQL"
+    LI
+      Lbl: "•"
+      LBody: "partial-example: node-high-availability by Cloud Servers"
+  H2: "Blockers"
+  P: "not classified:"
+  L
+    LI
+      Lbl: "•"
+      LBody: "misc-example"
+  P: "no offering:"
+  L
+    LI
+      Lbl: "•"
+      LBody: "fn-example: serverless.function"
+    LI
+      Lbl: "•"
+      LBody: "fn-ipv6-example: serverless.function"
+  H2: "Cost estimate"
+  L
+    LI
+      Lbl: "•"
+      LBody: "Total: none of 11 resources could be estimated (no fit, size unknown)"
+    LI
+      Lbl: "•"
+      LBody: "Estimate: list prices on 2026-12-01, excluding VAT and discounts; a fixed fee is the offering's listed fee"
+    LI
+      Lbl: "•"
+      LBody: "Prices in de-fra1"
+    LI
+      Lbl: "•"
+      LBody: "Hours: plan price × count × hours / 730, 730 hours for a resource that gives none"
+    LI
+      Lbl: "•"
+      LBody: "Source cost: none in the inventory"
+  P: "Planning a migration?"
+  P: "Questions about your results, or how to move forward?"
+  P: "We're happy to help you read an assessment, weigh the EU options, or plan the move itself. Email info@shift2eu.com."
+  P: "info@shift2eu.com"
+  H2: "Resource details"
+  P: "5 direct resources are not listed: they move as they are"
+  H3: "db-autoscaling-example"
+  P: "Raw type: AWS::RDS::DBCluster"
+  P: "Category: database.postgresql"
+  P: "Region: eu-west-1"
+  P: "Fit: partial"
+  P: "Best offering: Managed PostgreSQL (tie: Managed PostgreSQL Multi-node)"
+  Table
+    TR
+      TH /Scope /Column: "Offering"
+      TH /Scope /Column: "Fit"
+      TH /Scope /Column: "Missing capabilities"
+    TR
+      TD: "Managed PostgreSQL"
+      TD: "Partial"
+      TD: "autoscaling"
+    TR
+      TD: "Managed PostgreSQL Multi-node"
+      TD: "Partial"
+      TD: "autoscaling"
+  P: "Reasons: Managed PostgreSQL does not offer autoscaling"
+  P: "Required changes: autoscaling"
+  P: "Blockers: none"
+  P: "Estimate: not estimated: size unknown"
+  H3: "db-zone-example"
+  P: "Raw type: AWS::RDS::DBInstance"
+  P: "Category: database.postgresql"
+  P: "Region: eu-west-1"
+  P: "Fit: partial"
+  P: "Best offering: Managed PostgreSQL (tie: Managed PostgreSQL Multi-node)"
+  Table
+    TR
+      TH /Scope /Column: "Offering"
+      TH /Scope /Column: "Fit"
+      TH /Scope /Column: "Missing capabilities"
+    TR
+      TD: "Managed PostgreSQL"
+      TD: "Partial"
+      TD: "zone-high-availability"
+    TR
+      TD: "Managed PostgreSQL Multi-node"
+      TD: "Partial"
+      TD: "zone-high-availability"
+  P: "Reasons: Managed PostgreSQL does not offer zone-high-availability"
+  P: "Required changes: zone-high-availability"
+  P: "Blockers: none"
+  P: "Estimate: not estimated: size unknown"
+  H3: "fn-example"
+  P: "Raw type: AWS::Lambda::Function"
+  P: "Category: serverless.function"
+  P: "Region: eu-west-1"
+  P: "Fit: none"
+  P: "Best offering: none"
+  P: "No offering in the catalog serves this category."
+  P: "Reasons: no offering in the UpCloud catalog for serverless.function"
+  P: "Required changes: none"
+  P: "Blockers: no offering in the UpCloud catalog for serverless.function"
+  P: "Estimate: not estimated: no fit"
+  H3: "fn-ipv6-example"
+  P: "Raw type: AWS::Lambda::Function"
+  P: "Category: serverless.function"
+  P: "Region: eu-west-1"
+  P: "Fit: none"
+  P: "Best offering: none"
+  P: "No offering in the catalog serves this category."
+  P: "Reasons: no offering in the UpCloud catalog for serverless.function"
+  P: "Required changes: none"
+  P: "Blockers: no offering in the UpCloud catalog for serverless.function"
+  P: "Estimate: not estimated: no fit"
+  H3: "misc-example"
+  P: "Raw type: AWS::CloudFormation::CustomResource"
+  P: "Category: unclassified"
+  P: "Region: eu-west-1"
+  P: "Fit: none"
+  P: "Best offering: none"
+  P: "No offering in the catalog serves this category."
+  P: "Reasons: not classified"
+  P: "Required changes: none"
+  P: "Blockers: not classified"
+  P: "Estimate: not estimated: no fit"
+  H3: "partial-example"
+  P: "Raw type: AWS::EC2::Instance"
+  P: "Category: compute.vm"
+  P: "Region: eu-west-1"
+  P: "Fit: partial"
+  P: "Best offering: Cloud Servers"
+  Table
+    TR
+      TH /Scope /Column: "Offering"
+      TH /Scope /Column: "Fit"
+      TH /Scope /Column: "Missing capabilities"
+    TR
+      TD: "Cloud Servers"
+      TD: "Partial"
+      TD: "node-high-availability"
+  P: "Reasons: Cloud Servers does not offer node-high-availability"
+  P: "Required changes: node-high-availability"
+  P: "Blockers: none"
+  P: "Estimate: not estimated: size unknown"
+  P: "Planning a migration?"
+  P: "Questions about your results, or how to move forward?"
+  P: "We're happy to help you read an assessment, weigh the EU options, or plan the move itself. Email info@shift2eu.com."
+  P: "info@shift2eu.com"
+  H1: "How this report is worked out"
+  P: "Fits. A resource's fit is direct when an offering of the target serves its taxonomy category and offers every capability the resource uses, partial when the offering serving the category lacks some of them, and none when no offering serves the category or the resource is not classified."
+  P: "Best offering. Every offering that serves the category is a candidate. Candidates are ordered direct before partial, then by how few capabilities they lack, then by name; the first is the best offering. A tie names the other candidates with the same fit and as many missing capabilities, which would serve as well."
+  P: "Required changes and blockers. A required change is a capability the resource uses that its best offering does not offer: the resource moves once it no longer depends on it. A blocker is a resource with fit none: nothing in the catalog serves it. A resource that depends on or is a replica of a blocked resource is affected by a blocker on it; the note is not transitive."
+  P: "Workloads. Resources are grouped by the workload the inventory names, and those that name none form the No workload group. A workload's counts and blockers are those of its resources."
+  P: "Estimates. A resource is matched to the cheapest plan, among its best offering and the offerings tied with it, that covers its vCPUs and memory; a Redis cache is matched on memory alone, and block, object and file storage have no plan: they cost the stored GiB × the price per GiB, × count for block volumes. A plan's monthly estimate is plan price × count × hours / 730, with 730 hours for a resource that gives none and a count of 1 when it gives no count; a plan billed for at most a number of hours a month costs plan price × count × min(hours, cap) / cap. Storage is never scaled by hours. Storage above what the plan includes (none for a Redis cache) is priced per GiB, per node × count except for a managed database, whose storage is counted once. A fixed fee is the offering's fee once per resource × hours / 730, never capped. Amounts are rounded to the cent, half away from zero. Prices are list prices on the catalog's retrieval date, excluding VAT and discounts: an estimate is not a quote."
+  P: "Values. Every value from the inventory or a catalog is shown in Courier, as it is stored. A character the PDF's core fonts cannot show is written as a visible escape in Go's style: \\u and four hex digits up to U+FFFF (\\u0416 is the Cyrillic letter Zhe), \\U and eight hex digits above it, \\x and two hex digits for a byte that is not valid UTF-8, and \\\\ for a backslash, so an escape never looks like a value's own text. A no-break space and a soft hyphen are escaped too, so they never pass for a space or for nothing."
+  P: "Readiness score. shift2eu gives no readiness score: the fits, blockers, required changes and estimates above are the assessment."
+  H1: "About this report"
+  P: "Version: shift2eu dev (commit none, built unknown)"
+  L
+    LI
+      Lbl: "•"
+      LBody: "Catalog: OVHcloud snapshot from https://www.ovhcloud.com/en-ie/public-cloud/prices/, retrieved 2026-12-01, default region for estimates GRA"
+    LI
+      Lbl: "•"
+      LBody: "Catalog: Scaleway snapshot from https://www.scaleway.com/en/pricing/, retrieved 2026-12-01, default region for estimates fr-par"
+    LI
+      Lbl: "•"
+      LBody: "Catalog: UpCloud snapshot from https://upcloud.com/pricing/, retrieved 2026-12-01, default region for estimates de-fra1"
+    LI
+      Lbl: "•"
+      LBody: "Region: OVHcloud: GRA (the target's default for estimates)"
+    LI
+      Lbl: "•"
+      LBody: "Region: Scaleway: fr-par (the target's default for estimates)"
+    LI
+      Lbl: "•"
+      LBody: "Region: UpCloud: de-fra1 (the target's default for estimates)"
+    LI
+      Lbl: "•"
+      LBody: "Estimates: on"
+    LI
+      Lbl: "•"
+      LBody: "Inventory file: inventory.json"
+    LI
+      Lbl: "•"
+      LBody: "Source: aws"
+  P: "Planning a migration?"
+  P: "Questions about your results, or how to move forward?"
+  P: "We're happy to help you read an assessment, weigh the EU options, or plan the move itself. Email info@shift2eu.com."
+  P: "info@shift2eu.com"

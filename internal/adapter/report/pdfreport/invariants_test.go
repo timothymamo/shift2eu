@@ -27,12 +27,13 @@ const (
 )
 
 // pdfContentOperators is the writer's fixed content-stream operator table: each
-// operator with the operands it takes, exactly ADR 0049's amended set of sixteen
-// (q Q h f S BT ET w rg RG re m l Tf Tm Tj). The tests pin it so that a writer
-// cannot slip in an operator of its own: no graphics state dictionary (gs), no
-// XObject (Do), no inline image (BI), no clipping, curve, dash or other colour
-// operator, and none of the other text operators. Milestone 1's grey G is gone:
-// RG strokes the palette's colours.
+// operator with the operands it takes, exactly ADR 0049's amended set of nineteen
+// (q Q h f S BT ET w rg RG re m l Tf Tm Tj with no operands beyond the operands
+// named, plus BDC taking a name and a property-list dictionary, BMC a name, and
+// EMC no operand). The tests pin it so that a writer cannot slip in an operator
+// of its own: no graphics state dictionary (gs), no XObject (Do), no inline image
+// (BI), no clipping, curve, dash or other colour operator, and none of the other
+// text operators. Milestone 1's grey G is gone: RG strokes the palette's colours.
 //
 // Operands are integers (re, Tf's size and Tm), decimals (w, rg, RG, m and l),
 // literal strings (Tj) and font resource names (Tf), and the reader checks each
@@ -40,22 +41,25 @@ const (
 // exactly three digits, that an integer is digits alone, and that the font
 // resource a Tf selects is one of the writer's constant names /F1, /F2, /F3.
 var pdfContentOperators = map[string][]pdfValueKind{
-	"q":  {},
-	"Q":  {},
-	"h":  {},
-	"f":  {},
-	"S":  {},
-	"BT": {},
-	"ET": {},
-	"w":  {pdfValueDecimal},
-	"rg": {pdfValueDecimal, pdfValueDecimal, pdfValueDecimal},
-	"RG": {pdfValueDecimal, pdfValueDecimal, pdfValueDecimal},
-	"re": {pdfValueInteger, pdfValueInteger, pdfValueInteger, pdfValueInteger},
-	"m":  {pdfValueDecimal, pdfValueDecimal},
-	"l":  {pdfValueDecimal, pdfValueDecimal},
-	"Tf": {pdfValueName, pdfValueInteger},
-	"Tm": {pdfValueInteger, pdfValueInteger, pdfValueInteger, pdfValueInteger, pdfValueInteger, pdfValueInteger},
-	"Tj": {pdfValueString},
+	"q":   {},
+	"Q":   {},
+	"h":   {},
+	"f":   {},
+	"S":   {},
+	"BT":  {},
+	"ET":  {},
+	"w":   {pdfValueDecimal},
+	"rg":  {pdfValueDecimal, pdfValueDecimal, pdfValueDecimal},
+	"RG":  {pdfValueDecimal, pdfValueDecimal, pdfValueDecimal},
+	"re":  {pdfValueInteger, pdfValueInteger, pdfValueInteger, pdfValueInteger},
+	"m":   {pdfValueDecimal, pdfValueDecimal},
+	"l":   {pdfValueDecimal, pdfValueDecimal},
+	"Tf":  {pdfValueName, pdfValueInteger},
+	"Tm":  {pdfValueInteger, pdfValueInteger, pdfValueInteger, pdfValueInteger, pdfValueInteger, pdfValueInteger},
+	"Tj":  {pdfValueString},
+	"BDC": {pdfValueName, pdfValueDict},
+	"BMC": {pdfValueName},
+	"EMC": {},
 }
 
 // pdfBannedNames are the names a file must never hold, outside a string: each
@@ -138,13 +142,16 @@ func checkPrintableASCII(tb testing.TB, data []byte) {
 }
 
 // checkObjectTypes checks that every object is one of the writer's types: the
-// catalog, the page tree, a page, a font, a content stream or the info
-// dictionary. The reader has already checked the trees and the stream framing.
+// catalog, the page tree, a page, a font, a content stream, the info dictionary,
+// or - once the file is tagged - the structure tree root, a structure element or
+// the ParentTree's number tree object. The reader has already checked the trees
+// and the stream framing.
 func checkObjectTypes(tb testing.TB, file *testPDF) {
 	tb.Helper()
 
 	root := file.trailer.mustRef(tb, "the trailer", "Root")
-	pageTree := file.object(tb, root).dict.mustRef(tb, "the catalog", "Pages")
+	catalog := file.object(tb, root).dict
+	pageTree := catalog.mustRef(tb, "the catalog", "Pages")
 
 	info := -1
 	if value, ok := file.trailer.get("Info"); ok {
@@ -153,6 +160,19 @@ func checkObjectTypes(tb testing.TB, file *testPDF) {
 		}
 
 		info = value.ref
+	}
+
+	structRoot := -1
+	parentTree := -1
+	if value, ok := catalog.get("StructTreeRoot"); ok && value.kind == pdfValueRef {
+		structRoot = value.ref
+	}
+
+	if file.structTree != nil {
+		structRoot = file.structTree.rootNum
+		if file.structTree.parentTreeNum != 0 {
+			parentTree = file.structTree.parentTreeNum
+		}
 	}
 
 	pages := make(map[int]bool, len(file.pages))
@@ -183,10 +203,20 @@ func checkObjectTypes(tb testing.TB, file *testPDF) {
 			if name, ok := obj.typeName(); ok {
 				tb.Fatalf("pdf: the info object %d has /Type /%s, want no type", obj.num, name)
 			}
+		case obj.num == structRoot:
+			mustType(tb, obj, "StructTreeRoot")
+		case obj.num == parentTree:
+			if name, ok := obj.typeName(); ok && name != "ParentTree" {
+				tb.Fatalf("pdf: the ParentTree object %d has /Type /%s, want no type", obj.num, name)
+			}
 		default:
 			name, ok := obj.typeName()
+			if ok && name == "StructElem" {
+				continue
+			}
+
 			if !ok || name != "Font" {
-				tb.Fatalf("pdf: object %d has /Type /%s, outside the writer's catalog, pages, page, font, content stream and info objects",
+				tb.Fatalf("pdf: object %d has /Type /%s, outside the writer's catalog, pages, page, font, content stream, info, structure root, structure element and ParentTree objects",
 					obj.num, name)
 			}
 		}
@@ -330,11 +360,21 @@ func checkInfo(tb testing.TB, file *testPDF) {
 	}
 }
 
+// invariantReporter is the part of testing.TB the invariant checks report
+// through, so a test can hand a check a recorder and require a failure without
+// failing the test that runs it.
+type invariantReporter interface {
+	Helper()
+	Errorf(format string, args ...any)
+	Fatalf(format string, args ...any)
+}
+
 // checkBannedNames checks that no name of any dictionary, outside a string, is
 // one of the names that would make a reader act on the file or name varying
-// metadata. A value that merely spells one of them inside a string is no
-// finding.
-func checkBannedNames(tb testing.TB, file *testPDF) {
+// metadata. It scans the marked-content names of every content stream too: its
+// BDC and BMC tags and its BDC property-list dictionaries. A value that merely
+// spells one of them inside a string is no finding.
+func checkBannedNames(tb invariantReporter, file *testPDF) {
 	tb.Helper()
 
 	names := make(map[string]bool)
@@ -342,6 +382,12 @@ func checkBannedNames(tb testing.TB, file *testPDF) {
 
 	for _, obj := range file.order {
 		collectNames(obj.dict, names)
+	}
+
+	for _, page := range file.pages {
+		for name := range page.markedNames {
+			names[name] = true
+		}
 	}
 
 	for _, banned := range pdfBannedNames {
@@ -372,9 +418,9 @@ func collectValueNames(value pdfValue, names map[string]bool) {
 		}
 	case pdfValueDict:
 		collectNames(value.dict, names)
-	case pdfValueInteger, pdfValueDecimal, pdfValueString, pdfValueRef:
-		// A number, a string and a reference hold no name; a value that spells
-		// one inside a string is text, never a name.
+	case pdfValueInteger, pdfValueDecimal, pdfValueString, pdfValueRef, pdfValueBoolean:
+		// A number, a string, a reference and a boolean hold no name; a value that
+		// spells one inside a string is text, never a name.
 	}
 }
 
@@ -1603,39 +1649,44 @@ var operatorWords = map[pdfValueKind]string{
 	pdfValueDecimal: "decimal",
 	pdfValueName:    "name",
 	pdfValueString:  "string",
+	pdfValueDict:    "dictionary",
 }
 
 // TestContentStreamOperatorTableIsTheADRs pins the operator table's keys and
 // operand shapes against ADR 0049's amended set, which is exactly what the writer
-// may emit: sixteen operators, no more and no fewer, and the two number kinds
-// kept apart.
+// may emit: nineteen operators (ADR 0049's sixteen plus BDC, BMC and EMC), no
+// more and no fewer, and the two number kinds kept apart.
 //
 // Criterion (PRD #584 milestone 1b, Unit): the test-only reader's operator table
 // is exactly ADR 0049's amended set, each with its operand shape, and nothing
-// else: BT, ET, q, Q, f, S and h with no operand; Tf with a font resource name
-// and an integer; Tm with six integers; Tj with a literal string; re with four
-// integers; w with one decimal; rg and RG with three decimals; m and l with two
-// decimals. G, milestone 1's grey operator, is gone.
+// else: BT, ET, q, Q, f, S, h and EMC with no operand; Tf with a font resource
+// name and an integer; Tm with six integers; Tj with a literal string; re with
+// four integers; w with one decimal; rg and RG with three decimals; m and l with
+// two decimals; BDC with a name and a property-list dictionary; BMC with a name.
+// G, milestone 1's grey operator, is gone.
 func TestContentStreamOperatorTableIsTheADRs(t *testing.T) {
 	t.Parallel()
 
 	want := map[string]string{
-		"q":  "",
-		"Q":  "",
-		"h":  "",
-		"f":  "",
-		"S":  "",
-		"BT": "",
-		"ET": "",
-		"w":  "decimal",
-		"rg": "decimal decimal decimal",
-		"RG": "decimal decimal decimal",
-		"re": "integer integer integer integer",
-		"m":  "decimal decimal",
-		"l":  "decimal decimal",
-		"Tf": "name integer",
-		"Tm": "integer integer integer integer integer integer",
-		"Tj": "string",
+		"q":   "",
+		"Q":   "",
+		"h":   "",
+		"f":   "",
+		"S":   "",
+		"BT":  "",
+		"ET":  "",
+		"w":   "decimal",
+		"rg":  "decimal decimal decimal",
+		"RG":  "decimal decimal decimal",
+		"re":  "integer integer integer integer",
+		"m":   "decimal decimal",
+		"l":   "decimal decimal",
+		"Tf":  "name integer",
+		"Tm":  "integer integer integer integer integer integer",
+		"Tj":  "string",
+		"BDC": "name dictionary",
+		"BMC": "name",
+		"EMC": "",
 	}
 
 	if len(pdfContentOperators) != len(want) {
@@ -1646,7 +1697,7 @@ func TestContentStreamOperatorTableIsTheADRs(t *testing.T) {
 
 		slices.Sort(keys)
 
-		t.Fatalf("the operator table holds %d operators (%s), want ADR 0049's sixteen",
+		t.Fatalf("the operator table holds %d operators (%s), want ADR 0049's sixteen plus BDC, BMC and EMC",
 			len(pdfContentOperators), strings.Join(keys, " "))
 	}
 
@@ -1759,17 +1810,16 @@ func TestReaderRejectsWhatTheOperatorTableDoesNotHold(t *testing.T) {
 }
 
 // TestReaderAcceptsEveryOperatorOfTheTable is the positive case: a content stream
-// holding all sixteen operators, each with the operands its row gives, passes, and
-// the reader reads what it draws — the colour of a fill and of a stroke, a path's
-// subpaths, a rectangle's box and the colour a run is drawn in.
-//
-// Criterion (PRD #584 milestone 1b, Unit): one positive case with all sixteen
-// operators passes.
+// holding all nineteen operators (ADR 0049's sixteen plus BDC, BMC and EMC), each
+// with the operands its row gives, passes, and the reader reads what it draws —
+// the colour of a fill and of a stroke, a path's subpaths, a rectangle's box,
+// the colour a run is drawn in and the marked-content sequence that tags it.
 func TestReaderAcceptsEveryOperatorOfTheTable(t *testing.T) {
 	t.Parallel()
 
 	stream := strings.Join([]string{
 		"q",
+		"/Artifact BMC",
 		"0.500 w",
 		"0.078 0.129 0.239 RG",
 		"0.078 0.129 0.239 rg",
@@ -1782,11 +1832,14 @@ func TestReaderAcceptsEveryOperatorOfTheTable(t *testing.T) {
 		"70.000 100.000 l",
 		"h",
 		"S",
+		"EMC",
+		"/H1 << /MCID 0 >> BDC",
 		"BT",
 		"/F1 9 Tf",
 		"1 0 0 1 50 700 Tm",
 		"(hello) Tj",
 		"ET",
+		"EMC",
 		"Q",
 	}, "\n")
 
@@ -1833,7 +1886,732 @@ func TestReaderAcceptsEveryOperatorOfTheTable(t *testing.T) {
 		t.Fatalf("the page draws %d runs, want the one Tj", len(page.runs))
 	}
 
-	if run := page.runs[0]; run.Text != "hello" || run.Colour != ink || run.Font != "F1" || run.Size != 9 {
-		t.Errorf("the run is %+v, want %q in the ink colour, /F1 at 9 pt", run, "hello")
+	if run := page.runs[0]; run.Text != "hello" || run.Colour != ink || run.Font != "F1" || run.Size != 9 ||
+		run.Tag != "H1" || !run.HasMCID || run.MCID != 0 || run.Artifact {
+		t.Errorf("the run is %+v, want %q in the ink colour, /F1 at 9 pt, tagged /H1 with MCID 0", run, "hello")
+	}
+
+	if len(page.mcids) != 1 || page.mcids[0] != 0 {
+		t.Errorf("the page's MCIDs are %v, want [0]", page.mcids)
+	}
+
+	if got := page.mcidTags; len(got) != 1 || got[0] != "H1" {
+		t.Errorf("the page's MCID tags are %v, want MCID 0 /H1", got)
+	}
+
+	if len(page.markedNames) != 3 {
+		t.Errorf("the page's marked-content names are %v, want the BMC tag /Artifact, the BDC tag /H1 and the property name /MCID", page.markedNames)
+	}
+
+	for _, name := range []string{"Artifact", "H1", "MCID"} {
+		if !page.markedNames[name] {
+			t.Errorf("the page's marked-content names %v miss /%s", page.markedNames, name)
+		}
+	}
+}
+
+// invariantFailure is what a recordingTB's Fatalf panics with: a real
+// testing.T's Fatalf stops the check at once, and a recorder stops it the same
+// way.
+type invariantFailure struct{}
+
+// recordingTB records the failures an invariant check reports instead of
+// failing the test that runs it.
+type recordingTB struct{ failures []string }
+
+func (r *recordingTB) Helper() {}
+
+func (r *recordingTB) Errorf(format string, args ...any) {
+	r.failures = append(r.failures, fmt.Sprintf(format, args...))
+}
+
+func (r *recordingTB) Fatalf(format string, args ...any) {
+	r.failures = append(r.failures, fmt.Sprintf(format, args...))
+	panic(invariantFailure{})
+}
+
+// recordInvariantFailures runs a check against a recorder and returns the
+// failures it reported.
+func recordInvariantFailures(run func(tb invariantReporter)) []string {
+	var recorder recordingTB
+
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				if _, ok := r.(invariantFailure); !ok {
+					panic(r)
+				}
+			}
+		}()
+
+		run(&recorder)
+	}()
+
+	return recorder.failures
+}
+
+// TestCheckBannedNamesRejectsAMarkedContentTag pins that the banned-name scan
+// covers the BDC tag itself, not only its property dictionary: a content stream
+// that marks content with a banned tag name must fail checkBannedNames.
+func TestCheckBannedNamesRejectsAMarkedContentTag(t *testing.T) {
+	t.Parallel()
+
+	file := openTestPDF(t, buildPagePDF(t, "/JavaScript << /MCID 0 >> BDC\nEMC"))
+
+	failures := recordInvariantFailures(func(tb invariantReporter) { checkBannedNames(tb, file) })
+	if len(failures) == 0 {
+		t.Fatal("checkBannedNames accepted a content stream whose BDC tag is /JavaScript, want it refused")
+	}
+
+	if !strings.Contains(failures[0], "/JavaScript") {
+		t.Errorf("checkBannedNames failed with %q, want it to name the banned name /JavaScript", failures[0])
+	}
+}
+
+// TestCheckStructureTreeRejectsAMismatchedEmptySequence pins that the BDC tag
+// of every MCID a structure element references equals the element's /S even
+// when the sequence draws no text: an empty /Link sequence referenced by a /TD
+// element must fail checkStructureTree.
+func TestCheckStructureTreeRejectsAMismatchedEmptySequence(t *testing.T) {
+	t.Parallel()
+
+	file := openTestPDF(t, buildTaggedPDF(t,
+		"/Link << /MCID 0 >> BDC\nEMC",
+		[]string{"<< /Type /StructElem /S /TD /P 7 0 R /Pg 3 0 R /K 0 >>"},
+		"8 0 R", "8 0 R"))
+
+	if tag := file.pages[0].mcidTags[0]; tag != "Link" {
+		t.Fatalf("the page's MCID 0 tag is %q, want /Link", tag)
+	}
+
+	failures := recordInvariantFailures(func(tb invariantReporter) { checkStructureTree(tb, file) })
+	if len(failures) == 0 {
+		t.Fatal("checkStructureTree accepted an empty /Link sequence referenced by a /TD element, want it to require the BDC tag to equal the element's /S")
+	}
+
+	if !strings.Contains(failures[0], "/Link") || !strings.Contains(failures[0], "/TD") {
+		t.Errorf("checkStructureTree failed with %q, want it to name the /Link tag and the /TD element", failures[0])
+	}
+}
+
+// TestCheckStructureTreeRejectsASharedMCID pins that an MCID referenced by two
+// structure elements produces exactly one report naming the count, with no
+// duplicate from the per-reference pass.
+func TestCheckStructureTreeRejectsASharedMCID(t *testing.T) {
+	t.Parallel()
+
+	file := openTestPDF(t, buildTaggedPDF(t,
+		"/P << /MCID 0 >> BDC\nEMC",
+		[]string{
+			"<< /Type /StructElem /S /P /P 7 0 R /Pg 3 0 R /K 0 >>",
+			"<< /Type /StructElem /S /P /P 7 0 R /Pg 3 0 R /K 0 >>",
+		},
+		"8 0 R 9 0 R", "8 0 R"))
+
+	failures := recordInvariantFailures(func(tb invariantReporter) { checkStructureTree(tb, file) })
+	if len(failures) != 1 {
+		t.Fatalf("checkStructureTree reported %d failures %q, want exactly one naming the shared MCID", len(failures), failures)
+	}
+
+	if !strings.Contains(failures[0], "referenced by 2 structure elements") {
+		t.Errorf("checkStructureTree failed with %q, want it to name the count of referencing structure elements", failures[0])
+	}
+}
+
+// checkTaggedPDF checks every structural invariant of the tagged PDF (PRD #891
+// milestone 2): the catalog declares the document tagged, English and with a
+// structure tree; every page names its structure parents and standard tab order;
+// every text-showing operator is inside one marked-content sequence and every
+// shape inside an /Artifact; and the structure tree holds the report's logical
+// structure in reading order, with a well-formed ParentTree.
+func checkTaggedPDF(tb testing.TB, file *testPDF) {
+	tb.Helper()
+
+	checkTaggedCatalog(tb, file)
+	checkTaggedPages(tb, file)
+	checkMarkedContent(tb, file)
+	checkStructureTree(tb, file)
+}
+
+// checkTaggedCatalog checks the catalog keys a tagged PDF needs: /MarkInfo with
+// /Marked true, /Lang (en-GB), /StructTreeRoot and /ViewerPreferences with
+// /DisplayDocTitle true.
+func checkTaggedCatalog(tb testing.TB, file *testPDF) {
+	tb.Helper()
+
+	root := file.trailer.mustRef(tb, "the trailer", "Root")
+	catalog := file.object(tb, root).dict
+
+	markInfo := catalog.mustDict(tb, "the catalog", "MarkInfo")
+	if !markInfo.mustBool(tb, "the catalog's /MarkInfo", "Marked") {
+		tb.Errorf("pdf: the catalog's /MarkInfo /Marked is false, want true: the file must declare itself tagged")
+	}
+
+	if lang := catalog.mustString(tb, "the catalog", "Lang"); lang != "en-GB" {
+		tb.Errorf("pdf: the catalog's /Lang is %q, want (en-GB)", lang)
+	}
+
+	structRef := catalog.mustRef(tb, "the catalog", "StructTreeRoot")
+	mustType(tb, file.object(tb, structRef), "StructTreeRoot")
+
+	viewer := catalog.mustDict(tb, "the catalog", "ViewerPreferences")
+	if !viewer.mustBool(tb, "the catalog's /ViewerPreferences", "DisplayDocTitle") {
+		tb.Errorf("pdf: the catalog's /ViewerPreferences /DisplayDocTitle is false, want true")
+	}
+}
+
+// checkTaggedPages checks every page's tagging keys: /StructParents with a
+// distinct value in page order, and /Tabs /S.
+func checkTaggedPages(tb testing.TB, file *testPDF) {
+	tb.Helper()
+
+	seen := make(map[int]bool, len(file.pages))
+	previous := -1
+
+	for index, page := range file.pages {
+		owner := fmt.Sprintf("page %d", index+1)
+		obj := file.object(tb, page.num).dict
+
+		parents := obj.mustNumber(tb, owner, "StructParents")
+		if parents < 0 {
+			tb.Errorf("pdf: page %d's /StructParents is %d, want a non-negative integer", index+1, parents)
+		}
+
+		if seen[parents] {
+			tb.Errorf("pdf: page %d's /StructParents %d is repeated: every page's key must be distinct", index+1, parents)
+		}
+
+		if index > 0 && parents <= previous {
+			tb.Errorf("pdf: page %d's /StructParents is %d after page %d's %d, want the keys in page order",
+				index+1, parents, index, previous)
+		}
+
+		seen[parents] = true
+		previous = parents
+
+		if tabs := obj.mustName(tb, owner, "Tabs"); tabs != "S" {
+			tb.Errorf("pdf: page %d's /Tabs is /%s, want /S", index+1, tabs)
+		}
+	}
+}
+
+// checkMarkedContent checks that every text-showing operator is inside exactly
+// one marked-content sequence, that every text run inside an artifact is in a
+// pagination artifact (/Artifact << /Type /Pagination >> BDC), that every shape
+// is inside an /Artifact sequence, and that the page's sequences are balanced
+// and unnested (the reader refuses unbalanced or nested sequences).
+func checkMarkedContent(tb testing.TB, file *testPDF) {
+	tb.Helper()
+
+	for index, page := range file.pages {
+		for _, run := range page.runs {
+			switch {
+			case run.Artifact:
+				if !run.Pagination {
+					tb.Errorf("pdf: page %d draws the text %s inside an /Artifact sequence that is not a pagination artifact: text artifacts must be /Artifact << /Type /Pagination >> BDC, and shapes are the only /Artifact BMC",
+						index+1, shortened(run.Text))
+				}
+			case run.HasMCID && run.Tag != "" && run.Tag != "Artifact":
+				// Tagged content, inside a /<Tag> << /MCID n >> BDC sequence.
+			default:
+				tb.Errorf("pdf: page %d draws the text %s outside any marked-content sequence: every text-showing operator must be inside a /<Tag> << /MCID n >> BDC ... EMC sequence or a pagination artifact",
+					index+1, shortened(run.Text))
+			}
+		}
+
+		for _, shape := range page.shapes {
+			if !shape.Artifact {
+				tb.Errorf("pdf: page %d draws the %s shape at x %s pt, y %s pt outside an /Artifact sequence: every path-painting operator must be inside one",
+					index+1, shape.Op, points(shape.Box.X), points(shape.Box.Y))
+			}
+		}
+	}
+}
+
+// writerStructTypes is the fixed set of structure types the writer emits:
+// Document, P, H1 to H3, L, LI, Lbl, LBody, Table, TR, TH, TD and Span. A tagged
+// PDF may not use a private type without a role map, and the PRD fixes these
+// standard types only, so no /RoleMap is written.
+var writerStructTypes = map[string]bool{
+	"Document": true, "P": true,
+	"H1": true, "H2": true, "H3": true,
+	"L": true, "LI": true, "Lbl": true, "LBody": true,
+	"Table": true, "TR": true, "TH": true, "TD": true,
+	"Span": true,
+}
+
+// checkStructureTree checks the structure tree's invariants: standard types and
+// no /RoleMap; heading levels H1 to H3 without skips; tables and lists shaped as
+// the PRD requires; every MCID referenced by exactly one structure element and
+// listed in its page's ParentTree entry in MCID order; no empty or unreachable
+// structure element; and every piece of non-artifact text in exactly one
+// structure element.
+func checkStructureTree(tb invariantReporter, file *testPDF) {
+	tb.Helper()
+
+	tree := file.structTree
+	if tree == nil {
+		tb.Fatalf("pdf: the file has no structure tree: the catalog names no /StructTreeRoot with /StructElem objects")
+		return
+	}
+
+	names := make(map[string]bool)
+	collectNames(file.trailer, names)
+	for _, obj := range file.order {
+		collectNames(obj.dict, names)
+	}
+
+	if names["RoleMap"] {
+		tb.Errorf("pdf: the structure tree holds a /RoleMap, want standard structure types only with no role map")
+	}
+
+	if len(tree.elems) == 0 {
+		tb.Fatalf("pdf: the structure tree holds no /StructElem objects")
+	}
+
+	if tree.parentTreeNextKey != len(file.pages) {
+		tb.Errorf("pdf: the structure tree root's /ParentTreeNextKey is %d, want the page count %d",
+			tree.parentTreeNextKey, len(file.pages))
+	}
+
+	pageByObj := make(map[int]int, len(file.pages))
+	for index, page := range file.pages {
+		pageByObj[page.num] = index
+	}
+
+	mcidRefs := make(map[int]map[int][]int)
+	for _, elem := range tree.elems {
+		for _, kid := range elem.kids {
+			if !kid.isMCID() {
+				continue
+			}
+
+			pageIndex, ok := structKidPage(file, elem, kid)
+			if !ok {
+				tb.Errorf("pdf: structure element %d's MCID %d has no /Pg page to resolve to", elem.num, kid.mcid)
+
+				continue
+			}
+
+			if mcidRefs[pageIndex] == nil {
+				mcidRefs[pageIndex] = make(map[int][]int)
+			}
+
+			mcidRefs[pageIndex][kid.mcid] = append(mcidRefs[pageIndex][kid.mcid], elem.num)
+		}
+	}
+
+	visited := make(map[int]bool, len(tree.elems))
+	headingSeen := false
+	previousLevel := 0
+
+	var walk func(kid pdfStructKid, depth, expectedParent int)
+
+	walk = func(kid pdfStructKid, depth, expectedParent int) {
+		if !kid.isElem {
+			return
+		}
+
+		elem := tree.elems[kid.elemNum]
+		if elem == nil {
+			tb.Errorf("pdf: the structure tree names object %d, which is no /StructElem", kid.elemNum)
+
+			return
+		}
+
+		if visited[elem.num] {
+			tb.Errorf("pdf: structure element %d appears more than once in the structure tree", elem.num)
+
+			return
+		}
+
+		visited[elem.num] = true
+
+		if elem.parent != expectedParent {
+			tb.Errorf("pdf: structure element %d (/%s) has /P %d, want its actual parent %d",
+				elem.num, elem.role, elem.parent, expectedParent)
+		}
+
+		if !writerStructTypes[elem.role] {
+			tb.Errorf("pdf: structure element %d has the type /%s, outside the writer's fixed set (Document, P, H1 to H3, L, LI, Lbl, LBody, Table, TR, TH, TD, Span)", elem.num, elem.role)
+		}
+
+		if elem.role == "H" {
+			tb.Errorf("pdf: structure element %d uses /H; headings are numbered H1 to H3", elem.num)
+		}
+
+		if level := headingLevel(elem.role); level > 0 {
+			switch {
+			case level > 3:
+				tb.Errorf("pdf: structure element %d is the heading /%s; headings are H1 to H3", elem.num, elem.role)
+			case !headingSeen:
+				if level != 1 {
+					tb.Errorf("pdf: the first heading is /%s (element %d), want H1", elem.role, elem.num)
+				}
+
+				headingSeen = true
+				previousLevel = level
+			case level > previousLevel+1:
+				tb.Errorf("pdf: heading /%s (element %d) follows /H%d, skipping a level: headings never skip a level going down",
+					elem.role, elem.num, previousLevel)
+
+				previousLevel = level
+			default:
+				previousLevel = level
+			}
+		}
+
+		if len(elem.kids) == 0 {
+			tb.Errorf("pdf: structure element %d (/%s) is empty: every structure element holds an MCID or child structure elements", elem.num, elem.role)
+		}
+
+		switch elem.role {
+		case "Table":
+			checkTableElem(tb, tree, elem)
+		case "L":
+			checkListElem(tb, tree, elem)
+		}
+
+		for _, child := range elem.kids {
+			if child.isElem {
+				walk(child, depth+1, elem.num)
+			}
+		}
+	}
+
+	for _, kid := range tree.top {
+		walk(kid, 0, tree.rootNum)
+	}
+
+	if len(visited) != len(tree.elems) {
+		var missing []int
+
+		for num := range tree.elems {
+			if !visited[num] {
+				missing = append(missing, num)
+			}
+		}
+
+		slices.Sort(missing)
+
+		tb.Errorf("pdf: the structure tree holds %d unreachable /StructElem object(s) %v: every element must be reachable from /StructTreeRoot, and a measuring pass must never add elements",
+			len(missing), missing)
+	}
+
+	usedKeys := make(map[int]bool, len(file.pages))
+
+	for pageIndex, page := range file.pages {
+		if !page.hasStructParents {
+			tb.Errorf("pdf: page %d has no /StructParents key", pageIndex+1)
+
+			continue
+		}
+
+		usedKeys[page.structParents] = true
+
+		for mcid, value := range page.mcids {
+			if value != mcid {
+				tb.Errorf("pdf: page %d opens MCID %d at position %d, want MCIDs 0..n-1 in content-stream order",
+					pageIndex+1, value, mcid)
+			}
+		}
+
+		refs := mcidRefs[pageIndex]
+
+		for _, mcid := range page.mcids {
+			if len(refs[mcid]) != 1 {
+				tb.Errorf("pdf: page %d's MCID %d is referenced by %d structure elements (%v), want exactly one",
+					pageIndex+1, mcid, len(refs[mcid]), refs[mcid])
+			}
+		}
+
+		mcids := make([]int, 0, len(refs))
+		for mcid := range refs {
+			mcids = append(mcids, mcid)
+		}
+
+		slices.Sort(mcids)
+
+		for _, mcid := range mcids {
+			elems := refs[mcid]
+
+			if mcid < 0 || mcid >= len(page.mcids) {
+				tb.Errorf("pdf: a structure element references MCID %d on page %d, whose content stream opens no such marked-content sequence",
+					mcid, pageIndex+1)
+
+				continue
+			}
+
+			if len(elems) != 1 {
+				continue
+			}
+
+			elem := tree.elems[elems[0]]
+			if elem == nil {
+				continue
+			}
+
+			tag, ok := page.mcidTags[mcid]
+			if !ok {
+				tb.Errorf("pdf: page %d's MCID %d has no marked-content tag in its content stream, want its element's /S /%s",
+					pageIndex+1, mcid, elem.role)
+
+				continue
+			}
+
+			if tag != elem.role {
+				tb.Errorf("pdf: page %d's MCID %d is drawn inside /%s, but belongs to structure element %d (/%s): every content-stream BDC tag must equal its element's /S, even for a sequence that draws no text",
+					pageIndex+1, mcid, tag, elem.num, elem.role)
+			}
+		}
+
+		entry, ok := tree.parentNums[page.structParents]
+		if !ok {
+			tb.Errorf("pdf: the ParentTree holds no entry for page %d's /StructParents key %d", pageIndex+1, page.structParents)
+
+			continue
+		}
+
+		if len(entry) != len(page.mcids) {
+			tb.Errorf("pdf: the ParentTree entry for page %d (key %d) holds %d structure element(s), want its %d MCIDs",
+				pageIndex+1, page.structParents, len(entry), len(page.mcids))
+		}
+
+		for mcid := range min(len(entry), len(page.mcids)) {
+			if len(refs[mcid]) == 1 && entry[mcid] != refs[mcid][0] {
+				tb.Errorf("pdf: the ParentTree entry for page %d at index %d names structure element %d, want %d (the element referencing its MCID %d)",
+					pageIndex+1, mcid, entry[mcid], refs[mcid][0], mcid)
+			}
+
+			if _, ok := tree.elems[entry[mcid]]; !ok {
+				tb.Errorf("pdf: the ParentTree entry for page %d at index %d names object %d, which is no /StructElem",
+					pageIndex+1, mcid, entry[mcid])
+			}
+		}
+
+		for _, run := range page.runs {
+			if run.Artifact {
+				continue
+			}
+
+			if !run.HasMCID {
+				continue
+			}
+
+			if len(refs[run.MCID]) != 1 {
+				tb.Errorf("pdf: page %d draws the text %s with MCID %d, which is in %d structure elements, want exactly one",
+					pageIndex+1, shortened(run.Text), run.MCID, len(refs[run.MCID]))
+			}
+		}
+	}
+
+	for key := range tree.parentNums {
+		if !usedKeys[key] {
+			tb.Errorf("pdf: the ParentTree holds key %d, which no page's /StructParents names", key)
+		}
+	}
+}
+
+// structKidPage returns the page index a structure element's MCID kid refers to.
+func structKidPage(file *testPDF, elem *pdfStructElem, kid pdfStructKid) (int, bool) {
+	pageObj := 0
+
+	switch {
+	case kid.hasPage:
+		pageObj = kid.page
+	case elem.hasPage:
+		pageObj = elem.page
+	}
+
+	for index, page := range file.pages {
+		if page.num == pageObj {
+			return index, true
+		}
+	}
+
+	return -1, false
+}
+
+// isMCID reports whether the structure kid is a marked-content identifier.
+func (k pdfStructKid) isMCID() bool { return !k.isElem }
+
+// headingLevel returns the level of a numbered heading H1 to H6, and 0 for any
+// other structure type.
+func headingLevel(role string) int {
+	if len(role) == 2 && role[0] == 'H' && role[1] >= '1' && role[1] <= '6' {
+		return int(role[1] - '0')
+	}
+
+	return 0
+}
+
+// structElemScope returns the scope a structure element's /A attributes give it.
+func structElemScope(elem *pdfStructElem) (string, bool) {
+	for _, attr := range elem.attrs {
+		if value, ok := attr.get("Scope"); ok && value.kind == pdfValueName {
+			return value.name, true
+		}
+	}
+
+	return "", false
+}
+
+// checkTableElem checks a Table element: its rows are TR, each row's cells are
+// TH or TD, every row has as many cells as the header row, the header row's
+// cells are TH, and every TH has a /Scope of /Column or /Row.
+func checkTableElem(tb invariantReporter, tree *pdfStructTree, elem *pdfStructElem) {
+	tb.Helper()
+
+	var rows []*pdfStructElem
+	for _, kid := range elem.kids {
+		if !kid.isElem {
+			tb.Errorf("pdf: the /Table element %d holds MCID %d directly, want TR children", elem.num, kid.mcid)
+
+			continue
+		}
+
+		row := tree.elems[kid.elemNum]
+		if row == nil || row.role != "TR" {
+			tb.Errorf("pdf: the /Table element %d holds /%s, want /TR", elem.num, structRole(tree, kid.elemNum))
+
+			continue
+		}
+
+		rows = append(rows, row)
+	}
+
+	if len(rows) == 0 {
+		tb.Errorf("pdf: the /Table element %d holds no /TR rows", elem.num)
+
+		return
+	}
+
+	headerCells := -1
+
+	for rowIndex, row := range rows {
+		cells := 0
+
+		for _, kid := range row.kids {
+			if !kid.isElem {
+				tb.Errorf("pdf: /TR element %d holds MCID %d directly, want TH or TD cells", row.num, kid.mcid)
+
+				continue
+			}
+
+			cell := tree.elems[kid.elemNum]
+			if cell == nil || (cell.role != "TH" && cell.role != "TD") {
+				tb.Errorf("pdf: /TR element %d holds /%s, want /TH or /TD", row.num, structRole(tree, kid.elemNum))
+
+				continue
+			}
+
+			cells++
+
+			if rowIndex == 0 && cell.role != "TH" {
+				tb.Errorf("pdf: the header row /TR element %d holds /%s, want /TH header cells", row.num, cell.role)
+			}
+
+			if cell.role == "TH" {
+				scope, ok := structElemScope(cell)
+				switch {
+				case !ok:
+					tb.Errorf("pdf: the /TH cell %d has no /Scope attribute", cell.num)
+				case rowIndex == 0 && scope != "Column":
+					tb.Errorf("pdf: the header-row /TH cell %d has /Scope /%s, want /Column", cell.num, scope)
+				case scope != "Column" && scope != "Row":
+					tb.Errorf("pdf: the /TH cell %d has /Scope /%s, want /Column or /Row", cell.num, scope)
+				}
+			}
+		}
+
+		if rowIndex == 0 {
+			headerCells = cells
+
+			if headerCells == 0 {
+				tb.Errorf("pdf: the header row /TR element %d holds no cells", row.num)
+			}
+		} else if cells != headerCells {
+			tb.Errorf("pdf: /TR element %d holds %d cell(s), but the header row holds %d: every row has as many cells as the header row",
+				row.num, cells, headerCells)
+		}
+	}
+}
+
+// structRole returns the role of a structure element by object number, for a
+// failure message.
+func structRole(tree *pdfStructTree, num int) string {
+	if elem := tree.elems[num]; elem != nil {
+		return elem.role
+	}
+
+	return "?"
+}
+
+// checkListElem checks a list element: L > LI, and every LI holds one Lbl and
+// one LBody in reading order.
+func checkListElem(tb invariantReporter, tree *pdfStructTree, elem *pdfStructElem) {
+	tb.Helper()
+
+	items := 0
+
+	for _, kid := range elem.kids {
+		if !kid.isElem {
+			tb.Errorf("pdf: the /L element %d holds MCID %d directly, want /LI children", elem.num, kid.mcid)
+
+			continue
+		}
+
+		item := tree.elems[kid.elemNum]
+		if item == nil || item.role != "LI" {
+			tb.Errorf("pdf: the /L element %d holds /%s, want /LI", elem.num, structRole(tree, kid.elemNum))
+
+			continue
+		}
+
+		items++
+		lblIndex, bodyIndex := -1, -1
+
+		for index, cell := range item.kids {
+			if !cell.isElem {
+				tb.Errorf("pdf: /LI element %d holds MCID %d directly, want /Lbl and /LBody", item.num, cell.mcid)
+
+				continue
+			}
+
+			role := structRole(tree, cell.elemNum)
+
+			switch role {
+			case "Lbl":
+				if lblIndex >= 0 {
+					tb.Errorf("pdf: /LI element %d holds more than one /Lbl", item.num)
+				}
+
+				lblIndex = index
+			case "LBody":
+				if bodyIndex >= 0 {
+					tb.Errorf("pdf: /LI element %d holds more than one /LBody", item.num)
+				}
+
+				bodyIndex = index
+			default:
+				tb.Errorf("pdf: /LI element %d holds /%s, want /Lbl and /LBody only", item.num, role)
+			}
+		}
+
+		if lblIndex < 0 {
+			tb.Errorf("pdf: /LI element %d holds no /Lbl", item.num)
+		}
+
+		if bodyIndex < 0 {
+			tb.Errorf("pdf: /LI element %d holds no /LBody", item.num)
+		}
+
+		if lblIndex >= 0 && bodyIndex >= 0 && lblIndex > bodyIndex {
+			tb.Errorf("pdf: /LI element %d draws its /LBody before its /Lbl, want Lbl then LBody", item.num)
+		}
+	}
+
+	if items == 0 {
+		tb.Errorf("pdf: the /L element %d holds no /LI items", elem.num)
 	}
 }
