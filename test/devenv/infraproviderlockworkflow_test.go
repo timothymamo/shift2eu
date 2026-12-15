@@ -75,6 +75,8 @@ func providerLockWorkflowProblems(workflow string) []string {
 			tofuWorkflow, providerLockWorkflowJob, permissions)
 	}
 
+	problems = append(problems, infraToolsPinDecisionProblems(workflow, providerLockWorkflowJob, infraProviderLockDecisionName, infraToolsPinPaths)...)
+
 	if problem := workflowCheckoutProblem(job); problem != "" {
 		fail("%s's %s job: %s", tofuWorkflow, providerLockWorkflowJob, problem)
 	}
@@ -344,32 +346,20 @@ func workflowJobLines(workflow, job string) []string {
 }
 
 // workflowStepScript returns the lines of the job's run scripts, their YAML block indentation removed, in the
-// order the shell reads them, and whether the job holds one at all.
+// order the shell reads them, and whether the job holds one at all. The changes step's run: only invokes the
+// shared decision script with path patterns, so it is no part of the job's check script (issue #1011).
 func workflowStepScript(job []string) ([]string, bool) {
 	var script []string
 
 	found := false
 
-	for i, line := range job {
-		if strings.TrimSpace(line) != "run: |" {
+	for _, step := range workflowPinSteps(job) {
+		if step.id == "changes" || step.run == "" {
 			continue
 		}
 
 		found = true
-
-		runIndent := workflowIndentation(line)
-
-		var body []string
-
-		for j := i + 1; j < len(job); j++ {
-			if strings.TrimSpace(job[j]) != "" && workflowIndentation(job[j]) <= runIndent {
-				break
-			}
-
-			body = append(body, job[j])
-		}
-
-		script = append(script, dedentLines(body)...)
+		script = append(script, strings.Split(step.run, "\n")...)
 	}
 
 	return script, found

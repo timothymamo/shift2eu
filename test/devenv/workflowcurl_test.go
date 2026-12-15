@@ -2926,3 +2926,494 @@ func workflowCurlUnnamedFixture(jobMinutes, stepMinutes string, script ...string
 
 	return fixture.String()
 }
+
+// pinPathsChangedScript is the shared decision script the cosign pin check and
+// the OpenTofu pin checks run to see whether their pins changed (issue #1011).
+const pinPathsChangedScript = ".github/scripts/pin-paths-changed.sh"
+
+// infraToolsPinPaths are the path patterns the "Infra tools" workflow hands the
+// decision script in both jobs: everything under infra/, the two scripts its
+// jobs run, this workflow, and the decision script itself so a pull request that
+// changes the decision runs the full checks.
+var infraToolsPinPaths = []string{
+	"infra/*",
+	"dev/tofu.sh",
+	"dev/infra-lock-compare.sh",
+	".github/workflows/infra-tools.yml",
+	pinPathsChangedScript,
+}
+
+// The two decision step names the "Infra tools" workflow writes.
+const (
+	infraTofuPinsDecisionName     = "Decide whether this change touches the OpenTofu pins"
+	infraProviderLockDecisionName = "Decide whether this change touches the provider lock file"
+)
+
+// workflowPinStep is one step of a workflow job as these tests read it: the keys
+// they assert on, its run: script, and its with: values.
+type workflowPinStep struct {
+	line    int
+	name    string
+	id      string
+	uses    string
+	run     string
+	hasIf   bool
+	ifValue string
+	with    map[string]string
+}
+
+// TestInfraToolsWorkflowRunsPinChecksOnlyWhenPinsChange pins the shape issue
+// #1011 gives the "Infra tools" workflow: each job runs its checkout two
+// commits deep, then a changes step that runs the shared script with exactly
+// the pin paths, and every later step carries the guard of that step's pin
+// output; no job has an if:, pull_request has no path filter, and the push paths
+// and weekly schedule stay.
+func TestInfraToolsWorkflowRunsPinChecksOnlyWhenPinsChange(t *testing.T) {
+	t.Parallel()
+
+	workflow := readRepoFile(t, tofuWorkflow)
+
+	t.Run("triggers", func(t *testing.T) {
+		t.Parallel()
+
+		for _, problem := range infraToolsPinTriggerProblems(workflow) {
+			t.Error(problem)
+		}
+	})
+
+	for _, tc := range []struct {
+		job      string
+		decision string
+	}{
+		{job: "verify-tofu-pins", decision: infraTofuPinsDecisionName},
+		{job: providerLockWorkflowJob, decision: infraProviderLockDecisionName},
+	} {
+		t.Run(tc.job, func(t *testing.T) {
+			t.Parallel()
+
+			for _, problem := range infraToolsPinDecisionProblems(workflow, tc.job, tc.decision, infraToolsPinPaths) {
+				t.Error(problem)
+			}
+		})
+	}
+}
+
+// infraToolsPinDecisionProblems returns one line per fact the named job of the
+// "Infra tools" workflow breaks about the pin-path decision: no job-level if:,
+// a checkout two commits deep without credentials, a changes step right after
+// it running the shared script with exactly patterns, and every later step
+// gated by the changes output.
+func infraToolsPinDecisionProblems(workflow, jobName, decisionName string, patterns []string) []string {
+	job := workflowJobLines(workflow, jobName)
+	if job == nil {
+		return []string{fmt.Sprintf("%s holds no %s job, so nothing decides whether its pin paths changed", tofuWorkflow, jobName)}
+	}
+
+	var problems []string
+
+	fail := func(format string, args ...any) {
+		problems = append(problems, fmt.Sprintf(format, args...))
+	}
+
+	for _, line := range job {
+		if workflowIndentation(line) == workflowJobKeyIndent && strings.HasPrefix(strings.TrimSpace(line), "if:") {
+			fail("%s's %s job carries a job-level if: (%q): a skipped job reports nothing on the run it skips, so it cannot be a required check (issue #1011)",
+				tofuWorkflow, jobName, strings.TrimSpace(line))
+		}
+	}
+
+	steps := workflowPinSteps(job)
+
+	checkoutIdx := -1
+
+	for i, step := range steps {
+		if !strings.HasPrefix(step.uses, "actions/checkout@") {
+			continue
+		}
+
+		if checkoutIdx < 0 {
+			checkoutIdx = i
+		}
+
+		if got := step.with["fetch-depth"]; got != "2" {
+			fail("%s's %s job checkout sets fetch-depth: %q, want 2: the changes step diffs the merge commit against its first parent (issue #1011)",
+				tofuWorkflow, jobName, got)
+		}
+
+		if got := step.with["persist-credentials"]; got != "false" {
+			fail("%s's %s job checkout sets persist-credentials: %q, want false: the job reads a public pin and writes nothing back (issue #1011)",
+				tofuWorkflow, jobName, got)
+		}
+	}
+
+	if checkoutIdx < 0 {
+		fail("%s's %s job holds no actions/checkout step, so there is no checkout for the changes step to follow (issue #1011)", tofuWorkflow, jobName)
+
+		return problems
+	}
+
+	changesIdx := checkoutIdx + 1
+	if changesIdx >= len(steps) {
+		fail("%s's %s job holds no step after the checkout, want the changes step %q (issue #1011)", tofuWorkflow, jobName, decisionName)
+
+		return problems
+	}
+
+	decision := steps[changesIdx]
+	if decision.name != decisionName {
+		fail("%s's %s job step after the checkout is named %q, want %q (issue #1011)", tofuWorkflow, jobName, decision.name, decisionName)
+	}
+
+	if decision.id != "changes" {
+		fail("%s's %s job's %q step has id: %q, want changes (issue #1011)", tofuWorkflow, jobName, decisionName, decision.id)
+	}
+
+	if decision.hasIf {
+		fail("%s's %s job's changes step carries if: %q, want none: the decision must run on every event (issue #1011)",
+			tofuWorkflow, jobName, decision.ifValue)
+	}
+
+	words := workflowPinRunWords(decision.run)
+	if len(words) == 0 || words[0] != pinPathsChangedScript {
+		fail("%s's %s job's changes step runs %q, want %s with exactly the pin paths %v (issue #1011)",
+			tofuWorkflow, jobName, decision.run, pinPathsChangedScript, patterns)
+	} else {
+		got := slices.Clone(words[1:])
+		slices.Sort(got)
+		want := slices.Clone(patterns)
+		slices.Sort(want)
+
+		if !slices.Equal(got, want) {
+			fail("%s's %s job's changes step runs %s with paths %v, want exactly %v: a pull request that changes the decision script or a path it watches runs the full check (issue #1011)",
+				tofuWorkflow, jobName, pinPathsChangedScript, got, want)
+		}
+	}
+
+	const guard = "steps.changes.outputs.pin != 'false'"
+
+	for i := changesIdx + 1; i < len(steps); i++ {
+		step := steps[i]
+
+		if !step.hasIf {
+			fail("%s's %s job step %q on line %d has no if: guard %q: it runs only when the changes step says the pin may have changed (issue #1011)",
+				tofuWorkflow, jobName, step.name, step.line, guard)
+
+			continue
+		}
+
+		if step.ifValue != guard && step.ifValue != "${{ "+guard+" }}" {
+			fail("%s's %s job step %q on line %d carries if: %q, want %q (issue #1011)",
+				tofuWorkflow, jobName, step.name, step.line, step.ifValue, guard)
+		}
+	}
+
+	return problems
+}
+
+// infraToolsPinTriggerProblems returns one line per fact the "Infra tools"
+// workflow's triggers break about the pin-path decision: pull_request has no
+// paths or paths-ignore filter, push to main keeps its paths and lists the
+// decision script, and the weekly schedule stays.
+func infraToolsPinTriggerProblems(workflow string) []string {
+	lines := strings.Split(workflow, "\n")
+
+	onIdx := -1
+
+	for i, line := range lines {
+		if strings.TrimSpace(line) == "on:" && workflowIndentation(line) == 0 {
+			onIdx = i
+
+			break
+		}
+	}
+
+	if onIdx < 0 {
+		return []string{fmt.Sprintf("%s has no on: trigger block", tofuWorkflow)}
+	}
+
+	onEnd := len(lines)
+
+	for i := onIdx + 1; i < len(lines); i++ {
+		trimmed := strings.TrimSpace(lines[i])
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+
+		if workflowIndentation(lines[i]) == 0 {
+			onEnd = i
+
+			break
+		}
+	}
+
+	onLines := lines[onIdx+1 : onEnd]
+
+	type trigger struct {
+		key   string
+		block []string
+	}
+
+	var triggers []trigger
+
+	for i := 0; i < len(onLines); i++ {
+		trimmed := strings.TrimSpace(onLines[i])
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") || workflowIndentation(onLines[i]) != 2 {
+			continue
+		}
+
+		key := strings.TrimSuffix(trimmed, ":")
+		end := len(onLines)
+
+		for j := i + 1; j < len(onLines); j++ {
+			t := strings.TrimSpace(onLines[j])
+			if t == "" || strings.HasPrefix(t, "#") {
+				continue
+			}
+
+			if workflowIndentation(onLines[j]) <= 2 {
+				end = j
+
+				break
+			}
+		}
+
+		triggers = append(triggers, trigger{key: key, block: onLines[i+1 : end]})
+		i = end - 1
+	}
+
+	var problems []string
+
+	fail := func(format string, args ...any) {
+		problems = append(problems, fmt.Sprintf(format, args...))
+	}
+
+	var hasPullRequest, hasPush, hasSchedule bool
+
+	for _, trig := range triggers {
+		switch trig.key {
+		case "pull_request":
+			hasPullRequest = true
+
+			for _, line := range trig.block {
+				trimmed := strings.TrimSpace(line)
+				if strings.HasPrefix(trimmed, "paths:") || strings.HasPrefix(trimmed, "paths-ignore:") {
+					fail("%s's on.pull_request carries %q: a paths filter reports nothing on the pull requests outside its paths, so the job could not be required (issue #1011)",
+						tofuWorkflow, trimmed)
+				}
+			}
+		case "push":
+			hasPush = true
+
+			var paths []string
+
+			inPaths := false
+
+			for _, line := range trig.block {
+				trimmed := strings.TrimSpace(line)
+				if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+					continue
+				}
+
+				indent := workflowIndentation(line)
+				if indent == workflowJobKeyIndent {
+					inPaths = strings.HasPrefix(trimmed, "paths:")
+
+					if strings.HasPrefix(trimmed, "branches:") && !strings.Contains(trimmed, "main") {
+						fail("%s's on.push.branches does not name main (%q): a push to main re-checks what was merged (issue #1011)", tofuWorkflow, trimmed)
+					}
+
+					continue
+				}
+
+				if inPaths && indent == workflowStepIndent && strings.HasPrefix(trimmed, "- ") {
+					paths = append(paths, strings.TrimSpace(strings.TrimPrefix(trimmed, "- ")))
+				}
+			}
+
+			if !slices.Contains(paths, pinPathsChangedScript) {
+				fail("%s's on.push.paths %v misses %q: the push paths must list the decision script so a push that changes the decision re-checks the pins (issue #1011)",
+					tofuWorkflow, paths, pinPathsChangedScript)
+			}
+		case "schedule":
+			hasSchedule = true
+
+			joined := strings.Join(trig.block, "\n")
+			if !strings.Contains(joined, "cron:") {
+				fail("%s's on.schedule has no cron: entry: the weekly run catches an asset replaced under a tag already pinned (issue #1011)", tofuWorkflow)
+			}
+		}
+	}
+
+	if !hasPullRequest {
+		fail("%s does not run on pull_request (issue #1011)", tofuWorkflow)
+	}
+
+	if !hasPush {
+		fail("%s has no push: trigger: a push to main re-checks what was merged (issue #1011)", tofuWorkflow)
+	}
+
+	if !hasSchedule {
+		fail("%s has no schedule: trigger: the weekly run catches an asset replaced under a tag already pinned (issue #1011)", tofuWorkflow)
+	}
+
+	return problems
+}
+
+// workflowPinSteps parses a job's steps from its lines, the indentation the
+// workflow shape gives them: a step item at six spaces, its keys at eight, and
+// deeper lines as the block a run: or with: key opened.
+func workflowPinSteps(job []string) []workflowPinStep {
+	var steps []workflowPinStep
+
+	for i := 0; i < len(job); i++ {
+		trimmed := strings.TrimSpace(job[i])
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+
+		if workflowIndentation(job[i]) != workflowStepIndent || !strings.HasPrefix(trimmed, "- ") {
+			continue
+		}
+
+		end := len(job)
+
+		for j := i + 1; j < len(job); j++ {
+			t := strings.TrimSpace(job[j])
+			if t == "" || strings.HasPrefix(t, "#") {
+				continue
+			}
+
+			if workflowIndentation(job[j]) <= workflowStepIndent {
+				end = j
+
+				break
+			}
+		}
+
+		steps = append(steps, workflowPinStepFromLines(job[i:end], i+1))
+		i = end - 1
+	}
+
+	return steps
+}
+
+// workflowPinStepFromLines reads one step's lines, with its item line's dash
+// normalised to a key's indentation so the mapping reads as the step's keys.
+func workflowPinStepFromLines(lines []string, line int) workflowPinStep {
+	step := workflowPinStep{line: line, with: map[string]string{}}
+
+	block := ""
+	blockIndent := 0
+
+	var runBody []string
+
+	finishBlock := func() {
+		if block == "run" {
+			step.run = strings.Join(dedentLines(runBody), "\n")
+		}
+
+		block = ""
+		runBody = nil
+	}
+
+	for i, raw := range lines {
+		normalized := raw
+		if i == 0 {
+			if at := strings.Index(normalized, "- "); at >= 0 {
+				normalized = normalized[:at] + "  " + normalized[at+2:]
+			}
+		}
+
+		trimmed := strings.TrimSpace(normalized)
+		indent := workflowIndentation(normalized)
+
+		if trimmed == "" {
+			if block == "run" {
+				runBody = append(runBody, normalized)
+			}
+
+			continue
+		}
+
+		if strings.HasPrefix(trimmed, "#") && block != "run" {
+			continue
+		}
+
+		if block != "" {
+			if indent > blockIndent {
+				switch block {
+				case "run":
+					runBody = append(runBody, normalized)
+				case "with":
+					if key, value, ok := strings.Cut(trimmed, ":"); ok {
+						step.with[strings.TrimSpace(key)] = strings.TrimSpace(value)
+					}
+				}
+
+				continue
+			}
+
+			finishBlock()
+		}
+
+		if indent != workflowStepKeyIndent {
+			continue
+		}
+
+		key, value, ok := strings.Cut(trimmed, ":")
+		if !ok {
+			continue
+		}
+
+		key = strings.TrimSpace(key)
+		value = strings.TrimSpace(value)
+
+		switch key {
+		case "name":
+			step.name = value
+		case "id":
+			step.id = value
+		case "uses":
+			step.uses = value
+		case "if":
+			step.hasIf = true
+			step.ifValue = value
+		case "run":
+			if value == "|" {
+				block = "run"
+				blockIndent = indent
+				runBody = nil
+			} else {
+				step.run = value
+			}
+		case "with":
+			if value == "" {
+				block = "with"
+				blockIndent = indent
+			}
+		}
+	}
+
+	if block == "run" {
+		step.run = strings.Join(dedentLines(runBody), "\n")
+	}
+
+	return step
+}
+
+// workflowPinRunWords returns the shell words of a step's run: script, dropping
+// blank and comment lines, so a scalar run and a literal block run the same way.
+func workflowPinRunWords(run string) []string {
+	var words []string
+
+	for _, line := range strings.Split(run, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+
+		words = append(words, strings.Fields(trimmed)...)
+	}
+
+	return words
+}

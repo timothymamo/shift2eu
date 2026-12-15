@@ -3,6 +3,7 @@ package architecture_test
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -20,6 +21,27 @@ const cosignPinReads = ".github/workflows/scheduled-security-audit.yml"
 
 // cosignPinJob is cosign-pin.yml's one job.
 const cosignPinJob = "verify-cosign-pin"
+
+// cosignPinScript is the shared decision script the changes step runs (issue
+// #1011), and cosignPinPaths are the patterns the step hands it: the audit's
+// workflow the pin is read from, this workflow, and the script itself, so a pull
+// request that changes the decision runs the full check.
+const cosignPinScript = ".github/scripts/pin-paths-changed.sh"
+
+var cosignPinPaths = []string{
+	cosignPinReads,
+	cosignPinWorkflow,
+	cosignPinScript,
+}
+
+// cosignPinChangesID is the id of the step that decides whether the change
+// touches the cosign pin's paths, and cosignPinChangesGuard the if: condition
+// every later step carries.
+const (
+	cosignPinChangesID      = "changes"
+	cosignPinChangesGuard   = "steps.changes.outputs.pin != 'false'"
+	cosignPinChangesGuardLn = "        if: " + cosignPinChangesGuard + "\n"
+)
 
 // cosignPinInstaller matches the step that installs cosign, by the action's
 // name, a commit digest and the version comment Renovate moves with it. The
@@ -130,14 +152,44 @@ func cosignPinMutations(t *testing.T, doc string) []cosignPinMutation {
 			want: "continue-on-error",
 		},
 		{
-			name: "an if: on the step",
-			doc:  cosignPinReplaced(t, doc, cosignPinRunStepName, cosignPinRunStepName+"        if: false\n"),
+			name: "a later step gated by if: false instead of the changes output",
+			doc:  cosignPinReplaced(t, doc, cosignPinChangesGuardLn, "        if: false\n"),
+			want: "if:",
+		},
+		{
+			name: "a later step that is not gated by the changes output",
+			doc:  cosignPinReplaced(t, doc, cosignPinChangesGuardLn, ""),
 			want: "if:",
 		},
 		{
 			name: "a second checkout that keeps its credentials",
 			doc:  cosignPinReplaced(t, doc, checkout, checkout+checkout),
 			want: "persist-credentials",
+		},
+		{
+			name: "a checkout that is not two commits deep",
+			doc:  cosignPinReplaced(t, doc, "          fetch-depth: 2\n", "          fetch-depth: 1\n"),
+			want: "fetch-depth",
+		},
+		{
+			name: "a changes step missing from the job",
+			doc:  cosignPinReplaced(t, doc, "        id: changes\n", "        id: other\n"),
+			want: "changes",
+		},
+		{
+			name: "a changes step whose run loses a path",
+			doc:  cosignPinRunWithoutPattern(t, doc, cosignPinReads),
+			want: "exactly",
+		},
+		{
+			name: "a changes step that runs another script",
+			doc:  cosignPinRunWithoutScript(t, doc),
+			want: "pin-paths-changed.sh",
+		},
+		{
+			name: "push paths without the decision script",
+			doc:  cosignPinReplaced(t, doc, "      - .github/scripts/pin-paths-changed.sh\n", ""),
+			want: "paths",
 		},
 		{
 			name: "no schedule trigger",
@@ -255,6 +307,70 @@ func cosignPinReplaced(t *testing.T, doc, old, new string) string {
 	return strings.Replace(doc, old, new, 1)
 }
 
+// cosignPinRunWithoutPattern returns doc with one pattern removed from the
+// changes step's run line, so a copy whose changes step watches fewer paths can
+// be refused.
+func cosignPinRunWithoutPattern(t *testing.T, doc, pattern string) string {
+	t.Helper()
+
+	return cosignPinRewriteChangesRun(t, doc, func(words []string) []string {
+		for i := len(words) - 1; i > 0; i-- {
+			if words[i] == pattern {
+				return append(slices.Clone(words[:i]), words[i+1:]...)
+			}
+		}
+
+		t.Fatalf("%s's changes step run holds no pattern %q: a mutation removes a path the step must pass", cosignPinWorkflow, pattern)
+
+		return nil
+	})
+}
+
+// cosignPinRunWithoutScript returns doc with the changes step running another
+// script than the shared decision script.
+func cosignPinRunWithoutScript(t *testing.T, doc string) string {
+	t.Helper()
+
+	return cosignPinRewriteChangesRun(t, doc, func(words []string) []string {
+		words[0] = ".github/scripts/other.sh"
+
+		return words
+	})
+}
+
+// cosignPinRewriteChangesRun rewrites the one line of doc whose command starts
+// with the shared decision script, whether it is a run: scalar or a line of a
+// run: block, and fails when doc holds no such line.
+func cosignPinRewriteChangesRun(t *testing.T, doc string, rewrite func([]string) []string) string {
+	t.Helper()
+
+	lines := strings.Split(doc, "\n")
+
+	for i, line := range lines {
+		indent := line[:len(line)-len(strings.TrimLeft(line, " "))]
+		trimmed := strings.TrimSpace(line)
+		prefix := ""
+
+		if strings.HasPrefix(trimmed, "run:") {
+			prefix = "run: "
+			trimmed = strings.TrimSpace(strings.TrimPrefix(trimmed, "run:"))
+		}
+
+		words := strings.Fields(trimmed)
+		if len(words) == 0 || words[0] != cosignPinScript {
+			continue
+		}
+
+		lines[i] = indent + prefix + strings.Join(rewrite(words), " ")
+
+		return strings.Join(lines, "\n")
+	}
+
+	t.Fatalf("%s holds no changes step running %s: a mutation rewrites the decision step's command", cosignPinWorkflow, cosignPinScript)
+
+	return ""
+}
+
 // cosignPinCommented returns text with every line commented out, its indentation
 // kept: the lines stay in the file, and a check that matches the file's text
 // without dropping its comments keeps them too (review round 3, A1).
@@ -286,10 +402,6 @@ func cosignPinStepUsesLine(t *testing.T, doc, action string) string {
 
 	return ""
 }
-
-// cosignPinRunStepName is the head of the job's run: step: the mutations add keys
-// to that step, so the line is written once.
-const cosignPinRunStepName = "      - name: Verify COSIGN_SHA256 against cosign's signed release\n"
 
 // cosignPinScheduleTrigger is the workflow's schedule trigger, its cron and the
 // comment above it: the weekly run catches an asset replaced under a tag already
@@ -355,12 +467,15 @@ func cosignPinRefusals(raw []byte) []string {
 		return append(out, fmt.Sprintf("%s: on: %v (ADR 0040, issue #943)", cosignPinWorkflow, err))
 	}
 
-	pullRequest, scheduled := -1, false
+	pullRequest, push := -1, -1
+	scheduled := false
 
 	for i, trigger := range triggers {
 		switch trigger.Key {
 		case "pull_request":
 			pullRequest = i
+		case "push":
+			push = i
 		case "schedule":
 			scheduled = true
 		}
@@ -376,6 +491,42 @@ func cosignPinRefusals(raw []byte) []string {
 
 	if !scheduled {
 		fail("%s has no schedule: trigger: the weekly run is what catches an asset replaced under a tag already pinned, which Renovate reports only as a digest PR (ADR 0040, issue #943)", cosignPinWorkflow)
+	}
+
+	if push < 0 {
+		fail("%s has no push: trigger: a push to main re-checks what was merged when the pin's paths changed (issue #1011)", cosignPinWorkflow)
+	} else {
+		pushFields, err := yamlread.Mapping(triggers[push].Block)
+		if err != nil {
+			fail("%s: on.push: %v (issue #1011)", cosignPinWorkflow, err)
+		} else {
+			branches := []string{}
+
+			if entry, ok := cosignPinFindEntry(pushFields, "branches"); ok {
+				if values, err := yamlread.List(entry); err == nil {
+					branches = values
+				} else {
+					fail("%s: on.push.branches: %v (issue #1011)", cosignPinWorkflow, err)
+				}
+			}
+
+			if !slices.Contains(branches, "main") {
+				fail("%s's on.push: does not filter branches to main (%v): a push to main re-checks a merge that changed the pin (issue #1011)", cosignPinWorkflow, branches)
+			}
+
+			pathsEntry, ok := cosignPinFindEntry(pushFields, "paths")
+			if !ok {
+				fail("%s's on.push: has no paths: filter naming %v, so a push to main could not re-check the paths the decision watches (issue #1011)", cosignPinWorkflow, cosignPinPaths)
+			} else if values, err := yamlread.List(pathsEntry); err != nil {
+				fail("%s's on.push.paths: %v (issue #1011)", cosignPinWorkflow, err)
+			} else {
+				for _, want := range cosignPinPaths {
+					if !slices.Contains(values, want) {
+						fail("%s's on.push.paths: %v misses %q: the push paths must list the same paths the changes step watches, including the decision script itself (issue #1011)", cosignPinWorkflow, values, want)
+					}
+				}
+			}
+		}
 	}
 
 	// permissions: {} at the top level, so no scope reaches a job that does not
@@ -451,13 +602,23 @@ func cosignPinRefusals(raw []byte) []string {
 		return append(out, fmt.Sprintf("%s: jobs.%s.steps: %v (ADR 0040, issue #943)", cosignPinWorkflow, cosignPinJob, err))
 	}
 
-	checkouts, installers, runs := 0, 0, 0
+	type stepInfo struct {
+		num     int
+		id      string
+		uses    string
+		hasIf   bool
+		ifValue string
+		hasRun  bool
+		run     yamlread.Entry
+		shell   string
+	}
 
-	var script yamlread.Entry
+	checkouts, installers := 0, 0
+	checkoutIdx, changesIdx := -1, -1
 
-	shell := ""
+	var stepInfos []stepInfo
 
-	for _, item := range items {
+	for idx, item := range items {
 		entries, err := yamlread.Mapping(item.Lines)
 		if err != nil {
 			return append(out, fmt.Sprintf("%s: jobs.%s.steps (line %d): %v (ADR 0040, issue #943)", cosignPinWorkflow, cosignPinJob, item.Num, err))
@@ -469,9 +630,23 @@ func cosignPinRefusals(raw []byte) []string {
 			step[entry.Key] = entry
 		}
 
+		info := stepInfo{num: item.Num}
+
 		if entry, ok := step["if"]; ok {
-			fail("%s gives the step on line %d an if: (%q): a step that skips itself verifies no pin, and the job then reports a run in which nothing was checked (ADR 0040, issue #943)",
-				cosignPinWorkflow, item.Num, entry.Value)
+			info.hasIf = true
+			if value, err := yamlread.Single(entry); err == nil {
+				info.ifValue = value
+			} else {
+				info.ifValue = entry.Value
+			}
+		}
+
+		if entry, ok := step["id"]; ok {
+			if value, err := yamlread.Single(entry); err == nil {
+				info.id = value
+			} else {
+				fail("%s: jobs.%s.steps (line %d): id:: %v (issue #1011)", cosignPinWorkflow, cosignPinJob, item.Num, err)
+			}
 		}
 
 		if entry, ok := step["continue-on-error"]; ok {
@@ -482,24 +657,37 @@ func cosignPinRefusals(raw []byte) []string {
 		uses, checkedOut := step["uses"]
 		if !checkedOut {
 			if run, ok := step["run"]; ok {
-				runs++
-				script = run
+				info.hasRun = true
+				info.run = run
 
 				if entry, ok := step["shell"]; ok {
-					shell = entry.Value
+					info.shell = entry.Value
 				}
 			}
 
+			stepInfos = append(stepInfos, info)
+
 			continue
 		}
+
+		info.uses = uses.Value
 
 		switch {
 		case strings.HasPrefix(uses.Value, "actions/checkout@"):
 			checkouts++
 
+			if checkoutIdx < 0 {
+				checkoutIdx = idx
+			}
+
 			if !cosignPinPersistsNoCredentials(step) {
 				fail("%s's checkout on line %d has no with: persist-credentials: false: the job needs the repository's files and no push credential, and the step's token is one the script never reads (ADR 0040, issue #943)",
 					cosignPinWorkflow, item.Num)
+			}
+
+			if value, ok := cosignPinWithScalar(step, "fetch-depth"); !ok || value != "2" {
+				fail("%s's checkout on line %d sets fetch-depth: %q, want 2: the changes step diffs the merge commit against its first parent (issue #1011)",
+					cosignPinWorkflow, item.Num, value)
 			}
 		case strings.HasPrefix(uses.Value, "sigstore/cosign-installer@"):
 			installers++
@@ -515,6 +703,8 @@ func cosignPinRefusals(raw []byte) []string {
 				}
 			}
 		}
+
+		stepInfos = append(stepInfos, info)
 	}
 
 	switch {
@@ -524,16 +714,112 @@ func cosignPinRefusals(raw []byte) []string {
 		fail("%s installs no cosign: cosign verifies the checksums file with the release's signing identity, and the cosign that does it is the action's own, pinned by digest, never the binary the pin is about (ADR 0040, issue #943)", cosignPinWorkflow)
 	}
 
-	if runs != 1 {
-		return append(out, fmt.Sprintf("%s's %s job holds %d run: steps, want exactly one: the check is one script, so no part of it stands in a step of its own that a pull request could change beside it (ADR 0040, issue #943)",
-			cosignPinWorkflow, cosignPinJob, runs))
+	rawLines := strings.Split(string(raw), "\n")
+
+	changes := 0
+
+	for idx, info := range stepInfos {
+		if info.id != cosignPinChangesID {
+			continue
+		}
+
+		changes++
+		changesIdx = idx
+
+		if info.hasIf {
+			fail("%s's changes step on line %d carries if: %q, want none: the decision must run on every event (issue #1011)",
+				cosignPinWorkflow, info.num, info.ifValue)
+		}
+
+		if !info.hasRun {
+			fail("%s's changes step on line %d has no run:, want %s with exactly the pin's paths %v (issue #1011)",
+				cosignPinWorkflow, info.num, cosignPinScript, cosignPinPaths)
+
+			continue
+		}
+
+		text, err := cosignPinStepRunText(rawLines, info.run)
+		if err != nil {
+			fail("%s's changes step on line %d run:: %v (issue #1011)", cosignPinWorkflow, info.num, err)
+
+			continue
+		}
+
+		words, ok := cosignPinDecisionWords(text)
+		if !ok || len(words) == 0 || words[0] != cosignPinScript {
+			fail("%s's changes step on line %d runs %q, want %s with exactly the pin's paths %v (issue #1011)",
+				cosignPinWorkflow, info.num, text, cosignPinScript, cosignPinPaths)
+
+			continue
+		}
+
+		got := slices.Clone(words[1:])
+		slices.Sort(got)
+		want := slices.Clone(cosignPinPaths)
+		slices.Sort(want)
+
+		if !slices.Equal(got, want) {
+			fail("%s's changes step on line %d runs %s with paths %v, want exactly %v: a pull request that changes the decision script or a path it watches must run the full check (issue #1011)",
+				cosignPinWorkflow, info.num, cosignPinScript, got, want)
+		}
+	}
+
+	if changes != 1 {
+		fail("%s's %s job holds %d steps with id: %s, want exactly one deciding whether the change touches the cosign pin (issue #1011)",
+			cosignPinWorkflow, cosignPinJob, changes, cosignPinChangesID)
+	}
+
+	if changesIdx >= 0 && checkoutIdx >= 0 && changesIdx != checkoutIdx+1 {
+		fail("%s's changes step on line %d is not the step right after the checkout on line %d: the decision reads the diff of the checkout it follows (issue #1011)",
+			cosignPinWorkflow, stepInfos[changesIdx].num, stepInfos[checkoutIdx].num)
+	}
+
+	if changesIdx >= 0 {
+		for idx, info := range stepInfos {
+			if idx <= changesIdx {
+				continue
+			}
+
+			if !info.hasIf {
+				fail("%s's step on line %d has no if: guard %q: it must run only when the changes step says the pin may have changed (issue #1011)",
+					cosignPinWorkflow, info.num, cosignPinChangesGuard)
+
+				continue
+			}
+
+			if info.ifValue != cosignPinChangesGuard && info.ifValue != "${{ "+cosignPinChangesGuard+" }}" {
+				fail("%s's step on line %d carries if: %q, want %q: a step that skips itself on another condition verifies no pin, and the job then reports a run in which nothing was checked (issue #1011)",
+					cosignPinWorkflow, info.num, info.ifValue, cosignPinChangesGuard)
+			}
+		}
+	}
+
+	verifyRuns := 0
+
+	var script yamlread.Entry
+
+	shell := ""
+
+	for idx, info := range stepInfos {
+		if !info.hasRun || idx == changesIdx {
+			continue
+		}
+
+		verifyRuns++
+		script = info.run
+		shell = info.shell
+	}
+
+	if verifyRuns != 1 {
+		return append(out, fmt.Sprintf("%s's %s job holds %d run: steps besides the changes step, want exactly one: the check is one script, so no part of it stands in a step of its own that a pull request could change beside it (ADR 0040, issue #943)",
+			cosignPinWorkflow, cosignPinJob, verifyRuns))
 	}
 
 	if shell != "" && shell != "bash" {
 		fail("%s runs its check with shell: %q, want no shell: at all or bash: the script is written for bash's set -euo pipefail and the guard's [[ ]], where another shell refuses no download (ADR 0040, issue #943)", cosignPinWorkflow, shell)
 	}
 
-	body, err := yamlread.LiteralBlock(strings.Split(string(raw), "\n"), script)
+	body, err := yamlread.LiteralBlock(rawLines, script)
 	if err != nil {
 		return append(out, fmt.Sprintf("%s: jobs.%s's run: %v: the step's run: | block is the shell this check reads (ADR 0040, issue #943)", cosignPinWorkflow, cosignPinJob, err))
 	}
@@ -851,34 +1137,83 @@ func cosignPinScopes(lines []yamlread.Line) (map[string]string, error) {
 	return scopes, nil
 }
 
-// cosignPinPersistsNoCredentials reports whether the checkout step carries
-// persist-credentials: false: the job needs the repository's files, and no step
-// of it pushes with the token the checkout would leave behind.
-func cosignPinPersistsNoCredentials(step map[string]yamlread.Entry) bool {
+// cosignPinFindEntry returns the entry of entries for key, and false when
+// entries holds none.
+func cosignPinFindEntry(entries []yamlread.Entry, key string) (yamlread.Entry, bool) {
+	for _, entry := range entries {
+		if entry.Key == key {
+			return entry, true
+		}
+	}
+
+	return yamlread.Entry{}, false
+}
+
+// cosignPinWithScalar returns the scalar value of key in the step's with:
+// block, and false when the step has no with: block or it does not set key.
+func cosignPinWithScalar(step map[string]yamlread.Entry, key string) (string, bool) {
 	with, ok := step["with"]
 	if !ok {
-		return false
+		return "", false
 	}
 
 	entries, err := yamlread.Mapping(with.Block)
 	if err != nil {
-		return false
+		return "", false
 	}
 
-	for _, entry := range entries {
-		if entry.Key != "persist-credentials" {
+	entry, ok := cosignPinFindEntry(entries, key)
+	if !ok {
+		return "", false
+	}
+
+	value, err := yamlread.Single(entry)
+	if err != nil {
+		return "", false
+	}
+
+	return value, true
+}
+
+// cosignPinPersistsNoCredentials reports whether the checkout step carries
+// persist-credentials: false: the job needs the repository's files, and no step
+// of it pushes with the token the checkout would leave behind.
+func cosignPinPersistsNoCredentials(step map[string]yamlread.Entry) bool {
+	value, ok := cosignPinWithScalar(step, "persist-credentials")
+
+	return ok && value == "false"
+}
+
+// cosignPinStepRunText reads a step's run: value as the shell runs it: a
+// literal block's body or the scalar on the key's line.
+func cosignPinStepRunText(rawLines []string, run yamlread.Entry) (string, error) {
+	if run.Value == "|" {
+		return yamlread.LiteralBlock(rawLines, run)
+	}
+
+	return yamlread.Single(run)
+}
+
+// cosignPinDecisionWords returns the shell words of the changes step's run:
+// script, requiring it to be one command line with no comment lines, and false
+// when the script holds more than one command line.
+func cosignPinDecisionWords(text string) ([]string, bool) {
+	var words []string
+
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
 
-		value, err := yamlread.Single(entry)
-		if err != nil {
-			return false
+		if words != nil {
+			return nil, false
 		}
 
-		return value == "false"
+		words = strings.Fields(trimmed)
 	}
 
-	return false
+	return words, len(words) > 0
 }
 
 // cosignPinNoReleaseOverride fails for every with: key of the installer that
