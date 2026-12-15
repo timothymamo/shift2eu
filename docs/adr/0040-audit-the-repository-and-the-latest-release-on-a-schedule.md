@@ -187,7 +187,7 @@ subscription usage of a weekly one, and a run by hand covers a release or an adv
 | 11 | The image runs as non-root, with a read-only root filesystem and no shell where none is expected | checks, containers | no |
 | 12 | Dropped: the server is no longer released (ADR 0037) | none | no |
 | 13 | The CLI on hostile inventory files | checks, container, `--network none` | no |
-| 14 | Time-boxed `go test -fuzz` of the committed `Fuzz*` targets (`internal/adapter/report/htmlreport`'s `FuzzReportEscaping` and `FuzzInventoryDecoding` today, Decision 5; issue #661) | checks, container, `--network none`, `GOPROXY=off` | no |
+| 14 | Time-boxed `go test -fuzz` of the committed `Fuzz*` targets (`internal/adapter/report/htmlreport`'s `FuzzReportEscaping` and `FuzzInventoryDecoding`, `internal/adapter/report/pdfreport`'s `FuzzReport` and `FuzzTaggedReport` today, Decision 5; issues #661 and #1016), the 25-minute budget shared across every target | checks, container, `--network none`, `GOPROXY=off` | no |
 | 15 | Supply-chain reads: action pins and workflow `permissions`, rulesets and environments as the `release-tag` skill reads them, Renovate's state (its Dependency Dashboard issue, and its open pull requests through `repos/{owner}/{repo}/pulls?state=open`, `renovate[bot]`'s alone, up to ten pages of 100, issue #660), dependencies changed since the last report; the secret and environment variable names through the secrets reader App's token, and agent-ci's called AI review workflow at the commit `ai-review.yml` pins (issue #1000) | checks, workflow step | GitHub reads |
 | 16 | Encrypt the raw results to the model key, upload `checks-result` | checks, workflow step | artifact upload |
 | 17 | Check the artifacts, download and decrypt `checks-result` into the audit directory, copy the checkout; stop Docker and remove the runner user's sudo rule; the sandbox preflight | model, workflow steps | tools, artifact download |
@@ -202,7 +202,10 @@ holds two, both in `internal/adapter/report/htmlreport`'s tests: `FuzzReportEsca
 reporter's escaping, and, since issue #661, `FuzzInventoryDecoding`, the inventory decoder and every
 accepted inventory's assessment, three reports and three comparison reports, with the inventory file's
 name fuzzed too (issue #671). Each run fuzzes each for 10 minutes, within the
-step's at most three targets.
+step's at most three targets. *Amended 2026-12-15 (issue #1016):* the tree holds four targets, the PDF
+reporter's `FuzzReport` and `FuzzTaggedReport` beside the two above, and the step shares its 25 minutes
+of fuzzing across every target, 1500/min(N, 5) seconds each (375 each today), rotating five of them by
+the run number once more than five exist (Row 14, below).
 
 ### The disclosure rules the publish script enforces
 
@@ -4020,7 +4023,12 @@ the inspect 2, the save 4), the binaries' govulncheck 20 (5 per binary), trivy 1
 hostile inventories 20 (its staging, then a 12-minute budget after which no run starts, plus the 6
 minutes of the last run begun and the image's removal: 19 minutes), fuzzing 45 (10 minutes of fuzzing
 and 16 of timeouts in all per target, at most three targets, the others recorded in the limits, no target
-started after its 25-minute budget, and the 5-minute pull), the supply-chain reads 15 (`read_api`'s
+started after its 25-minute budget, and the 5-minute pull; *amended 2026-12-15, issue #1016:* 25
+minutes of fuzzing shared across at most five targets, 1500/min(N, 5) seconds each, 420 seconds of
+timeouts per target (its create 2 minutes, its start's 2 minutes past its fuzzing, its kill and its rm 1
+each, and the image's removal 1 after the loop), a target started only while
+`SECONDS + 1 + secs + 420 < 2700`, the others recorded in the limits, and the 5-minute pull), the
+supply-chain reads 15 (`read_api`'s
 12-minute function budget plus one read's 2 minutes; the reads it did not reach go to
 `read-skipped.txt`). Rounds I and J give each step's bound in seconds (below). The job's steps add up to
 348 minutes, which with 5 minutes for the job's set-up and post steps stays within its 355
@@ -4208,6 +4216,39 @@ which the container is killed and removed.
   it once more to check no render changed it, so a run still covers more inputs than before the issue
   (363,170 to 679,863 executions in 60 seconds). Each run fuzzes the
   two targets for 10 minutes each, within the step's at most three and its 25-minute budget.
+  *Amended 2026-12-15 (issue #1016):* PRD #891 milestone 3 added a fourth target, `pdfreport`'s
+  `FuzzTaggedReport`, and the cap of three left it unfuzzed in every run (the audit of 2026-12-15 named
+  it in the limits). The maintainer chose to share the budget rather than raise it, since the checks
+  job has no minutes to spare (353 of its 358). The step keeps its 45 minutes, its 25 minutes of
+  fuzzing, its sandbox flags, its tmpfs, its offline settings and its pinned Go image; what changes:
+  - **The plan.** An inline shell function, `fuzz_plan`, in the step's own script (no code from the
+    audited tree runs on the runner), reads the sorted targets the shape guard passed, one
+    `<pkg> <name>` a line, with the run number (`GITHUB_RUN_NUMBER`) as its argument, which it refuses
+    unless it is a whole number. For N targets it plans m = min(N, 5) of them for 1500/m seconds each,
+    never under the floor of 300 seconds: up to five all run; past five, those at indices
+    (offset + i) mod N for i in 0..4, offset = (run number * 5) mod N, so every target runs within N
+    consecutive runs. It prints `run <seconds> <pkg> <name>` or `skip <pkg> <name>` per target, in
+    order. Four targets run 375 seconds each.
+  - **Each target.** Its container gets `--env FUZZ_TIME="<seconds>s"` and runs
+    `-fuzztime "${FUZZ_TIME}"`; its `docker start` runs under `timeout "$((secs + 120))s"`, 2 minutes
+    past its fuzzing for the build and the crash inputs' tar stream.
+  - **The time gate**, in place of the 25-minute loop budget: a target starts only while
+    `SECONDS + 1 + secs + 420 < 2700`. Its 420 seconds are the target's create (120), its start's
+    overhead (120), its kill (60), its rm (60) and the image's removal after the loop (60); the 1 is
+    `SECONDS` counting whole seconds, so the step's last own timeout fires at least a second before
+    its 45 minutes, which `test/architecture`'s fit check proves (it counts a gate's round as
+    `2700 - 1 - 420 + 360` and the image's removal after it: 2699 seconds, below 2700). The staging
+    before the loop is at most 1110 seconds (the pull 5 minutes, the tree's extraction 2, the staging
+    container's create 2, the tree's copy 2, the module cache's copy 5, the commit 2 and its removal
+    30 seconds). With four targets of 375 seconds the gate starts a target while `SECONDS` is below
+    1904: a round whose every timeout fires takes 735 seconds, so after the worst staging two targets
+    run and the gate records the other two; a round that ends as planned takes its 375 seconds of
+    fuzzing and its build, so after a staging of a few minutes all four run.
+  - **The limits.** One line per target the rotation leaves out (`fuzzing: <pkg> <name> not run this
+    run, left out by the rotation ...`), one per target the gate stops (`fuzzing: the step's 45 minutes
+    ran out before <pkg> <name>`), and one that states the share and names every target that ran with
+    its seconds. `fuzzing tool-failed` is still recorded only when no target ran; a plan that fails is a
+    limits line and runs no target, so it ends in that record. The not-run vocabulary is unchanged.
 
 **To be checked on the first run** (runbook step 8), besides 5b's list: that cosign v3's
 `verify-attestation` reads the attestations `actions/attest` pushed as OCI referrers (`gh attestation
