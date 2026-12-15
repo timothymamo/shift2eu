@@ -10,9 +10,10 @@ name: Make 3.81
 # A decide job on ubuntu-latest asks first whether the change touches a make path: a makefile,
 # GNUmakefile (any case) or *.mk anywhere, mk/, test/devenv/, dev/, infra/tofu.yaml, infra/site/, go.mod
 # or this file; the macOS job runs only when it says so, so no macOS runner is requested for any other
-# change. The Make 3.81 job gathers both into one result. The weekly schedule runs it whatever changed, so a macOS runner image that drifts from 3.81
-# shows within a week. A workflow of its own, not a schedule: on ci.yml, which would run every CI job
-# weekly or need an if: on each of them (test/architecture's make381_test.go holds this shape).
+# change. The Make 3.81 job gathers both into one result. The weekly schedule runs it whatever changed,
+# so a macOS runner image that drifts from 3.81 shows within a week. A workflow of its own, not a
+# schedule: on ci.yml, which would run every CI job weekly or need an if: on each of them
+# (test/architecture's make381_test.go holds this shape).
 #
 # pull_request, never pull_request_target: the jobs run the pull request's own code with a read-only
 # GITHUB_TOKEN, no secret and no environment, as ci.yml does.
@@ -119,9 +120,14 @@ jobs:
           # nested files too. A file make reads by itself, makefile, GNUmakefile or Makefile in any case,
           # or an included *.mk, matches anywhere in the tree, its last component compared in lower case.
           # The directory and file patterns are compared in lower case too: on the maintainer's
-          # case-insensitive APFS, Dev/tofu.sh is dev/tofu.sh. test/devenv runs the dev/ scripts and reads infra/tofu.yaml, infra/site/ and go.mod.
+          # case-insensitive APFS, Dev/tofu.sh is dev/tofu.sh. test/devenv runs the dev/ scripts and
+          # reads infra/tofu.yaml, infra/site/ and go.mod. The script runs under bash 3.2 too (macOS
+          # /bin/bash, where make381_test.go runs it), which has no ${path,,}: tr lowercases ASCII
+          # letters, LC_ALL=C so no byte of a name is an illegal sequence, and the trailing . keeps a
+          # newline that ends a name from being stripped by the command substitution.
           while IFS= read -r -d '' path || [ -n "$path" ]; do
-            lower="${path,,}"
+            lower="$(printf '%s.' "$path" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+            lower="${lower%.}"
             matched=false
             case "${lower##*/}" in
               makefile | gnumakefile | *.mk) matched=true ;;
