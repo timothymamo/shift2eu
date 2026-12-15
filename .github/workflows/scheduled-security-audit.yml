@@ -1345,30 +1345,38 @@ jobs:
             # SIGTERM to the container's sh, which ignores it, so the CLI might not end; SIGKILL ends the CLI
             # at the deadline, and the docker kill below then stops the container. GNU timeout exits 137,
             # not 124, when its SIGKILL ends the command (coreutils 8.26 and later), and an OOM kill under
-            # --memory exits 137 too: t0 tells them apart, a 137 at or past the deadline being the timeout.
+            # --memory exits 137 too: the elapsed time tells them apart, a 137 at or past the deadline being
+            # the timeout. The elapsed time is taken on the line right after the start, so a slow inspect
+            # below cannot turn a 137 short of the deadline into a timeout.
             t0="${SECONDS}"
             timeout -s KILL "$((secs + 120))s" docker start --attach "${cid}" > "${out}/targets/${n}-${name}.tar" 2> "${out}/targets/${n}-${name}.log" < /dev/null || rc=$?
+            elapsed=$((SECONDS - t0))
             echo "${rc}" > "${out}/targets/${n}-${name}.exit"
             # docker start exits 1, not 125, when docker cannot start the container, so the exit cannot tell
-            # a start failure from a finding: the container's state does. A StartedAt of the zero time, or
-            # no state at all, never started: a tool failure and no run. Any other target ran, whatever its
-            # exit, and an OOM kill is recorded as one, never as a timeout.
+            # a start failure from a finding: the container's state does. A StartedAt of the zero time never
+            # started: a tool failure and no run. A state that could not be read (the inspect failed or timed
+            # out) may hide a run, a finding in its .tar among them: it is counted as ran, so its .exit and
+            # .tar are kept for triage, with a limits line of its own, and is a timeout only on rc 124. Any
+            # other target ran, whatever its exit, and an OOM kill is recorded as one, never as a timeout.
             timeout 1m docker inspect --format '{{.State.StartedAt}} {{.State.OOMKilled}}' "${cid}" > "${out}/targets/${n}-${name}.state" 2>/dev/null || true
             started=""
             oom=""
             read -r started oom < "${out}/targets/${n}-${name}.state" || true
-            if [ -z "${started}" ] || [ "${started}" = "0001-01-01T00:00:00Z" ]; then
+            if [ "${started}" = "0001-01-01T00:00:00Z" ]; then
               echo "fuzzing: ${pkg} ${name}: docker start failed with exit ${rc}" >> "${results}/limits.txt"
               tool_failed=1
             else
               ran_any=1
               ran_targets="${ran_targets} ${pkg} ${name} (${secs} seconds);"
               share_secs="${secs}"
+              if [ -z "${started}" ]; then
+                echo "fuzzing: ${pkg} ${name}: its state could not be read, exit ${rc}" >> "${results}/limits.txt"
+              fi
               if [ "${oom}" = "true" ]; then
                 echo "fuzzing: ${pkg} ${name} was killed for memory" >> "${results}/limits.txt"
               fi
             fi
-            if [ "${oom}" != "true" ] && { [ "${rc}" -eq 124 ] || { [ "${rc}" -eq 137 ] && [ "$((SECONDS - t0))" -ge "$((secs + 120))" ]; }; }; then
+            if [ "${oom}" != "true" ] && { [ "${rc}" -eq 124 ] || { [ "${started}" != "" ] && [ "${started}" != "0001-01-01T00:00:00Z" ] && [ "${rc}" -eq 137 ] && [ "${elapsed}" -ge "$((secs + 120))" ]; }; }; then
               timeout 1m docker kill "${cid}" > /dev/null 2>&1 || true
               echo "fuzzing: ${pkg} ${name} timed out after its ${secs} seconds of fuzzing and 120 more" >> "${results}/limits.txt"
             fi

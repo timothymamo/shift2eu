@@ -4,7 +4,8 @@ import "strings"
 
 // verbatimScript holds a step's script to its verbatim pin (round 8 of issue
 // #1016): the script's lines, its whole comment lines and blank lines dropped
-// and its YAML base indentation removed (yamlread.LiteralBlock removes it),
+// (a blank line after a \ line kept, round 9, since it ends a command) and
+// its YAML base indentation removed (yamlread.LiteralBlock removes it),
 // must equal want's lines, every other character exact, relative indentation
 // included. A textual scan of bash cannot see every spelling that sets a
 // variable (quote-split names, a redirection or an assignment before the
@@ -12,8 +13,9 @@ import "strings"
 // the pin is the bound: any edit to the step needs the same edit to the pin,
 // in the same change, where review sees it. The refusal names the first line
 // that differs, by its line in the workflow and its line in the pinned code,
-// with the text found and the text wanted, each cut short when long; first is
-// the script's first line's number.
+// with the text found and the text wanted, the first differing column, each
+// line shown as a window around it when long, and where the pin and its
+// fixtures live (round 9); first is the script's first line's number.
 func (a *auditReader) verbatimScript(first int, path string, lines []string, want string) {
 	type codeLine struct {
 		num  int
@@ -23,7 +25,10 @@ func (a *auditReader) verbatimScript(first int, path string, lines []string, wan
 	var got []codeLine
 
 	for i, line := range lines {
-		if t := strings.TrimSpace(line); t == "" || strings.HasPrefix(t, "#") {
+		// A blank line after a \ line is kept (round 9, E3): it ends the
+		// command the \ continues, so it is code, and differs from the pin.
+		continued := i > 0 && strings.HasSuffix(lines[i-1], `\`)
+		if t := strings.TrimSpace(line); (t == "" && !continued) || strings.HasPrefix(t, "#") {
 			continue
 		}
 
@@ -41,39 +46,74 @@ func (a *auditReader) verbatimScript(first int, path string, lines []string, wan
 			}
 
 			a.r.fail("line %d: %s's script differs from its verbatim pin at its code line %d (comments and blank lines aside): it ends there, want %q: "+
-				"the fuzz step's script is pinned verbatim, since no textual scan of bash sees every spelling that sets the time gate's variables, "+
-				"so an edit to the step needs the same edit to the check's pin (issue #1016, ADR 0040)",
-				last, path, i+1, verbatimShort(pinned[i]))
+				auditVerbatimWhy, last, path, i+1, verbatimShort(pinned[i], 0))
 
 			return
 		case i >= len(pinned):
 			a.r.fail("line %d: %s's script differs from its verbatim pin at its code line %d (comments and blank lines aside): found %q, want the end of the script: "+
-				"the fuzz step's script is pinned verbatim, since no textual scan of bash sees every spelling that sets the time gate's variables, "+
-				"so an edit to the step needs the same edit to the check's pin (issue #1016, ADR 0040)",
-				got[i].num, path, i+1, verbatimShort(got[i].text))
+				auditVerbatimWhy, got[i].num, path, i+1, verbatimShort(got[i].text, 0))
 
 			return
 		case got[i].text != pinned[i]:
-			a.r.fail("line %d: %s's script differs from its verbatim pin at its code line %d (comments and blank lines aside): found %q, want %q: "+
-				"the fuzz step's script is pinned verbatim, since no textual scan of bash sees every spelling that sets the time gate's variables, "+
-				"so an edit to the step needs the same edit to the check's pin (issue #1016, ADR 0040)",
-				got[i].num, path, i+1, verbatimShort(got[i].text), verbatimShort(pinned[i]))
+			col := firstDiff(got[i].text, pinned[i])
+
+			a.r.fail("line %d: %s's script differs from its verbatim pin at its code line %d (comments and blank lines aside), first at its column %d: found %q, want %q: "+
+				auditVerbatimWhy, got[i].num, path, i+1, col+1, verbatimShort(got[i].text, col), verbatimShort(pinned[i], col))
 
 			return
 		}
 	}
 }
 
-// auditVerbatimShown is how many bytes of a line a verbatim refusal shows.
-const auditVerbatimShown = 240
+// auditVerbatimWhy is the reason every verbatim refusal gives (rounds 8 and
+// 9 of issue #1016): why the step is pinned, and where the pin and the two
+// fixtures that mirror it live, so the edit lands in all three.
+const auditVerbatimWhy = "the fuzz step's script is pinned verbatim, since no textual scan of bash sees every spelling that sets the time gate's variables, " +
+	"so an edit to the step needs the same edit to the check's pin, auditFuzzScript in test/architecture/internal/check/auditfuzzscript.go, " +
+	"and to the fuzz step of its fixtures testdata/auditworkflow/valid.yml and testdata/auditworkflow/maxdepth-node-search.yml (issue #1016, ADR 0040)"
 
-// verbatimShort returns line cut to auditVerbatimShown bytes, marked when cut.
-func verbatimShort(line string) string {
+// auditVerbatimShown is how many bytes of a line a verbatim refusal shows:
+// at most auditVerbatimBefore before the column it shows the line from, and
+// the rest after it.
+const (
+	auditVerbatimShown  = 240
+	auditVerbatimBefore = 80
+)
+
+// firstDiff returns the byte offset of the first byte where a and b differ,
+// the shorter one's length when one is the other's start.
+func firstDiff(a, b string) int {
+	n := min(len(a), len(b))
+	for i := range n {
+		if a[i] != b[i] {
+			return i
+		}
+	}
+
+	return n
+}
+
+// verbatimShort returns line cut to a window of auditVerbatimShown bytes
+// around the byte offset col (round 9 of issue #1016, G2), marked with ...
+// on each side it cut, so a refusal on a long line shows where it differs.
+func verbatimShort(line string, col int) string {
 	if len(line) <= auditVerbatimShown {
 		return line
 	}
 
-	return line[:auditVerbatimShown] + "..."
+	start := max(0, min(col-auditVerbatimBefore, len(line)-auditVerbatimShown))
+	end := start + auditVerbatimShown
+
+	shown := line[start:end]
+	if start > 0 {
+		shown = "..." + shown
+	}
+
+	if end < len(line) {
+		shown += "..."
+	}
+
+	return shown
 }
 
 // auditFuzzScript is row 14's fuzz step's script, pinned verbatim (round 8 of
@@ -271,23 +311,27 @@ while read -r action secs pkg name; do
   rc=0
   t0="${SECONDS}"
   timeout -s KILL "$((secs + 120))s" docker start --attach "${cid}" > "${out}/targets/${n}-${name}.tar" 2> "${out}/targets/${n}-${name}.log" < /dev/null || rc=$?
+  elapsed=$((SECONDS - t0))
   echo "${rc}" > "${out}/targets/${n}-${name}.exit"
   timeout 1m docker inspect --format '{{.State.StartedAt}} {{.State.OOMKilled}}' "${cid}" > "${out}/targets/${n}-${name}.state" 2>/dev/null || true
   started=""
   oom=""
   read -r started oom < "${out}/targets/${n}-${name}.state" || true
-  if [ -z "${started}" ] || [ "${started}" = "0001-01-01T00:00:00Z" ]; then
+  if [ "${started}" = "0001-01-01T00:00:00Z" ]; then
     echo "fuzzing: ${pkg} ${name}: docker start failed with exit ${rc}" >> "${results}/limits.txt"
     tool_failed=1
   else
     ran_any=1
     ran_targets="${ran_targets} ${pkg} ${name} (${secs} seconds);"
     share_secs="${secs}"
+    if [ -z "${started}" ]; then
+      echo "fuzzing: ${pkg} ${name}: its state could not be read, exit ${rc}" >> "${results}/limits.txt"
+    fi
     if [ "${oom}" = "true" ]; then
       echo "fuzzing: ${pkg} ${name} was killed for memory" >> "${results}/limits.txt"
     fi
   fi
-  if [ "${oom}" != "true" ] && { [ "${rc}" -eq 124 ] || { [ "${rc}" -eq 137 ] && [ "$((SECONDS - t0))" -ge "$((secs + 120))" ]; }; }; then
+  if [ "${oom}" != "true" ] && { [ "${rc}" -eq 124 ] || { [ "${started}" != "" ] && [ "${started}" != "0001-01-01T00:00:00Z" ] && [ "${rc}" -eq 137 ] && [ "${elapsed}" -ge "$((secs + 120))" ]; }; }; then
     timeout 1m docker kill "${cid}" > /dev/null 2>&1 || true
     echo "fuzzing: ${pkg} ${name} timed out after its ${secs} seconds of fuzzing and 120 more" >> "${results}/limits.txt"
   fi

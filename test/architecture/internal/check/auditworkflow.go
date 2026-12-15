@@ -569,16 +569,20 @@ var (
 	// the container. GNU timeout exits 137, not 124, when its SIGKILL ends the
 	// command (coreutils 8.26 and later, round 7), and an OOM kill under
 	// --memory exits 137 too, so the start's clock, t0="${SECONDS}" on the
-	// line right before it, tells them apart (fuzzStartTimeout).
-	fuzzStart = command(`(?m)^[ \t]*`+regexp.QuoteMeta(`t0="${SECONDS}"`)+`\n[ \t]*`+regexp.QuoteMeta(`timeout -s KILL "$((secs + 120))s" docker start --attach "${cid}" `)+`[^\n]* \|\| rc=\$\?$`,
-		`t0="${SECONDS}", then on the next line timeout -s KILL "$((secs + 120))s" docker start --attach "${cid}" ... || rc=$?: the target's run ends 120 seconds past its planned fuzzing, `+
-			`SIGKILL ends the CLI, which would forward a SIGTERM to the container's sh, and t0 is the start's clock, which tells a timeout's 137 from an OOM kill's (issue #1016)`)
+	// line right before it, and the elapsed time taken on the line right after
+	// it (round 9, the auditor's F5: a slow inspect cannot add to it), tell
+	// them apart (fuzzStartTimeout).
+	fuzzStart = command(`(?m)^[ \t]*`+regexp.QuoteMeta(`t0="${SECONDS}"`)+`\n[ \t]*`+regexp.QuoteMeta(`timeout -s KILL "$((secs + 120))s" docker start --attach "${cid}" `)+`[^\n]* \|\| rc=\$\?`+
+		`\n[ \t]*`+regexp.QuoteMeta(auditFuzzElapsed)+`$`,
+		`t0="${SECONDS}", then on the next line timeout -s KILL "$((secs + 120))s" docker start --attach "${cid}" ... || rc=$?, then on the next line `+auditFuzzElapsed+`: `+
+			`the target's run ends 120 seconds past its planned fuzzing, SIGKILL ends the CLI, which would forward a SIGTERM to the container's sh, `+
+			`and the elapsed time, taken right after the start so a slow inspect cannot add to it, tells a timeout's 137 from an OOM kill's (issue #1016)`)
 	// fuzzStartTimeout is the start's timeout branch (rounds 7 and 8): no OOM
 	// kill, and rc 124, or rc 137 at or past the start's deadline, since GNU
 	// timeout -s KILL exits 137 when it kills.
 	fuzzStartTimeout = command(wholeLine(auditFuzzStartTimeout),
 		auditFuzzStartTimeout+`, on a line of its own: GNU timeout -s KILL exits 137, not 124, when its SIGKILL ends the start, and an OOM kill exits 137 too, `+
-			`so a 137 is the timeout only when SECONDS - t0 reached the start's deadline, an OOM kill the container's state records is never one, `+
+			`so a 137 is the timeout only when the container's state was read, it started, and the elapsed time since t0, taken right after the start, reached the start's deadline, an OOM kill the container's state records is never one, `+
 			`and the timeout's docker kill and limits line follow (issue #1016)`)
 	fuzzGatedOut = command(wholeLine(`gated_out=0`),
 		`gated_out=0, on a line of its own, before the target loop: the flag the time gate sets when it stops a target, so that a run the gate stopped every target of is recorded timed-out (issue #1016)`)
@@ -2191,6 +2195,10 @@ var auditJobs = []auditJob{
 					key: "GO_IMAGE", re: goImageDigest,
 					want: `a tag and its @sha256:<64 hex> digest, so the image is the one Renovate pinned`,
 				}},
+				// The pin bounds the script, not the environment bash starts in
+				// (round 9, E1): no env: name beyond these three, so none that
+				// bash imports (SECONDS) or sources (BASH_ENV).
+				envNames: []string{"GOFLAGS", "GOPROXY", "GO_IMAGE"},
 				runs: []auditCommand{
 					fuzzDiscovery, goImage, fuzzShape, fuzzPlanDef, fuzzPlanCall, fuzzPlanFailed, fuzzGatedOut, fuzzToolFailed, fuzzPlanAction, fuzzRotation, fuzzPlanSecs, fuzzGate,
 					fuzzCreate, fuzzTmpfs, fuzzEnv, fuzzTime, fuzzCreateGuard, fuzzStart, fuzzStartTimeout, fuzzPlanLoop,
@@ -2679,6 +2687,7 @@ func (a *auditReader) lineRules() {
 
 		if checks[num] {
 			a.checksToolchain(num, line, trimmed)
+			a.checksRunnerFiles(num, trimmed)
 		}
 
 		if model[num] {
@@ -2695,6 +2704,35 @@ func (a *auditReader) lineRules() {
 		}
 
 		inDocker = a.containerRules(num, line, inDocker)
+	}
+}
+
+// auditChecksRunnerFileLines are the only checks job lines that may name
+// $GITHUB_ENV or $GITHUB_PATH (round 9 of issue #1016, E2): a line a step
+// appends to either sets the environment or the PATH of every later step of
+// the job, the fuzz step's included, which its verbatim pin cannot see. Each
+// is one fixed value: go.mod's Go version, go.mod's Go first on PATH, no
+// toolchain switch, and the pinned tools' directory.
+var auditChecksRunnerFileLines = []string{
+	`echo "gomod_go=${gomod_go}" >> "${GITHUB_ENV}"`,
+	`echo "${goroot}/bin" >> "${GITHUB_PATH}"`,
+	`echo "GOTOOLCHAIN=local" >> "${GITHUB_ENV}"`,
+	`echo "${bin}" >> "${GITHUB_PATH}"`,
+}
+
+// checksRunnerFiles refuses a checks job line that names GITHUB_ENV or
+// GITHUB_PATH and is none of auditChecksRunnerFileLines.
+func (a *auditReader) checksRunnerFiles(num int, trimmed string) {
+	if slices.Contains(auditChecksRunnerFileLines, trimmed) {
+		return
+	}
+
+	for _, name := range []string{"GITHUB_ENV", "GITHUB_PATH"} {
+		if strings.Contains(trimmed, name) {
+			a.r.fail("line %d: the checks job names $%s (%q), want only the pinned lines %s: a line appended to it sets the environment or the PATH of every later step of the job, "+
+				"so a SECONDS, a BASH_ENV or a program planted there would bound the fuzz step past its verbatim pin (issue #1016, ADR 0040)",
+				num, name, trimmed, strings.Join(auditChecksRunnerFileLines, ", "))
+		}
 	}
 }
 
@@ -3473,6 +3511,10 @@ func (a *auditReader) schema(lines []yamlread.Line) {
 		a.exact(e, "the audit workflow's name", auditWorkflowName, "")
 	}
 
+	if e, ok := top["env"]; ok {
+		a.shellEnv(e, "the audit workflow")
+	}
+
 	if e, ok := top["on"]; ok {
 		a.triggers(e)
 	}
@@ -3593,8 +3635,12 @@ func (a *auditReader) job(e yamlread.Entry, spec auditJob) {
 
 	// The keys' allow list refuses a job-level env: already; its names are
 	// still read, so a GIT_ one draws its own message too.
-	if v, ok := keys["env"]; ok && spec.gitStep != "" {
-		a.gitEnv(v, path)
+	if v, ok := keys["env"]; ok {
+		if spec.gitStep != "" {
+			a.gitEnv(v, path)
+		}
+
+		a.shellEnv(v, path)
 	}
 
 	if v, ok := keys["name"]; ok {
@@ -3649,6 +3695,38 @@ func (a *auditReader) gitEnv(e yamlread.Entry, path string) {
 		if strings.HasPrefix(name, "GIT_") {
 			a.r.fail("line %d: %s sets %s in its env:, want no GIT_ variable in the model job, since git's config through the environment settles a config, hook or program for a git run whose line names none (ADR 0040, issue #627)", l.Num, path, name)
 		}
+	}
+}
+
+// auditShellStartupNames are the variables bash reads when it starts (round 9
+// of issue #1016, E1): it sources BASH_ENV (and ENV in POSIX mode), takes
+// options from SHELLOPTS and BASHOPTS, runs PROMPT_COMMAND and expands PS4,
+// splits words on IFS, imports SECONDS as its clock and imports a function
+// from a BASH_FUNC_<name>%% variable. A run: step's script, pinned or not,
+// is bounded only when no env: hands bash one of them.
+var auditShellStartupNames = []string{"BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "PROMPT_COMMAND", "PS4", "SECONDS", "IFS"}
+
+// auditShellFunctionPrefix starts the name of a variable bash imports as a
+// function.
+const auditShellFunctionPrefix = "BASH_FUNC_"
+
+// shellStartup refuses name, set in an env: on line num, when bash reads it
+// as it starts (auditShellStartupNames, auditShellFunctionPrefix).
+func (a *auditReader) shellStartup(num int, path, name string) {
+	if slices.Contains(auditShellStartupNames, name) || strings.HasPrefix(name, auditShellFunctionPrefix) {
+		a.r.fail("line %d: %s sets %s in its env:, want none of %s or %s*: bash reads it as the shell starts, before any line of the script, "+
+			"so it changes what every run: step's script does, a verbatim pinned one included (issue #1016, ADR 0040)",
+			num, path, name, strings.Join(auditShellStartupNames, ", "), auditShellFunctionPrefix)
+	}
+}
+
+// shellEnv refuses every shell-startup name (shellStartup) of a workflow's or
+// a job's env:, which the keys' allow lists refuse already: its names are
+// still read, so such a name draws its own message too.
+func (a *auditReader) shellEnv(e yamlread.Entry, path string) {
+	for _, l := range a.r.block(e, path+": env") {
+		name, _, _ := strings.Cut(l.Text, ":")
+		a.shellStartup(l.Num, path, strings.Trim(strings.TrimSpace(name), `"'`))
 	}
 }
 
@@ -3992,6 +4070,8 @@ func (a *auditReader) env(s auditParsedStep, path string) []auditVar {
 
 	for _, l := range lines {
 		name, rest, found := strings.Cut(l.Text, ": ")
+		a.shellStartup(l.Num, path, strings.Trim(strings.TrimSpace(name), `"'`))
+
 		if l.Indent != lines[0].Indent || !found || name == "" || strings.Trim(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != "" {
 			a.r.fail("line %d: %s: env: %q is not one variable this reader understands", l.Num, path, l.Text)
 
@@ -4358,6 +4438,14 @@ func (a *auditReader) run(e yamlread.Entry, path string, want *auditStep, env []
 		}
 
 		trimmed := strings.TrimSpace(line)
+
+		// A blank line after a \ line ends the command there (round 9 of issue
+		// #1016, E3): the lines after it are a command of their own, while a
+		// check that drops blank lines would see one command.
+		if trimmed == "" && i > 0 && strings.HasSuffix(lines[i-1], `\`) {
+			a.r.fail("line %d: %s's script holds a blank line after a \\ line: the blank line ends the command the \\ continues, so the lines after it are no part of it; take the blank line out", num, path)
+		}
+
 		if strings.HasPrefix(trimmed, "#") {
 			// A comment line a \ continues joins the command before it as a
 			// trailing comment, which cuts the continuation; withoutComments drops
@@ -4953,10 +5041,12 @@ var auditStateInspect = mustCompile(`(?:^|\s)docker inspect .*> "[^"\n]*\.state"
 
 // The lines of a start's outcome after its state's inspect (round 8 of issue
 // #1016): the state read into started and oom, and the branch on a container
-// that never started, whose StartedAt is empty or Go's zero time.
+// that never started, whose StartedAt is Go's zero time. An empty state (the
+// inspect failed or timed out) is no proof the container never ran (round 9,
+// the auditor's F4): it is counted as ran, with a limits line of its own.
 const (
 	auditStateRead    = `read -r started oom < "${out}/targets/${n}-${name}.state" || true`
-	auditNeverStarted = `if [ -z "${started}" ] || [ "${started}" = "0001-01-01T00:00:00Z" ]; then`
+	auditNeverStarted = `if [ "${started}" = "0001-01-01T00:00:00Z" ]; then`
 	auditStartFailed  = `docker start failed`
 )
 
@@ -5006,7 +5096,7 @@ func (a *auditReader) startOutcome(lines []string, i int, path, exit, check stri
 	if !ok || !flagged || !named {
 		a.r.fail(`%s records a start's exit (%q) and reads the container's state (%q) without the start outcome it decides, want, each on a line of its own: `+
 			`started="", oom="", %s, %s, its "%s" limits line, tool_failed=1, else, ran_any=1 first, and fi: docker start exits 1, not 125, when docker cannot start the container, `+
-			`so a container whose StartedAt is empty or the zero time never started, ran no part of %s and is a tool failure with its "%s" limits line, `+
+			`so a container whose StartedAt is the zero time never started, ran no part of %s and is a tool failure with its "%s" limits line, `+
 			`while any other ran the part, whatever its exit, so that the check is recorded as not run only when no part ran, and tool-failed when a tool failed (issue #1016)`,
 			path, exit, trim(i), auditStateRead, auditNeverStarted, auditStartFailed, check, auditStartFailed)
 	}
@@ -5733,7 +5823,14 @@ const auditGatePlanner = "fuzz_plan"
 // clock, t0, reached its deadline, and a target the container's state records
 // as OOM-killed is never one. It reads the gate's variable and SECONDS and
 // writes neither, so gate and gateSeconds take it, in this spelling alone.
-const auditFuzzStartTimeout = `if [ "${oom}" != "true" ] && { [ "${rc}" -eq 124 ] || { [ "${rc}" -eq 137 ] && [ "$((SECONDS - t0))" -ge "$((secs + 120))" ]; }; }; then`
+const auditFuzzStartTimeout = `if [ "${oom}" != "true" ] && { [ "${rc}" -eq 124 ] || { [ "${started}" != "" ] && [ "${started}" != "0001-01-01T00:00:00Z" ] && [ "${rc}" -eq 137 ] && [ "${elapsed}" -ge "$((secs + 120))" ]; }; }; then`
+
+// auditFuzzElapsed is row 14's elapsed time, taken on the line right after
+// the start (round 9 of issue #1016, the auditor's F5), so a slow inspect
+// cannot turn a 137 short of the deadline into a timeout. It reads SECONDS
+// and writes elapsed, never SECONDS, so gateSeconds takes it, in this
+// spelling alone.
+const auditFuzzElapsed = `elapsed=$((SECONDS - t0))`
 
 // unquoted returns line with its quotes and backslashes taken out (round 7 of
 // issue #1016): \trap, 'trap' and "trap" all run trap, so the check compares
@@ -5979,7 +6076,7 @@ func (a *auditReader) gateSeconds(lines []string, path string) {
 	names := namesBeyondRead("SECONDS", false)
 
 	for _, line := range lines {
-		if auditGateHead.MatchString(line) || strings.TrimSpace(line) == auditFuzzStartTimeout || !names(line) {
+		if t := strings.TrimSpace(line); auditGateHead.MatchString(line) || t == auditFuzzStartTimeout || t == auditFuzzElapsed || !names(line) {
 			continue
 		}
 
