@@ -197,7 +197,8 @@ The check fails closed:
   keys are exactly `name`, `on` (a push of `v*.*.*` tags), `permissions` (`{}`) and `jobs`; its jobs
   exactly `test` and `goreleaser`, each holding exactly `name`, `runs-on`, `permissions` and `steps`,
   and `goreleaser` also `needs: test`. The `test` job, with `contents: read`, runs exactly
-  `actions/checkout`, `actions/setup-go` and `make test`. The `goreleaser` job, the only one with
+  `actions/checkout`, `actions/setup-go` and `make test` (*amended by ADR 0059: it now runs
+  `make test-arch test`, after its Node steps*). The `goreleaser` job, the only one with
   `contents: write`, runs exactly `actions/checkout`, `actions/setup-go` and
   `goreleaser/goreleaser-action`, in that order, each action pinned by commit and with exactly the
   `with:` keys and values listed: goreleaser at an exact version, with `args: release --clean`, and an
@@ -470,7 +471,8 @@ no secret. `TestTestsNoProcessStateProbe`, `TestTestsNoProcessStateForbidigoPatt
 patterns, the selector check and its scope.
 
 The checks are ordinary tests, so `make test`, `make check` and CI's `make cover` run them with no
-workflow change.
+workflow change. *(Amended by ADR 0059: the architecture packages now run in `make test-arch`, in
+`make check` and CI's test-arch job, not in `make test` or `make cover`.)*
 
 ## Alternatives considered
 

@@ -28,15 +28,21 @@ The profile behind issue #1010 (its first commit) found:
 The Test job becomes four jobs. Three run in parallel, and one, still `jobs: test` named **Test**, reports
 them as the one required check:
 
-- **`test-arch`** (*Test architecture*): the four Node steps and `make test-arch`, which runs exactly the two
-  architecture packages without `-race` and without coverage, with `SHIFT2EU_REQUIRE_NODE: "1"`. It is the
+- **`test-arch`** (*Test architecture*): four Node steps, the Node pin, `actions/setup-node`, the version
+  check and the step that runs `make test-arch`, which runs exactly the two architecture packages without `-race` and without coverage, with `SHIFT2EU_REQUIRE_NODE: "1"`. It is the
   only job that installs Node: `TestPiEnvDenyExtensionLoads` is in `test/architecture`, and no other
   package runs node.
 - **`test-race`** (*Test with the race detector*): `go mod tidy -diff` and `make cover`, which now runs every
   package of `go list ./...` but those two, with `-race -covermode=atomic`.
 - **`test-tools`** (*Test tools and builds*): every other step of the old job, in its old order.
-- **`test`** (*Test*): `needs` the three, runs `if: ${{ !cancelled() }}` and fails unless each result is
+- **`test`** (*Test*): `needs` the three, runs `if: ${{ always() }}` and fails unless each result is
   `success`, the shape the Lint job already has. It checks nothing out and runs no Go.
+
+Both summary jobs, `test` and `lint`, run `if: ${{ always() }}`. With `!cancelled()`, which the Lint job
+held before, a summary is skipped when the run is cancelled while a needed job runs, and GitHub counts a
+skipped required check as passing; with `always()` it runs after a failed, skipped or cancelled job and
+fails unless every result is `success`, so a cancelled run fails the required check. A run cancelled by a
+newer push then only marks the superseded commit, whose head the newer run replaces.
 
 `make test` runs the same package list as `make cover`, and `make check` runs `make test-arch` before
 `make test`, so locally, as in CI, every package runs once and none is dropped. The list is computed in the
@@ -72,3 +78,5 @@ with scanning jobs.
   (`check.ReleaseWorkflow`) pins that step as `make test-arch test`.
 - `test/architecture/internal/check`'s CI readers follow the jobs: `CITestJobNode` reads `test-arch`, and
   `DryRunVerifiesArchives` and the dry-run checks read `test-tools`.
+- A cancelled run shows failing Lint and Test checks on its commit instead of none; a pull request whose
+  newest run was cancelled must run again before it can merge.

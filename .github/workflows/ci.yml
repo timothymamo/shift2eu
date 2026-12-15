@@ -160,13 +160,15 @@ jobs:
 
   # Lint is a required status check, and a matrix reports one check per entry under its own name: this
   # job reports the whole matrix, lint-shell and lint-rules as the one Lint check, and fails unless every
-  # entry, lint-shell and lint-rules succeeded. It runs after a failed or skipped job too, but not in a run
-  # cancelled by a newer push. The co-author check is not among its needs: it is coauthor-trailers.yml's
-  # Co-author trailers (base), a required check of its own (ADR 0050, issue #723).
+  # entry, lint-shell and lint-rules succeeded. It runs after a failed, skipped or cancelled job, so a
+  # cancelled run fails the required check instead of being skipped, which GitHub counts as passing (a run
+  # cancelled by a newer push only marks the superseded commit; docs/adr/0059). The co-author check is not
+  # among its needs: it is coauthor-trailers.yml's Co-author trailers (base), a required check of its own
+  # (ADR 0050, issue #723).
   lint:
     name: Lint
     needs: [lint-target, lint-shell, lint-rules]
-    if: ${{ !cancelled() }}
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
       - name: Every lint target passed
@@ -190,12 +192,13 @@ jobs:
 
   # Test is a required status check. Issue #1010 split the tests into three parallel jobs (docs/adr/0059):
   # test-arch, test-race and test-tools. This job reports them as the one Test check and fails unless all
-  # three succeeded, as the Lint job above reports its jobs. It runs after a failed or skipped job too, but not
-  # in a run cancelled by a newer push.
+  # three succeeded, as the Lint job above reports its jobs. It runs after a failed, skipped or cancelled job,
+  # so a cancelled run fails the required check instead of being skipped, which GitHub counts as passing (a
+  # run cancelled by a newer push only marks the superseded commit).
   test:
     name: Test
     needs: [test-arch, test-race, test-tools]
-    if: ${{ !cancelled() }}
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
       - name: Every test job passed
