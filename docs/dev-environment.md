@@ -1880,7 +1880,11 @@ in one PR, CLAUDE.md rule 7), then start the new run.
 
 **The cosign pin check** (issue #943, ADR 0040's amendment of 2026-12-11). The audit's cosign is trusted
 because its SHA-256 is `COSIGN_SHA256`, so `.github/workflows/cosign-pin.yml` (job **Verify the cosign
-pin**) checks that pin, on every pull request, on a push to `main` that changes it, and weekly. It reads
+pin**) checks that pin on a push to `main` that changes it, weekly, and on every pull request, where it
+reports on every one but checks only when the pull request touches the audit's workflow, `cosign-pin.yml`
+or the decision script `.github/scripts/pin-paths-changed.sh` (issue #1011; the OpenTofu pin and provider
+lock checks of `infra-tools.yml` decide the same way for `infra/`, `dev/tofu.sh`,
+`dev/infra-lock-compare.sh` and their workflow). It reads
 `COSIGN_VERSION` and `COSIGN_SHA256` from the audit's workflow, verifies the release's
 `cosign_checksums.txt` with its Sigstore bundle against cosign's signing identity (with the installer's
 default cosign, v3.1.5 at installer v4.1.4, never the binary under test), requires that file's

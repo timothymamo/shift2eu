@@ -10,9 +10,8 @@ name: Infra tools
 # from the same branch cannot vouch for these pins. The cosign that checks it comes from
 # sigstore/cosign-installer, pinned by digest, not from the release under test: v4.1.3 installs cosign
 # v3.1.4, which verifies the --certificate/--signature pair OpenTofu publishes (it warns that both flags
-# are deprecated in favour of a bundle, which OpenTofu's releases do not ship). It runs on every pull
-# request, so it can be a required status check without leaving other PRs waiting for it; the weekly run
-# catches a release asset replaced under a tag already pinned, which Renovate never reports.
+# are deprecated in favour of a bundle, which OpenTofu's releases do not ship). The weekly run catches a
+# release asset replaced under a tag already pinned, which Renovate never reports.
 #
 # verify-provider-lock (issue #434): tofu init accepts infra/site/.terraform.lock.hcl as long as it holds a
 # hash for the platform init runs on, so a lock file that lost another platform's hash, or holds one the
@@ -27,9 +26,18 @@ name: Infra tools
 # verify those platforms' packages. So this catches a hand-edited or partial hash set early, not a forged
 # provider. It needs no credential and reaches only GitHub (the OpenTofu release, the provider's
 # packages) and the OpenTofu registry, never Scaleway: providers lock reads no state and no backend. It
-# runs on every pull request for the same reason as verify-tofu-pins (it can be a required check), and
-# weekly: a weekly failure means the registry's published hash set changed, and the lock file is
+# also runs weekly: a weekly failure means the registry's published hash set changed, and the lock file is
 # refreshed with infra/site/README.md's command.
+#
+# Both jobs run on every pull request, so they can be required status checks without leaving other PRs
+# waiting for them (a path-filtered workflow never reports on PRs outside its paths), but they download
+# only when the pull request touches what they check (issue #1011): each job's changes step,
+# .github/scripts/pin-paths-changed.sh (whose header holds the contract), writes pin=false only when the
+# merge commit changes nothing under infra/, dev/tofu.sh, dev/infra-lock-compare.sh, this file or the
+# decision script, and every later step is guarded by it, so the job then passes without downloading
+# anything. It fails closed: any other case, a push, the schedule or a missing output, runs the check. The
+# step single-quotes every pattern argument, so infra/* reaches the script as a pattern, not as the files it
+# matches. The push: paths list the same paths.
 on:
   push:
     branches: [main]
@@ -38,6 +46,7 @@ on:
       - dev/tofu.sh
       - dev/infra-lock-compare.sh
       - .github/workflows/infra-tools.yml
+      - .github/scripts/pin-paths-changed.sh
   pull_request:
   schedule:
     - cron: "0 6 * * 1" # Mondays, with the Security workflow
@@ -57,11 +66,19 @@ jobs:
     permissions:
       contents: read
     steps:
+      # Two commits deep: the merge commit and its first parent, the two the changes step diffs.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
+      # Single quotes: infra/* reaches the script as a pattern, not as the files it matches.
+      - name: Decide whether this change touches the OpenTofu pins
+        id: changes
+        run: .github/scripts/pin-paths-changed.sh 'infra/*' 'dev/tofu.sh' 'dev/infra-lock-compare.sh' '.github/workflows/infra-tools.yml' '.github/scripts/pin-paths-changed.sh'
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: steps.changes.outputs.pin != 'false'
       - name: Verify every pinned tarball digest
+        if: steps.changes.outputs.pin != 'false'
         run: |
           set -euo pipefail
           # Sets REPLY to <key> of infra/tofu.yaml, read as YAML, which must be a string matching <regex>.
@@ -121,10 +138,17 @@ jobs:
     permissions:
       contents: read
     steps:
+      # Two commits deep: the merge commit and its first parent, the two the changes step diffs.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
+      # Single quotes: infra/* reaches the script as a pattern, not as the files it matches.
+      - name: Decide whether this change touches the provider lock file
+        id: changes
+        run: .github/scripts/pin-paths-changed.sh 'infra/*' 'dev/tofu.sh' 'dev/infra-lock-compare.sh' '.github/workflows/infra-tools.yml' '.github/scripts/pin-paths-changed.sh'
       - name: Regenerate the lock file and compare its hash set
+        if: steps.changes.outputs.pin != 'false'
         run: |
           set -euo pipefail
           work="${RUNNER_TEMP}/lock/site"

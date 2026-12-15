@@ -57,6 +57,24 @@
 // - so no setting or credential of the developing machine's reaches a commit or
 // a run.
 //
+// TestPinPathsChangedScriptDecidesWhetherThePinsChanged runs
+// .github/scripts/pin-paths-changed.sh, the shared decision step of the cosign
+// pin check and the OpenTofu pin checks (issue #1011), against git repositories
+// the test builds in t.TempDir(): a base commit, a head commit and a merge
+// commit. The cases pin that the script writes pin=false only on a pull_request
+// whose merge commit's second parent is the event file's head sha and whose diff
+// HEAD^1..HEAD with renames not detected changes no path matching the patterns
+// given as its arguments, where a * pattern crosses /; and pin=true on every
+// other event, on a HEAD that is no two-parent merge commit, with parents in
+// the wrong order, and for a changed path matching a pattern - a renamed-away or
+// deleted pinned path, a nested file, and a name holding a space or a newline.
+// It fails non-zero on no pattern argument, a missing event file or one with no
+// head sha, and an unset or empty GITHUB_OUTPUT; no line of its stdout starts
+// with ::, a workflow command, whatever a changed path holds. Each case's git
+// commands and the script run in an environment the harness builds - HOME and
+// TMPDIR in the case's temporary directory, the system and global git
+// configuration off, LANG and LC_ALL as C.
+//
 // A script needs bash, tar, openssl, mktemp, cp, sh and gzip on PATH, and GNU
 // coreutils' base64, the only one with -w0 for the unwrapped digest the
 // installer compares; the test skips when one of them is missing. The path
