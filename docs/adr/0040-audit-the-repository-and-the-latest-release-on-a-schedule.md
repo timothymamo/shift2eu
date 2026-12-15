@@ -205,7 +205,7 @@ name fuzzed too (issue #671). Each run fuzzes each for 10 minutes, within the
 step's at most three targets. *Amended 2026-12-15 (issue #1016):* the tree holds four targets, the PDF
 reporter's `FuzzReport` and `FuzzTaggedReport` beside the two above, and the step shares its 25 minutes
 of fuzzing across every target, 1500/min(N, 5) seconds each (375 each today), rotating five of them by
-the run number once more than five exist (Row 14, below).
+the run number once more than five exist (The containers, below).
 
 ### The disclosure rules the publish script enforces
 
@@ -4027,7 +4027,8 @@ started after its 25-minute budget, and the 5-minute pull; *amended 2026-12-15, 
 minutes of fuzzing shared across at most five targets, 1500/min(N, 5) seconds each, 420 seconds of
 timeouts per target (its create 2 minutes, its start's 2 minutes past its fuzzing, its kill and its rm 1
 each, and the image's removal 1 after the loop), a target started only while
-`SECONDS + 1 + secs + 420 < 2700`, the others recorded in the limits, and the 5-minute pull), the
+`SECONDS + 1 + secs + 420 < 2640`, 60 seconds under the step's 2700, the others recorded in the
+limits, and the 5-minute pull), the
 supply-chain reads 15 (`read_api`'s
 12-minute function budget plus one read's 2 minutes; the reads it did not reach go to
 `read-skipped.txt`). Rounds I and J give each step's bound in seconds (below). The job's steps add up to
@@ -4224,26 +4225,53 @@ which the container is killed and removed.
   - **The plan.** An inline shell function, `fuzz_plan`, in the step's own script (no code from the
     audited tree runs on the runner), reads the sorted targets the shape guard passed, one
     `<pkg> <name>` a line, with the run number (`GITHUB_RUN_NUMBER`) as its argument, which it refuses
-    unless it is a whole number. For N targets it plans m = min(N, 5) of them for 1500/m seconds each,
+    unless it is a whole number of 1 to 18 digits. The step passes it as `"${GITHUB_RUN_NUMBER:-}"`:
+    under `set -u` an unset variable would end the step before `fuzz_plan` refuses it and the step
+    writes its limits line. For N targets it plans m = min(N, 5) of them for 1500/m seconds each,
     never under the floor of 300 seconds: up to five all run; past five, those at indices
     (offset + i) mod N for i in 0..4, offset = (run number * 5) mod N, so every target runs within N
     consecutive runs. It prints `run <seconds> <pkg> <name>` or `skip <pkg> <name>` per target, in
     order. Four targets run 375 seconds each.
+  - **The plan line's guard.** The target loop reads each plan line as `action secs pkg name` and,
+    before the time gate and any arithmetic on `secs`, checks each word where it is used: an action
+    other than `run` or `skip` is a limits line and `continue`; a `run` line whose seconds are not 1 to
+    5 digits (`[[ "${secs}" =~ ^[0-9]{1,5}$ ]]`, and no leading zero, which bash would read as octal)
+    or whose `pkg` and `name` fail the shape guard's patterns again is a limits line and `continue`.
+    Bash arithmetic evaluates a variable's text as an expression, so the plan's own output is not
+    trusted to be a number where the gate adds it.
   - **Each target.** Its container gets `--env FUZZ_TIME="<seconds>s"` and runs
     `-fuzztime "${FUZZ_TIME}"`; its `docker start` runs under `timeout "$((secs + 120))s"`, 2 minutes
-    past its fuzzing for the build and the crash inputs' tar stream.
+    past its fuzzing for the build and the crash inputs' tar stream, with `--sig-proxy=false`: with the
+    proxy on, `timeout`'s SIGTERM goes on to the container's `sh`, which as PID 1 ignores it, so the CLI
+    may not end; with it off the CLI ends, its exit is 124, and the existing `docker kill` stops the
+    container.
   - **The time gate**, in place of the 25-minute loop budget: a target starts only while
-    `SECONDS + 1 + secs + 420 < 2700`. Its 420 seconds are the target's create (120), its start's
+    `SECONDS + 1 + secs + 420 < 2640`. Its 420 seconds are the target's create (120), its start's
     overhead (120), its kill (60), its rm (60) and the image's removal after the loop (60); the 1 is
-    `SECONDS` counting whole seconds, so the step's last own timeout fires at least a second before
-    its 45 minutes, which `test/architecture`'s fit check proves (it counts a gate's round as
-    `2700 - 1 - 420 + 360` and the image's removal after it: 2699 seconds, below 2700). The staging
-    before the loop is at most 1110 seconds (the pull 5 minutes, the tree's extraction 2, the staging
-    container's create 2, the tree's copy 2, the module cache's copy 5, the commit 2 and its removal
-    30 seconds). With four targets of 375 seconds the gate starts a target while `SECONDS` is below
-    1904: a round whose every timeout fires takes 735 seconds, so after the worst staging two targets
-    run and the gate records the other two; a round that ends as planned takes its 375 seconds of
-    fuzzing and its build, so after a staging of a few minutes all four run.
+    `SECONDS` counting whole seconds. `test/architecture`'s fit check counts a gate's round as
+    `2640 - 1 - 420 + 360` and the image's removal after it: the worst case ends at 2639 seconds, 61
+    under the step's 2700. The check wants at least 60 seconds of margin under the step's
+    timeout-minutes for any step with a time gate (`auditGateMargin`): the bound counts only the
+    step's timeouts, never its commands outside one (the discovery, `go env`, `fuzz_plan`, the echoes)
+    nor each timeout's latency in ending its command, and the first shape, `< 2700`, ended at 2699
+    seconds with no slack at all where the old 25-minute loop budget had 180 (review round 2 of issue
+    #1016, the auditor's L1). The staging before the loop is at most 1110 seconds (the pull 5
+    minutes, the tree's extraction 2, the staging container's create 2, the tree's copy 2, the module
+    cache's copy 5, the commit 2 and its removal 30 seconds). With four targets of 375 seconds the
+    gate starts a target while `SECONDS` is below 1844: a round whose every timeout fires takes 735
+    seconds, so after the worst staging one target runs and the gate records the other three; a round
+    that ends as planned takes its 375 seconds of fuzzing and its build, so after a staging of a few
+    minutes all four run.
+  - **The check past the gate.** The gate bounds the `secs` it read and the `SECONDS` it saw, so the
+    check refuses, past the gate in the loop's body, every line that names either other than as a
+    plain read (`${secs}`, `${SECONDS}`) or in the round's gated timeout: whatever the spelling,
+    `secs=`, `(( secs = ... ))`, `let`, `eval`, `printf -v`, `read`, `declare`, `for secs in`,
+    `SECONDS=0`, or one not yet thought of, it fails closed.
+  - **A known limit.** A target the gate stops is skipped, never shortened to the time left. With one
+    target (N = 1, 1500 seconds) the gate starts it only while `SECONDS` is below 719, so a staging
+    that takes longer, though under its own timeouts, skips the only target and the run records
+    fuzzing as not run. Shortening a target to fit is the maintainer's decision, not taken here (the
+    auditor's N1).
   - **The limits.** One line per target the rotation leaves out (`fuzzing: <pkg> <name> not run this
     run, left out by the rotation ...`), one per target the gate stops (`fuzzing: the step's 45 minutes
     ran out before <pkg> <name>`), and one that states the share and names every target that ran with
@@ -4445,6 +4473,8 @@ finding, never a limit. Each is held by `check.AuditWorkflow` and a case of its 
   each target's create is under `timeout 2m` and records its own exit; the pull's timeout is
   `fuzzing timed-out`; and no target starts after the step's 25th minute. The check holds the step under
   the `bounded` rule (check `fuzzing`) and the loop budget, and pins the create through its `|| rc=$?`.
+  (Since issue #1016 a time gate replaces the 25-minute loop budget: see the amendment of 2026-12-15
+  under The containers.)
 - **L1, every docker command is bounded.** Rows 11, 13 and 14's post-run `docker kill`, `inspect`,
   `rm`, `rm -f` and `image rm` ran with no timeout. Each now runs right after `timeout <N>` and ends in
   `|| rc=$?`, or in `|| true` for a command that only cleans up; row 11's exit-state read records its
@@ -4519,7 +4549,8 @@ often the step called it. Row 15's `read_api` holds `timeout 2m gh api` and runs
 The checks job's bounds, in seconds, the fixture's and the workflow's alike: row 7, max(660, 1200 + 120)
 + 1080 = 2400 of 3000 (40 of 50 minutes); row 8, 840 of 900; row 9, 0 + 720 + 420 = 1140 of 1200; row 13,
 max(270, 720 + 360) + 60 = 1140 of 1200; row 14, max(1110, 1500 + 960) + 60 = 2520 of 2700; row 15, 720
-+ 120 = 840 of 900. The job's steps still add up to 348 of its 355 minutes.
++ 120 = 840 of 900. The job's steps still add up to 348 of its 355 minutes. (Row 14's bound is
+2639 of 2700 since issue #1016's time gate: see the amendment of 2026-12-15 under The containers.)
 
 **Review round K of PR 5c (2026-11-25).** The reviewer's and the auditor's findings on round J. The
 invariant: `not-run.txt` means the check did not run, and every line of it is one the publish core can
