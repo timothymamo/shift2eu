@@ -5666,6 +5666,13 @@ func TestAuditWorkflow(t *testing.T) {
 			wantAll: []string{"BASH_ENV"},
 		},
 		{
+			name: "row 14's env: adding TMPDIR beyond its three names",
+			workflow: mutate(t, acceptedWorkflow,
+				"          GOFLAGS: -mod=readonly\n          GOPROXY: \"off\"\n",
+				"          GOFLAGS: -mod=readonly\n          GOPROXY: \"off\"\n          TMPDIR: \"${RUNNER_TEMP}\"\n"),
+			wantAll: []string{"TMPDIR", "want only GOFLAGS, GOPROXY, GO_IMAGE"},
+		},
+		{
 			name: "another step's env: adding BASH_ENV",
 			workflow: mutate(t, acceptedWorkflow,
 				"      - name: Record the audited commit and the latest release tag\n        timeout-minutes: 5\n        env:\n",
