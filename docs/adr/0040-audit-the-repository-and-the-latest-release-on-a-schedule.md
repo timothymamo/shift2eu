@@ -4260,13 +4260,22 @@ which the container is killed and removed.
     comes from the container's state: right after the start's exit,
     `timeout 1m docker inspect --format '{{.State.StartedAt}} {{.State.OOMKilled}}'` writes the
     target's `.state` file (its failure ignored), and the step reads `started` and `oom` from it. A
-    `StartedAt` that is empty (no state, or a failed inspect) or Go's zero time,
-    `0001-01-01T00:00:00Z`, is a container that never started: it writes `fuzzing: <pkg> <name>:
-    docker start failed with exit <rc>` in the limits, sets `tool_failed=1` and counts as no run (no
-    `ran_any=1`, not in the share's list). Any other container ran, whatever its exit (1 from
-    `go test` is a finding); one whose `OOMKilled` is `true` writes `fuzzing: <pkg> <name> was killed
-    for memory` and is never labelled a timeout: the timeout branch is
-    `[ "${oom}" != "true" ] && { rc 124 || rc 137 past the deadline; }`. The check wants the inspect,
+    `StartedAt` of Go's zero time, `0001-01-01T00:00:00Z`, is a container that never started: it
+    writes `fuzzing: <pkg> <name>: docker start failed with exit <rc>` in the limits, sets
+    `tool_failed=1` and counts as no run (no `ran_any=1`, not in the share's list). *Amended in round
+    9 of issue #1016 (the auditor's F4):* round 8 also took an empty state (the inspect failed or timed
+    out) as never started, but an unreadable state is no proof of that: the container may have run and
+    `go test` exited 1 with a crash in its `.tar`. An empty state now counts as a target that ran
+    (`ran_any=1`, in the share's list, so its `.exit` and `.tar` are kept for triage), leaves
+    `tool_failed` as it was, and writes its own limits line, `fuzzing: <pkg> <name>: its state could
+    not be read, exit <rc>`; it is a timeout only on rc 124. Any other container ran, whatever its
+    exit (1 from `go test` is a finding); one whose `OOMKilled` is `true` writes `fuzzing: <pkg>
+    <name> was killed for memory` and is never labelled a timeout: the timeout branch is
+    `[ "${oom}" != "true" ] && { rc 124 || a readable, non-zero StartedAt and rc 137 past the
+    deadline; }`. *Amended in round 9 (the auditor's F5):* the elapsed time is taken once, on the line
+    right after the start (`elapsed=$((SECONDS - t0))`), and the branch reads `${elapsed}`, so an
+    inspect that is slow (up to its minute) cannot turn a 137 short of the deadline, an OOM kill, into
+    a timeout. The check wants the inspect,
     the read and the never-started branch with its "docker start failed" limits line and
     `tool_failed=1` right after the start's exit (`startOutcome`). A create that failed sets
     `tool_failed=1` before its `continue`. The step's end records fuzzing as not run only when no
@@ -4284,8 +4293,8 @@ which the container is killed and removed.
     removal after the loop (60); the 1 is `SECONDS` counting whole seconds. `test/architecture`'s fit
     check counts a gate's round as `2640 - 1 - 480 + 420` (the round's timeouts: create 120, the start's
     120 past its fuzzing, inspect 60, kill 60, rm 60) and the image's removal after it:
-    2159 + 420 + 60, so the worst case ends at 2639 seconds, 61
-    under the step's 2700. The check wants at least 60 seconds of margin under the step's
+    2159 + 420 + 60. The gate, 2640, is 60 seconds under the step's 2700; the worst case ends at
+    2639, since a round starts only below the gate. The check wants at least 60 seconds of margin under the step's
     timeout-minutes for any step with a time gate (`auditGateMargin`): the bound counts only the
     step's timeouts, never its commands outside one (the discovery, `go env`, `fuzz_plan`, the echoes)
     nor each timeout's latency in ending its command, and the first shape, `< 2700`, ended at 2699
@@ -4350,7 +4359,21 @@ which the container is killed and removed.
     step's code therefore needs the same edit to the check's constant, in the same pull request, where
     review sees it; a comment may change freely. The refusal says "verbatim" and names the first line
     that differs, by its workflow line and its line in the pinned code, with the text found and wanted.
-    The two fixtures' fuzz steps equal the pin. The textual checks (the gate and its scans of `secs` and
+    The two fixtures' fuzz steps equal the pin. *Amended in round 9 of issue #1016:* the refusal also
+    names where the pin lives (`auditFuzzScript` in `test/architecture/internal/check/auditfuzzscript.go`)
+    and the two fixtures that mirror it (`testdata/auditworkflow/valid.yml` and
+    `maxdepth-node-search.yml`), and gives the first differing byte's column, showing a long line as a
+    window around it rather than its first 240 bytes. The pin bounds the script's text, not the
+    environment bash starts in (round 8's review, both reviewers), so the bound also depends on: the
+    fuzz step's `env:` holding exactly `GOFLAGS`, `GOPROXY` and `GO_IMAGE` (E1); the shell-startup
+    names `BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, `PROMPT_COMMAND`, `PS4`, `SECONDS`, `IFS` and
+    `BASH_FUNC_*`, which bash reads before the script's first line, refused in every step's, every
+    job's and the workflow's `env:` (E1); the checks job naming `$GITHUB_ENV` and `$GITHUB_PATH` only
+    on its four pinned lines (`gomod_go`, go.mod's Go's `bin` first on PATH, `GOTOOLCHAIN=local`, and
+    the pinned tools' directory), since a line appended to either sets every later step's environment
+    or PATH (E2); and a blank line after a `\` line refused in every `run:` script and kept by the pin
+    (E3), since the blank line ends the command the `\` continues, where a pin that drops blank lines
+    would see one command. The textual checks (the gate and its scans of `secs` and
     `SECONDS`, the refusal of `trap`, `eval`, `source` and `.`, the function and call scans, the
     records' shapes) stay as defence in depth, and are known not to see every spelling: quote-split
     names (`printf -v 's''ecs' '%s' 9000`, `read 'se''cs'`), a redirection or a quoted assignment before
@@ -4370,15 +4393,18 @@ which the container is killed and removed.
     ran out before <pkg> <name>`), and one that states the share and names every target that ran with
     its seconds. Fuzzing is recorded as not run only when no target ran: `fuzzing timed-out` when the
     time gate stopped a target (the gate's branch sets `gated_out=1`, `gated_out=0` before the loop)
-    and no tool failed (`tool_failed=0` before the loop, set to 1 by a failed create or a start's rc
-    125), since the step's time ran out, and `fuzzing tool-failed` otherwise (round 6, the auditor's
-    L2; round 7). A plan that fails is a limits line and empties the plan file (`: > "${out}/plan.txt"`),
+    and no tool failed (`tool_failed=0` before the loop, set to 1 by a failed create or a container
+    whose state's `StartedAt` is the zero time), since the step's time ran out, and `fuzzing
+    tool-failed` otherwise (round 6, the auditor's L2; rounds 7 to 9). A target whose state could not
+    be read writes `fuzzing: <pkg> <name>: its state could not be read, exit <rc>` and counts as ran
+    (round 9). A plan that fails is a limits line and empties the plan file (`: > "${out}/plan.txt"`),
     so the loop runs no line the plan wrote before it failed, no target runs and the run ends in
     `tool-failed`. The check refuses a gate branch without `gated_out=1`, a gate-stopped record other
-    than `timed-out` or under a condition without `tool_failed`, a start's outcome other than the rc
-    125 branch with `tool_failed=1` and `ran_any=1` in its `else`, a create guard without
-    `tool_failed=1`, a timeout branch other than the one that reads 137 with `t0`, and a failed plan
-    that leaves the plan file. The not-run vocabulary is unchanged.
+    than `timed-out` or under a condition without `tool_failed`, a start's outcome other than the
+    state read with its zero-`StartedAt` branch holding `tool_failed=1` and `ran_any=1` first in its
+    `else`, a create guard without `tool_failed=1`, a start without `elapsed=$((SECONDS - t0))` on
+    the line right after it, a timeout branch other than the one that reads 137 with `${elapsed}`,
+    and a failed plan that leaves the plan file. The not-run vocabulary is unchanged.
 
 **To be checked on the first run** (runbook step 8), besides 5b's list: that cosign v3's
 `verify-attestation` reads the attestations `actions/attest` pushed as OCI referrers (`gh attestation
