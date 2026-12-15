@@ -917,14 +917,24 @@ jobs:
           fi
           echo "finished"
       # Row 14. Time-boxed fuzzing of the committed Fuzz* targets, found by reading the tracked *_test.go
-      # files outside testdata as text: nothing runs to list them. Each target fuzzes for 10 minutes in a
-      # container of its own, from the Go image pinned below by digest: no network, GOPROXY=off, a
-      # read-only root filesystem, no capability, no new privileges, an unprivileged user. Its inputs, the
-      # tree at the audited commit and the module cache, reach the image as row 13's do; its one tmpfs,
-      # /scratch, holds the copy of the tree go test writes crash inputs into, the build cache and the
-      # binaries go test builds and runs, so it is mounted exec. The crash inputs leave on stdout as a tar
-      # stream, and the log on stderr. At most three targets run, and none starts after the step's 25-minute
-      # budget; any other target is recorded in the limits.
+      # files outside testdata as text: nothing runs to list them. Each target fuzzes in a container of
+      # its own, from the Go image pinned below by digest: no network, GOPROXY=off, a read-only root
+      # filesystem, no capability, no new privileges, an unprivileged user. Its inputs, the tree at the
+      # audited commit and the module cache, reach the image as row 13's do; its one tmpfs, /scratch,
+      # holds the copy of the tree go test writes crash inputs into, the build cache and the binaries go
+      # test builds and runs, so it is mounted exec. The crash inputs leave on stdout as a tar stream, and
+      # the log on stderr.
+      # The shared budget (issue #1016, ADR 0040's amendment): the inline fuzz_plan shares 25 minutes of
+      # fuzzing, 1500 seconds, across the N targets of the expected shape, 1500/min(N, 5) seconds each,
+      # never under the floor of 300. Up to five targets all run; past five, five consecutive targets run,
+      # from the offset (run number * 5) mod N, so every target runs within N runs, and every other one is
+      # a limits line. Each plan line is guarded before any arithmetic: run or skip, seconds of 1 to 5
+      # digits, the target's shape again. A target starts only while SECONDS + 1 + secs + 420 < 2640: its
+      # 420 seconds are its create (120), its start's overhead past its fuzzing (120), its kill (60), its
+      # rm (60) and the image's removal after the loop (60), and the 1 is SECONDS counting whole seconds,
+      # so the step's own last timeout fires by 2639 seconds, 61 under its 45 minutes, a margin for what
+      # no timeout counts; a target the gate stops is a limits line, never shortened to the time left. Its
+      # docker start runs with --sig-proxy=false, so its timeout ends the CLI and the kill the container.
       - name: Fuzz the committed Fuzz targets
         timeout-minutes: 45
         env:
@@ -1078,7 +1088,7 @@ jobs:
             done
           }
           rc=0
-          fuzz_plan "${GITHUB_RUN_NUMBER}" < "${out}/shaped.txt" > "${out}/plan.txt" 2> "${out}/plan.stderr" || rc=$?
+          fuzz_plan "${GITHUB_RUN_NUMBER:-}" < "${out}/shaped.txt" > "${out}/plan.txt" 2> "${out}/plan.stderr" || rc=$?
           echo "${rc}" > "${out}/plan.exit"
           if [ "${rc}" -ne 0 ]; then
             echo "fuzzing: the plan of the shared budget failed with exit ${rc}, so no target was run" >> "${results}/limits.txt"
@@ -1087,16 +1097,24 @@ jobs:
           ran_targets=""
           share_secs=0
           while read -r action secs pkg name; do
+            if [ "${action}" != "run" ] && [ "${action}" != "skip" ]; then
+              echo "fuzzing: a plan line of an unexpected action was not run" >> "${results}/limits.txt"
+              continue
+            fi
             if [ "${action}" = "skip" ]; then
               name="${pkg}"
               pkg="${secs}"
               echo "fuzzing: ${pkg} ${name} not run this run, left out by the rotation of the shared budget across more than five targets" >> "${results}/limits.txt"
               continue
             fi
+            if [[ ! "${secs}" =~ ^[0-9]{1,5}$ ]] || [[ "${secs}" == 0* ]] || [[ ! "${name}" =~ ^Fuzz[A-Z0-9_][A-Za-z0-9_]*$ ]] || [[ ! "${pkg}" =~ ^[A-Za-z0-9_][A-Za-z0-9_./-]*$ ]] || [[ "${pkg}" == *..* ]]; then
+              echo "fuzzing: a plan line of an unexpected shape was not run" >> "${results}/limits.txt"
+              continue
+            fi
             # The loop's time gate: a target starts only when its fuzzing and the 420 seconds of its
-            # timeouts and the image's removal end within the step, and the targets it did not reach are
-            # recorded.
-            if [ "$((SECONDS + 1 + secs + 420))" -ge 2700 ]; then
+            # timeouts and the image's removal end 60 seconds under the step's timeout, and the targets
+            # it did not reach are recorded.
+            if [ "$((SECONDS + 1 + secs + 420))" -ge 2640 ]; then
               echo "fuzzing: the step's 45 minutes ran out before ${pkg} ${name}" >> "${results}/limits.txt"
               continue
             fi
@@ -1119,7 +1137,7 @@ jobs:
               continue
             fi
             rc=0
-            timeout "$((secs + 120))s" docker start --attach "${cid}" > "${out}/targets/${n}-${name}.tar" 2> "${out}/targets/${n}-${name}.log" < /dev/null || rc=$?
+            timeout "$((secs + 120))s" docker start --sig-proxy=false --attach "${cid}" > "${out}/targets/${n}-${name}.tar" 2> "${out}/targets/${n}-${name}.log" < /dev/null || rc=$?
             echo "${rc}" > "${out}/targets/${n}-${name}.exit"
             ran_any=1
             ran_targets="${ran_targets} ${pkg} ${name} (${secs} seconds);"
