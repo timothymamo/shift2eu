@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/timothymamo/shift2eu/internal/adapter/report/pdfreport"
@@ -124,33 +125,34 @@ func TestLayoutKeepsAHeadingOffTheFootOfAPage(t *testing.T) {
 // heading line of the block, which still walks a page break that spans several
 // lines, and every style of the block heading. It fails the test for the layout's
 // invariants of its own and returns how many cases moved a kept heading chain to a
-// new page and how many drew more than one page.
+// new page and how many drew more than one page. Each style is swept in a parallel
+// subtest of its own, as the cases share nothing; the counts are their sums.
 func sweepLayout(t *testing.T, fillers []int) (moved, breaks int) {
 	t.Helper()
 
-	tails := 0
+	var (
+		mu    sync.Mutex
+		tails int
+	)
 
-	for _, style := range layoutHeadingStyles() {
-		for _, filler := range fillers {
-			for lines := 1; lines <= blockLines; lines += 2 {
-				pages, shapes := drawLayout(style, filler, lines)
+	// The group returns once every style's subtest has, so the counts below are
+	// whole.
+	t.Run("styles", func(t *testing.T) {
+		for _, style := range layoutHeadingStyles() {
+			t.Run(style.name, func(t *testing.T) {
+				t.Parallel()
 
-				if len(pages) > 1 {
-					breaks++
-				}
+				styleMoved, styleBreaks, styleTails := sweepLayoutStyle(t, style, fillers)
 
-				if len(pages) > 1 && !pageDrawsTheChain(pages[0]) && pageDrawsTheChain(pages[1]) {
-					moved++
-				}
+				mu.Lock()
+				defer mu.Unlock()
 
-				checkNoLayoutPageEndsWithAHeading(t, style, filler, lines, pages, shapes)
-				checkLayoutDrawsItsTextOnce(t, style, filler, lines, pages)
-				checkLayoutHeadingShape(t, style, filler, lines, pages, shapes)
-
-				tails += layoutTailsMovedWithTheBlock(style, pages)
-			}
+				moved += styleMoved
+				breaks += styleBreaks
+				tails += styleTails
+			})
 		}
-	}
+	})
 
 	if tails == 0 {
 		t.Errorf("no case of the sweep of %d filler line counts, %d block line counts and %d heading styles moved the last lines of a heading no page holds whole on to the next page with the block they are kept with, so the sweep never reached the page break the heading's shape is checked on",
@@ -158,6 +160,37 @@ func sweepLayout(t *testing.T, fillers []int) (moved, breaks int) {
 	}
 
 	return moved, breaks
+}
+
+// sweepLayoutStyle runs sweepLayout's cases for one style of the block heading:
+// every filler line count in fillers and every second heading line of the block.
+// It fails the test for the layout's invariants of its own and returns how many
+// cases moved a kept heading chain to a new page, how many drew more than one page
+// and how many moved the last lines of a heading on with the block.
+func sweepLayoutStyle(t *testing.T, style layoutHeadingStyle, fillers []int) (moved, breaks, tails int) {
+	t.Helper()
+
+	for _, filler := range fillers {
+		for lines := 1; lines <= blockLines; lines += 2 {
+			pages, shapes := drawLayout(style, filler, lines)
+
+			if len(pages) > 1 {
+				breaks++
+			}
+
+			if len(pages) > 1 && !pageDrawsTheChain(pages[0]) && pageDrawsTheChain(pages[1]) {
+				moved++
+			}
+
+			checkNoLayoutPageEndsWithAHeading(t, style, filler, lines, pages, shapes)
+			checkLayoutDrawsItsTextOnce(t, style, filler, lines, pages)
+			checkLayoutHeadingShape(t, style, filler, lines, pages, shapes)
+
+			tails += layoutTailsMovedWithTheBlock(style, pages)
+		}
+	}
+
+	return moved, breaks, tails
 }
 
 // drawLayout draws the test's document: filler body lines, a chain of kept

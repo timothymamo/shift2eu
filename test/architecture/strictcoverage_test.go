@@ -1,11 +1,13 @@
 package architecture_test
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -55,13 +57,12 @@ func modulePackageDirs(t *testing.T) []string {
 	root := repositoryRoot(t)
 	dirs := make(map[string]bool)
 
-	for _, target := range targets {
-		pkgs, err := check.ListPackages(t.Context(), root, target, false, []string{"e2e", "integration"}, "./...")
-		if err != nil {
-			t.Fatalf("ListPackages(%v): %v", target, err)
+	for _, listed := range moduleListings(t.Context(), root, targets) {
+		if listed.err != nil {
+			t.Fatalf("ListPackages(%v): %v", listed.target, listed.err)
 		}
 
-		for _, pkg := range pkgs {
+		for _, pkg := range listed.pkgs {
 			if pkg.Standard {
 				continue
 			}
@@ -96,6 +97,58 @@ func modulePackageDirs(t *testing.T) []string {
 	}
 
 	return slices.Sorted(maps.Keys(dirs))
+}
+
+// moduleListing is modulePackageDirs' go list of the whole module for one
+// release target: its packages, or the error the listing failed with.
+type moduleListing struct {
+	target releasetarget.Target
+	pkgs   []check.Package
+	err    error
+}
+
+// moduleListingRun is the listing of every target for one root and one set of
+// targets, made once.
+type moduleListingRun struct {
+	once     sync.Once
+	listings []moduleListing
+}
+
+// moduleListingRuns holds a moduleListingRun per root and set of targets.
+var moduleListingRuns sync.Map
+
+// moduleListings returns check.ListPackages(ctx, root, target, false, [e2e
+// integration], ./...) for every target, in the targets' order. Three tests
+// read the same listing (modulePackageDirs), so it is made once per test binary
+// for a root and a set of targets, the targets' listings side by side; each test
+// still judges every listing itself, a failed one included. go list reads the
+// tree as it is, and no test of this package writes to it.
+func moduleListings(ctx context.Context, root string, targets []releasetarget.Target) []moduleListing {
+	value, _ := moduleListingRuns.LoadOrStore(fmt.Sprintf("%s %v", root, targets), &moduleListingRun{})
+
+	run, ok := value.(*moduleListingRun)
+	if !ok {
+		panic(fmt.Sprintf("moduleListingRuns holds a %T", value))
+	}
+
+	run.once.Do(func() {
+		listings := make([]moduleListing, len(targets))
+
+		var wg sync.WaitGroup
+
+		for i, target := range targets {
+			wg.Go(func() {
+				pkgs, err := check.ListPackages(ctx, root, target, false, []string{"e2e", "integration"}, "./...")
+				listings[i] = moduleListing{target: target, pkgs: pkgs, err: err}
+			})
+		}
+
+		wg.Wait()
+
+		run.listings = listings
+	})
+
+	return run.listings
 }
 
 // hiddenByGoInternalRule reports whether Go's internal rule keeps every package

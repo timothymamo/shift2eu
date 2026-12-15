@@ -10,9 +10,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"unicode/utf16"
 )
@@ -1251,13 +1253,36 @@ func fixtureProblems(root string) (map[string][]problem, error) {
 
 	defer func() { _ = dir.Close() }()
 
-	for _, file := range files {
-		info, err := dir.Lstat(file.name)
-		if err != nil {
-			return nil, err
+	// The files are scanned in parallel, and their answers are taken in the
+	// files' order: the result, and the first error, are those of a scan of one
+	// file after the other.
+	scans := make([]fileScan, len(files))
+	next := make(chan int)
+
+	var wg sync.WaitGroup
+
+	for range min(runtime.GOMAXPROCS(0), len(files)) {
+		wg.Go(func() {
+			for i := range next {
+				scans[i] = scanFile(dir, files[i].name)
+			}
+		})
+	}
+
+	for i := range files {
+		next <- i
+	}
+
+	close(next)
+	wg.Wait()
+
+	for i, file := range files {
+		scan := scans[i]
+		if scan.err != nil {
+			return nil, scan.err
 		}
 
-		if info.Mode()&fs.ModeSymlink != 0 {
+		if scan.symlink {
 			problems[file.name] = append(problems[file.name], problem{
 				value: file.name,
 				rule:  "is a symbolic link; fixtures must be regular files",
@@ -1266,12 +1291,7 @@ func fixtureProblems(root string) (map[string][]problem, error) {
 			continue
 		}
 
-		data, err := dir.ReadFile(file.name)
-		if err != nil {
-			return nil, err
-		}
-
-		for _, p := range sanitisationProblems(fixtureText(data)) {
+		for _, p := range scan.problems {
 			if allowListed(file.name, p.value) {
 				continue
 			}
@@ -1281,6 +1301,62 @@ func fixtureProblems(root string) (map[string][]problem, error) {
 	}
 
 	return problems, nil
+}
+
+// fileScan is what the fixture check finds in one checked file: an error, a
+// symbolic link, or the problems sanitisationProblems reports in its text,
+// before the allow list.
+type fileScan struct {
+	err      error
+	symlink  bool
+	problems []problem
+}
+
+// scanFile reads the checked file name through dir, without following a
+// symbolic link, and scans its text (fixtureText) with scannedProblems.
+func scanFile(dir *os.Root, name string) fileScan {
+	info, err := dir.Lstat(name)
+	if err != nil {
+		return fileScan{err: err}
+	}
+
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return fileScan{symlink: true}
+	}
+
+	data, err := dir.ReadFile(name)
+	if err != nil {
+		return fileScan{err: err}
+	}
+
+	return fileScan{problems: scannedProblems(fixtureText(data))}
+}
+
+// scanResult is sanitisationProblems' answer for one text, computed once.
+type scanResult struct {
+	once     sync.Once
+	problems []problem
+}
+
+// scanCache holds a scanResult per text the fixture check and the allow list's
+// staleness judgement have scanned, keyed by the text's SHA-256: both read the
+// PDF goldens, the largest checked files, and sanitisationProblems depends on
+// the text alone, so a text is scanned once per test binary.
+var scanCache sync.Map
+
+// scannedProblems returns sanitisationProblems(text), scanning each text once
+// (scanCache); the slice is the caller's own.
+func scannedProblems(text string) []problem {
+	value, _ := scanCache.LoadOrStore(sha256.Sum256([]byte(text)), &scanResult{})
+
+	result, ok := value.(*scanResult)
+	if !ok {
+		return sanitisationProblems(text)
+	}
+
+	result.once.Do(func() { result.problems = sanitisationProblems(text) })
+
+	return slices.Clone(result.problems)
 }
 
 // fixtureText returns the text a checked file holds, whatever encoding the tool
@@ -1569,7 +1645,7 @@ func staleAllowListEntries(root string, list []allowListEntry) ([]staleAllowList
 			continue
 		}
 
-		reported := problemValues(sanitisationProblems(fixtureText(data)))
+		reported := problemValues(scannedProblems(fixtureText(data)))
 		if slices.Contains(reported, entry.value) {
 			continue
 		}

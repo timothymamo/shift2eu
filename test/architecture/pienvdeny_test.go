@@ -2707,3 +2707,16 @@ func piEnvDenyMatches(patterns []*regexp.Regexp, command string) []string {
 
 	return matched
 }
+
+// piEnvDenyRefuses reports whether any of the patterns matches command, the
+// answer piEnvDenyMatches gives when it is not empty, read up to the first
+// match as the extension reads it.
+func piEnvDenyRefuses(patterns []*regexp.Regexp, command string) bool {
+	for _, re := range patterns {
+		if re.MatchString(command) {
+			return true
+		}
+	}
+
+	return false
+}

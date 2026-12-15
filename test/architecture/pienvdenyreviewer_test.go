@@ -2069,8 +2069,10 @@ func TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			matched := piEnvDenyMatches(patterns, tc.command)
-			if got, want := len(matched) > 0, slices.Contains(refused, tc.name); got != want {
+			// The answer is whether any pattern matches, read as node's patterns.some reads it: up to the first
+			// match. Every match is listed only for a failure's message.
+			if got, want := piEnvDenyRefuses(patterns, tc.command), slices.Contains(refused, tc.name); got != want {
+				matched := piEnvDenyMatches(patterns, tc.command)
 				t.Errorf("the two lists of %s refuse %t the %d-character command %q, want %t: the extension runs every pattern of both lists before it allows a command, and this case is the input one of the patterns reads, so an answer that moved is a pattern that stopped reading - or started reading - the shape the row of issue #815 wrote it for (issue #777, issue #939). The lists holding a matching pattern are: %v",
 					piEnvDenyListPath, got, len(tc.command), tc.name, want, piPatternListsOf(list, matched))
 			}
