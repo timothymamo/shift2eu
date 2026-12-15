@@ -456,18 +456,84 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 	t.Run("the time gate is SECONDS plus the planned seconds plus 420 at most 2700", func(t *testing.T) {
 		t.Parallel()
 
-		found := false
-		for _, line := range commands {
+		gateLine := regexp.MustCompile(`^\s*if\s+\[\s*"\$\(\((.+)\)\)"\s+(-[a-z]+)\s+([0-9]+)\s*\]\s*;\s*then\s*$`)
+		arithmetic := regexp.MustCompile(`^(?:SECONDS|secs|[0-9]+|\s+|[()+*/-])+$`)
+
+		gateIndex := -1
+		for i, line := range commands {
 			if strings.Contains(line, "SECONDS") && strings.Contains(line, "secs") &&
 				strings.Contains(line, "420") && strings.Contains(line, "2700") {
-				found = true
+				gateIndex = i
 
 				break
 			}
 		}
 
-		if !found {
-			t.Errorf("the %q step holds no line gating a target on SECONDS + secs + 420 <= 2700, want the time gate that reserves 420 seconds after a target's fuzzing (create 120, start overhead 120, kill 60, rm 60, image removal 60) so the step never exceeds its 45 minutes (issue #1016)", auditFuzzStepName)
+		if gateIndex < 0 {
+			t.Fatalf("the %q step holds no line gating a target on SECONDS + secs + 420 <= 2700, want the time gate that reserves 420 seconds after a target's fuzzing (create 120, start overhead 120, kill 60, rm 60, image removal 60) so the step never exceeds its 45 minutes (issue #1016)", auditFuzzStepName)
+		}
+
+		match := gateLine.FindStringSubmatch(commands[gateIndex])
+		if match == nil {
+			t.Fatalf("the %q step's time gate line %q is not `if [ \"$((...))\" <op> <threshold> ]; then`, want the gate that skips a target whose fuzzing and 420-second reserve would pass the step's 45 minutes (issue #1016)", auditFuzzStepName, strings.TrimSpace(commands[gateIndex]))
+		}
+
+		condition, op, threshold := match[1], match[2], match[3]
+		if !arithmetic.MatchString(condition) {
+			t.Fatalf("the %q step's time gate arithmetic %q uses something besides SECONDS, secs and whole numbers, want the gate computed from the step's elapsed seconds and the target's planned seconds (issue #1016)", auditFuzzStepName, condition)
+		}
+
+		skipped := false
+		for i := gateIndex + 1; i < len(commands); i++ {
+			line := strings.TrimSpace(commands[i])
+			if line == "fi" || strings.HasPrefix(line, "fi ") || strings.HasPrefix(line, "fi;") {
+				break
+			}
+
+			if line == "continue" {
+				skipped = true
+			}
+		}
+
+		if !skipped {
+			t.Fatalf("the %q step's time gate line %q has no continue in its then branch, want a target past the budget skipped rather than started (issue #1016)", auditFuzzStepName, strings.TrimSpace(commands[gateIndex]))
+		}
+
+		for _, tc := range []struct {
+			name     string
+			seconds  int
+			secs     int
+			wantSkip bool
+		}{
+			{"a 300-second target at the start of the step starts", 0, 300, false},
+			{"a 1500-second target at the start of the step starts", 0, 1500, false},
+			{"a target whose fuzzing and reserve fit with a second to spare starts", 1978, 300, false},
+			{"a target that would end one second past the 45 minutes is skipped", 1981, 300, true},
+			{"a target that would end minutes past the 45 minutes is skipped", 2280, 300, true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				script := fmt.Sprintf("SECONDS=%d; secs=%d; if [ \"$((%s))\" %s %s ]; then echo skip; else echo start; fi", tc.seconds, tc.secs, condition, op, threshold)
+				out, err := exec.CommandContext(t.Context(), "/bin/bash", "-c", script).Output()
+				if err != nil {
+					t.Fatalf("evaluating the %q step's time gate %q at SECONDS=%d, secs=%d failed: %v, want bash to evaluate the gate's arithmetic and comparison (issue #1016)", auditFuzzStepName, condition, tc.seconds, tc.secs, err)
+				}
+
+				got := strings.TrimSpace(string(out))
+				if got != "skip" && got != "start" {
+					t.Fatalf("evaluating the %q step's time gate %q at SECONDS=%d, secs=%d printed %q, want skip or start (issue #1016)", auditFuzzStepName, condition, tc.seconds, tc.secs, got)
+				}
+
+				if gotSkip := got == "skip"; gotSkip != tc.wantSkip {
+					want := "start"
+					if tc.wantSkip {
+						want = "skip"
+					}
+
+					t.Errorf("the %q step's time gate %q at SECONDS=%d, secs=%d yielded %q, want %q: a target may start only while its fuzzing and the 420-second reserve end within the step's 2700 seconds (issue #1016)", auditFuzzStepName, condition, tc.seconds, tc.secs, got, want)
+				}
+			})
 		}
 	})
 
