@@ -23,9 +23,9 @@
   first run with it could not write the report's branch (2026-12-13, the note under that amendment);
   issue #1000 gives the checks job the secrets reader App's read-only token for row 15's names and fetches
   agent-ci's called AI review workflow into the results, and issue #986 records why the narrowed token's
-  branch write was refused as still open (2026-12-14); issue #1011 lets the cosign pin check verify the
-  pin only when a pull request touches it, while it still reports on every one (2026-12-15, the amendment
-  at the end of this record)
+  branch write was refused as still open (2026-12-14); issue #1011 lets the cosign and OpenTofu pin
+  checks verify their pins only when a pull request touches them, while they still report on every one
+  (2026-12-15, the amendment at the end of this record)
 - Date: 2026-11-21, amended 2026-11-22 to 2026-12-03, 2026-12-11, 2026-12-13, 2026-12-14 and 2026-12-15
 - Amended by [ADR 0057](0057-split-the-makefile-into-the-template-core-and-mk-files.md) (2026-12-10):
   `tools/go.mod` is gone, so actionlint is a pinned release and rows 2 and 3 no longer touch `tools/`
@@ -5634,8 +5634,9 @@ check, as `infra-tools.yml` did for OpenTofu's pins (issue #422). It takes well 
 catches an asset replaced under a tag already pinned. Whether to make "Verify the cosign pin" a required check
 stays the maintainer's decision, not this amendment's; until then, a Renovate PR that moves cosign fails a visible
 check when the new digest is not the one cosign signed. *Amended 2026-12-15 (issue #1011):* the job still runs
-and reports on every pull request, but it verifies the pin only when the pull request touches it; see
-"Amendment: the pin checks decide whether a pull request touches their pins".
+and reports on every pull request, but it verifies the pin only when the pull request touches it, and a
+push to `main` also triggers it when `.github/scripts/pin-paths-changed.sh` changes; see "Amendment: the pin
+checks decide whether a pull request touches their pins".
 
 *Limit: a pull request runs its own copy.* On `pull_request` GitHub runs the PR's own `cosign-pin.yml`, so a PR
 that edits the check could make it pass (the same limit as the Claude Code pin check, ADR 0033 as amended by
@@ -5861,7 +5862,7 @@ each can stay a required status check, as the Claude Code pin check does (ADR 00
 Each job's first step after the checkout (`fetch-depth: 2`) is a decision step, `id: changes`, that runs
 `.github/scripts/pin-paths-changed.sh` with the job's path patterns as arguments; the script, shared by the
 three jobs and whose header holds the contract, writes `pin=true` or `pin=false` to `GITHUB_OUTPUT`, and every
-later step (the cosign installer, the check) carries `if: steps.changes.outputs.pin != 'false'`, so with
+later step (the cosign installer where there is one, the check) carries `if: steps.changes.outputs.pin != 'false'`, so with
 `pin=false` the job passes without downloading anything. The patterns:
 
 | Workflow | Patterns |
@@ -5884,8 +5885,10 @@ run the full check. The push `paths:` lists gain `.github/scripts/pin-paths-chan
 decision changes what both checks run. Permissions are unchanged: `contents: read` on each job, no
 `pull-requests` scope (the diff is git's, not the API's file list).
 
-`claude-code-pin.yml` keeps its own inline decision step (issue #452), of which the script is a copy with the
-paths as arguments; moving it to the script is not part of this change.
+`claude-code-pin.yml` keeps its own inline decision step (issue #452). The script is modelled on that step,
+with the paths as arguments and extra fail-closed checks: an unset or empty `GITHUB_OUTPUT`, a missing event
+file, and a head sha that is not 40 or 64 lower-case hex digits. Moving that step to the script is not part
+of this change.
 
 *Limit.* As before, a pull request runs its own copy of the workflows and of the script, so it could make the
 decision skip the check; such a pull request changes a pinned path itself (each workflow and the script are

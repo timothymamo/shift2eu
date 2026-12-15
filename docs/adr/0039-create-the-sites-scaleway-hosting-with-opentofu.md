@@ -36,10 +36,10 @@ SHA-256 is the platform's pin in `infra/tofu.yaml`, and on every run hashes the 
 extracts `tofu` into a fresh temporary directory, so no binary left in `bin/` is ever trusted. Only the
 tarball's digest is pinned: Renovate keeps it current (`github-release-attachments`), and it could not
 keep a digest of the extracted binary. The "Infra tools" workflow (`.github/workflows/infra-tools.yml`,
-on every pull request and weekly; amended 2026-12-15 by issue #1011, see ADR 0040's amendment of that date:
-on a pull request that touches none of its paths it reports without downloading) checks every pin against the release's `tofu_<version>_SHA256SUMS`,
-whose cosign signature must come from `opentofu/opentofu`'s `release.yml` on its `v<major>.<minor>`
-branch. Its `verify-provider-lock` job (issue #434, on the same triggers) runs `tofu providers lock` in a
+on every pull request and weekly; amended 2026-12-15 by issue #1011, see ADR 0040's amendment of that
+date: on a pull request that touches none of its paths it reports without downloading) checks every pin
+against the release's `tofu_<version>_SHA256SUMS`, whose cosign signature must come from
+`opentofu/opentofu`'s `release.yml` on its `v<major>.<minor>` branch. Its `verify-provider-lock` job (issue #434, on the same triggers) runs `tofu providers lock` in a
 scratch copy of the `infra/site` root without its lock file or `.terraform`, and
 `dev/infra-lock-compare.sh` fails unless each provider's version, constraints and set of hashes equal
 the committed `.terraform.lock.hcl`'s: a lock file that lost a platform's hash, or holds an extra one,
