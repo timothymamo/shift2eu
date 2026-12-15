@@ -363,8 +363,8 @@ func TestMake381WorkflowShape(t *testing.T) {
 // its value, quotes stripped, is exactly ${{ steps.<id>.outputs.<key> }} with
 // the same key and with <id> the id: of the one step whose run: script reads
 // GITHUB_EVENT_NAME; and that step holds only the keys it has today: name,
-// id, env and run. It returns an error when doc's macOS job, its needs: or its
-// if: cannot be read.
+// id, env and run, each exactly once. It returns an error when doc's macOS
+// job, its needs: or its if: cannot be read.
 func make381DecideOutputProblems(doc []byte) ([]string, error) {
 	jobs, err := workflowJobs(string(doc))
 	if err != nil {
@@ -451,18 +451,31 @@ func make381DecideOutputProblems(doc []byte) ([]string, error) {
 		} else {
 			wantStepKeys := []string{"name", "id", "env", "run"}
 
-			have := make([]string, 0, len(keys))
+			counts := make(map[string]int, len(keys))
+			lastLine := make(map[string]int, len(keys))
+			names := make([]string, 0, len(keys))
 
 			for _, key := range keys {
+				if counts[key.name] == 0 {
+					names = append(names, key.name)
+				}
+
+				counts[key.name]++
+				lastLine[key.name] = key.num
+
 				if !slices.Contains(wantStepKeys, key.name) {
 					problems = append(problems, fmt.Sprintf("line %d: the %s job's decide step holds the key %q, want only %s", key.num, decideID, key.name, strings.Join(wantStepKeys, ", ")))
 				}
+			}
 
-				have = append(have, key.name)
+			for _, name := range names {
+				if counts[name] > 1 {
+					problems = append(problems, fmt.Sprintf("line %d: the %s job's decide step holds the key %q %d times, want it once", lastLine[name], decideID, name, counts[name]))
+				}
 			}
 
 			for _, name := range wantStepKeys {
-				if !slices.Contains(have, name) {
+				if counts[name] == 0 {
 					problems = append(problems, fmt.Sprintf("the %s job's decide step holds no %q key, want exactly %s", decideID, name, strings.Join(wantStepKeys, ", ")))
 				}
 			}
@@ -522,9 +535,11 @@ func make381DecideOutputProblems(doc []byte) ([]string, error) {
 // TestMake381DecideOutputProblemsBite mutates make381.yml to show that
 // make381DecideOutputProblems rejects each way the decide job's output wiring
 // could lie: a second output, a constant value, an output reading another
-// step or key, a renamed decide step id, and an extra key on the decide step.
-// It also checks that a quoted exact value is accepted, because quotes are
-// stripped before the comparison.
+// step or key, a renamed decide step id, an extra key on the decide step, a
+// missing step id, a second decide step, a missing env key, an output key the
+// macOS job's if: does not read, and a duplicated step key. It also checks that
+// a quoted exact value is accepted, because quotes are stripped before the
+// comparison.
 func TestMake381DecideOutputProblemsBite(t *testing.T) {
 	t.Parallel()
 
@@ -571,6 +586,36 @@ func TestMake381DecideOutputProblemsBite(t *testing.T) {
 			old:         "        id: changes\n",
 			replacement: "        id: changes\n        continue-on-error: true\n",
 			wantProblem: "want only",
+		},
+		{
+			name:        "a missing decide step id",
+			old:         "        id: changes\n",
+			replacement: "",
+			wantProblem: `holds no id:`,
+		},
+		{
+			name:        "a second decide step",
+			old:         "          echo \"No make path changed: the make 3.81 job is skipped and no macOS runner is requested.\"\n          echo \"make=false\" >> \"$GITHUB_OUTPUT\"\n",
+			replacement: "          echo \"No make path changed: the make 3.81 job is skipped and no macOS runner is requested.\"\n          echo \"make=false\" >> \"$GITHUB_OUTPUT\"\n      - name: A second decide step\n        run: echo \"$GITHUB_EVENT_NAME\"\n",
+			wantProblem: "want exactly one decide step",
+		},
+		{
+			name:        "a missing env key on the decide step",
+			old:         "        env:\n          BEFORE: ${{ github.event.before }}\n          AFTER: ${{ github.event.after }}\n",
+			replacement: "",
+			wantProblem: `holds no "env" key`,
+		},
+		{
+			name:        "an output key the macOS if: does not read",
+			old:         "    outputs:\n      make: ${{ steps.changes.outputs.make }}\n",
+			replacement: "    outputs:\n      decision: ${{ steps.changes.outputs.decision }}\n",
+			wantProblem: `outputs: holds "decision", want exactly "make"`,
+		},
+		{
+			name:        "a duplicated decide step id",
+			old:         "        id: changes\n",
+			replacement: "        id: changes\n        id: changes\n",
+			wantProblem: `holds the key "id" 2 times, want it once`,
 		},
 		{
 			name:        "a quoted exact value is accepted",
