@@ -98,7 +98,7 @@ var testStepTemplates = []string{
           go-version-file: go.mod
           cache: false # see the comment on the goreleaser job
 `,
-	`      # Node for TestPiEnvDenyExtensionLoads (issue #548, ADR 0044), as ci.yml's Test job pins it and
+	`      # Node for TestPiEnvDenyExtensionLoads (issue #548, ADR 0044), as ci.yml's test-arch job pins it and
       # says why: this workflow's own NODE_VERSION, exactly, checked only by TLS, no cache (issue #913).
       - name: The Node release the tests run on
         id: node
@@ -2175,7 +2175,7 @@ func TestReleaseWorkflow(t *testing.T) {
 
 		// The Node steps' scripts are literal blocks with clip chomping (|) and
 		// nothing else: release.yml's closed schema reads no other form, unlike
-		// ci.yml's Test job, which may chomp with |- or |+ (issue #554). The
+		// ci.yml's test-arch job, which may chomp with |- or |+ (issue #554). The
 		// reader refuses a chomped or a folded run: rather than comparing the
 		// script it stands for, so no edit can slip a form past the comparison.
 		{

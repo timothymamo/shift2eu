@@ -68,9 +68,9 @@ var (
 		{key: "image moby/buildkit", re: regexp.MustCompile(`(?:moby/buildkit:|BUILDKIT_VERSION:\s*)(\S+@sha256:[0-9a-f]{64})`)},
 	}
 
-	// nodePin pins the Node release a workflow's Test job installs for
-	// TestPiEnvDenyExtensionLoads: the double-quoted value of its NODE_VERSION,
-	// which a Renovate rule above the line moves (issues #548, #913). The
+	// nodePin pins the Node release ci.yml's test-arch job and release.yml's Test
+	// job install for TestPiEnvDenyExtensionLoads: the double-quoted value of its
+	// NODE_VERSION, which a Renovate rule above the line moves (issues #548, #913). The
 	// expression the step after the pin takes the version from is unquoted, so
 	// it is no match.
 	nodePin = regexp.MustCompile(`(?m)^[ ]*NODE_VERSION:[ ]*("[^"]+")[ ]*$`)
@@ -160,9 +160,9 @@ func pinsOf(doc []byte) workflowPins {
 		}
 	}
 
-	// The Node release the Test job pins is a pin like the tools' ones: a
-	// Renovate update moves it in the workflow, never in the Go file that
-	// writes the fixture.
+	// The Node release ci.yml's test-arch job and release.yml's Test job pin is
+	// a pin like the tools' ones: a Renovate update moves it in the workflow,
+	// never in the Go file that writes the fixture.
 	set("release node", nodePinOf(doc), "the Node pin")
 
 	return pins

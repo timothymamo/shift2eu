@@ -22,14 +22,14 @@
 // does nothing (the list is read in the factory, when pi calls it), so no refused
 // command runs here and nothing is passed to a shell. Type stripping erases the
 // `import type` of pi's package, so the check needs no loader and no package of
-// its own: only node, the release ci.yml's Test job pins in its own NODE_VERSION
+// its own: only node, the release ci.yml's test-arch job pins in its own NODE_VERSION
 // (issues #548, #913).
 //
 // The test runs whatever `node` the PATH holds. Where there is none (a Mac with
 // no Node, a runner that has not set one up) or where it is too old to strip
-// types by default, it skips with a message naming the Node ci.yml's Test job
+// types by default, it skips with a message naming the Node ci.yml's test-arch job
 // pins, and fails instead when SHIFT2EU_REQUIRE_NODE=1 is set, which is how CI
-// refuses a silent skip everywhere (ci.yml's and release.yml's Test jobs pin a
+// refuses a silent skip everywhere (ci.yml's test-arch job and release.yml's Test job pin a
 // Node, install it and set it).
 package architecture_test
 
@@ -105,7 +105,7 @@ const (
 func TestPiEnvDenyExtensionLoads(t *testing.T) {
 	t.Parallel()
 
-	// node is the one program this check needs, and the release ci.yml's Test job
+	// node is the one program this check needs, and the release ci.yml's test-arch job
 	// pins is the one CI installs for it. It also has to strip TypeScript types,
 	// which only a recent one does: an old node would fail the import with
 	// ERR_UNKNOWN_FILE_EXTENSION, and a check that reported that as a broken
@@ -200,7 +200,7 @@ func TestPiEnvDenyExtensionLoads(t *testing.T) {
 }
 
 // piNodePathThatRunsTheCases returns the node the extension's cases run on, and skips or fails as the environment asks
-// when this machine's node cannot run them: the node ci.yml's Test job pins, which strips TypeScript types, runs them,
+// when this machine's node cannot run them: the node ci.yml's test-arch job pins, which strips TypeScript types, runs them,
 // and one that cannot is a wrong node rather than a broken extension (piNodeDecision, issue #548).
 func piNodePathThatRunsTheCases(t *testing.T) string {
 	t.Helper()
@@ -407,7 +407,7 @@ func (v piNodeVerdict) String() string {
 // piNodeState is what the check knows about the node it found before it loads
 // anything: whether there is one at all (found), what it calls itself
 // (version), whether it strips TypeScript types by default (strips), the release
-// ci.yml's Test job pins (pinned), and whether SHIFT2EU_REQUIRE_NODE=1
+// ci.yml's test-arch job pins (pinned), and whether SHIFT2EU_REQUIRE_NODE=1
 // (required).
 type piNodeState struct {
 	found    bool
@@ -421,7 +421,7 @@ type piNodeState struct {
 // cases, skip them because this machine cannot load a .ts file and the
 // environment accepts a skip, or fail because it cannot and
 // SHIFT2EU_REQUIRE_NODE=1 says the check has to run. The reason names the version
-// found, the one ci.yml's Test job pins and this issue, so a skip in a log says
+// found, the one ci.yml's test-arch job pins and this issue, so a skip in a log says
 // what to install; it is empty when the cases run. A node that cannot strip types
 // never reaches them: its import would fail with ERR_UNKNOWN_FILE_EXTENSION, and
 // that must not pass for a broken extension.
@@ -436,7 +436,7 @@ func piNodeDecision(state piNodeState) (piNodeVerdict, string) {
 		trouble = fmt.Sprintf("node %s does not strip TypeScript types on import (type stripping is on by default from Node 22.18 / 23.6), so it cannot load the pi deny extension", state.version)
 	}
 
-	install := fmt.Sprintf("install Node %s, the release ci.yml's Test job pins (issues #548, #913)", state.pinned)
+	install := fmt.Sprintf("install Node %s, the release ci.yml's test-arch job pins (issues #548, #913)", state.pinned)
 
 	if state.required {
 		return piNodeFail, trouble + ", and SHIFT2EU_REQUIRE_NODE=1 says this check has to run here: " + install
@@ -478,12 +478,13 @@ func piNodeEnvFrom(lookup func(name string) (string, bool)) []string {
 	return out
 }
 
-// piNodeVersionPin reads a workflow's own NODE_VERSION pin, the one ci.yml's and
-// release.yml's Test jobs install for this check: the value in double quotes,
-// with the Renovate rule that moves it on the line above (issues #554, #913).
+// piNodeVersionPin reads a workflow's own NODE_VERSION pin, the one ci.yml's
+// test-arch job and release.yml's Test job install for this check: the value
+// in double quotes, with the Renovate rule that moves it on the line above
+// (issues #554, #913).
 var piNodeVersionPin = check.PinnedNodeVersion
 
-// piPinnedNodeVersion returns the Node release ci.yml's Test job pins, which a
+// piPinnedNodeVersion returns the Node release ci.yml's test-arch job pins, which a
 // skip or a failure names as the one to install.
 func piPinnedNodeVersion(t *testing.T) string {
 	t.Helper()

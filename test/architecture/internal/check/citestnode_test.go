@@ -1,4 +1,4 @@
-// Pins ci.yml's Test job to the Node TestPiEnvDenyExtensionLoads has to run on
+// Pins ci.yml's test-arch job to the Node TestPiEnvDenyExtensionLoads has to run on
 // (issue #548, ADR 0044), as release.yml's Test job is pinned by
 // releaseworkflow.go: both jobs pin a Node release themselves, check that it is
 // the node on the PATH, and run the tests with SHIFT2EU_REQUIRE_NODE=1.
@@ -6,7 +6,7 @@
 // The load check in pienvdenyload_test.go cannot see the one failure that costs
 // it its whole point: on a runner without the Node that strips TypeScript types
 // it skips, and unless SHIFT2EU_REQUIRE_NODE=1 tells it to fail instead, CI
-// passes with the extension never loaded. So ci.yml's Test job must pin a Node
+// passes with the extension never loaded. So ci.yml's test-arch job must pin a Node
 // release in its own NODE_VERSION, install it, check that the node on the PATH
 // is that one, and set SHIFT2EU_REQUIRE_NODE=1 on the step that runs the tests
 // (issues #548, #913). One declaration of those steps holds both workflows
@@ -23,7 +23,7 @@ import (
 	"github.com/timothymamo/shift2eu/test/architecture/internal/check"
 )
 
-// The parts of ci.yml's Test job the cases below break, each as the workflow
+// The parts of ci.yml's test-arch job the cases below break, each as the workflow
 // writes it.
 const (
 	// ciNodeVersionComment is the line above the one place ci.yml names the
@@ -62,7 +62,7 @@ const (
 )
 
 // TestCITestJobNode pins that check.CITestJobNode refuses every edit that would
-// leave ci.yml's Test job no longer pinning a Node release for
+// leave ci.yml's test-arch job no longer pinning a Node release for
 // TestPiEnvDenyExtensionLoads, no longer checking that it is the node on the
 // PATH, or no longer running the tests with SHIFT2EU_REQUIRE_NODE=1 - and
 // returns nothing for the workflow as ci.yml has it (issues #554, #913). The
@@ -115,7 +115,7 @@ func TestCITestJobNode(t *testing.T) {
 		return ciDocStepWithKey(t, doc, marker, key, value)
 	}
 
-	// jobLines returns the workflow with lines added to the test job, each at
+	// jobLines returns the workflow with lines added to the test-arch job, each at
 	// the indentation of the job's own keys, in the order given: the case of an
 	// edit that gives the job keys a one-line reader cannot see, such as a
 	// quoted key or a key whose value sits on the line below.
@@ -125,14 +125,14 @@ func TestCITestJobNode(t *testing.T) {
 		return ciDocJobLines(t, doc, lines...)
 	}
 
-	// jobKey returns the workflow with `key: value` added to the test job.
+	// jobKey returns the workflow with `key: value` added to the test-arch job.
 	jobKey := func(key, value string) string {
 		t.Helper()
 
 		return jobLines(key + ": " + value)
 	}
 
-	// withoutJobKey returns the workflow with the test job's key and
+	// withoutJobKey returns the workflow with the test-arch job's key and
 	// everything under it removed: the case of an edit that drops a key,
 	// wherever the job holds it.
 	withoutJobKey := func(key string) string {
@@ -181,7 +181,7 @@ func TestCITestJobNode(t *testing.T) {
 		{name: "CRLF line ends", workflow: strings.ReplaceAll(doc, "\n", "\r\n")},
 
 		// The workflow's top level: ci.yml sets no default shell and no
-		// environment there, and either one reaches the Test job's steps
+		// environment there, and either one reaches the test-arch job's steps
 		// whatever the job itself declares (issue #554).
 		{
 			name:     "a top-level defaults that makes every run step a no-op",
@@ -197,7 +197,7 @@ func TestCITestJobNode(t *testing.T) {
 		},
 		{
 			// BASH_ENV names a script the shell sources before every run step,
-			// so a top-level one would run in the Test job's steps whatever they
+			// so a top-level one would run in the test-arch job's steps whatever they
 			// hold.
 			name:     "a top-level env with BASH_ENV",
 			workflow: in("jobs:\n", "env:\n  BASH_ENV: .github/scripts/noop.sh\njobs:\n"),
@@ -249,7 +249,7 @@ func TestCITestJobNode(t *testing.T) {
 			wantIn:   "ci.yml's test-arch job holds continue-on-error:",
 		},
 
-		// The job's key set is closed to the keys ci.yml's test job holds
+		// The job's key set is closed to the keys ci.yml's test-arch job holds
 		// today: any key beyond them can make its steps no-ops, or skip the job,
 		// while CI stays green (issue #554).
 		{
@@ -533,7 +533,7 @@ func TestCITestJobNode(t *testing.T) {
 
 			if tc.wantIn == "" {
 				for _, message := range messages {
-					t.Errorf("CITestJobNode(ci.yml) = %q, want no message: the Test job must pin a Node release for TestPiEnvDenyExtensionLoads and run the tests with SHIFT2EU_REQUIRE_NODE=1 (issues #554, #913)", message)
+					t.Errorf("CITestJobNode(ci.yml) = %q, want no message: the test-arch job must pin a Node release for TestPiEnvDenyExtensionLoads and run the tests with SHIFT2EU_REQUIRE_NODE=1 (issues #554, #913)", message)
 				}
 
 				return
