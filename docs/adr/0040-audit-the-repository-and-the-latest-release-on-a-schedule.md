@@ -4265,12 +4265,18 @@ which the container is killed and removed.
   - **The check around the gate.** The gate bounds the `secs` the plan line gave and the step's time
     `SECONDS` measures, so the check refuses every line that names either textually other than as a
     plain read (`${secs}`, `${SECONDS}`), the gate itself or, for `secs`, the round's gated timeout:
-    for `SECONDS` anywhere in the step (before the loop, in its body before the gate or past it, a
-    comment included), for `secs` anywhere in the loop's body (the `while read -r action secs pkg name`
-    header stays allowed). Spellings such as `secs=`, `(( secs = ... ))`, `let`, `printf -v`, `read`,
-    `declare`, `for secs in`, `SECONDS=0` or `SECONDS=$((SECONDS - 600))` are refused alike (round 3,
-    the auditor's L1). The scan is textual: indirection, such as a nameref, a dynamically built name
-    or `eval "$cmd"`, is outside the check.
+    for `SECONDS` anywhere in the step (before the loop, in its body before the gate or past it), for
+    `secs` anywhere in the step too: in the loop's body, and outside it in the step's own lines and in
+    the body of every shell function the step defines, except a function that declares `secs` local,
+    as `fuzz_plan` does, whose writes stay within its call (round 4, the reviewer's F2); the
+    `while read -r action secs pkg name` header stays allowed. Spellings such as `secs=`,
+    `(( secs = ... ))`, `let`, `printf -v`, `read`, `declare`, `for secs in`, `SECONDS=0` or
+    `SECONDS=$((SECONDS - 600))` are refused alike (round 3, the auditor's L1). The check reads the
+    step without its whole comment lines, so a comment line naming either is not seen; a trailing
+    comment is refused by the run check on its own. It joins a backslash-newline continuation as bash
+    does, removing it outright, so `SECO\` and `NDS=0` on the next line read `SECONDS=0` (round 4, the
+    auditor's F1). The scan is textual: indirection, such as a nameref, a dynamically built name or
+    `eval "$cmd"`, is outside the check.
   - **A known limit.** A target the gate stops is skipped, never shortened to the time left. With one
     target (N = 1, 1500 seconds) the gate starts it only while `SECONDS` is below 719, so a staging
     of 719 seconds or more, though under its own timeouts, skips the only target and the run records
