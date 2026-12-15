@@ -4244,8 +4244,18 @@ which the container is killed and removed.
     `timeout -s KILL "$((secs + 120))s"`, 2 minutes past its fuzzing for the build and the crash
     inputs' tar stream. An attached `docker start` without a TTY forwards a SIGTERM to the container's
     `sh`, which as PID 1 ignores it, so under a plain `timeout` the CLI may not end; SIGKILL ends the CLI
-    at the deadline, `timeout` still exits 124, and the existing `docker kill` stops the container. No
-    seconds are added to the gate's 420. *Corrected in round 6 of issue #1016 (the reviewer's
+    at the deadline, and the existing `docker kill` stops the container. No seconds are added to the
+    gate's 420. *Corrected in round 7 of issue #1016:* round 6 said `timeout` still exits 124 here, but
+    GNU coreutils' `timeout` exits 137 when its `-s KILL` ends the command (since coreutils 8.26; the
+    runner's ubuntu-24.04 has 9.4), and an OOM kill under `--memory 10g` exits 137 too. The step reads
+    the start's clock, `t0="${SECONDS}"`, on the line right before the start, and its timeout branch is
+    `rc 124`, or `rc 137` with `SECONDS - t0` at or past the start's `secs + 120`: that branch runs the
+    `docker kill` and writes the "timed out after its N seconds of fuzzing and 120 more" limits line,
+    while a 137 short of the deadline is an OOM kill, a target that ran, whose `.exit` file records it.
+    A start that failed in docker itself (rc 125) writes `fuzzing: <pkg> <name>: docker start failed
+    with exit 125` in the limits, sets `tool_failed=1` and counts as no run (no `ran_any=1`, not in the
+    share's list); any other exit (1 from `go test` is a finding) counts as a target that ran. A create
+    that failed sets `tool_failed=1` before its `continue`. *Corrected in round 6 of issue #1016 (the reviewer's
     finding):* rounds 2 to 5 spelled the start `docker start --sig-proxy=false --attach`, but
     `docker start` has no `--sig-proxy` flag (only `docker run` and `docker attach` take it), so every
     target's start failed at once with `unknown flag`, was counted as a target that ran, and the run
@@ -4297,9 +4307,22 @@ which the container is killed and removed.
     does, removing it outright, so `SECO\` and `NDS=0` on the next line read `SECONDS=0` (round 4, the
     auditor's F1); the join errs wide, since bash leaves a backslash-newline inside single quotes or
     after an escaped backslash, which only makes the check see more. The textual check covers
-    assignments, `let`, `printf -v`, `read`, `declare`, `for ... in`, function calls in the loop and
-    `trap` actions that name a step function. The scan is textual: indirection, such as a nameref, a
-    dynamically built name or `eval "$cmd"`, is outside the check.
+    assignments, `let`, `printf -v`, `read`, `declare`, `for ... in` and function calls in the loop.
+    *Amended in round 7 of issue #1016:* six rounds each met one more bash spelling, so the check now
+    fails closed on whole classes of syntax in a step that holds a time gate. It compares command words
+    as the shell runs them, with quotes and backslashes taken out (`\trap`, `'trap'`, `"eval"`,
+    `\declare`, `'declare' -g`), and refuses any `trap`, `eval`, `source` or dot (`.`) command anywhere
+    in the step, since a trap's action runs past the gate and the others run text no line of the step
+    spells (this replaces round 6's refusal of a trap naming a step function). Any word followed by
+    optional blanks and `()`, or `function` and a blank, is a function definition whatever the name's
+    characters (`helper%() {`, `helper/() {`, `'note'() {`) and wherever it stands, inside a quoted
+    string such as `eval 'note() { ...; }'` included; only an array assignment, `name=()`, is none.
+    Every such name is a step function the loop may not call; `fuzz_plan`'s exempt body defines none
+    and declares no `-g` global, in any of those spellings; and the gated loop's header is pinned
+    whole, exactly `while read -r action secs pkg name; do`, since it runs on every round. The fit
+    check reads a checks step's function with the same wide name, so `slow-down() {` with a timeout
+    and no budget is refused. The scan is textual: indirection, such as a nameref or a dynamically
+    built name, is outside the check.
   - **A known limit.** A target the gate stops is skipped, never shortened to the time left. With one
     target (N = 1, 1500 seconds) the gate starts it only while `SECONDS` is below 719, so a staging
     of 719 seconds or more, though under its own timeouts, skips the only target and the run records
@@ -4309,11 +4332,16 @@ which the container is killed and removed.
     run, left out by the rotation ...`), one per target the gate stops (`fuzzing: the step's 45 minutes
     ran out before <pkg> <name>`), and one that states the share and names every target that ran with
     its seconds. Fuzzing is recorded as not run only when no target ran: `fuzzing timed-out` when the
-    time gate stopped a target (the gate's branch sets `gated_out=1`, `gated_out=0` before the loop),
-    since the step's time ran out, and `fuzzing tool-failed` otherwise (round 6, the auditor's L2); a
-    plan that fails is a limits line and runs no target, so it ends in `tool-failed`. The check refuses
-    a gate branch without `gated_out=1` and a gate-stopped record other than `timed-out`. The not-run
-    vocabulary is unchanged.
+    time gate stopped a target (the gate's branch sets `gated_out=1`, `gated_out=0` before the loop)
+    and no tool failed (`tool_failed=0` before the loop, set to 1 by a failed create or a start's rc
+    125), since the step's time ran out, and `fuzzing tool-failed` otherwise (round 6, the auditor's
+    L2; round 7). A plan that fails is a limits line and empties the plan file (`: > "${out}/plan.txt"`),
+    so the loop runs no line the plan wrote before it failed, no target runs and the run ends in
+    `tool-failed`. The check refuses a gate branch without `gated_out=1`, a gate-stopped record other
+    than `timed-out` or under a condition without `tool_failed`, a start's outcome other than the rc
+    125 branch with `tool_failed=1` and `ran_any=1` in its `else`, a create guard without
+    `tool_failed=1`, a timeout branch other than the one that reads 137 with `t0`, and a failed plan
+    that leaves the plan file. The not-run vocabulary is unchanged.
 
 **To be checked on the first run** (runbook step 8), besides 5b's list: that cosign v3's
 `verify-attestation` reads the attestations `actions/attest` pushed as OCI referrers (`gh attestation
