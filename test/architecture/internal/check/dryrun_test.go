@@ -42,8 +42,8 @@ on:
   pull_request:
 
 jobs:
-  test:
-    name: Test
+  test-tools:
+    name: Test tools and builds
     runs-on: ubuntu-latest
     steps:
       # The site's bundle, built the way the release's site job builds it: the

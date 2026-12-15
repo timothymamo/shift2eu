@@ -564,8 +564,8 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: Test
+  test-tools:
+    name: Test tools and builds
     runs-on: ubuntu-latest
     steps:
       - uses: {{pin actions/checkout}}
@@ -692,8 +692,8 @@ func TestDryRunVerifiesArchives(t *testing.T) {
 		// and every push to main.
 		{
 			name:   "the step in another job",
-			ci:     mutate(t, ciArchiveCheck, "  test:\n", "  lint:\n"),
-			wantIn: "jobs: test",
+			ci:     mutate(t, ciArchiveCheck, "  test-tools:\n", "  lint:\n"),
+			wantIn: "jobs: test-tools",
 		},
 
 		// The dry run installs the GoReleaser the release runs: the same

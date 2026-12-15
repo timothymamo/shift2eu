@@ -1440,10 +1440,10 @@ func TestCILintProbesRunOnce(t *testing.T) {
 	}
 }
 
-// TestCIJobTimeouts pins issue #1009's timeouts on ci.yml's two longest jobs:
-// the Test job 40 minutes, covering every make target it runs, and lint-target
-// 20 minutes so a stuck matrix entry fails rather than waits out the runner's
-// default.
+// TestCIJobTimeouts pins issue #1009's timeouts on ci.yml's longest jobs: the
+// three parallel jobs issue #1010 splits the Test job into each keep the Test
+// job's 40 minutes, so a stuck step fails rather than waits out the runner's
+// default, and lint-target keeps 20 minutes.
 func TestCIJobTimeouts(t *testing.T) {
 	t.Parallel()
 
@@ -1459,7 +1459,9 @@ func TestCIJobTimeouts(t *testing.T) {
 		job  string
 		want string
 	}{
-		{name: "the Test job", job: "test", want: "40"},
+		{name: "the test-arch job", job: ciTestArchJob, want: "40"},
+		{name: "the test-race job", job: ciTestRaceJob, want: "40"},
+		{name: "the test-tools job", job: ciTestToolsJob, want: "40"},
 		{name: "the lint-target job", job: "lint-target", want: "20"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

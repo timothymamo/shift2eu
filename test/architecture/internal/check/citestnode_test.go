@@ -215,7 +215,7 @@ func TestCITestJobNode(t *testing.T) {
 		// that decide whether it runs and whether its failure fails the run.
 		{
 			name:     "no test job",
-			workflow: in("  test:\n", "  tests:\n"),
+			workflow: in("  test-arch:\n", "  architecture:\n"),
 			wantIn:   "holds no test job under jobs:",
 		},
 		{
@@ -467,9 +467,9 @@ func TestCITestJobNode(t *testing.T) {
 		// The step the tests run in: SHIFT2EU_REQUIRE_NODE=1, so the load check
 		// fails rather than skips.
 		{
-			name:     "no step running make cover",
-			workflow: in("        run: make cover\n", "        run: make build\n"),
-			wantIn:   "holds 0 steps that run make cover",
+			name:     "no step running make test-arch",
+			workflow: in("        run: make test-arch\n", "        run: make build\n"),
+			wantIn:   "holds 0 steps that run make test-arch",
 		},
 		{
 			name:     "the step the tests run in without its env",
@@ -483,22 +483,22 @@ func TestCITestJobNode(t *testing.T) {
 		},
 		{
 			name:     "the step the tests run in with SHIFT2EU_REQUIRE_NODE off",
-			workflow: in("SHIFT2EU_REQUIRE_NODE: \"1\"\n        run: make cover\n", "SHIFT2EU_REQUIRE_NODE: \"0\"\n        run: make cover\n"),
+			workflow: in("SHIFT2EU_REQUIRE_NODE: \"1\"\n        run: make test-arch\n", "SHIFT2EU_REQUIRE_NODE: \"0\"\n        run: make test-arch\n"),
 			wantIn:   `sets SHIFT2EU_REQUIRE_NODE to "0", want "1" exactly`,
 		},
 		{
 			name:     "the step the tests run in with SHIFT2EU_REQUIRE_NODE unquoted",
-			workflow: in("SHIFT2EU_REQUIRE_NODE: \"1\"\n        run: make cover\n", "SHIFT2EU_REQUIRE_NODE: 1\n        run: make cover\n"),
+			workflow: in("SHIFT2EU_REQUIRE_NODE: \"1\"\n        run: make test-arch\n", "SHIFT2EU_REQUIRE_NODE: 1\n        run: make test-arch\n"),
 			wantIn:   `sets SHIFT2EU_REQUIRE_NODE to 1, want "1" exactly, as release.yml writes it`,
 		},
 		{
 			name:     "the step the tests run in that never runs",
-			workflow: inStep("run: make cover", "if", "false"),
+			workflow: inStep("run: make test-arch", "if", "false"),
 			wantIn:   `holds the key "if", want exactly name, env, run`,
 		},
 		{
 			name:     "the step the tests run in tolerating a failure",
-			workflow: inStep("run: make cover", "continue-on-error", "true"),
+			workflow: inStep("run: make test-arch", "continue-on-error", "true"),
 			wantIn:   `holds the key "continue-on-error", want exactly name, env, run`,
 		},
 
@@ -515,7 +515,7 @@ func TestCITestJobNode(t *testing.T) {
 		},
 		{
 			name:     "the check after the tests",
-			workflow: movedAfter(ciNodeCheckPrefix, "run: make cover"),
+			workflow: movedAfter(ciNodeCheckPrefix, "run: make test-arch"),
 			wantIn:   "want it before: TestPiEnvDenyExtensionLoads runs on the node it checked",
 		},
 	}
@@ -651,8 +651,8 @@ func ciDocStepMovedAfter(t *testing.T, doc, marker, anchor string) string {
 	return strings.Join(slices.Concat(rest[:after], step, rest[after:]), "\n")
 }
 
-// ciDocJobLines returns doc with lines added to ci.yml's Test job, each at the
-// indentation of the job's own keys, in the order given.
+// ciDocJobLines returns doc with lines added to ci.yml's test-arch job, each at
+// the indentation of the job's own keys, in the order given.
 func ciDocJobLines(t *testing.T, doc string, lines ...string) string {
 	t.Helper()
 
@@ -661,28 +661,29 @@ func ciDocJobLines(t *testing.T, doc string, lines ...string) string {
 		added = append(added, "    "+line)
 	}
 
-	if !strings.Contains(doc, "  test:\n") {
-		t.Fatalf(".github/workflows/ci.yml holds no test job, so the case that gives it keys would pin nothing (issue #554)")
+	if !strings.Contains(doc, "  test-arch:\n") {
+		t.Fatalf(".github/workflows/ci.yml holds no test-arch job, so the case that gives it keys would pin nothing (issue #554, issue #1010)")
 	}
 
-	return strings.Replace(doc, "  test:\n", "  test:\n"+strings.Join(added, "\n")+"\n", 1)
+	return strings.Replace(doc, "  test-arch:\n", "  test-arch:\n"+strings.Join(added, "\n")+"\n", 1)
 }
 
-// ciDocWithoutJobKey returns doc with the test job's key and everything under
-// it removed: the case of an edit that drops a job key, whatever its position.
+// ciDocWithoutJobKey returns doc with the test-arch job's key and everything
+// under it removed: the case of an edit that drops a job key, whatever its
+// position.
 func ciDocWithoutJobKey(t *testing.T, doc, key string) string {
 	t.Helper()
 
 	lines := strings.Split(doc, "\n")
 
-	job := slices.IndexFunc(lines, func(line string) bool { return line == "  test:" })
+	job := slices.IndexFunc(lines, func(line string) bool { return line == "  test-arch:" })
 	if job < 0 {
-		t.Fatalf(".github/workflows/ci.yml holds no test job, so the case that drops its %s: would pin nothing (issue #554)", key)
+		t.Fatalf(".github/workflows/ci.yml holds no test-arch job, so the case that drops its %s: would pin nothing (issue #554, issue #1010)", key)
 	}
 
 	rel := slices.IndexFunc(lines[job+1:], func(line string) bool { return line == "    "+key+":" })
 	if rel < 0 {
-		t.Fatalf(".github/workflows/ci.yml's test job holds no %s:, so the case that drops it would pin nothing (issue #554)", key)
+		t.Fatalf(".github/workflows/ci.yml's test-arch job holds no %s:, so the case that drops it would pin nothing (issue #554, issue #1010)", key)
 	}
 
 	start := job + 1 + rel
