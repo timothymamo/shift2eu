@@ -65,9 +65,10 @@ with scanning jobs.
 - The Test check's wall time is the slowest of the three jobs, not their sum.
 - A data race in a future helper of the two architecture packages goes unseen by CI. If one is ever
   written, a scheduled race run of them would cover it.
-- `release.yml`'s Test job runs `make test`, which now leaves the two architecture packages out; its closed
-  schema (`check.ReleaseWorkflow`) pins that step as `make test`. The tagged commit has passed `test-arch`
-  on `main`, but the release's Node steps then serve no test of their own until the release runs
-  `make test-arch` too, a change to that schema and its tests.
+- `release.yml`'s Test job stays one job of seven steps and runs `make test-arch test` in its Test step,
+  with `SHIFT2EU_REQUIRE_NODE: "1"` and its Node steps: `make test` now leaves the two architecture
+  packages out, so the release runs `make test-arch` first and still tests every package, the
+  architecture packages without `-race` and coverage as in CI. Its closed schema
+  (`check.ReleaseWorkflow`) pins that step as `make test-arch test`.
 - `test/architecture/internal/check`'s CI readers follow the jobs: `CITestJobNode` reads `test-arch`, and
   `DryRunVerifiesArchives` and the dry-run checks read `test-tools`.

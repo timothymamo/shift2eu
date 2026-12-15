@@ -92,7 +92,7 @@ jobs:
       - name: Test
         env:
           SHIFT2EU_REQUIRE_NODE: "1"
-        run: make test
+        run: make test-arch test
 
   # Decides, once per run, whether the tag is the highest release tag on main:
   # the one decision the image's latest tag and GitHub's "Latest" release both
