@@ -2457,11 +2457,14 @@ directory reached through a link too (a guarded directory that cannot be resolve
 through a hard link to one of those files,
 a branch delete, move, copy or force (`git branch -d`, `-D`, `-m`, `-c`, `-f` and their long and abbreviated
 forms), `git update-ref`, `git symbolic-ref`, a `git worktree` write (`git worktree list` stays allowed),
-`git prune`, `git gc`, `git remote prune`, `git reflog expire` or `delete`, a branch deleted or overwritten
-through `git push` (`--delete`, a `:x` refspec, a push to a local path), `git fetch` into a ref,
-`git switch -C` or `git checkout -B`, a `--prune` of `fetch`, `pull` or `remote update`, `git tag -d`,
-`git stash drop` or `clear`, `git repack`, `maintenance`, `pack-refs` and `prune-packed`, and `make worktree`,
-which the shared list now refuses for the tester too (issue #1021),
+`git prune`, `git gc`, `git remote prune`, `remove`, `rm`, `rename`, `set-head` or `set-branches`,
+`git reflog expire` or `delete`, a branch deleted through `git push` (`--delete`, a `:x` refspec), a
+`--mirror` or `--prune` push, a push to a local path (`--repo=.` too), `git fetch` into a ref,
+`git switch -C` or `git checkout -B`, a `-p`, `-P` or `--prune` of `fetch`, `pull` or `remote update`,
+`git tag -d`, `git stash drop` or `clear`, `git repack`, `maintenance`, `pack-refs` and `prune-packed`, a
+`git -c alias.*` or `--config-env=alias.*`, and `make worktree` (`gmake` too), each with quotes, backslashes or
+`$'...'` inside its words too (`git br''anch -D x`, `git branch $'-D' x`), which the shared list now refuses for
+the tester too (issue #1021),
 and a file tool call on a path
 under `/proc` or `~/.config/dot-agent-deck`, or naming `daemon.env` or that directory
 ([ADR 0044](adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)). That refusal
