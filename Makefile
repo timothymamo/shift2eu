@@ -54,9 +54,9 @@ check-extra:
 # repeated at the end, since in a long run they scroll away. make check exits 1 when any step failed. Each step's
 # make reads this Makefile by its own path, since a sub-make given no -f looks in its working directory, which is
 # not this Makefile's when make was run as make -C <dir> -f <checkout>/Makefile.
-CHECK_STEPS := lint-core lint test vuln check-extra
+CHECK_STEPS := lint-core lint test-arch test vuln check-extra
 .PHONY: check
-check: ## Everything CI gates on: lint-core, lint, test, vuln and check-extra; run before every commit
+check: ## Everything CI gates on: lint-core, lint, test-arch, test, vuln and check-extra; run before every commit
 	@failed=""; \
 	for step in $(CHECK_STEPS); do \
 		echo "check: make $$step"; \

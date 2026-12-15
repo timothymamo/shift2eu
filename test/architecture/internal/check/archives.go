@@ -19,7 +19,7 @@ const (
 	windowsFormat      = "zip"
 	archiveCheckStep   = "Each archive holds its own binary"
 	archiveCheckScript = ".github/scripts/verify-archives.sh"
-	archiveCheckJob    = "test"
+	archiveCheckJob    = "test-tools"
 
 	// goreleaserActionName is the action that installs GoReleaser in the dry
 	// run and runs it in releaseGoReleaserJob, the release.yml job that

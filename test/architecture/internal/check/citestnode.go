@@ -22,7 +22,7 @@ import (
 // tests of the two workflows hold the two to one release, since the same load
 // check runs in both jobs: no workflow reads a pin out of another document any
 // more. release.yml's closed schema (testSteps) holds them as nodeSteps returns
-// them; CITestJobNode holds ci.yml's Test job to the same steps.
+// them; CITestJobNode holds ci.yml's test-arch job to the same steps.
 const (
 	// nodeStepID is the id: of the pin step, through whose output the two
 	// steps after it take the version.
@@ -193,12 +193,14 @@ func (s releaseStep) keys() []string {
 	return keys
 }
 
-// The test job of ci.yml as CITestJobNode reads it (its key, ciTestJob, is
-// dryrun.go's).
+// The test job of ci.yml as CITestJobNode reads it: test-arch, the job that
+// runs the architecture packages, TestPiEnvDenyExtensionLoads among them,
+// since issue #1010 split the Test job into parallel jobs.
 const (
 	ciFile      = ".github/workflows/ci.yml"
-	ciTestsName = "Unit and contract tests"
-	ciTestsRun  = "make cover"
+	ciNodeJob   = "test-arch"
+	ciTestsName = "Architecture tests"
+	ciTestsRun  = "make test-arch"
 )
 
 // ciKeys is a closed key set of ci.yml: the keys a mapping may hold, and why
@@ -309,7 +311,9 @@ func (s ciStep) runLines() []string {
 // the four Node steps nodeSteps declares for both workflows, as release.yml's
 // schema holds that workflow's Test job: exactly one step of each, recognised
 // by what it does (the pin by its name and its output line, actions/setup-node
-// by its uses:, the check by its compare line, the tests by their make cover),
+// by its uses:, the check by its compare line, the tests by their make
+// test-arch, since issue #1010 split ci.yml's Test job and test-arch alone runs
+// the architecture packages),
 // each with exactly the keys, name, id, uses, with, env and run the declaration
 // lists, and in that order, the tests after the check. The comparison is
 // schemaReader.step's, the one release.yml's steps go through, with a run:
@@ -351,7 +355,7 @@ func CITestJobNode(src []byte) []string {
 		return r.messages
 	}
 
-	i := slices.IndexFunc(jobs, func(e yamlread.Entry) bool { return e.Key == ciTestJob })
+	i := slices.IndexFunc(jobs, func(e yamlread.Entry) bool { return e.Key == ciNodeJob })
 	if i < 0 {
 		r.fail("%s holds no test job under jobs:, so no CI run runs the tests the load check is in (issue #548)", ciFile)
 
@@ -513,7 +517,7 @@ func (r *schemaReader) ciNodeSteps(steps []ciStep, want []releaseStep) {
 
 	// compare holds steps[i] to w as release.yml's schema holds its steps.
 	compare := func(i int, w releaseStep) {
-		r.step(steps[i].item, fmt.Sprintf("%s: jobs: %s: step %d", ciFile, ciTestJob, i+1), w)
+		r.step(steps[i].item, fmt.Sprintf("%s: jobs: %s: step %d", ciFile, ciNodeJob, i+1), w)
 	}
 
 	pin := r.ciOne(steps, "named "+strconv.Quote(nodeVersionStepName)+", which pins the Node the tests run on",

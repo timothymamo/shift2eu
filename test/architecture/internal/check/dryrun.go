@@ -190,7 +190,7 @@ func DryRunMirrorsRelease(ci, release []byte) []string {
 // programs jobs, and the actions the smoke-test job shares with ci.yml's
 // browser job.
 const (
-	ciTestJob           = "test"
+	ciTestJob           = "test-tools"
 	ciBrowserJob        = "browser"
 	releaseSiteBrowser  = "site-browser"
 	releaseSitePrograms = "site-programs"

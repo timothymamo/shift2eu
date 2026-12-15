@@ -188,11 +188,42 @@ jobs:
             exit 1
           fi
 
+  # Test is a required status check. Issue #1010 split the tests into three parallel jobs (docs/adr/0059):
+  # test-arch, test-race and test-tools. This job reports them as the one Test check and fails unless all
+  # three succeeded, as the Lint job above reports its jobs. It runs after a failed or skipped job too, but not
+  # in a run cancelled by a newer push.
   test:
     name: Test
+    needs: [test-arch, test-race, test-tools]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    # 40 minutes cover every make target the job runs (issue #1009), so a stuck step fails rather than
-    # waits out the runner's six-hour default.
+    steps:
+      - name: Every test job passed
+        env:
+          ARCH_RESULT: ${{ needs.test-arch.result }}
+          RACE_RESULT: ${{ needs.test-race.result }}
+          TOOLS_RESULT: ${{ needs.test-tools.result }}
+        run: |
+          if [ "$ARCH_RESULT" != "success" ]; then
+            echo "test-arch finished with result '$ARCH_RESULT', want 'success'" >&2
+            exit 1
+          fi
+          if [ "$RACE_RESULT" != "success" ]; then
+            echo "test-race finished with result '$RACE_RESULT', want 'success'" >&2
+            exit 1
+          fi
+          if [ "$TOOLS_RESULT" != "success" ]; then
+            echo "test-tools finished with result '$TOOLS_RESULT', want 'success'" >&2
+            exit 1
+          fi
+
+  # The race detector's run: every package but the two architecture packages, with -race and coverage
+  # (make cover), and the go.mod tidy check.
+  test-race:
+    name: Test with the race detector
+    runs-on: ubuntu-latest
+    # 40 minutes, as each of the three test jobs (issue #1009): a stuck step fails rather than waits out
+    # the runner's six-hour default.
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -209,6 +240,25 @@ jobs:
           cache: false
       - name: go.mod is tidy
         run: go mod tidy -diff
+      - name: Unit and contract tests
+        run: make cover
+
+  # The two architecture packages, test/architecture and test/architecture/internal/check, without the race
+  # detector and coverage (make test-arch): test packages that start no goroutine on shared state, where the
+  # race detector cost most of their run (docs/adr/0059). The only job that needs Node.
+  test-arch:
+    name: Test architecture
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # cache: false (issue #627, ADR 0040), as in test-race above.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
       # Node for TestPiEnvDenyExtensionLoads (issue #548, ADR 0044), which loads pi's deny extension with
       # Node's own type stripping, a stricter stand-in for pi's jiti loader: a top level that throws fails
       # both. The workflow pins it itself, in NODE_VERSION below, with its own Renovate comment (issue
@@ -246,10 +296,25 @@ jobs:
           fi
       # SHIFT2EU_REQUIRE_NODE=1: TestPiEnvDenyExtensionLoads fails rather than skips when node is missing
       # or cannot strip types.
-      - name: Unit and contract tests
+      - name: Architecture tests
         env:
           SHIFT2EU_REQUIRE_NODE: "1"
-        run: make cover
+        run: make test-arch
+
+  # Every build, tool and release check the Test job ran before issue #1010, in the same order.
+  test-tools:
+    name: Test tools and builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # cache: false (issue #627, ADR 0040), as in test-race above.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
       - name: Build
         run: make build
       - name: End-to-end tests

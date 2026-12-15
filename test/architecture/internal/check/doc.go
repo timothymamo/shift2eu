@@ -93,7 +93,7 @@
 // holds ci.yml's image job, the release's dry run, to the release's build
 // settings for each image, tag rules, latest decision, SBOM settings, action
 // pins and BuildKit image, and to the verify job's container run of each
-// image; ci.yml's test job to running make site and make site-programs before
+// image; ci.yml's test-tools job to running make site and make site-programs before
 // the archive check, release.yml's site-programs job to running make
 // site-programs, and
 // its browser job to the release's own path to a real Chromium, in order: make
@@ -113,7 +113,8 @@
 // PATH is that one, and the tests with SHIFT2EU_REQUIRE_NODE: "1". The two
 // workflows differ only in the file the check's error names and in the name and
 // command of the step the tests run in. ReleaseWorkflow's closed schema holds
-// release.yml's Test job to them; CITestJobNode holds ci.yml's Test job, read
+// release.yml's Test job to them; CITestJobNode holds ci.yml's test-arch job
+// (issue #1010), read
 // with yamlread, to exactly one of each, compared with the declaration by the
 // step comparison release.yml's steps go through, so with exactly the declared
 // keys and values, in that order. The job's keys are closed to name, runs-on,
@@ -276,7 +277,7 @@
 // docs/, and
 // one checksums.txt covering that archive and the site's bundle, its one extra
 // file (PRD #297 milestone 3).
-// DryRunVerifiesArchives holds ci.yml's test job to one step running
+// DryRunVerifiesArchives holds ci.yml's test-tools job to one step running
 // .github/scripts/verify-archives.sh, which builds a goreleaser snapshot and
 // fails unless the archive holds exactly its own binary, after one
 // goreleaser-action step that installs (install-only) the GoReleaser
