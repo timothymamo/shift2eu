@@ -5016,29 +5016,29 @@ func TestAuditWorkflow(t *testing.T) {
 		{
 			// Round 4 of issue #1016 (the reviewer's F1): bash removes a
 			// backslash-newline outright, so the two lines run as SECONDS=0
-			// while the joined logical line reads SECO NDS=0.
+			// while the joined logical line reads SECONDS=0.
 			name: "row 14's SECONDS reset past the gate through a line continuation",
 			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopNext,
 				"            SECO\\\n          NDS=0\n"+auditFuzzLoopNext),
-			wantIn: "time gate",
+			wantIn: "names SECONDS",
 		},
 		{
 			name: "row 14's SECONDS reset before the gate through a line continuation",
 			workflow: mutate(t, acceptedWorkflow, fuzzGate,
 				"            SECO\\\n          NDS=0\n"+fuzzGate),
-			wantIn: "time gate",
+			wantIn: "names SECONDS",
 		},
 		{
 			name: "row 14's planned seconds set past the gate through a line continuation",
 			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopNext,
 				"            se\\\n          cs=9999\n"+auditFuzzLoopNext),
-			wantIn: "time gate",
+			wantAll: []string{"time gate", "secs"},
 		},
 		{
 			name: "row 14's planned seconds set before the gate through a line continuation",
 			workflow: mutate(t, acceptedWorkflow, fuzzGate,
 				"            se\\\n          cs=9999\n"+fuzzGate),
-			wantIn: "time gate",
+			wantAll: []string{"time gate", "secs"},
 		},
 		{
 			// Round 4 of issue #1016 (the reviewer's F2): a function the step
@@ -5050,7 +5050,7 @@ func TestAuditWorkflow(t *testing.T) {
 				"          widen() {\n            secs=9000\n          }\n          fuzz_plan() {\n"),
 				auditFuzzLoopNext,
 				"            widen\n"+auditFuzzLoopNext),
-			wantIn: "time gate",
+			wantIn: "widen",
 		},
 		{
 			name: "row 14's step-defined function writing the gate's seconds, defined before the loop and called before the gate",
@@ -5059,7 +5059,104 @@ func TestAuditWorkflow(t *testing.T) {
 				"          widen() {\n            secs=9000\n          }\n          fuzz_plan() {\n"),
 				fuzzGate,
 				"            widen\n"+fuzzGate),
-			wantIn: "time gate",
+			wantIn: "widen",
+		},
+		{
+			// Round 5 of issue #1016 (the reviewer's A): the local exemption
+			// accepted a write before the local line, which in bash sets the
+			// loop's secs.
+			name: "row 14's step-defined function writing the gate's seconds before declaring it local",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          widen() {\n            secs=9000\n            local secs\n          }\n          fuzz_plan() {\n"),
+				auditFuzzLoopNext,
+				"            widen\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "widen"},
+		},
+		{
+			// Round 5 of issue #1016 (the reviewer's B): the local exemption
+			// accepted a local line in a nested function alone.
+			name: "row 14's step-defined function whose nested function declares the gate's seconds local",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          outer() {\n            inner() {\n              local secs\n            }\n            secs=9000\n          }\n          fuzz_plan() {\n"),
+				auditFuzzLoopNext,
+				"            outer\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "outer"},
+		},
+		{
+			// Round 5 of issue #1016 (the reviewer's C): a mis-indented
+			// closing brace let the local exemption cover the next function.
+			name: "row 14's step-defined function closed by a mis-indented brace",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          widen() {\n            local secs\n           }\n          hammer() {\n            secs=9000\n          }\n          fuzz_plan() {\n"),
+				auditFuzzLoopNext,
+				"            hammer\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "hammer"},
+		},
+		{
+			// Round 5 of issue #1016 (the reviewer's D): the local exemption
+			// accepted a local line in an untaken branch.
+			name: "row 14's step-defined function declaring the gate's seconds local only in an untaken branch",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          widen() {\n            if false; then\n              local secs\n            fi\n            secs=9000\n          }\n          fuzz_plan() {\n"),
+				auditFuzzLoopNext,
+				"            widen\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "widen"},
+		},
+		{
+			// Round 5 of issue #1016 (the reviewer's E): the local exemption
+			// on one function covered a nested function it defines.
+			name: "row 14's step-defined nested function writing the gate's seconds, called past the gate",
+			workflow: mutate(t, mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          mk() {\n            local secs\n            grow() {\n              secs=9000\n            }\n          }\n          fuzz_plan() {\n"),
+				"          while read -r action secs pkg name; do\n",
+				"          mk\n          while read -r action secs pkg name; do\n"),
+				auditFuzzLoopNext,
+				"            grow\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "grow"},
+		},
+		{
+			// Round 5 of issue #1016: the gated loop's body calls no function
+			// the step defines, even one that writes nothing.
+			name: "row 14's step-defined function that writes nothing, called inside the gated loop",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          note() {\n            echo hi\n          }\n          fuzz_plan() {\n"),
+				auditFuzzLoopNext,
+				"            note\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "note"},
+		},
+		{
+			// Round 5 of issue #1016: fuzz_plan is exempted by name alone, and
+			// not while its body defines a nested function.
+			name: "row 14's fuzz_plan with a nested function definition in its body",
+			workflow: mutate(t, acceptedWorkflow,
+				"            local -a targets=()\n",
+				"            local -a targets=()\n            helper() {\n              echo hi\n            }\n"),
+			wantAll: []string{"time gate", "fuzz_plan"},
+		},
+		{
+			// Round 5 of issue #1016: fuzz_plan is exempted only while its first
+			// body line is its local line naming secs.
+			name: "row 14's fuzz_plan with its local line below a line naming the gate's seconds",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"            local run=\"${1:-}\" n m secs offset i\n",
+				""),
+				"            secs=$((1500 / m))\n",
+				"            secs=$((1500 / m))\n            local run=\"${1:-}\" n m secs offset i\n"),
+			wantAll: []string{"time gate", "fuzz_plan"},
+		},
+		{
+			// Round 5 of issue #1016 (the auditor's N1): a whole comment line
+			// directly after a line continuation is refused in a gated step.
+			name: "row 14's gated step with a whole comment line after a line continuation",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopNext,
+				"            echo alpha \\\n            # a whole comment\n              beta\n"+auditFuzzLoopNext),
+			wantIn: "comment",
 		},
 		{
 			name: "row 14's second gated timeout in one round",
