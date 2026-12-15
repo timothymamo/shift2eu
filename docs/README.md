@@ -104,6 +104,7 @@ supersedes it.
 - [0056. Generate per-source inventory scripts from the inventory guide](adr/0056-generate-per-source-inventory-scripts-from-the-inventory-guide.md)
 - [0057. Split the Makefile into the template core and mk/ files, and pin actionlint and gitleaks as releases](adr/0057-split-the-makefile-into-the-template-core-and-mk-files.md)
 - [0058. Validate the PDF report with a pinned veraPDF](adr/0058-validate-the-pdf-report-with-a-pinned-verapdf.md)
+- [0059. Split the CI Test job into parallel jobs behind one Test check](adr/0059-split-the-ci-test-job-into-parallel-jobs-behind-one-test-check.md)
 
 ## Writing a page
 

@@ -1,0 +1,73 @@
+# 0059. Split the CI Test job into parallel jobs behind one Test check
+
+- Status: Accepted
+- Date: 2026-12-15
+
+## Context
+
+`ci.yml`'s **Test** job is a required status check. By issue #1010 it ran every step one after the other on
+one runner: `go mod tidy -diff`, `make cover` over `./...` with `-race -covermode=atomic`, the build, the
+end-to-end tests, the bash 3.2 rows, the PDF/UA-1 check, `make infra-check`, the site's bundle and programs
+and the archive snapshot. `make cover` alone took most of its 40 minutes (issue #1009), and its slowest
+packages were the two architecture packages, `test/architecture` (619 s on CI) and
+`test/architecture/internal/check` (657 s).
+
+The profile behind issue #1010 (its first commit) found:
+
+- The architecture packages are test packages: `test/architecture` holds only `_test.go` files and
+  `doc.go`, and `check` is a test-only internal package no product code imports. Coverage of them measures
+  nothing anyone reads.
+- They start no goroutine on shared state (one listing helper writes per-index slots read after `Wait`),
+  change process state only through `t.Setenv`, which panics in a parallel test, and nothing in them reads
+  `-race` or coverage. They run `go list`, `go build`, git, node, shellcheck and regular expressions.
+- Without `-race` and coverage they take 20 s and 10 s on the VM, against some 275 s each in the full
+  race and coverage run; the race detector, not coverage, is most of that cost.
+
+## Decision
+
+The Test job becomes four jobs. Three run in parallel, and one, still `jobs: test` named **Test**, reports
+them as the one required check:
+
+- **`test-arch`** (*Test architecture*): the four Node steps and `make test-arch`, which runs exactly the two
+  architecture packages without `-race` and without coverage, with `SHIFT2EU_REQUIRE_NODE: "1"`. It is the
+  only job that installs Node: `TestPiEnvDenyExtensionLoads` is in `test/architecture`, and no other
+  package runs node.
+- **`test-race`** (*Test with the race detector*): `go mod tidy -diff` and `make cover`, which now runs every
+  package of `go list ./...` but those two, with `-race -covermode=atomic`.
+- **`test-tools`** (*Test tools and builds*): every other step of the old job, in its old order.
+- **`test`** (*Test*): `needs` the three, runs `if: ${{ !cancelled() }}` and fails unless each result is
+  `success`, the shape the Lint job already has. It checks nothing out and runs no Go.
+
+`make test` runs the same package list as `make cover`, and `make check` runs `make test-arch` before
+`make test`, so locally, as in CI, every package runs once and none is dropped. The list is computed in the
+recipe from `go list ./...` minus `go list` of the two packages, never with a `./...` pattern beside an
+exclusion, so a new package is in the race run without an edit.
+
+Each parallel job keeps the old job's security shape: pinned actions, a checkout that keeps no credential,
+`timeout-minutes: 40` (issue #1009), no `if`, `needs`, `env` or `continue-on-error`, and `actions/setup-go`
+with `cache: false`. The Go build cache stays off in all three (issue #627, ADR 0040): three runners
+compiling the same packages cost more CPU than one, and that is the price of not sharing a mutable cache
+with scanning jobs.
+
+## Alternatives considered
+
+- **Keep one job and cut the race run's cost only.** The profile's fixes (issue #1010's first commit) took
+  `make cover` from 407 s to 299 s on the VM; the steps after it still waited for it on the same runner.
+- **Rename the required check, or require the three new checks.** A rename needs the maintainer to change
+  the branch protection in the same moment as the merge, and three required checks make every later
+  split a protection change too. A summary job keeps the name `Test` and the protection unchanged.
+- **Run the architecture packages with `-race` in their own job.** That keeps the race detector's cost
+  (some 133 s and 168 s on the VM without coverage) for packages with no concurrent code under test.
+- **Turn the Go build cache on to win back the repeated compiles.** Refused by issue #627 and ADR 0040.
+
+## Consequences
+
+- The Test check's wall time is the slowest of the three jobs, not their sum.
+- A data race in a future helper of the two architecture packages goes unseen by CI. If one is ever
+  written, a scheduled race run of them would cover it.
+- `release.yml`'s Test job runs `make test`, which now leaves the two architecture packages out; its closed
+  schema (`check.ReleaseWorkflow`) pins that step as `make test`. The tagged commit has passed `test-arch`
+  on `main`, but the release's Node steps then serve no test of their own until the release runs
+  `make test-arch` too, a change to that schema and its tests.
+- `test/architecture/internal/check`'s CI readers follow the jobs: `CITestJobNode` reads `test-arch`, and
+  `DryRunVerifiesArchives` and the dry-run checks read `test-tools`.
