@@ -1250,6 +1250,11 @@ const (
 	// gate, whatever the gate's spelling.
 	auditFuzzLoopNext = "            n=$((n + 1))\n"
 
+	// auditFuzzStart is row 14's docker start after round 6 of issue #1016:
+	// docker start has no --sig-proxy flag, so the start is bounded with timeout
+	// -s KILL, whose SIGKILL ends the CLI at the deadline and still exits 124.
+	auditFuzzStart = `timeout -s KILL "$((secs + 120))s" docker start --attach "${cid}"`
+
 	// auditRuntimeState is row 11's read of the run container's exit state, under
 	// a timeout of its own: the post-run docker commands are no less hangable
 	// than the runs (L1).
@@ -1328,7 +1333,11 @@ const (
 		"            echo \"hostile-inventories tool-failed\" >> \"${results}/not-run.txt\"\n" +
 		"          fi\n"
 	auditFuzzEndRecord = "          if [ \"${ran_any}\" -eq 0 ]; then\n" +
-		"            echo \"fuzzing tool-failed\" >> \"${results}/not-run.txt\"\n" +
+		"            if [ \"${gated_out}\" -eq 1 ]; then\n" +
+		"              echo \"fuzzing timed-out\" >> \"${results}/not-run.txt\"\n" +
+		"            else\n" +
+		"              echo \"fuzzing tool-failed\" >> \"${results}/not-run.txt\"\n" +
+		"            fi\n" +
 		"          fi\n"
 
 	// auditHostileRunCreate, auditHostileRunStart, auditFuzzTargetCreate and
@@ -2153,7 +2162,7 @@ func auditFuzzGateAtLimit(t *testing.T, doc string, limit int) string {
 func auditFuzzLoopGate(t *testing.T, doc string) string {
 	t.Helper()
 
-	gate := regexp.MustCompile(`(?m)^[ \t]*if \[ "\$\(\(SECONDS \+ 1 \+ secs \+ 420\)\)" -ge [0-9]+ \]; then\n[ \t]+echo [^\n]*\n[ \t]+continue\n[ \t]*fi(?:\n|$)`)
+	gate := regexp.MustCompile(`(?m)^[ \t]*if \[ "\$\(\(SECONDS \+ 1 \+ secs \+ 420\)\)" -ge [0-9]+ \]; then\n[ \t]+gated_out=1\n[ \t]+echo [^\n]*\n[ \t]+continue\n[ \t]*fi(?:\n|$)`)
 	found := gate.FindAllString(doc, -1)
 	if len(found) != 1 {
 		t.Fatalf("the fixture holds %d row 14 time gates, want exactly once", len(found))
@@ -4920,7 +4929,7 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "row 14's start timeout of a variable the gate does not name",
-			workflow: mutate(t, acceptedWorkflow, `timeout "$((secs + 120))s" docker start`, `timeout "$((share_secs + 120))s" docker start`),
+			workflow: mutate(t, acceptedWorkflow, `timeout -s KILL "$((secs + 120))s" docker start`, `timeout -s KILL "$((share_secs + 120))s" docker start`),
 			wantIn:   "names share_secs, not its time gate's secs",
 		},
 		{
@@ -5149,6 +5158,181 @@ func TestAuditWorkflow(t *testing.T) {
 				"            secs=$((1500 / m))\n",
 				"            secs=$((1500 / m))\n            local run=\"${1:-}\" n m secs offset i\n"),
 			wantAll: []string{"time gate", "fuzz_plan"},
+		},
+
+		// Round 6 of issue #1016 (the reviewer's and auditor's findings): the
+		// start is bounded with timeout -s KILL, since docker start has no
+		// --sig-proxy flag; a call of a step function attached to a redirection,
+		// quoted or escaped is still a call; a function name bash accepts with a
+		// hyphen is a function; a trap runs step functions after the gate; and a
+		// declare, typeset or local -g in fuzz_plan's exempt body writes past the
+		// gate. A run the gate stopped every target of is recorded timed-out.
+		{
+			// A message that only quotes the start line in another rule's refusal
+			// names sig-proxy too, so the case wants a message that says the flag
+			// is no flag of docker start and is none of those other refusals.
+			name: "row 14's docker start with --sig-proxy=false",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzStart,
+				`timeout -s KILL "$((secs + 120))s" docker start --sig-proxy=false --attach "${cid}"`),
+			wantAll: []string{"--sig-proxy", "flag"},
+			wantNot: []string{"duration is no whole number", "runs docker start without its timeout", "runs no timeout"},
+		},
+		{
+			name: "row 14's docker start with a bare --sig-proxy",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzStart,
+				`timeout -s KILL "$((secs + 120))s" docker start --sig-proxy --attach "${cid}"`),
+			wantAll: []string{"--sig-proxy", "flag"},
+			wantNot: []string{"duration is no whole number", "runs docker start without its timeout", "runs no timeout"},
+		},
+		{
+			name: "row 14's docker start timeout without -s KILL",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzStart,
+				`timeout "$((secs + 120))s" docker start --attach "${cid}"`),
+			wantAll: []string{"KILL"},
+		},
+		{
+			name: "row 14's step-defined function called with its output redirected inside the gated loop",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          note() {\n            echo hi\n          }\n          fuzz_plan() {\n"),
+				auditFuzzLoopNext,
+				"            note>/dev/null\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "note"},
+		},
+		{
+			name: "row 14's step-defined function called with its input redirected inside the gated loop",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          note() {\n            echo hi\n          }\n          fuzz_plan() {\n"),
+				auditFuzzLoopNext,
+				"            note</dev/null\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "note"},
+		},
+		{
+			name: "row 14's step-defined function called single-quoted inside the gated loop",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          note() {\n            echo hi\n          }\n          fuzz_plan() {\n"),
+				auditFuzzLoopNext,
+				"            'note'\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "note"},
+		},
+		{
+			name: "row 14's step-defined function called double-quoted inside the gated loop",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          note() {\n            echo hi\n          }\n          fuzz_plan() {\n"),
+				auditFuzzLoopNext,
+				"            \"note\"\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "note"},
+		},
+		{
+			name: "row 14's step-defined function called escaped inside the gated loop",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          note() {\n            echo hi\n          }\n          fuzz_plan() {\n"),
+				auditFuzzLoopNext,
+				"            \\note\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "note"},
+		},
+		{
+			name: "row 14's fuzz_plan with a nested hyphenated function definition in its body",
+			workflow: mutate(t, acceptedWorkflow,
+				"            local -a targets=()\n",
+				"            local -a targets=()\n            helper-x() { secs=9000; }\n"),
+			wantAll: []string{"time gate", "fuzz_plan"},
+		},
+		{
+			name: "row 14's hyphenated step function writing the gate's seconds, called inside the gated loop",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          helper-x() {\n            secs=9000\n          }\n          fuzz_plan() {\n"),
+				auditFuzzLoopNext,
+				"            helper-x\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "helper-x"},
+		},
+		{
+			name: "row 14's step-defined function in function form, called inside the gated loop",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          function widen {\n            secs=9000\n          }\n          fuzz_plan() {\n"),
+				auditFuzzLoopNext,
+				"            widen\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "widen"},
+		},
+		{
+			name: "row 14's step-defined function with a spaced parenthesis form, called inside the gated loop",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          widen () {\n            secs=9000\n          }\n          fuzz_plan() {\n"),
+				auditFuzzLoopNext,
+				"            widen\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "widen"},
+		},
+		{
+			name: "row 14's one-line step-defined function called inside the gated loop",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          widen() { secs=9000; }\n          fuzz_plan() {\n"),
+				auditFuzzLoopNext,
+				"            widen\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "widen"},
+		},
+		{
+			name: "row 14's trap running fuzz_plan before the gated loop",
+			workflow: mutate(t, acceptedWorkflow,
+				"          while read -r action secs pkg name; do\n",
+				"          trap fuzz_plan DEBUG\n          while read -r action secs pkg name; do\n"),
+			wantAll: []string{"time gate", "fuzz_plan"},
+		},
+		{
+			name: "row 14's trap running a step-defined function before the gated loop",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          note() {\n            echo hi\n          }\n          fuzz_plan() {\n"),
+				"          while read -r action secs pkg name; do\n",
+				"          trap 'note' RETURN\n          while read -r action secs pkg name; do\n"),
+			wantAll: []string{"time gate", "note"},
+		},
+		{
+			name: "row 14's fuzz_plan declaring the gate's seconds global",
+			workflow: mutate(t, acceptedWorkflow,
+				"            local -a targets=()\n",
+				"            local -a targets=()\n            declare -g secs=99999\n"),
+			wantAll: []string{"time gate", "fuzz_plan"},
+		},
+		{
+			name: "row 14's fuzz_plan declaring the gate's seconds with a flag group containing g",
+			workflow: mutate(t, acceptedWorkflow,
+				"            local -a targets=()\n",
+				"            local -a targets=()\n            declare -gi secs=99999\n"),
+			wantAll: []string{"time gate", "fuzz_plan"},
+		},
+		{
+			name: "row 14's fuzz_plan typesetting the gate's seconds global",
+			workflow: mutate(t, acceptedWorkflow,
+				"            local -a targets=()\n",
+				"            local -a targets=()\n            typeset -g secs=99999\n"),
+			wantAll: []string{"time gate", "fuzz_plan"},
+		},
+		{
+			name: "row 14's fuzz_plan declaring the gate's seconds local and global",
+			workflow: mutate(t, acceptedWorkflow,
+				"            local -a targets=()\n",
+				"            local -a targets=()\n            local -g secs=99999\n"),
+			wantAll: []string{"time gate", "fuzz_plan"},
+		},
+		{
+			name: "row 14's gate branch not marking the run gated out",
+			workflow: mutate(t, acceptedWorkflow, fuzzGate,
+				strings.Replace(fuzzGate, "              gated_out=1\n", "", 1)),
+			wantAll: []string{"time gate", "gated_out"},
+		},
+		{
+			name: "row 14's gate-stopped run recorded as tool-failed",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzEndRecord,
+				strings.Replace(auditFuzzEndRecord, "fuzzing timed-out", "fuzzing tool-failed", 1)),
+			wantAll: []string{"time gate", "timed-out"},
 		},
 		{
 			// Round 5 of issue #1016 (the auditor's N1): a whole comment line

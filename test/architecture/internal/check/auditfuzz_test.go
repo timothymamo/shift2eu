@@ -561,12 +561,16 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 		}
 	})
 
-	t.Run("the docker start timeout is the planned seconds plus 120", func(t *testing.T) {
+	t.Run("the docker start timeout is the planned seconds plus 120 under -s KILL", func(t *testing.T) {
 		t.Parallel()
 
-		wantStart := `timeout "$((secs + 120))s" docker start --sig-proxy=false --attach "${cid}"`
+		wantStart := `timeout -s KILL "$((secs + 120))s" docker start --attach "${cid}"`
 		if !strings.Contains(script, wantStart) {
-			t.Errorf("the %q step holds no %q, want the start timeout derived from the planned seconds with --sig-proxy=false: with the proxy on, timeout's SIGTERM goes to the container's sh and the CLI may not end; with it off the CLI ends and the existing docker kill stops the container (issue #1016)", auditFuzzStepName, wantStart)
+			t.Errorf("the %q step holds no %q, want the start timeout derived from the planned seconds under -s KILL: docker start has no --sig-proxy flag, so SIGKILL ends the CLI at the deadline and the existing docker kill stops the container (issue #1016)", auditFuzzStepName, wantStart)
+		}
+
+		if strings.Contains(script, "--sig-proxy") {
+			t.Errorf("the %q step still holds --sig-proxy, want the start bounded with timeout -s KILL: docker start has no --sig-proxy flag (issue #1016)", auditFuzzStepName)
 		}
 	})
 
@@ -776,6 +780,56 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 					t.Errorf("the %q step's time gate %q at SECONDS=%d, secs=%d yielded %q, want %q: a target may start only while its fuzzing and the 420-second reserve end below 2640 seconds, 60 seconds under the step's 2700 seconds (issue #1016)", auditFuzzStepName, condition, tc.seconds, tc.secs, got, want)
 				}
 			})
+		}
+	})
+
+	t.Run("a run the time gate stopped every target of records fuzzing timed-out", func(t *testing.T) {
+		t.Parallel()
+
+		if !slices.Contains(trimmed, "gated_out=0") {
+			t.Errorf("the %q step holds no gated_out=0 before its target loop, want the flag the time gate sets when it stops a target, so the step's end records a fully gated run as fuzzing timed-out (issue #1016)", auditFuzzStepName)
+		}
+
+		gateIndex := -1
+		for i, line := range commands {
+			if strings.Contains(line, "SECONDS") && strings.Contains(line, "secs") &&
+				strings.Contains(line, "420") {
+				gateIndex = i
+
+				break
+			}
+		}
+
+		if gateIndex < 0 {
+			t.Fatalf("the %q step holds no time gate, want the gate that marks gated_out=1 when it stops a target (issue #1016)", auditFuzzStepName)
+		}
+
+		gatedSet := false
+
+		for i := gateIndex + 1; i < len(commands); i++ {
+			line := strings.TrimSpace(commands[i])
+			if line == "fi" || strings.HasPrefix(line, "fi ") || strings.HasPrefix(line, "fi;") {
+				break
+			}
+
+			if line == "gated_out=1" {
+				gatedSet = true
+			}
+		}
+
+		if !gatedSet {
+			t.Errorf("the %q step's time gate line %q does not set gated_out=1 in its then branch, want a run the gate stopped every target of recorded fuzzing timed-out rather than tool-failed (issue #1016)", auditFuzzStepName, strings.TrimSpace(commands[gateIndex]))
+		}
+
+		wantEnd := "          if [ \"${ran_any}\" -eq 0 ]; then\n" +
+			"            if [ \"${gated_out}\" -eq 1 ]; then\n" +
+			"              echo \"fuzzing timed-out\" >> \"${results}/not-run.txt\"\n" +
+			"            else\n" +
+			"              echo \"fuzzing tool-failed\" >> \"${results}/not-run.txt\"\n" +
+			"            fi\n" +
+			"          fi\n"
+		if !strings.Contains(script, wantEnd) {
+			t.Errorf("the %q step's end record differs from %q, want a run whose time gate stopped every target recorded fuzzing timed-out, and tool-failed only when no target ran for another reason (issue #1016)", auditFuzzStepName, wantEnd)
 		}
 	})
 
