@@ -5783,7 +5783,11 @@ func TestAuditWorkflow(t *testing.T) {
 			wantAll: []string{"PATH", "bin", "timeout", "writes timeout under the pinned bin"},
 		},
 		{
-			name: "the checks job's Download the Go modules step linking a program through an alias of the pinned bin",
+			// The refusal comes from the alias assignment line, which names the
+			// pinned bin; the ln -s line alone draws no message, because the scan
+			// does not read ${b}, an alias outside the textual rule (ADR 0040,
+			// "Where the bound ends").
+			name: "the checks job's Download the Go modules step assigning an alias of the pinned bin",
 			workflow: mutate(t, acceptedWorkflow, auditGoModulesRunHead,
 				auditGoModulesRunHead+"          b=\"${RUNNER_TEMP}/bin\"\n"+
 					"          ln -s /bin/true \"${b}/docker\"\n"),
@@ -5799,7 +5803,7 @@ func TestAuditWorkflow(t *testing.T) {
 			name: "the checks job's Download the Go modules step installing a program into the pinned bin",
 			workflow: mutate(t, acceptedWorkflow, auditGoModulesRunHead,
 				auditGoModulesRunHead+"          install -m 0755 \"${dl}/x\" \"${bin}/docker\"\n"),
-			wantAll: []string{"PATH", "bin", "docker"},
+			wantAll: []string{"PATH", "bin", "docker", "writes docker under the pinned bin"},
 		},
 		{
 			name: "the checks job's pinned bin changed to add a directory",

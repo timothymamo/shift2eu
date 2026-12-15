@@ -144,7 +144,7 @@ func auditBash(t *testing.T) string {
 
 // auditFuzzPlanBash finds the bash the step's script runs on, the PATH's bash,
 // and skips when it has no mapfile builtin: the Mac's /bin/bash is 3.2 and has
-// none, while the workflow runs the step on ubuntu-latest's bash.
+// none, while the workflow runs the step on ubuntu-24.04's bash.
 func auditFuzzPlanBash(t *testing.T) string {
 	t.Helper()
 
