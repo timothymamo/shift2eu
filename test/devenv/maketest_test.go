@@ -21,9 +21,40 @@ import (
 // testSummaryHeader is the line a failing make test prints before its summary, exactly (issue #253).
 const testSummaryHeader = "make test: failing packages and tests:"
 
-// goTestArgs are the arguments make test must keep handing go: the whole module, with the race detector, in a run
-// that caches nothing and may take longer than go's default test-binary timeout (Makefile, make test; issue #881).
-var goTestArgs = []string{"test", "-race", "-count=1", "-timeout", "20m", "./..."}
+// goTestFlags are the flags make test must keep handing go: with the race detector, in a run that caches nothing
+// and may take longer than go's default test-binary timeout (Makefile, make test; issue #881). make test hands go
+// the packages of ./... but the two architecture packages after them (issue #1010).
+var goTestFlags = []string{"test", "-race", "-count=1", "-timeout", "20m"}
+
+// fakeGoAllPackages are the packages the fake go lists for ./..., sorted as go list prints them: the two
+// architecture packages make test excludes and three packages it must hand go test (issue #1010).
+var (
+	fakeGoAllPackages = []string{
+		"github.com/timothymamo/shift2eu/cmd/shift2eu",
+		"github.com/timothymamo/shift2eu/internal/domain/catalog",
+		"github.com/timothymamo/shift2eu/test/architecture",
+		"github.com/timothymamo/shift2eu/test/architecture/internal/check",
+		"github.com/timothymamo/shift2eu/test/devenv",
+	}
+	fakeGoArchPackages = []string{
+		"github.com/timothymamo/shift2eu/test/architecture",
+		"github.com/timothymamo/shift2eu/test/architecture/internal/check",
+	}
+)
+
+// goTestArgs are the arguments make test must hand go: goTestFlags and every package the fake go lists but the two
+// architecture packages make test excludes, in the order go list prints them (issue #1010).
+func goTestArgs() []string {
+	args := slices.Clone(goTestFlags)
+
+	for _, pkg := range fakeGoAllPackages {
+		if !slices.Contains(fakeGoArchPackages, pkg) {
+			args = append(args, pkg)
+		}
+	}
+
+	return args
+}
 
 // failingGoTestOutput is what go test prints when one test in one package fails and the other packages pass: the
 // failing test's line and its detail, the bare FAIL go prints before the per-package lines, the failing package's
@@ -58,33 +89,52 @@ const timeoutGoTestOutput = "panic: test timed out after 1s\n" +
 const fakeGoRecordsTmpDir = `ls -A "$TMPDIR" > "$FAKE_GO_TMPDIR"
 `
 
-// fakeGoScript is the fake go the cases below put first on PATH: it appends its arguments to the file FAKE_GO_ARGV
-// names, prints the canned output of FAKE_GO_OUTPUT and exits with FAKE_GO_EXIT. The Makefile runs go in recipes
-// only, never at parse time, so the fake answers every call make test makes (issue #253).
-const fakeGoScript = `#!/bin/sh
-printf '%s\n' "$@" >> "$FAKE_GO_ARGV"
+// fakeGoListCase is the fake go's answer to make test's package list calls (issue #1010): go list ./... lists
+// fakeGoAllPackages and go list of the architecture packages lists fakeGoArchPackages, both one import path a line
+// as go list prints them, and succeeds without printing the canned test output. fakeGoOnPath fills in the
+// placeholders. Any go call that is no list call is a go test call and falls through to the rest of the script.
+const fakeGoListCase = `case "$1" in
+list)
+	case "$2" in
+	./...)
+		printf '%s\n' __ALL_PACKAGES__
+		;;
+	*)
+		printf '%s\n' __ARCH_PACKAGES__
+		;;
+	esac
+	exit 0
+	;;
+esac
+`
+
+// fakeGoTestPrefix is what every fake go below does for a go test call: it appends its arguments to the file
+// FAKE_GO_ARGV, records the entries in TMPDIR in FAKE_GO_TMPDIR, prints the canned output of FAKE_GO_OUTPUT and
+// then finishes with the script's own tail. The Makefile runs go in recipes only, never at parse time, so the
+// fake answers every go call make test makes (issue #253).
+const fakeGoTestPrefix = `#!/bin/sh
+` + fakeGoListCase + `printf '%s\n' "$@" >> "$FAKE_GO_ARGV"
 ` + fakeGoRecordsTmpDir + `cat "$FAKE_GO_OUTPUT"
-exit "$FAKE_GO_EXIT"
+`
+
+// fakeGoScript is the fake go the cases below put first on PATH: on a go test call it records its arguments in
+// FAKE_GO_ARGV, prints the canned output of FAKE_GO_OUTPUT and exits with FAKE_GO_EXIT; go list, which make test
+// runs to compute its package list, is answered by fakeGoListCase (issue #1010).
+const fakeGoScript = fakeGoTestPrefix + `exit "$FAKE_GO_EXIT"
 `
 
 // killingGoScript is a fake go that loses the exit status the recipe reads before that status exists: it prints
 // go's output and then kills the subshell make runs it in, which is its parent ($PPID), before the subshell writes
 // the status file. KILL catches no trap, and only that subshell dies: not make, not this process, so the recipe
 // shell goes on with a status file that stayed empty (issue #253).
-const killingGoScript = `#!/bin/sh
-printf '%s\n' "$@" >> "$FAKE_GO_ARGV"
-` + fakeGoRecordsTmpDir + `cat "$FAKE_GO_OUTPUT"
-kill -KILL "$PPID"
+const killingGoScript = fakeGoTestPrefix + `kill -KILL "$PPID"
 `
 
 // termingGoScript is a fake go that interrupts the run while go still runs: it prints go's output and then sends
 // TERM to the recipe's shell, the signal make test traps to exit 143 on. That shell is not $PPID - which is the
 // subshell the pipeline element `{ go; echo $? > status; }` runs in - but that subshell's parent, so the fake reads
 // the shell's pid from ps (issue #253).
-const termingGoScript = `#!/bin/sh
-printf '%s\n' "$@" >> "$FAKE_GO_ARGV"
-` + fakeGoRecordsTmpDir + `cat "$FAKE_GO_OUTPUT"
-kill -TERM "$(ps -o ppid= -p "$PPID" | tr -d ' ')"
+const termingGoScript = fakeGoTestPrefix + `kill -TERM "$(ps -o ppid= -p "$PPID" | tr -d ' ')"
 exit "$FAKE_GO_EXIT"
 `
 
@@ -241,8 +291,8 @@ func TestMakeTestReportsTheFailingPackageAndTest(t *testing.T) {
 			}
 
 			gotArgs := splitLines(readFileString(t, argvFile))
-			if diff := cmp.Diff(goTestArgs, gotArgs); diff != "" {
-				t.Errorf("make test does not hand go exactly go test -race -count=1 -timeout 20m ./... (-want +got):\n%s\nstdout:\n%s\nstderr:\n%s",
+			if diff := cmp.Diff(goTestArgs(), gotArgs); diff != "" {
+				t.Errorf("make test does not hand go exactly go test -race -count=1 -timeout 20m and every package of ./... but the architecture packages (issue #1010) (-want +got):\n%s\nstdout:\n%s\nstderr:\n%s",
 					diff, stdout, stderr)
 			}
 
@@ -301,10 +351,11 @@ func TestMakeTestReportsTheFailingPackageAndTest(t *testing.T) {
 	}
 }
 
-// fakeGoOnPath writes a fake go that runs script, a fake printing output and exiting with exitCode unless it does
-// more, into a bin directory of its own, and returns the environment that puts it first on PATH - ahead of the
-// machine's own go, so no case runs the real test suite - with the rest of the machine's tools behind it, plus the
-// file the fake records its arguments in. An empty script is fakeGoScript.
+// fakeGoOnPath writes a fake go that runs script, a fake answering go list with the fixed package list and
+// printing output and exiting with exitCode on go test unless it does more, into a bin directory of its own, and
+// returns the environment that puts it first on PATH - ahead of the machine's own go, so no case runs the real test
+// suite - with the rest of the machine's tools behind it, plus the file the fake records its go test arguments in.
+// An empty script is fakeGoScript.
 func fakeGoOnPath(t *testing.T, script, output string, exitCode int) (map[string]string, string) {
 	t.Helper()
 
@@ -317,6 +368,9 @@ func fakeGoOnPath(t *testing.T, script, output string, exitCode int) (map[string
 		script = fakeGoScript
 	}
 
+	script = strings.ReplaceAll(script, "__ALL_PACKAGES__", quotedPackages(fakeGoAllPackages))
+	script = strings.ReplaceAll(script, "__ARCH_PACKAGES__", quotedPackages(fakeGoArchPackages))
+
 	writeFileMode(t, filepath.Join(binDir, "go"), []byte(script), 0o700)
 	writeFileMode(t, outputFile, []byte(output), 0o600)
 
@@ -327,6 +381,16 @@ func fakeGoOnPath(t *testing.T, script, output string, exitCode int) (map[string
 		"FAKE_GO_EXIT":   strconv.Itoa(exitCode),
 		"FAKE_GO_TMPDIR": filepath.Join(dir, "tmpdir"),
 	}, argvFile
+}
+
+// quotedPackages returns packages as single-quoted words separated by spaces, for the fake go's printf.
+func quotedPackages(packages []string) string {
+	quoted := make([]string, len(packages))
+	for i, pkg := range packages {
+		quoted[i] = "'" + pkg + "'"
+	}
+
+	return strings.Join(quoted, " ")
 }
 
 // dirEntries returns the names in dir, failing the test when it cannot be read.
