@@ -5389,7 +5389,8 @@ func (b *stepBound) gated(header string, g timeGate, round int, roundParts []str
 // for v in). The scan is textual: it sees a name only where a line spells it,
 // so an indirect spelling (a nameref, a dynamically built name,
 // eval "$cmd") is outside it. The loop's own header, while read -r ... v ...,
-// is not in the body and stays allowed.
+// is not in the body and stays allowed; the rest of the step outside the body,
+// its functions included, is gateOutside's (round 4).
 func (a *auditReader) gate(body []string, path, header string) (timeGate, bool) {
 	joined := strings.Join(body, "\n")
 
@@ -5447,6 +5448,67 @@ func (a *auditReader) gate(body []string, path, header string) (timeGate, bool) 
 	return g, true
 }
 
+// gatedLoop is a loop a time gate stops: its header's and its done's indexes
+// in the step's logical lines, its header and its gate's variable.
+type gatedLoop struct {
+	start, end int
+	header     string
+	v          string
+}
+
+// gateOutside holds the gate's variable fixed outside the loop's body (round 4
+// of issue #1016, the reviewer's F2): gate scans the body alone, so a shell
+// function the step defines could write the variable and a call to it, in the
+// body before the gate or past it, leave no spelling of it there. A line of
+// the step outside the loop, a function's body included, may name the
+// variable only as a plain read, ${<name>}; any other mention is refused. The
+// exemptions are the loop's own header, while read -r ... v ..., and the body
+// of a function that declares the name local (fuzz_plan's local ... secs ...),
+// whose writes stay within its own call. Like gate, the scan is textual.
+func (a *auditReader) gateOutside(lines []string, l gatedLoop, path string) {
+	names := namesBeyondRead(l.v, false)
+
+	for i := 0; i < len(lines); i++ {
+		if i >= l.start && i <= l.end {
+			continue
+		}
+
+		if auditFunctionStart.MatchString(lines[i]) {
+			end := functionEnd(lines, i)
+			if declaresLocal(lines[i+1:min(end, len(lines))], l.v) {
+				i = end
+
+				continue
+			}
+		}
+
+		if names(lines[i]) {
+			a.r.fail(`%s runs the loop %q with a time gate on %s, and names %s outside that loop other than by ${%s} (%q): `+
+				`a function the step defines, called before the time gate or past it, could set %s, which the gate bounds as the plan line gave it; `+
+				`only a function that declares %s local may name it (issue #1016, ADR 0040)`,
+				path, l.header, l.v, l.v, l.v, strings.TrimSpace(lines[i]), l.v, l.v)
+		}
+	}
+}
+
+// declaresLocal reports whether a shell function's body declares name local
+// on one of its local lines.
+func declaresLocal(body []string, name string) bool {
+	for _, line := range body {
+		if !auditLocalLine.MatchString(line) {
+			continue
+		}
+
+		for _, f := range strings.Fields(line)[1:] {
+			if n, _, _ := strings.Cut(f, "="); n == name {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
 // auditGateHead matches a time gate's first line alone (auditGate matches the
 // gate whole): the one line of a gated step that may name SECONDS other than
 // by ${SECONDS}.
@@ -5460,9 +5522,12 @@ var auditGateHead = mustCompile(`^[ \t]*if \[ "\$\(\(SECONDS \+ 1 \+ [a-z_]+ \+ 
 // of the step may name SECONDS only as a plain read, ${SECONDS} (a budget's
 // line is one), or as a time gate's first line; any other mention is refused,
 // whatever its spelling (SECONDS=0, SECONDS=$((SECONDS - 600)), (( SECONDS = 0 )),
-// let, printf -v, read, declare, unset), a comment included. The scan is
-// textual: it sees SECONDS only where a line spells it, so an indirect
-// spelling (a nameref, a dynamically built name, eval "$cmd") is outside it.
+// let, printf -v, read, declare, unset). fit runs on the step's code without
+// its whole comment lines (withoutComments), so a comment line naming SECONDS
+// is not seen here; a trailing comment is refused by the run check on its own.
+// The scan is textual: it sees SECONDS only where a logical line spells it,
+// so an indirect spelling (a nameref, a dynamically built name, eval "$cmd")
+// is outside it.
 func (a *auditReader) gateSeconds(lines []string, path string) {
 	names := namesBeyondRead("SECONDS", false)
 
@@ -5557,6 +5622,9 @@ func (a *auditReader) fit(code, path string, minutes int) {
 	// other gated timeout is refused below.
 	gated := map[int]bool{}
 
+	// loops are the loops a time gate stops, which gateOutside holds.
+	var loops []gatedLoop
+
 	for i := 0; i < len(lines); i++ {
 		switch {
 		case auditFunctionStart.MatchString(lines[i]):
@@ -5598,6 +5666,8 @@ func (a *auditReader) fit(code, path string, minutes int) {
 			}
 
 			if g, ok := a.gate(body, path, header); ok {
+				loops = append(loops, gatedLoop{start: start, end: end, header: header, v: g.v})
+
 				a.innerLoops(body, path, header)
 
 				for j, line := range body {
@@ -5645,6 +5715,10 @@ func (a *auditReader) fit(code, path string, minutes int) {
 
 	if bound.timeGated {
 		a.gateSeconds(lines, path)
+	}
+
+	for _, l := range loops {
+		a.gateOutside(lines, l, path)
 	}
 
 	switch {
@@ -5939,7 +6013,11 @@ func dockerSpelled(cmd string) string {
 }
 
 // logicalLines returns the script's lines with every \ continuation joined
-// onto the line it continues.
+// onto the line it continues as bash joins it: the backslash-newline is
+// removed outright and nothing takes its place (round 4 of issue #1016, the
+// auditor's F1), so SECO\ and NDS=0 read SECONDS=0, as bash runs them. An
+// ordinary continuation keeps its separator from the blank before the
+// backslash or the next line's indentation.
 func logicalLines(code string) []string {
 	var out []string
 
@@ -5947,7 +6025,7 @@ func logicalLines(code string) []string {
 
 	for _, line := range strings.Split(code, "\n") {
 		if body, ok := strings.CutSuffix(line, `\`); ok {
-			cur += body + " "
+			cur += body
 
 			continue
 		}
