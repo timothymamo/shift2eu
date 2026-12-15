@@ -36,8 +36,8 @@ name: Infra tools
 # merge commit changes nothing under infra/, dev/tofu.sh, dev/infra-lock-compare.sh, this file or the
 # decision script, and every later step is guarded by it, so the job then passes without downloading
 # anything. It fails closed: any other case, a push, the schedule or a missing output, runs the check. The
-# step's shell runs with -f, so infra/* reaches the script as a pattern, not as the checkout's files. The
-# push: paths list the same paths.
+# step single-quotes every pattern argument, so infra/* reaches the script as a pattern, not as the files it
+# matches. The push: paths list the same paths.
 on:
   push:
     branches: [main]
