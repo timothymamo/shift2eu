@@ -1290,8 +1290,8 @@ jobs:
               echo "fuzzing: a plan line of an unexpected shape was not run" >> "${results}/limits.txt"
               continue
             fi
-            # The time gate (issue #1016): a target starts only while SECONDS + 1 + secs + 420 < 2640, so
-            # its fuzzing, the 420 seconds of its own timeouts and the image's removal end by 2639 seconds,
+            # The time gate (issue #1016): a target starts only while the step's time, plus 1, its planned
+            # seconds and 420, stays below 2640, so its fuzzing, the 420 seconds of its own timeouts and the image's removal end by 2639 seconds,
             # 61 under the step's 45 minutes: the margin covers what no timeout counts (the discovery, go
             # env, fuzz_plan, the echoes, each timeout's latency). The targets it did not reach are recorded.
             if [ "$((SECONDS + 1 + secs + 420))" -ge 2640 ]; then

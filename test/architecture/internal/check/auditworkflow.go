@@ -5379,12 +5379,17 @@ func (b *stepBound) gated(header string, g timeGate, round int, roundParts []str
 // (issue #1016). The gate holds the round whole only when nothing it does not
 // see happens: the body holds one gate, before every timeout of the round, the
 // round runs at most one gated timeout and it names the gate's variable, and
-// nothing can change that variable or SECONDS past the gate. Each break of
+// nothing can change that variable anywhere in the body, nor SECONDS anywhere
+// in the step (gateSeconds, which fit runs over the whole step). Each break of
 // that is refused. The last is held fail-closed (round 2, the reviewer's
-// finding 1): past the gate, a line may name either only as a plain read,
-// ${<name>}, or, for the gate's variable, in the round's gated timeout; any
-// other mention is refused, whatever its spelling ((( v = 1 )), let, eval,
-// printf -v, read, declare, for v in, SECONDS=0 and any spelling to come).
+// finding 1; round 3, the auditor's L1): a line of the body other than the
+// gate may name the gate's variable only as a plain read, ${<name>}, or in the
+// round's gated timeout; any other mention is refused, before the gate or past
+// it, whatever its spelling ((( v = 1 )), v=1, let, printf -v, read, declare,
+// for v in). The scan is textual: it sees a name only where a line spells it,
+// so an indirect spelling (a nameref, a dynamically built name,
+// eval "$cmd") is outside it. The loop's own header, while read -r ... v ...,
+// is not in the body and stays allowed.
 func (a *auditReader) gate(body []string, path, header string) (timeGate, bool) {
 	joined := strings.Join(body, "\n")
 
@@ -5405,20 +5410,19 @@ func (a *auditReader) gate(body []string, path, header string) (timeGate, bool) 
 
 	gatedRuns := 0
 
-	names := map[string]func(string) bool{
-		g.v:       pastGateNames(g.v, true),
-		"SECONDS": pastGateNames("SECONDS", false),
-	}
+	names := namesBeyondRead(g.v, true)
 
 	for j, line := range body {
-		if j > at {
-			for _, name := range []string{g.v, "SECONDS"} {
-				if names[name](line) {
-					a.r.fail(`%s runs the loop %q, which sets %s past its time gate, or names it other than by ${%s} or its gated timeout (%q): `+
-						`the gate bounds the seconds it read when it ran, so a later value could outrun it (issue #1016, ADR 0040)`,
-						path, header, name, name, strings.TrimSpace(line))
-				}
-			}
+		if j > at && names(line) {
+			a.r.fail(`%s runs the loop %q, which sets %s past its time gate, or names it other than by ${%s} or its gated timeout (%q): `+
+				`the gate bounds the seconds it read when it ran, so a later value could outrun it (issue #1016, ADR 0040)`,
+				path, header, g.v, g.v, strings.TrimSpace(line))
+		}
+
+		if j < at && names(line) {
+			a.r.fail(`%s runs the loop %q, which sets %s before its time gate, or names it there other than by ${%s} (%q): `+
+				`the time gate bounds the round by the seconds the plan line gave, which the line's guard checked, so a value set past the guard could outrun the step (issue #1016, ADR 0040)`,
+				path, header, g.v, g.v, strings.TrimSpace(line))
 		}
 
 		if _, p := lineTimeouts(line); len(p) > 0 && j < at {
@@ -5443,12 +5447,43 @@ func (a *auditReader) gate(body []string, path, header string) (timeGate, bool) 
 	return g, true
 }
 
-// pastGateNames returns the test gate applies past its time gate to the
-// shell variable name: whether a line names it other than by a plain read,
-// ${name}, or, when gated, in a gated timeout of it. What is left once those
-// are taken out may assign it, under any spelling, so it is refused (round 2
-// of issue #1016).
-func pastGateNames(name string, gated bool) func(line string) bool {
+// auditGateHead matches a time gate's first line alone (auditGate matches the
+// gate whole): the one line of a gated step that may name SECONDS other than
+// by ${SECONDS}.
+var auditGateHead = mustCompile(`^[ \t]*if \[ "\$\(\(SECONDS \+ 1 \+ [a-z_]+ \+ [0-9]+\)\)" -ge [0-9]+ \]; then$`)
+
+// gateSeconds holds SECONDS fixed in a step that holds a loop's time gate
+// (issue #1016, round 3, the auditor's L1): the gate measures the step's time
+// by SECONDS, so a write to it anywhere in the step, before the loop, in its
+// body before the gate or past it, would let the gate measure from the write
+// and the targets run past the step's timeout-minutes. It fails closed: a line
+// of the step may name SECONDS only as a plain read, ${SECONDS} (a budget's
+// line is one), or as a time gate's first line; any other mention is refused,
+// whatever its spelling (SECONDS=0, SECONDS=$((SECONDS - 600)), (( SECONDS = 0 )),
+// let, printf -v, read, declare, unset), a comment included. The scan is
+// textual: it sees SECONDS only where a line spells it, so an indirect
+// spelling (a nameref, a dynamically built name, eval "$cmd") is outside it.
+func (a *auditReader) gateSeconds(lines []string, path string) {
+	names := namesBeyondRead("SECONDS", false)
+
+	for _, line := range lines {
+		if auditGateHead.MatchString(line) || !names(line) {
+			continue
+		}
+
+		a.r.fail(`%s holds a loop's time gate and names SECONDS other than by ${SECONDS} or in that gate (%q): `+
+			`the gate reads the step's time from SECONDS, so a write to it anywhere in the step, before or past its time gate, `+
+			`lets the gate measure from the write and the targets run past the step's timeout-minutes (issue #1016, ADR 0040)`,
+			path, strings.TrimSpace(line))
+	}
+}
+
+// namesBeyondRead returns the test gate and gateSeconds apply to the shell
+// variable name: whether a line names it, textually, other than by a plain
+// read, ${name}, or, when gated, in a gated timeout of it. What is left once
+// those are taken out may assign it, under any spelling, so it is refused
+// (rounds 2 and 3 of issue #1016).
+func namesBeyondRead(name string, gated bool) func(line string) bool {
 	q := regexp.QuoteMeta(name)
 	read := mustCompile(`\$\{` + q + `\}`)
 	timeout := mustCompile(`timeout "\$\(\(` + q + ` \+ [0-9]+\)\)s"`)
@@ -5606,6 +5641,10 @@ func (a *auditReader) fit(code, path string, minutes int) {
 				`so the step's own timeouts could outrun its timeout-minutes, which ends the job before the encrypt step (issue #1016, ADR 0040)`,
 				path, strings.TrimSpace(line))
 		}
+	}
+
+	if bound.timeGated {
+		a.gateSeconds(lines, path)
 	}
 
 	switch {
