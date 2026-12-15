@@ -110,6 +110,11 @@ type auditStep struct {
 	// other line, a comment included, is refused (issue #627, round 2's audit
 	// and review), so no spelling a deny list misses settles anything in it.
 	script []string
+	// verbatim, when not "", is the step's script as code, pinned verbatim:
+	// its comment lines and blank lines aside, any other line, or any line
+	// changed, missing or added, is refused (round 8 of issue #1016,
+	// verbatimScript). Unlike script, its comments may change freely.
+	verbatim string
 	// check is the coverage ID of a step that reads the release's files or
 	// its image (rows 7, 8, 9, 11 and 13, review round D of PR 5c): every
 	// command of auditBounded it runs is under a timeout and records its
@@ -548,11 +553,14 @@ var (
 	fuzzRotation = command(wholeLine(`echo "fuzzing: ${pkg} ${name} not run this run, left out by the rotation of the shared budget across more than five targets" >> "${results}/limits.txt"`),
 		`echo "fuzzing: ${pkg} ${name} not run this run, left out by the rotation of the shared budget across more than five targets" >> "${results}/limits.txt", on a line of its own: every target the rotation leaves out is named in the limits (issue #1016)`)
 	// The gate's branch sets gated_out=1 (round 6, the auditor's L2), so that a
-	// run whose every target the gate stopped is recorded timed-out.
-	fuzzGate = command(`(?m)^[ \t]*`+regexp.QuoteMeta(`if [ "$((SECONDS + 1 + secs + 420))" -ge 2640 ]; then`)+
+	// run whose every target the gate stopped is recorded timed-out. Its
+	// reserve is 480 seconds since round 8: the create (120), the start's
+	// overhead past its fuzzing (120), the state's inspect (60), the kill
+	// (60), the rm (60) and the image's removal after the loop (60).
+	fuzzGate = command(`(?m)^[ \t]*`+regexp.QuoteMeta(`if [ "$((SECONDS + 1 + secs + 480))" -ge 2640 ]; then`)+
 		`\n[ \t]+gated_out=1\n[ \t]+`+regexp.QuoteMeta(`echo "fuzzing: the step's 45 minutes ran out before ${pkg} ${name}" >> "${results}/limits.txt"`)+`\n[ \t]+continue\n[ \t]*fi$`,
-		`the target loop's time gate: if [ "$((SECONDS + 1 + secs + 420))" -ge 2640 ]; then, gated_out=1, echo "fuzzing: the step's 45 minutes ran out before ${pkg} ${name}" >> "${results}/limits.txt", continue and fi, `+
-			`each on a line of its own: a target starts only when its fuzzing and the 420 seconds of its create, start overhead, kill, rm and the image's removal end by 2639 seconds, `+
+		`the target loop's time gate: if [ "$((SECONDS + 1 + secs + 480))" -ge 2640 ]; then, gated_out=1, echo "fuzzing: the step's 45 minutes ran out before ${pkg} ${name}" >> "${results}/limits.txt", continue and fi, `+
+			`each on a line of its own: a target starts only when its fuzzing and the 480 seconds of its create, start overhead, inspect, kill, rm and the image's removal end by 2639 seconds, `+
 			`61 under the step's 45 minutes, a margin for what no timeout counts, and a run the gate stopped every target of is recorded timed-out (issue #1016)`)
 	// timeout -s KILL (round 6, the reviewer's finding): docker start has no
 	// --sig-proxy flag, and with --attach and no TTY the CLI forwards
@@ -565,21 +573,23 @@ var (
 	fuzzStart = command(`(?m)^[ \t]*`+regexp.QuoteMeta(`t0="${SECONDS}"`)+`\n[ \t]*`+regexp.QuoteMeta(`timeout -s KILL "$((secs + 120))s" docker start --attach "${cid}" `)+`[^\n]* \|\| rc=\$\?$`,
 		`t0="${SECONDS}", then on the next line timeout -s KILL "$((secs + 120))s" docker start --attach "${cid}" ... || rc=$?: the target's run ends 120 seconds past its planned fuzzing, `+
 			`SIGKILL ends the CLI, which would forward a SIGTERM to the container's sh, and t0 is the start's clock, which tells a timeout's 137 from an OOM kill's (issue #1016)`)
-	// fuzzStartTimeout is the start's timeout branch (round 7): rc 124, or
-	// rc 137 at or past the start's deadline, since GNU timeout -s KILL exits
-	// 137 when it kills.
+	// fuzzStartTimeout is the start's timeout branch (rounds 7 and 8): no OOM
+	// kill, and rc 124, or rc 137 at or past the start's deadline, since GNU
+	// timeout -s KILL exits 137 when it kills.
 	fuzzStartTimeout = command(wholeLine(auditFuzzStartTimeout),
 		auditFuzzStartTimeout+`, on a line of its own: GNU timeout -s KILL exits 137, not 124, when its SIGKILL ends the start, and an OOM kill exits 137 too, `+
-			`so a 137 is the timeout only when SECONDS - t0 reached the start's deadline, and the timeout's docker kill and limits line follow (issue #1016)`)
+			`so a 137 is the timeout only when SECONDS - t0 reached the start's deadline, an OOM kill the container's state records is never one, `+
+			`and the timeout's docker kill and limits line follow (issue #1016)`)
 	fuzzGatedOut = command(wholeLine(`gated_out=0`),
 		`gated_out=0, on a line of its own, before the target loop: the flag the time gate sets when it stops a target, so that a run the gate stopped every target of is recorded timed-out (issue #1016)`)
 	// fuzzToolFailed, fuzzCreateGuard and fuzzPlanFailed are round 7's
-	// records: a create or docker's own start that failed sets tool_failed=1,
+	// records: a create that failed or a container that never started (round
+	// 8, from its state) sets tool_failed=1,
 	// so that a run with no target that ran is timed-out only when the gate
 	// alone stopped them, and a failed plan empties the plan file, so that the
 	// target loop runs no target of it.
 	fuzzToolFailed = command(wholeLine(`tool_failed=0`),
-		`tool_failed=0, on a line of its own, before the target loop: the flag a failed create or docker start sets, so that a run with no target that ran is recorded tool-failed, not timed-out, when a tool failed (issue #1016)`)
+		`tool_failed=0, on a line of its own, before the target loop: the flag a failed create or a container that never started sets, so that a run with no target that ran is recorded tool-failed, not timed-out, when a tool failed (issue #1016)`)
 	fuzzCreateGuard = command(`(?m)^[ \t]*`+regexp.QuoteMeta(auditRCGuard)+`\n`+wholeLines(`tool_failed=1`, `continue`, `fi`)+`$`,
 		`the failed create's guard, each on a line of its own: if [ "${rc}" -ne 0 ]; then, tool_failed=1, continue and fi: a target whose create failed never ran, `+
 			`and the tool's failure makes the step's end record tool-failed rather than timed-out (issue #1016)`)
@@ -2169,11 +2179,14 @@ var auditJobs = []auditJob{
 				name: "Fuzz the committed Fuzz targets",
 				// Its staging reads the tree, the module cache and the Go image
 				// (review round I of PR 5c, M2): bounded like row 13's, and its
-				// loop stopped by a budget.
-				check:  "fuzzing",
-				budget: true,
-				parts:  true,
-				env:    []auditRead{{key: "GOFLAGS", value: "-mod=readonly"}, {key: "GOPROXY", value: "off"}},
+				// loop stopped by a budget. Its script is pinned verbatim, comments
+				// aside (round 8 of issue #1016): the pin is the bound, and its
+				// runs, order, gate and records checks are defence in depth.
+				check:    "fuzzing",
+				budget:   true,
+				parts:    true,
+				verbatim: auditFuzzScript,
+				env:      []auditRead{{key: "GOFLAGS", value: "-mod=readonly"}, {key: "GOPROXY", value: "off"}},
 				envMatch: []auditEnvMatch{{
 					key: "GO_IMAGE", re: goImageDigest,
 					want: `a tag and its @sha256:<64 hex> digest, so the image is the one Renovate pinned`,
@@ -4387,6 +4400,10 @@ func (a *auditReader) run(e yamlread.Entry, path string, want *auditStep, env []
 		a.pinnedScript(e.Num+1, path, lines, want.script)
 	}
 
+	if want.verbatim != "" {
+		a.verbatimScript(e.Num+1, path, lines, want.verbatim)
+	}
+
 	// A comment line is no command: a guard commented out is a guard
 	// missing, and a commented copy stands in for no command in order.
 	code := withoutComments(lines)
@@ -4861,7 +4878,7 @@ func (a *auditReader) partEndRecord(lines []string, inLoop []bool, from int, rec
 			trim(i+3) == "else" && trim(i+4) == record && trim(i+5) == "fi" && trim(i+6) == "fi" {
 			if cond != auditGatedNoToolFailure {
 				a.r.fail(`%s records a run its time gate stopped every target of under %q, want %s: gated_out is 1 when the gate stopped a target, `+
-					`and tool_failed is 1 when a create or docker's own start failed, so a run with no target that ran is timed-out only when no tool failed, `+
+					`and tool_failed is 1 when a create failed or a container never started, so a run with no target that ran is timed-out only when no tool failed, `+
 					`and tool-failed otherwise (issue #1016)`, path, cond, auditGatedNoToolFailure)
 			}
 
@@ -4890,8 +4907,9 @@ const (
 // after the exit of a run or target that started (whatever its exit), and
 // never after a container's create before the next part's exit, since a run
 // whose create failed never started, and is no part of the check that ran.
-// Round 7 of issue #1016 takes one more shape after a start's exit: docker's
-// own failure to start, rc 125, branched on first (startOutcome).
+// Round 8 of issue #1016 takes one more shape after a start's exit: the
+// container's state read by docker inspect, and a target that never started
+// branched on first (startOutcome).
 func (a *auditReader) ranAfterExit(lines []string, i int, inLoop bool, path, check string) {
 	if !inLoop || !auditPartExit.MatchString(lines[i]) {
 		return
@@ -4920,7 +4938,7 @@ func (a *auditReader) ranAfterExit(lines []string, i int, inLoop bool, path, che
 
 	switch {
 	case next == "ran_any=1":
-	case auditStartBranch.MatchString(next):
+	case auditStateInspect.MatchString(next):
 		a.startOutcome(lines, i+1, path, exit, check)
 	default:
 		a.r.fail(`%s records a part's exit (%q) inside its loop without ran_any=1 on the line right after it: a part that ran, whatever its exit, is a result of %s, `+
@@ -4928,36 +4946,69 @@ func (a *auditReader) ranAfterExit(lines []string, i int, inLoop bool, path, che
 	}
 }
 
-// auditStartBranch is an if on the start's exit code, the line a start's
-// outcome (startOutcome) opens with.
-var auditStartBranch = mustCompile(`^if \[ "\$\{rc\}" -eq [0-9]+ \]; then$`)
+// auditStateInspect is a docker inspect into a part's .state file, the line a
+// start's outcome (startOutcome) opens with (round 8 of issue #1016); its
+// timeout is dockerRuns'.
+var auditStateInspect = mustCompile(`(?:^|\s)docker inspect .*> "[^"\n]*\.state"`)
 
-// startOutcome holds the if on lines[i], right after a start's exit, to the
-// one shape that branches on it (round 7 of issue #1016), each on a line of
-// its own: if [ "${rc}" -eq 125 ]; then, limits lines, tool_failed=1, else,
-// ran_any=1 first, and fi. 125 is docker's own failure to start: no fuzzing
-// ran, so it is a tool failure and no run; every other exit ran the target.
+// The lines of a start's outcome after its state's inspect (round 8 of issue
+// #1016): the state read into started and oom, and the branch on a container
+// that never started, whose StartedAt is empty or Go's zero time.
+const (
+	auditStateRead    = `read -r started oom < "${out}/targets/${n}-${name}.state" || true`
+	auditNeverStarted = `if [ -z "${started}" ] || [ "${started}" = "0001-01-01T00:00:00Z" ]; then`
+	auditStartFailed  = `docker start failed`
+)
+
+// startOutcome holds the start's outcome from lines[i], the inspect of the
+// container's state right after a start's exit, to its one shape (round 8 of
+// issue #1016), each on a line of its own: the inspect, started="", oom="",
+// the state's read (auditStateRead), the never-started branch
+// (auditNeverStarted) holding limits lines, one of them its "docker start
+// failed" line, and tool_failed=1, else, ran_any=1 first, and fi. docker
+// start exits 1, not 125, when docker cannot start the container, so its exit
+// cannot tell that from a finding: a container that never started ran no
+// fuzzing, a tool failure and no run, while every other one ran the target,
+// whatever its exit.
 func (a *auditReader) startOutcome(lines []string, i int, path, exit, check string) {
-	els, fi := ifBlock(lines, i)
+	trim := func(j int) string {
+		if j < len(lines) {
+			return strings.TrimSpace(lines[j])
+		}
 
-	ok := strings.TrimSpace(lines[i]) == `if [ "${rc}" -eq 125 ]; then` && els > i && fi > els+1 &&
-		strings.TrimSpace(lines[els+1]) == "ran_any=1"
+		return ""
+	}
 
-	flagged := false
+	at := i + 4
+	ok := trim(i+1) == `started=""` && trim(i+2) == `oom=""` && trim(i+3) == auditStateRead && trim(at) == auditNeverStarted
 
-	for j := i + 1; ok && j < els; j++ {
-		switch l := strings.TrimSpace(lines[j]); {
+	els := -1
+	if ok {
+		var fi int
+
+		els, fi = ifBlock(lines, at)
+		ok = els > at && fi > els+1 && trim(els+1) == "ran_any=1"
+	}
+
+	flagged, named := false, false
+
+	for j := at + 1; ok && j < els; j++ {
+		switch l := trim(j); {
 		case l == "tool_failed=1":
 			flagged = true
-		case !auditStepEndMessage.MatchString(l):
+		case auditStepEndMessage.MatchString(l):
+			named = named || strings.Contains(l, auditStartFailed)
+		default:
 			ok = false
 		}
 	}
 
-	if !ok || !flagged {
-		a.r.fail(`%s records a start's exit (%q) and branches on %q, want, each on a line of its own: if [ "${rc}" -eq 125 ]; then, its limits line, tool_failed=1, else, `+
-			`ran_any=1 first, and fi: 125 is docker's own failure to start, which ran no part of %s and is a tool failure, while any other exit ran the part, `+
-			`so that the check is recorded as not run only when no part ran, and tool-failed when a tool failed (issue #1016)`, path, exit, strings.TrimSpace(lines[i]), check)
+	if !ok || !flagged || !named {
+		a.r.fail(`%s records a start's exit (%q) and reads the container's state (%q) without the start outcome it decides, want, each on a line of its own: `+
+			`started="", oom="", %s, %s, its "%s" limits line, tool_failed=1, else, ran_any=1 first, and fi: docker start exits 1, not 125, when docker cannot start the container, `+
+			`so a container whose StartedAt is empty or the zero time never started, ran no part of %s and is a tool failure with its "%s" limits line, `+
+			`while any other ran the part, whatever its exit, so that the check is recorded as not run only when no part ran, and tool-failed when a tool failed (issue #1016)`,
+			path, exit, trim(i), auditStateRead, auditNeverStarted, auditStartFailed, check, auditStartFailed)
 	}
 }
 
@@ -5676,12 +5727,13 @@ const auditGatedLoopHeader = "while read -r action secs pkg name; do"
 // reads (issue #1016).
 const auditGatePlanner = "fuzz_plan"
 
-// auditFuzzStartTimeout is row 14's start timeout branch whole (round 7 of
-// issue #1016): GNU timeout -s KILL exits 137 when its SIGKILL ends the
+// auditFuzzStartTimeout is row 14's start timeout branch whole (rounds 7 and 8
+// of issue #1016): GNU timeout -s KILL exits 137 when its SIGKILL ends the
 // start, as an OOM kill does, so 137 is the timeout only when the start's
-// clock, t0, reached its deadline. It reads the gate's variable and SECONDS
-// and writes neither, so gate and gateSeconds take it, in this spelling alone.
-const auditFuzzStartTimeout = `if [ "${rc}" -eq 124 ] || { [ "${rc}" -eq 137 ] && [ "$((SECONDS - t0))" -ge "$((secs + 120))" ]; }; then`
+// clock, t0, reached its deadline, and a target the container's state records
+// as OOM-killed is never one. It reads the gate's variable and SECONDS and
+// writes neither, so gate and gateSeconds take it, in this spelling alone.
+const auditFuzzStartTimeout = `if [ "${oom}" != "true" ] && { [ "${rc}" -eq 124 ] || { [ "${rc}" -eq 137 ] && [ "$((SECONDS - t0))" -ge "$((secs + 120))" ]; }; }; then`
 
 // unquoted returns line with its quotes and backslashes taken out (round 7 of
 // issue #1016): \trap, 'trap' and "trap" all run trap, so the check compares
@@ -5808,7 +5860,8 @@ func (a *auditReader) gateOutside(lines []string, l gatedLoop, path string) {
 			if calls.MatchString(line) || calls.MatchString(unquoted(line)) {
 				a.r.fail(`%s runs the loop %q, which calls the step's function %s inside its time-gated loop (%q): `+
 					`a function the step defines could set %s past the time gate, which bounds the round by the seconds the plan line gave it, `+
-					`so the loop calls none (issue #1016, ADR 0040)`,
+					`so the loop calls none; the check reads definitions and calls wide, failing closed, so the name or the call may come from text inside a string, `+
+					`such as a message holding a word() or a quoted ;, which is refused too: reword that text (issue #1016, ADR 0040)`,
 					path, l.header, f, strings.TrimSpace(line), l.v)
 			}
 		}
