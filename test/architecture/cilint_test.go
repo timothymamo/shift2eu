@@ -1660,11 +1660,3 @@ func ciJobsRunningTestLint(t *testing.T, jobs map[string][]ciLine) []string {
 
 	return ids
 }
-
-// ciActionRef returns the action and its commit from a uses: value, dropping a
-// trailing version comment.
-func ciActionRef(uses string) string {
-	ref, _, _ := strings.Cut(strings.TrimSpace(uses), " ")
-
-	return strings.TrimSpace(ref)
-}
