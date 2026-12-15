@@ -314,6 +314,19 @@
       ],
     },
     {
+      // make pdf-fonts' fonttools wheel (PRD #891 milestone 3): dev/pdf-fonts/pins.sh pins its version
+      // ('fonttools_version="<version>"' under a pypi comment) as a shell assignment. This manager reads the
+      // version alone: a bump leaves fonttools_sha256, the wheel's SHA-256, to be updated in the same PR, and
+      // until then make pdf-fonts refuses the download. The source fonts carry no comment: a new font release
+      // is a deliberate change (dev/pdf-fonts/pins.sh). The generator's Python image is mk/shift2eu.mk's.
+      description: 'The fonttools version dev/pdf-fonts/pins.sh pins',
+      customType: 'regex',
+      managerFilePatterns: ['/^dev/pdf-fonts/pins\\.sh$/'],
+      matchStrings: [
+        '# renovate: datasource=(?<datasource>pypi) depName=(?<depName>\\S+)\\s+[A-Za-z_][A-Za-z0-9_]*="(?<currentValue>[^"\\s]+)"',
+      ],
+    },
+    {
       // The container image pins of mk/shift2eu.mk, which the Makefile includes (docs/adr/0057; PRD #297
       // milestone 2: make test-browser's headless Chromium, which CI's browser job runs through make, so this
       // is its one copy; issue #848: make test-bash32's bash; PRD #891: make test-pdfua's veraPDF): "# renovate: datasource=docker
