@@ -4986,31 +4986,79 @@ func TestAuditWorkflow(t *testing.T) {
 			name: "row 14's SECONDS reset in the loop body before the gate",
 			workflow: mutate(t, acceptedWorkflow, fuzzGate,
 				"            SECONDS=0\n"+fuzzGate),
-			wantIn: "time gate",
+			wantIn: "names SECONDS",
 		},
 		{
 			name: "row 14's SECONDS reset in the step before the plan loop",
 			workflow: mutate(t, acceptedWorkflow,
 				"          while read -r action secs pkg name; do\n",
 				"          SECONDS=0\n          while read -r action secs pkg name; do\n"),
-			wantIn: "time gate",
+			wantIn: "names SECONDS",
 		},
 		{
 			name: "row 14's SECONDS shifted before the gate",
 			workflow: mutate(t, acceptedWorkflow, fuzzGate,
 				"            SECONDS=$((SECONDS - 600))\n"+fuzzGate),
-			wantIn: "time gate",
+			wantIn: "names SECONDS",
 		},
 		{
 			name: "row 14's planned seconds overwritten in the loop body before the gate",
 			workflow: mutate(t, acceptedWorkflow, fuzzGate,
 				"            secs=9999\n"+fuzzGate),
-			wantIn: "time gate",
+			wantIn: "before its time gate",
 		},
 		{
 			name: "row 14's planned seconds arithmetic-assigned before the gate",
 			workflow: mutate(t, acceptedWorkflow, fuzzGate,
 				"            (( secs = 9999 ))\n"+fuzzGate),
+			wantIn: "before its time gate",
+		},
+		{
+			// Round 4 of issue #1016 (the reviewer's F1): bash removes a
+			// backslash-newline outright, so the two lines run as SECONDS=0
+			// while the joined logical line reads SECO NDS=0.
+			name: "row 14's SECONDS reset past the gate through a line continuation",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopNext,
+				"            SECO\\\n          NDS=0\n"+auditFuzzLoopNext),
+			wantIn: "time gate",
+		},
+		{
+			name: "row 14's SECONDS reset before the gate through a line continuation",
+			workflow: mutate(t, acceptedWorkflow, fuzzGate,
+				"            SECO\\\n          NDS=0\n"+fuzzGate),
+			wantIn: "time gate",
+		},
+		{
+			name: "row 14's planned seconds set past the gate through a line continuation",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopNext,
+				"            se\\\n          cs=9999\n"+auditFuzzLoopNext),
+			wantIn: "time gate",
+		},
+		{
+			name: "row 14's planned seconds set before the gate through a line continuation",
+			workflow: mutate(t, acceptedWorkflow, fuzzGate,
+				"            se\\\n          cs=9999\n"+fuzzGate),
+			wantIn: "time gate",
+		},
+		{
+			// Round 4 of issue #1016 (the reviewer's F2): a function the step
+			// defines can write the gate's variable, and a call to it passing
+			// the gate leaves no spelling of the variable in the loop body.
+			name: "row 14's step-defined function writing the gate's seconds, called past the gate",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          widen() {\n            secs=9000\n          }\n          fuzz_plan() {\n"),
+				auditFuzzLoopNext,
+				"            widen\n"+auditFuzzLoopNext),
+			wantIn: "time gate",
+		},
+		{
+			name: "row 14's step-defined function writing the gate's seconds, defined before the loop and called before the gate",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          widen() {\n            secs=9000\n          }\n          fuzz_plan() {\n"),
+				fuzzGate,
+				"            widen\n"+fuzzGate),
 			wantIn: "time gate",
 		},
 		{

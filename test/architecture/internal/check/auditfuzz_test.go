@@ -129,14 +129,14 @@ func auditWantFuzzPlan(targets []string, run int) []string {
 }
 
 // auditBash finds the bash the step's script runs on, the PATH's bash, and
-// skips when the host has none: evaluating a guard or the gate needs only
+// fails when the host has none: evaluating a guard or the gate needs only
 // arithmetic and [[, no mapfile builtin.
 func auditBash(t *testing.T) string {
 	t.Helper()
 
 	bash, err := exec.LookPath("bash")
 	if err != nil {
-		t.Skipf("no bash on PATH: %v, so the host cannot evaluate the step's shell (issue #1016)", err)
+		t.Fatalf("find bash on PATH: %v, want the bash that runs the workflow's fuzz step (issue #1016)", err)
 	}
 
 	return bash
