@@ -1239,18 +1239,16 @@ const (
 		"          timeout 8m docker pull --platform linux/amd64 \"${image}@${digest}\" > \"${out}/pull.stdout\" 2> \"${out}/pull.stderr\" || rc=$?\n" +
 		"          echo \"${rc}\" > \"${out}/pull.exit\"\n"
 
-	// auditFuzzTree, auditFuzzStagingCopy and auditFuzzLoopBudget are row 14's
-	// staging extraction, its copy of the tree into the staging container and its
-	// loop budget: each command under a timeout of its own with its exit
-	// recorded, and, since issue #1016, the loop's time gate: no target's
-	// fuzzing starts unless its planned seconds and the 420 seconds of its
-	// timeouts and the image's removal end within the step's 45 minutes (M2).
+	// auditFuzzTree and auditFuzzStagingCopy are row 14's staging extraction and
+	// its copy of the tree into the staging container: each command under a
+	// timeout of its own with its exit recorded (M2).
 	auditFuzzTree        = "          git archive --format=tar \"${GITHUB_SHA}\" | timeout 2m tar -C \"${src}\" -xf - 2> \"${out}/tree.stderr\" || rc=$?\n"
 	auditFuzzStagingCopy = "          timeout 2m docker cp \"${src}\" \"${staging}:/src\" 2> \"${out}/staging-src.stderr\" || rc=$?\n"
-	auditFuzzLoopBudget  = "            if [ \"$((SECONDS + 1 + secs + 420))\" -ge 2700 ]; then\n" +
-		"              echo \"fuzzing: the step's 45 minutes ran out before ${pkg} ${name}\" >> \"${results}/limits.txt\"\n" +
-		"              continue\n" +
-		"            fi\n"
+
+	// auditFuzzLoopNext is the line right after row 14's plan-loop time gate in
+	// both shapes: a case inserts a line before it to put that line past the
+	// gate, whatever the gate's spelling.
+	auditFuzzLoopNext = "            n=$((n + 1))\n"
 
 	// auditRuntimeState is row 11's read of the run container's exit state, under
 	// a timeout of its own: the post-run docker commands are no less hangable
@@ -2134,6 +2132,36 @@ func auditWorkflowFixtureBytes(t *testing.T) []byte {
 	return src
 }
 
+// auditFuzzGateAtLimit returns doc with row 14's fuzz time gate's limit
+// replaced by limit, matching the gate whatever threshold doc currently
+// carries: a case can pin the old -ge 2700 gate before and after the workflow
+// moves to 2640.
+func auditFuzzGateAtLimit(t *testing.T, doc string, limit int) string {
+	t.Helper()
+
+	gate := regexp.MustCompile(`(?m)^([ \t]*if \[ "\$\(\(SECONDS \+ 1 \+ secs \+ 420\)\)" -ge )([0-9]+)( \]; then)$`)
+	if got := len(gate.FindAllString(doc, -1)); got != 1 {
+		t.Fatalf("the fixture holds %d row 14 time gates (if [ \"$((SECONDS + 1 + secs + 420))\" -ge <limit> ]; then), want exactly once", got)
+	}
+
+	return gate.ReplaceAllString(doc, "${1}"+strconv.Itoa(limit)+"${3}")
+}
+
+// auditFuzzLoopGate returns row 14's fuzz time gate block as doc writes it,
+// whatever its limit: a case that edits the gate block works on the fixture in
+// hand, whether it still holds the old 2700 gate or has moved to 2640.
+func auditFuzzLoopGate(t *testing.T, doc string) string {
+	t.Helper()
+
+	gate := regexp.MustCompile(`(?m)^[ \t]*if \[ "\$\(\(SECONDS \+ 1 \+ secs \+ 420\)\)" -ge [0-9]+ \]; then\n[ \t]+echo [^\n]*\n[ \t]+continue\n[ \t]*fi(?:\n|$)`)
+	found := gate.FindAllString(doc, -1)
+	if len(found) != 1 {
+		t.Fatalf("the fixture holds %d row 14 time gates, want exactly once", len(found))
+	}
+
+	return found[0]
+}
+
 // auditCurlDownloadPattern matches a curl download as the check reads one: curl
 // as the word a command starts with, also by an absolute path, under sudo and
 // escaped (\curl), with an output flag whose value is double-quoted, -o, -o=,
@@ -2369,6 +2397,7 @@ func TestAuditWorkflow(t *testing.T) {
 
 	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
 	accepted := check.AuditWorkflow([]byte(acceptedWorkflow))
+	fuzzGate := auditFuzzLoopGate(t, acceptedWorkflow)
 
 	// Every case's fresh diff is taken from the accepted shape's messages, so a
 	// fixture the check refuses decides no case: auditFresh fails the test rather
@@ -4851,31 +4880,42 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "row 14's fuzz loop without its budget",
-			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopBudget, ""),
+			workflow: mutate(t, acceptedWorkflow, fuzzGate, ""),
 			wantIn:   "no loop budget",
 		},
 		{
 			// Issue #1016: a reserve short of the round's 360 seconds of
-			// timeouts and the image's removal lets the step's own timeouts
-			// outrun its 45 minutes.
+			// timeouts and the image's removal leaves one second of margin
+			// under the step's 45 minutes, short of the 60 seconds round 2
+			// requires.
 			name:     "row 14's time gate reserving too little",
-			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopBudget, strings.Replace(auditFuzzLoopBudget, "secs + 420", "secs + 360", 1)),
-			wantIn:   "add up to 2759 seconds",
+			workflow: mutate(t, acceptedWorkflow, fuzzGate, strings.Replace(fuzzGate, "secs + 420", "secs + 360", 1)),
+			wantIn:   "timeout-minutes of 45",
 		},
 		{
 			// Without the 1, the gate's sum reaches the step's timeout itself.
 			name:     "row 14's time gate without SECONDS' second",
-			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopBudget, strings.Replace(auditFuzzLoopBudget, "SECONDS + 1 + secs", "SECONDS + secs", 1)),
+			workflow: mutate(t, acceptedWorkflow, fuzzGate, strings.Replace(fuzzGate, "SECONDS + 1 + secs", "SECONDS + secs", 1)),
 			wantIn:   "no loop budget",
 		},
 		{
 			name:     "row 14's time gate past the step's timeout",
-			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopBudget, strings.Replace(auditFuzzLoopBudget, "-ge 2700", "-ge 2760", 1)),
+			workflow: auditFuzzGateAtLimit(t, acceptedWorkflow, 2760),
 			wantIn:   "is past its timeout-minutes of 45",
 		},
 		{
+			// Round 2 of issue #1016 (auditor L1): a gate at the old 2700
+			// threshold leaves only one second of margin under the step's 45
+			// minutes, so the fit check refuses it. Today's fixture holds that
+			// old gate, so the mutation leaves the fixture alone until the
+			// workflow moves to 2640.
+			name:     "row 14's time gate at the old 2700 threshold leaves under 60 seconds of margin",
+			workflow: auditFuzzGateAtLimit(t, acceptedWorkflow, 2700),
+			wantIn:   "timeout-minutes of 45",
+		},
+		{
 			name:     "row 14's time gate without its continue",
-			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopBudget, strings.Replace(auditFuzzLoopBudget, "              continue\n", "", 1)),
+			workflow: mutate(t, acceptedWorkflow, fuzzGate, strings.Replace(fuzzGate, "              continue\n", "", 1)),
 			wantIn:   "no loop budget",
 		},
 		{
@@ -4885,14 +4925,62 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "row 14's planned seconds set again past the gate",
-			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopBudget, auditFuzzLoopBudget+"            secs=$((secs * 2))\n"),
+			workflow: mutate(t, acceptedWorkflow, fuzzGate, fuzzGate+"            secs=$((secs * 2))\n"),
 			wantIn:   "sets secs past its time gate",
 		},
 		{
 			name: "row 14's planned seconds read again past the gate",
-			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopBudget,
-				auditFuzzLoopBudget+"            read -r secs < \"${out}/plan.txt\"\n"),
+			workflow: mutate(t, acceptedWorkflow, fuzzGate,
+				fuzzGate+"            read -r secs < \"${out}/plan.txt\"\n"),
 			wantIn: "sets secs past its time gate",
+		},
+		{
+			name: "row 14's planned seconds arithmetic-assigned past the gate",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopNext,
+				"            (( secs = 9999 ))\n"+auditFuzzLoopNext),
+			wantIn: "past its time gate",
+		},
+		{
+			name: "row 14's planned seconds let-assigned past the gate",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopNext,
+				"            let \"secs = 9999\"\n"+auditFuzzLoopNext),
+			wantIn: "past its time gate",
+		},
+		{
+			name: "row 14's planned seconds loop-variable past the gate",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopNext,
+				"            for secs in 1 2; do :; done\n"+auditFuzzLoopNext),
+			wantIn: "runs the loop",
+		},
+		{
+			name: "row 14's planned seconds eval-assigned past the gate",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopNext,
+				"            eval 'secs=9999'\n"+auditFuzzLoopNext),
+			wantIn: "past its time gate",
+		},
+		{
+			name: "row 14's planned seconds printf-v-assigned past the gate",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopNext,
+				"            printf -v secs '%s' 9999\n"+auditFuzzLoopNext),
+			wantIn: "past its time gate",
+		},
+		{
+			name: "row 14's planned seconds read past the gate",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopNext,
+				"            read -r secs < /dev/null\n"+auditFuzzLoopNext),
+			wantIn: "past its time gate",
+		},
+		{
+			name: "row 14's planned seconds declare-assigned past the gate",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopNext,
+				"            declare secs=9999\n"+auditFuzzLoopNext),
+			wantIn: "past its time gate",
+		},
+		{
+			name: "row 14's SECONDS reset past the gate",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopNext,
+				"            SECONDS=0\n"+auditFuzzLoopNext),
+			wantIn: "past its time gate",
 		},
 		{
 			name: "row 14's second gated timeout in one round",
@@ -4908,8 +4996,8 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name: "row 14's timeout before its time gate",
-			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopBudget,
-				"            timeout 1m true || true\n"+auditFuzzLoopBudget),
+			workflow: mutate(t, acceptedWorkflow, fuzzGate,
+				"            timeout 1m true || true\n"+fuzzGate),
 			wantIn: "with a timeout before its time gate",
 		},
 		{
