@@ -117,3 +117,25 @@ Claude Code roles ask by alias (`opus`), so the releaser does too, rather than p
   asks Claude Sonnet 5.5: agent-ci's default model is `claude-sonnet-5-5` and the caller sets no `model:`
   input, so a change of model now takes effect with the merge of the Renovate pull request that moves
   agent-ci's pin, or of a `model:` input in `.github/workflows/ai-review.yml`. The decision stands.
+- Amended (2026-12-14, issue #946): the reviewer, like the tester, now runs pi in agents-host's sandbox,
+  `/usr/local/lib/shift2eu/pi-tester/pi-sandbox.sh`, as the same user
+  ([ADR 0044](0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)'s amendment of that
+  date). *Consequences*' "What this does not change" described the state before it: the agents' keys file,
+  the App's write token file, the deck's sockets and the rest of the VM user's home are no longer in the
+  reviewer's reach, and the deny patterns of `.pi/deny-env-printing.json` are the second layer, the sandbox
+  the first. The reviewer alone gets, when agents-host has put it there, a read-only installation token at
+  the App token's own path, `~/.config/shift2eu/agents-app-token`, so a token found at that path inside the
+  reviewer is the read-only one; without it the reviewer has no GitHub credential at all. Its `gh` reads
+  with it (contents, pull requests, issues, checks, commit statuses and metadata; that permission set is
+  agents-host's installation configuration, so it is rechecked there when it changes): it cannot write to
+  GitHub, and with no Actions permission it cannot read a job's log, so a failing check's log comes from
+  another role. The reviewer can read that token and, egress being open, send it out. Its
+  `dot-agent-deck` reaches only a relay that runs `work-done` and the deck extension's reporting calls. What
+  the sandbox leaves open: the workspace share, the main checkout's `.git` included, stays writable, so what
+  the reviewer writes there is later read or run by roles outside the sandbox, and the prompt and the
+  reviewer's write patterns still keep it read-only there; network egress is not limited; other panes'
+  terminals under `/dev/pts` stay the user's, so a program pi runs can write to and read from them; and the
+  reviewer shares `~/.pi` and the sandbox's Go caches with the tester. The 2026-12-01 amendment's "The
+  tester keeps its commit and push" described the state before the sandbox too: the tester still commits
+  locally, but it has no GitHub credential, so its `git push` cannot authenticate (pushing is the
+  releaser's). The decision stands.

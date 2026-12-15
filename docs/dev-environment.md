@@ -152,12 +152,14 @@ personal GitHub token of yours enters the VM (PRD #161 milestone 3).
   and the deck's pane variables) and no other variable of `daemon.env`, and marks it with
   `SHIFT2EU_PI_TESTER=1`, which makes the login profile skip `daemon.env`. So printing pi's environment
   shows only the DeepSeek key and the pane variables (issue #662,
-  [ADR 0044](adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)). This is not a
-  separation: the tester runs as the same user, so `daemon.env`, the App token file and other processes'
-  `/proc/<pid>/environ` stay readable to it, guarded only by pi's refusal (its file tools refuse
-  `~/.config/dot-agent-deck` and the App token folder `~/.config/shift2eu`, its patterns a command naming
-  either or the marker), which a program it writes can bypass, marker included; only a separate uid or
-  narrowed egress would change that. Scope each credential narrowly so it is cheap to revoke. The file
+  [ADR 0044](adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)). Since
+  2026-12-14 pi also runs in a sandbox (issue #946; see "The pi roles' sandbox" below): the tester and the
+  reviewer keep the VM user's uid, but the VM user's `~/.config` (`daemon.env`, the App's write token, the
+  notifier's key), `~/.ssh` and other processes' `/proc/<pid>/environ` are not in what they see, and pi's
+  refusal is the second layer. The reviewer alone gets a read-only installation token at the App token's
+  path, `~/.config/shift2eu/agents-app-token`, when agents-host has put it there; it can read it and,
+  egress being open, send it out. The sandbox leaves the workspace share writable and egress open, so it is not a
+  separation from the other roles. Scope each credential narrowly so it is cheap to revoke. The file
   stays on the VM's disk (under `~/.lima` on the Mac) until the VM is deleted.
 - **Cloud accounts (for integration tests and real analyses, later):** read-only identities only
   (`ReadOnlyAccess` or narrower on AWS, `Reader` on Azure, `roles/viewer` or narrower on GCP). Do not
@@ -2416,7 +2418,8 @@ through a hard link to one of those files,
 and a file tool call on a path
 under `/proc` or `~/.config/dot-agent-deck`, or naming `daemon.env` or that directory
 ([ADR 0044](adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)). That refusal
-is a second layer beside CLAUDE.md rule 3, not a boundary: for the tester the VM is the only boundary, so
+is a second layer beside CLAUDE.md rule 3, not a boundary: for the tester and the reviewer the first layer is
+the sandbox pi runs in ("The pi roles' sandbox" below), and the VM is the boundary around every role, so
 never start the deck outside it. An extension that fails to load is logged and skipped, so the refusal
 then fails open; a TUI pane shows "env-printing refusal loaded" when it is in place. Only tester panes
 started from a dispatch worktree created after the change was merged load it.
@@ -2597,14 +2600,15 @@ The wrapper:
   model catalog and uploads no bug report, while its DeepSeek calls go on as before; a model added after
   the pinned pi release shows up only with a Renovate pi bump. The other agents' keys, the GitHub token
   variables and the telemetry headers are not in pi's environment, so printing it shows only the DeepSeek
-  key and the pane variables. They are not out of the tester's reach: it runs as the same user, so
-  `daemon.env`, the App token file and other processes' `/proc/<pid>/environ` stay readable, guarded
-  only by pi's refusal: its file tools refuse the App token folder `~/.config/shift2eu` (by path
-  and as an ancestor of a `grep` or `find`; a glob may name it) as they refuse the deck's, and its
-  patterns refuse a command naming that folder, the token or identity file or the marker
-  `SHIFT2EU_PI_TESTER`, or starting a command with a cleared or fresh environment (`env -i`, `env -`,
-  `exec -c`, `sudo -i`, `su -l`, `su -`); a program the tester writes and runs can bypass both. Its `gh` and `git push` keep working through the App token file under
-  `HOME` (ADR 0031), not the environment.
+  key and the pane variables. Since 2026-12-14 the sandbox pi runs in (below) keeps `daemon.env`, the App's
+  write token file and other processes' `/proc/<pid>/environ` out of its reach; before it, they were readable
+  to pi as the same user, and pi's refusal stays as the second layer: its file tools refuse the App token
+  folder `~/.config/shift2eu` (by path and as an ancestor of a `grep` or `find`; a glob may name it) as they
+  refuse the deck's, and its patterns refuse a command naming that folder, the token or identity file or the
+  marker `SHIFT2EU_PI_TESTER`, or starting a command with a cleared or fresh environment (`env -i`, `env -`,
+  `exec -c`, `sudo -i`, `su -l`, `su -`); a program the tester writes and runs can bypass both. In the
+  sandbox the tester has no GitHub credential, so its `gh` and `git push` cannot authenticate; the
+  reviewer's `gh` reads with a read-only installation token the sandbox puts back when it is there (below).
 
 The refusal's limits and costs (ADR 0044, the amendment's consequences):
 
@@ -2613,7 +2617,7 @@ The refusal's limits and costs (ADR 0044, the amendment's consequences):
   environment that the patterns do not spell drops the marker without naming it: `ssh localhost`,
   `sudo -u <the same user> bash -l`, a GNU long-option abbreviation (`env --ignore`, `su --log`), an option
   after the operand (`su x -l`) or after an option with a value (`env -P dir -i`, `env --unset=X -i`).
-  Only a separate uid or narrowed egress is a boundary.
+  The boundary is the sandbox below, not these patterns.
 - A bash command whose text holds the marker `SHIFT2EU_PI_TESTER`, `agents-app-token` or
   `agents-app-identity` (not followed by `.` or a letter), `env -i`, `env -`, `sudo -i`, `su -l`, `su -`
   or `exec -c` is refused even as text (a bash `grep`, a `git commit -m`): use the grep tool and
@@ -2635,6 +2639,50 @@ The VM therefore has Ubuntu's `fd-find`, linked as `/usr/local/bin/fd` (installe
 #800). After a rebuild, check that a tester or reviewer pane's start shows no `fd not found. Downloading...`
 line and that `~/.pi/agent/bin/fd` does not exist. pi prefers `~/.pi/agent/bin` over the `PATH`, so a copy it
 downloaded earlier would shadow apt's: remove it by hand (`rm -f ~/.pi/agent/bin/fd ~/.pi/agent/bin/rg`).
+
+### The pi roles' sandbox
+
+Since 2026-12-14 pi starts for the tester and the reviewer in a sandbox (issue #946,
+[ADR 0044](adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)'s amendment of that
+date): `pi-tester.sh` hands over to `pi-enter.sh` (installed as `enter/pi`), whose last step runs
+`pi-sandbox.sh` through `sudo -n`. agents-host installs and owns it, root-owned, as
+`/usr/local/lib/shift2eu/pi-tester/pi-sandbox.sh`; this repository holds no copy. It is CLAUDE.md rule 3's
+first layer for pi, and the refusal above the second.
+
+- pi and every program it starts run as the VM's one user, in mount, process-id and IPC namespaces of their
+  own, with no-new-privs and every capability dropped: `sudo`, `su` and every other set-user-ID program fail,
+  and no process outside the sandbox, nor its environment, is visible.
+- The home is an empty tmpfs with only this put back: `~/.pi` read-write; `~/.local/bin`, `~/.local/lib`,
+  `~/go/bin` and `~/.gitconfig` read-only; a Go module cache and a build cache of the sandbox's own; the
+  deck's usage file read-write, when the deck names one under the home; and, for the reviewer alone, the
+  read-only token below. The VM user's `~/.config` (the App's write token, the deck's `daemon.env`, the
+  notifier's key), `~/.ssh` and `~/.claude` are in neither sandbox; the tester has no `~/.config` at all.
+- The tester has no `gh` credential and no GitHub credential. The reviewer alone gets, when agents-host has
+  put it there, a read-only installation token at the App token's own path,
+  `~/.config/shift2eu/agents-app-token`, so a token found at that path inside the reviewer is the read-only
+  one; without it the reviewer has no GitHub credential at all. Its permissions (contents, pull requests,
+  issues, checks, commit statuses and metadata; no Actions, so it reads no job log) are agents-host's
+  installation configuration, rechecked there when they change. The reviewer can read that token and,
+  egress being open, send it out. The agents' own (write) token is in neither sandbox.
+- The deck's sockets are not in it. `dot-agent-deck` there is a stand-in that reaches a relay, which runs
+  `work-done` and the deck extension's reporting calls and refuses every other deck command
+  (`dot-agent-deck: refused in the pi sandbox ...`).
+- `/tmp` and `/var/tmp` are a folder of this start's own on disk, `/var/lib/shift2eu/pi-sandbox/tmp/<pid>`,
+  seen by no other start; a later start removes it once its process is gone, not the pane's closing.
+
+What it does not do:
+
+- The workspace share stays writable, all of it, the main checkout's `.git` included: what a pi role writes
+  there (test code, a project setting, `.git/config`) is later read or run by roles outside the sandbox. The
+  refusal's issue #999 patterns refuse pi's own direct writes of the config files and of the git configuration
+  keys that run a program
+  ([ADR 0044](adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)), a lexical second
+  layer that a program pi writes gets past.
+- Network egress is not limited.
+- Other panes' terminals under `/dev/pts` stay the user's, so a program pi runs can write to and read from
+  them.
+- The tester and the reviewer share `~/.pi` and the sandbox's Go caches: the sandbox is between pi and the VM
+  user's files, not between the two roles.
 
 ## Containers and image verification
 
