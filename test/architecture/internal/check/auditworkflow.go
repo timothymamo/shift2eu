@@ -2857,7 +2857,10 @@ func (a *auditReader) checksBin(num int, trimmed string) {
 // auditTimeoutWrapped matches a timeout command on a line unquoted and the
 // command word it runs: past timeout's options (an -s or -k with its value
 // as a separate word, or any other word opening with -) and its duration,
-// an arithmetic expansion such as $((secs + 120))s read as one word.
+// an arithmetic expansion such as $((secs + 120))s read as one word. Only a
+// bare command name is captured: a ${...} command word (timeout 10m
+// "${bin}/trivy") yields an inert $, which is harmless because any line
+// naming ${bin} is held by the pinned bin's allow list.
 var auditTimeoutWrapped = mustCompile(`\btimeout\s+(?:(?:-s|-k|--signal|--kill-after)\s+\S+\s+|-\S+\s+)*(?:\$\(\([^)]*\)\)\S*|\S+)\s+([^\s;&|(){}` + "`" + `!<>]+)`)
 
 // auditFuzzCommandWords returns the command words of auditFuzzScript, each

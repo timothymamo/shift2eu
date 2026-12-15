@@ -4399,8 +4399,8 @@ which the container is killed and removed.
     "${bin}/timeout"`). The check now refuses, on any checks job line, `_runner_file_commands`, an
     indirect expansion (`${!`) and any `GITHUB_` name beyond the seven the job uses (`GITHUB_ENV`,
     `GITHUB_PATH`, `GITHUB_SHA`, `GITHUB_REPOSITORY`, `GITHUB_RUN_ID`, `GITHUB_RUN_NUMBER`,
-    `GITHUB_WORKSPACE`) (H1); it allows only `bin="${RUNNER_TEMP}/bin"` as the assignment to `bin`
-    (it does not require it) and refuses every line naming the
+    `GITHUB_WORKSPACE`) (H1); it allows only `bin="${RUNNER_TEMP}/bin"` as the assignment of the
+    pinned tools' directory (it does not require it) and refuses every line naming the
     directory (`$bin`, `${bin}`, `bin=`, `"${RUNNER_TEMP}"/bin`, ...) other than its listed lines (the
     pin, its mkdir, each pinned tool's extract by its member or install, the PATH line, each run of a
     tool by its path, and the binary scan's own local `bin`), and any write there of a program named
@@ -4418,7 +4418,8 @@ which the container is killed and removed.
     **Outside it, and trusted**, bounded only by review of the workflow file: the checks job's
     earlier `run:` scripts beyond those rules and the runner state they can write (such as
     `~/.docker/config.json`, `.git/config`, any file under `RUNNER_TEMP`, or the Go toolchain's bin,
-    `${goroot}/bin`, which the setup step puts on PATH), the pinned actions' code,
+    `${goroot}/bin`, which the "Download the pinned tools and verify their checksums" step puts on
+    PATH), the pinned actions' code,
     and the runner image. A later review that finds a route beyond this stated end is recorded as
     residual risk, not chased further in issue #1016.
   - **A known limit.** A target the gate stops is skipped, never shortened to the time left. With one
