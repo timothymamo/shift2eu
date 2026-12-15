@@ -7,9 +7,10 @@ name: Make 3.81
 # request, and about a third of its runs were cancelled with none assigned. It now runs only when it
 # matters, and it is no required check of the Protect main ruleset.
 #
-# A decide job on ubuntu-latest asks first whether the change touches the Makefile, mk/, test/devenv/ or
-# this file; the macOS job runs only when it says so, so no macOS runner is requested for any other
-# change. The weekly schedule runs it whatever changed, so a macOS runner image that drifts from 3.81
+# A decide job on ubuntu-latest asks first whether the change touches a make path: a makefile,
+# GNUmakefile (any case) or *.mk anywhere, mk/, test/devenv/, dev/, infra/tofu.yaml, infra/site/, go.mod
+# or this file; the macOS job runs only when it says so, so no macOS runner is requested for any other
+# change. The Make 3.81 job gathers both into one result. The weekly schedule runs it whatever changed, so a macOS runner image that drifts from 3.81
 # shows within a week. A workflow of its own, not a schedule: on ci.yml, which would run every CI job
 # weekly or need an if: on each of them (test/architecture's make381_test.go holds this shape).
 #
@@ -111,16 +112,27 @@ jobs:
           changed="$(git rev-parse --absolute-git-dir)/make381-changes"
           git diff --no-renames --name-only -z "$base" HEAD > "$changed"
           # NUL-separated names: no quote or newline in a name can hide a path, and --no-renames lists
-          # the old path of a rename too. In a case pattern * crosses /, so mk/* and test/devenv/* match
-          # nested files too.
+          # the old path of a rename too. In a case pattern * crosses /, so the directory patterns match
+          # nested files too. A file make reads by itself, makefile, GNUmakefile or Makefile in any case,
+          # or an included *.mk, matches anywhere in the tree, its last component compared in lower case.
+          # test/devenv runs the dev/ scripts and reads infra/tofu.yaml, infra/site/ and go.mod.
           while IFS= read -r -d '' path || [ -n "$path" ]; do
+            lower="${path,,}"
+            matched=false
+            case "${lower##*/}" in
+              makefile | gnumakefile | *.mk) matched=true ;;
+            esac
             case "$path" in
-              Makefile | mk/* | test/devenv/* | .github/workflows/make381.yml)
-                echo "This change touches ${path}: running the make 3.81 job."
-                echo "make=true" >> "$GITHUB_OUTPUT"
-                exit 0
+              mk/* | test/devenv/* | dev/* | infra/tofu.yaml | infra/site/* | go.mod | .github/workflows/make381.yml)
+                matched=true
                 ;;
             esac
+            if [ "$matched" = true ]; then
+              # %q prints the name on one line, so a newline in it cannot start a workflow command.
+              printf 'This change touches %q: running the make 3.81 job.\n' "$path"
+              echo "make=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
           done < "$changed"
           echo "No make path changed: the make 3.81 job is skipped and no macOS runner is requested."
           echo "make=false" >> "$GITHUB_OUTPUT"
@@ -129,8 +141,8 @@ jobs:
   # TestTestMakeIsTheVersionNamed check that it reports 3.81 and reads that recipe as 3.81 does. Fakes only,
   # as in make test: no network beyond Go's module fetches, no credential. actions/setup-go exports
   # GOTOOLCHAIN=local after installing go.mod's go line, as for the other jobs. The job keeps the name it
-  # had in ci.yml, "Makefile tests under make 3.81", but is no required check any more (issue #1009): a
-  # skipped job would report nothing a ruleset could wait on. The host targets moved to agents-host
+  # had in ci.yml, "Makefile tests under make 3.81", but is no required check any more (issue #1009):
+  # the Make 3.81 job below is the one check of this workflow a ruleset could require. The host targets moved to agents-host
   # (issue #916); the Makefile this repository keeps is still read by the Mac's make 3.81 when the
   # maintainer runs it there, so its tests still run under it.
   make-381:
@@ -157,3 +169,38 @@ jobs:
         # the package timeout only has to cover a slow but healthy run, up to 7m52 on the 3-vCPU macOS runner,
         # too close to go test's default 10m (issue #512).
         run: go test -race -count=1 -timeout 25m ./test/devenv/...
+
+  # The one result of this workflow, as ci.yml's Lint gathers its jobs. A job skipped by its own if:
+  # reports success, and a failed decide job skips the macOS job, so neither job alone shows every
+  # failure. This one runs unless the run was cancelled and passes only when the decide job succeeded
+  # and the macOS job succeeded, or was skipped because the decide job wrote exactly make=false. It is
+  # no required check yet: the maintainer decides whether the Protect main ruleset requires it. The
+  # results come through env, so no expression is spliced into the script.
+  make-381-result:
+    name: Make 3.81
+    needs: [changes, make-381]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the decide and make 3.81 results
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          MAKE381_RESULT: ${{ needs.make-381.result }}
+          MAKE_DECISION: ${{ needs.changes.outputs.make }}
+        run: |
+          set -euo pipefail
+          if [ "$CHANGES_RESULT" != "success" ]; then
+            echo "The decide job's result is ${CHANGES_RESULT}, want success." >&2
+            exit 1
+          fi
+          if [ "$MAKE381_RESULT" = "success" ]; then
+            echo "The make 3.81 job passed."
+            exit 0
+          fi
+          if [ "$MAKE381_RESULT" = "skipped" ] && [ "$MAKE_DECISION" = "false" ]; then
+            echo "No make path changed: the make 3.81 job was skipped."
+            exit 0
+          fi
+          echo "The make 3.81 job's result is ${MAKE381_RESULT} with make=${MAKE_DECISION}, want success, or skipped with make=false." >&2
+          exit 1

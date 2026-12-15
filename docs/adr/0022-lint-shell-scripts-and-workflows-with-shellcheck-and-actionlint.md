@@ -101,7 +101,7 @@ codes and give a reason.**
 - **Where they run:** once in `make lint`, after the golangci-lint runs and before `test/lint`, through
   the same `failed=` accounting. Neither depends on the release target, so neither runs once per
   target. In CI they run in a job of their own, not as steps of the `lint-target` matrix, which would
-  run them seven times. The aggregate `Lint` job needs both jobs, so the required check still gates
+  run them eight times. The aggregate `Lint` job needs both jobs, so the required check still gates
   them. (Since issue #1009 it also needs `lint-rules`, which runs `test/lint` once, out of the matrix
   for the same reason: ADR 0012, *Amended (issue #1009)*.)
 
