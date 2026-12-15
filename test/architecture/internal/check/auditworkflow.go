@@ -557,13 +557,36 @@ var (
 	// timeout -s KILL (round 6, the reviewer's finding): docker start has no
 	// --sig-proxy flag, and with --attach and no TTY the CLI forwards
 	// timeout's SIGTERM to the container's sh, which ignores it, so the CLI may
-	// not end; SIGKILL ends the CLI at the deadline (timeout still exits 124)
-	// and the docker kill stops the container.
-	fuzzStart = command(`(?m)^[ \t]*`+regexp.QuoteMeta(`timeout -s KILL "$((secs + 120))s" docker start --attach "${cid}" `)+`[^\n]* \|\| rc=\$\?$`,
-		`timeout -s KILL "$((secs + 120))s" docker start --attach "${cid}" ... || rc=$?: the target's run ends 120 seconds past its planned fuzzing, `+
-			`and SIGKILL ends the CLI, which would forward a SIGTERM to the container's sh (issue #1016)`)
+	// not end; SIGKILL ends the CLI at the deadline and the docker kill stops
+	// the container. GNU timeout exits 137, not 124, when its SIGKILL ends the
+	// command (coreutils 8.26 and later, round 7), and an OOM kill under
+	// --memory exits 137 too, so the start's clock, t0="${SECONDS}" on the
+	// line right before it, tells them apart (fuzzStartTimeout).
+	fuzzStart = command(`(?m)^[ \t]*`+regexp.QuoteMeta(`t0="${SECONDS}"`)+`\n[ \t]*`+regexp.QuoteMeta(`timeout -s KILL "$((secs + 120))s" docker start --attach "${cid}" `)+`[^\n]* \|\| rc=\$\?$`,
+		`t0="${SECONDS}", then on the next line timeout -s KILL "$((secs + 120))s" docker start --attach "${cid}" ... || rc=$?: the target's run ends 120 seconds past its planned fuzzing, `+
+			`SIGKILL ends the CLI, which would forward a SIGTERM to the container's sh, and t0 is the start's clock, which tells a timeout's 137 from an OOM kill's (issue #1016)`)
+	// fuzzStartTimeout is the start's timeout branch (round 7): rc 124, or
+	// rc 137 at or past the start's deadline, since GNU timeout -s KILL exits
+	// 137 when it kills.
+	fuzzStartTimeout = command(wholeLine(auditFuzzStartTimeout),
+		auditFuzzStartTimeout+`, on a line of its own: GNU timeout -s KILL exits 137, not 124, when its SIGKILL ends the start, and an OOM kill exits 137 too, `+
+			`so a 137 is the timeout only when SECONDS - t0 reached the start's deadline, and the timeout's docker kill and limits line follow (issue #1016)`)
 	fuzzGatedOut = command(wholeLine(`gated_out=0`),
 		`gated_out=0, on a line of its own, before the target loop: the flag the time gate sets when it stops a target, so that a run the gate stopped every target of is recorded timed-out (issue #1016)`)
+	// fuzzToolFailed, fuzzCreateGuard and fuzzPlanFailed are round 7's
+	// records: a create or docker's own start that failed sets tool_failed=1,
+	// so that a run with no target that ran is timed-out only when the gate
+	// alone stopped them, and a failed plan empties the plan file, so that the
+	// target loop runs no target of it.
+	fuzzToolFailed = command(wholeLine(`tool_failed=0`),
+		`tool_failed=0, on a line of its own, before the target loop: the flag a failed create or docker start sets, so that a run with no target that ran is recorded tool-failed, not timed-out, when a tool failed (issue #1016)`)
+	fuzzCreateGuard = command(`(?m)^[ \t]*`+regexp.QuoteMeta(auditRCGuard)+`\n`+wholeLines(`tool_failed=1`, `continue`, `fi`)+`$`,
+		`the failed create's guard, each on a line of its own: if [ "${rc}" -ne 0 ]; then, tool_failed=1, continue and fi: a target whose create failed never ran, `+
+			`and the tool's failure makes the step's end record tool-failed rather than timed-out (issue #1016)`)
+	fuzzPlanFailed = command(`(?m)^[ \t]*`+regexp.QuoteMeta(auditRCGuard)+`\n`+
+		wholeLines(`echo "fuzzing: the plan of the shared budget failed with exit ${rc}, so no target was run" >> "${results}/limits.txt"`, `: > "${out}/plan.txt"`, `fi`)+`$`,
+		`the failed plan's branch, each on a line of its own: if [ "${rc}" -ne 0 ]; then, echo "fuzzing: the plan of the shared budget failed with exit ${rc}, so no target was run" >> "${results}/limits.txt", `+
+			`: > "${out}/plan.txt" and fi: a plan that failed empties the plan file, so the target loop runs no line the plan wrote before it failed and the limits line is true (issue #1016)`)
 
 	// Row 15: each ruleset ID's shape refused before it reaches a URL, and
 	// recorded, never the end of the step (review round I of PR 5c, L6): an ID
@@ -2156,12 +2179,12 @@ var auditJobs = []auditJob{
 					want: `a tag and its @sha256:<64 hex> digest, so the image is the one Renovate pinned`,
 				}},
 				runs: []auditCommand{
-					fuzzDiscovery, goImage, fuzzShape, fuzzPlanDef, fuzzPlanCall, fuzzGatedOut, fuzzPlanAction, fuzzRotation, fuzzPlanSecs, fuzzGate,
-					fuzzCreate, fuzzTmpfs, fuzzEnv, fuzzTime, fuzzStart, fuzzPlanLoop,
+					fuzzDiscovery, goImage, fuzzShape, fuzzPlanDef, fuzzPlanCall, fuzzPlanFailed, fuzzGatedOut, fuzzToolFailed, fuzzPlanAction, fuzzRotation, fuzzPlanSecs, fuzzGate,
+					fuzzCreate, fuzzTmpfs, fuzzEnv, fuzzTime, fuzzCreateGuard, fuzzStart, fuzzStartTimeout, fuzzPlanLoop,
 				},
 				order: []auditCommand{
-					fuzzDiscovery, goImage, fuzzShape, fuzzPlanDef, fuzzPlanCall, fuzzGatedOut, fuzzPlanAction, fuzzRotation, fuzzPlanSecs, fuzzGate,
-					fuzzCreate, fuzzTmpfs, fuzzEnv, fuzzStart, fuzzPlanLoop,
+					fuzzDiscovery, goImage, fuzzShape, fuzzPlanDef, fuzzPlanCall, fuzzPlanFailed, fuzzGatedOut, fuzzToolFailed, fuzzPlanAction, fuzzRotation, fuzzPlanSecs, fuzzGate,
+					fuzzCreate, fuzzTmpfs, fuzzEnv, fuzzCreateGuard, fuzzStart, fuzzStartTimeout, fuzzPlanLoop,
 				},
 			},
 			// Row 15's secret and environment names (issue #1000, ADR 0040's
@@ -3228,7 +3251,10 @@ func (a *auditReader) containerStarts() {
 	}
 
 	for i, line := range a.r.raw {
-		if !code(i) {
+		// A message line that names docker start (row 14's limits line of a
+		// start that failed, round 7 of issue #1016) runs none, unless a
+		// command substitution in it does.
+		if !code(i) || (auditMessageLine.MatchString(line) && !strings.Contains(line, "$(") && !strings.Contains(line, "`")) {
 			continue
 		}
 
@@ -4804,10 +4830,13 @@ func (a *auditReader) partRecords(code, path, check string) {
 // are taken, each on lines of their own: if [ "${ran_any}" -eq 0 ]; then,
 // record (or whyRecord) and fi; or, in a step whose time gate sets gated_out=1
 // when it stops a target (round 6 of issue #1016, the auditor's L2),
-// if [ "${ran_any}" -eq 0 ]; then, if [ "${gated_out}" -eq 1 ]; then,
+// if [ "${ran_any}" -eq 0 ]; then,
+// if [ "${gated_out}" -eq 1 ] && [ "${tool_failed}" -eq 0 ]; then,
 // echo "<check> timed-out" >> "${results}/not-run.txt", else, record, fi and
-// fi: a run the gate stopped every target of ran out of time, it did not fail.
-// The gated branch recording anything but timed-out is refused.
+// fi: a run the gate stopped every target of ran out of time, it did not fail,
+// unless a create or a start failed in the tool (round 7), which makes it
+// tool-failed. The gated branch recording anything but timed-out is refused,
+// and so is its condition without the tool_failed test.
 func (a *auditReader) partEndRecord(lines []string, inLoop []bool, from int, record, whyRecord, path, check string) map[int]bool {
 	trim := func(i int) string {
 		if i >= len(lines) {
@@ -4827,8 +4856,15 @@ func (a *auditReader) partEndRecord(lines []string, inLoop []bool, from int, rec
 			return map[int]bool{i + 1: true}
 		}
 
-		if trim(i+1) == `if [ "${gated_out}" -eq 1 ]; then` && auditNotRunLine.MatchString(lines[min(i+2, len(lines)-1)]) &&
+		cond := trim(i + 1)
+		if (cond == auditGatedOnly || cond == auditGatedNoToolFailure) && auditNotRunLine.MatchString(lines[min(i+2, len(lines)-1)]) &&
 			trim(i+3) == "else" && trim(i+4) == record && trim(i+5) == "fi" && trim(i+6) == "fi" {
+			if cond != auditGatedNoToolFailure {
+				a.r.fail(`%s records a run its time gate stopped every target of under %q, want %s: gated_out is 1 when the gate stopped a target, `+
+					`and tool_failed is 1 when a create or docker's own start failed, so a run with no target that ran is timed-out only when no tool failed, `+
+					`and tool-failed otherwise (issue #1016)`, path, cond, auditGatedNoToolFailure)
+			}
+
 			if trim(i+2) != timedOut {
 				a.r.fail(`%s records a run its time gate stopped every target of as %q, want %s: the gate stopped those targets because the step's time ran out, `+
 					`so the run is the check timed-out, and tool-failed only when no target ran for another reason (issue #1016)`, path, trim(i+2), timedOut)
@@ -4841,27 +4877,87 @@ func (a *auditReader) partEndRecord(lines []string, inLoop []bool, from int, rec
 	return nil
 }
 
+// auditGatedNoToolFailure is the end record's condition of a step whose time
+// gate sets gated_out=1 (round 7 of issue #1016); auditGatedOnly is round 6's,
+// which the check reads to refuse it.
+const (
+	auditGatedNoToolFailure = `if [ "${gated_out}" -eq 1 ] && [ "${tool_failed}" -eq 0 ]; then`
+	auditGatedOnly          = `if [ "${gated_out}" -eq 1 ]; then`
+)
+
 // ranAfterExit holds lines[i], inside a loop of a step of several parts, to
 // how ran_any counts a part (review round L of PR 5c, K2): ran_any=1 right
 // after the exit of a run or target that started (whatever its exit), and
-// never right after a container's create, since a run whose create failed
-// never started, and is no part of the check that ran.
+// never after a container's create before the next part's exit, since a run
+// whose create failed never started, and is no part of the check that ran.
+// Round 7 of issue #1016 takes one more shape after a start's exit: docker's
+// own failure to start, rc 125, branched on first (startOutcome).
 func (a *auditReader) ranAfterExit(lines []string, i int, inLoop bool, path, check string) {
 	if !inLoop || !auditPartExit.MatchString(lines[i]) {
 		return
 	}
 
-	marked := i+1 < len(lines) && strings.TrimSpace(lines[i+1]) == "ran_any=1"
 	exit := strings.TrimSpace(lines[i])
 
-	switch create := auditCreateExit.MatchString(lines[i]); {
-	case create && marked:
-		a.r.fail(`%s sets ran_any=1 right after a create's exit (%q): a run whose create failed never started, so it is no part of %s; `+
-			`ran_any=1 follows the start's exit, after the create's continue guard, so that a step whose every create failed is the check that did not run, `+
-			`never one that ran clean (PRD #175 milestone 2, ADR 0040)`, path, exit, check)
-	case !create && !marked:
+	if auditCreateExit.MatchString(lines[i]) {
+		for j := i + 1; j < len(lines) && !auditPartExit.MatchString(lines[j]) && !auditLoopEnd.MatchString(lines[j]); j++ {
+			if strings.TrimSpace(lines[j]) == "ran_any=1" {
+				a.r.fail(`%s sets ran_any=1 after a create's exit (%q) and before its start's: a run whose create failed never started, so it is no part of %s; `+
+					`ran_any=1 follows the start's exit, after the create's continue guard, so that a step whose every create failed is the check that did not run, `+
+					`never one that ran clean (PRD #175 milestone 2, ADR 0040)`, path, exit, check)
+
+				return
+			}
+		}
+
+		return
+	}
+
+	next := ""
+	if i+1 < len(lines) {
+		next = strings.TrimSpace(lines[i+1])
+	}
+
+	switch {
+	case next == "ran_any=1":
+	case auditStartBranch.MatchString(next):
+		a.startOutcome(lines, i+1, path, exit, check)
+	default:
 		a.r.fail(`%s records a part's exit (%q) inside its loop without ran_any=1 on the line right after it: a part that ran, whatever its exit, is a result of %s, `+
 			`so that the check is recorded as not run only when no part ran (PRD #175 milestone 2, ADR 0040)`, path, exit, check)
+	}
+}
+
+// auditStartBranch is an if on the start's exit code, the line a start's
+// outcome (startOutcome) opens with.
+var auditStartBranch = mustCompile(`^if \[ "\$\{rc\}" -eq [0-9]+ \]; then$`)
+
+// startOutcome holds the if on lines[i], right after a start's exit, to the
+// one shape that branches on it (round 7 of issue #1016), each on a line of
+// its own: if [ "${rc}" -eq 125 ]; then, limits lines, tool_failed=1, else,
+// ran_any=1 first, and fi. 125 is docker's own failure to start: no fuzzing
+// ran, so it is a tool failure and no run; every other exit ran the target.
+func (a *auditReader) startOutcome(lines []string, i int, path, exit, check string) {
+	els, fi := ifBlock(lines, i)
+
+	ok := strings.TrimSpace(lines[i]) == `if [ "${rc}" -eq 125 ]; then` && els > i && fi > els+1 &&
+		strings.TrimSpace(lines[els+1]) == "ran_any=1"
+
+	flagged := false
+
+	for j := i + 1; ok && j < els; j++ {
+		switch l := strings.TrimSpace(lines[j]); {
+		case l == "tool_failed=1":
+			flagged = true
+		case !auditStepEndMessage.MatchString(l):
+			ok = false
+		}
+	}
+
+	if !ok || !flagged {
+		a.r.fail(`%s records a start's exit (%q) and branches on %q, want, each on a line of its own: if [ "${rc}" -eq 125 ]; then, its limits line, tool_failed=1, else, `+
+			`ran_any=1 first, and fi: 125 is docker's own failure to start, which ran no part of %s and is a tool failure, while any other exit ran the part, `+
+			`so that the check is recorded as not run only when no part ran, and tool-failed when a tool failed (issue #1016)`, path, exit, strings.TrimSpace(lines[i]), check)
 	}
 }
 
@@ -5158,15 +5254,14 @@ var (
 )
 
 // auditCaseStart and auditCaseEnd are a case statement's first and last
-// lines, auditCaseArmEnd the end of one of its arms; auditFunctionStart is a
-// shell function's first line, its name in the group (review round J of PR
-// 5c).
+// lines, auditCaseArmEnd the end of one of its arms (review round J of PR 5c;
+// auditFunctionStart, a shell function's first line, stands with the other
+// definition shapes, since round 7 of issue #1016 gives it their wide name).
 var (
-	auditCaseStart     = mustCompile(`^[ \t]*case\s.*\sin$`)
-	auditCaseEnd       = mustCompile(`^[ \t]*esac(?:\s|;|$)`)
-	auditCaseArmEnd    = mustCompile(`;;[ \t]*$`)
-	auditFunctionStart = mustCompile(`^[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*\(\)[ \t]*\{$`)
-	auditLocalLine     = mustCompile(`^[ \t]*local\s`)
+	auditCaseStart  = mustCompile(`^[ \t]*case\s.*\sin$`)
+	auditCaseEnd    = mustCompile(`^[ \t]*esac(?:\s|;|$)`)
+	auditCaseArmEnd = mustCompile(`;;[ \t]*$`)
+	auditLocalLine  = mustCompile(`^[ \t]*local\s`)
 )
 
 // scriptTimeouts returns the seconds the timeouts of lines add up to, and each
@@ -5445,9 +5540,11 @@ func (b *stepBound) gated(header string, g timeGate, round int, roundParts []str
 // round's gated timeout; any other mention is refused, before the gate or past
 // it, whatever its spelling ((( v = 1 )), v=1, let, printf -v, read, declare,
 // for v in). The scan is textual: it sees a name only where a line spells it,
-// so an indirect spelling (a nameref, a dynamically built name,
-// eval "$cmd") is outside it. The loop's own header, while read -r ... v ...,
-// is not in the body and stays allowed. A call from the body to a function the
+// so an indirect spelling (a nameref, a dynamically built name) is outside it;
+// eval, source and the dot command are gateClosed's (round 7). The loop's own
+// header, pinned whole by fit (round 7), is not in the body and stays allowed.
+// The start's timeout branch, auditFuzzStartTimeout, is taken in its one
+// spelling. A call from the body to a function the
 // step defines, and the rest of the step outside the body, its functions
 // included, are gateOutside's (rounds 4 and 5): the body calls no step
 // function, and only fuzz_plan, by name and shape, may write the variable.
@@ -5474,6 +5571,12 @@ func (a *auditReader) gate(body []string, path, header string) (timeGate, bool) 
 	names := namesBeyondRead(g.v, true)
 
 	for j, line := range body {
+		// The start's timeout branch reads the gate's variable in the one
+		// spelling it is pinned to (round 7), and sets nothing.
+		if j > at && strings.TrimSpace(line) == auditFuzzStartTimeout {
+			continue
+		}
+
 		if j > at && names(line) {
 			a.r.fail(`%s runs the loop %q, which sets %s past its time gate, or names it other than by ${%s} or its gated timeout (%q): `+
 				`the gate bounds the seconds it read when it ran, so a later value could outrun it (issue #1016, ADR 0040)`,
@@ -5516,59 +5619,156 @@ type gatedLoop struct {
 	v          string
 }
 
-// auditFunctionName is a shell function's name as gateOutside reads it
-// (rounds 5 and 6 of issue #1016): a letter or an underscore, then letters,
-// digits and _ . : @ + -, since bash, outside POSIX mode, takes a name such as
-// helper-x that no variable could have. It errs wide, failing closed: a line
-// that only looks like a definition makes the loop's calls checked against one
-// more name.
-const auditFunctionName = `[A-Za-z_][A-Za-z0-9_.:@+-]*`
+// auditFunctionWord is a shell function's name as the check reads it (round 7
+// of issue #1016): any word, whatever its characters, up to the blanks and
+// operators that end a shell word, read once the line's quotes and
+// backslashes are taken out (unquoted), since bash takes names such as
+// helper%, helper/ or 'note' that no variable could have. It errs wide,
+// failing closed: a line that only looks like a definition makes the loop's
+// calls checked against one more name.
+const auditFunctionWord = `[^\s;&|(){}<>]+`
 
 // auditFunctionNameChars are the characters a function name may hold after its
 // first: a call is an occurrence of the name that no such character extends.
 const auditFunctionNameChars = `A-Za-z0-9_.:@+-`
 
-// The shapes gateOutside reads (rounds 5 and 6 of issue #1016): a shell
-// function's definition anywhere on a line, in the forms bash takes (name() {,
-// name () {, a one-line name() { ...; }, function name {, function name() {,
-// nested ones included), its name any auditFunctionName, hyphenated ones
-// included, and a definition that opens a multi-line body, whose name a
-// refusal of a line inside it gives. The first errs wide: a name it takes
-// from a line that defines nothing only makes the loop's calls checked
-// against one more name.
+// The shapes the check reads as a function's definition (rounds 5 to 7 of
+// issue #1016), on a line unquoted: a word followed by optional blanks and (),
+// or the keyword function followed by a blank and a word, anywhere on the line
+// (name() {, name () {, a one-line name() { ...; }, function name {,
+// function name() {, nested ones, and one inside a quoted string such as
+// eval 'note() { ...; }' included), and a definition that opens a multi-line
+// body, whose name a refusal of a line inside it gives. An array assignment,
+// name=(), defines nothing (auditAssignWord). auditFunctionStart is the same
+// multi-line definition as fit reads it, in its name() { form.
 var (
-	auditFunctionDef      = mustCompile(`(?:^|[\s;&|(){}])(?:function[ \t]+(` + auditFunctionName + `)|(` + auditFunctionName + `)[ \t]*\([ \t]*\))`)
-	auditFunctionDefStart = mustCompile(`^[ \t]*(?:function[ \t]+(` + auditFunctionName + `)(?:[ \t]*\(\))?|(` + auditFunctionName + `)[ \t]*\(\))[ \t]*\{$`)
-	// auditTrap is a trap line, whose action, run on a signal, DEBUG, RETURN
-	// or ERR, could call a step function past the time gate (round 6, the
-	// auditor's L1).
-	auditTrap = mustCompile(`(?:^|[\s;&|(!{])trap(?:[\s;&|)]|$)`)
-	// auditGlobalDeclare is a declare, typeset or local whose flags hold -g:
-	// a variable it names is the shell's global, not the function's local
-	// (round 6, the auditor's L1).
+	auditFunctionDef      = mustCompile(`(?:^|[\s;&|(){}])(?:function[ \t]+(` + auditFunctionWord + `)|(` + auditFunctionWord + `)[ \t]*\([ \t]*\))`)
+	auditFunctionDefStart = mustCompile(`^[ \t]*(?:function[ \t]+(` + auditFunctionWord + `)(?:[ \t]*\(\))?|(` + auditFunctionWord + `)[ \t]*\(\))[ \t]*\{$`)
+	auditFunctionStart    = mustCompile(`^[ \t]*(` + auditFunctionWord + `)[ \t]*\(\)[ \t]*\{$`)
+	// auditAssignWord is a word that assigns a variable, an array element or
+	// an append (name=, name[i]=, name+=): before () it is an array
+	// assignment, never a definition.
+	auditAssignWord = mustCompile(`^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=`)
+	// auditGlobalDeclare is a declare, typeset or local whose flags hold -g,
+	// on a line unquoted: a variable it names is the shell's global, not the
+	// function's local (round 6, the auditor's L1; round 7, \declare and
+	// 'declare' included).
 	auditGlobalDeclare = mustCompile(`(?:^|[\s;&|(!{])(?:declare|typeset|local)(?:[ \t]+[-+][A-Za-z]+)*[ \t]+-[A-Za-z]*g`)
 )
+
+// auditCommandSeparators end one simple command of a line and start the next
+// (&& and || among them, as two of & and |): commandWords reads the first word
+// after each.
+const auditCommandSeparators = ";&|(){}`!\n"
+
+// auditCommandPrefixes are the words commandWords passes over to reach a
+// command's own word: the reserved words that open a command and the
+// builtins that run the word after them as the command.
+var auditCommandPrefixes = []string{"if", "then", "else", "elif", "do", "while", "until", "time", "-p", "command", "builtin", "exec", "nohup"}
+
+// auditGatedLoopHeader is the one header a time-gated loop may have (round 7
+// of issue #1016): it runs on every round, so a command it held before do
+// would run past the time gate.
+const auditGatedLoopHeader = "while read -r action secs pkg name; do"
 
 // auditGatePlanner is the one shell function of a gated step that may write
 // the gate's variable: fuzz_plan, which plans the seconds the loop's header
 // reads (issue #1016).
 const auditGatePlanner = "fuzz_plan"
 
+// auditFuzzStartTimeout is row 14's start timeout branch whole (round 7 of
+// issue #1016): GNU timeout -s KILL exits 137 when its SIGKILL ends the
+// start, as an OOM kill does, so 137 is the timeout only when the start's
+// clock, t0, reached its deadline. It reads the gate's variable and SECONDS
+// and writes neither, so gate and gateSeconds take it, in this spelling alone.
+const auditFuzzStartTimeout = `if [ "${rc}" -eq 124 ] || { [ "${rc}" -eq 137 ] && [ "$((SECONDS - t0))" -ge "$((secs + 120))" ]; }; then`
+
+// unquoted returns line with its quotes and backslashes taken out (round 7 of
+// issue #1016): \trap, 'trap' and "trap" all run trap, so the check compares
+// a line's words as the shell runs them, not as they are spelled.
+func unquoted(line string) string {
+	return strings.NewReplacer(`'`, "", `"`, "", `\`, "").Replace(line)
+}
+
+// commandWords returns the command word of each simple command of a line,
+// unquoted: the first word after the line's start or a separator, past the
+// prefixes of auditCommandPrefixes and any assignment. It errs wide, failing
+// closed: a word it takes from a line's argument (the text of ${name}, say)
+// only makes one more word compared.
+func commandWords(line string) []string {
+	var words []string
+
+	separator := func(r rune) bool { return strings.ContainsRune(auditCommandSeparators, r) }
+
+	for _, seg := range strings.FieldsFunc(unquoted(line), separator) {
+		fields := strings.Fields(seg)
+		for len(fields) > 0 && (slices.Contains(auditCommandPrefixes, fields[0]) || auditAssignWord.MatchString(fields[0])) {
+			fields = fields[1:]
+		}
+
+		if len(fields) > 0 {
+			words = append(words, fields[0])
+		}
+	}
+
+	return words
+}
+
+// definedName returns the name of the function a definition's word names,
+// unquoted, and false for an array assignment, which defines none.
+func definedName(m []string) (string, bool) {
+	word := m[1] + m[2]
+	if m[2] != "" && auditAssignWord.MatchString(word) {
+		return "", false
+	}
+
+	return word, true
+}
+
 // stepFunctions returns the names of every shell function lines define, in
-// any form auditFunctionDef reads, in the order they are first defined.
+// any form auditFunctionDef reads on a line unquoted, in the order they are
+// first defined.
 func stepFunctions(lines []string) []string {
 	var names []string
 
 	for _, line := range lines {
-		for _, m := range auditFunctionDef.FindAllStringSubmatch(line, -1) {
-			name := m[1] + m[2]
-			if !slices.Contains(names, name) {
+		for _, m := range auditFunctionDef.FindAllStringSubmatch(unquoted(line), -1) {
+			name, ok := definedName(m)
+			if ok && !slices.Contains(names, name) {
 				names = append(names, name)
 			}
 		}
 	}
 
 	return names
+}
+
+// gateClosed refuses, anywhere in a step that holds a loop's time gate, the
+// commands whose effect the check cannot read from the step's lines (round 7
+// of issue #1016, failing closed rather than enumerating spellings): trap,
+// whose action runs on a signal, DEBUG, RETURN or ERR, past the time gate as
+// well, and eval, source and the dot command, which run text no line of the
+// step spells. Each is matched as a command word, unquoted.
+func (a *auditReader) gateClosed(lines []string, l gatedLoop, path string) {
+	for _, line := range lines {
+		for _, w := range commandWords(line) {
+			switch w {
+			case "trap":
+				a.r.fail(`%s holds the loop %q's time gate and runs trap (%q): a trap's action runs on a signal, DEBUG, RETURN or ERR, wherever it stands, `+
+					`so it could set %s past the time gate; a step with a time gate sets no trap (issue #1016, ADR 0040)`,
+					path, l.header, strings.TrimSpace(line), l.v)
+			case "eval", "source", ".":
+				what := w
+				if w == "." {
+					what = "the dot command (.)"
+				}
+
+				a.r.fail(`%s holds the loop %q's time gate and runs %s (%q): it runs text no line of the step spells, which the check cannot read, `+
+					`so it could set %s past the time gate; a step with a time gate runs no eval, source or dot command (issue #1016, ADR 0040)`,
+					path, l.header, what, strings.TrimSpace(line), l.v)
+			}
+		}
+	}
 }
 
 // callsWord matches a line that may run name as a command (round 6 of issue
@@ -5590,36 +5790,25 @@ func callsWord(name string) *guardedRegexp {
 // stepFunctions reads, whatever it writes; a call is refused. Outside the
 // loop, a line may name the variable only as a plain read, ${<name>}; any
 // other mention is refused, with the name of the function it stands in when
-// it stands in one. A trap anywhere in the step whose line names a step
-// function is refused (round 6), since its action runs past the gate. The one
-// exemption is the body of fuzz_plan (auditGatePlanner), by name and shape:
-// its first body line is a local line that names the variable and its body
-// defines no function; one of another shape is refused, and inside the
-// exempt body a declare, typeset or local whose flags hold -g is refused
-// (round 6). A function whose body has no closing } at its own indentation is
-// refused rather than read to the step's end. Like gate, the scan is textual:
-// an indirect spelling (a nameref, a dynamically built name, eval "$cmd") is
-// outside it.
+// it stands in one. A trap, eval, source or dot command anywhere in the step
+// is gateClosed's (round 7). The one exemption is the body of fuzz_plan
+// (auditGatePlanner), by name and shape: its first body line is a local line
+// that names the variable and its body defines no function, of any name, in
+// any form stepFunctions reads, a quoted one included; one of another shape is
+// refused, and inside the exempt body a declare, typeset or local whose flags
+// hold -g, unquoted, is refused (rounds 6 and 7). A function whose body has no
+// closing } at its own indentation is refused rather than read to the step's
+// end. Like gate, the scan is textual: an indirect spelling (a nameref, a
+// dynamically built name) is outside it.
 func (a *auditReader) gateOutside(lines []string, l gatedLoop, path string) {
 	for _, f := range stepFunctions(lines) {
 		calls := callsWord(f)
 
 		for _, line := range lines[l.start+1 : min(l.end, len(lines))] {
-			if calls.MatchString(line) {
+			if calls.MatchString(line) || calls.MatchString(unquoted(line)) {
 				a.r.fail(`%s runs the loop %q, which calls the step's function %s inside its time-gated loop (%q): `+
 					`a function the step defines could set %s past the time gate, which bounds the round by the seconds the plan line gave it, `+
 					`so the loop calls none (issue #1016, ADR 0040)`,
-					path, l.header, f, strings.TrimSpace(line), l.v)
-			}
-		}
-
-		// A trap whose action names a step function runs it on a signal,
-		// DEBUG, RETURN or ERR, past the time gate, wherever the trap stands
-		// (round 6, the auditor's L1).
-		for _, line := range lines {
-			if auditTrap.MatchString(line) && calls.MatchString(line) {
-				a.r.fail(`%s runs the loop %q and sets a trap that runs the step's function %s (%q): a trap's action runs on a signal, DEBUG, RETURN or ERR, `+
-					`so the function could run past the time gate and set %s after the gate read it; a step with a time gate sets no trap on its functions (issue #1016, ADR 0040)`,
 					path, l.header, f, strings.TrimSpace(line), l.v)
 			}
 		}
@@ -5632,12 +5821,15 @@ func (a *auditReader) gateOutside(lines []string, l gatedLoop, path string) {
 	exempt := make([]bool, len(lines))
 
 	for i, line := range lines {
-		m := auditFunctionDefStart.FindStringSubmatch(line)
+		m := auditFunctionDefStart.FindStringSubmatch(unquoted(line))
 		if m == nil {
 			continue
 		}
 
-		name := m[1] + m[2]
+		name, ok := definedName(m)
+		if !ok {
+			continue
+		}
 
 		end := functionEnd(lines, i)
 		if end >= len(lines) {
@@ -5669,7 +5861,7 @@ func (a *auditReader) gateOutside(lines []string, l gatedLoop, path string) {
 			// A declare, typeset or local -g writes the shell's global, not
 			// fuzz_plan's local (round 6, the auditor's L1), so its exemption
 			// does not cover one.
-			if auditGlobalDeclare.MatchString(b) {
+			if auditGlobalDeclare.MatchString(unquoted(b)) {
 				a.r.fail(`%s holds the loop %q's time gate and %s declares a global with -g (%q): %s may write %s only as its own local, `+
 					`and a global it declares would outlive the call (issue #1016, ADR 0040)`,
 					path, l.header, auditGatePlanner, strings.TrimSpace(b), auditGatePlanner, l.v)
@@ -5721,19 +5913,20 @@ var auditGateHead = mustCompile(`^[ \t]*if \[ "\$\(\(SECONDS \+ 1 \+ [a-z_]+ \+ 
 // body before the gate or past it, would let the gate measure from the write
 // and the targets run past the step's timeout-minutes. It fails closed: a line
 // of the step may name SECONDS only as a plain read, ${SECONDS} (a budget's
-// line is one), or as a time gate's first line; any other mention is refused,
+// line is one), as a time gate's first line, or in row 14's start timeout
+// branch, auditFuzzStartTimeout, whole (round 7); any other mention is refused,
 // whatever its spelling (SECONDS=0, SECONDS=$((SECONDS - 600)), (( SECONDS = 0 )),
 // let, printf -v, read, declare, unset). fit runs on the step's code without
 // its whole comment lines (withoutComments), so a comment line naming SECONDS
 // is not seen here; a trailing comment is refused by the run check on its own.
 // The scan is textual: it sees SECONDS only where a logical line spells it,
-// so an indirect spelling (a nameref, a dynamically built name, eval "$cmd")
-// is outside it.
+// so an indirect spelling (a nameref, a dynamically built name) is outside it;
+// eval, source and the dot command are gateClosed's (round 7).
 func (a *auditReader) gateSeconds(lines []string, path string) {
 	names := namesBeyondRead("SECONDS", false)
 
 	for _, line := range lines {
-		if auditGateHead.MatchString(line) || !names(line) {
+		if auditGateHead.MatchString(line) || strings.TrimSpace(line) == auditFuzzStartTimeout || !names(line) {
 			continue
 		}
 
@@ -5828,8 +6021,8 @@ func (a *auditReader) fit(code, path string, minutes int) {
 
 	for i := 0; i < len(lines); i++ {
 		switch {
-		case auditFunctionStart.MatchString(lines[i]):
-			name := auditFunctionStart.FindStringSubmatch(lines[i])[1]
+		case auditFunctionStart.MatchString(unquoted(lines[i])):
+			name := auditFunctionStart.FindStringSubmatch(unquoted(lines[i]))[1]
 			end := functionEnd(lines, i)
 			body := lines[i+1 : min(end, len(lines))]
 			i = end
@@ -5868,6 +6061,14 @@ func (a *auditReader) fit(code, path string, minutes int) {
 
 			if g, ok := a.gate(body, path, header); ok {
 				loops = append(loops, gatedLoop{start: start, end: end, header: header, v: g.v})
+
+				// The header runs on every round, before the gate as well as
+				// past it (round 7 of issue #1016): it is pinned whole.
+				if header != auditGatedLoopHeader {
+					a.r.fail(`%s runs a time gate in the loop %q, want the loop header exactly %q: the header runs on every round, past the time gate as well, `+
+						`so a command or another variable on it could set %s after the gate read it (issue #1016, ADR 0040)`,
+						path, header, auditGatedLoopHeader, g.v)
+				}
 
 				a.innerLoops(body, path, header)
 
@@ -5919,6 +6120,7 @@ func (a *auditReader) fit(code, path string, minutes int) {
 	}
 
 	for _, l := range loops {
+		a.gateClosed(lines, l, path)
 		a.gateOutside(lines, l, path)
 	}
 
