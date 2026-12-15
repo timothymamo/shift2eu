@@ -57,7 +57,7 @@ jobs:
           fetch-depth: 2
       - name: Decide whether this change touches the cosign pin
         id: changes
-        run: .github/scripts/pin-paths-changed.sh .github/workflows/scheduled-security-audit.yml .github/workflows/cosign-pin.yml .github/scripts/pin-paths-changed.sh
+        run: .github/scripts/pin-paths-changed.sh '.github/workflows/scheduled-security-audit.yml' '.github/workflows/cosign-pin.yml' '.github/scripts/pin-paths-changed.sh'
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         if: steps.changes.outputs.pin != 'false'
       - name: Verify COSIGN_SHA256 against cosign's signed release

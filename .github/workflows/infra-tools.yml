@@ -71,11 +71,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      # -f: no pathname expansion, so infra/* reaches the script as a pattern.
+      # Single quotes: infra/* reaches the script as a pattern, not as the files it matches.
       - name: Decide whether this change touches the OpenTofu pins
         id: changes
-        shell: bash --noprofile --norc -euo pipefail -f {0}
-        run: .github/scripts/pin-paths-changed.sh infra/* dev/tofu.sh dev/infra-lock-compare.sh .github/workflows/infra-tools.yml .github/scripts/pin-paths-changed.sh
+        run: .github/scripts/pin-paths-changed.sh 'infra/*' 'dev/tofu.sh' 'dev/infra-lock-compare.sh' '.github/workflows/infra-tools.yml' '.github/scripts/pin-paths-changed.sh'
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         if: steps.changes.outputs.pin != 'false'
       - name: Verify every pinned tarball digest
@@ -144,11 +143,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      # -f: no pathname expansion, so infra/* reaches the script as a pattern.
+      # Single quotes: infra/* reaches the script as a pattern, not as the files it matches.
       - name: Decide whether this change touches the provider lock file
         id: changes
-        shell: bash --noprofile --norc -euo pipefail -f {0}
-        run: .github/scripts/pin-paths-changed.sh infra/* dev/tofu.sh dev/infra-lock-compare.sh .github/workflows/infra-tools.yml .github/scripts/pin-paths-changed.sh
+        run: .github/scripts/pin-paths-changed.sh 'infra/*' 'dev/tofu.sh' 'dev/infra-lock-compare.sh' '.github/workflows/infra-tools.yml' '.github/scripts/pin-paths-changed.sh'
       - name: Regenerate the lock file and compare its hash set
         if: steps.changes.outputs.pin != 'false'
         run: |

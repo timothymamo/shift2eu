@@ -7,9 +7,8 @@
 # It writes exactly one line to the file GITHUB_OUTPUT names: pin=false when the change touches none of
 # the paths matching a <pattern>, pin=true otherwise, and the workflow guards every later step with
 # if: steps.changes.outputs.pin != 'false'. A pattern is a bash pattern, in which * crosses /, so infra/*
-# matches infra/site/main.tf too, as a push filter's infra/** does. The step that runs it must turn off
-# pathname expansion (bash -f) for a pattern holding *, so the shell hands the pattern itself, not the
-# files it matches in the checkout.
+# matches infra/site/main.tf too, as a push filter's infra/** does. The step that runs it single-quotes
+# every pattern argument, so the shell hands the pattern itself, not the files it matches in the checkout.
 #
 # actions/checkout checks a pull request out as its merge commit refs/pull/<n>/merge, two commits deep
 # (fetch-depth: 2): its first parent is main before the merge and its second the pull request's head, so
@@ -22,7 +21,8 @@
 # It fails closed. It writes pin=false only on GITHUB_EVENT_NAME exactly pull_request, a HEAD that is a
 # merge commit with exactly two parents, the second the event's head, and a git diff that succeeded and
 # listed no matching path. Every other case writes pin=true or exits non-zero: no pattern, an unset or
-# empty GITHUB_OUTPUT, and on a pull request a missing event file or one naming no head sha. A missing
+# empty GITHUB_OUTPUT, and on a pull request a missing event file or one naming no head sha, an empty one
+# or one that is no 40- or 64-digit lower-case hex object name. A missing
 # or garbled output then runs the check too (the guard is != 'false'), and a failing step fails the job.
 #
 # It never prints a path or a value of the event: a changed path could hold a newline and a workflow
@@ -59,6 +59,11 @@ fi
 # event file names it, so HEAD^1 is main. A bare assignment, so a missing file or a failing jq (no sha,
 # jq -e) fails the script.
 head="$(jq -er .pull_request.head.sha "${GITHUB_EVENT_PATH:?GITHUB_EVENT_PATH is unset or empty}")"
+# jq -e accepts an empty string: refuse anything but a full object name explicitly.
+if ! [[ $head =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+  echo "pin-paths-changed.sh: the event file names no valid pull request head sha" >&2
+  exit 2
+fi
 if [ "${commits[2]}" != "$head" ]; then
   decide true "HEAD's second parent is not the pull request's head: checking the pin."
 fi
@@ -73,8 +78,7 @@ git diff --no-renames --name-only -z HEAD^1 HEAD > "$changed"
 # of a rename too.
 while IFS= read -r -d '' path || [ -n "$path" ]; do
   for pattern in "$@"; do
-    # Unquoted on the right: a pattern, in which * crosses /.
-    # shellcheck disable=SC2053
+    # shellcheck disable=SC2053 # unquoted on the right on purpose: a pattern, in which * crosses /
     if [[ $path == $pattern ]]; then
       decide true "This change touches a pinned path: checking the pin."
     fi
