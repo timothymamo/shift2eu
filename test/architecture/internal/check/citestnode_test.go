@@ -216,7 +216,7 @@ func TestCITestJobNode(t *testing.T) {
 		{
 			name:     "no test job",
 			workflow: in("  test-arch:\n", "  architecture:\n"),
-			wantIn:   "holds no test job under jobs:",
+			wantIn:   "holds no test-arch job under jobs:",
 		},
 		{
 			name:     "a test job without its steps",
@@ -226,12 +226,12 @@ func TestCITestJobNode(t *testing.T) {
 		{
 			name:     "a test job with a condition",
 			workflow: jobKey("if", "false"),
-			wantIn:   "ci.yml's test job holds if:",
+			wantIn:   "ci.yml's test-arch job holds if:",
 		},
 		{
 			name:     "a test job whose failure the run ignores",
 			workflow: jobKey("continue-on-error", "true"),
-			wantIn:   "ci.yml's test job holds continue-on-error:",
+			wantIn:   "ci.yml's test-arch job holds continue-on-error:",
 		},
 		{
 			// YAML lets a key's value sit on the line below it: the key is the
@@ -239,14 +239,14 @@ func TestCITestJobNode(t *testing.T) {
 			// same.
 			name:     "a test job whose condition sits on the next line",
 			workflow: jobLines("if:", "  false"),
-			wantIn:   "ci.yml's test job holds if:",
+			wantIn:   "ci.yml's test-arch job holds if:",
 		},
 		{
 			// A quoted key is the same key to YAML, and a key a one-line reader
 			// does not match: the name with the quotes stripped is the one.
 			name:     "a test job that quotes continue-on-error",
 			workflow: jobLines(`"continue-on-error": true`),
-			wantIn:   "ci.yml's test job holds continue-on-error:",
+			wantIn:   "ci.yml's test-arch job holds continue-on-error:",
 		},
 
 		// The job's key set is closed to the keys ci.yml's test job holds
@@ -255,29 +255,29 @@ func TestCITestJobNode(t *testing.T) {
 		{
 			name:     "a test job with a default shell that no-ops its run steps",
 			workflow: jobKey("defaults", `{run: {shell: "true {0}"}}`),
-			wantIn:   "ci.yml's test job holds defaults:",
+			wantIn:   "ci.yml's test-arch job holds defaults:",
 		},
 		{
 			name:     "a test job whose default shell sits in a block",
 			workflow: jobLines("defaults:", "  run:", "    shell: true {0}"),
-			wantIn:   "ci.yml's test job holds defaults:",
+			wantIn:   "ci.yml's test-arch job holds defaults:",
 		},
 		{
 			name:     "a test job whose env: points at a script",
 			workflow: jobLines("env:", "  BASH_ENV: .github/scripts/noop.sh"),
-			wantIn:   "ci.yml's test job holds env:",
+			wantIn:   "ci.yml's test-arch job holds env:",
 		},
 		{
 			name:     "a test job that needs another job",
 			workflow: jobKey("needs", "lint-target"),
-			wantIn:   "ci.yml's test job holds needs:",
+			wantIn:   "ci.yml's test-arch job holds needs:",
 		},
 		{
 			// A key the check never lists is refused too: the keys the job may
 			// hold are closed, not a list of the ones an edit could abuse.
 			name:     "a test job with a key the check never lists",
 			workflow: jobKey("build-script", ".github/scripts/verify-archives.sh"),
-			wantIn:   "ci.yml's test job holds build-script:",
+			wantIn:   "ci.yml's test-arch job holds build-script:",
 		},
 
 		// The step that pins the Node release: the one place the workflow names
