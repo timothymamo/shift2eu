@@ -4024,10 +4024,11 @@ hostile inventories 20 (its staging, then a 12-minute budget after which no run 
 minutes of the last run begun and the image's removal: 19 minutes), fuzzing 45 (10 minutes of fuzzing
 and 16 of timeouts in all per target, at most three targets, the others recorded in the limits, no target
 started after its 25-minute budget, and the 5-minute pull; *amended 2026-12-15, issue #1016:* 25
-minutes of fuzzing shared across at most five targets, 1500/min(N, 5) seconds each, 420 seconds of
-timeouts per target (its create 2 minutes, its start's 2 minutes past its fuzzing, its kill and its rm 1
-each, and the image's removal 1 after the loop), a target started only while
-`SECONDS + 1 + secs + 420 < 2640`, 60 seconds under the step's 2700, the others recorded in the
+minutes of fuzzing shared across at most five targets, 1500/min(N, 5) seconds each, 480 seconds of
+timeouts per target (its create 2 minutes, its start's 2 minutes past its fuzzing, its state's inspect,
+its kill and its rm 1 each, and the image's removal 1 after the loop; 420 before round 8 added the
+inspect), a target started only while
+`SECONDS + 1 + secs + 480 < 2640`, 60 seconds under the step's 2700, the others recorded in the
 limits, and the 5-minute pull), the
 supply-chain reads 15 (`read_api`'s
 12-minute function budget plus one read's 2 minutes; the reads it did not reach go to
@@ -4245,27 +4246,45 @@ which the container is killed and removed.
     inputs' tar stream. An attached `docker start` without a TTY forwards a SIGTERM to the container's
     `sh`, which as PID 1 ignores it, so under a plain `timeout` the CLI may not end; SIGKILL ends the CLI
     at the deadline, and the existing `docker kill` stops the container. No seconds are added to the
-    gate's 420. *Corrected in round 7 of issue #1016:* round 6 said `timeout` still exits 124 here, but
+    gate's reserve for it. *Corrected in round 7 of issue #1016:* round 6 said `timeout` still exits 124 here, but
     GNU coreutils' `timeout` exits 137 when its `-s KILL` ends the command (since coreutils 8.26; the
     runner's ubuntu-24.04 has 9.4), and an OOM kill under `--memory 10g` exits 137 too. The step reads
     the start's clock, `t0="${SECONDS}"`, on the line right before the start, and its timeout branch is
     `rc 124`, or `rc 137` with `SECONDS - t0` at or past the start's `secs + 120`: that branch runs the
     `docker kill` and writes the "timed out after its N seconds of fuzzing and 120 more" limits line,
     while a 137 short of the deadline is an OOM kill, a target that ran, whose `.exit` file records it.
-    A start that failed in docker itself (rc 125) writes `fuzzing: <pkg> <name>: docker start failed
-    with exit 125` in the limits, sets `tool_failed=1` and counts as no run (no `ran_any=1`, not in the
-    share's list); any other exit (1 from `go test` is a finding) counts as a target that ran. A create
-    that failed sets `tool_failed=1` before its `continue`. *Corrected in round 6 of issue #1016 (the reviewer's
+    Round 7 took docker's own failure to start as rc 125. *Corrected in round 8 of issue #1016 (the
+    auditor's F3):* `docker start --attach` exits 1, not 125, when docker cannot start the container
+    (the CLI returns the daemon's error, and its main exits 1 for an error that is no status error), so
+    the rc 125 branch never ran and a start failure was recorded as a fuzz finding. The outcome now
+    comes from the container's state: right after the start's exit,
+    `timeout 1m docker inspect --format '{{.State.StartedAt}} {{.State.OOMKilled}}'` writes the
+    target's `.state` file (its failure ignored), and the step reads `started` and `oom` from it. A
+    `StartedAt` that is empty (no state, or a failed inspect) or Go's zero time,
+    `0001-01-01T00:00:00Z`, is a container that never started: it writes `fuzzing: <pkg> <name>:
+    docker start failed with exit <rc>` in the limits, sets `tool_failed=1` and counts as no run (no
+    `ran_any=1`, not in the share's list). Any other container ran, whatever its exit (1 from
+    `go test` is a finding); one whose `OOMKilled` is `true` writes `fuzzing: <pkg> <name> was killed
+    for memory` and is never labelled a timeout: the timeout branch is
+    `[ "${oom}" != "true" ] && { rc 124 || rc 137 past the deadline; }`. The check wants the inspect,
+    the read and the never-started branch with its "docker start failed" limits line and
+    `tool_failed=1` right after the start's exit (`startOutcome`). A create that failed sets
+    `tool_failed=1` before its `continue`. The step's end records fuzzing as not run only when no
+    target ran: timed-out only when the gate stopped a target (`gated_out=1`) and no tool failed
+    (`tool_failed=0`), tool-failed otherwise; a failed create, a container that never started and a
+    failed plan are the tool failures. *Corrected in round 6 of issue #1016 (the reviewer's
     finding):* rounds 2 to 5 spelled the start `docker start --sig-proxy=false --attach`, but
     `docker start` has no `--sig-proxy` flag (only `docker run` and `docker attach` take it), so every
     target's start failed at once with `unknown flag`, was counted as a target that ran, and the run
     reported fuzzing that never happened. The check refuses `--sig-proxy` on any `docker start`, and
     wants the fuzz start under `timeout -s KILL`.
   - **The time gate**, in place of the 25-minute loop budget: a target starts only while
-    `SECONDS + 1 + secs + 420 < 2640`. Its 420 seconds are the target's create (120), its start's
-    overhead (120), its kill (60), its rm (60) and the image's removal after the loop (60); the 1 is
-    `SECONDS` counting whole seconds. `test/architecture`'s fit check counts a gate's round as
-    `2640 - 1 - 420 + 360` and the image's removal after it: the worst case ends at 2639 seconds, 61
+    `SECONDS + 1 + secs + 480 < 2640`. Its 480 seconds are the target's create (120), its start's
+    overhead (120), its state's inspect (60, since round 8), its kill (60), its rm (60) and the image's
+    removal after the loop (60); the 1 is `SECONDS` counting whole seconds. `test/architecture`'s fit
+    check counts a gate's round as `2640 - 1 - 480 + 420` (the round's timeouts: create 120, the start's
+    120 past its fuzzing, inspect 60, kill 60, rm 60) and the image's removal after it:
+    2159 + 420 + 60, so the worst case ends at 2639 seconds, 61
     under the step's 2700. The check wants at least 60 seconds of margin under the step's
     timeout-minutes for any step with a time gate (`auditGateMargin`): the bound counts only the
     step's timeouts, never its commands outside one (the discovery, `go env`, `fuzz_plan`, the echoes)
@@ -4274,7 +4293,7 @@ which the container is killed and removed.
     #1016, the auditor's L1). The staging before the loop is at most 1110 seconds (the pull 5
     minutes, the tree's extraction 2, the staging container's create 2, the tree's copy 2, the module
     cache's copy 5, the commit 2 and its removal 30 seconds). With four targets of 375 seconds the
-    gate starts a target while `SECONDS` is below 1844: a round whose every timeout fires takes 735
+    gate starts a target while `SECONDS` is below 1784: a round whose every timeout fires takes 795
     seconds, so after the worst staging one target runs and the gate records the other three; a round
     that ends as planned takes its 375 seconds of fuzzing and its build, so after a staging of a few
     minutes all four run.
@@ -4323,9 +4342,27 @@ which the container is killed and removed.
     check reads a checks step's function with the same wide name, so `slow-down() {` with a timeout
     and no budget is refused. The scan is textual: indirection, such as a nameref or a dynamically
     built name, is outside the check.
+  - **The verbatim pin is the bound.** *Amended in round 8 of issue #1016:* round 7's review again met
+    bash spellings the textual scan misses, and a pattern scan of bash is no bound. The check now pins
+    the fuzz step's whole `run:` script verbatim (`auditFuzzScript`, `verbatimScript`): its whole
+    comment lines and blank lines are dropped and its YAML base indentation removed, and every other
+    character must match, relative indentation and whitespace inside a line included. Any edit to the
+    step's code therefore needs the same edit to the check's constant, in the same pull request, where
+    review sees it; a comment may change freely. The refusal says "verbatim" and names the first line
+    that differs, by its workflow line and its line in the pinned code, with the text found and wanted.
+    The two fixtures' fuzz steps equal the pin. The textual checks (the gate and its scans of `secs` and
+    `SECONDS`, the refusal of `trap`, `eval`, `source` and `.`, the function and call scans, the
+    records' shapes) stay as defence in depth, and are known not to see every spelling: quote-split
+    names (`printf -v 's''ecs' '%s' 9000`, `read 'se''cs'`), a redirection or a quoted assignment before
+    the command word (`>/dev/null eval ...`, `x="a b" eval ...`), ANSI-C quoting (`$'eval'`), namerefs
+    (`declare -n n='SEC''ONDS'`), `${!name}`, and recursive arithmetic (`reset='SEC''ONDS=0'` then
+    `: "$((reset))"`), which no textual scan can close. The scan errs wide on message text too: a
+    word followed by `()` or a quoted `;` inside a string, such as a limits message, reads as a
+    definition or a call, and its refusal says the name may come from text inside a string (the
+    auditor's F4, the reviewer's finding 4).
   - **A known limit.** A target the gate stops is skipped, never shortened to the time left. With one
-    target (N = 1, 1500 seconds) the gate starts it only while `SECONDS` is below 719, so a staging
-    of 719 seconds or more, though under its own timeouts, skips the only target and the run records
+    target (N = 1, 1500 seconds) the gate starts it only while `SECONDS` is below 659, so a staging
+    of 659 seconds or more, though under its own timeouts, skips the only target and the run records
     fuzzing as not run. Shortening a target to fit is the maintainer's decision, not taken here (the
     auditor's N1).
   - **The limits.** One line per target the rotation leaves out (`fuzzing: <pkg> <name> not run this
