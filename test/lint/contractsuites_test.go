@@ -29,7 +29,7 @@ import "testing"
 // of the pair.
 //
 // make lint runs this probe with SHIFT2EU_LINT_PROBES=require on the host, and
-// every entry of CI's lint-target matrix runs the step that sets it.
+// CI's lint-rules job runs the step that sets it.
 func TestContractSuitesArePureProbe(t *testing.T) {
 	t.Parallel()
 

@@ -393,8 +393,8 @@ entry or the `\w*` in `List\w*AuthTokens`, fails at once. Where no real name nee
 of its shape does, marked `// stand-in`. A character class is not mutated, and `regexp/syntax` turns
 an alternation of single letters (`URI|URL`) into one (`UR[IL]`).
 `cloudDenylistReads` holds reads the entries were narrowed to allow (`armkeyvault.KeysClient`).
-`TestInterfaceFindingsProbe` runs the AST rule on the same probe. `make lint` and every entry of CI's
-lint-target matrix, which reports as the Lint check, run them; CI fails on a golangci-lint version
+`TestInterfaceFindingsProbe` runs the AST rule on the same probe. `make lint` and CI's `lint-rules`
+job, which runs them once and reports through the Lint check (issue #1009), run them; CI fails on a golangci-lint version
 that differs from the pinned one, and elsewhere the probe runs anyway and logs a warning that points
 at the dev VM ([dev-environment.md](dev-environment.md)).
 

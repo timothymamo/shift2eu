@@ -81,7 +81,7 @@ var inventoryFileNoEnvAllowed = []rootName{
 // that stops firing, or one that reaches os.Open, fails here.
 //
 // make lint runs this probe with SHIFT2EU_LINT_PROBES=require on the host, and
-// every entry of CI's lint-target matrix runs the step that sets it.
+// CI's lint-rules job runs the step that sets it.
 func TestInventoryFileNoEnvProbe(t *testing.T) {
 	t.Parallel()
 
