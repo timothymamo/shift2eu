@@ -109,15 +109,16 @@ const (
 )
 
 // auditHiddenNames and auditVariableNames are the names the environment must hold: the audit App's key
-// and client ID, the two encryption key pairs' halves, the fingerprint key and the Claude Code token the
-// model step runs on. GitHub keeps the first list's as secrets, whose values it never returns, and the
-// second's as variables.
+// and client ID, the two encryption key pairs' halves, the fingerprint key, the Claude Code token the
+// model step runs on, and the secrets reader App's key and client ID (issue #1000). GitHub keeps the first
+// list's as secrets, whose values it never returns, and the second's as variables.
 var (
 	auditHiddenNames = []string{
 		"AUDIT_APP_PRIVATE_KEY",
 		"AUDIT_MODEL_PRIVATE_KEY",
 		"AUDIT_PUBLISH_PRIVATE_KEY",
 		"AUDIT_FINGERPRINT_KEY",
+		"AUDIT_SECRETS_READER_PRIVATE_KEY",
 		"CLAUDE_CODE_OAUTH_TOKEN",
 	}
 
@@ -125,6 +126,7 @@ var (
 		"AUDIT_APP_CLIENT_ID",
 		"AUDIT_MODEL_PUBLIC_KEY",
 		"AUDIT_PUBLISH_PUBLIC_KEY",
+		"AUDIT_SECRETS_READER_CLIENT_ID",
 	}
 
 	// auditConfigurationName matches a name of the audit's own configuration in the skill's text: every
@@ -138,8 +140,8 @@ var (
 )
 
 // auditConfigurationNames are the names auditConfigurationName finds among the environment's: the audit
-// App's key and client ID, the model and publish key pairs' halves, and the fingerprint key.
-// CLAUDE_CODE_OAUTH_TOKEN is the AI reviewer's name too and starts with no AUDIT_, so it is checked by
+// App's key and client ID, the model and publish key pairs' halves, the fingerprint key, and the secrets
+// reader App's key and client ID. CLAUDE_CODE_OAUTH_TOKEN is the AI reviewer's name too and starts with no AUDIT_, so it is checked by
 // name alone.
 var auditConfigurationNames = []string{
 	"AUDIT_APP_PRIVATE_KEY",
@@ -149,6 +151,8 @@ var auditConfigurationNames = []string{
 	"AUDIT_PUBLISH_PRIVATE_KEY",
 	"AUDIT_PUBLISH_PUBLIC_KEY",
 	"AUDIT_FINGERPRINT_KEY",
+	"AUDIT_SECRETS_READER_PRIVATE_KEY",
+	"AUDIT_SECRETS_READER_CLIENT_ID",
 }
 
 // TestReleaseTagSkillChecksTheSecurityAuditEnvironment pins what the release-tag skill's secrets check must
