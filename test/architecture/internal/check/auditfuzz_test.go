@@ -128,16 +128,27 @@ func auditWantFuzzPlan(targets []string, run int) []string {
 	return out
 }
 
+// auditBash finds the bash the step's script runs on, the PATH's bash, and
+// skips when the host has none: evaluating a guard or the gate needs only
+// arithmetic and [[, no mapfile builtin.
+func auditBash(t *testing.T) string {
+	t.Helper()
+
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skipf("no bash on PATH: %v, so the host cannot evaluate the step's shell (issue #1016)", err)
+	}
+
+	return bash
+}
+
 // auditFuzzPlanBash finds the bash the step's script runs on, the PATH's bash,
 // and skips when it has no mapfile builtin: the Mac's /bin/bash is 3.2 and has
 // none, while the workflow runs the step on ubuntu-latest's bash.
 func auditFuzzPlanBash(t *testing.T) string {
 	t.Helper()
 
-	bash, err := exec.LookPath("bash")
-	if err != nil {
-		t.Fatalf("find bash on PATH: %v, want the bash that runs the workflow's fuzz step (issue #1016)", err)
-	}
+	bash := auditBash(t)
 
 	if out, err := exec.CommandContext(t.Context(), bash, "-c", "type -t mapfile").Output(); err != nil || strings.TrimSpace(string(out)) != "builtin" {
 		t.Skipf("%s has no mapfile builtin, so it cannot run the step's script", bash)
@@ -394,6 +405,20 @@ func TestAuditFuzzPlanSharesTheBudgetAcrossEveryTarget(t *testing.T) {
 			t.Errorf("fuzz_plan with run number 007 differs from the plan of run 7 (-want +got):\n%s", diff)
 		}
 	})
+
+	t.Run("an eighteen-digit run number is accepted", func(t *testing.T) {
+		t.Parallel()
+
+		targets := auditFuzzTargets(11)
+		const runNumber = 999999999999999999
+
+		got := auditRunFuzzPlan(t, fn, runNumber, targets)
+		want := auditWantFuzzPlan(targets, runNumber)
+
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("fuzz_plan with eighteen-digit run number %d differs from the plan of that run (-want +got):\n%s", runNumber, diff)
+		}
+	})
 }
 
 // TestAuditFuzzPlanRotatesEveryTargetAndStaysWithinTheBudget pins issue #1016's
@@ -574,6 +599,8 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 			t.Fatalf("the %q step holds no time gate after its plan loop, want the gate that bounds the planned seconds (issue #1016)", auditFuzzStepName)
 		}
 
+		const wantActionGuard = `if [ "${action}" != "run" ] && [ "${action}" != "skip" ]; then`
+
 		secsGuard := -1
 		actionGuard := -1
 
@@ -584,11 +611,8 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 				secsGuard = i
 			}
 
-			if strings.Contains(trimmedLine, `"${action}"`) {
-				runWord := regexp.MustCompile(`\brun\b`)
-				if runWord.MatchString(trimmedLine) || strings.HasPrefix(trimmedLine, "case ") {
-					actionGuard = i
-				}
+			if trimmedLine == wantActionGuard {
+				actionGuard = i
 			}
 		}
 
@@ -613,7 +637,7 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 		}
 
 		condition := strings.TrimSuffix(strings.TrimPrefix(guardLine, "if "), "; then")
-		bash := auditFuzzPlanBash(t)
+		bash := auditBash(t)
 
 		for _, tc := range []struct {
 			name     string
@@ -660,7 +684,7 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 	t.Run("the time gate is SECONDS plus the planned seconds plus 420 at most 2640", func(t *testing.T) {
 		t.Parallel()
 
-		bash := auditFuzzPlanBash(t)
+		bash := auditBash(t)
 
 		gateLine := regexp.MustCompile(`^\s*if\s+\[\s*"\$\(\((.+)\)\)"\s+(-[a-z]+)\s+([0-9]+)\s*\]\s*;\s*then\s*$`)
 		arithmetic := regexp.MustCompile(`^(?:SECONDS|secs|[0-9]+|\s+|[()+*/-])+$`)

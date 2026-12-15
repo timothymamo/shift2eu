@@ -4983,6 +4983,37 @@ func TestAuditWorkflow(t *testing.T) {
 			wantIn: "past its time gate",
 		},
 		{
+			name: "row 14's SECONDS reset in the loop body before the gate",
+			workflow: mutate(t, acceptedWorkflow, fuzzGate,
+				"            SECONDS=0\n"+fuzzGate),
+			wantIn: "time gate",
+		},
+		{
+			name: "row 14's SECONDS reset in the step before the plan loop",
+			workflow: mutate(t, acceptedWorkflow,
+				"          while read -r action secs pkg name; do\n",
+				"          SECONDS=0\n          while read -r action secs pkg name; do\n"),
+			wantIn: "time gate",
+		},
+		{
+			name: "row 14's SECONDS shifted before the gate",
+			workflow: mutate(t, acceptedWorkflow, fuzzGate,
+				"            SECONDS=$((SECONDS - 600))\n"+fuzzGate),
+			wantIn: "time gate",
+		},
+		{
+			name: "row 14's planned seconds overwritten in the loop body before the gate",
+			workflow: mutate(t, acceptedWorkflow, fuzzGate,
+				"            secs=9999\n"+fuzzGate),
+			wantIn: "time gate",
+		},
+		{
+			name: "row 14's planned seconds arithmetic-assigned before the gate",
+			workflow: mutate(t, acceptedWorkflow, fuzzGate,
+				"            (( secs = 9999 ))\n"+fuzzGate),
+			wantIn: "time gate",
+		},
+		{
 			name: "row 14's second gated timeout in one round",
 			workflow: mutate(t, acceptedWorkflow, auditFuzzTargetRm,
 				strings.Replace(auditFuzzTargetRm, "timeout 1m docker rm", `timeout "$((secs + 60))s" docker rm`, 1)),
