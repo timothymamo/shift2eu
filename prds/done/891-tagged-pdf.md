@@ -11,8 +11,9 @@ kept, and the writer's sans tables take Arimo's widths on the six characters `ƒ
 which a golden shows (pending the maintainer's confirmation; ADR 0049, *Embedded fonts and PDF/UA-1*).
 They were kept over TeX Gyre Heros, which mismatches on fewer, for one licence across all three fonts
 (SIL OFL 1.1, no reserved font name, so no renaming) and TrueType with `/Length1` as planned; TeX Gyre
-is CFF (`/FontFile3`) under the GUST licence's derived-work conditions and would mix families or
-licences, and Liberation fails on 5 and must be renamed (reserved font name).
+Heros and Cursor are CFF (`/FontFile3`) under the GUST licence's derived-work conditions (a matched
+pair under one licence; only Heros beside Cousine would have mixed families and licences), and
+Liberation fails on 5 and must be renamed (reserved font name).
 **Issue:** #891 (supersedes issue #831, which PRD #584 milestone 3 filed; the PR that completes this PRD
 closes both)
 

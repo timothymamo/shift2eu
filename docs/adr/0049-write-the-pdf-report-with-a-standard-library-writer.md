@@ -480,9 +480,12 @@ monospace fonts all match Courier's 600). Arimo and Cousine were kept, pending t
 confirmation, although Heros mismatches on fewer characters: they give all three fonts one licence, the
 SIL OFL 1.1 with no reserved font name, so no subset is renamed, and they are TrueType programs embedded
 as `/FontFile2` with `/Length1`, as the PRD planned. TeX Gyre Heros and Cursor are CFF programs
-(`/FontFile3`) under the GUST Font License, whose derived-work conditions would apply to the subsets,
-and taking them would have meant mixing families or licences; Liberation Sans fails on 5 characters
-and its reserved font name would force a rename. The writer's sans tables now take Arimo's widths from
+(`/FontFile3`) under the GUST Font License, whose derived-work conditions would apply to the subsets.
+Heros and Cursor are a matched pair under that one licence, so taking both would mix nothing; only
+taking Heros beside Cousine would have mixed families and licences. What decides is the licence (GUST's
+derived-work conditions against the OFL with no reserved font name) and the format (CFF `/FontFile3`
+against TrueType `/FontFile2` with `/Length1`, as planned). Liberation Sans fails on 5 characters and
+its reserved font name would force a rename. The writer's sans tables now take Arimo's widths from
 the embedded programs, the same table each `/Widths` holds. They differ from Helvetica's only on `ƒ`, `¯`, `±`, `µ`, `·` and `÷` (0x83,
 0xAF, 0xB1, 0xB5, 0xB7, 0xF7), none of which any golden shows, so no line break or position moved.
 
