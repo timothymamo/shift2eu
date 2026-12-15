@@ -1,14 +1,19 @@
 package devenv_test
 
 import (
+	"bytes"
 	"fmt"
 	"math"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/timothymamo/shift2eu/test/internal/yamlread"
 )
 
 const (
@@ -2943,6 +2948,17 @@ var infraToolsPinPaths = []string{
 	pinPathsChangedScript,
 }
 
+// infraToolsPushPaths are the paths the "Infra tools" workflow's push trigger
+// must list: infra/** for the push filter's recursive glob, the two scripts its
+// jobs run, this workflow, and the decision script itself.
+var infraToolsPushPaths = []string{
+	"infra/**",
+	"dev/tofu.sh",
+	"dev/infra-lock-compare.sh",
+	".github/workflows/infra-tools.yml",
+	pinPathsChangedScript,
+}
+
 // The two decision step names the "Infra tools" workflow writes.
 const (
 	infraTofuPinsDecisionName     = "Decide whether this change touches the OpenTofu pins"
@@ -2952,14 +2968,16 @@ const (
 // workflowPinStep is one step of a workflow job as these tests read it: the keys
 // they assert on, its run: script, and its with: values.
 type workflowPinStep struct {
-	line    int
-	name    string
-	id      string
-	uses    string
-	run     string
-	hasIf   bool
-	ifValue string
-	with    map[string]string
+	line     int
+	name     string
+	id       string
+	uses     string
+	run      string
+	hasIf    bool
+	ifValue  string
+	hasShell bool
+	shell    string
+	with     map[string]string
 }
 
 // TestInfraToolsWorkflowRunsPinChecksOnlyWhenPinsChange pins the shape issue
@@ -2996,6 +3014,362 @@ func TestInfraToolsWorkflowRunsPinChecksOnlyWhenPinsChange(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestInfraToolsPinDecisionRefusesWeakenedCopies pins that the check refuses
+// copies of the "Infra tools" workflow weakened in the ways issue #1011's
+// review named: an unquoted glob pattern, a shell: override, an if: on the
+// checkout, a changes step with more than one command line and one whose
+// command continues on a backslash.
+func TestInfraToolsPinDecisionRefusesWeakenedCopies(t *testing.T) {
+	t.Parallel()
+
+	workflow := readRepoFile(t, tofuWorkflow)
+
+	jobs := []struct {
+		job      string
+		decision string
+	}{
+		{job: "verify-tofu-pins", decision: infraTofuPinsDecisionName},
+		{job: providerLockWorkflowJob, decision: infraProviderLockDecisionName},
+	}
+
+	mutations := []struct {
+		name   string
+		mutate func(t *testing.T, job string) string
+		want   string
+	}{
+		{
+			name: "an unquoted wildcard pattern",
+			mutate: func(t *testing.T, job string) string {
+				t.Helper()
+
+				if strings.Contains(job, "'infra/*'") {
+					return strings.ReplaceAll(job, "'infra/*'", "infra/*")
+				}
+
+				if !strings.Contains(job, "infra/*") {
+					t.Fatalf("%s's job holds no infra/* pattern to unquote: a mutation unquotes the wildcard the decision step passes", tofuWorkflow)
+				}
+
+				return job
+			},
+			want: "without single quotes",
+		},
+		{
+			name: "a changes step that overrides the shell",
+			mutate: func(t *testing.T, job string) string {
+				t.Helper()
+
+				const id = "        id: changes\n"
+				if !strings.Contains(job, id) {
+					t.Fatalf("%s's job holds no changes step id: a mutation adds a shell: override beside it", tofuWorkflow)
+				}
+
+				return strings.Replace(job, id, id+"        shell: bash --noprofile --norc -euo pipefail -f {0}\n", 1)
+			},
+			want: "shell:",
+		},
+		{
+			name: "a checkout gated by if: false",
+			mutate: func(t *testing.T, job string) string {
+				t.Helper()
+
+				line := infraToolsStepUsesLine(t, job, "actions/checkout@")
+
+				return strings.Replace(job, line, line+"        if: false\n", 1)
+			},
+			want: "if:",
+		},
+		{
+			name: "a changes step that runs a set line before its command",
+			mutate: func(t *testing.T, job string) string {
+				t.Helper()
+
+				line, indent, value := infraToolsChangesRunLine(t, job)
+				block := indent + "run: |\n" + indent + "  set -euo pipefail\n" + indent + "  " + value
+
+				return strings.Replace(job, line, block, 1)
+			},
+			want: "more than one command line",
+		},
+		{
+			name: "a changes step whose command continues on a backslash",
+			mutate: func(t *testing.T, job string) string {
+				t.Helper()
+
+				line, _, _ := infraToolsChangesRunLine(t, job)
+
+				return strings.Replace(job, line, line+" \\", 1)
+			},
+			want: "backslash",
+		},
+	}
+
+	for _, tc := range mutations {
+		for _, j := range jobs {
+			t.Run(tc.name+"/"+j.job, func(t *testing.T) {
+				t.Parallel()
+
+				doc := infraToolsMutateJob(t, workflow, j.job, func(job string) string {
+					return tc.mutate(t, job)
+				})
+
+				got := infraToolsPinDecisionProblems(doc, j.job, j.decision, infraToolsPinPaths)
+				if len(got) == 0 {
+					t.Fatalf("%s with %s in %s draws no message, want one holding %q (issue #1011)", tofuWorkflow, tc.name, j.job, tc.want)
+				}
+
+				if joined := strings.Join(got, "\n"); !strings.Contains(joined, tc.want) {
+					t.Errorf("infraToolsPinDecisionProblems() = %q for %s in %s, want a message holding %q", got, tc.name, j.job, tc.want)
+				}
+			})
+		}
+	}
+}
+
+// TestInfraToolsChangesStepPassesPatternsWithoutExpansion runs each job's
+// actual changes step run: line under bash -e -c, the shell GitHub uses when a
+// step names no shell:, in a fixture checkout that holds files under infra/ so
+// an unquoted infra/* would expand. The workflow runs the script relative to the
+// checkout root; here the run line's .github/scripts/pin-paths-changed.sh word
+// is replaced by the repository script's absolute path, so the real script runs
+// against the fixture repository. The pull request changes only
+// infra/site/x.tf, which must match the single-quoted infra/* pattern and
+// decide pin=true.
+func TestInfraToolsChangesStepPassesPatternsWithoutExpansion(t *testing.T) {
+	t.Parallel()
+
+	for _, tool := range []string{"bash", "git", "jq"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not on PATH: running the changes step needs it", tool)
+		}
+	}
+
+	workflow := readRepoFile(t, tofuWorkflow)
+
+	script, err := filepath.Abs(filepath.Join(moduleRoot, pinPathsChangedScript))
+	if err != nil {
+		t.Fatalf("resolve %s: %v", pinPathsChangedScript, err)
+	}
+
+	for _, tc := range []struct {
+		job      string
+		decision string
+	}{
+		{job: "verify-tofu-pins", decision: infraTofuPinsDecisionName},
+		{job: providerLockWorkflowJob, decision: infraProviderLockDecisionName},
+	} {
+		t.Run(tc.job, func(t *testing.T) {
+			t.Parallel()
+
+			stepRun := infraToolsChangesStepRun(t, workflow, tc.job, tc.decision)
+			runLine := strings.Replace(stepRun, pinPathsChangedScript, script, 1)
+			if runLine == stepRun {
+				t.Fatalf("%s's %s job's changes step runs %q, which names no %s to replace with the repository script", tofuWorkflow, tc.job, stepRun, pinPathsChangedScript)
+			}
+
+			base := t.TempDir()
+			repo := filepath.Join(base, "repo")
+			home := filepath.Join(base, "home")
+			tmp := filepath.Join(base, "tmp")
+
+			for _, dir := range []string{repo, home, tmp} {
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatalf("create %s: %v", dir, err)
+				}
+			}
+
+			env := map[string]string{
+				"PATH":                os.Getenv("PATH"),
+				"HOME":                home,
+				"TMPDIR":              tmp,
+				"LANG":                "C",
+				"LC_ALL":              "C",
+				"GIT_CONFIG_NOSYSTEM": "1",
+				"GIT_CONFIG_GLOBAL":   os.DevNull,
+				"GIT_AUTHOR_NAME":     "shift2eu pin-paths test",
+				"GIT_AUTHOR_EMAIL":    "pin-paths@example.com",
+				"GIT_COMMITTER_NAME":  "shift2eu pin-paths test",
+				"GIT_COMMITTER_EMAIL": "pin-paths@example.com",
+				"GIT_TERMINAL_PROMPT": "0",
+			}
+
+			git := func(args ...string) string {
+				t.Helper()
+
+				cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+				cmd.Env = envList(env)
+
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("git %s in %s: %v\n%s", strings.Join(args, " "), repo, err, out)
+				}
+
+				return strings.TrimSpace(string(out))
+			}
+
+			git("init", "--quiet", "--initial-branch=main")
+
+			writeFileMode(t, filepath.Join(repo, "README.md"), []byte("# A fixture for the changes step.\n"), 0o600)
+			writeFileMode(t, filepath.Join(repo, "infra", "site", "main.tf"), []byte("# The site root.\n"), 0o600)
+			writeFileMode(t, filepath.Join(repo, "infra", "tofu.yaml"), []byte("tofuVersion: v1.0.0\n"), 0o600)
+
+			git("add", "--all")
+			git("commit", "--quiet", "--message", "the base commit")
+			git("checkout", "--quiet", "-b", "pr")
+
+			writeFileMode(t, filepath.Join(repo, "infra", "site", "x.tf"), []byte("# A new site file.\n"), 0o600)
+
+			git("add", "--all")
+			git("commit", "--quiet", "--message", "the head commit")
+
+			headSHA := git("rev-parse", "HEAD")
+
+			git("checkout", "--quiet", "main")
+			git("merge", "--quiet", "--no-ff", "--message", "the merge commit", "pr")
+
+			eventPath := filepath.Join(base, "event.json")
+			writeFileMode(t, eventPath, []byte(fmt.Sprintf("{\"pull_request\":{\"head\":{\"sha\":\"%s\"}}}\n", headSHA)), 0o600)
+
+			outputPath := filepath.Join(base, "github-output")
+
+			runEnv := make(map[string]string, len(env)+3)
+			for name, value := range env {
+				runEnv[name] = value
+			}
+
+			runEnv["GITHUB_EVENT_NAME"] = "pull_request"
+			runEnv["GITHUB_EVENT_PATH"] = eventPath
+			runEnv["GITHUB_OUTPUT"] = outputPath
+
+			cmd := exec.Command("bash", "-e", "-c", runLine)
+			cmd.Dir = repo
+			cmd.Env = envList(runEnv)
+
+			var stdout, stderr bytes.Buffer
+
+			cmd.Stdout = &stdout
+			cmd.Stderr = &stderr
+
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("run the changes step under bash -e -c: %v\nstdout:\n%s\nstderr:\n%s", err, stdout.String(), stderr.String())
+			}
+
+			got, err := os.ReadFile(outputPath)
+			if err != nil {
+				t.Fatalf("read GITHUB_OUTPUT %s: %v", outputPath, err)
+			}
+
+			if string(got) != "pin=true\n" {
+				t.Errorf("GITHUB_OUTPUT = %q, want exactly %q: a pull request changing only infra/site/x.tf must match the infra/* pattern, and single quotes keep bash from expanding infra/* into the checkout's files (issue #1011)", got, "pin=true\n")
+			}
+		})
+	}
+}
+
+// infraToolsMutateJob returns doc with the named job's lines replaced by
+// mutate's result, so a mutation touches that job alone.
+func infraToolsMutateJob(t *testing.T, doc, jobName string, mutate func(string) string) string {
+	t.Helper()
+
+	lines := strings.Split(doc, "\n")
+	start := slices.Index(lines, "  "+jobName+":")
+	if start < 0 {
+		t.Fatalf("%s holds no %s job to mutate", tofuWorkflow, jobName)
+	}
+
+	end := len(lines)
+
+	for i := start + 1; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) == "" {
+			continue
+		}
+
+		if workflowIndentation(lines[i]) <= workflowJobIndent {
+			end = i
+
+			break
+		}
+	}
+
+	job := strings.Join(lines[start:end], "\n")
+	mutated := mutate(job)
+
+	out := make([]string, 0, len(lines))
+	out = append(out, lines[:start]...)
+	out = append(out, strings.Split(mutated, "\n")...)
+	out = append(out, lines[end:]...)
+
+	return strings.Join(out, "\n")
+}
+
+// infraToolsStepUsesLine returns the whole line of job that holds the step using
+// the action, with its indentation and its line end, for a mutation to add a
+// key beside it.
+func infraToolsStepUsesLine(t *testing.T, job, action string) string {
+	t.Helper()
+
+	for _, line := range strings.Split(job, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "- uses: "+action) {
+			return line + "\n"
+		}
+	}
+
+	t.Fatalf("%s holds no step using %s to mutate", tofuWorkflow, action)
+
+	return ""
+}
+
+// infraToolsChangesRunLine returns the line of job that runs the decision
+// script, its indentation and its run: value, for a mutation to rewrite it.
+func infraToolsChangesRunLine(t *testing.T, job string) (line, indent, value string) {
+	t.Helper()
+
+	for _, raw := range strings.Split(job, "\n") {
+		trimmed := strings.TrimSpace(raw)
+		if !strings.HasPrefix(trimmed, "run:") {
+			continue
+		}
+
+		value := strings.TrimSpace(strings.TrimPrefix(trimmed, "run:"))
+		if !strings.Contains(value, pinPathsChangedScript) {
+			continue
+		}
+
+		indent := raw[:len(raw)-len(strings.TrimLeft(raw, " "))]
+
+		return raw, indent, value
+	}
+
+	t.Fatalf("%s holds no run: line naming %s to mutate", tofuWorkflow, pinPathsChangedScript)
+
+	return "", "", ""
+}
+
+// infraToolsChangesStepRun returns the run: script of the named job's changes
+// step, failing when the workflow holds none.
+func infraToolsChangesStepRun(t *testing.T, workflow, jobName, decisionName string) string {
+	t.Helper()
+
+	job := workflowJobLines(workflow, jobName)
+	if job == nil {
+		t.Fatalf("%s holds no %s job", tofuWorkflow, jobName)
+	}
+
+	for _, step := range workflowPinSteps(job) {
+		if step.id == "changes" {
+			if step.run == "" {
+				t.Fatalf("%s's %s job's changes step holds no run: script", tofuWorkflow, jobName)
+			}
+
+			return step.run
+		}
+	}
+
+	t.Fatalf("%s's %s job holds no changes step named %q", tofuWorkflow, jobName, decisionName)
+
+	return ""
 }
 
 // infraToolsPinDecisionProblems returns one line per fact the named job of the
@@ -3068,16 +3442,45 @@ func infraToolsPinDecisionProblems(workflow, jobName, decisionName string, patte
 		fail("%s's %s job's %q step has id: %q, want changes (issue #1011)", tofuWorkflow, jobName, decisionName, decision.id)
 	}
 
-	if decision.hasIf {
-		fail("%s's %s job's changes step carries if: %q, want none: the decision must run on every event (issue #1011)",
-			tofuWorkflow, jobName, decision.ifValue)
+	for i, step := range steps {
+		if i > changesIdx {
+			break
+		}
+
+		if !step.hasIf {
+			continue
+		}
+
+		if i == changesIdx {
+			fail("%s's %s job's changes step carries if: %q, want none: the decision must run on every event (issue #1011)",
+				tofuWorkflow, jobName, step.ifValue)
+
+			continue
+		}
+
+		fail("%s's %s job step %q on line %d before the changes step carries if: %q, want none: every step up to and including the decision must run on every event so the decision reads the checkout's merge commit (issue #1011)",
+			tofuWorkflow, jobName, step.name, step.line, step.ifValue)
 	}
 
-	words := workflowPinRunWords(decision.run)
-	if len(words) == 0 || words[0] != pinPathsChangedScript {
+	if decision.hasShell {
+		fail("%s's %s job's changes step carries shell: %q, want none: the step runs under bash's default shell, and every pattern argument is single-quoted so no shell override is needed (issue #1011)",
+			tofuWorkflow, jobName, decision.shell)
+	}
+
+	// The one-line form is the pinned contract: exactly one command line, no
+	// backslash continuation, no second command and no set line, with every
+	// pattern argument single-quoted so bash expands no pattern into the
+	// checkout's files.
+	words, reason := workflowPinDecisionWords(decision.run)
+
+	switch {
+	case reason != "":
+		fail("%s's %s job's changes step runs %q, %s (issue #1011)",
+			tofuWorkflow, jobName, decision.run, reason)
+	case len(words) == 0 || words[0] != pinPathsChangedScript:
 		fail("%s's %s job's changes step runs %q, want %s with exactly the pin paths %v (issue #1011)",
 			tofuWorkflow, jobName, decision.run, pinPathsChangedScript, patterns)
-	} else {
+	default:
 		got := slices.Clone(words[1:])
 		slices.Sort(got)
 		want := slices.Clone(patterns)
@@ -3112,8 +3515,8 @@ func infraToolsPinDecisionProblems(workflow, jobName, decisionName string, patte
 
 // infraToolsPinTriggerProblems returns one line per fact the "Infra tools"
 // workflow's triggers break about the pin-path decision: pull_request has no
-// paths or paths-ignore filter, push to main keeps its paths and lists the
-// decision script, and the weekly schedule stays.
+// paths or paths-ignore filter, push names main and lists every pin path plus
+// the decision script, and the weekly schedule keeps its Monday cron.
 func infraToolsPinTriggerProblems(workflow string) []string {
 	lines := strings.Split(workflow, "\n")
 
@@ -3204,9 +3607,9 @@ func infraToolsPinTriggerProblems(workflow string) []string {
 		case "push":
 			hasPush = true
 
-			var paths []string
+			var paths, branches []string
 
-			inPaths := false
+			inPaths, inBranches := false, false
 
 			for _, line := range trig.block {
 				trimmed := strings.TrimSpace(line)
@@ -3217,29 +3620,67 @@ func infraToolsPinTriggerProblems(workflow string) []string {
 				indent := workflowIndentation(line)
 				if indent == workflowJobKeyIndent {
 					inPaths = strings.HasPrefix(trimmed, "paths:")
+					inBranches = strings.HasPrefix(trimmed, "branches:")
 
-					if strings.HasPrefix(trimmed, "branches:") && !strings.Contains(trimmed, "main") {
-						fail("%s's on.push.branches does not name main (%q): a push to main re-checks what was merged (issue #1011)", tofuWorkflow, trimmed)
+					if inBranches {
+						branches = append(branches, workflowPinFlowList(strings.TrimSpace(strings.TrimPrefix(trimmed, "branches:")))...)
+					}
+
+					if inPaths {
+						paths = append(paths, workflowPinFlowList(strings.TrimSpace(strings.TrimPrefix(trimmed, "paths:")))...)
 					}
 
 					continue
 				}
 
-				if inPaths && indent == workflowStepIndent && strings.HasPrefix(trimmed, "- ") {
-					paths = append(paths, strings.TrimSpace(strings.TrimPrefix(trimmed, "- ")))
+				if indent == workflowStepIndent && strings.HasPrefix(trimmed, "- ") {
+					item := strings.TrimSpace(strings.TrimPrefix(trimmed, "- "))
+
+					switch {
+					case inPaths:
+						paths = append(paths, item)
+					case inBranches:
+						branches = append(branches, item)
+					}
 				}
 			}
 
-			if !slices.Contains(paths, pinPathsChangedScript) {
-				fail("%s's on.push.paths %v misses %q: the push paths must list the decision script so a push that changes the decision re-checks the pins (issue #1011)",
-					tofuWorkflow, paths, pinPathsChangedScript)
+			if !slices.Contains(branches, "main") {
+				fail("%s's on.push.branches %v does not name main: a push to main re-checks what was merged (issue #1011)", tofuWorkflow, branches)
+			}
+
+			for _, want := range infraToolsPushPaths {
+				if !slices.Contains(paths, want) {
+					fail("%s's on.push.paths %v misses %q: the push paths must list every path the checks watch, including the decision script (issue #1011)",
+						tofuWorkflow, paths, want)
+				}
 			}
 		case "schedule":
 			hasSchedule = true
 
-			joined := strings.Join(trig.block, "\n")
-			if !strings.Contains(joined, "cron:") {
-				fail("%s's on.schedule has no cron: entry: the weekly run catches an asset replaced under a tag already pinned (issue #1011)", tofuWorkflow)
+			var crons []string
+
+			for _, line := range trig.block {
+				trimmed := strings.TrimSpace(line)
+
+				for _, prefix := range []string{"- cron:", "cron:"} {
+					if !strings.HasPrefix(trimmed, prefix) {
+						continue
+					}
+
+					value := strings.TrimSpace(strings.TrimPrefix(trimmed, prefix))
+					if scalar, err := yamlread.Scalar(value); err == nil {
+						crons = append(crons, scalar)
+					} else {
+						crons = append(crons, value)
+					}
+
+					break
+				}
+			}
+
+			if !slices.Contains(crons, "0 6 * * 1") {
+				fail("%s's on.schedule cron %v, want \"0 6 * * 1\": the weekly run catches an asset replaced under a tag already pinned (issue #1011)", tofuWorkflow, crons)
 			}
 		}
 	}
@@ -3346,7 +3787,12 @@ func workflowPinStepFromLines(lines []string, line int) workflowPinStep {
 					runBody = append(runBody, normalized)
 				case "with":
 					if key, value, ok := strings.Cut(trimmed, ":"); ok {
-						step.with[strings.TrimSpace(key)] = strings.TrimSpace(value)
+						key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+						if scalar, err := yamlread.Scalar(value); err == nil {
+							step.with[key] = scalar
+						} else {
+							step.with[key] = value
+						}
 					}
 				}
 
@@ -3378,6 +3824,9 @@ func workflowPinStepFromLines(lines []string, line int) workflowPinStep {
 		case "if":
 			step.hasIf = true
 			step.ifValue = value
+		case "shell":
+			step.hasShell = true
+			step.shell = value
 		case "run":
 			if value == "|" {
 				block = "run"
@@ -3401,19 +3850,140 @@ func workflowPinStepFromLines(lines []string, line int) workflowPinStep {
 	return step
 }
 
-// workflowPinRunWords returns the shell words of a step's run: script, dropping
-// blank and comment lines, so a scalar run and a literal block run the same way.
-func workflowPinRunWords(run string) []string {
-	var words []string
+// workflowPinFlowList reads the entries of an inline YAML flow list or a
+// single plain value: "[main]" gives main, and an empty value gives none.
+func workflowPinFlowList(value string) []string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil
+	}
 
-	for _, line := range strings.Split(run, "\n") {
-		trimmed := strings.TrimSpace(line)
+	value = strings.TrimPrefix(value, "[")
+	value = strings.TrimSuffix(value, "]")
+
+	var items []string
+
+	for _, part := range strings.Split(value, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+
+		if scalar, err := yamlread.Scalar(part); err == nil {
+			items = append(items, scalar)
+		} else {
+			items = append(items, part)
+		}
+	}
+
+	return items
+}
+
+// workflowPinShellWord is one shell word of a changes step command line: its
+// text with one level of single quotes stripped, and whether that pair covered
+// the whole word.
+type workflowPinShellWord struct {
+	text         string
+	singleQuoted bool
+}
+
+// workflowPinShellWordList splits one command line into shell words, stripping
+// one level of single quotes from a word written in them, and returns the
+// reason when a quote does not close or stands inside a word. Whitespace
+// separates words; the decision step writes its pattern arguments in single
+// quotes alone.
+func workflowPinShellWordList(line string) ([]workflowPinShellWord, string) {
+	var words []workflowPinShellWord
+
+	for i := 0; i < len(line); {
+		for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
+			i++
+		}
+
+		if i >= len(line) {
+			break
+		}
+
+		if line[i] == '\'' {
+			end := strings.IndexByte(line[i+1:], '\'')
+			if end < 0 {
+				return nil, fmt.Sprintf("a single quote never closes in %q", line)
+			}
+
+			closeAt := i + 1 + end
+			if closeAt+1 < len(line) && line[closeAt+1] != ' ' && line[closeAt+1] != '\t' {
+				return nil, fmt.Sprintf("a single-quoted word has text after its closing quote in %q", line)
+			}
+
+			words = append(words, workflowPinShellWord{text: line[i+1 : closeAt], singleQuoted: true})
+			i = closeAt + 1
+
+			continue
+		}
+
+		start := i
+		for i < len(line) && line[i] != ' ' && line[i] != '\t' {
+			if line[i] == '\'' {
+				return nil, fmt.Sprintf("a single quote stands inside a word in %q; write each pattern argument as one single-quoted word", line)
+			}
+
+			i++
+		}
+
+		words = append(words, workflowPinShellWord{text: line[start:i]})
+	}
+
+	return words, ""
+}
+
+// workflowPinDecisionWords returns the shell words of the changes step's run:
+// script and the reason when it is not one command line with every pattern
+// argument single-quoted. The one-line form is the pinned contract: a second
+// command line, a set line or a backslash continuation is refused, as is any
+// word holding a glob character (*, ? or [) without single quotes, so bash
+// expands no pattern into the checkout's files.
+func workflowPinDecisionWords(run string) ([]string, string) {
+	var line string
+
+	for _, raw := range strings.Split(run, "\n") {
+		trimmed := strings.TrimSpace(raw)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
 
-		words = append(words, strings.Fields(trimmed)...)
+		if line != "" {
+			return nil, fmt.Sprintf("runs more than one command line (%q and %q), want exactly one: a second command line, a set line or a continuation is no part of the decision step (issue #1011)", line, trimmed)
+		}
+
+		if strings.HasSuffix(trimmed, `\`) {
+			return nil, fmt.Sprintf("continues its command onto another line with a backslash (%q), want exactly one command line: the one-line form is the pinned contract (issue #1011)", trimmed)
+		}
+
+		line = trimmed
 	}
 
-	return words
+	if line == "" {
+		return nil, "runs no command line, want exactly one (issue #1011)"
+	}
+
+	tokens, reason := workflowPinShellWordList(line)
+	if reason != "" {
+		return nil, fmt.Sprintf("cannot read its command line: %s (issue #1011)", reason)
+	}
+
+	words := make([]string, len(tokens))
+
+	for i, token := range tokens {
+		if strings.ContainsAny(token.text, "*?[") && !token.singleQuoted {
+			return nil, fmt.Sprintf("passes %q without single quotes, want '%s': bash would expand a glob character (*, ? or [) into the checkout's files before the script sees it (issue #1011)", token.text, token.text)
+		}
+
+		if i > 0 && !token.singleQuoted {
+			return nil, fmt.Sprintf("passes %q without single quotes, want '%s': single-quote every pattern argument so bash hands the pattern itself to the script (issue #1011)", token.text, token.text)
+		}
+
+		words[i] = token.text
+	}
+
+	return words, ""
 }

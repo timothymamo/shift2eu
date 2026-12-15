@@ -22,10 +22,11 @@
 //     pinned path, a nested path under a dir/* pattern, and a name holding a
 //     space or a newline included.
 //   - It fails non-zero, writing no pin=false, on a pull_request whose event
-//     file is missing or names no head sha, and when GITHUB_OUTPUT is unset or
+//     file is missing, is not JSON or names no head sha (an empty string
+//     included), on a git diff that fails, and when GITHUB_OUTPUT is unset or
 //     empty.
-//   - No line of its stdout starts with ::, a workflow command, whatever a
-//     changed path holds.
+//   - No line of its stdout or stderr starts with ::, a workflow command,
+//     whatever a changed path holds.
 //
 // Each case builds its own repository below its t.TempDir(): a base commit, a
 // head commit on a branch and a git merge --no-ff merge commit whose second
@@ -35,7 +36,8 @@
 // global git configuration off, LANG and LC_ALL as C - so no setting or
 // credential of the developing machine's reaches a commit or a run.
 //
-// The test needs bash and git, and no network.
+// The script is executable and starts with a #! line, because the workflows run
+// it directly. The test needs bash, git and jq, and no network.
 package ci_test
 
 import (
@@ -110,6 +112,16 @@ type pinPathsCase struct {
 	headNotMerge bool
 	// reverseParents gives the merge commit the head first and the base second.
 	reverseParents bool
+	// octopusParents gives the merge commit a third parent, after the base and
+	// the head, as an octopus merge does.
+	octopusParents bool
+	// divergedMain advances main after the pull request forks, on a pinned path,
+	// before main merges the pull request. The diff HEAD^1..HEAD then holds only
+	// the pull request's own change, while HEAD^1..HEAD^2 would hold main's.
+	divergedMain bool
+	// gitDiffFails puts a git wrapper first on PATH that exits 1 with no output
+	// on diff and runs the real git for every other subcommand.
+	gitDiffFails bool
 	// eventName is GITHUB_EVENT_NAME; empty means pull_request unless eventUnset
 	// or eventEmpty says otherwise.
 	eventName  string
@@ -119,6 +131,10 @@ type pinPathsCase struct {
 	eventFileMissing bool
 	// eventFileNoHead writes an event file with no .pull_request.head.sha.
 	eventFileNoHead bool
+	// eventFileEmptyHeadSha writes an event file whose .pull_request.head.sha is
+	// the empty string, and eventFileNotJSON one that holds no JSON at all.
+	eventFileEmptyHeadSha bool
+	eventFileNotJSON      bool
 	// outputUnset leaves GITHUB_OUTPUT out of the environment and outputEmpty
 	// sets it to the empty string: both must fail.
 	outputUnset bool
@@ -134,7 +150,7 @@ type pinPathsCase struct {
 func TestPinPathsChangedScriptDecidesWhetherThePinsChanged(t *testing.T) {
 	t.Parallel()
 
-	for _, tool := range []string{"bash", "git"} {
+	for _, tool := range []string{"bash", "git", "jq"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skipf("%s is not on PATH: %s needs it", tool, pinPathsScript)
 		}
@@ -156,6 +172,17 @@ func pinPathsCases() []pinPathsCase {
 			t.Helper()
 
 			pinPathsWrite(t, repo, path, content)
+		}
+	}
+
+	// changeFiles writes each path, content pair in order in one head commit.
+	changeFiles := func(pairs ...string) pinPathsChange {
+		return func(t *testing.T, repo string, _ []string) {
+			t.Helper()
+
+			for i := 0; i+1 < len(pairs); i += 2 {
+				pinPathsWrite(t, repo, pairs[i], pairs[i+1])
+			}
 		}
 	}
 
@@ -202,6 +229,42 @@ func pinPathsCases() []pinPathsCase {
 
 				pinPathsWrite(t, repo, "dir/evil\n::error::injected", "newline\n")
 			},
+			wantExitZero: true,
+			wantPin:      "true",
+		},
+		{
+			name:   "a pull request adding a path with a newline whose lines would match as patterns",
+			change: change("evil\ndir/nested.txt", "newline\n"),
+			// The whole path matches no pattern; splitting it at the newline would
+			// make dir/nested.txt match dir/*.
+			wantExitZero: true,
+			wantPin:      "false",
+		},
+		{
+			name: "a pull request changing unrelated paths before and after a pinned file",
+			change: changeFiles(
+				"a.txt", "before\n",
+				"pinned/one.txt", "changed\n",
+				"zzz.txt", "after\n",
+			),
+			wantExitZero: true,
+			wantPin:      "true",
+		},
+		{
+			name: "a pull request changing a pinned file first among several paths",
+			change: changeFiles(
+				"pinned/one.txt", "changed\n",
+				"zzz.txt", "after\n",
+			),
+			wantExitZero: true,
+			wantPin:      "true",
+		},
+		{
+			name: "a pull request changing a pinned file last among several paths",
+			change: changeFiles(
+				"a.txt", "before\n",
+				"pinned/one.txt", "changed\n",
+			),
 			wantExitZero: true,
 			wantPin:      "true",
 		},
@@ -282,6 +345,25 @@ func pinPathsCases() []pinPathsCase {
 			wantPin:        "true",
 		},
 		{
+			name:           "a pull request whose HEAD is an octopus merge with three parents",
+			octopusParents: true,
+			change:         change("pinned/one.txt", "changed\n"),
+			wantExitZero:   true,
+			wantPin:        "true",
+		},
+		{
+			name:         "a pull request whose main changed a pinned path after the fork",
+			divergedMain: true,
+			change:       change("README.md", "# An unrelated change.\n"),
+			wantExitZero: true,
+			wantPin:      "false",
+		},
+		{
+			name:         "a pull request whose git diff fails",
+			change:       change("pinned/one.txt", "changed\n"),
+			gitDiffFails: true,
+		},
+		{
 			name:   "no path pattern at all",
 			noArgs: true,
 		},
@@ -292,6 +374,14 @@ func pinPathsCases() []pinPathsCase {
 		{
 			name:            "a pull request whose event file names no head sha",
 			eventFileNoHead: true,
+		},
+		{
+			name:                  "a pull request whose event file names an empty head sha",
+			eventFileEmptyHeadSha: true,
+		},
+		{
+			name:             "a pull request whose event file is not JSON",
+			eventFileNotJSON: true,
 		},
 		{
 			name:        "no GITHUB_OUTPUT in the environment",
@@ -350,11 +440,25 @@ func runPinPathsCase(t *testing.T, tc pinPathsCase) {
 
 	if !tc.headNotMerge {
 		pinPathsGit(t, env, repo, "checkout", "--quiet", pinPathsMainBranch)
+
+		if tc.divergedMain {
+			pinPathsWrite(t, repo, "pinned/one.txt", "main advances a pinned path after the fork\n")
+			pinPathsGit(t, env, repo, "add", "--all")
+			pinPathsGit(t, env, repo, "commit", "--quiet", "--message", "main advances a pinned path after the fork")
+		}
+
 		pinPathsGit(t, env, repo, "merge", "--quiet", "--no-ff", "--message", "the merge commit", pinPathsHeadBranch)
 
 		if tc.reverseParents {
 			tree := pinPathsGit(t, env, repo, "rev-parse", "HEAD^{tree}")
 			merge := pinPathsGit(t, env, repo, "commit-tree", tree, "-p", headSHA, "-p", baseSHA, "-m", "the merge commit with parents reversed")
+			pinPathsGit(t, env, repo, "reset", "--quiet", "--hard", merge)
+		}
+
+		if tc.octopusParents {
+			tree := pinPathsGit(t, env, repo, "rev-parse", "HEAD^{tree}")
+			extra := pinPathsGit(t, env, repo, "commit-tree", tree, "-p", baseSHA, "-m", "a third parent commit")
+			merge := pinPathsGit(t, env, repo, "commit-tree", tree, "-p", baseSHA, "-p", headSHA, "-p", extra, "-m", "the octopus merge commit")
 			pinPathsGit(t, env, repo, "reset", "--quiet", "--hard", merge)
 		}
 	}
@@ -363,8 +467,14 @@ func runPinPathsCase(t *testing.T, tc pinPathsCase) {
 
 	if !tc.eventFileMissing {
 		body := fmt.Sprintf("{\"pull_request\":{\"head\":{\"sha\":\"%s\"}}}\n", headSHA)
-		if tc.eventFileNoHead {
+
+		switch {
+		case tc.eventFileNoHead:
 			body = "{\"pull_request\":{\"head\":{}}}\n"
+		case tc.eventFileEmptyHeadSha:
+			body = "{\"pull_request\":{\"head\":{\"sha\":\"\"}}}\n"
+		case tc.eventFileNotJSON:
+			body = "not json\n"
 		}
 
 		writeFile(t, eventPath, []byte(body), 0o600)
@@ -402,13 +512,25 @@ func runPinPathsCase(t *testing.T, tc pinPathsCase) {
 		args = pinPathsPatterns
 	}
 
+	if tc.gitDiffFails {
+		pinPathsWriteGitWrapper(t, dirs.bin)
+	}
+
 	stdout, stderr, exit := pinPathsRun(t, pinPathsEnv(t, dirs, variables), repo, args...)
 
-	// No line of the script's stdout may start with ::, a workflow command,
-	// whatever a changed path holds.
-	for i, line := range strings.Split(stdout, "\n") {
-		if strings.HasPrefix(line, "::") {
-			t.Errorf("stdout line %d is %q, which starts with ::, a workflow command: every line the script prints must not let a path start one", i+1, line)
+	// No line of the script's stdout or stderr may start with ::, a workflow
+	// command, whatever a changed path holds.
+	for _, stream := range []struct {
+		name string
+		text string
+	}{
+		{name: "stdout", text: stdout},
+		{name: "stderr", text: stderr},
+	} {
+		for i, line := range strings.Split(stream.text, "\n") {
+			if strings.HasPrefix(line, "::") {
+				t.Errorf("%s line %d is %q, which starts with ::, a workflow command: every line the script prints must not let a path start one", stream.name, i+1, line)
+			}
 		}
 	}
 
@@ -514,6 +636,65 @@ func pinPathsRun(t *testing.T, env []string, repo string, args ...string) (strin
 	}
 
 	return stdout.String(), stderr.String(), exit.ExitCode()
+}
+
+// pinPathsWriteGitWrapper writes a git wrapper into dir that exits 1 with no
+// output on diff and runs the real git for every other subcommand, so a case
+// can make the script's git diff fail without touching the fixture's commits.
+func pinPathsWriteGitWrapper(t *testing.T, dir string) {
+	t.Helper()
+
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatalf("look up git: %v", err)
+	}
+
+	realGit, err = filepath.Abs(realGit)
+	if err != nil {
+		t.Fatalf("resolve git %s: %v", realGit, err)
+	}
+
+	body := "#!/bin/sh\n" +
+		"if [ \"$1\" = diff ]; then\n" +
+		"  exit 1\n" +
+		"fi\n" +
+		"exec " + pinPathsShellQuote(realGit) + " \"$@\"\n"
+
+	writeFile(t, filepath.Join(dir, "git"), []byte(body), 0o700)
+}
+
+// pinPathsShellQuote quotes s as one sh word: single quotes, with every ' in s
+// closed, backslash-escaped and reopened, and the whole wrapped in them.
+func pinPathsShellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// TestPinPathsChangedScriptIsExecutable pins that the script the workflows run
+// directly is executable and carries a shebang line, so a run that names it as
+// a command runs it rather than failing or prepending a shell of its own.
+func TestPinPathsChangedScriptIsExecutable(t *testing.T) {
+	t.Parallel()
+
+	path := pinPathsScriptPath(t)
+
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat %s: %v", pinPathsScript, err)
+	}
+
+	if info.Mode().Perm()&0o111 == 0 {
+		t.Errorf("%s has mode %v, want an executable mode (mode & 0111 != 0): the workflows run it directly", pinPathsScript, info.Mode())
+	}
+
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", pinPathsScript, err)
+	}
+
+	first, _, _ := strings.Cut(string(body), "\n")
+	if !strings.HasPrefix(first, "#!") {
+		t.Errorf("%s starts with %q, want a #! line: the workflows run it directly, so the kernel reads its interpreter from the shebang", pinPathsScript, first)
+	}
 }
 
 // pinPathsScriptPath returns the script's absolute path, and fails the case

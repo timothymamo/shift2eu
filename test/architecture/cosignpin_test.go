@@ -38,9 +38,8 @@ var cosignPinPaths = []string{
 // touches the cosign pin's paths, and cosignPinChangesGuard the if: condition
 // every later step carries.
 const (
-	cosignPinChangesID      = "changes"
-	cosignPinChangesGuard   = "steps.changes.outputs.pin != 'false'"
-	cosignPinChangesGuardLn = "        if: " + cosignPinChangesGuard + "\n"
+	cosignPinChangesID    = "changes"
+	cosignPinChangesGuard = "steps.changes.outputs.pin != 'false'"
 )
 
 // cosignPinInstaller matches the step that installs cosign, by the action's
@@ -116,6 +115,7 @@ func cosignPinMutations(t *testing.T, doc string) []cosignPinMutation {
 
 	checkout := cosignPinStepUsesLine(t, doc, "actions/checkout@")
 	installer := cosignPinStepUsesLine(t, doc, "sigstore/cosign-installer@")
+	guardLine := cosignPinGuardLine(t, doc)
 
 	return []cosignPinMutation{
 		{
@@ -153,13 +153,23 @@ func cosignPinMutations(t *testing.T, doc string) []cosignPinMutation {
 		},
 		{
 			name: "a later step gated by if: false instead of the changes output",
-			doc:  cosignPinReplaced(t, doc, cosignPinChangesGuardLn, "        if: false\n"),
+			doc:  cosignPinReplaced(t, doc, guardLine, "        if: false\n"),
 			want: "if:",
 		},
 		{
 			name: "a later step that is not gated by the changes output",
-			doc:  cosignPinReplaced(t, doc, cosignPinChangesGuardLn, ""),
+			doc:  cosignPinReplaced(t, doc, guardLine, ""),
 			want: "if:",
+		},
+		{
+			name: "a checkout gated by if: false",
+			doc:  cosignPinReplaced(t, doc, checkout, checkout+"        if: false\n"),
+			want: "if:",
+		},
+		{
+			name: "a changes step that overrides the shell",
+			doc:  cosignPinReplaced(t, doc, "        id: changes\n", "        id: changes\n        shell: bash --noprofile --norc -euo pipefail -f {0}\n"),
+			want: "shell:",
 		},
 		{
 			name: "a second checkout that keeps its credentials",
@@ -340,7 +350,9 @@ func cosignPinRunWithoutScript(t *testing.T, doc string) string {
 
 // cosignPinRewriteChangesRun rewrites the one line of doc whose command starts
 // with the shared decision script, whether it is a run: scalar or a line of a
-// run: block, and fails when doc holds no such line.
+// run: block, and fails when doc holds no such line. It reads the line's shell
+// words with one level of single quotes stripped, and writes every pattern
+// argument after the script single-quoted, as the workflow must.
 func cosignPinRewriteChangesRun(t *testing.T, doc string, rewrite func([]string) []string) string {
 	t.Helper()
 
@@ -356,12 +368,30 @@ func cosignPinRewriteChangesRun(t *testing.T, doc string, rewrite func([]string)
 			trimmed = strings.TrimSpace(strings.TrimPrefix(trimmed, "run:"))
 		}
 
-		words := strings.Fields(trimmed)
-		if len(words) == 0 || words[0] != cosignPinScript {
+		tokens, _ := cosignPinShellWordList(trimmed)
+		if len(tokens) == 0 || tokens[0].text != cosignPinScript {
 			continue
 		}
 
-		lines[i] = indent + prefix + strings.Join(rewrite(words), " ")
+		words := make([]string, len(tokens))
+		for j, token := range tokens {
+			words[j] = token.text
+		}
+
+		rewritten := rewrite(words)
+		parts := make([]string, len(rewritten))
+
+		for j, word := range rewritten {
+			if j == 0 {
+				parts[j] = word
+
+				continue
+			}
+
+			parts[j] = "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
+		}
+
+		lines[i] = indent + prefix + strings.Join(parts, " ")
 
 		return strings.Join(lines, "\n")
 	}
@@ -407,6 +437,29 @@ func cosignPinStepUsesLine(t *testing.T, doc, action string) string {
 // comment above it: the weekly run catches an asset replaced under a tag already
 // pinned.
 const cosignPinScheduleTrigger = "  schedule:\n    - cron: \"0 6 * * 1\" # Mondays, with the Security workflow\n"
+
+// cosignPinGuardLine returns the whole line of doc that guards a later step
+// with the changes output, with its indentation and line end, whether the
+// condition is written bare or inside a ${{ ... }} expression: a mutation
+// replaces the line whichever spelling the workflow uses, so it cannot fail to
+// find the text it rewrites. It fails when doc holds no guarded step.
+func cosignPinGuardLine(t *testing.T, doc string) string {
+	t.Helper()
+
+	for _, line := range strings.Split(doc, "\n") {
+		trimmed := strings.TrimSpace(line)
+
+		for _, guard := range []string{cosignPinChangesGuard, "${{ " + cosignPinChangesGuard + " }}"} {
+			if trimmed == "if: "+guard {
+				return line + "\n"
+			}
+		}
+	}
+
+	t.Fatalf("%s holds no step guarded by if: %s or its ${{ ... }} spelling: a mutation rewrites a later step's guard", cosignPinWorkflow, cosignPinChangesGuard)
+
+	return ""
+}
 
 // cosignPinIdentityFlag is the signing identity flag as the verify-blob command
 // writes it, a \ continuation ending its line.
@@ -603,14 +656,15 @@ func cosignPinRefusals(raw []byte) []string {
 	}
 
 	type stepInfo struct {
-		num     int
-		id      string
-		uses    string
-		hasIf   bool
-		ifValue string
-		hasRun  bool
-		run     yamlread.Entry
-		shell   string
+		num      int
+		id       string
+		uses     string
+		hasIf    bool
+		ifValue  string
+		hasRun   bool
+		run      yamlread.Entry
+		hasShell bool
+		shell    string
 	}
 
 	checkouts, installers := 0, 0
@@ -661,6 +715,7 @@ func cosignPinRefusals(raw []byte) []string {
 				info.run = run
 
 				if entry, ok := step["shell"]; ok {
+					info.hasShell = true
 					info.shell = entry.Value
 				}
 			}
@@ -731,6 +786,11 @@ func cosignPinRefusals(raw []byte) []string {
 				cosignPinWorkflow, info.num, info.ifValue)
 		}
 
+		if info.hasShell {
+			fail("%s's changes step on line %d carries shell: %q, want none: the step runs under bash's default shell, and every pattern argument is single-quoted so no shell override is needed (issue #1011)",
+				cosignPinWorkflow, info.num, info.shell)
+		}
+
 		if !info.hasRun {
 			fail("%s's changes step on line %d has no run:, want %s with exactly the pin's paths %v (issue #1011)",
 				cosignPinWorkflow, info.num, cosignPinScript, cosignPinPaths)
@@ -745,8 +805,15 @@ func cosignPinRefusals(raw []byte) []string {
 			continue
 		}
 
-		words, ok := cosignPinDecisionWords(text)
-		if !ok || len(words) == 0 || words[0] != cosignPinScript {
+		words, reason := cosignPinDecisionWords(text)
+		if reason != "" {
+			fail("%s's changes step on line %d runs %q, %s (issue #1011)",
+				cosignPinWorkflow, info.num, text, reason)
+
+			continue
+		}
+
+		if len(words) == 0 || words[0] != cosignPinScript {
 			fail("%s's changes step on line %d runs %q, want %s with exactly the pin's paths %v (issue #1011)",
 				cosignPinWorkflow, info.num, text, cosignPinScript, cosignPinPaths)
 
@@ -776,6 +843,11 @@ func cosignPinRefusals(raw []byte) []string {
 
 	if changesIdx >= 0 {
 		for idx, info := range stepInfos {
+			if idx < changesIdx && info.hasIf {
+				fail("%s's step on line %d before the changes step carries if: %q, want none: every step up to and including the decision must run on every event so the decision reads the checkout's merge commit (issue #1011)",
+					cosignPinWorkflow, info.num, info.ifValue)
+			}
+
 			if idx <= changesIdx {
 				continue
 			}
@@ -1194,26 +1266,113 @@ func cosignPinStepRunText(rawLines []string, run yamlread.Entry) (string, error)
 	return yamlread.Single(run)
 }
 
-// cosignPinDecisionWords returns the shell words of the changes step's run:
-// script, requiring it to be one command line with no comment lines, and false
-// when the script holds more than one command line.
-func cosignPinDecisionWords(text string) ([]string, bool) {
-	var words []string
+// cosignPinShellWord is one shell word of the changes step's command line: its
+// text with one level of single quotes stripped, whether that pair covered the
+// whole word, and the word as written.
+type cosignPinShellWord struct {
+	text         string
+	singleQuoted bool
+}
 
-	for _, line := range strings.Split(text, "\n") {
-		trimmed := strings.TrimSpace(line)
+// cosignPinShellWordList splits one command line into shell words, stripping one
+// level of single quotes from a word written in them, and returns the reason
+// when a quote does not close or stands inside a word. Whitespace separates
+// words; it knows no other quoting, because the workflow's decision step writes
+// its pattern arguments in single quotes alone.
+func cosignPinShellWordList(line string) ([]cosignPinShellWord, string) {
+	var words []cosignPinShellWord
+
+	for i := 0; i < len(line); {
+		for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
+			i++
+		}
+
+		if i >= len(line) {
+			break
+		}
+
+		if line[i] == '\'' {
+			end := strings.IndexByte(line[i+1:], '\'')
+			if end < 0 {
+				return nil, fmt.Sprintf("a single quote never closes in %q", line)
+			}
+
+			closeAt := i + 1 + end
+			if closeAt+1 < len(line) && line[closeAt+1] != ' ' && line[closeAt+1] != '\t' {
+				return nil, fmt.Sprintf("a single-quoted word has text after its closing quote in %q", line)
+			}
+
+			words = append(words, cosignPinShellWord{text: line[i+1 : closeAt], singleQuoted: true})
+			i = closeAt + 1
+
+			continue
+		}
+
+		start := i
+		for i < len(line) && line[i] != ' ' && line[i] != '\t' {
+			if line[i] == '\'' {
+				return nil, fmt.Sprintf("a single quote stands inside a word in %q; write each pattern argument as one single-quoted word", line)
+			}
+
+			i++
+		}
+
+		words = append(words, cosignPinShellWord{text: line[start:i]})
+	}
+
+	return words, ""
+}
+
+// cosignPinDecisionWords returns the shell words of the changes step's run:
+// script and the reason when it is not one command line with every pattern
+// argument single-quoted. The one-line form is the pinned contract: a second
+// command line, a set line or a backslash continuation is refused, as is any
+// word holding a glob character (*, ? or [) without single quotes, so bash
+// expands no pattern into the checkout's files.
+func cosignPinDecisionWords(text string) ([]string, string) {
+	var line string
+
+	for _, raw := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(raw)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
 
-		if words != nil {
-			return nil, false
+		if line != "" {
+			return nil, fmt.Sprintf("runs more than one command line (%q and %q), want exactly one: a second command line, a set line or a continuation is no part of the decision step (issue #1011)", line, trimmed)
 		}
 
-		words = strings.Fields(trimmed)
+		if strings.HasSuffix(trimmed, `\`) {
+			return nil, fmt.Sprintf("continues its command onto another line with a backslash (%q), want exactly one command line: the one-line form is the pinned contract (issue #1011)", trimmed)
+		}
+
+		line = trimmed
 	}
 
-	return words, len(words) > 0
+	if line == "" {
+		return nil, "runs no command line, want exactly one (issue #1011)"
+	}
+
+	tokens, reason := cosignPinShellWordList(line)
+	if reason != "" {
+		return nil, fmt.Sprintf("cannot read its command line: %s (issue #1011)", reason)
+	}
+
+	words := make([]string, len(tokens))
+
+	for i, token := range tokens {
+		if strings.ContainsAny(token.text, "*?[") && !token.singleQuoted {
+			return nil, fmt.Sprintf("passes %q without single quotes, want '%s': bash would expand a glob character (*, ? or [) into the checkout's files before the script sees it (issue #1011)", token.text, token.text)
+		}
+
+		if i > 0 && !token.singleQuoted {
+			return nil, fmt.Sprintf("passes %q without single quotes, want '%s': single-quote every pattern argument so bash hands the pattern itself to the script (issue #1011)", token.text, token.text)
+		}
+
+		words[i] = token.text
+	}
+
+	return words, ""
 }
 
 // cosignPinNoReleaseOverride fails for every with: key of the installer that
