@@ -3209,6 +3209,13 @@ linters:
         linters:
           - gosec
         text: "^G101:"
+      # The PDF report's subset fonts (PRD #891 milestone 3) are ASCII85 text
+      # in string constants, which make pdf-fonts generates: random runs of
+      # letters that misspell reads as words ("TEH"). They are no prose.
+      # misspell alone is dropped, in this one generated file only.
+      - path: ^internal/adapter/report/pdfreport/fontdata_generated\.go$
+        linters:
+          - misspell
       # domain-is-pure: the forbidigo group of that name holds for production
       # files under internal/domain/ only. These two rules drop its issues in
       # every other path and in every _test.go file. text has the form the

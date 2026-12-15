@@ -82,6 +82,70 @@ func TextWidth(fontName string, size int, text string) int {
 	}
 }
 
+// TestFontProgram is one generated subset font program, as the writer embeds
+// it: the test-only mirror of fontProgram, so a black-box test can pin the
+// generated constants and read what the writer's PDF font objects must hold.
+type TestFontProgram struct {
+	// Resource is the font's resource name in a content stream: F1, F2 or F3.
+	Resource string
+	// BaseFont, Tag and FontFile are the generated fontProgram values of the
+	// same names, FontFile ending in the ASCII85 ~> marker.
+	BaseFont, Tag, FontFile string
+	// Length1 is the raw decoded subset font length, the /FontFile2 /Length1.
+	Length1 int
+	// SHA256 is the raw subset font's lowercase hexadecimal SHA-256.
+	SHA256 string
+	// FontBBox is /FontBBox, and the rest are the /FontDescriptor values of the
+	// same names; XHeight is program.xHeight.
+	FontBBox                            [4]int
+	Ascent, Descent, CapHeight, XHeight int
+	ItalicAngle, StemV, Flags           int
+	// Widths are the advance widths of bytes 0x20 to 0xFF, in thousandths of
+	// the font size, 0 for a byte the writer never shows.
+	Widths [224]int
+}
+
+// FontPrograms returns the three generated subset font programs in resource
+// order: F1 (Arimo Regular), F2 (Arimo Bold) and F3 (Cousine Regular).
+func FontPrograms() []TestFontProgram {
+	program := func(resource string, p fontProgram) TestFontProgram {
+		return TestFontProgram{
+			Resource: resource, BaseFont: p.baseFont, Tag: p.tag, FontFile: p.fontFile,
+			Length1: p.length1, SHA256: p.sha256, FontBBox: p.fontBBox,
+			Ascent: p.ascent, Descent: p.descent, CapHeight: p.capHeight, XHeight: p.xHeight,
+			ItalicAngle: p.italicAngle, StemV: p.stemV, Flags: p.flags, Widths: p.widths,
+		}
+	}
+
+	return []TestFontProgram{
+		program(helvetica.resourceName(), arimoRegularProgram),
+		program(helveticaBold.resourceName(), arimoBoldProgram),
+		program(courier.resourceName(), cousineRegularProgram),
+	}
+}
+
+// WinAnsiCharacters returns, for every byte shownByte keeps, the byte and the
+// Unicode rune a PDF reader shows for it under WinAnsiEncoding.
+func WinAnsiCharacters() map[byte]rune {
+	characters := make(map[byte]rune, 216)
+
+	for c := 0x20; c <= 0x7E; c++ {
+		characters[byte(c)] = rune(c)
+	}
+
+	for c := 0xA1; c <= 0xFF; c++ {
+		if c != 0xAD {
+			characters[byte(c)] = rune(c)
+		}
+	}
+
+	for r, c := range winAnsiHigh {
+		characters[c] = r
+	}
+
+	return characters
+}
+
 // PDFString is pdfString, for the tests: the value's PDF literal string form,
 // including the outer parentheses.
 var PDFString = pdfString

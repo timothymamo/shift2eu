@@ -94,7 +94,7 @@ supersedes it.
 - [0046. Add seven taxonomy categories, match cache plans on memory alone, and keep every format version](adr/0046-add-seven-taxonomy-categories-and-match-cache-plans-on-memory.md)
 - [0047. Add search.opensearch and messaging.kafka, price their storage per node, and keep every format version](adr/0047-add-search-opensearch-and-messaging-kafka-and-price-their-storage-per-node.md)
 - [0048. Record global offerings in target snapshot format version 2, add network.dns, and keep every format version](adr/0048-record-global-offerings-in-target-snapshot-format-v2-and-add-network-dns.md)
-- [0049. Write the PDF report with a standard-library writer, the core fonts and visible escapes](adr/0049-write-the-pdf-report-with-a-standard-library-writer.md)
+- [0049. Write the PDF report with a standard-library writer, embedded subset fonts and visible escapes](adr/0049-write-the-pdf-report-with-a-standard-library-writer.md)
 - [0050. Run the co-author check from the base branch's workflow under pull_request_target](adr/0050-run-the-co-author-check-from-the-base-branch-under-pull-request-target.md)
 - [0051. Notify the maintainer through a Telegram digest sent by a root-owned shell script on a timer](adr/0051-notify-the-maintainer-through-a-telegram-digest.md)
 - [0052. Read the host's secrets for one command from 1Password and keep its token out of what that command starts](adr/0052-keep-the-host-secrets-for-one-command-and-the-1password-token-out-of-what-it-starts.md)

@@ -26,7 +26,7 @@ var winAnsiHigh = map[rune]byte{
 }
 
 // shownByte returns the WinAnsiEncoding byte of r and true when r is one of the
-// characters the core fonts show and the escaper keeps: printable ASCII, the 27
+// characters the embedded fonts show and the escaper keeps: printable ASCII, the 27
 // characters of 0x80 to 0x9F, and the Latin-1 Supplement from U+00A1, except
 // U+00AD SOFT HYPHEN. U+00A0 NO-BREAK SPACE is not kept: it looks like a space.
 func shownByte(r rune) (byte, bool) {
@@ -43,7 +43,7 @@ func shownByte(r rune) (byte, bool) {
 }
 
 // escapeValue returns the text the PDF shows for a value from the inventory or
-// a catalog: every character the core fonts show is kept, a backslash is
+// a catalog: every character the embedded fonts show is kept, a backslash is
 // doubled, every other rune is written as \u and four lowercase hex digits or
 // \U and eight, and every byte of invalid UTF-8 as \x and two. It adds no
 // quotes, uses no short escape and never truncates, so no rune is ever dropped

@@ -82,8 +82,10 @@ line counting the direct resources, which move as they are. After the cost estim
 details (per target in a comparison) and after what the report is based on, at the foot of the page,
 it carries the site's "Planning a migration?" banner with the project's contact address as plain text,
 not a link. How the report is worked out always starts on a new page.
-It is A4, uses the PDF's standard fonts (values from the inventory and the catalogs in Courier)
-and holds no creation date, link, script, form or embedded file, so the same inventory and options give
+It is A4 and embeds three subset fonts, Arimo, Arimo Bold and Cousine, under the SIL Open Font
+License, metric-compatible with Helvetica and Courier (values from the inventory and the catalogs in
+the monospace Cousine). It is tagged for screen readers and conforms to PDF/UA-1. It holds no creation
+date, link, script, form or other embedded file, so the same inventory and options give
 the same bytes on every run of the same build. A resource's estimate details say whether its hours were assumed (730 a
 month) or given by the inventory, and any billing cap, but do not print the hours the inventory gives.
 The PDF goes to standard output or, with `--output`, to the file, exactly as the other formats; use

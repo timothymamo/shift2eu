@@ -1,4 +1,4 @@
-# 0049. Write the PDF report with a standard-library writer, the core fonts and visible escapes
+# 0049. Write the PDF report with a standard-library writer, embedded subset fonts and visible escapes
 
 - Status: Accepted. Records PRD #584 milestone 1. The answers to compression and tagged PDF (below) were
   interim, for milestones 1 and 2; *amended 2026-12-03 (PRD #584 milestone 3)*, they are final: no
@@ -18,6 +18,10 @@
   structure elements to the object types, and the tagging keys to the catalog and the pages (*Drawing:
   the operator set*, *No active content*, *The tagged PDF*, *Final answers*, below). Tagged PDF, "not
   done" in milestone 3's final answers, is done.
+  *Amended 2026-12-15 (PRD #891 milestone 3):* the PDF embeds three subset fonts, Arimo, Arimo Bold and
+  Cousine, in place of the core fonts, and an XMP metadata stream, and conforms to PDF/UA-1: the
+  prohibition of embedded fonts no longer holds, within the limits *Embedded fonts and PDF/UA-1* records
+  (below). The title's "the core fonts" became "embedded subset fonts".
 - Date: 2026-11-26
 
 ## Context
@@ -55,7 +59,9 @@ The maintainer decided the PRD's twelve questions as recommended on 2026-11-25.
 deterministic writer of its own, built on the standard library alone. The PDF is for people, like the
 Markdown report, and is not a versioned format. It uses the three core fonts with WinAnsiEncoding,
 embeds no font, writes every character those fonts cannot show as a visible escape, holds no varying
-metadata and no active content, and is printable ASCII plus line feeds.
+metadata and no active content, and is printable ASCII plus line feeds. *Amended 2026-12-15 (PRD #891
+milestone 3):* it embeds three subset fonts metric-compatible with the core fonts, still with
+WinAnsiEncoding and the same characters, in place of the core fonts (*Embedded fonts and PDF/UA-1*).
 
 ### The format: for people, not versioned
 
@@ -80,7 +86,7 @@ The file it writes:
 
 - **`%PDF-1.7`** (ISO 32000-1, the freely available ISO standard), using only features every reader has
   supported since PDF 1.3, so the header is a label, not a dependency. Not PDF 2.0, which deprecates the
-  non-embedded core fonts this design relies on.
+  non-embedded core fonts this design relied on until PRD #891 milestone 3.
 - **A4 portrait** (595 × 842 pt) only. The audience is EU-based, and the layout is tested for one size.
 - **No title page.** Page 1 starts with the title block and the summary. *About this report* closes the
   document.
@@ -165,7 +171,8 @@ so colour is never the only signal and the PDF reads the same in greyscale.
 
 **Still forbidden.** No image XObject, no `/XObject` resource, no `Do`, no shading or pattern, no
 `/ExtGState`, no colour space resource: each page's `/Resources` holds only `/Font`. No font beyond the
-three core fonts, and no embedded font. The banner is plain text on a filled box, with no link: none of
+three core fonts, and no embedded font (*amended 2026-12-15, PRD #891 milestone 3:* no font beyond the
+three embedded subset fonts that replace them, *Embedded fonts and PDF/UA-1*). The banner is plain text on a filled box, with no link: none of
 `/Annots`, `/Link`, `/URI`, `/Launch`, `/JavaScript`, `/JS`, `/OpenAction`, `/AA`, `/AcroForm`,
 `/EmbeddedFile`, `/RichMedia` or `/XFA`, and every other name forbidden below stays forbidden; the tests'
 banned names gain `/Link`, `/XObject`, `/ExtGState`, `/Pattern`, `/Shading` and `/ColorSpace`. Determinism and
@@ -196,6 +203,10 @@ cost far more than the module's decoded headroom of about 2.5 MiB (ADR 0043), an
 writer is far more code than the rest of the writer. An escape keeps every character visible and
 distinct, which is what a reader checking a report needs.
 
+*Amended 2026-12-15 (PRD #891 milestone 3):* the three fonts are now Arimo, Arimo Bold and Cousine,
+embedded as subsets of exactly these characters (*Embedded fonts and PDF/UA-1*). Everything else in this
+section holds: WinAnsiEncoding, the character set, the escaper and its escapes, and no non-Latin glyph.
+
 ### Hostile text never becomes PDF syntax
 
 - Every value is written only inside a PDF literal string, in a text-showing operator of a content
@@ -207,7 +218,8 @@ distinct, which is what a reader checking a report needs.
   with `#xx`.
 
 **The file is printable ASCII plus line feeds:** every byte is 0x0A or in 0x20 to 0x7E. There is no
-binary comment line and no compressed stream. Writing the PDF to a terminal cannot send an escape
+binary comment line and no compressed stream (*amended 2026-12-15:* except the three font programs,
+deflated offline and ASCII85-encoded, so still printable ASCII, *Embedded fonts and PDF/UA-1*). Writing the PDF to a terminal cannot send an escape
 sequence, so `--format pdf` writes to standard output or `--output` exactly as the other formats do,
 with no terminal check, and the golden files diff as text.
 
@@ -217,7 +229,9 @@ No link annotation, URI or launch action, JavaScript, open action, additional ac
 file, rich media or XFA: none of `/Annots`, `/URI`, `/Launch`, `/JavaScript`, `/JS`, `/OpenAction`,
 `/AA`, `/AcroForm`, `/EmbeddedFile`, `/RichMedia` or `/XFA` appears, and no reference to an outside
 resource. Object types are limited to catalog, pages, page, font, content stream and info, and since PRD
-#891 milestone 2 the structure tree root and the structure elements (*The tagged PDF*). The catalog
+#891 milestone 2 the structure tree root and the structure elements (*The tagged PDF*), and since its
+milestone 3 the font descriptor, the font program stream (`/FontFile2`) and the metadata stream
+(*Embedded fonts and PDF/UA-1*). The catalog
 snapshots' source URLs are shown as text. Some viewers make URL-shaped text clickable on their own; only
 a click follows it. *Amended 2026-11-28 (PRD #584 milestone 1b):* the same holds for the contact
 banner's address, `info@shift2eu.com`, which is plain text on a gold box, never a link.
@@ -229,7 +243,9 @@ environment or map iteration.
 
 - **Metadata:** an `/Info` dictionary with one constant `/Title`, "shift2eu migration assessment", so
   viewers show a title and not a blob name. No `/Producer`, `/Author`, `/Creator`, `/CreationDate` or
-  `/ModDate`, and no trailer `/ID`, which ISO 32000-1 requires only for encrypted files.
+  `/ModDate`, and no trailer `/ID`, which ISO 32000-1 requires only for encrypted files. *Amended
+  2026-12-15 (PRD #891 milestone 3):* the catalog's `/Metadata` stream is one constant XMP packet with the
+  same title and the PDF/UA identification, and no date.
 - **Integer layout arithmetic:** positions and widths are integers in thousandths of a point. No
   floating-point result can then differ between amd64, arm64 (which may fuse a multiply and an add) and
   `js/wasm`. A test fails if a non-test file of `pdfreport` imports `math`, uses a floating-point type
@@ -290,11 +306,20 @@ tagged PDF; the maintainer decided both finally in milestone 3.
 
   A report of several hundred resources stays a download of a megabyte or two, made and saved locally,
   which no budget limits; the costs above outweigh that.
+
+  *Amended 2026-12-15 (PRD #891 milestone 3):* still none for the content streams and every other
+  object. The three embedded font programs are the one exception, and none of the costs above applies to
+  them: they are deflated and ASCII85-encoded once, offline, by `make pdf-fonts`, and committed as a
+  generated constant the writer copies, so the file stays printable ASCII, no Go release's deflate output
+  reaches the bytes, and the module links no compressor (*Embedded fonts and PDF/UA-1*).
 - **Tagged PDF: not done; filed as issue #831.** A structure tree (PDF/UA) is substantial work for a
   standard-library writer. The page's HTML report stays the accessible view, under PRD #297's
   accessibility criteria. *Amended 2026-12-14:* **done in PRD #891 milestone 2** (*The tagged PDF*,
   below), which supersedes issue #831; PRD #891 milestone 3 makes the PDF conform to PDF/UA-1. Compression
   stays as decided above.
+- **PDF/UA-1: done.** *Amended 2026-12-15 (PRD #891 milestone 3):* the PDF embeds its fonts and carries
+  the PDF/UA identification, and veraPDF's PDF/UA-1 profile reports no failure on any golden PDF
+  (`make test-pdfua`, an empty expected-failure list, ADR 0058). *Embedded fonts and PDF/UA-1*, below.
 
 ### Layout after the polish round (milestone 3)
 
@@ -325,7 +350,7 @@ unchanged.
 ### The tagged PDF (PRD #891 milestone 2)
 
 *Amended 2026-12-14 (PRD #891 milestone 2,
-[prds/891-tagged-pdf.md](../../prds/891-tagged-pdf.md)):* the PDF is a tagged PDF (ISO 32000-1, 14.8).
+[prds/done/891-tagged-pdf.md](../../prds/done/891-tagged-pdf.md)):* the PDF is a tagged PDF (ISO 32000-1, 14.8).
 Its look, layout, words and sections do not change: every golden draws the same runs and shapes at the
 same positions, in the same fonts and colours, as before.
 
@@ -413,6 +438,106 @@ same positions, in the same fonts and colours, as before.
   | e2e `assess-all` | 93,231 | 205,219 |
   | e2e `assess-ovhcloud` | 33,911 | 71,313 |
 
+### Embedded fonts and PDF/UA-1 (PRD #891 milestone 3)
+
+*Amended 2026-12-15 (PRD #891 milestone 3,
+[prds/done/891-tagged-pdf.md](../../prds/done/891-tagged-pdf.md)):* the PDF conforms to PDF/UA-1
+(ISO 14289-1). Its content streams are byte-identical to milestone 2's for every golden: only the font
+objects, the new objects below and the object numbers and offsets differ.
+
+**Why the prohibition no longer holds.** This ADR forbade an embedded font (*Fonts and characters*,
+*Still forbidden*) for three reasons: a font with wide coverage costs megabytes, a subsetting font
+writer is far more code than the writer, and compression would bring a Go release's deflate output into
+the bytes. PDF/UA-1 requires every font to be embedded (7.21.4.1), so a file using the core fonts cannot
+conform. The fonts are embedded so that none of the three reasons applies:
+
+- The subsets hold only WinAnsiEncoding's 216 characters plus `.notdef`, about 17 KB each, not a font
+  with wide coverage.
+- The writer subsets nothing. `make pdf-fonts` (`dev/pdf-fonts.sh`) makes the subsets once, offline, with
+  a pinned fonttools in a pinned Python image with no network, from the source fonts, their licences and
+  the fonttools wheel pinned by URL and SHA-256 (`dev/pdf-fonts/pins.sh`). It deflates and
+  ASCII85-encodes each program and commits it in a generated Go constant,
+  `pdfreport/fontdata_generated.go` (66,559 bytes), whose header names the fonttools version and every
+  input's SHA-256, pinned by a test. The writer copies the constant into the stream.
+- No compressor runs at write time, so no Go release's deflate output reaches the bytes and
+  determinism holds on every release target. The file stays printable ASCII: the ASCII85 data is. The
+  module links no new package, and a constant, not `//go:embed`, keeps `reporters-stay-offline`
+  unchanged.
+
+**The fonts.** Arimo Regular (`/F1`), Arimo Bold (`/F2`) and Cousine Regular (`/F3`), in the roles
+Helvetica, Helvetica-Bold and Courier had, under the SIL Open Font License 1.1 with no reserved font
+name, so a subset may keep the name. Each is `/Subtype /TrueType` with `/Encoding /WinAnsiEncoding`,
+`/FirstChar 32`, `/LastChar 255`, `/Widths` and a `/FontDescriptor`, its `/BaseFont` the family name
+behind a six-letter subset tag (`GUTDMB+Arimo-Regular`). The licences' texts are in
+`internal/adapter/report/pdfreport/fonts/`, beside the generated constant, and travel with every
+redistribution: the release archives at those paths, the site's bundle at its root as `Arimo-OFL.txt`
+and `Cousine-OFL.txt` (the deploy program admits only fixed root names).
+
+**The widths.** PRD #891's decision 3 asked that every WinAnsiEncoding advance width of the chosen family
+equal the writer's Helvetica tables, with Liberation and TeX Gyre as fallbacks. The check failed for
+every candidate, each on a few characters: Arimo on 6, Liberation Sans on 5, TeX Gyre Heros on 3 (the
+monospace fonts all match Courier's 600). Arimo and Cousine were kept, pending the maintainer's
+confirmation, although Heros mismatches on fewer characters: they give all three fonts one licence, the
+SIL OFL 1.1 with no reserved font name, so no subset is renamed, and they are TrueType programs embedded
+as `/FontFile2` with `/Length1`, as the PRD planned. TeX Gyre Heros and Cursor are CFF programs
+(`/FontFile3`) under the GUST Font License, whose derived-work conditions would apply to the subsets.
+Heros and Cursor are a matched pair under that one licence, so taking both would mix nothing; only
+taking Heros beside Cousine would have mixed families and licences. What decides is the licence (GUST's
+derived-work conditions against the OFL with no reserved font name) and the format (CFF `/FontFile3`
+against TrueType `/FontFile2` with `/Length1`, as planned). Liberation Sans fails on 5 characters and
+its reserved font name would force a rename. The writer's sans tables now take Arimo's widths from
+the embedded programs, the same table each `/Widths` holds. They differ from Helvetica's only on `ƒ`, `¯`, `±`, `µ`, `·` and `÷` (0x83,
+0xAF, 0xB1, 0xB5, 0xB7, 0xF7), none of which any golden shows, so no line break or position moved.
+
+**What limits it.**
+
+- WinAnsiEncoding's 216 characters only. Every other character stays a visible escape (*Fonts and
+  characters*); no font with wider coverage, no `/ActualText`.
+- No other embedded file: three font programs, nothing else, and every banned name stays banned.
+- The fonts change only through `make pdf-fonts` from pinned inputs; a Renovate PR that bumps a
+  pin regenerates the constant before it merges (its notes say so), and the header test fails until it
+  does.
+- **New object types:** the font descriptor (`/Type /FontDescriptor`: `/FontName`, `/Flags`,
+  `/FontBBox`, `/ItalicAngle`, `/Ascent`, `/Descent`, `/CapHeight`, `/XHeight`, `/StemV` and
+  `/FontFile2`), the font program stream (`/FontFile2`, with `/Length1`) and the metadata stream
+  (`/Type /Metadata /Subtype /XML`), referenced by the catalog's `/Metadata`.
+- **One filter:** `/Filter [/ASCII85Decode /FlateDecode]`, on the three font program streams only. Every
+  other stream, the content streams and the metadata included, stays unfiltered.
+- **The XMP stream** is one constant, uncompressed, printable-ASCII packet: `dc:title`, "shift2eu
+  migration assessment" as in `/Info`, and `pdfuaid:part` 1, with no date, producer or ID.
+
+**veraPDF (ADR 0058).** With the fonts and the metadata, the expected-failure list is empty: veraPDF's
+PDF/UA-1 profile reports no failure on any of the twelve golden PDFs.
+
+**The words.** The report's *How this report is worked out* still says, of values, that "the PDF's core
+fonts cannot show" some characters. The PRD keeps the report's words and its content streams
+byte-identical, so that wording is left as it is; it stays true of the characters, which are the same.
+
+**Measured on 2026-12-15** with `TestWebModuleStaysWithinTheSizeBudget`, on main's 3b8747b9 (milestone 2
+merged) and on this milestone's 8799fb25: the module grows from 7,164,935 to 7,227,649 bytes (+62,714),
+its script from 9,553,280 to 9,636,900 bytes decoded (+83,620; 82.8% to 83.6% of the 11 MiB budget) and
+from 2,675,950 to 2,729,648 bytes gzip-compressed (+53,698; 85.1% to 86.8% of the 3 MiB budget). The
+baseline is milestone 2's code re-measured at its merge commit, not the 7,164,934 and 2,676,668 bytes
+*The tagged PDF* recorded on milestone 2's branch: the build stamps the commit, so the same code
+measures slightly differently on another commit (see that paragraph). The growth is within the PRD's
+estimate (+50 to 75 KB gzip, +80 to 120 KB decoded) and both budgets. Every PDF grows by about 55.4 KB, of which the three font programs are 50,648 bytes and the
+widths, descriptors and metadata the rest:
+
+| Golden | Before (bytes) | After (bytes) |
+|---|---|---|
+| `comparison-hostile` | 228,493 | 283,854 |
+| `comparison-three` | 98,833 | 154,234 |
+| `comparison-two` | 47,747 | 103,115 |
+| `report-empty` | 25,345 | 80,697 |
+| `report-estimates` | 53,686 | 109,126 |
+| `report-hostile` | 119,571 | 174,933 |
+| `report-long` | 147,273 | 202,968 |
+| `report-no-estimates` | 38,930 | 94,338 |
+| `report-region` | 53,658 | 109,098 |
+| `report-workloads` | 37,326 | 92,730 |
+| e2e `assess-all` | 205,219 | 260,655 |
+| e2e `assess-ovhcloud` | 71,313 | 126,745 |
+
 ## Alternatives considered
 
 - **The browser's print dialog or a print stylesheet.** Output varies by browser, platform and settings,
@@ -455,7 +580,9 @@ same positions, in the same fonts and colours, as before.
   PDF's headings, paragraphs, lists and tables in reading order and skips its page furniture. It does not
   yet conform to PDF/UA-1, which needs the embedded fonts and the XMP identification of milestone 3. The
   writer keeps the structure model and the three marked-content operators to maintain, and the goldens
-  are about twice the size.
+  are about twice the size. *Amended 2026-12-15 (PRD #891 milestone 3):* the PDF conforms to PDF/UA-1,
+  which `make test-pdfua` checks on every pull request. The project now maintains the font generator and
+  its pins, and every PDF is about 55 KB larger.
 - *Amended 2026-11-28 (PRD #584 milestone 1b):* the operator table the tests pin grows from eleven
   operators to the sixteen above, each a fixed operand shape; every new one draws paths or sets a
   DeviceRGB colour, and none reaches a resource, so the trust argument is unchanged. The goldens grow by

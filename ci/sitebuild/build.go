@@ -51,9 +51,17 @@ const (
 	pageSource  = "page.js"
 )
 
-// licenseFiles are the files of the module root the bundle carries under the
-// same names: the licence and the NOTICE attribution (issue #495).
-var licenseFiles = []string{"LICENSE", "NOTICE"}
+// licenseFiles are the module's legal texts the bundle carries at its root,
+// each under its source's base name: the licence and the NOTICE attribution
+// of the module root (issue #495), and the OFL licences of the PDF report's
+// embedded subset fonts, which the module redistributes in every PDF it writes
+// (PRD #891 milestone 3). The font licences drop their directory because
+// ci/sitedeploy admits only fixed root names and no object key holds a slash.
+var licenseFiles = []string{
+	"LICENSE", "NOTICE",
+	"internal/adapter/report/pdfreport/fonts/Arimo-OFL.txt",
+	"internal/adapter/report/pdfreport/fonts/Cousine-OFL.txt",
+}
 
 // scriptsDir holds the committed inventory scripts, relative to the module
 // root: make inventory-scripts writes them there from the inventory guide
@@ -253,14 +261,17 @@ func build(ctx context.Context, opts options) error {
 
 	// Apache-2.0 section 4: the bundle redistributes the work, so it carries the
 	// licence and the NOTICE attribution, the module root's files byte for byte
-	// (issue #495).
-	for _, name := range licenseFiles {
-		text, err := readIn(root, name)
+	// (issue #495), and the font licences of the PDF it writes (PRD #891
+	// milestone 3), all at the bundle's root.
+	for _, source := range licenseFiles {
+		sourcePath := filepath.FromSlash(source)
+
+		text, err := readIn(root, sourcePath)
 		if err != nil {
-			return fmt.Errorf("read the module root's %s: %w", name, err)
+			return fmt.Errorf("read the module's %s: %w", source, err)
 		}
 
-		files = append(files, bundleFile{name: name, data: text})
+		files = append(files, bundleFile{name: filepath.Base(sourcePath), data: text})
 	}
 
 	// The inventory scripts, the committed files byte for byte under their own

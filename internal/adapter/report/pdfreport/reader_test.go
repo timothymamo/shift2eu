@@ -25,6 +25,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/timothymamo/shift2eu/internal/adapter/report/pdfreport"
 )
 
 const (
@@ -128,7 +130,7 @@ func (d pdfDict) names() []string {
 }
 
 // mustNumber returns the dictionary's entry name as an integer.
-func (d pdfDict) mustNumber(tb testing.TB, owner, name string) int {
+func (d pdfDict) mustNumber(tb invariantReporter, owner, name string) int {
 	tb.Helper()
 
 	value, ok := d.get(name)
@@ -144,7 +146,7 @@ func (d pdfDict) mustNumber(tb testing.TB, owner, name string) int {
 }
 
 // mustName returns the dictionary's entry name as a name.
-func (d pdfDict) mustName(tb testing.TB, owner, name string) string {
+func (d pdfDict) mustName(tb invariantReporter, owner, name string) string {
 	tb.Helper()
 
 	value, ok := d.get(name)
@@ -161,7 +163,7 @@ func (d pdfDict) mustName(tb testing.TB, owner, name string) string {
 
 // mustRef returns the dictionary's entry name as the number of an indirect
 // reference.
-func (d pdfDict) mustRef(tb testing.TB, owner, name string) int {
+func (d pdfDict) mustRef(tb invariantReporter, owner, name string) int {
 	tb.Helper()
 
 	value, ok := d.get(name)
@@ -177,7 +179,7 @@ func (d pdfDict) mustRef(tb testing.TB, owner, name string) int {
 }
 
 // mustBool returns the dictionary's entry name as a boolean.
-func (d pdfDict) mustBool(tb testing.TB, owner, name string) bool {
+func (d pdfDict) mustBool(tb invariantReporter, owner, name string) bool {
 	tb.Helper()
 
 	value, ok := d.get(name)
@@ -193,7 +195,7 @@ func (d pdfDict) mustBool(tb testing.TB, owner, name string) bool {
 }
 
 // mustDict returns the dictionary's entry name as a dictionary.
-func (d pdfDict) mustDict(tb testing.TB, owner, name string) pdfDict {
+func (d pdfDict) mustDict(tb invariantReporter, owner, name string) pdfDict {
 	tb.Helper()
 
 	value, ok := d.get(name)
@@ -209,7 +211,7 @@ func (d pdfDict) mustDict(tb testing.TB, owner, name string) pdfDict {
 }
 
 // mustString returns the dictionary's entry name as a literal string.
-func (d pdfDict) mustString(tb testing.TB, owner, name string) string {
+func (d pdfDict) mustString(tb invariantReporter, owner, name string) string {
 	tb.Helper()
 
 	value, ok := d.get(name)
@@ -225,7 +227,7 @@ func (d pdfDict) mustString(tb testing.TB, owner, name string) string {
 }
 
 // mustArray returns the dictionary's entry name as an array.
-func (d pdfDict) mustArray(tb testing.TB, owner, name string) []pdfValue {
+func (d pdfDict) mustArray(tb invariantReporter, owner, name string) []pdfValue {
 	tb.Helper()
 
 	value, ok := d.get(name)
@@ -488,7 +490,7 @@ type pdfStructKid struct {
 }
 
 // object returns the object with the number given.
-func (f *testPDF) object(tb testing.TB, num int) *pdfObject {
+func (f *testPDF) object(tb invariantReporter, num int) *pdfObject {
 	tb.Helper()
 
 	obj, ok := f.objects[num]
@@ -580,16 +582,19 @@ func preview(data []byte) string {
 }
 
 // parseNumber reads the writer's next number and returns it as an integer or a
-// decimal value. ADR 0049 fixes both written forms: an integer is ASCII digits
-// only, a decimal is ASCII digits, a dot and exactly three digits, and neither
-// has a sign or an exponent. A number that departs from its form is a failure,
-// never a value, whichever operator takes it.
+// decimal value. ADR 0049 fixes the content streams' written forms: an integer
+// is ASCII digits only, a decimal is ASCII digits, a dot and exactly three
+// digits, and neither has a sign or an exponent. A dictionary value may carry a
+// negative integer, as a font descriptor's /FontBBox and /Descent do. A number
+// that departs from its form is a failure, never a value, whichever operator
+// takes it.
 func (l *pdfLexer) parseNumber() pdfValue {
 	start := l.pos
+	negative := false
 
-	if l.peek() == '-' || l.peek() == '+' {
-		l.fail("the number %q starts with a sign, but neither an integer nor a decimal of the writer has one",
-			preview(l.data[start:]))
+	if c := l.peek(); c == '-' || c == '+' {
+		negative = c == '-'
+		l.pos++
 	}
 
 	digits := l.pos
@@ -609,7 +614,7 @@ func (l *pdfLexer) parseNumber() pdfValue {
 		return pdfValue{kind: pdfValueInteger, num: l.parseIntegerDigits(start, l.pos)}
 	}
 
-	whole := l.parseIntegerDigits(start, l.pos)
+	whole := l.parseIntegerDigits(digits, l.pos)
 
 	l.pos++
 
@@ -628,7 +633,12 @@ func (l *pdfLexer) parseNumber() pdfValue {
 		l.fail("want a decimal, found %q: %v", preview(l.data[start:l.pos]), err)
 	}
 
-	return pdfValue{kind: pdfValueDecimal, dec: whole*1000 + thousandths}
+	value := whole*1000 + thousandths
+	if negative {
+		value = -value
+	}
+
+	return pdfValue{kind: pdfValueDecimal, dec: value}
 }
 
 // parseInteger reads an integer, the form a dictionary entry, a cross-reference
@@ -1782,22 +1792,121 @@ func buildMinimalPDF(tb testing.TB) []byte {
 	return buildPagePDF(tb, "BT /F1 10 Tf 1 0 0 1 50 700 Tm (Hello \\(x\\) \\351) Tj ET\n")
 }
 
-// buildPagePDF builds a one-page file of the writer's subset whose content stream
-// is the one given, with its cross-reference offsets computed as it is assembled.
-// Object 6 is the info dictionary; the trailer names it too, so the file covers
-// every object type of the writer's set.
-func buildPagePDF(tb testing.TB, content string) []byte {
-	tb.Helper()
+// testMetadataStream is the constant XMP packet the hand-built fixtures embed:
+// the title and the PDF/UA identification, with no date or time.
+const testMetadataStream = "<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n" +
+	"<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n" +
+	" <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n" +
+	"  <rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:pdfuaid=\"http://www.aiim.org/pdfua/ns/id/\">\n" +
+	"   <dc:title>\n" +
+	"    <rdf:Alt>\n" +
+	"     <rdf:li xml:lang=\"x-default\">shift2eu migration assessment</rdf:li>\n" +
+	"    </rdf:Alt>\n" +
+	"   </dc:title>\n" +
+	"   <pdfuaid:part>1</pdfuaid:part>\n" +
+	"  </rdf:Description>\n" +
+	" </rdf:RDF>\n" +
+	"</x:xmpmeta>\n" +
+	"<?xpacket end=\"w\"?>"
 
-	objects := []string{
-		"<< /Type /Catalog /Pages 2 0 R >>",
+// testWidthsList writes a font program's 224 advance widths as a PDF array's
+// contents.
+func testWidthsList(widths [224]int) string {
+	parts := make([]string, 0, len(widths))
+	for _, width := range widths {
+		parts = append(parts, strconv.Itoa(width))
+	}
+
+	return strings.Join(parts, " ")
+}
+
+// testFontObjectBody returns the TrueType font dictionary of program p,
+// referring to the /FontDescriptor object descNum.
+func testFontObjectBody(p pdfreport.TestFontProgram, descNum int) string {
+	return testFontObjectBodyWithWidths(p, descNum, p.Widths)
+}
+
+// testFontObjectBodyWithWidths returns the TrueType font dictionary of program
+// p with the /Widths entries given, referring to the /FontDescriptor object
+// descNum, so a negative test can plant a width that differs from the program's.
+func testFontObjectBodyWithWidths(p pdfreport.TestFontProgram, descNum int, widths [224]int) string {
+	return fmt.Sprintf("<< /Type /Font /Subtype /TrueType /BaseFont /%s /Encoding /WinAnsiEncoding "+
+		"/FirstChar 32 /LastChar 255 /Widths [%s] /FontDescriptor %d 0 R >>",
+		p.BaseFont, testWidthsList(widths), descNum)
+}
+
+// testFontDescriptorBody returns the /FontDescriptor dictionary of program p,
+// referring to the /FontFile2 stream object fileNum.
+func testFontDescriptorBody(p pdfreport.TestFontProgram, fileNum int) string {
+	return fmt.Sprintf("<< /Type /FontDescriptor /FontName /%s /Flags %d /FontBBox [%d %d %d %d] "+
+		"/ItalicAngle %d /Ascent %d /Descent %d /CapHeight %d /XHeight %d /StemV %d /FontFile2 %d 0 R >>",
+		p.BaseFont, p.Flags, p.FontBBox[0], p.FontBBox[1], p.FontBBox[2], p.FontBBox[3],
+		p.ItalicAngle, p.Ascent, p.Descent, p.CapHeight, p.XHeight, p.StemV, fileNum)
+}
+
+// testFontFileStreamBody returns the /FontFile2 stream object body of program p.
+func testFontFileStreamBody(p pdfreport.TestFontProgram) string {
+	return fmt.Sprintf("<< /Length %d /Length1 %d /Filter [/ASCII85Decode /FlateDecode] >>\nstream\n%s\nendstream",
+		len(p.FontFile), p.Length1, p.FontFile)
+}
+
+// testStreamBody returns a stream object body with the dictionary entries given
+// (each already carrying its leading slash, with no trailing space) and its
+// exact /Length.
+func testStreamBody(entries, data string) string {
+	if entries != "" {
+		entries += " "
+	}
+
+	return fmt.Sprintf("<< %s/Length %d >>\nstream\n%s\nendstream", entries, len(data), data)
+}
+
+// testMetadataStreamBody returns the catalog metadata stream object body.
+func testMetadataStreamBody() string {
+	return testMetadataStreamBodyFor(testMetadataStream)
+}
+
+// testMetadataStreamBodyFor returns the catalog metadata stream object body
+// holding data, so a negative test can plant a date, another pdfuaid:part or a
+// filter on the stream.
+func testMetadataStreamBodyFor(data string) string {
+	return testStreamBody("/Type /Metadata /Subtype /XML", data)
+}
+
+// pagePDFObjects returns the object bodies of a one-page file of the writer's
+// subset whose content stream is the one given, in object-number order: object
+// 6 is the info dictionary and the trailer names it, so the file covers every
+// object type of the writer's set, the embedded TrueType fonts, their
+// descriptors and font programs, and the XMP metadata stream. A negative test
+// can copy the slice and change one object before assemblePDF.
+func pagePDFObjects(content string) []string {
+	programs := pdfreport.FontPrograms()
+
+	return []string{
+		"<< /Type /Catalog /Pages 2 0 R /Metadata 15 0 R >>",
 		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
 		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] " +
-			"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
-		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
-		fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(content), content),
+			"/Resources << /Font << /F1 4 0 R /F2 7 0 R /F3 8 0 R >> >> /Contents 5 0 R >>",
+		testFontObjectBody(programs[0], 9),
+		testStreamBody("", content),
 		"<< /Title (shift2eu migration assessment) >>",
+		testFontObjectBody(programs[1], 10),
+		testFontObjectBody(programs[2], 11),
+		testFontDescriptorBody(programs[0], 12),
+		testFontDescriptorBody(programs[1], 13),
+		testFontDescriptorBody(programs[2], 14),
+		testFontFileStreamBody(programs[0]),
+		testFontFileStreamBody(programs[1]),
+		testFontFileStreamBody(programs[2]),
+		testMetadataStreamBody(),
 	}
+}
+
+// assemblePDF writes a PDF from the object bodies given, in object-number
+// order, with its cross-reference offsets computed as it is assembled and the
+// writer's trailer naming object 1 as /Root and object 6 as /Info.
+func assemblePDF(tb testing.TB, objects []string) []byte {
+	tb.Helper()
 
 	var buf bytes.Buffer
 
@@ -1822,6 +1931,14 @@ func buildPagePDF(tb testing.TB, content string) []byte {
 	buf.WriteString(pdfEOFMarker)
 
 	return buf.Bytes()
+}
+
+// buildPagePDF builds a one-page file of the writer's subset whose content stream
+// is the one given, with its cross-reference offsets computed as it is assembled.
+func buildPagePDF(tb testing.TB, content string) []byte {
+	tb.Helper()
+
+	return assemblePDF(tb, pagePDFObjects(content))
 }
 
 // TestReaderParsesATaggedMinimalPDF checks the tests' reader against a small
@@ -1888,21 +2005,39 @@ func TestReaderParsesATaggedMinimalPDF(t *testing.T) {
 func buildTaggedPDF(tb testing.TB, content string, elements []string, kids, parents string) []byte {
 	tb.Helper()
 
+	programs := pdfreport.FontPrograms()
 	parentTreeObject := 8 + len(elements)
+	font2, font3 := parentTreeObject+1, parentTreeObject+2
+	desc1, desc2, desc3 := parentTreeObject+3, parentTreeObject+4, parentTreeObject+5
+	file1, file2, file3 := parentTreeObject+6, parentTreeObject+7, parentTreeObject+8
+	metadata := parentTreeObject + 9
 
 	objects := []string{
 		"<< /Type /Catalog /Pages 2 0 R /MarkInfo << /Marked true >> /Lang (en-GB) " +
+			fmt.Sprintf("/Metadata %d 0 R ", metadata) +
 			"/StructTreeRoot 7 0 R /ViewerPreferences << /DisplayDocTitle true >> >>",
 		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
 		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] " +
-			"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R /StructParents 0 /Tabs /S >>",
-		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+			fmt.Sprintf("/Resources << /Font << /F1 4 0 R /F2 %d 0 R /F3 %d 0 R >> >> ", font2, font3) +
+			"/Contents 5 0 R /StructParents 0 /Tabs /S >>",
+		testFontObjectBody(programs[0], desc1),
 		fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(content), content),
 		"<< /Title (shift2eu migration assessment) >>",
 		fmt.Sprintf("<< /Type /StructTreeRoot /K [%s] /ParentTree %d 0 R /ParentTreeNextKey 1 >>", kids, parentTreeObject),
 	}
 	objects = append(objects, elements...)
-	objects = append(objects, fmt.Sprintf("<< /Nums [0 [%s]] >>", parents))
+	objects = append(objects,
+		fmt.Sprintf("<< /Nums [0 [%s]] >>", parents),
+		testFontObjectBody(programs[1], desc2),
+		testFontObjectBody(programs[2], desc3),
+		testFontDescriptorBody(programs[0], file1),
+		testFontDescriptorBody(programs[1], file2),
+		testFontDescriptorBody(programs[2], file3),
+		testFontFileStreamBody(programs[0]),
+		testFontFileStreamBody(programs[1]),
+		testFontFileStreamBody(programs[2]),
+		testMetadataStreamBody(),
+	)
 
 	var buf bytes.Buffer
 

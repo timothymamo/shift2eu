@@ -98,6 +98,27 @@ func batchSummaryJSON(outOfMemory, veraExceptions, failedParsingJobs, failedEncr
 		outOfMemory, veraExceptions, failedParsingJobs, failedEncryptedJobs)
 }
 
+// TestCommittedExpectedFailureListIsEmpty pins PRD #891 milestone 3's empty
+// expected-failure list: the committed list holds no rule, only comments and
+// blank lines, so any veraPDF failure fails the run.
+func TestCommittedExpectedFailureListIsEmpty(t *testing.T) {
+	t.Parallel()
+
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "test", "pdfua", "expected-failures.txt"))
+	if err != nil {
+		t.Fatalf("read the committed expected-failure list: %v", err)
+	}
+
+	rules, err := ratchet.ParseList(data)
+	if err != nil {
+		t.Fatalf("ParseList(the committed list) error = %v, want nil", err)
+	}
+
+	if len(rules) != 0 {
+		t.Errorf("the committed expected-failure list holds %d rule(s) %v, want none: PRD #891 milestone 3 empties the list so any failure fails the run", len(rules), rules)
+	}
+}
+
 func TestListPath(t *testing.T) {
 	t.Parallel()
 
@@ -584,6 +605,24 @@ func TestCheck(t *testing.T) {
 			},
 			wantFiles: []string{marker, otherFile},
 			expected:  []string{ruleTagged, ruleFont},
+		},
+		{
+			name:      "a report with no failures passes with an empty expected-failure list",
+			listPath:  defaultListPath,
+			report:    ratchet.Report{Files: []string{marker}},
+			wantFiles: []string{marker},
+			expected:  nil,
+		},
+		{
+			name:     "any failure fails with an empty expected-failure list, naming the file and the rule",
+			listPath: defaultListPath,
+			report: ratchet.Report{
+				Files:    []string{marker},
+				Failures: []ratchet.Failure{{File: marker, Rule: ruleFont}},
+			},
+			wantFiles: []string{marker},
+			expected:  nil,
+			want:      []ratchet.Problem{unlisted(marker, ruleFont)},
 		},
 		{
 			name:     "an unlisted failing rule names the file and the rule",

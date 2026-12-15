@@ -179,6 +179,11 @@ func TestParseManifestRefusesHostileData(t *testing.T) {
 			wantField: "path",
 		},
 		{
+			name:      "a font licence at its repository path",
+			data:      []byte(valid(file("internal/adapter/report/pdfreport/fonts/Arimo-OFL.txt", emptySHA256))),
+			wantField: "path",
+		},
+		{
 			name:      "the licence in a directory",
 			data:      []byte(valid(file("docs/LICENSE", emptySHA256))),
 			wantField: "path",

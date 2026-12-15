@@ -1,11 +1,12 @@
 # 0058. Validate the PDF report with a pinned veraPDF
 
-- Status: Accepted
+- Status: Accepted. *Amended 2026-12-15 (PRD #891 milestone 3):* milestone 3 emptied the
+  expected-failure list; the ratchet stays (*The ratchet*, below).
 - Date: 2026-12-14
 
 ## Context
 
-PRD #891 ([prds/891-tagged-pdf.md](../../prds/891-tagged-pdf.md)) makes the PDF report
+PRD #891 ([prds/done/891-tagged-pdf.md](../../prds/done/891-tagged-pdf.md)) makes the PDF report
 ([ADR 0049](0049-write-the-pdf-report-with-a-standard-library-writer.md)) a tagged PDF that conforms to
 PDF/UA-1 (ISO 14289-1). Its decision 2 asks for an independent check: the Go tests' own reader parses
 only what the writer writes, so it cannot tell whether a file is PDF/UA. veraPDF, by the PDF Association
@@ -49,6 +50,10 @@ every golden PDF, and `ci/pdfuacheck` compares its report with an expected-failu
   embedding (7.21.4.1) and the PDF/UA identification, and milestone 3 empties it, after which the list
   and its handling may go. The list is per rule, not per file: while a rule is listed, a new golden that
   fails the same rule passes. The ratchet bounds the set of failing rules, not which goldens fail them.
+  *Amended 2026-12-15 (PRD #891 milestone 3):* milestone 3 emptied the list (its embedded fonts clear
+  7.21.4.1-1 and its XMP metadata stream 7.1-8). The list file and its handling stay rather than go: an
+  empty list makes any failure of any rule on any golden fail the run, and a future rule that cannot be
+  fixed at once would need the list back.
 - **The verdict program.** `ci/pdfuacheck` reads the report and the list and prints the problems;
   `ci/pdfuacheck/internal/ratchet` parses and compares, with no I/O. The make target passes the
   goldens' base names, and the library checks file coverage: a golden missing from the report, a

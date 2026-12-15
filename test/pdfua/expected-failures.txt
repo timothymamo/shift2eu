@@ -4,19 +4,12 @@
 # (internal/adapter/report/pdfreport/testdata/*.pdf and test/e2e/testdata/*.pdf.golden) and
 # ci/pdfuacheck compares its report with this list. The run fails when a golden fails a rule this
 # list does not name, and when a listed rule no golden fails any more: so the list is a ratchet and
-# only ever shrinks. Remove a rule the moment the PDF stops failing it; never add one to get a
-# change through.
+# only ever shrinks. Never add a rule to get a change through.
 #
 # One rule per line, as veraPDF names it: "<specification> <clause>-<testNumber>". Lines starting
 # with # and blank lines are ignored.
 #
-# Since PRD #891 milestone 2 the PDF is tagged, but it still has no XMP metadata stream and embeds no
-# font (ADR 0049), so all twelve goldens fail these two:
-# - 7.1-8: the catalog has no /Metadata stream, which would carry the PDF/UA identification of
-#   clause 5 (pdfuaid:part) and dc:title. veraPDF reports the missing identification as this rule:
-#   with no metadata stream it has no identification to check, so it reports no 5-1.
-# - 7.21.4.1-1: the core fonts are not embedded.
-# Milestone 1's list also held 6.2-1, 7.1-3, 7.1-10, 7.1-11 and 7.2-34, which the tagged PDF passes.
-# Milestone 3 (PDF/UA-1: the XMP metadata and the embedded subset fonts) empties the list.
-ISO 14289-1:2014 7.1-8
-ISO 14289-1:2014 7.21.4.1-1
+# PRD #891 milestone 3 emptied the list: with the XMP metadata stream (7.1-8) and the embedded subset
+# fonts (7.21.4.1-1) every golden passes PDF/UA-1, so any failure of any rule now fails the run.
+# Milestone 1's list held 6.2-1, 7.1-3, 7.1-10, 7.1-11 and 7.2-34, which milestone 2's tagged PDF
+# passes, and milestone 2's held 7.1-8 and 7.21.4.1-1.

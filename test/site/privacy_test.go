@@ -31,12 +31,14 @@ func TestPrivacyPageNamesThePathsOutsideTheManifests(t *testing.T) {
 }
 
 // thePDFDownloadStatements are the claims the privacy page makes about the site's
-// one report download (PRD #584 milestone 2, Trust and privacy), each a key
-// phrase of the page's own text and why the page must say it: the download is a
-// PDF made in the browser, it sends nothing, the file holds no link, action,
-// script or form, some viewers make URL-shaped text clickable and only a click
-// follows it, and the PDF names the inventory's file name so a passed-on report
-// says what it was made from.
+// one report download (PRD #584 milestone 2, Trust and privacy, and PRD #891
+// milestone 3, the embedded fonts and PDF/UA-1), each a key phrase of the page's
+// own text and why the page must say it: the download is a PDF made in the
+// browser, it sends nothing, the file holds no link, action, script or form, its
+// only embedded content is the three subset fonts and it has no other embedded
+// file, it is tagged for screen readers and conforms to PDF/UA-1, some viewers
+// make URL-shaped text clickable and only a click follows it, and the PDF names
+// the inventory's file name so a passed-on report says what it was made from.
 var thePDFDownloadStatements = []struct{ name, phrase, reason string }{
 	{
 		name:   "the download is a PDF made in the browser",
@@ -52,6 +54,21 @@ var thePDFDownloadStatements = []struct{ name, phrase, reason string }{
 		name:   "the PDF holds no active content",
 		phrase: "The PDF holds no link, action, script or form",
 		reason: "the writer emits no /Annots, /URI, /Launch, /JavaScript or /AcroForm, so the page may promise the file carries nothing that runs or follows (PRD #584, ADR 0049)",
+	},
+	{
+		name:   "the PDF embeds only three subset fonts",
+		phrase: "and no embedded file: its only embedded content is three subset fonts, Arimo, Arimo Bold and Cousine",
+		reason: "the writer embeds only the three subset TrueType fonts Arimo, Arimo Bold and Cousine (PRD #891 milestone 3) and carries no /EmbeddedFile, so the page says what its only embedded content is",
+	},
+	{
+		name:   "the PDF is tagged for screen readers",
+		phrase: "It is tagged for screen readers",
+		reason: "the writer emits a tagged PDF with a structure tree, marked content and language (PRD #891 milestone 2), so the page may promise screen-reader support",
+	},
+	{
+		name:   "the PDF conforms to PDF/UA-1",
+		phrase: "conforms to PDF/UA-1",
+		reason: "the writer's tagged PDF is held to PDF/UA-1 by the veraPDF check (PRD #891, ADR 0058), so the page may promise the conformance",
 	},
 	{
 		name:   "some viewers make URL-shaped text clickable",
@@ -305,6 +322,10 @@ var oldPrivacyClaims = []struct{ claim, reason string }{
 		reason: "Scaleway's platform ends the TLS connection ahead of the front and keeps the logs that can name a visitor (issue #567, item 5)",
 	},
 	{
+		claim:  "no embedded file or font",
+		reason: "the PDF embeds three subset fonts (PRD #891 milestone 3), so the page says its only embedded content is those fonts and neither embeds a font nor promises that none is embedded",
+	},
+	{
 		claim:  "HSTS on www.shift2eu.com protects only a browser",
 		reason: "the apex's HTTPS 308 to www.shift2eu.com carries Strict-Transport-Security: max-age=31536000 for shift2eu.com alone, so a browser that has been to https://shift2eu.com is protected at the apex too; only the plain-HTTP redirect carries no HSTS (issue #601)",
 	},
@@ -472,6 +493,14 @@ func TestPagesThatListTheBundlesFilesNameTheScripts(t *testing.T) {
 				},
 				{
 					name:     "NOTICE",
+					sentence: "Besides the pages, the stylesheet, the page scripts and the module",
+				},
+				{
+					name:     "Arimo-OFL.txt",
+					sentence: "Besides the pages, the stylesheet, the page scripts and the module",
+				},
+				{
+					name:     "Cousine-OFL.txt",
 					sentence: "Besides the pages, the stylesheet, the page scripts and the module",
 				},
 			},

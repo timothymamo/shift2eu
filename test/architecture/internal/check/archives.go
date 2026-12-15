@@ -85,10 +85,16 @@ var archiveKeys = []string{"id", "ids", "name_template", "formats", "format_over
 // the NOTICE Apache-2.0 section 4(d) asks it to carry (issue #493), README.md,
 // the security policy SECURITY.md (issue #450), the pages under
 // docs/ that README.md links to (issue #149) and the jq programs
-// docs/guide/inventory.md builds an inventory with (issue #178), and the
+// docs/guide/inventory.md builds an inventory with (issue #178), the
 // sample inventories under examples/ that docs/guide/try-it.md runs the CLI
-// on (issue #188).
-var archiveFiles = []string{"LICENSE", "NOTICE", "README.md", "SECURITY.md", "docs/*.md", "docs/**/*", "examples/*.md", "examples/**/*"}
+// on (issue #188), and the two font licences of the embedded subset fonts
+// (PRD #891 milestone 3, at their repository path).
+var archiveFiles = []string{
+	"LICENSE", "NOTICE", "README.md", "SECURITY.md",
+	"docs/*.md", "docs/**/*", "examples/*.md", "examples/**/*",
+	"internal/adapter/report/pdfreport/fonts/Arimo-OFL.txt",
+	"internal/adapter/report/pdfreport/fonts/Cousine-OFL.txt",
+}
 
 // GoReleaserArchives returns one message for every way the .goreleaser.yaml
 // document goreleaser lets one archive hold more than the CLI's binary, or
@@ -106,8 +112,10 @@ var archiveFiles = []string{"LICENSE", "NOTICE", "README.md", "SECURITY.md", "do
 //   - its name_template is the one of its build's binary: goreleaser's default
 //     written out for the CLI (shift2eu);
 //   - the entry is tar.gz, and zip on Windows, and ships exactly LICENSE,
-//     NOTICE, README.md, SECURITY.md, docs/*.md, docs/**/*, examples/*.md and
-//     examples/**/*;
+//     NOTICE, README.md, SECURITY.md, docs/*.md, docs/**/*, examples/*.md,
+//     examples/**/* and the two font licences
+//     internal/adapter/report/pdfreport/fonts/Arimo-OFL.txt and
+//     internal/adapter/report/pdfreport/fonts/Cousine-OFL.txt;
 //   - an entry holds no key beyond id, ids, name_template, formats,
 //     format_overrides and files;
 //   - checksum: holds exactly name_template: checksums.txt, one file covering

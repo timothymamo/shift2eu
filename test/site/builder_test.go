@@ -40,9 +40,26 @@ var pageNames = []string{"about.html", "index.html", "inventory.html", "privacy.
 
 // licenseFiles are the files the project redistributes beside its work: the
 // Apache License 2.0 and the NOTICE attribution Apache-2.0 section 4 asks every
-// redistribution to carry (issue #495). They sit at the bundle's root, as at
-// the repository's.
-var licenseFiles = []string{"LICENSE", "NOTICE"}
+// redistribution to carry (issue #495), and the two OFL licences of the
+// embedded subset fonts (PRD #891 milestone 3). All four sit at the bundle's
+// root, because ci/sitedeploy admits only fixed root names and no object key
+// can carry a slash.
+var licenseFiles = []string{
+	"LICENSE", "NOTICE",
+	"Arimo-OFL.txt",
+	"Cousine-OFL.txt",
+}
+
+// licenseSourcePaths maps a licence's bundle-root name to its path in the
+// repository, so the test reads the file the bundle copies: the Apache files sit
+// at the repository root too, and the font licences beside the generated
+// constant (PRD #891 milestone 3).
+var licenseSourcePaths = map[string]string{
+	"LICENSE":         "LICENSE",
+	"NOTICE":          "NOTICE",
+	"Arimo-OFL.txt":   "internal/adapter/report/pdfreport/fonts/Arimo-OFL.txt",
+	"Cousine-OFL.txt": "internal/adapter/report/pdfreport/fonts/Cousine-OFL.txt",
+}
 
 // assetKinds are the bundle's content-addressed assets: a prefix, the suffix of
 // its file name, and the cache lifetime reason it is addressed by content.
@@ -63,8 +80,9 @@ func inventoryScriptBundleName(script inventoryScript) string {
 
 // wantedFileNames returns the bundle's contract set: the pages, the manifest,
 // the one content-addressed file of each kind, the three inventory scripts
-// (PRD #828 milestone 3), and the licence and the NOTICE attribution Apache-2.0
-// section 4 asks a redistribution to carry (issue #495).
+// (PRD #828 milestone 3), the licence and the NOTICE attribution Apache-2.0
+// section 4 asks a redistribution to carry (issue #495), and the embedded
+// subset fonts' OFL licences (PRD #891 milestone 3).
 func wantedFileNames(t *testing.T, bundle *bundle) []string {
 	t.Helper()
 
@@ -247,18 +265,19 @@ func TestBundleShipsLicenseAndNotice(t *testing.T) {
 			t.Parallel()
 
 			if !slices.Contains(bundle.files, name) {
-				t.Fatalf("the bundle holds no %s: Apache-2.0 section 4 asks every redistribution to carry the licence and the NOTICE attribution, and the site bundle is one (issue #495); the bundle's files are %v",
+				t.Fatalf("the bundle holds no %s: Apache-2.0 section 4 asks every redistribution to carry the licence and the NOTICE attribution (issue #495), and the OFL licence of an embedded font travels with the font (PRD #891 milestone 3); the bundle's files are %v",
 					name, bundle.files)
 			}
 
-			want, err := os.ReadFile(filepath.Join(root, name))
+			source := licenseSourcePaths[name]
+			want, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(source)))
 			if err != nil {
-				t.Fatalf("read the repository's %s: %v", name, err)
+				t.Fatalf("read the repository's %s: %v", source, err)
 			}
 
 			if got := bundle.read(t, name); !bytes.Equal(got, want) {
-				t.Errorf("the bundle's %s holds %d bytes, the repository's %d: the bundle ships the root %s byte for byte, so the copy the site deploys cannot drift from the one the archive and the image carry",
-					name, len(got), len(want), name)
+				t.Errorf("the bundle's %s holds %d bytes, the repository's %s %d: the bundle ships the licence byte for byte at its root name, so the copy the site deploys cannot drift from the one the archive and the image carry",
+					name, len(got), source, len(want))
 			}
 
 			entry, listed := manifestEntry(manifest, name)

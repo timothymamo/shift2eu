@@ -19,7 +19,7 @@ const ManifestName = "manifest.json"
 const maxManifestBytes = 1 << 20
 
 // The names a bundle may hold besides manifest.json (doc.go, "The bundle it
-// consumes"): the five pages, the four content-addressed assets, the two
+// consumes"): the five pages, the four content-addressed assets, the four
 // legal texts and the three inventory scripts. Nothing else can become an
 // object key.
 var (
@@ -27,16 +27,22 @@ var (
 	assetName = regexp.MustCompile(`^(?:style\.([0-9a-f]{16})\.css|(?:page|wasm_exec|module)\.([0-9a-f]{16})\.js)$`)
 )
 
-// The legal texts at the bundle's root: the licence and the NOTICE
-// attribution, plain text under fixed names (issue #495).
+// The legal texts at the bundle's root, plain text under fixed names: the
+// licence and the NOTICE attribution (issue #495), and the OFL licences of the
+// PDF report's embedded subset fonts (PRD #891 milestone 3).
 const (
-	licenseName = "LICENSE"
-	noticeName  = "NOTICE"
+	licenseName        = "LICENSE"
+	noticeName         = "NOTICE"
+	arimoLicenseName   = "Arimo-OFL.txt"
+	cousineLicenseName = "Cousine-OFL.txt"
 )
 
-// isLegalText reports whether name is exactly one of the two legal texts.
+// legalTexts are the four legal texts, in the order bundleKinds lists them.
+var legalTexts = []string{licenseName, noticeName, arimoLicenseName, cousineLicenseName}
+
+// isLegalText reports whether name is exactly one of the four legal texts.
 func isLegalText(name string) bool {
-	return name == licenseName || name == noticeName
+	return slices.Contains(legalTexts, name)
 }
 
 // inventoryScripts are the inventory scripts at the bundle's root, under their

@@ -50,6 +50,8 @@ const cliArchive = `  - id: shift2eu
       - docs/**/*
       - examples/*.md
       - examples/**/*
+      - internal/adapter/report/pdfreport/fonts/Arimo-OFL.txt
+      - internal/adapter/report/pdfreport/fonts/Cousine-OFL.txt
 
 `
 
@@ -128,13 +130,17 @@ func goreleaserArchives(cli, second string) string {
 //   - the entry is tar.gz on every platform and zip on Windows (formats: and
 //     format_overrides:, worded with tar.gz and zip);
 //   - it ships exactly LICENSE, NOTICE, README.md, SECURITY.md, docs/*.md,
-//     docs/**/*, examples/*.md and examples/**/* (files:), worded with the entry
-//     it does not ship: README.md's links stay inside the archive (issue #149),
-//     the walkthrough in docs/guide/try-it.md finds the sample inventories a
-//     release unpacks in examples/ rather than only in a clone (issue #188),
-//     the security policy a user of the release needs ships with it rather
-//     than only online (issue #450), and the NOTICE Apache-2.0 section 4(d)
-//     asks the archive to carry beside LICENSE ships with it (issue #493);
+//     docs/**/*, examples/*.md, examples/**/* and the two font licences
+//     internal/adapter/report/pdfreport/fonts/Arimo-OFL.txt and
+//     internal/adapter/report/pdfreport/fonts/Cousine-OFL.txt (files:), worded
+//     with the entry it does not ship: README.md's links stay inside the archive
+//     (issue #149), the walkthrough in docs/guide/try-it.md finds the sample
+//     inventories a release unpacks in examples/ rather than only in a clone
+//     (issue #188), the security policy a user of the release needs ships with
+//     it rather than only online (issue #450), the NOTICE Apache-2.0 section
+//     4(d) asks the archive to carry beside LICENSE ships with it (issue #493),
+//     and the embedded subset fonts' OFL licences travel beside them (PRD #891
+//     milestone 3);
 //   - the checksum section holds exactly name_template: checksums.txt and
 //     extra_files: the one glob of the site's bundle, ./bin/shift2eu-site_*.tar.gz,
 //     so one checksums.txt covers the archive and the bundle (PRD #297 milestone
@@ -377,6 +383,22 @@ func TestGoReleaserArchives(t *testing.T) {
 				"",
 			),
 			wantIn: "examples/*.md",
+		},
+		{
+			name: "an archive without the Arimo licence",
+			goreleaser: goreleaserArchives(
+				mutate(t, cliArchive, "      - internal/adapter/report/pdfreport/fonts/Arimo-OFL.txt\n", ""),
+				"",
+			),
+			wantIn: "internal/adapter/report/pdfreport/fonts/Arimo-OFL.txt",
+		},
+		{
+			name: "an archive without the Cousine licence",
+			goreleaser: goreleaserArchives(
+				mutate(t, cliArchive, "      - internal/adapter/report/pdfreport/fonts/Cousine-OFL.txt\n", ""),
+				"",
+			),
+			wantIn: "internal/adapter/report/pdfreport/fonts/Cousine-OFL.txt",
 		},
 		{
 			name: "an archive without the inventories under examples/",

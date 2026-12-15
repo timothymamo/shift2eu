@@ -61,6 +61,10 @@ HEADLESS_SHELL := chromedp/headless-shell:161.0.8212.0@sha256:ca060e1eff9381b0b8
 # copy of the pin.
 # renovate: datasource=docker depName=verapdf/cli
 VERAPDF_IMAGE := verapdf/cli:v1.30.4@sha256:33c75662a7e35b4984b1debb67b6be92aaa7831137d3b78f555f67662f8e2733
+# The Python make pdf-fonts runs the font subset generator in (PRD #891 milestone 3), pinned by tag and digest;
+# Renovate updates both through the comment above it. The generator's other pins are in dev/pdf-fonts/pins.sh.
+# renovate: datasource=docker depName=python
+PDF_FONTS_PYTHON_IMAGE := python:3.14.11-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e
 
 ##@ shift2eu
 
@@ -93,6 +97,16 @@ site-programs: ## Build ci/sitedeploy and ci/sitecheck into bin/ as the release 
 .PHONY: inventory-scripts
 inventory-scripts: ## Regenerate docs/guide/inventory/shift2eu-inventory-<source>.sh from the inventory guide (PRD #828)
 	go run ./ci/inventoryscripts
+
+# The PDF report's embedded subset fonts (PRD #891 milestone 3, decision 3): dev/pdf-fonts.sh downloads the
+# Arimo and Cousine fonts, their licences and the fonttools wheel by URL and SHA-256 (dev/pdf-fonts/pins.sh) into
+# .cache/ and runs dev/pdf-fonts/generate.py in $(PDF_FONTS_PYTHON_IMAGE) with no network, twice, writing
+# internal/adapter/report/pdfreport/fontdata_generated.go and the licences under its fonts/ only when both runs
+# agree. The generated file is committed; pulling the image and the downloads are the only network access.
+# Outside make test and make check.
+.PHONY: pdf-fonts
+pdf-fonts: ## Regenerate the PDF report's subset fonts (pdfreport/fontdata_generated.go) and their licences from the pinned fonts and fonttools (docker or nerdctl)
+	DOCKER="$(DOCKER)" PDF_FONTS_PYTHON_IMAGE="$(PDF_FONTS_PYTHON_IMAGE)" dev/pdf-fonts.sh
 
 # The offline checks of infra/'s OpenTofu configuration (issue #422): dev/infra-check.sh runs the pinned,
 # checksum-verified OpenTofu (dev/tofu.sh, infra/tofu.yaml) with no credential and no call to Scaleway. make

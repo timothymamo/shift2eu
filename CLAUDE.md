@@ -13,7 +13,8 @@ against an embedded OVHcloud, Scaleway or UpCloud catalog snapshot, through ever
 several targets in one report (`--target all` or a list). It writes the report as Markdown, as
 versioned JSON (`--format json`, ADR 0018) or as a PDF (`--format pdf`, ADR 0049). The assessment comes
 from PRD #2, OVHcloud from PRD #11, UpCloud from PRD #77, the comparison from PRD #89 and the JSON
-report from PRD #103, all in `prds/done/`, and the PDF from PRD #584 (milestones 1 to 3, also in `prds/done/`). It reads inventory
+report from PRD #103, all in `prds/done/`, and the PDF from PRD #584 (milestones 1 to 3, also in `prds/done/`); the PDF is tagged and conforms to
+PDF/UA-1 (PRD #891, in `prds/done/`, ADR 0058). It reads inventory
 schema versions 1 and 2 (ADR 0006, ADR 0025). From a sized inventory it names a plan and estimates a
 monthly list price per resource, per workload and in total from the snapshots' dated prices (on by
 default, `--no-estimate` turns it off), groups resources by workload, notes blockers on related
@@ -96,6 +97,7 @@ make infra-check       # infra/'s OpenTofu config offline (pinned tofu via dev/t
 make test-integration  # real cloud APIs, read-only credentials (never in default CI)
 make test-bash32       # the inventory scripts' e2e rows under bash 3.2.57 (macOS /bin/bash), copied from a pinned image (Linux)
 make test-pdfua        # every golden PDF against PDF/UA-1 with a pinned veraPDF image, no network, against test/pdfua/expected-failures.txt (ADR 0058)
+make pdf-fonts         # regenerate the PDF report's subset fonts (pdfreport/fontdata_generated.go) from dev/pdf-fonts/pins.sh's pinned inputs (docker or nerdctl)
 make site              # the site's bundle into bin/site and its archive bin/shift2eu-site_<version>.tar.gz
 make site-programs     # ci/sitedeploy and ci/sitecheck into bin/, static and -trimpath, as the release builds them
 make inventory-scripts # regenerate docs/guide/inventory/shift2eu-inventory-<source>.sh from the inventory guide
