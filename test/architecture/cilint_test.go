@@ -439,7 +439,7 @@ func TestCILintMatrixCoversEveryReleaseTarget(t *testing.T) {
 
 	wantAggregateLines := []string{
 		"name: Lint",
-		"if: ${{ !cancelled() }}",
+		"if: ${{ always() }}",
 	}
 
 	for _, want := range wantAggregateLines {
@@ -455,9 +455,10 @@ func TestCILintMatrixCoversEveryReleaseTarget(t *testing.T) {
 
 	for _, want := range []struct{ key, value string }{
 		{"name", "Lint"},
-		// Not always(): a run cancelled by a newer push must not report a red
-		// Lint, and a failed or skipped entry still runs this job, which fails.
-		{"if", "${{ !cancelled() }}"},
+		// always(): a run cancelled by a newer push must fail the required
+		// Lint check, which GitHub counts as passing when it is skipped. A
+		// failed or skipped entry still runs this job too, which fails.
+		{"if", "${{ always() }}"},
 	} {
 		if num, got, ok := ciScalar(aggregate, want.key); !ok {
 			t.Errorf("the lint job holds no %s: key, want %q", want.key, want.value)

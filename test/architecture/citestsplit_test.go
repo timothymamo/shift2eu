@@ -48,9 +48,11 @@ const (
 
 // TestCITestSplitSummaryJob pins the summary job issue #1010 leaves under the
 // required check's id: jobs: test keeps the exact name Test, needs exactly
-// test-arch, test-race and test-tools, runs after a failed or skipped job but
-// not in a cancelled run, checks each needed job's result in the same four-line
-// shape as the Lint summary job, and has no checkout, no Go and no second step.
+// test-arch, test-race and test-tools, runs after a failed, skipped or
+// cancelled run (if: always()) so a cancelled run fails the required check
+// rather than skipping it, checks each needed job's result in the same
+// four-line shape as the Lint summary job, and has no checkout, no Go and no
+// second step.
 func TestCITestSplitSummaryJob(t *testing.T) {
 	t.Parallel()
 
@@ -71,9 +73,10 @@ func TestCITestSplitSummaryJob(t *testing.T) {
 
 	for _, want := range []struct{ key, value string }{
 		{"name", "Test"},
-		// Not always(): a run cancelled by a newer push must not report a red
-		// Test, and a failed or skipped job still runs this job, which fails.
-		{"if", "${{ !cancelled() }}"},
+		// always(): a run cancelled by a newer push must fail the required
+		// Test check, which GitHub counts as passing when it is skipped. A
+		// failed or skipped job still runs this job too, which fails.
+		{"if", "${{ always() }}"},
 		{"runs-on", ciTestSplitRunsOn},
 	} {
 		if num, got, ok := ciScalar(summary, want.key); !ok {
@@ -189,8 +192,9 @@ func TestCITestSplitParallelJobs(t *testing.T) {
 		t.Fatalf("read .github/workflows/ci.yml: %v", err)
 	}
 
-	// The top-level permissions stay contents: read; a job may inherit them or
-	// declare the same block, and no other permission.
+	// The top-level permissions stay contents: read; the three jobs inherit
+	// them and declare no permissions block of their own (check.CITestJobNode
+	// refuses permissions on test-arch).
 	topLines, err := ciLines(string(ci))
 	if err != nil {
 		t.Fatalf("read .github/workflows/ci.yml: %v", err)
@@ -222,7 +226,7 @@ func TestCITestSplitParallelJobs(t *testing.T) {
 			t.Errorf("the %s job's keys: %v", tc.id, err)
 		}
 
-		allowed := []string{"name", "runs-on", "timeout-minutes", "steps", "permissions"}
+		allowed := []string{"name", "runs-on", "timeout-minutes", "steps"}
 
 		have := map[string]bool{}
 
@@ -257,10 +261,6 @@ func TestCITestSplitParallelJobs(t *testing.T) {
 			t.Errorf("the %s job holds no timeout-minutes:, want timeout-minutes: %s (issue #1009)", tc.id, ciTestSplitJobTimeout)
 		} else if got != ciTestSplitJobTimeout {
 			t.Errorf("line %d: the %s job's timeout-minutes is %q, want %q (issue #1009)", num, tc.id, got, ciTestSplitJobTimeout)
-		}
-
-		if jobPermissions, ok := ciKeyBlock(job, "permissions"); ok {
-			wantExactLines(t, "permissions: block of the "+tc.id+" job", jobPermissions, []string{"contents: read"})
 		}
 
 		items := ciStepsOf(t, "the "+tc.id+" job of .github/workflows/ci.yml", job)
@@ -371,7 +371,7 @@ func TestCITestSplitParallelJobs(t *testing.T) {
 		commands []string
 	}{
 		{id: ciTestArchJob, commands: []string{"make test-arch"}},
-		{id: ciTestRaceJob, commands: []string{"make cover"}},
+		{id: ciTestRaceJob, commands: []string{"go mod tidy -diff", "make cover"}},
 		{id: ciTestToolsJob, commands: []string{
 			"make build",
 			"make test-e2e",
@@ -395,12 +395,6 @@ func TestCITestSplitParallelJobs(t *testing.T) {
 				t.Errorf("the three parallel test jobs run %q %d time(s) among them, want exactly once", command, got)
 			}
 		}
-	}
-
-	// go mod tidy -diff was the Test job's first step: it stays, in exactly one
-	// of the three jobs.
-	if got := runLineCounts["go mod tidy -diff"]; got != 1 {
-		t.Errorf("the three parallel test jobs run \"go mod tidy -diff\" %d time(s) among them, want exactly once: the Test job's tidy check must not be dropped", got)
 	}
 
 	// The architecture job's test step is the one TestPiEnvDenyExtensionLoads

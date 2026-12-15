@@ -488,12 +488,16 @@ func noExitSleepEnv(env []string) []string {
 }
 
 // fakeEnviron returns the environment the library started the fake with: the
-// process's environment as noExitSleepEnv left it, with GORACE back as the
-// marker saved it (or left out when it was unset) and the marker left out, the
-// variables in their order. Without the marker it is os.Environ.
+// process's environment as noExitSleepEnv left it, restored by restoredEnviron.
+// Without the marker it is os.Environ.
 func fakeEnviron() []string {
-	env := os.Environ()
+	return restoredEnviron(os.Environ())
+}
 
+// restoredEnviron returns env as noExitSleepEnv left it, with GORACE back as
+// the marker saved it (or left out when it was unset) and the marker left out,
+// the variables in their order.
+func restoredEnviron(env []string) []string {
 	saved, marked := "", false
 
 	for _, kv := range env {

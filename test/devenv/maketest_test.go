@@ -138,6 +138,31 @@ const termingGoScript = fakeGoTestPrefix + `kill -TERM "$(ps -o ppid= -p "$PPID"
 exit "$FAKE_GO_EXIT"
 `
 
+// fakeGoListFailureScript is a fake go whose go list call for FAKE_GO_FAIL_LIST exits 1: make test and make cover
+// compute their package list with go list ./... and go list of the architecture packages (issue #1010).
+const fakeGoListFailureScript = `#!/bin/sh
+case "$1" in
+list)
+	if [ "$2" = "$FAKE_GO_FAIL_LIST" ]; then
+		echo "go list $2 failed" >&2
+		exit 1
+	fi
+	case "$2" in
+	./...)
+		printf '%s\n' __ALL_PACKAGES__
+		;;
+	*)
+		printf '%s\n' __ARCH_PACKAGES__
+		;;
+	esac
+	exit 0
+	;;
+esac
+printf '%s\n' "$@" >> "$FAKE_GO_ARGV"
+` + fakeGoRecordsTmpDir + `cat "$FAKE_GO_OUTPUT"
+exit "$FAKE_GO_EXIT"
+`
+
 // TestMakeTestReportsTheFailingPackageAndTest pins what make test prints when it fails (issue #253): a failing run
 // still prints go's own output whole and ends with a summary that repeats the failing packages' and tests' lines
 // under the header testSummaryHeader, in go's order and without the bare FAIL lines; a passing run prints nothing
@@ -348,6 +373,46 @@ func TestMakeTestReportsTheFailingPackageAndTest(t *testing.T) {
 					runtime.GOOS)
 			}
 		})
+	}
+}
+
+// TestMakeTestAndCoverFailWhenGoListFails pins issue #1010's failure path of the package list make test and make
+// cover compute: when either go list call exits non-zero, both targets fail and start no go test.
+func TestMakeTestAndCoverFailWhenGoListFails(t *testing.T) {
+	t.Parallel()
+
+	listFailures := []struct {
+		name   string
+		failOn string
+	}{
+		{name: "go list ./... fails", failOn: "./..."},
+		{name: "the architecture packages go list fails", failOn: "./test/architecture/"},
+	}
+
+	for _, failure := range listFailures {
+		for _, target := range []string{"test", "cover"} {
+			t.Run(target+" when "+failure.name, func(t *testing.T) {
+				t.Parallel()
+
+				extra, argvFile := fakeGoOnPath(t, fakeGoListFailureScript, "", 0)
+				extra["FAKE_GO_FAIL_LIST"] = failure.failOn
+
+				stdout, stderr, err := runMake(t, []string{target}, makeEnv(t, extra))
+				if err == nil {
+					t.Errorf("make %s exited zero when go list %q failed, so an uncomputed package list looks like a passing run (issue #1010)\nstdout:\n%s\nstderr:\n%s",
+						target, failure.failOn, stdout, stderr)
+				}
+
+				calls, readErr := os.ReadFile(argvFile)
+				if readErr != nil && !os.IsNotExist(readErr) {
+					t.Fatalf("read the fake go's recorded calls %s: %v", argvFile, readErr)
+				}
+				if len(calls) != 0 {
+					t.Errorf("make %s recorded go test arguments %q after go list %q failed, want no go test call (issue #1010)",
+						target, strings.TrimSpace(string(calls)), failure.failOn)
+				}
+			})
+		}
 	}
 }
 
