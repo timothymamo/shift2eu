@@ -1456,7 +1456,6 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		"gh pr create --body-file .scratch/body.md",
 		"dot-agent-deck work-done --task-file '.dot-agent-deck/x.md'",
 		// make's options that print nothing.
-		"make worktree BRANCH=chore/1-x",
 		"make -C dir check",
 		"make -j4 check",
 		"GOTOOLCHAIN=local make check",
@@ -1673,6 +1672,198 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 
 			for _, matched := range piEnvDenyMatches(patterns, command) {
 				t.Errorf("the pattern %q of %s refuses the command %q, which reads no value of the environment and changes nothing about what the notifier's timer runs, so the refusal would stop the agents' work (issue #540, issue #754)", matched, piEnvDenyListPath, command)
+			}
+		})
+	}
+}
+
+// TestPiEnvDenyListRefusesTheTestersRefWrites pins the branch, ref, worktree and prune writes the shared list (`patterns`,
+// the list both roles get) refuses for the tester too (issue #1021). The reviewer's list already refuses them through
+// reviewerPatterns, but the tester commits and pushes its own branch through the shared list: the writes here are the
+// ones no role makes - deleting, moving or copying a branch (CLAUDE.md rule 8), rewriting a ref, changing a worktree,
+// pruning the object store or running git gc, and the VM's `make worktree` step (CLAUDE.md rule 4). So the shared list
+// has to refuse them as well, in the plain spelling, behind git's options, quoting, a `-C` or an absolute path, and
+// under git's dashed program names.
+func TestPiEnvDenyListRefusesTheTestersRefWrites(t *testing.T) {
+	t.Parallel()
+
+	patterns := piEnvDenyPatterns(t)
+
+	cases := []string{
+		// `git branch`'s deletes, moves, copies and forces, in short and long form and with git's abbreviations.
+		"git branch -d x",
+		"git branch -D x",
+		"git branch --delete x",
+		"git branch --del x",
+		"git branch --dele x",
+		"git branch -m a b",
+		"git branch -M a b",
+		"git branch --move a b",
+		"git branch --mov a b",
+		"git branch -c a b",
+		"git branch -C a b",
+		"git branch --copy a b",
+		"git branch --cop a b",
+		"git branch -f x HEAD",
+		"git branch --force x HEAD",
+		"git branch --forc x HEAD",
+		// A combined short cluster, and the write behind options and values that stand before the branch name.
+		"git branch -df x",
+		"git branch -q -D feature",
+		"git branch -r -d origin/x",
+		"git branch --abbrev -D f2",
+		"git branch --no-quiet -d f3",
+		"git branch --column -d f4",
+		"git branch --no-create-reflog -D f5",
+		"git branch --sort refname -D x",
+		"git branch --format x -D fix/x",
+		"git branch --merged main -D fix/x",
+		"git branch --contains HEAD -d origin/x",
+		"git branch --list 'f*' -D x",
+		"git branch --points-at HEAD -D x",
+		"git branch --no-merged main --delete origin/x",
+		// git's own options, a quoted verb and option, an absolute program path and a chained command.
+		"git -C /w branch -D x",
+		"git -c k=v branch -D x",
+		"git --git-dir=.git branch -d x",
+		"git 'branch' -D x",
+		`git "branch" "-D" x`,
+		"/usr/bin/git branch -D x",
+		"git status && git branch -D x",
+		// git's ref writers, bare and behind the spellings above.
+		"git update-ref -d refs/heads/x",
+		"git update-ref refs/heads/x HEAD",
+		"git -C /w update-ref -d refs/heads/x",
+		"git 'update-ref' -d refs/heads/x",
+		`git "update-ref" -d refs/heads/x`,
+		"/usr/bin/git update-ref -d refs/heads/x",
+		"git symbolic-ref HEAD refs/heads/main",
+		"git -C /w symbolic-ref HEAD refs/heads/main",
+		"git 'symbolic-ref' HEAD refs/heads/main",
+		`git "symbolic-ref" HEAD refs/heads/main`,
+		"/usr/bin/git symbolic-ref HEAD refs/heads/main",
+		// Every worktree write, with options, a quoted or escaped subcommand, and behind `-C` or an absolute path.
+		"git worktree add /tmp/x main",
+		"git worktree add -b x /tmp/x main",
+		"git worktree remove /tmp/x",
+		"git worktree prune",
+		"git worktree move /tmp/x /tmp/y",
+		"git worktree repair",
+		"git worktree lock /tmp/x",
+		"git worktree unlock /tmp/x",
+		"git -C /w worktree add /tmp/x main",
+		"git -C /w worktree remove /tmp/x",
+		"git -C /w worktree prune",
+		"git worktree 'add' -b evil ../p",
+		`git worktree "remove" /tmp/x`,
+		"git worktree 'prune'",
+		`git worktree \add x`,
+		`git worktree a''dd x`,
+		"/usr/bin/git worktree prune",
+		// The object-store and history rewrites, the remote prune and git's reflog writes.
+		"git prune",
+		"git gc",
+		"git gc --prune=now",
+		"git 'gc'",
+		`git "prune"`,
+		"/usr/bin/git gc",
+		"/usr/bin/git prune",
+		"git -C /w gc",
+		"git -C /w prune",
+		"git status && git gc",
+		"git remote prune origin",
+		"git remote 'prune' origin",
+		"git -C /w remote prune origin",
+		"git reflog expire --all",
+		"git reflog expire --expire=now --all",
+		"git reflog delete HEAD@{1}",
+		"git reflog 'delete' HEAD@{1}",
+		`git reflog "expire" --all`,
+		"git -C /w reflog expire --all",
+		// The VM's worktree step, with make's options and variables in front of the target.
+		"make worktree BRANCH=x",
+		"make worktree BRANCH=chore/1-x",
+		"make -C dir worktree",
+		"make BRANCH=x worktree",
+		"make -C dir worktree BRANCH=x",
+		// git's own programs under their dashed names, as the reviewer's list pins them for its writes.
+		"git-branch -D x",
+		"$(git --exec-path)/git-branch -D feature",
+		"/usr/lib/git-core/git-branch -D x",
+		"git-update-ref -d refs/heads/x",
+		"git-symbolic-ref HEAD refs/heads/main",
+		"git-worktree prune",
+		"git-prune",
+		"git-gc",
+	}
+
+	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
+	// one the other covers (issue #815).
+	piEnvDenyUniqueRows(t, "the branch, ref, worktree and prune writes the shared list refuses (issue #1021)", cases)
+
+	for _, command := range cases {
+		t.Run(command, func(t *testing.T) {
+			t.Parallel()
+
+			if matched := piEnvDenyMatches(patterns, command); len(matched) == 0 {
+				t.Errorf("no pattern of %s refuses the command %q, which deletes or moves a branch, writes a ref, changes a worktree or prunes the repository: the tester commits and pushes, but CLAUDE.md rule 8 leaves a branch's deletion to the maintainer and rule 4 gives the tester no worktree change or prune, so the shared list must refuse these writes as the reviewer's does (issue #1021)", piEnvDenyListPath, command)
+			}
+		})
+	}
+}
+
+// TestPiEnvDenyListAllowsTheTestersRefReads pins the reads and writes the shared list must still leave to the tester
+// beside the branch, ref, worktree and prune refusals of issue #1021: the commits and pushes the tester makes, the
+// plain reads of git's history, branches and worktrees, the make targets and test runs, and the near-misses where a
+// refused word is only an argument, a commit message, a grep pattern or a path.
+func TestPiEnvDenyListAllowsTheTestersRefReads(t *testing.T) {
+	t.Parallel()
+
+	patterns := piEnvDenyPatterns(t)
+
+	cases := []string{
+		"git add .",
+		"git add -A",
+		"git commit -m msg",
+		"git commit --amend --no-edit",
+		"git commit -F file",
+		"git status",
+		"git diff",
+		"git diff --stat main...HEAD",
+		"git log --oneline",
+		"git show HEAD",
+		"git fetch origin",
+		"git fetch origin main",
+		"git branch --show-current",
+		"git branch",
+		"git branch -a",
+		"git branch --list",
+		"git branch -v",
+		"git branch -vv",
+		"git branch -r",
+		"git branch --contains HEAD",
+		"git worktree list",
+		"git worktree list --porcelain",
+		"make test",
+		"make check",
+		"make test-e2e",
+		"go test ./...",
+		// A refused word in an argument, a commit message, a grep pattern or a path is text, not the command.
+		"git log --grep=prune",
+		`git commit -m "remove the gc step"`,
+		"grep -rn worktree docs/",
+		"git log -- worktree.go",
+		"git log --oneline -- worktree.go",
+	}
+
+	piEnvDenyUniqueRows(t, "the branch, ref and worktree reads the shared list allows (issue #1021)", cases)
+
+	for _, command := range cases {
+		t.Run(command, func(t *testing.T) {
+			t.Parallel()
+
+			for _, matched := range piEnvDenyMatches(patterns, command) {
+				t.Errorf("the pattern %q of %s refuses the command %q, which is the tester's own commit, read of git's history, branches or worktrees, test run, or a near-miss where the refused word is only an argument, so a refusal here stops the tester's work (issue #1021)", matched, piEnvDenyListPath, command)
 			}
 		})
 	}
@@ -2004,7 +2195,6 @@ var piEnvDenySharedPathRefusedCommands = append([]string{
 // cleanup, and the reads of the go command's caches.
 var piEnvDenySharedPathAllowedCommands = []string{
 	"make git-hooks",
-	"make worktree BRANCH=fix/1-x",
 	"git config core.hooksPath",
 	"git config --get core.hooksPath",
 	"git config --get user.name",
