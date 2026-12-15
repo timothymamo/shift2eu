@@ -1044,7 +1044,7 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 				dir := t.TempDir()
 				results := filepath.Join(dir, "results")
 				out := filepath.Join(results, "fuzzing")
-				if err := os.MkdirAll(filepath.Join(out, "targets"), 0o755); err != nil {
+				if err := os.MkdirAll(filepath.Join(out, "targets"), 0o750); err != nil {
 					t.Fatalf("create the target output directory: %v", err)
 				}
 
