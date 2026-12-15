@@ -786,8 +786,16 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 	t.Run("a run the time gate stopped every target of records fuzzing timed-out", func(t *testing.T) {
 		t.Parallel()
 
-		if !slices.Contains(trimmed, "gated_out=0") {
-			t.Errorf("the %q step holds no gated_out=0 before its target loop, want the flag the time gate sets when it stops a target, so the step's end records a fully gated run as fuzzing timed-out (issue #1016)", auditFuzzStepName)
+		loopAt := slices.Index(trimmed, "while read -r action secs pkg name; do")
+		if loopAt < 0 {
+			t.Fatalf("the %q step holds no `while read -r action secs pkg name; do` target loop, want the loop the flags are cleared before (issue #1016)", auditFuzzStepName)
+		}
+
+		for _, flag := range []string{"gated_out=0", "tool_failed=0"} {
+			at := slices.Index(trimmed, flag)
+			if at < 0 || at > loopAt {
+				t.Errorf("the %q step holds no %s on a line of its own before its target loop, want the flag %s cleared before the loop so the step's end records a fully gated run as fuzzing timed-out only when no tool failed (issue #1016)", auditFuzzStepName, flag, flag)
+			}
 		}
 
 		gateIndex := -1
@@ -822,14 +830,77 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 		}
 
 		wantEnd := "if [ \"${ran_any}\" -eq 0 ]; then\n" +
-			"  if [ \"${gated_out}\" -eq 1 ]; then\n" +
+			"  if [ \"${gated_out}\" -eq 1 ] && [ \"${tool_failed}\" -eq 0 ]; then\n" +
 			"    echo \"fuzzing timed-out\" >> \"${results}/not-run.txt\"\n" +
 			"  else\n" +
 			"    echo \"fuzzing tool-failed\" >> \"${results}/not-run.txt\"\n" +
 			"  fi\n" +
 			"fi\n"
 		if !strings.Contains(script, wantEnd) {
-			t.Errorf("the %q step's end record differs from %q, want a run whose time gate stopped every target recorded fuzzing timed-out, and tool-failed only when no target ran for another reason (issue #1016)", auditFuzzStepName, wantEnd)
+			t.Errorf("the %q step's end record differs from %q, want a run whose time gate stopped every target recorded fuzzing timed-out only when no tool failed, and tool-failed otherwise (issue #1016)", auditFuzzStepName, wantEnd)
+		}
+	})
+
+	t.Run("the start timeout reads the elapsed time and accepts rc 137", func(t *testing.T) {
+		t.Parallel()
+
+		t0At := slices.Index(trimmed, "t0=\"${SECONDS}\"")
+		if t0At < 0 {
+			t.Fatalf("the %q step holds no `t0=\"${SECONDS}\"` beside its target's docker start, want the start's clock read just before the start so a timeout's SIGKILL (rc 137 past the elapsed time) is told from an OOM kill (issue #1016)", auditFuzzStepName)
+		}
+
+		wantStart := `timeout -s KILL "$((secs + 120))s" docker start --attach "${cid}"`
+		if t0At+1 >= len(trimmed) || !strings.HasPrefix(trimmed[t0At+1], wantStart) {
+			next := "the step's end"
+			if t0At+1 < len(trimmed) {
+				next = trimmed[t0At+1]
+			}
+
+			t.Errorf("the %q step's line after t0=\"${SECONDS}\" is %q, want the start line %q: the clock is read just before the start (issue #1016)", auditFuzzStepName, next, wantStart)
+		}
+
+		wantBranch := "  if [ \"${rc}\" -eq 124 ] || { [ \"${rc}\" -eq 137 ] && [ \"$((SECONDS - t0))\" -ge \"$((secs + 120))\" ]; }; then\n" +
+			"    timeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
+			"    echo \"fuzzing: ${pkg} ${name} timed out after its ${secs} seconds of fuzzing and 120 more\" >> \"${results}/limits.txt\"\n" +
+			"  fi\n"
+		if !strings.Contains(script, wantBranch) {
+			t.Errorf("the %q step's start timeout branch differs from %q, want rc 124, or rc 137 past the elapsed time since t0, to kill the container and write the timed-out limits line: GNU coreutils timeout -s KILL exits 137, and a plain 137 is also an OOM kill under --memory 10g (issue #1016)", auditFuzzStepName, wantBranch)
+		}
+	})
+
+	t.Run("a docker start failure on 125 is a tool failure and no run", func(t *testing.T) {
+		t.Parallel()
+
+		wantOutcome := "  if [ \"${rc}\" -eq 125 ]; then\n" +
+			"    echo \"fuzzing: ${pkg} ${name}: docker start failed with exit ${rc}\" >> \"${results}/limits.txt\"\n" +
+			"    tool_failed=1\n" +
+			"  else\n" +
+			"    ran_any=1\n" +
+			"    ran_targets=\"${ran_targets} ${pkg} ${name} (${secs} seconds);\"\n" +
+			"    share_secs=\"${secs}\"\n" +
+			"  fi\n"
+		if !strings.Contains(script, wantOutcome) {
+			t.Errorf("the %q step's start outcome differs from %q, want rc 125 (docker's own start failure) recorded in the limits with tool_failed=1 and no ran_any, ran_targets or share_secs, while every other exit counts as a target that ran (issue #1016)", auditFuzzStepName, wantOutcome)
+		}
+
+		wantCreate := "  if [ \"${rc}\" -ne 0 ]; then\n" +
+			"    tool_failed=1\n" +
+			"    continue\n" +
+			"  fi\n"
+		if !strings.Contains(script, wantCreate) {
+			t.Errorf("the %q step's failed create guard differs from %q, want a create that failed to set tool_failed=1 before its continue, so the end record names the tool failure (issue #1016)", auditFuzzStepName, wantCreate)
+		}
+	})
+
+	t.Run("a failed plan enters no target loop iteration", func(t *testing.T) {
+		t.Parallel()
+
+		wantPlanFailure := "if [ \"${rc}\" -ne 0 ]; then\n" +
+			"  echo \"fuzzing: the plan of the shared budget failed with exit ${rc}, so no target was run\" >> \"${results}/limits.txt\"\n" +
+			"  : > \"${out}/plan.txt\"\n" +
+			"fi\n"
+		if !strings.Contains(script, wantPlanFailure) {
+			t.Errorf("the %q step's failed plan branch differs from %q, want the plan file emptied in it so the target loop runs no iteration and the limits line that no target was run is true (issue #1016)", auditFuzzStepName, wantPlanFailure)
 		}
 	})
 

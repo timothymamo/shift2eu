@@ -1095,11 +1095,13 @@ jobs:
           echo "${rc}" > "${out}/plan.exit"
           if [ "${rc}" -ne 0 ]; then
             echo "fuzzing: the plan of the shared budget failed with exit ${rc}, so no target was run" >> "${results}/limits.txt"
+            : > "${out}/plan.txt"
           fi
           n=0
           ran_targets=""
           share_secs=0
           gated_out=0
+          tool_failed=0
           while read -r action secs pkg name; do
             if [ "${action}" != "run" ] && [ "${action}" != "skip" ]; then
               echo "fuzzing: a plan line of an unexpected action was not run" >> "${results}/limits.txt"
@@ -1139,15 +1141,22 @@ jobs:
               echo "fuzzing: the create for ${pkg} ${name} failed with exit ${rc}" >> "${results}/limits.txt"
             fi
             if [ "${rc}" -ne 0 ]; then
+              tool_failed=1
               continue
             fi
             rc=0
+            t0="${SECONDS}"
             timeout -s KILL "$((secs + 120))s" docker start --attach "${cid}" > "${out}/targets/${n}-${name}.tar" 2> "${out}/targets/${n}-${name}.log" < /dev/null || rc=$?
             echo "${rc}" > "${out}/targets/${n}-${name}.exit"
-            ran_any=1
-            ran_targets="${ran_targets} ${pkg} ${name} (${secs} seconds);"
-            share_secs="${secs}"
-            if [ "${rc}" -eq 124 ]; then
+            if [ "${rc}" -eq 125 ]; then
+              echo "fuzzing: ${pkg} ${name}: docker start failed with exit ${rc}" >> "${results}/limits.txt"
+              tool_failed=1
+            else
+              ran_any=1
+              ran_targets="${ran_targets} ${pkg} ${name} (${secs} seconds);"
+              share_secs="${secs}"
+            fi
+            if [ "${rc}" -eq 124 ] || { [ "${rc}" -eq 137 ] && [ "$((SECONDS - t0))" -ge "$((secs + 120))" ]; }; then
               timeout 1m docker kill "${cid}" > /dev/null 2>&1 || true
               echo "fuzzing: ${pkg} ${name} timed out after its ${secs} seconds of fuzzing and 120 more" >> "${results}/limits.txt"
             fi
@@ -1160,7 +1169,7 @@ jobs:
           # Each target's outcome is a limits line: fuzzing is recorded as not run only when no target of
           # the loop ran at all.
           if [ "${ran_any}" -eq 0 ]; then
-            if [ "${gated_out}" -eq 1 ]; then
+            if [ "${gated_out}" -eq 1 ] && [ "${tool_failed}" -eq 0 ]; then
               echo "fuzzing timed-out" >> "${results}/not-run.txt"
             else
               echo "fuzzing tool-failed" >> "${results}/not-run.txt"
