@@ -256,6 +256,16 @@
         '**Security review required. Do not merge without investigation.** The asset of an existing release tag changed: the new digest is not a new version. Find out from the upstream project why the asset was replaced, and compare the new digest with the one in the release\'s checksums file. Merge only once that is explained; the "Lint" check is what verifies the new digest for the runner\'s platform.',
       ],
     },
+    {
+      // make pdf-fonts' fonttools wheel (PRD #891 milestone 3): the custom manager below bumps
+      // fonttools_version in dev/pdf-fonts/pins.sh alone. The wheel's SHA-256 and the generated file,
+      // whose header comment carries the version and every input's SHA-256, must follow in the same PR.
+      description: 'fonttools: dev/pdf-fonts/pins.sh, its SHA-256 and the generated fonts follow by hand',
+      matchFileNames: ['dev/pdf-fonts/pins.sh'],
+      prBodyNotes: [
+        '**Before merging:** update `fonttools_sha256` in `dev/pdf-fonts/pins.sh` to the SHA-256 PyPI lists for the new version\'s `py3-none-any` wheel, then run `make pdf-fonts` and commit the regenerated `internal/adapter/report/pdfreport/fontdata_generated.go`: its header names the fonttools version and every input\'s SHA-256, and a test fails while it does not match `pins.sh`. The font data should not change; if it does, check the PDF goldens and `make test-pdfua`.',
+      ],
+    },
   ],
   customManagers: [
     {

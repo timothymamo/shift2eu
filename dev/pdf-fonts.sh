@@ -10,9 +10,14 @@
 #
 # Every download goes into a fresh directory of its own (mktemp -d under .cache/pdf-fonts/, git-ignored),
 # is checked against its SHA-256 there and only then moved into the cache, so an interrupted or failed run
-# never leaves a file another run would trust. Cached files are checked again on every run. Nothing
-# downloaded is ever executed: the generator is the repository's own, and the wheel is only put on its
-# sys.path as a library (zipimport).
+# never leaves a file another run would trust. Cached files are checked again on every run. The generator
+# is the repository's own; the fonttools wheel is downloaded code, put on the generator's sys.path as a
+# library (zipimport), and it runs only inside the isolated container below, never on the host.
+#
+# The generator gets the pins too, the fonttools version and every input's name and SHA-256 from pins.sh,
+# checks the files it reads against them and writes them into the generated file's header comment
+# ("// fonttools <version>", then "// input <name> <sha256>" per font, licence and the wheel, in that
+# order), so a test can hold the generated file to pins.sh.
 #
 # The generator runs in the pinned Python image with no network, a read-only root file system, every
 # capability dropped, no-new-privileges and the caller's uid and gid; its three mounts (the generator, the
@@ -100,13 +105,22 @@ fetch "${wheel_dir}" "${wheel}" "https://files.pythonhosted.org/packages/py3/f/f
 
 abs() { (cd "$1" && pwd); }
 
+# The generator's pin arguments: <name>=<sha256> for every font, every licence and the wheel.
+pins=()
+for entry in "${pin_fonts[@]}" "${pin_licences[@]}"; do
+  read -r name _ want <<<"${entry}"
+  pins+=("${name}=${want}")
+done
+pins+=("${wheel}=${fonttools_sha256}")
+
 generate() {
   "${DOCKER}" run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
     --user "$(id -u):$(id -g)" \
     -v "${generator_dir}:/generator:ro" \
     -v "$(abs "${fonts_dir}"):/fonts:ro" \
     -v "$(abs "${wheel_dir}"):/fonttools:ro" \
-    "${PDF_FONTS_PYTHON_IMAGE}" python3 -I /generator/generate.py "/fonttools/${wheel}" /fonts >"$1"
+    "${PDF_FONTS_PYTHON_IMAGE}" python3 -I /generator/generate.py "/fonttools/${wheel}" /fonts \
+    "${fonttools_version}" "${pins[@]}" >"$1"
 }
 
 generate "${work}/first.go"
