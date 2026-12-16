@@ -3035,7 +3035,8 @@ On 2026-12-15 and 2026-12-16 the lists refused five read-only commands the teste
 reviewer's `awk 'length($0)>110 {print ...}' f` by `reviewerPatterns[12]`, its `rg -n "make test-arch test" f` and
 `rg -n "make cover|make test\b" ...` by `reviewerPatterns[14]`. Each cost the pane a retry, not its work. Three arms
 are narrowed to the shape bash itself parses; every earlier refused row still refuses, and the issue adds, beside
-each allowed row, the nearest command the narrowed pattern must still catch. Indexes are unchanged.
+each allowed row, the nearest command the narrowed pattern must still catch. Existing indexes are unchanged; the one new pattern
+is appended to each list.
 
 - **`patterns[56]` and `reviewerPatterns[12]`, the command-word arms** (the brace expansion and the ANSI-C or
   locale quote that build a printer's name, see the Open forms' accepted row "A brace expansion, an ANSI-C quote
@@ -3047,10 +3048,19 @@ each allowed row, the nearest command the narrowed pattern must still catch. Ind
   - the `(` anchor counts `(` as the start of a command only after a character that is not a letter, a digit or
     `_`, after a reserved word (`if`, `then`, `else`, `elif`, `fi`, `do`, `done`, `while`, `until`, `for`,
     `case`, `esac`, `in`, `select`, `function`, `time`, `coproc`), after `time` with one to four options, or
-    after `coproc NAME` or `function NAME` (up to 512 characters of name). Anywhere else `word(` is a bash
-    syntax error, so awk's `length($0)` and the regex's `^(` are text, not a subshell. A subshell, a function
-    body still open a command: `({env,})`, `x; ($'env')`, `f() ({env,})`, `function f ({env,})` and
-    `coproc c ({env,})` stay refused.
+    after `coproc NAME` or `function NAME` (up to 512 characters of name), or after a backslash-newline earlier
+    on the same logical line (`\\\n[^\n;&|()<>`]{0,512}` just before the `(`). Bash removes a backslash-newline
+    before it reads words, so `ti\`+newline+`me(`, `i\`+newline+`f(`, `fun\`+newline+`ction f(`,
+    `function \`+newline+`f(` and `function ff\`+newline+`ff(` are `time(`, `if(`, `function f(` and
+    `function ffff(`, which open a command; the anchor cannot read every word a continuation splits, so a `(`
+    after one anchors whatever word precedes it. Awk's `length($0)` and the regex's `^(` hold no continuation
+    and are text, not a subshell. A subshell, a function body still open a command: `({env,})`, `x; ($'env')`,
+    `f() ({env,})`, `function f ({env,})` and `coproc c ({env,})` stay refused.
+  - a `coproc` or `function` name past the anchor's 512-character bound has an overflow pattern of its own,
+    `\b(coproc|function)[ \t]+[^\s;&|()<>`]{513}`, added at the end of both lists (`patterns[87]`,
+    `reviewerPatterns[25]`) so that no earlier index moves: `function <600 a>($'\x65nv')` and
+    `coproc <600 a>($'\x67it' push)` stay refused, as the 512-character overflow rows of `systemctl`, `git`, `gh`
+    and `make` refuse a segment the bounded pattern cannot read whole.
 - **`reviewerPatterns[14]`, the splice in a make word** (the issue #815 third round's *A splice in a make word*,
   above). After the `make` word a backslash, a brace or a `$` refuses, as before; a quote now refuses unless a
   space, a tab or the end of the command follows it. A quote that ends a word is safe, but one that does not can
@@ -3070,7 +3080,9 @@ segment by a backslash, a brace, a `$`, or a quote that a letter or anything but
 (`rg -n "make cover|make test\b" ...`, the issue's fifth command: its `\b` follows the word; `make test
 GOFLAGS='-run x'`). The reviewer searches with pi's grep tool, which these patterns do not read. The accepted rows
 of the earlier rounds for the `$'` and brace arms stay: a closed ANSI-C or locale quote, or a brace expansion, in a
-command word is still refused (`x$'\t'y` as a command).
+command word is still refused (`x$'\t'y` as a command). For both roles, a `coproc` or `function` name of more
+than 512 characters is refused whatever follows it, and a `(` after a backslash-newline on the same logical line
+is read as opening a command whatever word stands before it: both are accepted false refusals.
 
 Out of reach: zsh's glob qualifiers, which run code from a word with no `$` or command-position `(` that bash
 reads (`foo(e:...:)`, `*(e:'env':)`). The lists are bash-oriented: they read commands as bash parses them, and
