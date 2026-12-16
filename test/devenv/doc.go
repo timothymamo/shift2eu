@@ -178,7 +178,7 @@
 // that runs make by accident: it catches the literal "make" or "gmake", not a
 // program name built any other way.
 //
-// The package has no production code. The test runs in make test, make check
-// and CI's make test (test-race, with the race detector) and make cover
-// (test-cover), without the network or credentials.
+// The package has no production code. The test runs in make test
+// (CI's test-race, with the race detector), make check and make cover (CI's
+// test-cover), without the network or credentials.
 package devenv

@@ -101,5 +101,5 @@ coverage run are now separate, parallel jobs:
 
 Every package of `make test`'s list still runs under the race detector once in CI, in `test-race`; the
 packages run a second time, without it, for coverage, on a runner of their own, so the Test check waits for
-the slower of the two rather than their combined cost. `make check` runs `make test` and not `make cover`, as before. `release.yml` is
-unchanged: it runs `make test-arch test`, which never measured coverage.
+the slower of the two rather than their combined cost. `make check` runs `make test` and not `make cover`,
+as before. `release.yml` is unchanged: it runs `make test-arch test`, which never measured coverage.
