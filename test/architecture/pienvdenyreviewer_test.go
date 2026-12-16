@@ -1099,6 +1099,12 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		"function a\\" + "\n" + strings.Repeat("a", 600) + `($'\x67it' push); a` + strings.Repeat("a", 600),
 		"fun\\" + "\n" + "ction" + strings.Repeat(" ", 600) + `f({git,} push); f`,
 		"ti\\" + "\n" + "me" + strings.Repeat(" ", 600) + `-p($'\x67it' push)`,
+		// The round 7 rows on issue #1032 (the auditor's audit): the `function NAME(` arm and the long-name overflow
+		// use JS `\s`, which also matches \v, \f, \r and U+00A0, but bash treats those as ordinary word characters, so
+		// each of these defines and runs a write. The control characters are built with Go escapes, never pasted.
+		"function a" + "\v" + "b({git,} push); a" + "\v" + "b",           // vertical tab in the function name
+		"function a" + "\u00a0" + "b($'\\x67it' push)",                   // NBSP in the function name
+		"function a" + "\r" + strings.Repeat("a", 600) + `({git,} push)`, // carriage return before a long name
 		// The nearest neighbours of the read-only rg row that issue #1032 allows: an `eval` string re-parsed into a
 		// make write, whether a backslash spells one letter or a `\n` inside the eval string becomes the target's
 		// middle, must still be refused. The reviewer's own `rg -n "make cover|make test\b" Makefile mk/` row moved

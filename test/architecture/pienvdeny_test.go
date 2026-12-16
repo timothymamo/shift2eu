@@ -1412,6 +1412,15 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		"function a\\" + "\n" + strings.Repeat("a", 600) + `($'\x65nv'); a` + strings.Repeat("a", 600),
 		"fun\\" + "\n" + "ction" + strings.Repeat(" ", 600) + `f($'\x65nv'); f`,
 		"ti\\" + "\n" + "me" + strings.Repeat(" ", 600) + `-p($'\x65nv')`,
+		// The round 7 rows on issue #1032 (the auditor's audit): the `function NAME(` arm and the long-name overflow
+		// use JS `\s`, which also matches \v, \f, \r and U+00A0, but bash treats those as ordinary word characters, so
+		// each of these defines and runs a printer. The control characters are built with Go escapes, never pasted.
+		"function a" + "\v" + "b({print,}env); a" + "\v" + "b",         // vertical tab in the function name
+		"function a" + "\f" + "b({print,}env)",                         // form feed in the function name
+		"function a" + "\r" + "b({print,}env)",                         // carriage return in the function name
+		"function a" + "\u00a0" + "b({print,}env)",                     // NBSP in the function name
+		"function a" + "\v" + "b($'\\x70rintenv')",                     // vertical tab around an ANSI-C printer
+		"function a" + "\v" + strings.Repeat("a", 600) + `($'\x65nv')`, // vertical tab before a long name
 	}
 
 	// A quote or a backslash right after a word character, and a positional parameter in front of the verb, for
