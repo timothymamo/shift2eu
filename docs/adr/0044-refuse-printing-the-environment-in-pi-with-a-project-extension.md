@@ -3081,7 +3081,7 @@ overflow, the re-parse pattern and its overflow, below) are appended to each lis
     and are text, not a subshell. A subshell, a function body still open a command: `({env,})`, `x; ($'env')`,
     `f() ({env,})`, `function f ({env,})` and `coproc c ({env,})` stay refused. The name class names bash's
     blanks rather than `\s`: JavaScript's `\s`, which the extension runs, is wider than bash's blanks (it also
-    matches `\v`, `\f`, `\r`, U+00A0, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F, U+3000 and U+FEFF), and
+    matches `\v`, `\f`, `\r`, U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F, U+3000 and U+FEFF), and
     bash takes every one of those as a character of the word, so `function a`+`\v`+`b({print,}env); a`+`\v`+`b`
     defines and runs a function whose name a `\s` class would have ended early, leaving the `(` unanchored. Go's
     RE2 `\s` is narrower (`[\t\n\f\r ]`), so the Go tests see `\v` and U+00A0 as the extension does only with
@@ -3104,20 +3104,23 @@ overflow, the re-parse pattern and its overflow, below) are appended to each lis
   `reviewerPatterns[28]`** (the auditor's round-6 finding, its option (a)): a `$'` or `$"` followed by a blank (a
   space, a tab or a newline) is refused when a re-parsing construct comes before it within 512 characters, newlines
   included (eval's string can hold a `;` or a newline, so the run crosses both):
-  `(\be['"\\]*v['"\\]*a['"\\]*l\b|\b(watch|tmux|screen|ssh|trap)\b|[ \t]-(([A-Za-z]{1,2}|[A-Za-z]{4,6}|[A-Za-df-z][A-Za-z]{2}|e[A-Za-wyz][A-Za-z]|ex[A-Za-df-z])c[abefhiklmnpqrstuvxBCEHPT]{0,4}[abefhiklmnopqrstuvxBCEHOPT]?|exec[abefhiklmnpqrstuvxBCEHPT]{0,4}[abefhiklmnopqrstuvxBCEHOPT]|c([abefhiklmnopqrstuvxBCEHOPT]|[abefhiklmnqrstuvxBCEHPT][abefhiklmnopqrstuvxBCEHOPT]|p[abefhiklmnopqrstvxBCEHOPT]|[abefhiklmnpqrstuvxBCEHPT]{2,4}[abefhiklmnopqrstuvxBCEHOPT])?)([ \t'"]|\\\n)|[ \t](["'\\]+-[A-Za-z'"\\]{0,12}|-[A-Za-z]{0,6}['"\\][A-Za-z'"\\]{0,11})c[A-Za-z'"\\]{0,6}([ \t]|\\\n)|--command\b|\b(system|popen)[ \t\n]{0,8}[\\("']|\bqx[ \t\n]{0,8}[^\w\s]|<<|<\()[\s\S]{0,512}\$['"][ \t\n]`.
+  `(\be['"\\]*v['"\\]*a['"\\]*l\b|\b(watch|tmux|screen|ssh|trap)\b|[ \t]-(([A-Za-z]{1,2}|[A-Za-z]{4,6}|[A-Za-df-z][A-Za-z]{2}|e[A-Za-wyz][A-Za-z]|ex[A-Za-df-z])c[abefhiklmnpqrstuvxBCEHPT]{0,4}[abefhiklmnopqrstuvxBCEHOPT]?|exec[abefhiklmnpqrstuvxBCEHPT]{0,4}[abefhiklmnopqrstuvxBCEHOPT]|c([abefhiklmnopqrstuvxBCEHOPT]|[abefhiklmnqrstuvxBCEHPT][abefhiklmnopqrstuvxBCEHOPT]|p[abefhiklmnopqrstvxBCEHOPT]|[abefhiklmnpqrstuvxBCEHPT]{2,4}[abefhiklmnopqrstuvxBCEHOPT])?)([ \t'"$]|\\\n)|[ \t](["'\\]+-[A-Za-z'"\\]{0,12}|-[A-Za-z]{0,6}['"\\][A-Za-z'"\\]{0,11})c[A-Za-z'"\\]{0,6}([ \t$]|\\\n)|--command\b|\b(system|popen)[ \t\n\x0b\x0c\r]{0,8}[\\("']|\bqx[ \t\n\x0b\x0c\r]{0,8}[^\w\s]|<<|<\()[\s\S]{0,512}\$['"][ \t\n]`.
   The constructs are `eval` (with quotes or backslashes between its letters, `e""val`), `watch`, `tmux`, `screen`,
   `ssh` and `trap`, which hand a string to a shell; a `-c` option of any command, alone or anywhere in a short
   option cluster (`bash -c`, `sh -c`, `zsh -c`, `su -c`, `script -c`, `flock f -c`, `xargs sh -c`, `bash -lc`,
   `bash -ec`, `bash -exc`, `sh -exuc`, `bash -ce`, `bash -cx`, `xargs -I{} sh -ce`, `time bash -ce`,
-  `script -cq`, `bash -co pipefail`, `bash -befhkmc`), followed by a blank, a quote or a backslash-newline
-  (`bash -c\`+newline, coder round 15), with a quote or a backslash in or before the cluster too, which quote
+  `script -cq`, `bash -co pipefail`, `bash -befhkmc`), followed by a blank, a quote, a backslash-newline
+  (`bash -c\`+newline, coder round 15) or a `$` that starts an unquoted expansion joined to the cluster
+  (`bash -c$x "..."`, `bash -c${x} "..."`, coder round 16: bash expands it to nothing or to more option
+  letters, and the next word is still the command string), with a quote or a backslash in or before the cluster too, which quote
   removal drops (`bash -'c'`, `bash -"c"`, `bash -\c`, `bash -e'c'`, `bash "-c"`, `bash '-c'`: a second arm,
   `[ \t](["'\\]+-...|-[A-Za-z]{0,6}["'\\]...)c...`, which needs that quote or backslash, so `-exec` and `-cpu`
   stay spared), and `--command`; an interpreter's call that
   hands a string to `/bin/sh -c`, `system(`, `system "..."` (perl's form without parentheses, its quote escaped
-  inside a double-quoted program too: `system \"`), `popen(`, with up to eight blanks or newlines before the
-  parenthesis or quote (awk's `system()`, perl's `system`, python's
-  `os.system(` and `os.popen(`, ruby's `system(`, C's `popen(`) and perl's `qx` with up to eight blanks or newlines
+  inside a double-quoted program too: `system \"`), `popen(`, with up to eight blanks before the
+  parenthesis or quote, a blank here being any of perl's: a space, a tab, a newline, `\v`, `\f` or `\r`
+  (`[ \t\n\x0b\x0c\r]`, coder round 16; JavaScript and RE2 read those escapes alike) (awk's `system()`, perl's `system`, python's
+  `os.system(` and `os.popen(`, ruby's `system(`, C's `popen(`) and perl's `qx` with up to eight such blanks
   before any delimiter (`qx{...}`, `qx(...)`, `qx {...}`); a here-doc or a here-string, `<<` (`bash <<X`, `source /dev/stdin <<X`, `. /dev/fd/0 <<X`,
   `bash <<< "..."`), whose unquoted body or string bash expands and the shell it feeds parses again; and a process
   substitution `<(`, which `source <(...)`, `. <(...)` and `bash <(...)` read as a script.
@@ -3134,9 +3137,10 @@ overflow, the re-parse pattern and its overflow, below) are appended to each lis
   `find . -exec sh -c "..."` is read by its `-c`. Go has no regex lookahead (RE2), so both exclusions are written
   as alternatives that leave out one string each. Accepted false refusals of the arm, each followed later in the
   same command by a blank `$'` or `$"`: go's `-c` (compile the test binary), any other command's `-c` flag or
-  cluster (`grep -c 'x$' f`, `wc -c f`, `head -c 100 f`, `cut -c 1-5 f`, `sort -c f`, `ls -lc`, `git log -c`,
+  cluster (`grep -c 'x$' f`, `wc -c f`, `head -c 100 f`, `cut -c 1-5 f`, `sort -c f`, `ls -lc f`, `git log -c`,
   `git -c key=val`, `-cx`), a process substitution `<(` (`diff <(sort a) <(grep -n 'x$' b)`), a here-doc
-  (`cat <<'EOF' | grep 'x$'`), and a text search for `system(`, `system "`, `popen(` or `qx{` (`rg -n 'system\(' f`,
+  (`cat <<'EOF' | grep 'x$' f`; without the `f`, `cat <<'EOF' | grep 'x$'` is allowed, since the `$'` ends
+  the command and no blank follows it), and a text search for `system(`, `system "`, `popen(` or `qx{` (`rg -n 'system\(' f`,
   then a `$'`); write the search with pi's grep tool, which these patterns do not read. The cluster's bounds keep
   it within the multiplied-runs rule beside the 512-character run, and the cost tests pass with no exception. The
   run after the construct is bounded to 512 characters; beyond that the overflow, `[\s\S]{513}\$['"][ \t\n]`,
@@ -3150,12 +3154,15 @@ overflow, the re-parse pattern and its overflow, below) are appended to each lis
   stay allowed. Pre-existing and out of this pattern's reach: text piped into a shell (`echo e""nv | bash`), since
   the re-parse comes after the text; a script file written and then run (`bash file`); an interpreter's
   shell call this pattern does not name (perl's `exec "..."` and backticks, python's `subprocess` with
-  `shell=True`), a call name split from its parenthesis by more than eight blanks or newlines, and a
-  backslash-newline inside the name (`sys\`+newline+`tem(`); a line
+  `shell=True`), a call name split from its parenthesis, or `qx` from its delimiter, by more than eight
+  blanks, and a backslash-newline inside the name (`sys\`+newline+`tem(`); a line
   continuation before the `-c` (`bash \`+newline+`-c "..."`), whose `-` the arm's leading blank does not reach,
-  allowed before this branch too; and `declare -a "x=(...)"`, which expands its quoted value again. Every one of
+  allowed before this branch too; a `-c` cluster longer than the arm's bounds, seven or more letters before
+  the `c` or six or more after it (`bash -befhkmxc "..."`, `bash -cbefhkmx "..."`); a backslash-newline inside
+  the cluster (`bash -\`+newline+`c "..."`), allowed by acbabc79 too; and `declare -a "x=(...)"`, which expands its quoted value again. Every one of
   them was reachable without the `$'` prefix before this branch, as the quote-split
-  open form (a command word split by quotes, `e''nv`, the Open forms' accepted row above), so the pattern adds no
+  open form (a command word split by quotes, `e''nv`, the Open forms' accepted row above; acbabc79 allows its
+  `$'`-free equivalent, `q="'"; bash -c "e${q}${q}nv"`), so the pattern adds no
   capability by leaving them out, and the reasons name the re-parsers they list as examples ("such as"), not as the
   whole set.
 - **`reviewerPatterns[14]`, the splice in a make word** (the issue #815 third round's *A splice in a make word*,
