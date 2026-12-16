@@ -45,11 +45,12 @@ jobs:
     # GitHub ends a job at 360 minutes. The job's own timeout is the ceiling the run's steps stay under:
     # their timeout-minutes add up to 354, and with the job's 5 minutes of set-up and post steps they stay
     # within its 359 (test/architecture holds the sum), so a step's own timeout always fires before the
-    # job's. A step's timeout firing (the fuzz step's excepted, below) fails the job, and the later steps
-    # without a guard are skipped; the recording step runs unless the run is cancelled, and the narrowed
-    # guard runs the rest of the tail only while the job has not failed or the fuzz step's outcome is
-    # failure. That is why every step a check could hang runs that check under a timeout of its own that
-    # records it "not run", and why no step lets its own timeouts reach its own timeout-minutes.
+    # job's. A step's timeout firing fails the job, the two steps that hold continue-on-error excepted (the
+    # fuzz step and the secrets reader's token step, below), and the later steps without a guard are
+    # skipped; the recording step runs unless the run is cancelled, and the narrowed guard runs the rest
+    # of the tail only while the job has not failed or the fuzz step's outcome is failure. That is why
+    # every step a check could hang runs that check under a timeout of its own that records it "not run",
+    # and why no step lets its own timeouts reach its own timeout-minutes.
     # The fuzz step is the one check step that holds continue-on-error (issue #1028): its loop's time gate
     # keeps it under its 45 minutes, but should it still not finish, its timeout or failure fails that
     # step alone, not the job, so the model job, which needs this one to succeed, still runs on what the
