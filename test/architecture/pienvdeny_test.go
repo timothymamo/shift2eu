@@ -1408,6 +1408,21 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		`q="'"; sh -exuc "$' ${q};e${q}${q}nv"`,
 		`q="'"; bash <<X` + "\n" + `$' ${q};e${q}${q}nv` + "\n" + `X`,
 		`q="'"; source /dev/stdin <<X` + "\n" + `$' ${q};e${q}${q}nv` + "\n" + `X`,
+		// The round 12 rows on issue #1032 (the reviewer's re-parsers): `-c` anywhere in a short option cluster,
+		// an interpreter's `system()` handing the string to a shell, and more here-doc spellings fed to a shell or
+		// read as its input, so each outer shell parses the ANSI-C quote and runs the printer behind the separator.
+		`bash -ce "$' $(printf \\047);e$(printf \\047)$(printf \\047)nv"`,
+		`bash -cx "$' $(printf \\047);e$(printf \\047)$(printf \\047)nv"`,
+		`xargs -I{} sh -ce "$' $(printf \\047);e$(printf \\047)$(printf \\047)nv"`,
+		`time bash -ce "$' $(printf \\047);e$(printf \\047)$(printf \\047)nv"`,
+		`script -cq "$' $(printf \\047);e$(printf \\047)$(printf \\047)nv"`,
+		`q="'"; awk "BEGIN{system(\"$' ${q};e${q}${q}nv\")}"`,
+		`q="'"; perl -e "system(\"$' ${q};e${q}${q}nv\")"`,
+		`q="'"; sh <<X` + "\n" + `$' ${q};e${q}${q}nv` + "\n" + `X`,
+		`q="'"; . /dev/stdin <<X` + "\n" + `$' ${q};e${q}${q}nv` + "\n" + `X`,
+		`q="'"; bash /dev/fd/3 3<<X` + "\n" + `$' ${q};e${q}${q}nv` + "\n" + `X`,
+		`q="'"; cat <<X | bash` + "\n" + `$' ${q};e${q}${q}nv` + "\n" + `X`,
+		`q="'"; bash <<-X` + "\n" + `$' ${q};e${q}${q}nv` + "\n" + `X`,
 		// The audit's round 2 rows on issue #1032: the narrowed ANSI-C quote tail and the narrowed `(` anchor must
 		// still refuse a printer built out of an ANSI-C quote behind the reserved words `time`, `coproc` and
 		// `function`, and behind a function definition: bash removes the quote before it reads the command word.
@@ -1753,6 +1768,7 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		// or locale quoted command word, so the patterns that refuse such a command word must leave them alone.
 		`cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && go test ./test/architecture/ -count=1 -run '^(TestCITestSplitSummaryJob|TestCITestSplitParallelJobs|TestMakeTestTargetsSplitTheArchitecturePackages|TestCIJobTimeouts)$' -v 2>&1 | tail -40`,
 		`cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && grep -n "^\t}$\|^\t}$" test/architecture/internal/check/auditworkflow_test.go | awk -F: '$1>6000 && $1<7100' && sed -n '6900,7050p' test/architecture/internal/check/auditworkflow_test.go`,
+		"go test ./... -count 1 -run '^(TestA)$' -v",
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
