@@ -1376,6 +1376,14 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		"cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && go test ./test/architecture/ -toolexec=/tmp/x -count=1",
 		"cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && $'ls'",
 		"cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && {ls,}",
+		// The audit's round 2 rows on issue #1032: the narrowed ANSI-C quote tail and the narrowed `(` anchor must
+		// still refuse a printer built out of an ANSI-C quote behind the reserved words `time`, `coproc` and
+		// `function`, and behind a function definition: bash removes the quote before it reads the command word.
+		`time -p($'\x65nv')`,
+		`coproc N({env,})`,
+		`function f($'\x65nv'); f`,
+		`f(){ $'\x65nv'; }; f`,
+		`true && $'\x65nv` + strings.Repeat("a", 520) + `'`,
 	}
 
 	// A quote or a backslash right after a word character, and a positional parameter in front of the verb, for

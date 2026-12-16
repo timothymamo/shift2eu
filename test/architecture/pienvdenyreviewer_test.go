@@ -1057,6 +1057,23 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		`cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && make -f x.mk "$T"`,
 		"cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && $'ls'",
 		"cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && {ls,}",
+		// The audit's round 2 rows on issue #1032: the narrowed command-word and make patterns must still refuse
+		// these writes - a push or a make behind the reserved words `time`, `coproc` and `function`, a make target
+		// held in a quote, a backslash or a re-parsed eval string, and a backslash-escaped target in make itself.
+		`time -p($'\x67it' push)`,
+		`coproc N($x push)`,
+		`function f({git,} push); f`,
+		`f(){ $'\x65nv'; }; f`,
+		`true && $'\x65nv` + strings.Repeat("a", 520) + `'`,
+		`make vm\-delete`,
+		`eval "make vm\-delete"`,
+		`bash -c "make vm\-delete"`,
+		`eval "make v"m-delete`,
+		`eval "make dec"k`,
+		`eval "make dec\k"`,
+		// An accepted false refusal (issue #1032): a backslash after a make word cannot be told apart from a
+		// re-parsed `eval "make vm\-delete"`, so the reviewer searches with pi's grep tool instead.
+		`cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && rg -n "make cover|make test\b" Makefile mk/`,
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
@@ -1371,7 +1388,6 @@ func TestPiEnvDenyListAllowsTheReviewersReads(t *testing.T) {
 		// positional parameter, so the reviewer's list must leave all three alone.
 		`cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && gofmt -l test/architecture/citestsplit_test.go test/architecture/cilint_test.go test/lint/doc.go; echo "exit=$?"; rg -n "make test-arch test" .github/workflows/release.yml`,
 		`cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && awk 'length($0)>110 {print FILENAME":"FNR": "length($0)}' test/lint/doc.go test/architecture/citestsplit_test.go .github/workflows/ci.yml docs/adr/0059-split-the-ci-test-job-into-parallel-jobs-behind-one-test-check.md mk/lang.mk | head -20`,
-		`cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && rg -n "make cover|make test\b" Makefile mk/`,
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
