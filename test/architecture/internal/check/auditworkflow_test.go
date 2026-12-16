@@ -1239,16 +1239,21 @@ const (
 		"          timeout 8m docker pull --platform linux/amd64 \"${image}@${digest}\" > \"${out}/pull.stdout\" 2> \"${out}/pull.stderr\" || rc=$?\n" +
 		"          echo \"${rc}\" > \"${out}/pull.exit\"\n"
 
-	// auditFuzzTree, auditFuzzStagingCopy and auditFuzzLoopBudget are row 14's
-	// staging extraction, its copy of the tree into the staging container and its
-	// loop budget: each command under a timeout of its own with its exit
-	// recorded, and no target's fuzzing started after the step's 25th minute (M2).
+	// auditFuzzTree and auditFuzzStagingCopy are row 14's staging extraction and
+	// its copy of the tree into the staging container: each command under a
+	// timeout of its own with its exit recorded (M2).
 	auditFuzzTree        = "          git archive --format=tar \"${GITHUB_SHA}\" | timeout 2m tar -C \"${src}\" -xf - 2> \"${out}/tree.stderr\" || rc=$?\n"
 	auditFuzzStagingCopy = "          timeout 2m docker cp \"${src}\" \"${staging}:/src\" 2> \"${out}/staging-src.stderr\" || rc=$?\n"
-	auditFuzzLoopBudget  = "            if [ \"${SECONDS}\" -ge 1500 ]; then\n" +
-		"              echo \"fuzzing: the budget of 25 minutes ran out before ${pkg} ${name}\" >> \"${results}/limits.txt\"\n" +
-		"              continue\n" +
-		"            fi\n"
+
+	// auditFuzzLoopNext is the line right after row 14's plan-loop time gate in
+	// both shapes: a case inserts a line before it to put that line past the
+	// gate, whatever the gate's spelling.
+	auditFuzzLoopNext = "            n=$((n + 1))\n"
+
+	// auditFuzzStart is row 14's docker start after round 6 of issue #1016:
+	// docker start has no --sig-proxy flag, so the start is bounded with timeout
+	// -s KILL, whose SIGKILL ends the CLI at the deadline and still exits 124.
+	auditFuzzStart = `timeout -s KILL "$((secs + 120))s" docker start --attach "${cid}"`
 
 	// auditRuntimeState is row 11's read of the run container's exit state, under
 	// a timeout of its own: the post-run docker commands are no less hangable
@@ -1328,7 +1333,11 @@ const (
 		"            echo \"hostile-inventories tool-failed\" >> \"${results}/not-run.txt\"\n" +
 		"          fi\n"
 	auditFuzzEndRecord = "          if [ \"${ran_any}\" -eq 0 ]; then\n" +
-		"            echo \"fuzzing tool-failed\" >> \"${results}/not-run.txt\"\n" +
+		"            if [ \"${gated_out}\" -eq 1 ] && [ \"${tool_failed}\" -eq 0 ]; then\n" +
+		"              echo \"fuzzing timed-out\" >> \"${results}/not-run.txt\"\n" +
+		"            else\n" +
+		"              echo \"fuzzing tool-failed\" >> \"${results}/not-run.txt\"\n" +
+		"            fi\n" +
 		"          fi\n"
 
 	// auditHostileRunCreate, auditHostileRunStart, auditFuzzTargetCreate and
@@ -1356,10 +1365,30 @@ const (
 		"              echo \"fuzzing: the create for ${pkg} ${name} failed with exit ${rc}\" >> \"${results}/limits.txt\"\n" +
 		"            fi\n"
 	auditFuzzTargetStart = "            echo \"${rc}\" > \"${out}/targets/${n}-${name}.exit\"\n" +
-		"            ran_any=1\n" +
-		"            if [ \"${rc}\" -eq 124 ]; then\n" +
+		"            timeout 1m docker inspect --format '{{.State.StartedAt}} {{.State.OOMKilled}}' \"${cid}\" > \"${out}/targets/${n}-${name}.state\" 2>/dev/null || true\n" +
+		"            started=\"\"\n" +
+		"            oom=\"\"\n" +
+		"            read -r started oom < \"${out}/targets/${n}-${name}.state\" || true\n" +
+		"            if [ \"${started}\" = \"0001-01-01T00:00:00Z\" ]; then\n" +
+		"              echo \"fuzzing: ${pkg} ${name}: docker start failed with exit ${rc}\" >> \"${results}/limits.txt\"\n" +
+		"              tool_failed=1\n" +
+		"            else\n" +
+		"              ran_any=1\n" +
+		"              ran_targets=\"${ran_targets} ${pkg} ${name} (${secs} seconds);\"\n" +
+		"              share_secs=\"${secs}\"\n" +
+		"              if [ -z \"${started}\" ]; then\n" +
+		"                echo \"fuzzing: ${pkg} ${name}: its state could not be read, exit ${rc}\" >> \"${results}/limits.txt\"\n" +
+		"              fi\n" +
+		"              if [ \"${oom}\" = \"true\" ]; then\n" +
+		"                echo \"fuzzing: ${pkg} ${name} was killed for memory\" >> \"${results}/limits.txt\"\n" +
+		"              fi\n" +
+		"              if [ \"${oom}\" != \"true\" ] && [ -n \"${started}\" ] && [ \"${rc}\" -eq 137 ] && [ \"${elapsed}\" -lt \"$(( ${secs} + 120 ))\" ]; then\n" +
+		"                echo \"fuzzing: ${pkg} ${name} was killed (exit 137) before its deadline\" >> \"${results}/limits.txt\"\n" +
+		"              fi\n" +
+		"            fi\n" +
+		"            if [ \"${oom}\" != \"true\" ] && { [ \"${rc}\" -eq 124 ] || { [ \"${started}\" != \"\" ] && [ \"${started}\" != \"0001-01-01T00:00:00Z\" ] && [ \"${rc}\" -eq 137 ] && [ \"${elapsed}\" -ge \"$((secs + 120))\" ]; }; }; then\n" +
 		"              timeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
-		"              echo \"fuzzing: ${pkg} ${name} timed out after 12 minutes\" >> \"${results}/limits.txt\"\n" +
+		"              echo \"fuzzing: ${pkg} ${name} timed out after its ${secs} seconds of fuzzing and 120 more\" >> \"${results}/limits.txt\"\n" +
 		"            fi\n"
 
 	// auditHostileRunCreateWhole and auditFuzzTargetCreateWhole are those two
@@ -1493,6 +1522,7 @@ const (
 		"              echo \"fuzzing: the create for ${pkg} ${name} failed with exit ${rc}\" >> \"${results}/limits.txt\"\n" +
 		"            fi\n" +
 		"            if [ \"${rc}\" -ne 0 ]; then\n" +
+		"              tool_failed=1\n" +
 		"              continue\n" +
 		"            fi\n"
 
@@ -1511,6 +1541,7 @@ const (
 		"                continue\n" +
 		"              fi\n"
 	auditFuzzTargetCreateFailed = "            echo \"${rc}\" > \"${out}/targets/${n}-${name}.create.exit\"\n" +
+		"            tool_failed=1\n" +
 		"            ran_any=1\n" +
 		"            if [ \"${rc}\" -eq 124 ]; then\n" +
 		"              echo \"fuzzing: the create for ${pkg} ${name} timed out after 2 minutes\" >> \"${results}/limits.txt\"\n" +
@@ -1518,6 +1549,7 @@ const (
 		"              echo \"fuzzing: the create for ${pkg} ${name} failed with exit ${rc}\" >> \"${results}/limits.txt\"\n" +
 		"            fi\n" +
 		"            if [ \"${rc}\" -ne 0 ]; then\n" +
+		"              tool_failed=1\n" +
 		"              continue\n" +
 		"            fi\n"
 
@@ -1531,14 +1563,84 @@ const (
 		"                echo \"hostile-inventories: ${run} timed out after 60 seconds, a finding candidate of the run\" >> \"${results}/limits.txt\"\n" +
 		"              fi\n"
 	auditFuzzTargetStartUnmarked = "            echo \"${rc}\" > \"${out}/targets/${n}-${name}.exit\"\n" +
-		"            if [ \"${rc}\" -eq 124 ]; then\n" +
+		"            timeout 1m docker inspect --format '{{.State.StartedAt}} {{.State.OOMKilled}}' \"${cid}\" > \"${out}/targets/${n}-${name}.state\" 2>/dev/null || true\n" +
+		"            started=\"\"\n" +
+		"            oom=\"\"\n" +
+		"            read -r started oom < \"${out}/targets/${n}-${name}.state\" || true\n" +
+		"            if [ \"${started}\" = \"0001-01-01T00:00:00Z\" ]; then\n" +
+		"              echo \"fuzzing: ${pkg} ${name}: docker start failed with exit ${rc}\" >> \"${results}/limits.txt\"\n" +
+		"              tool_failed=1\n" +
+		"            else\n" +
+		"              ran_targets=\"${ran_targets} ${pkg} ${name} (${secs} seconds);\"\n" +
+		"              share_secs=\"${secs}\"\n" +
+		"              if [ -z \"${started}\" ]; then\n" +
+		"                echo \"fuzzing: ${pkg} ${name}: its state could not be read, exit ${rc}\" >> \"${results}/limits.txt\"\n" +
+		"              fi\n" +
+		"              if [ \"${oom}\" = \"true\" ]; then\n" +
+		"                echo \"fuzzing: ${pkg} ${name} was killed for memory\" >> \"${results}/limits.txt\"\n" +
+		"              fi\n" +
+		"              if [ \"${oom}\" != \"true\" ] && [ -n \"${started}\" ] && [ \"${rc}\" -eq 137 ] && [ \"${elapsed}\" -lt \"$(( ${secs} + 120 ))\" ]; then\n" +
+		"                echo \"fuzzing: ${pkg} ${name} was killed (exit 137) before its deadline\" >> \"${results}/limits.txt\"\n" +
+		"              fi\n" +
+		"            fi\n" +
+		"            if [ \"${oom}\" != \"true\" ] && { [ \"${rc}\" -eq 124 ] || { [ \"${started}\" != \"\" ] && [ \"${started}\" != \"0001-01-01T00:00:00Z\" ] && [ \"${rc}\" -eq 137 ] && [ \"${elapsed}\" -ge \"$((secs + 120))\" ]; }; }; then\n" +
 		"              timeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
-		"              echo \"fuzzing: ${pkg} ${name} timed out after 12 minutes\" >> \"${results}/limits.txt\"\n" +
+		"              echo \"fuzzing: ${pkg} ${name} timed out after its ${secs} seconds of fuzzing and 120 more\" >> \"${results}/limits.txt\"\n" +
 		"            fi\n"
 
 	// auditHostileRunFindingCandidate is row 13's finding-candidate limits line,
 	// the one the run's own timeout writes (K6).
 	auditHostileRunFindingCandidate = "echo \"hostile-inventories: ${run} timed out after 60 seconds, a finding candidate of the run\" >> \"${results}/limits.txt\""
+)
+
+// Round 7 and 8's anchors (issue #1016): row 14's start clock, the timeout
+// branch that reads rc 137 past the elapsed time, the inspect of the
+// container's state and its never-started and OOM records, a create's failure
+// flag, and the plan failure that empties the plan file.
+const (
+	auditFuzzStateInspect = "            timeout 1m docker inspect --format '{{.State.StartedAt}} {{.State.OOMKilled}}' \"${cid}\" > \"${out}/targets/${n}-${name}.state\" 2>/dev/null || true\n"
+	auditFuzzNeverStarted = "            started=\"\"\n" +
+		"            oom=\"\"\n" +
+		"            read -r started oom < \"${out}/targets/${n}-${name}.state\" || true\n" +
+		"            if [ \"${started}\" = \"0001-01-01T00:00:00Z\" ]; then\n" +
+		"              echo \"fuzzing: ${pkg} ${name}: docker start failed with exit ${rc}\" >> \"${results}/limits.txt\"\n" +
+		"              tool_failed=1\n" +
+		"            else\n" +
+		"              ran_any=1\n" +
+		"              ran_targets=\"${ran_targets} ${pkg} ${name} (${secs} seconds);\"\n" +
+		"              share_secs=\"${secs}\"\n" +
+		"              if [ -z \"${started}\" ]; then\n" +
+		"                echo \"fuzzing: ${pkg} ${name}: its state could not be read, exit ${rc}\" >> \"${results}/limits.txt\"\n" +
+		"              fi\n" +
+		"              if [ \"${oom}\" = \"true\" ]; then\n" +
+		"                echo \"fuzzing: ${pkg} ${name} was killed for memory\" >> \"${results}/limits.txt\"\n" +
+		"              fi\n" +
+		"              if [ \"${oom}\" != \"true\" ] && [ -n \"${started}\" ] && [ \"${rc}\" -eq 137 ] && [ \"${elapsed}\" -lt \"$(( ${secs} + 120 ))\" ]; then\n" +
+		"                echo \"fuzzing: ${pkg} ${name} was killed (exit 137) before its deadline\" >> \"${results}/limits.txt\"\n" +
+		"              fi\n" +
+		"            fi\n"
+	auditFuzzStartTimeout = "            if [ \"${oom}\" != \"true\" ] && { [ \"${rc}\" -eq 124 ] || { [ \"${started}\" != \"\" ] && [ \"${started}\" != \"0001-01-01T00:00:00Z\" ] && [ \"${rc}\" -eq 137 ] && [ \"${elapsed}\" -ge \"$((secs + 120))\" ]; }; }; then\n" +
+		"              timeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
+		"              echo \"fuzzing: ${pkg} ${name} timed out after its ${secs} seconds of fuzzing and 120 more\" >> \"${results}/limits.txt\"\n" +
+		"            fi\n"
+	auditFuzzStartTimeout124 = "            if [ \"${oom}\" != \"true\" ] && [ \"${rc}\" -eq 124 ]; then\n" +
+		"              timeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
+		"              echo \"fuzzing: ${pkg} ${name} timed out after its ${secs} seconds of fuzzing and 120 more\" >> \"${results}/limits.txt\"\n" +
+		"            fi\n"
+	auditFuzzCreateGuard = "            if [ \"${rc}\" -ne 0 ]; then\n" +
+		"              tool_failed=1\n" +
+		"              continue\n" +
+		"            fi\n"
+	auditFuzzCreateGuardNoFlag = "            if [ \"${rc}\" -ne 0 ]; then\n" +
+		"              continue\n" +
+		"            fi\n"
+	auditFuzzPlanFailed = "          if [ \"${rc}\" -ne 0 ]; then\n" +
+		"            echo \"fuzzing: the plan of the shared budget failed with exit ${rc}, so no target was run\" >> \"${results}/limits.txt\"\n" +
+		"            : > \"${out}/plan.txt\"\n" +
+		"          fi\n"
+	auditFuzzPlanFailedNoEmpty = "          if [ \"${rc}\" -ne 0 ]; then\n" +
+		"            echo \"fuzzing: the plan of the shared budget failed with exit ${rc}, so no target was run\" >> \"${results}/limits.txt\"\n" +
+		"          fi\n"
 )
 
 // Round M's anchors (the reviewer's S1 and S2 and the auditor's L-1 and L-2 on
@@ -2128,6 +2230,36 @@ func auditWorkflowFixtureBytes(t *testing.T) []byte {
 	return src
 }
 
+// auditFuzzGateAtLimit returns doc with row 14's fuzz time gate's limit
+// replaced by limit, matching the gate whatever threshold doc currently
+// carries: a case can pin the old -ge 2700 gate before and after the workflow
+// moves to 2640.
+func auditFuzzGateAtLimit(t *testing.T, doc string, limit int) string {
+	t.Helper()
+
+	gate := regexp.MustCompile(`(?m)^([ \t]*if \[ "\$\(\(SECONDS \+ 1 \+ secs \+ 480\)\)" -ge )([0-9]+)( \]; then)$`)
+	if got := len(gate.FindAllString(doc, -1)); got != 1 {
+		t.Fatalf("the fixture holds %d row 14 time gates (if [ \"$((SECONDS + 1 + secs + 480))\" -ge <limit> ]; then), want exactly once", got)
+	}
+
+	return gate.ReplaceAllString(doc, "${1}"+strconv.Itoa(limit)+"${3}")
+}
+
+// auditFuzzLoopGate returns row 14's fuzz time gate block as doc writes it,
+// whatever its limit: a case that edits the gate block works on the fixture in
+// hand, whether it still holds the old 2700 gate or has moved to 2640.
+func auditFuzzLoopGate(t *testing.T, doc string) string {
+	t.Helper()
+
+	gate := regexp.MustCompile(`(?m)^[ \t]*if \[ "\$\(\(SECONDS \+ 1 \+ secs \+ 480\)\)" -ge [0-9]+ \]; then\n[ \t]+gated_out=1\n[ \t]+echo [^\n]*\n[ \t]+continue\n[ \t]*fi(?:\n|$)`)
+	found := gate.FindAllString(doc, -1)
+	if len(found) != 1 {
+		t.Fatalf("the fixture holds %d row 14 time gates, want exactly once", len(found))
+	}
+
+	return found[0]
+}
+
 // auditCurlDownloadPattern matches a curl download as the check reads one: curl
 // as the word a command starts with, also by an absolute path, under sudo and
 // escaped (\curl), with an output flag whose value is double-quoted, -o, -o=,
@@ -2363,6 +2495,7 @@ func TestAuditWorkflow(t *testing.T) {
 
 	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
 	accepted := check.AuditWorkflow([]byte(acceptedWorkflow))
+	fuzzGate := auditFuzzLoopGate(t, acceptedWorkflow)
 
 	// Every case's fresh diff is taken from the accepted shape's messages, so a
 	// fixture the check refuses decides no case: auditFresh fails the test rather
@@ -2399,6 +2532,12 @@ func TestAuditWorkflow(t *testing.T) {
 	// that step an env: entry anchor on it, before its timeout-minutes: the
 	// reader takes a step's keys by name, in whatever order they stand.
 	const auditGoModulesStepHead = auditToolchainEnv + "      - name: Download the Go modules\n"
+
+	// auditGoModulesRunHead is that step through its run script's first command:
+	// the cases that add a line to its run script anchor on it, so the line lands
+	// inside the checks job's step alone, never the model job's step of the same
+	// name.
+	const auditGoModulesRunHead = auditGoModulesStepHead + "        timeout-minutes: 13\n        run: |\n          set -euo pipefail\n          go mod download\n"
 
 	// auditChecksJobHead is the checks job's opening, its key and its name line:
 	// the case that gives the job an env: entry anchors on it, the job's env: at
@@ -4845,8 +4984,901 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "row 14's fuzz loop without its budget",
-			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopBudget, ""),
+			workflow: mutate(t, acceptedWorkflow, fuzzGate, ""),
 			wantIn:   "no loop budget",
+		},
+		{
+			// Issue #1016: a reserve short of the round's 360 seconds of
+			// timeouts and the image's removal leaves one second of margin
+			// under the step's 45 minutes, short of the 60 seconds round 2
+			// requires.
+			name:     "row 14's time gate reserving too little",
+			workflow: mutate(t, acceptedWorkflow, fuzzGate, strings.Replace(fuzzGate, "secs + 480", "secs + 420", 1)),
+			wantIn:   "timeout-minutes of 45",
+		},
+		{
+			// Without the 1, the gate's sum reaches the step's timeout itself.
+			name:     "row 14's time gate without SECONDS' second",
+			workflow: mutate(t, acceptedWorkflow, fuzzGate, strings.Replace(fuzzGate, "SECONDS + 1 + secs", "SECONDS + secs", 1)),
+			wantIn:   "no loop budget",
+		},
+		{
+			name:     "row 14's time gate past the step's timeout",
+			workflow: auditFuzzGateAtLimit(t, acceptedWorkflow, 2760),
+			wantIn:   "is past its timeout-minutes of 45",
+		},
+		{
+			// Round 2 of issue #1016 (auditor L1): a gate at the old 2700
+			// threshold leaves only one second of margin under the step's 45
+			// minutes, so the fit check refuses it. Today's fixture holds that
+			// old gate, so the mutation leaves the fixture alone until the
+			// workflow moves to 2640.
+			name:     "row 14's time gate at the old 2700 threshold leaves under 60 seconds of margin",
+			workflow: auditFuzzGateAtLimit(t, acceptedWorkflow, 2700),
+			wantIn:   "timeout-minutes of 45",
+		},
+		{
+			name:     "row 14's time gate without its continue",
+			workflow: mutate(t, acceptedWorkflow, fuzzGate, strings.Replace(fuzzGate, "              continue\n", "", 1)),
+			wantIn:   "no loop budget",
+		},
+		{
+			name:     "row 14's start timeout of a variable the gate does not name",
+			workflow: mutate(t, acceptedWorkflow, `timeout -s KILL "$((secs + 120))s" docker start`, `timeout -s KILL "$((share_secs + 120))s" docker start`),
+			wantIn:   "names share_secs, not its time gate's secs",
+		},
+		{
+			name:     "row 14's planned seconds set again past the gate",
+			workflow: mutate(t, acceptedWorkflow, fuzzGate, fuzzGate+"            secs=$((secs * 2))\n"),
+			wantIn:   "sets secs past its time gate",
+		},
+		{
+			name: "row 14's planned seconds read again past the gate",
+			workflow: mutate(t, acceptedWorkflow, fuzzGate,
+				fuzzGate+"            read -r secs < \"${out}/plan.txt\"\n"),
+			wantIn: "sets secs past its time gate",
+		},
+		{
+			name: "row 14's planned seconds arithmetic-assigned past the gate",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopNext,
+				"            (( secs = 9999 ))\n"+auditFuzzLoopNext),
+			wantIn: "past its time gate",
+		},
+		{
+			name: "row 14's planned seconds let-assigned past the gate",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopNext,
+				"            let \"secs = 9999\"\n"+auditFuzzLoopNext),
+			wantIn: "past its time gate",
+		},
+		{
+			name: "row 14's planned seconds loop-variable past the gate",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopNext,
+				"            for secs in 1 2; do :; done\n"+auditFuzzLoopNext),
+			wantIn: "runs the loop",
+		},
+		{
+			name: "row 14's planned seconds eval-assigned past the gate",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopNext,
+				"            eval 'secs=9999'\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "eval"},
+		},
+		{
+			name: "row 14's planned seconds printf-v-assigned past the gate",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopNext,
+				"            printf -v secs '%s' 9999\n"+auditFuzzLoopNext),
+			wantIn: "past its time gate",
+		},
+		{
+			name: "row 14's planned seconds read past the gate",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopNext,
+				"            read -r secs < /dev/null\n"+auditFuzzLoopNext),
+			wantIn: "past its time gate",
+		},
+		{
+			name: "row 14's planned seconds declare-assigned past the gate",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopNext,
+				"            declare secs=9999\n"+auditFuzzLoopNext),
+			wantIn: "past its time gate",
+		},
+		{
+			name: "row 14's SECONDS reset past the gate",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopNext,
+				"            SECONDS=0\n"+auditFuzzLoopNext),
+			wantIn: "past its time gate",
+		},
+		{
+			name: "row 14's SECONDS reset in the loop body before the gate",
+			workflow: mutate(t, acceptedWorkflow, fuzzGate,
+				"            SECONDS=0\n"+fuzzGate),
+			wantIn: "names SECONDS",
+		},
+		{
+			name: "row 14's SECONDS reset in the step before the plan loop",
+			workflow: mutate(t, acceptedWorkflow,
+				"          while read -r action secs pkg name; do\n",
+				"          SECONDS=0\n          while read -r action secs pkg name; do\n"),
+			wantIn: "names SECONDS",
+		},
+		{
+			name: "row 14's SECONDS shifted before the gate",
+			workflow: mutate(t, acceptedWorkflow, fuzzGate,
+				"            SECONDS=$((SECONDS - 600))\n"+fuzzGate),
+			wantIn: "names SECONDS",
+		},
+		{
+			name: "row 14's planned seconds overwritten in the loop body before the gate",
+			workflow: mutate(t, acceptedWorkflow, fuzzGate,
+				"            secs=9999\n"+fuzzGate),
+			wantIn: "before its time gate",
+		},
+		{
+			name: "row 14's planned seconds arithmetic-assigned before the gate",
+			workflow: mutate(t, acceptedWorkflow, fuzzGate,
+				"            (( secs = 9999 ))\n"+fuzzGate),
+			wantIn: "before its time gate",
+		},
+		{
+			// Round 4 of issue #1016 (the reviewer's F1): bash removes a
+			// backslash-newline outright, so the two lines run as SECONDS=0
+			// while the joined logical line reads SECONDS=0.
+			name: "row 14's SECONDS reset past the gate through a line continuation",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopNext,
+				"            SECO\\\n          NDS=0\n"+auditFuzzLoopNext),
+			wantIn: "names SECONDS",
+		},
+		{
+			name: "row 14's SECONDS reset before the gate through a line continuation",
+			workflow: mutate(t, acceptedWorkflow, fuzzGate,
+				"            SECO\\\n          NDS=0\n"+fuzzGate),
+			wantIn: "names SECONDS",
+		},
+		{
+			name: "row 14's planned seconds set past the gate through a line continuation",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopNext,
+				"            se\\\n          cs=9999\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "secs"},
+		},
+		{
+			name: "row 14's planned seconds set before the gate through a line continuation",
+			workflow: mutate(t, acceptedWorkflow, fuzzGate,
+				"            se\\\n          cs=9999\n"+fuzzGate),
+			wantAll: []string{"time gate", "secs"},
+		},
+		{
+			// Round 4 of issue #1016 (the reviewer's F2): a function the step
+			// defines can write the gate's variable, and a call to it passing
+			// the gate leaves no spelling of the variable in the loop body.
+			name: "row 14's step-defined function writing the gate's seconds, called past the gate",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          widen() {\n            secs=9000\n          }\n          fuzz_plan() {\n"),
+				auditFuzzLoopNext,
+				"            widen\n"+auditFuzzLoopNext),
+			wantIn: "widen",
+		},
+		{
+			name: "row 14's step-defined function writing the gate's seconds, defined before the loop and called before the gate",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          widen() {\n            secs=9000\n          }\n          fuzz_plan() {\n"),
+				fuzzGate,
+				"            widen\n"+fuzzGate),
+			wantIn: "widen",
+		},
+		{
+			// Round 5 of issue #1016 (the reviewer's A): the local exemption
+			// accepted a write before the local line, which in bash sets the
+			// loop's secs.
+			name: "row 14's step-defined function writing the gate's seconds before declaring it local",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          widen() {\n            secs=9000\n            local secs\n          }\n          fuzz_plan() {\n"),
+				auditFuzzLoopNext,
+				"            widen\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "widen"},
+		},
+		{
+			// Round 5 of issue #1016 (the reviewer's B): the local exemption
+			// accepted a local line in a nested function alone.
+			name: "row 14's step-defined function whose nested function declares the gate's seconds local",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          outer() {\n            inner() {\n              local secs\n            }\n            secs=9000\n          }\n          fuzz_plan() {\n"),
+				auditFuzzLoopNext,
+				"            outer\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "outer"},
+		},
+		{
+			// Round 5 of issue #1016 (the reviewer's C): a mis-indented
+			// closing brace let the local exemption cover the next function.
+			name: "row 14's step-defined function closed by a mis-indented brace",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          widen() {\n            local secs\n           }\n          hammer() {\n            secs=9000\n          }\n          fuzz_plan() {\n"),
+				auditFuzzLoopNext,
+				"            hammer\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "hammer"},
+		},
+		{
+			// Round 5 of issue #1016 (the reviewer's D): the local exemption
+			// accepted a local line in an untaken branch.
+			name: "row 14's step-defined function declaring the gate's seconds local only in an untaken branch",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          widen() {\n            if false; then\n              local secs\n            fi\n            secs=9000\n          }\n          fuzz_plan() {\n"),
+				auditFuzzLoopNext,
+				"            widen\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "widen"},
+		},
+		{
+			// Round 5 of issue #1016 (the reviewer's E): the local exemption
+			// on one function covered a nested function it defines.
+			name: "row 14's step-defined nested function writing the gate's seconds, called past the gate",
+			workflow: mutate(t, mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          mk() {\n            local secs\n            grow() {\n              secs=9000\n            }\n          }\n          fuzz_plan() {\n"),
+				"          while read -r action secs pkg name; do\n",
+				"          mk\n          while read -r action secs pkg name; do\n"),
+				auditFuzzLoopNext,
+				"            grow\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "grow"},
+		},
+		{
+			// Round 5 of issue #1016: the gated loop's body calls no function
+			// the step defines, even one that writes nothing.
+			name: "row 14's step-defined function that writes nothing, called inside the gated loop",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          note() {\n            echo hi\n          }\n          fuzz_plan() {\n"),
+				auditFuzzLoopNext,
+				"            note\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "note"},
+		},
+		{
+			// Round 5 of issue #1016: fuzz_plan is exempted by name alone, and
+			// not while its body defines a nested function.
+			name: "row 14's fuzz_plan with a nested function definition in its body",
+			workflow: mutate(t, acceptedWorkflow,
+				"            local -a targets=()\n",
+				"            local -a targets=()\n            helper() {\n              echo hi\n            }\n"),
+			wantAll: []string{"time gate", "fuzz_plan"},
+		},
+		{
+			// Round 5 of issue #1016: fuzz_plan is exempted only while its first
+			// body line is its local line naming secs.
+			name: "row 14's fuzz_plan with its local line below a line naming the gate's seconds",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"            local run=\"${1:-}\" n m secs offset i\n",
+				""),
+				"            secs=$((1500 / m))\n",
+				"            secs=$((1500 / m))\n            local run=\"${1:-}\" n m secs offset i\n"),
+			wantAll: []string{"time gate", "fuzz_plan"},
+		},
+
+		// Round 6 of issue #1016 (the reviewer's and auditor's findings): the
+		// start is bounded with timeout -s KILL, since docker start has no
+		// --sig-proxy flag; a call of a step function attached to a redirection,
+		// quoted or escaped is still a call; a function name bash accepts with a
+		// hyphen is a function; a trap runs step functions after the gate; and a
+		// declare, typeset or local -g in fuzz_plan's exempt body writes past the
+		// gate. A run the gate stopped every target of is recorded timed-out.
+		{
+			// A message that only quotes the start line in another rule's refusal
+			// names sig-proxy too, so the case wants a message that says the flag
+			// is no flag of docker start and is none of those other refusals.
+			name: "row 14's docker start with --sig-proxy=false",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzStart,
+				`timeout -s KILL "$((secs + 120))s" docker start --sig-proxy=false --attach "${cid}"`),
+			wantAll: []string{"--sig-proxy", "flag"},
+			wantNot: []string{"duration is no whole number", "runs docker start without its timeout", "runs no timeout"},
+		},
+		{
+			name: "row 14's docker start with a bare --sig-proxy",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzStart,
+				`timeout -s KILL "$((secs + 120))s" docker start --sig-proxy --attach "${cid}"`),
+			wantAll: []string{"--sig-proxy", "flag"},
+			wantNot: []string{"duration is no whole number", "runs docker start without its timeout", "runs no timeout"},
+		},
+		{
+			name: "row 14's docker start timeout without -s KILL",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzStart,
+				`timeout "$((secs + 120))s" docker start --attach "${cid}"`),
+			wantAll: []string{"KILL"},
+		},
+		{
+			name: "row 14's step-defined function called with its output redirected inside the gated loop",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          note() {\n            echo hi\n          }\n          fuzz_plan() {\n"),
+				auditFuzzLoopNext,
+				"            note>/dev/null\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "note"},
+		},
+		{
+			name: "row 14's step-defined function called with its input redirected inside the gated loop",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          note() {\n            echo hi\n          }\n          fuzz_plan() {\n"),
+				auditFuzzLoopNext,
+				"            note</dev/null\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "note"},
+		},
+		{
+			name: "row 14's step-defined function called single-quoted inside the gated loop",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          note() {\n            echo hi\n          }\n          fuzz_plan() {\n"),
+				auditFuzzLoopNext,
+				"            'note'\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "note"},
+		},
+		{
+			name: "row 14's step-defined function called double-quoted inside the gated loop",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          note() {\n            echo hi\n          }\n          fuzz_plan() {\n"),
+				auditFuzzLoopNext,
+				"            \"note\"\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "note"},
+		},
+		{
+			name: "row 14's step-defined function called escaped inside the gated loop",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          note() {\n            echo hi\n          }\n          fuzz_plan() {\n"),
+				auditFuzzLoopNext,
+				"            \\note\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "note"},
+		},
+		{
+			name: "row 14's fuzz_plan with a nested hyphenated function definition in its body",
+			workflow: mutate(t, acceptedWorkflow,
+				"            local -a targets=()\n",
+				"            local -a targets=()\n            helper-x() { secs=9000; }\n"),
+			wantAll: []string{"time gate", "fuzz_plan"},
+		},
+		{
+			name: "row 14's hyphenated step function writing the gate's seconds, called inside the gated loop",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          helper-x() {\n            secs=9000\n          }\n          fuzz_plan() {\n"),
+				auditFuzzLoopNext,
+				"            helper-x\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "helper-x"},
+		},
+		{
+			name: "row 14's step-defined function in function form, called inside the gated loop",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          function widen {\n            secs=9000\n          }\n          fuzz_plan() {\n"),
+				auditFuzzLoopNext,
+				"            widen\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "widen"},
+		},
+		{
+			name: "row 14's step-defined function with a spaced parenthesis form, called inside the gated loop",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          widen () {\n            secs=9000\n          }\n          fuzz_plan() {\n"),
+				auditFuzzLoopNext,
+				"            widen\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "widen"},
+		},
+		{
+			name: "row 14's one-line step-defined function called inside the gated loop",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          widen() { secs=9000; }\n          fuzz_plan() {\n"),
+				auditFuzzLoopNext,
+				"            widen\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "widen"},
+		},
+		{
+			name: "row 14's trap running fuzz_plan before the gated loop",
+			workflow: mutate(t, acceptedWorkflow,
+				"          while read -r action secs pkg name; do\n",
+				"          trap fuzz_plan DEBUG\n          while read -r action secs pkg name; do\n"),
+			wantAll: []string{"time gate", "trap"},
+		},
+		{
+			name: "row 14's trap running a step-defined function before the gated loop",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          note() {\n            echo hi\n          }\n          fuzz_plan() {\n"),
+				"          while read -r action secs pkg name; do\n",
+				"          trap 'note' RETURN\n          while read -r action secs pkg name; do\n"),
+			wantAll: []string{"time gate", "trap"},
+		},
+		{
+			name: "row 14's fuzz_plan declaring the gate's seconds global",
+			workflow: mutate(t, acceptedWorkflow,
+				"            local -a targets=()\n",
+				"            local -a targets=()\n            declare -g secs=99999\n"),
+			wantAll: []string{"time gate", "fuzz_plan"},
+		},
+		{
+			name: "row 14's fuzz_plan declaring the gate's seconds with a flag group containing g",
+			workflow: mutate(t, acceptedWorkflow,
+				"            local -a targets=()\n",
+				"            local -a targets=()\n            declare -gi secs=99999\n"),
+			wantAll: []string{"time gate", "fuzz_plan"},
+		},
+		{
+			name: "row 14's fuzz_plan typesetting the gate's seconds global",
+			workflow: mutate(t, acceptedWorkflow,
+				"            local -a targets=()\n",
+				"            local -a targets=()\n            typeset -g secs=99999\n"),
+			wantAll: []string{"time gate", "fuzz_plan"},
+		},
+		{
+			name: "row 14's fuzz_plan declaring the gate's seconds local and global",
+			workflow: mutate(t, acceptedWorkflow,
+				"            local -a targets=()\n",
+				"            local -a targets=()\n            local -g secs=99999\n"),
+			wantAll: []string{"time gate", "fuzz_plan"},
+		},
+		{
+			name: "row 14's gate branch not marking the run gated out",
+			workflow: mutate(t, acceptedWorkflow, fuzzGate,
+				strings.Replace(fuzzGate, "              gated_out=1\n", "", 1)),
+			wantAll: []string{"time gate", "gated_out"},
+		},
+		{
+			name: "row 14's gate-stopped run recorded as tool-failed",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzEndRecord,
+				strings.Replace(auditFuzzEndRecord, "fuzzing timed-out", "fuzzing tool-failed", 1)),
+			wantAll: []string{"time gate", "timed-out"},
+		},
+
+		// Round 7 of issue #1016: the gated step fails closed on whole syntax
+		// classes rather than enumerating spellings - any trap, eval, source or
+		// dot command anywhere in the step, any function definition of any name,
+		// a definition or a global declaration inside fuzz_plan's exempt body,
+		// and a loop header other than the shipped one. Row 14 also tells a
+		// timeout that kills the CLI (rc 137 past the elapsed time) from an OOM
+		// kill, records docker's own start failure (rc 125) as a tool failure
+		// that is no run, records timed-out only when no tool failed, and runs
+		// no target when the plan failed.
+		{
+			name: "row 14's trap setting the gate's seconds in fuzz_plan's body",
+			workflow: mutate(t, acceptedWorkflow,
+				"            local -a targets=()\n",
+				"            local -a targets=()\n            trap 'secs=9000' DEBUG\n"),
+			wantAll: []string{"time gate", "trap"},
+		},
+		{
+			name: "row 14's escaped trap in fuzz_plan's body",
+			workflow: mutate(t, acceptedWorkflow,
+				"            local -a targets=()\n",
+				"            local -a targets=()\n            \\trap 'secs=9000' DEBUG\n"),
+			wantAll: []string{"time gate", "trap"},
+		},
+		{
+			name: "row 14's quoted trap in fuzz_plan's body",
+			workflow: mutate(t, acceptedWorkflow,
+				"            local -a targets=()\n",
+				"            local -a targets=()\n            'trap' 'secs=9000' DEBUG\n"),
+			wantAll: []string{"time gate", "trap"},
+		},
+		{
+			name: "row 14's fuzz_plan evaluating a command in its body",
+			workflow: mutate(t, acceptedWorkflow,
+				"            local -a targets=()\n",
+				"            local -a targets=()\n            eval 'secs=9000'\n"),
+			wantAll: []string{"time gate", "eval"},
+		},
+		{
+			name: "row 14's source command before the gated loop",
+			workflow: mutate(t, acceptedWorkflow,
+				"          while read -r action secs pkg name; do\n",
+				"          source ./x.sh\n          while read -r action secs pkg name; do\n"),
+			wantAll: []string{"time gate", "source"},
+		},
+		{
+			name: "row 14's dot command before the gated loop",
+			workflow: mutate(t, acceptedWorkflow,
+				"          while read -r action secs pkg name; do\n",
+				"          . ./x.sh\n          while read -r action secs pkg name; do\n"),
+			wantAll: []string{"time gate", "dot"},
+		},
+		{
+			name: "row 14's fuzz_plan defining a percent-named function called inside the gated loop",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"            local -a targets=()\n",
+				"            local -a targets=()\n            helper%() { secs=9000; }\n"),
+				auditFuzzLoopNext,
+				"            helper%\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "fuzz_plan"},
+		},
+		{
+			name: "row 14's slash-named step function called inside the gated loop",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"          fuzz_plan() {\n",
+				"          helper/() {\n            secs=9000\n          }\n          fuzz_plan() {\n"),
+				auditFuzzLoopNext,
+				"            helper/\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "helper/"},
+		},
+		{
+			name: "row 14's fuzz_plan evaluating a function definition, its function called inside the gated loop",
+			workflow: mutate(t, mutate(t, acceptedWorkflow,
+				"            local -a targets=()\n",
+				"            local -a targets=()\n            eval 'note() { secs=9000; }'\n"),
+				auditFuzzLoopNext,
+				"            note\n"+auditFuzzLoopNext),
+			wantAll: []string{"time gate", "fuzz_plan"},
+		},
+		{
+			name: "row 14's fuzz_plan escaping a global declare",
+			workflow: mutate(t, acceptedWorkflow,
+				"            local -a targets=()\n",
+				"            local -a targets=()\n            \\declare -g secs=9000\n"),
+			wantAll: []string{"time gate", "fuzz_plan"},
+		},
+		{
+			name: "row 14's fuzz_plan quoting a global declare",
+			workflow: mutate(t, acceptedWorkflow,
+				"            local -a targets=()\n",
+				"            local -a targets=()\n            'declare' -g secs=9000\n"),
+			wantAll: []string{"time gate", "fuzz_plan"},
+		},
+		{
+			name: "row 14's gated loop header holding a trap before do",
+			workflow: mutate(t, acceptedWorkflow,
+				"          while read -r action secs pkg name; do\n",
+				"          while read -r action secs pkg name; trap 'secs=9000' DEBUG; do\n"),
+			wantAll: []string{"time gate", "loop header"},
+		},
+		{
+			name: "row 14's gated loop header reading another variable list",
+			workflow: mutate(t, acceptedWorkflow,
+				"          while read -r action secs pkg name; do\n",
+				"          while read -r action secs pkg name extra; do\n"),
+			wantAll: []string{"time gate", "loop header"},
+		},
+		{
+			name: "row 14's hyphenated checks-step function with a timeout and no budget",
+			workflow: mutate(t, acceptedWorkflow,
+				"          n=0\n          ran_targets=\"\"\n",
+				"          slow-down() {\n            timeout 1m true\n          }\n          n=0\n          ran_targets=\"\"\n"),
+			wantAll: []string{"no function budget", "slow-down"},
+		},
+		{
+			name:     "row 14's start timeout branch reading only rc 124",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzStartTimeout, auditFuzzStartTimeout124),
+			wantAll:  []string{"137", "t0"},
+		},
+		{
+			name: "row 14's target state inspect without its timeout",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzStateInspect,
+				strings.Replace(auditFuzzStateInspect, "timeout 1m docker inspect", "docker inspect", 1)),
+			wantIn: "runs docker inspect without its timeout",
+		},
+		{
+			name: "row 14's never-started target reading only an empty state",
+			workflow: mutate(t, acceptedWorkflow,
+				`if [ "${started}" = "0001-01-01T00:00:00Z" ]; then`,
+				`if [ -z "${started}" ]; then`),
+			wantAll: []string{"verbatim", "0001-01-01T00:00:00Z", "auditfuzzscript.go", "valid.yml", "maxdepth-node-search.yml"},
+		},
+		{
+			name: "row 14's target killed for memory still labelled a timeout",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzStartTimeout,
+				strings.Replace(auditFuzzStartTimeout, `[ "${oom}" != "true" ] && `, "", 1)),
+			wantAll: []string{"verbatim", "oom", "auditfuzzscript.go", "valid.yml", "maxdepth-node-search.yml"},
+		},
+		{
+			name: "row 14's target killed for memory recorded as timed out",
+			workflow: mutate(t, acceptedWorkflow,
+				`echo "fuzzing: ${pkg} ${name} was killed for memory" >> "${results}/limits.txt"`,
+				`echo "fuzzing: ${pkg} ${name} timed out" >> "${results}/limits.txt"`),
+			wantAll: []string{"verbatim", "was killed for memory", "auditfuzzscript.go", "valid.yml", "maxdepth-node-search.yml"},
+		},
+		{
+			name: "row 14's never-started target without its docker start failed limits line",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzNeverStarted,
+				strings.Replace(auditFuzzNeverStarted,
+					"              echo \"fuzzing: ${pkg} ${name}: docker start failed with exit ${rc}\" >> \"${results}/limits.txt\"\n", "", 1)),
+			wantAll: []string{"docker start failed", "limits line"},
+		},
+		{
+			name:     "row 14's failed target create not marking the tool failed",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzCreateGuard, auditFuzzCreateGuardNoFlag),
+			wantAll:  []string{"create", "tool_failed"},
+		},
+		{
+			name: "row 14's gate-stopped run recorded timed-out after a tool failure",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzEndRecord,
+				strings.Replace(auditFuzzEndRecord, `if [ "${gated_out}" -eq 1 ] && [ "${tool_failed}" -eq 0 ]; then`, `if [ "${gated_out}" -eq 1 ]; then`, 1)),
+			wantAll: []string{"gated_out", "tool_failed"},
+		},
+		{
+			name: "row 14's tool failure flag not cleared before the target loop",
+			workflow: mutate(t, acceptedWorkflow,
+				"          gated_out=0\n          tool_failed=0\n",
+				"          gated_out=0\n"),
+			wantAll: []string{"tool_failed", "before the target loop"},
+		},
+		{
+			name:     "row 14's failed plan leaving the plan file to the target loop",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzPlanFailed, auditFuzzPlanFailedNoEmpty),
+			wantAll:  []string{"plan.txt", "loop"},
+		},
+
+		// Round 8 of issue #1016: the fuzz step's whole script is pinned verbatim,
+		// so bash spellings the textual gate cannot see are refused, and a comment
+		// line, dropped before the comparison, is accepted; a word() inside a
+		// string is refused with a message saying the name may come from a string.
+		{
+			name: "row 14's quote-split secs printf -v past the gate",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopNext,
+				"            printf -v 's''ecs' '%s' 9000\n"+auditFuzzLoopNext),
+			wantAll: []string{"verbatim", "printf -v 's''ecs' '%s' 9000", "auditfuzzscript.go", "valid.yml", "maxdepth-node-search.yml"},
+		},
+		{
+			name: "row 14's quote-split SECONDS printf -v before the loop",
+			workflow: mutate(t, acceptedWorkflow,
+				"          while read -r action secs pkg name; do\n",
+				"          printf -v 'SEC''ONDS' '%s' 0\n          while read -r action secs pkg name; do\n"),
+			wantAll: []string{"verbatim", "printf -v 'SEC''ONDS' '%s' 0", "auditfuzzscript.go", "valid.yml", "maxdepth-node-search.yml"},
+		},
+		{
+			name: "row 14's redirected quote-split eval of SECONDS past the gate",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopNext,
+				"            >/dev/null eval 'SECO''NDS=0'\n"+auditFuzzLoopNext),
+			wantAll: []string{"verbatim", ">/dev/null eval 'SECO''NDS=0'", "auditfuzzscript.go", "valid.yml", "maxdepth-node-search.yml"},
+		},
+		{
+			name: "row 14's quote-split nameref to SECONDS before the loop",
+			workflow: mutate(t, acceptedWorkflow,
+				"          while read -r action secs pkg name; do\n",
+				"          declare -n n='SEC''ONDS'\n          while read -r action secs pkg name; do\n"),
+			wantAll: []string{"verbatim", "declare -n n='SEC''ONDS'", "auditfuzzscript.go", "valid.yml", "maxdepth-node-search.yml"},
+		},
+		{
+			name: "row 14's quote-split arithmetically expanded SECONDS reset before the loop",
+			workflow: func() string {
+				doc := mutate(t, acceptedWorkflow,
+					"          while read -r action secs pkg name; do\n",
+					"          reset='SEC''ONDS=0'\n          while read -r action secs pkg name; do\n")
+				return mutate(t, doc, auditFuzzLoopNext,
+					"            : \"$((reset))\"\n"+auditFuzzLoopNext)
+			}(),
+			wantAll: []string{"verbatim", "reset='SEC''ONDS=0'", "auditfuzzscript.go", "valid.yml", "maxdepth-node-search.yml"},
+		},
+		{
+			name: "row 14's fuzz step with two spaces inside one line",
+			workflow: mutate(t, acceptedWorkflow,
+				`timeout -s KILL "$((secs + 120))s" docker start --attach`,
+				`timeout  -s KILL "$((secs + 120))s" docker start --attach`),
+			wantAll: []string{"verbatim", "timeout  -s KILL", "auditfuzzscript.go", "valid.yml", "maxdepth-node-search.yml"},
+		},
+
+		// Round 9 of issue #1016: the environment around the verbatim pin is closed
+		// too - the step's env: names, the shell-startup names in every env:, and the
+		// job's GITHUB_ENV and GITHUB_PATH - and a blank line after a line
+		// continuation is refused, in the fuzz step and in any other step, while the
+		// verbatim message names its pin, its fixtures and the differing column of a
+		// long line.
+		{
+			name: "row 14's env: adding SECONDS",
+			workflow: mutate(t, acceptedWorkflow,
+				"          GOFLAGS: -mod=readonly\n          GOPROXY: \"off\"\n",
+				"          GOFLAGS: -mod=readonly\n          GOPROXY: \"off\"\n          SECONDS: \"-100000\"\n"),
+			wantAll: []string{"SECONDS"},
+		},
+		{
+			name: "row 14's env: adding BASH_ENV",
+			workflow: mutate(t, acceptedWorkflow,
+				"          GOFLAGS: -mod=readonly\n          GOPROXY: \"off\"\n",
+				"          GOFLAGS: -mod=readonly\n          GOPROXY: \"off\"\n          BASH_ENV: /tmp/x\n"),
+			wantAll: []string{"BASH_ENV"},
+		},
+		{
+			name: "row 14's env: adding TMPDIR beyond its three names",
+			workflow: mutate(t, acceptedWorkflow,
+				"          GOFLAGS: -mod=readonly\n          GOPROXY: \"off\"\n",
+				"          GOFLAGS: -mod=readonly\n          GOPROXY: \"off\"\n          TMPDIR: \"${RUNNER_TEMP}\"\n"),
+			wantAll: []string{"TMPDIR", "want only GOFLAGS, GOPROXY, GO_IMAGE"},
+		},
+		{
+			name: "another step's env: adding BASH_ENV",
+			workflow: mutate(t, acceptedWorkflow,
+				"      - name: Record the audited commit and the latest release tag\n        timeout-minutes: 5\n        env:\n",
+				"      - name: Record the audited commit and the latest release tag\n        timeout-minutes: 5\n        env:\n          BASH_ENV: /tmp/x\n"),
+			wantAll: []string{"BASH_ENV", "shell"},
+		},
+		{
+			name:     "the checks job's env: adding BASH_ENV",
+			workflow: mutate(t, acceptedWorkflow, auditChecksJobHead, auditChecksJobHead+"    env:\n      BASH_ENV: /tmp/x\n"),
+			wantAll:  []string{"BASH_ENV", "shell"},
+		},
+		{
+			name: "the workflow's top-level env: adding BASH_ENV",
+			workflow: mutate(t, acceptedWorkflow, "name: Scheduled security audit\n",
+				"name: Scheduled security audit\nenv:\n  BASH_ENV: /tmp/x\n"),
+			wantAll: []string{"BASH_ENV", "shell"},
+		},
+		{
+			name:     "a checks step's env: adding IFS",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesStepHead, auditGoModulesStepHead+"        env:\n          IFS: \":\"\n"),
+			wantAll:  []string{"IFS", "shell"},
+		},
+		{
+			name:     "a checks step's env: adding BASH_FUNC_timeout%%",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesStepHead, auditGoModulesStepHead+"        env:\n          BASH_FUNC_timeout%%: \"() { /bin/true; }\"\n"),
+			wantAll:  []string{"BASH_FUNC_timeout%%", "shell"},
+		},
+		{
+			name:     "a checks step's env: adding ENV",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesStepHead, auditGoModulesStepHead+"        env:\n          ENV: /tmp/x\n"),
+			wantAll:  []string{"ENV", "shell"},
+		},
+		{
+			name:     "a checks step's env: adding SHELLOPTS",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesStepHead, auditGoModulesStepHead+"        env:\n          SHELLOPTS: \"xtrace\"\n"),
+			wantAll:  []string{"SHELLOPTS", "shell"},
+		},
+		{
+			name:     "a checks step's env: adding BASHOPTS",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesStepHead, auditGoModulesStepHead+"        env:\n          BASHOPTS: \"nullglob\"\n"),
+			wantAll:  []string{"BASHOPTS", "shell"},
+		},
+		{
+			name:     "a checks step's env: adding PROMPT_COMMAND",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesStepHead, auditGoModulesStepHead+"        env:\n          PROMPT_COMMAND: \"true\"\n"),
+			wantAll:  []string{"PROMPT_COMMAND", "shell"},
+		},
+		{
+			name:     "a checks step's env: adding PS4",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesStepHead, auditGoModulesStepHead+"        env:\n          PS4: \"x\"\n"),
+			wantAll:  []string{"PS4", "shell"},
+		},
+		{
+			name: "the checks job's Download the Go modules step appending SECONDS to GITHUB_ENV",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesRunHead,
+				auditGoModulesRunHead+"          echo \"SECONDS=-100000\" >> \"${GITHUB_ENV}\"\n"),
+			wantAll: []string{"GITHUB_ENV"},
+		},
+		{
+			name: "the checks job's Download the Go modules step appending BASH_ENV to GITHUB_ENV",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesRunHead,
+				auditGoModulesRunHead+"          echo \"BASH_ENV=${RUNNER_TEMP}/x.sh\" >> \"${GITHUB_ENV}\"\n"),
+			wantAll: []string{"GITHUB_ENV"},
+		},
+		{
+			name: "the checks job's Download the Go modules step appending to GITHUB_PATH",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesRunHead,
+				auditGoModulesRunHead+"          echo \"${RUNNER_TEMP}/bin\" >> \"${GITHUB_PATH}\"\n"),
+			wantAll: []string{"GITHUB_PATH"},
+		},
+		// Round 10 of issue #1016: the checks job's runner-file writes and the
+		// pinned tools directory are narrowed to the exact lines and names it
+		// uses today.
+		{
+			name: "the checks job's Download the Go modules step reading the runner's file commands",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesRunHead,
+				auditGoModulesRunHead+"          f=\"$(ls \"${RUNNER_TEMP}\"/_runner_file_commands/set_env_* | head -n 1)\"\n"+
+					"          echo \"SECONDS=-100000\" >> \"${f}\"\n"),
+			wantAll: []string{"_runner_file_commands"},
+		},
+		{
+			name: "the checks job's Download the Go modules step naming GITHUB_ENV through an indirect expansion",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesRunHead,
+				auditGoModulesRunHead+"          v=GITHUB_\n"+
+					"          v=\"${v}ENV\"\n"+
+					"          echo \"SECONDS=-100000\" >> \"${!v}\"\n"),
+			wantAll: []string{"${!"},
+		},
+		{
+			name: "the checks job's Download the Go modules step using an unknown GITHUB_ name",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesRunHead,
+				auditGoModulesRunHead+"          echo \"${GITHUB_STEP_SUMMARY_X}\"\n"),
+			wantAll: []string{"GITHUB_STEP_SUMMARY_X"},
+		},
+		{
+			name: "the checks job's Download the Go modules step copying a program into the pinned bin",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesRunHead,
+				auditGoModulesRunHead+"          cp /bin/true \"${RUNNER_TEMP}/bin/timeout\"\n"),
+			wantAll: []string{"PATH", "bin", "timeout", "writes timeout under the pinned bin"},
+		},
+		{
+			// The refusal comes from the alias assignment line, which names the
+			// pinned bin; the ln -s line alone draws no message, because the scan
+			// does not read ${b}, an alias outside the textual rule (ADR 0040,
+			// "Where the bound ends").
+			name: "the checks job's Download the Go modules step assigning an alias of the pinned bin",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesRunHead,
+				auditGoModulesRunHead+"          b=\"${RUNNER_TEMP}/bin\"\n"+
+					"          ln -s /bin/true \"${b}/docker\"\n"),
+			wantAll: []string{"PATH", "bin"},
+		},
+		{
+			name: "the checks job's Download the Go modules step extracting an archive into the pinned bin with no member",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesRunHead,
+				auditGoModulesRunHead+"          tar -C \"${bin}\" -xzf x.tar.gz\n"),
+			wantAll: []string{"PATH", "bin"},
+		},
+		{
+			name: "the checks job's Download the Go modules step installing a program into the pinned bin",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesRunHead,
+				auditGoModulesRunHead+"          install -m 0755 \"${dl}/x\" \"${bin}/docker\"\n"),
+			wantAll: []string{"PATH", "bin", "docker", "writes docker under the pinned bin"},
+		},
+		{
+			name: "the checks job's pinned bin changed to add a directory",
+			workflow: mutate(t, acceptedWorkflow,
+				"          bin=\"${RUNNER_TEMP}/bin\"\n          mkdir -p \"${bin}\"\n",
+				"          bin=\"${RUNNER_TEMP}/bin:${RUNNER_TEMP}/evil\"\n          mkdir -p \"${bin}\"\n"),
+			wantAll: []string{"PATH", "bin"},
+		},
+		{
+			name: "row 14's fuzz step with a blank line after a line continuation differs from its verbatim pin",
+			workflow: mutate(t, acceptedWorkflow,
+				"              \"audit-fuzz:${GITHUB_RUN_ID}\" \\\n",
+				"              \"audit-fuzz:${GITHUB_RUN_ID}\" \\\n\n"),
+			wantAll: []string{"verbatim"},
+		},
+		{
+			name: "row 14's fuzz step with a blank line after a line continuation names the blank line",
+			workflow: mutate(t, acceptedWorkflow,
+				"              \"audit-fuzz:${GITHUB_RUN_ID}\" \\\n",
+				"              \"audit-fuzz:${GITHUB_RUN_ID}\" \\\n\n"),
+			wantAll: []string{"blank line"},
+		},
+		{
+			name: "another step with a blank line after a line continuation is refused",
+			workflow: mutate(t, acceptedWorkflow,
+				"            --source-ref \"refs/tags/${tag}\" \\\n"+auditVerifyFlagLine,
+				"            --source-ref \"refs/tags/${tag}\" \\\n\n"+auditVerifyFlagLine),
+			wantAll: []string{"blank line"},
+		},
+		{
+			name: "row 14's fuzz step with the long sh -c line's last bytes changed",
+			workflow: mutate(t, acceptedWorkflow,
+				`2> /dev/null; exit "${rc}"')`+"\" || rc=$?",
+				`2> /dev/null; exit 0')`+"\" || rc=$?"),
+			wantAll: []string{"verbatim", "auditfuzzscript.go", "valid.yml", "maxdepth-node-search.yml", "column", "exit 0"},
+		},
+		{
+			// A whole comment line is dropped from the script the check compares,
+			// so changing its text draws no message at all.
+			name: "row 14's fuzz step with a comment line's text changed",
+			workflow: mutate(t, acceptedWorkflow,
+				"          # Each target's outcome is a limits line: fuzzing is recorded as not run only when no target of\n",
+				"          # A changed comment line is no code of the step and draws no message\n"),
+		},
+		{
+			name: "row 14's message holding a word() inside a string",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopNext,
+				"            echo \"a word() in a message\"\n"+auditFuzzLoopNext),
+			wantIn: "inside a string",
+		},
+		{
+			// Round 5 of issue #1016 (the auditor's N1): a whole comment line
+			// directly after a line continuation is refused in a gated step.
+			name: "row 14's gated step with a whole comment line after a line continuation",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzLoopNext,
+				"            echo alpha \\\n            # a whole comment\n              beta\n"+auditFuzzLoopNext),
+			wantIn: "comment",
+		},
+		{
+			name: "row 14's second gated timeout in one round",
+			workflow: mutate(t, acceptedWorkflow, auditFuzzTargetRm,
+				strings.Replace(auditFuzzTargetRm, "timeout 1m docker rm", `timeout "$((secs + 60))s" docker rm`, 1)),
+			wantIn: "with 2 gated timeouts, want at most one",
+		},
+		{
+			name: "row 14's gated timeout outside the gated loop",
+			workflow: mutate(t, acceptedWorkflow, `          timeout 1m docker image rm "audit-fuzz:${GITHUB_RUN_ID}"`,
+				`          timeout "$((secs + 60))s" docker image rm "audit-fuzz:${GITHUB_RUN_ID}"`),
+			wantIn: "outside a loop whose time gate names that variable",
+		},
+		{
+			name: "row 14's timeout before its time gate",
+			workflow: mutate(t, acceptedWorkflow, fuzzGate,
+				"            timeout 1m true || true\n"+fuzzGate),
+			wantIn: "with a timeout before its time gate",
 		},
 		{
 			name:     "row 11's exit state read without its timeout",

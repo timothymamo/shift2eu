@@ -917,14 +917,27 @@ jobs:
           fi
           echo "finished"
       # Row 14. Time-boxed fuzzing of the committed Fuzz* targets, found by reading the tracked *_test.go
-      # files outside testdata as text: nothing runs to list them. Each target fuzzes for 10 minutes in a
-      # container of its own, from the Go image pinned below by digest: no network, GOPROXY=off, a
-      # read-only root filesystem, no capability, no new privileges, an unprivileged user. Its inputs, the
-      # tree at the audited commit and the module cache, reach the image as row 13's do; its one tmpfs,
-      # /scratch, holds the copy of the tree go test writes crash inputs into, the build cache and the
-      # binaries go test builds and runs, so it is mounted exec. The crash inputs leave on stdout as a tar
-      # stream, and the log on stderr. At most three targets run, and none starts after the step's 25-minute
-      # budget; any other target is recorded in the limits.
+      # files outside testdata as text: nothing runs to list them. Each target fuzzes in a container of
+      # its own, from the Go image pinned below by digest: no network, GOPROXY=off, a read-only root
+      # filesystem, no capability, no new privileges, an unprivileged user. Its inputs, the tree at the
+      # audited commit and the module cache, reach the image as row 13's do; its one tmpfs, /scratch,
+      # holds the copy of the tree go test writes crash inputs into, the build cache and the binaries go
+      # test builds and runs, so it is mounted exec. The crash inputs leave on stdout as a tar stream, and
+      # the log on stderr.
+      # The shared budget (issue #1016, ADR 0040's amendment): the inline fuzz_plan shares 25 minutes of
+      # fuzzing, 1500 seconds, across the N targets of the expected shape, 1500/min(N, 5) seconds each,
+      # never under the floor of 300. Up to five targets all run; past five, five consecutive targets run,
+      # from the offset (run number * 5) mod N, so every target runs within N runs, and every other one is
+      # a limits line. Each plan line's action must be run or skip, and each run line is guarded before
+      # any arithmetic: seconds of 1 to 5 digits, the target's shape again (a skip line is only named in
+      # the limits, and the plan writes only targets of shaped.txt). A target starts only while
+      # SECONDS + 1 + secs + 480 < 2640: its
+      # 480 seconds are its create (120), its start's overhead past its fuzzing (120), its inspect (60),
+      # its kill (60), its rm (60) and the image's removal after the loop (60), and the 1 is SECONDS counting whole seconds,
+      # so the step's own last timeout fires by 2639 seconds, 61 under its 45 minutes, a margin for what
+      # no timeout counts; a target the gate stops is a limits line, never shortened to the time left, and
+      # a run whose every target the gate stopped is recorded timed-out. Its docker start runs under
+      # timeout -s KILL, so SIGKILL ends the CLI at the deadline and the kill stops the container.
       - name: Fuzz the committed Fuzz targets
         timeout-minutes: 45
         env:
@@ -1042,30 +1055,85 @@ jobs:
             exit 0
           fi
           timeout 30 docker rm "${staging}" > /dev/null || true
-          n=0
           while read -r pkg name; do
             if [[ ! "${name}" =~ ^Fuzz[A-Z0-9_][A-Za-z0-9_]*$ ]] || [[ ! "${pkg}" =~ ^[A-Za-z0-9_][A-Za-z0-9_./-]*$ ]] || [[ "${pkg}" == *..* ]]; then
               echo "fuzzing: a target of an unexpected shape was not run" >> "${results}/limits.txt"
               continue
             fi
+            printf '%s %s\n' "${pkg}" "${name}"
+          done < "${out}/targets.txt" > "${out}/shaped.txt"
+          fuzz_plan() {
+            local run="${1:-}" n m secs offset i
+            local -a targets=()
+            if [[ ! "${run}" =~ ^[0-9]{1,18}$ ]]; then
+              echo "fuzz_plan: the run number is no whole number" >&2
+              return 1
+            fi
+            mapfile -t targets
+            n="${#targets[@]}"
+            if [ "${n}" -eq 0 ]; then
+              return 0
+            fi
+            m="${n}"
+            if [ "${m}" -gt 5 ]; then
+              m=5
+            fi
+            secs=$((1500 / m))
+            offset=$(((10#${run} % n) * 5 % n))
+            i=0
+            while [ "${i}" -lt "${n}" ]; do
+              if [ "$(((i - offset + n) % n))" -lt "${m}" ]; then
+                printf 'run %s %s\n' "${secs}" "${targets[i]}"
+              else
+                printf 'skip %s\n' "${targets[i]}"
+              fi
+              i=$((i + 1))
+            done
+          }
+          rc=0
+          fuzz_plan "${GITHUB_RUN_NUMBER:-}" < "${out}/shaped.txt" > "${out}/plan.txt" 2> "${out}/plan.stderr" || rc=$?
+          echo "${rc}" > "${out}/plan.exit"
+          if [ "${rc}" -ne 0 ]; then
+            echo "fuzzing: the plan of the shared budget failed with exit ${rc}, so no target was run" >> "${results}/limits.txt"
+            : > "${out}/plan.txt"
+          fi
+          n=0
+          ran_targets=""
+          share_secs=0
+          gated_out=0
+          tool_failed=0
+          while read -r action secs pkg name; do
+            if [ "${action}" != "run" ] && [ "${action}" != "skip" ]; then
+              echo "fuzzing: a plan line of an unexpected action was not run" >> "${results}/limits.txt"
+              continue
+            fi
+            if [ "${action}" = "skip" ]; then
+              name="${pkg}"
+              pkg="${secs}"
+              echo "fuzzing: ${pkg} ${name} not run this run, left out by the rotation of the shared budget across more than five targets" >> "${results}/limits.txt"
+              continue
+            fi
+            if [[ ! "${secs}" =~ ^[0-9]{1,5}$ ]] || [[ "${secs}" == 0* ]] || [[ ! "${name}" =~ ^Fuzz[A-Z0-9_][A-Za-z0-9_]*$ ]] || [[ ! "${pkg}" =~ ^[A-Za-z0-9_][A-Za-z0-9_./-]*$ ]] || [[ "${pkg}" == *..* ]]; then
+              echo "fuzzing: a plan line of an unexpected shape was not run" >> "${results}/limits.txt"
+              continue
+            fi
+            # The loop's time gate: a target starts only when its fuzzing and the 480 seconds of its
+            # timeouts and the image's removal end 60 seconds under the step's timeout, and the targets
+            # it did not reach are recorded.
+            if [ "$((SECONDS + 1 + secs + 480))" -ge 2640 ]; then
+              gated_out=1
+              echo "fuzzing: the step's 45 minutes ran out before ${pkg} ${name}" >> "${results}/limits.txt"
+              continue
+            fi
             n=$((n + 1))
-            if [ "${n}" -gt 3 ]; then
-              echo "fuzzing: ${pkg} ${name} not run, over the budget of three targets" >> "${results}/limits.txt"
-              continue
-            fi
-            # The loop's budget: no target's fuzzing starts after 25 minutes of the step, so the last one
-            # ends within the step and the targets it did not reach are recorded.
-            if [ "${SECONDS}" -ge 1500 ]; then
-              echo "fuzzing: the budget of 25 minutes ran out before ${pkg} ${name}" >> "${results}/limits.txt"
-              continue
-            fi
             rc=0
             cid="$(timeout 2m docker create --read-only --network none --cap-drop ALL --security-opt no-new-privileges --memory 10g --pids-limit 512 --user 65534:65534 \
               --tmpfs /scratch:rw,exec,nosuid,size=4g,mode=1777 \
               --env GOFLAGS --env GOPROXY --env GOTOOLCHAIN=local --env GOMODCACHE=/modcache --env GOCACHE=/scratch/go-build \
               --env GOTMPDIR=/scratch --env TMPDIR=/scratch --env HOME=/scratch --env FUZZ_PKG="${pkg}" --env FUZZ_NAME="${name}" \
+              --env FUZZ_TIME="${secs}s" \
               "audit-fuzz:${GITHUB_RUN_ID}" \
-              sh -c 'cp -R /src /scratch/src && cd /scratch/src && go test -run "^$" -fuzz "^${FUZZ_NAME}\$" -fuzztime 10m "./${FUZZ_PKG}" >&2; rc=$?; tar -C /scratch/src -cf - "${FUZZ_PKG}/testdata/fuzz" 2> /dev/null; exit "${rc}"')" || rc=$?
+              sh -c 'cp -R /src /scratch/src && cd /scratch/src && go test -run "^$" -fuzz "^${FUZZ_NAME}\$" -fuzztime "${FUZZ_TIME}" "./${FUZZ_PKG}" >&2; rc=$?; tar -C /scratch/src -cf - "${FUZZ_PKG}/testdata/fuzz" 2> /dev/null; exit "${rc}"')" || rc=$?
             echo "${rc}" > "${out}/targets/${n}-${name}.create.exit"
             if [ "${rc}" -eq 124 ]; then
               echo "fuzzing: the create for ${pkg} ${name} timed out after 2 minutes" >> "${results}/limits.txt"
@@ -1073,23 +1141,53 @@ jobs:
               echo "fuzzing: the create for ${pkg} ${name} failed with exit ${rc}" >> "${results}/limits.txt"
             fi
             if [ "${rc}" -ne 0 ]; then
+              tool_failed=1
               continue
             fi
             rc=0
-            timeout 12m docker start --attach "${cid}" > "${out}/targets/${n}-${name}.tar" 2> "${out}/targets/${n}-${name}.log" < /dev/null || rc=$?
+            t0="${SECONDS}"
+            timeout -s KILL "$((secs + 120))s" docker start --attach "${cid}" > "${out}/targets/${n}-${name}.tar" 2> "${out}/targets/${n}-${name}.log" < /dev/null || rc=$?
+            elapsed=$((SECONDS - t0))
             echo "${rc}" > "${out}/targets/${n}-${name}.exit"
-            ran_any=1
-            if [ "${rc}" -eq 124 ]; then
+            timeout 1m docker inspect --format '{{.State.StartedAt}} {{.State.OOMKilled}}' "${cid}" > "${out}/targets/${n}-${name}.state" 2>/dev/null || true
+            started=""
+            oom=""
+            read -r started oom < "${out}/targets/${n}-${name}.state" || true
+            if [ "${started}" = "0001-01-01T00:00:00Z" ]; then
+              echo "fuzzing: ${pkg} ${name}: docker start failed with exit ${rc}" >> "${results}/limits.txt"
+              tool_failed=1
+            else
+              ran_any=1
+              ran_targets="${ran_targets} ${pkg} ${name} (${secs} seconds);"
+              share_secs="${secs}"
+              if [ -z "${started}" ]; then
+                echo "fuzzing: ${pkg} ${name}: its state could not be read, exit ${rc}" >> "${results}/limits.txt"
+              fi
+              if [ "${oom}" = "true" ]; then
+                echo "fuzzing: ${pkg} ${name} was killed for memory" >> "${results}/limits.txt"
+              fi
+              if [ "${oom}" != "true" ] && [ -n "${started}" ] && [ "${rc}" -eq 137 ] && [ "${elapsed}" -lt "$(( ${secs} + 120 ))" ]; then
+                echo "fuzzing: ${pkg} ${name} was killed (exit 137) before its deadline" >> "${results}/limits.txt"
+              fi
+            fi
+            if [ "${oom}" != "true" ] && { [ "${rc}" -eq 124 ] || { [ "${started}" != "" ] && [ "${started}" != "0001-01-01T00:00:00Z" ] && [ "${rc}" -eq 137 ] && [ "${elapsed}" -ge "$((secs + 120))" ]; }; }; then
               timeout 1m docker kill "${cid}" > /dev/null 2>&1 || true
-              echo "fuzzing: ${pkg} ${name} timed out after 12 minutes" >> "${results}/limits.txt"
+              echo "fuzzing: ${pkg} ${name} timed out after its ${secs} seconds of fuzzing and 120 more" >> "${results}/limits.txt"
             fi
             timeout 1m docker rm -f "${cid}" > /dev/null || true
-          done < "${out}/targets.txt"
+          done < "${out}/plan.txt"
           timeout 1m docker image rm "audit-fuzz:${GITHUB_RUN_ID}" > /dev/null || true
+          if [ -n "${ran_targets}" ]; then
+            echo "fuzzing: the 25-minute budget was shared, ${share_secs} seconds a target (1500 / min(N, 5)), across the targets that ran:${ran_targets}" >> "${results}/limits.txt"
+          fi
           # Each target's outcome is a limits line: fuzzing is recorded as not run only when no target of
           # the loop ran at all.
           if [ "${ran_any}" -eq 0 ]; then
-            echo "fuzzing tool-failed" >> "${results}/not-run.txt"
+            if [ "${gated_out}" -eq 1 ] && [ "${tool_failed}" -eq 0 ]; then
+              echo "fuzzing timed-out" >> "${results}/not-run.txt"
+            else
+              echo "fuzzing tool-failed" >> "${results}/not-run.txt"
+            fi
           fi
           echo "finished"
       # Row 15. Supply-chain reads: the workflows' action pins and permissions from the checkout, as
