@@ -1056,6 +1056,13 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		"cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && make $TARGET",
 		`cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && make -f x.mk "$T"`,
 		"cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && $'ls'",
+		// The round 8 rows on issue #1032: the reviewer's finding that the narrowed `$'`/`$"` tail needs a literal
+		// closing quote and misses a quote an expansion supplies before a re-parse. The outer shell keeps the `$'`
+		// literal inside the double quotes or the single-quoted eval string, `${q}` adds the closing quote, and the
+		// inner shell parses `$'...'`.
+		`q="'"; bash -c "$'ma${q}ke vm-delete"`,
+		`q="'"; bash -c "$'gi${q}t push origin HEAD"`,
+		`q='"'; eval '$"git'${q} push`,
 		"cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && {ls,}",
 		// The audit's round 2 rows on issue #1032: the narrowed command-word and make patterns must still refuse
 		// these writes - a push or a make behind the reserved words `time`, `coproc` and `function`, a make target

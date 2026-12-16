@@ -1375,6 +1375,13 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		`awk 'BEGIN{print ENVIRON["HOME"]}'`,
 		"cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && go test ./test/architecture/ -toolexec=/tmp/x -count=1",
 		"cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && $'ls'",
+		// The round 8 rows on issue #1032: the reviewer's finding that the narrowed `$'`/`$"` tail needs a literal
+		// closing quote and misses a quote an expansion supplies before a re-parse. The outer shell keeps the `$'`
+		// literal inside the double quotes or the single-quoted eval string, `${q}` adds the closing quote, and the
+		// inner shell parses `$'env'`.
+		`q="'"; bash -c "$'env${q}"`,
+		`q="'"; eval "$'env${q}"`,
+		`q='"'; eval '$"env'${q}`,
 		"cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && {ls,}",
 		// The audit's round 2 rows on issue #1032: the narrowed ANSI-C quote tail and the narrowed `(` anchor must
 		// still refuse a printer built out of an ANSI-C quote behind the reserved words `time`, `coproc` and
