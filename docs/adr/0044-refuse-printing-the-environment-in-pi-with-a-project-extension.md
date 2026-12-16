@@ -3053,7 +3053,8 @@ overflow, below) are appended to each list.
   - the `(` anchor counts `(` as the start of a command only after a character that is not a letter, a digit or
     `_`, after a reserved word (`if`, `then`, `else`, `elif`, `fi`, `do`, `done`, `while`, `until`, `for`,
     `case`, `esac`, `in`, `select`, `function`, `time`, `coproc`), after `time` with one to four options, or
-    after `coproc NAME` or `function NAME` (up to 512 characters of name), or after a backslash-newline earlier
+    after `coproc NAME` or `function NAME` (a name of up to 512 characters, read up to a space, a tab, a newline
+    or a separator: `[^ \t\n;&|()<>`]{1,512}`), or after a backslash-newline earlier
     on the same logical line (`\\\n[^\n;&|()<>`]{0,512}` just before the `(`). Bash removes a backslash-newline
     before it reads words, so `ti\`+newline+`me(`, `i\`+newline+`f(`, `fun\`+newline+`ction f(`,
     `function \`+newline+`f(` and `function ff\`+newline+`ff(` are `time(`, `if(`, `function f(` and
@@ -3063,12 +3064,18 @@ overflow, below) are appended to each list.
     by the continuation overflow below, whatever follows, so a `(` after a continuation is caught at any
     distance. Awk's `length($0)` and the regex's `^(` hold no continuation
     and are text, not a subshell. A subshell, a function body still open a command: `({env,})`, `x; ($'env')`,
-    `f() ({env,})`, `function f ({env,})` and `coproc c ({env,})` stay refused.
+    `f() ({env,})`, `function f ({env,})` and `coproc c ({env,})` stay refused. The name class names bash's
+    blanks rather than `\s`: JavaScript's `\s`, which the extension runs, is wider than bash's blanks (it also
+    matches `\v`, `\f`, `\r`, U+00A0, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F, U+3000 and U+FEFF), and
+    bash takes every one of those as a character of the word, so `function a`+`\v`+`b({print,}env); a`+`\v`+`b`
+    defines and runs a function whose name a `\s` class would have ended early, leaving the `(` unanchored. Go's
+    RE2 `\s` is narrower (`[\t\n\f\r ]`), so the Go tests see `\v` and U+00A0 as the extension does only with
+    this class.
   - a `coproc` or `function` name past the anchor's 512-character bound has an overflow pattern of its own,
-    `\b(coproc|function)[ \t]+[^\s;&|()<>`]{513}`, added at the end of both lists (`patterns[87]`,
+    `\b(coproc|function)[ \t]+[^ \t\n;&|()<>`]{513}`, added at the end of both lists (`patterns[87]`,
     `reviewerPatterns[25]`) so that no earlier index moves: `function <600 a>($'\x65nv')` and
     `coproc <600 a>($'\x67it' push)` stay refused, as the 512-character overflow rows of `systemctl`, `git`, `gh`
-    and `make` refuse a segment the bounded pattern cannot read whole. It reads an unbroken name: a name a
+    and `make` refuse a segment the bounded pattern cannot read whole. It reads a name up to a space, a tab, a newline or a separator, as the arm does: a name a
     backslash-newline splits, or a run of more than 512 characters after a continuation, is the continuation
     arm's or the continuation overflow's. Neither overflow is anchored to a command's start, so both refuse text
     too (below).
