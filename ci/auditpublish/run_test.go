@@ -1040,11 +1040,14 @@ const (
 	fixtureCommit = "0123456789abcdef0123456789abcdef01234567"
 
 	// The SHAs the Git data API answers a report publication with: each one
-	// distinct, as the library's own tests pin them.
-	fixtureBaseTreeSHA = "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0"
-	fixtureBlobSHA     = "b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0"
-	fixtureTreeSHA     = "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
-	fixtureReportSHA   = "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0"
+	// distinct, as the library's own tests pin them. fixtureBaseCommitSHA is
+	// main's head as the publish run reads it: the report commit's parent and
+	// the base of both compares.
+	fixtureBaseTreeSHA   = "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0"
+	fixtureBlobSHA       = "b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0"
+	fixtureTreeSHA       = "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+	fixtureReportSHA     = "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0"
+	fixtureBaseCommitSHA = "f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0"
 
 	// fixtureTag and fixtureDigest are the result's release and image.
 	fixtureTag    = "v0.12.0"
@@ -1272,7 +1275,8 @@ func imageAnswers(t *testing.T) []fakeAnswer {
 }
 
 // publishAnswers returns the publish subcommand's answers: the release, the
-// issues' one page, the advisory listing's one page and the report's writes.
+// issues' one page, the advisory listing's one page and the report's calls in
+// the order the report publication makes them, parented on main's head.
 func publishAnswers() []fakeAnswer {
 	return []fakeAnswer{
 		{Method: "GET", Endpoint: fixtureRepoPrefix + "/releases/tags/" + fixtureTag, Status: 200, Body: map[string]string{"tag_name": fixtureTag}},
@@ -1282,22 +1286,42 @@ func publishAnswers() []fakeAnswer {
 		{Method: "GET", Endpoint: fixtureRepoPrefix + "/git/ref/heads/" + fixtureBranch, Status: 404, Body: map[string]string{"message": "Not Found"}},
 		{
 			Method:   "GET",
-			Endpoint: fixtureRepoPrefix + "/git/commits/" + fixtureCommit,
+			Endpoint: fixtureRepoPrefix + "/git/ref/heads/main",
 			Status:   200,
-			Body:     map[string]any{"sha": fixtureCommit, "tree": map[string]string{"sha": fixtureBaseTreeSHA}},
+			Body: map[string]any{
+				"ref":    "refs/heads/main",
+				"object": map[string]string{"type": "commit", "sha": fixtureBaseCommitSHA},
+			},
 		},
-		{Method: "POST", Endpoint: fixtureRepoPrefix + "/git/blobs", Status: 201, Body: map[string]string{"sha": fixtureBlobSHA}},
-		{Method: "POST", Endpoint: fixtureRepoPrefix + "/git/trees", Status: 201, Body: map[string]string{"sha": fixtureTreeSHA}},
-		{Method: "POST", Endpoint: fixtureRepoPrefix + "/git/commits", Status: 201, Body: map[string]string{"sha": fixtureReportSHA}},
 		{
 			Method:   "GET",
-			Endpoint: fixtureRepoPrefix + "/compare/" + fixtureCommit + "..." + fixtureReportSHA,
+			Endpoint: fixtureRepoPrefix + "/compare/" + fixtureCommit + "..." + fixtureBaseCommitSHA,
 			Status:   200,
 			Body: map[string]any{
 				"status":            "ahead",
 				"ahead_by":          1,
 				"behind_by":         0,
 				"merge_base_commit": map[string]string{"sha": fixtureCommit},
+			},
+		},
+		{
+			Method:   "GET",
+			Endpoint: fixtureRepoPrefix + "/git/commits/" + fixtureBaseCommitSHA,
+			Status:   200,
+			Body:     map[string]any{"sha": fixtureBaseCommitSHA, "tree": map[string]string{"sha": fixtureBaseTreeSHA}},
+		},
+		{Method: "POST", Endpoint: fixtureRepoPrefix + "/git/blobs", Status: 201, Body: map[string]string{"sha": fixtureBlobSHA}},
+		{Method: "POST", Endpoint: fixtureRepoPrefix + "/git/trees", Status: 201, Body: map[string]string{"sha": fixtureTreeSHA}},
+		{Method: "POST", Endpoint: fixtureRepoPrefix + "/git/commits", Status: 201, Body: map[string]string{"sha": fixtureReportSHA}},
+		{
+			Method:   "GET",
+			Endpoint: fixtureRepoPrefix + "/compare/" + fixtureBaseCommitSHA + "..." + fixtureReportSHA,
+			Status:   200,
+			Body: map[string]any{
+				"status":            "ahead",
+				"ahead_by":          1,
+				"behind_by":         0,
+				"merge_base_commit": map[string]string{"sha": fixtureBaseCommitSHA},
 				"files":             []any{map[string]string{"filename": fixtureReportPath, "status": "added"}},
 			},
 		},
