@@ -1064,6 +1064,13 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		`q="'"; bash -c "$'gi${q}t push origin HEAD"`,
 		`q='"'; eval '$"git'${q} push`,
 		"cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && {ls,}",
+		// The round 9 rows on issue #1032 (the auditor's finding on round 10): the blank rule allows a `$'`/`$"`
+		// followed by a blank, and an expansion supplies the closing quote before a re-parse, so the outer shell
+		// parses `$' '` as a blank command and runs the reviewer's refused write behind the `;`.
+		`q="'"; eval "$' ${q};g${q}${q}it push origin HEAD"`,
+		`q="'"; eval "$' ${q};g${q}${q}h pr merge 1"`,
+		`q="'"; eval "$' ${q};m${q}${q}ake vm-delete"`,
+		`q="'"; bash -c "$' ${q};g${q}${q}it push origin HEAD"`,
 		// The audit's round 2 rows on issue #1032: the narrowed command-word and make patterns must still refuse
 		// these writes - a push or a make behind the reserved words `time`, `coproc` and `function`, a make target
 		// held in a quote, a backslash or a re-parsed eval string, and a backslash-escaped target in make itself.

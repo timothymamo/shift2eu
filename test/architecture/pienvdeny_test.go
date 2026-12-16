@@ -1383,6 +1383,18 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		`q="'"; eval "$'env${q}"`,
 		`q='"'; eval '$"env'${q}`,
 		"cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && {ls,}",
+		// The round 9 rows on issue #1032 (the auditor's finding on round 10): the blank rule allows a `$'`/`$"`
+		// followed by a blank, and an expansion supplies the closing quote before a re-parse, so the outer shell
+		// parses `$' '` as a blank command and runs the printer behind the `;`, `&&`, a newline or a wrapper.
+		`q="'"; eval "$' ${q};e${q}${q}nv"`,
+		`q="'"; eval "$' ${q};p${q}${q}rintenv"`,
+		`q="'"; eval "$' ${q}&&e${q}${q}nv"`,
+		`q="'"; eval "$' ${q}` + "\n" + `e${q}${q}nv"`,
+		`q='"'; eval '$" '${q}';e'${q}${q}'nv'`,
+		`q="'"; bash -c "$' ${q};e${q}${q}nv"`,
+		`q="'"; sh -c "$' ${q};e${q}${q}nv"`,
+		`q="'"; su -c "$' ${q};e${q}${q}nv"`,
+		`q="'"; bash <<< "$' ${q};e${q}${q}nv"`,
 		// The audit's round 2 rows on issue #1032: the narrowed ANSI-C quote tail and the narrowed `(` anchor must
 		// still refuse a printer built out of an ANSI-C quote behind the reserved words `time`, `coproc` and
 		// `function`, and behind a function definition: bash removes the quote before it reads the command word.
