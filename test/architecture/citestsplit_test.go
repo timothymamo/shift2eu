@@ -287,11 +287,12 @@ func TestCITestSplitParallelJobs(t *testing.T) {
 					t.Errorf("line %d: a step of the %s job holds %q, want no step skipped or excused: a failing check must fail Test", key.num, tc.id, key.name)
 				}
 
-				// The race and coverage jobs' run steps only call make test and
-				// make cover, whose go test flags they pin: an env: such as
-				// GOFLAGS: -race or GOFLAGS: -covermode=atomic would silently
-				// change what those jobs run. Job-level env: is already
-				// refused by the allowed-keys check above.
+				// Every step of the race and coverage jobs, not only the run
+				// steps that call make test and make cover, refuses env:: an
+				// env: on any of them (checkout and setup-go included) such as
+				// GOFLAGS: -race or GOFLAGS: -covermode=atomic could silently
+				// change the go test flags those jobs run. Job-level env: is
+				// already refused by the allowed-keys check above.
 				if (tc.id == ciTestRaceJob || tc.id == ciTestCoverJob) && key.name == "env" {
 					t.Errorf("line %d: a step of the %s job holds %q, want no step env: an env such as GOFLAGS would change the go test flags the Makefile test pins",
 						key.num, tc.id, key.name)
@@ -585,7 +586,7 @@ func TestMakeTestTargetsSplitTheArchitecturePackages(t *testing.T) {
 
 	makePath, err := exec.LookPath("make")
 	if err != nil {
-		t.Fatalf("find make on PATH: %v; CI runs this test through make cover, so make is installed there", err)
+		t.Fatalf("find make on PATH: %v; CI runs this test through make test-arch, so make is installed there", err)
 	}
 
 	fakeDir := t.TempDir()
