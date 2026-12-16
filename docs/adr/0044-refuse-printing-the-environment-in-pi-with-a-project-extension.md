@@ -3104,15 +3104,18 @@ overflow, the re-parse pattern and its overflow, below) are appended to each lis
   `reviewerPatterns[28]`** (the auditor's round-6 finding, its option (a)): a `$'` or `$"` followed by a blank (a
   space, a tab or a newline) is refused when a re-parsing construct comes before it within 512 characters, newlines
   included (eval's string can hold a `;` or a newline, so the run crosses both):
-  `(\be['"\\]*v['"\\]*a['"\\]*l\b|\b(watch|tmux|screen|ssh|trap)\b|[ \t]-(e|e[A-Za-wyz][A-Za-z]{0,4}|[A-Za-df-z][A-Za-z]{0,5})?c[ \t'"]|--command\b|<<<|<\()[\s\S]{0,512}\$['"][ \t\n]`.
+  `(\be['"\\]*v['"\\]*a['"\\]*l\b|\b(watch|tmux|screen|ssh|trap)\b|[ \t]-(e|ex|e[A-Za-wyz][A-Za-z]{0,4}|ex[A-Za-df-z][A-Za-z]{0,3}|[A-Za-df-z][A-Za-z]{0,5})?c[ \t'"]|--command\b|<<|<\()[\s\S]{0,512}\$['"][ \t\n]`.
   The constructs are `eval` (with quotes or backslashes between its letters, `e""val`), `watch`, `tmux`, `screen`,
   `ssh` and `trap`, which hand a string to a shell; a `-c` option of any command, alone or at the end of a bundle
   of up to six letters (`bash -c`, `sh -c`, `zsh -c`, `su -c`, `script -c`, `flock f -c`, `xargs sh -c`,
-  `bash -lc`, `bash -ec`), followed by a blank or a quote, and `--command`; a here-string `<<<`; and a process
+  `bash -lc`, `bash -ec`, `bash -exc`, `sh -exuc`), followed by a blank or a quote, and `--command`; a here-doc or
+  a here-string, `<<` (`bash <<X`, `source /dev/stdin <<X`, `. /dev/fd/0 <<X`, `bash <<< "..."`), whose unquoted
+  body or string bash expands and the shell it feeds parses again; and a process
   substitution `<(`, which `source <(...)`, `. <(...)` and `bash <(...)` read as a script. `-count=1` is not read
   as `-c`, since the `c` must end the option, and neither is find's `-exec`, which runs its arguments without a
-  shell: a cluster that starts with `ex` is left out (`find . -exec grep -n 'x$' {} +` stays allowed, while
-  `find . -exec sh -c "..."` is still read by its `-c`). The cluster's bound of six keeps the cluster and the 512-character
+  shell: a cluster whose third letter is `e` after `ex` is left out (the arms `ex` and `ex[A-Za-df-z]...` exclude
+  it), so `find . -exec grep -n 'x$' {} +` stays allowed, while `bash -exc` and `sh -exuc` (the cluster
+  `-e -x -c`, auditor round 7) and `find . -exec sh -c "..."` are read by their `-c`. The cluster's bound of six keeps the cluster and the 512-character
   run within the multiplied-runs rule (7 times 513 lengths, under 4096). The run is bounded, so a `$'` more than 512
   characters after the construct escapes it; the overflow, `[\s\S]{513}\$['"][ \t\n]`, refuses a blank `$'` or `$"`
   that 513 or more characters precede, whatever they hold. An overflow anchored at the construct
@@ -3121,8 +3124,13 @@ overflow, the re-parse pattern and its overflow, below) are appended to each lis
   pass the shape check with no exception; node measures the pattern at most 7 ms and the overflow 26 ms over a 32 KiB
   command (`eval `, `<<< `, `bash -c `, `$'` and a run of a's repeated, a scratch probe), linear, the overflow's
   cost being its 513 characters per start. The issue's five commands hold no construct before a blank `$'` and
-  stay allowed. Pre-existing and out of this pattern's reach: text piped into a shell (`echo e""nv | bash`) was
-  never refused, since the re-parse comes after the text, and stays so.
+  stay allowed. Pre-existing and out of this pattern's reach: text piped into a shell (`echo e""nv | bash`), since
+  the re-parse comes after the text; a script file written and then run (`bash file`); an interpreter's
+  `system()` (`awk 'BEGIN{system(...)}'`, `perl -e "system(...)"`); and `declare -a "x=(...)"`, which expands its
+  quoted value again. Every one of them was reachable without the `$'` prefix before this branch, as the quote-split
+  open form (a command word split by quotes, `e''nv`, the Open forms' accepted row above), so the pattern adds no
+  capability by leaving them out, and the reasons name the re-parsers they list as examples ("such as"), not as the
+  whole set.
 - **`reviewerPatterns[14]`, the splice in a make word** (the issue #815 third round's *A splice in a make word*,
   above). After the `make` word a brace or a `$` refuses, as before; a quote now refuses unless a
   space, a tab or the end of the command follows it. A quote that ends a word is safe, but one that does not can
@@ -3163,7 +3171,8 @@ same logical line is read as opening a command whatever word stands before it, a
 more than 512 characters with no newline, `;`, `&`, `|`, `(`, `)`, `<`, `>` or backtick is refused whatever
 follows, text included: all three are accepted false refusals. So, for both roles, is a `$'` or `$"` followed
 by a blank within 512 characters after a re-parse construct, text included (`rg -n "eval" f; echo x$' a`,
-`grep -c 'x$' f`, `ssh-keygen -lf k; grep -n 'x$' f`), and one that 513 or more characters precede on any
+`grep -c 'x$' f`, `ssh-keygen -lf k; grep -n 'x$' f`; a here-doc or a here-string, `<<`, followed within 512
+characters by a blank `$'` or `$"`, such as `cat <<X` with a body line `x$' a`), and one that 513 or more characters precede on any
 command (a `go test ... -run '^(...)$' -v` longer than 512 characters before its `$'`).
 
 Out of reach: zsh's glob qualifiers, which run code from a word with no `$` or command-position `(` that bash
