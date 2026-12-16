@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.21.0](https://github.com/timothymamo/shift2eu/compare/v0.20.0...v0.21.0) (2026-12-16)
+
+
+### Features
+
+* **pdfreport:** PDF/UA-1, embedded subset fonts and XMP metadata (PRD [#891](https://github.com/timothymamo/shift2eu/issues/891) milestone 3) ([#1017](https://github.com/timothymamo/shift2eu/issues/1017)) ([44e8467](https://github.com/timothymamo/shift2eu/commit/44e8467e55a10e6a9debf948476b5066e900250b))
+* **pdfreport:** tag the PDF report (PRD [#891](https://github.com/timothymamo/shift2eu/issues/891) milestone 2) ([#1008](https://github.com/timothymamo/shift2eu/issues/1008)) ([3b8747b](https://github.com/timothymamo/shift2eu/commit/3b8747b9ef4f918bbe58fccf250cb3f6396da135))
+* **pdfua:** validate the PDF report with a pinned veraPDF (PRD [#891](https://github.com/timothymamo/shift2eu/issues/891) milestone 1) ([#1003](https://github.com/timothymamo/shift2eu/issues/1003)) ([0ab9039](https://github.com/timothymamo/shift2eu/commit/0ab90397f5ad71b1334abe470b6898157e57daa9))
+
+
+### Bug Fixes
+
+* **agents:** narrow the web allows and guard the repository git config ([#994](https://github.com/timothymamo/shift2eu/issues/994), [#999](https://github.com/timothymamo/shift2eu/issues/999)) ([#1004](https://github.com/timothymamo/shift2eu/issues/1004)) ([62220ba](https://github.com/timothymamo/shift2eu/commit/62220ba32f100d46927b9add3b979c88a1836b52))
+* **agents:** refuse branch deletes, ref writes, worktree changes and prune in the tester's pi refusal list ([#1021](https://github.com/timothymamo/shift2eu/issues/1021)) ([#1022](https://github.com/timothymamo/shift2eu/issues/1022)) ([89b977e](https://github.com/timothymamo/shift2eu/commit/89b977edacc96a61d53242816df36adb7f9a9124))
+* **audit:** read secret names and check agent-ci's called AI review workflow ([#986](https://github.com/timothymamo/shift2eu/issues/986), [#1000](https://github.com/timothymamo/shift2eu/issues/1000)) ([#1005](https://github.com/timothymamo/shift2eu/issues/1005)) ([f77bf79](https://github.com/timothymamo/shift2eu/commit/f77bf798143b9da6e5c766ba06cce8b6bd6c5e58))
+
 ## [0.20.0](https://github.com/timothymamo/shift2eu/compare/v0.19.0...v0.20.0) (2026-12-14)
 
 
