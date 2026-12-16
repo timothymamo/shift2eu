@@ -21,6 +21,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -417,11 +419,123 @@ func parseGHArgs(args []string) (method, endpoint string, input bool, violation 
 	}
 }
 
+// fakeGORACEMarker is the variable that carries GORACE's own value, or its
+// absence, from a fake's first start to its second (skipRaceExitSleep).
+const fakeGORACEMarker = "SHIFT2EU_FAKE_GORACE"
+
+// skipRaceExitSleep spares a fake the race detector's exit sleep. Under -race
+// every exit sleeps atexit_sleep_ms, one second by default, so that other
+// goroutines can finish their race reports, and the library starts a fake for
+// each gh call and each scan: hundreds of calls, each one second longer than its
+// answer. The library gives the fake an environment of its own, so GORACE cannot
+// come from the test; the fake therefore starts itself once more, in place
+// (execSelf: the same process, its arguments and its standard streams), with
+// atexit_sleep_ms=0 added to GORACE. The fake records its environment through
+// fakeEnviron, which reads GORACE as the library gave it and leaves the marker
+// out, so what a fake records is what the library passed. The race detector
+// still runs in the fake, and a race still fails it. Without -race it does
+// nothing; when it cannot start the binary again, the fake carries on with the
+// sleep.
+func skipRaceExitSleep() {
+	if !builtWithRace() {
+		return
+	}
+
+	env := os.Environ()
+
+	for _, kv := range env {
+		if strings.HasPrefix(kv, fakeGORACEMarker+"=") {
+			return
+		}
+	}
+
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+
+	_ = execSelf(exe, os.Args, noExitSleepEnv(env))
+}
+
+// builtWithRace reports whether this test binary was built with -race, as its
+// build information records it.
+func builtWithRace() bool {
+	info, ok := debug.ReadBuildInfo()
+
+	return ok && slices.Contains(info.Settings, debug.BuildSetting{Key: "-race", Value: "true"})
+}
+
+// noExitSleepEnv returns env with atexit_sleep_ms=0 added to GORACE, in its
+// place or appended, and the marker that records GORACE's value appended.
+func noExitSleepEnv(env []string) []string {
+	out := make([]string, 0, len(env)+2)
+	saved := "unset"
+
+	for _, kv := range env {
+		if value, ok := strings.CutPrefix(kv, "GORACE="); ok {
+			saved = "set:" + value
+			kv = strings.TrimSpace("GORACE=" + value + " atexit_sleep_ms=0")
+		}
+
+		out = append(out, kv)
+	}
+
+	if saved == "unset" {
+		out = append(out, "GORACE=atexit_sleep_ms=0")
+	}
+
+	return append(out, fakeGORACEMarker+"="+saved)
+}
+
+// fakeEnviron returns the environment the library started the fake with: the
+// process's environment as noExitSleepEnv left it, restored by restoredEnviron.
+// Without the marker it is os.Environ.
+func fakeEnviron() []string {
+	return restoredEnviron(os.Environ())
+}
+
+// restoredEnviron returns env as noExitSleepEnv left it, with GORACE back as
+// the marker saved it (or left out when it was unset) and the marker left out,
+// the variables in their order.
+func restoredEnviron(env []string) []string {
+	saved, marked := "", false
+
+	for _, kv := range env {
+		if value, ok := strings.CutPrefix(kv, fakeGORACEMarker+"="); ok {
+			saved, marked = value, true
+		}
+	}
+
+	if !marked {
+		return env
+	}
+
+	out := make([]string, 0, len(env))
+
+	for _, kv := range env {
+		switch {
+		case strings.HasPrefix(kv, fakeGORACEMarker+"="):
+			continue
+		case strings.HasPrefix(kv, "GORACE="):
+			value, set := strings.CutPrefix(saved, "set:")
+			if !set {
+				continue
+			}
+
+			kv = "GORACE=" + value
+		}
+
+		out = append(out, kv)
+	}
+
+	return out
+}
+
 // fakeGHMain is the fake gh: it reads its call, checks it, answers it from the
 // routes, and records it.
 func fakeGHMain() int {
 	dir := filepath.Dir(os.Args[0])
-	call := Call{Args: append([]string{}, os.Args[1:]...), Env: os.Environ()}
+	call := Call{Args: append([]string{}, os.Args[1:]...), Env: fakeEnviron()}
 
 	method, endpoint, input, violation := parseGHArgs(call.Args)
 	call.Method, call.Endpoint, call.Violation = method, endpoint, violation
@@ -579,7 +693,7 @@ func fakeGitleaksMain() int {
 		return 1
 	}
 
-	call := GitleaksCall{Args: append([]string{}, os.Args[1:]...), Env: os.Environ(), Stdin: string(stdin)}
+	call := GitleaksCall{Args: append([]string{}, os.Args[1:]...), Env: fakeEnviron(), Stdin: string(stdin)}
 	if err := appendJSONLine(filepath.Join(dir, gitleaksCallsFile), call); err != nil {
 		return 1
 	}

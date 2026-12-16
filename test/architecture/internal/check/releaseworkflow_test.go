@@ -71,7 +71,8 @@ const testJobHead = `  test:
 // testStepTemplates are the test job's steps: the whole history with every branch, the
 // guard that the tagged commit is on main (ADR 0015), setup-go without the
 // Actions cache, the Node release the job pins itself, set up and checked
-// (issues #548, #913), and make test with SHIFT2EU_REQUIRE_NODE=1.
+// (issues #548, #913), and make test-arch test with SHIFT2EU_REQUIRE_NODE=1: the release must run the
+// architecture packages make test excludes (issue #1010).
 var testStepTemplates = []string{
 	`      # The whole history, with every branch: the guard below needs origin/main.
       - uses: {{pin actions/checkout}}
@@ -97,7 +98,7 @@ var testStepTemplates = []string{
           go-version-file: go.mod
           cache: false # see the comment on the goreleaser job
 `,
-	`      # Node for TestPiEnvDenyExtensionLoads (issue #548, ADR 0044), as ci.yml's Test job pins it and
+	`      # Node for TestPiEnvDenyExtensionLoads (issue #548, ADR 0044), as ci.yml's test-arch job pins it and
       # says why: this workflow's own NODE_VERSION, exactly, checked only by TLS, no cache (issue #913).
       - name: The Node release the tests run on
         id: node
@@ -132,7 +133,7 @@ var testStepTemplates = []string{
       - name: Test
         env:
           SHIFT2EU_REQUIRE_NODE: "1"
-        run: make test
+        run: make test-arch test
 `,
 }
 
@@ -2023,7 +2024,7 @@ func TestReleaseWorkflow(t *testing.T) {
 			"      - "+pin(step)+"\n      - uses: goreleaser/goreleaser-action@", 1)
 	}
 
-	// inTestJob inserts step before the test job's make test.
+	// inTestJob inserts step before the test job's make test-arch test.
 	inTestJob := func(step string) string {
 		return strings.Replace(releaseWorkflow, "      - name: Test\n", "      - "+pin(step)+"\n      - name: Test\n", 1)
 	}
@@ -2133,8 +2134,8 @@ func TestReleaseWorkflow(t *testing.T) {
 		},
 		{
 			name:     "the test job running another command",
-			workflow: in("test", "        run: make test\n", "        run: make test && go env -w GOFLAGS=-x\n"),
-			wantIn:   "want make test: run is",
+			workflow: in("test", "        run: make test-arch test\n", "        run: make test-arch test && go env -w GOFLAGS=-x\n"),
+			wantIn:   "want make test-arch test: run is",
 		},
 
 		// The whole history and the guard that the tagged commit is on main
@@ -2142,12 +2143,12 @@ func TestReleaseWorkflow(t *testing.T) {
 		// repository code, and exact.
 		{name: "the test checkout without the full history", workflow: in("test", "          fetch-depth: 0\n", ""), wantIn: "fetch-depth"},
 		{name: "no guard step", workflow: steps("test", withoutStep(t, testSteps, "name: The tagged commit is on main")), wantIn: "holds 6 steps, want exactly 7"},
-		{name: "the tests without SHIFT2EU_REQUIRE_NODE", workflow: in("test", "        env:\n          SHIFT2EU_REQUIRE_NODE: \"1\"\n", ""), wantIn: `want make test holds no "env", want exactly name, env, run`},
-		{name: "the tests with SHIFT2EU_REQUIRE_NODE off", workflow: in("test", `SHIFT2EU_REQUIRE_NODE: "1"`, `SHIFT2EU_REQUIRE_NODE: "0"`), wantIn: `want make test: env holds ["SHIFT2EU_REQUIRE_NODE: \"0\""]`},
+		{name: "the tests without SHIFT2EU_REQUIRE_NODE", workflow: in("test", "        env:\n          SHIFT2EU_REQUIRE_NODE: \"1\"\n", ""), wantIn: `want make test-arch test holds no "env", want exactly name, env, run`},
+		{name: "the tests with SHIFT2EU_REQUIRE_NODE off", workflow: in("test", `SHIFT2EU_REQUIRE_NODE: "1"`, `SHIFT2EU_REQUIRE_NODE: "0"`), wantIn: `want make test-arch test: env holds ["SHIFT2EU_REQUIRE_NODE: \"0\""]`},
 		{name: "setup-node with its cache on", workflow: in("test", "          package-manager-cache: false\n", "          package-manager-cache: true\n"), wantIn: `want actions/setup-node: with: package-manager-cache is "true"`},
 		{name: "setup-node on another version", workflow: in("test", "          node-version: ${{ steps.node.outputs.version }}\n", "          node-version: lts/*\n"), wantIn: `want actions/setup-node: with: node-version is "lts/*"`},
 		{name: "setup-node pinned by tag", workflow: in("test", "{{commit actions/setup-node}}", "actions/setup-node@v7"), wantIn: `want actions/setup-node: uses is "actions/setup-node@v7"`},
-		{name: "no check of the node on the PATH", workflow: steps("test", withoutStep(t, testSteps, "name: The node on the PATH is the pinned one")), wantIn: "jobs: test: steps holds 6 steps, want exactly 7: actions/checkout, the guard that the tagged commit is on main, actions/setup-go, the pin of the Node release, actions/setup-node, the check that node on the PATH is the pinned one, make test"},
+		{name: "no check of the node on the PATH", workflow: steps("test", withoutStep(t, testSteps, "name: The node on the PATH is the pinned one")), wantIn: "jobs: test: steps holds 6 steps, want exactly 7: actions/checkout, the guard that the tagged commit is on main, actions/setup-go, the pin of the Node release, actions/setup-node, the check that node on the PATH is the pinned one, make test-arch test"},
 		{
 			name:     "the pin without its X.Y.Z check",
 			workflow: in("test", `if ! [[ "${NODE_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then`, `if [ -z "${NODE_VERSION}" ]; then`),
@@ -2174,7 +2175,7 @@ func TestReleaseWorkflow(t *testing.T) {
 
 		// The Node steps' scripts are literal blocks with clip chomping (|) and
 		// nothing else: release.yml's closed schema reads no other form, unlike
-		// ci.yml's Test job, which may chomp with |- or |+ (issue #554). The
+		// ci.yml's test-arch job, which may chomp with |- or |+ (issue #554). The
 		// reader refuses a chomped or a folded run: rather than comparing the
 		// script it stands for, so no edit can slip a form past the comparison.
 		{
@@ -2229,7 +2230,7 @@ func TestReleaseWorkflow(t *testing.T) {
 		{name: "a continue-on-error on setup-node", workflow: in("test", "      - uses: {{pin actions/setup-node}}\n", "      - uses: {{pin actions/setup-node}}\n        continue-on-error: true\n"), wantIn: `want actions/setup-node holds the key "continue-on-error"`},
 		{name: "an if on the check of the node on the PATH", workflow: in("test", "      - name: The node on the PATH is the pinned one\n", "      - name: The node on the PATH is the pinned one\n        if: always()\n"), wantIn: `want the check that node on the PATH is the pinned one holds the key "if"`},
 		{name: "a continue-on-error on the check of the node on the PATH", workflow: in("test", "      - name: The node on the PATH is the pinned one\n", "      - name: The node on the PATH is the pinned one\n        continue-on-error: true\n"), wantIn: `want the check that node on the PATH is the pinned one holds the key "continue-on-error"`},
-		{name: "a continue-on-error on make test", workflow: in("test", "        run: make test\n", "        run: make test\n        continue-on-error: true\n"), wantIn: `want make test holds the key "continue-on-error"`},
+		{name: "a continue-on-error on make test-arch test", workflow: in("test", "        run: make test-arch test\n", "        run: make test-arch test\n        continue-on-error: true\n"), wantIn: `want make test-arch test holds the key "continue-on-error"`},
 		{name: "a test job with a condition", workflow: in("test", "    name: Test\n", "    name: Test\n    if: false\n"), wantIn: `jobs: test holds the key "if"`},
 		{name: "a test job whose failure the run ignores", workflow: in("test", "    name: Test\n", "    name: Test\n    continue-on-error: true\n"), wantIn: `jobs: test holds the key "continue-on-error"`},
 		{name: "the guard after setup-go", workflow: steps("test", swappedSteps(t, testSteps, "name: The tagged commit is on main", "actions/setup-go@")), wantIn: `want the guard that the tagged commit is on main holds the key "uses"`},
@@ -2296,8 +2297,8 @@ func TestReleaseWorkflow(t *testing.T) {
 		{name: "write-all at the top", workflow: strings.Replace(releaseWorkflow, "permissions: {}", "permissions: write-all", 1), wantIn: "permissions"},
 		{name: "write permission for the tests", workflow: in("test", "      contents: read\n", "      contents: write\n"), wantIn: "contents"},
 		{name: "another trigger", workflow: strings.Replace(releaseWorkflow, "  push:\n", "  workflow_dispatch:\n  push:\n", 1), wantIn: "workflow_dispatch"},
-		{name: "a step-level if", workflow: in("test", "        run: make test\n", "        run: make test\n        if: false\n"), wantIn: `key "if"`},
-		{name: "a working-directory", workflow: in("test", "        run: make test\n", "        run: make test\n        working-directory: sub\n"), wantIn: `key "working-directory"`},
+		{name: "a step-level if", workflow: in("test", "        run: make test-arch test\n", "        run: make test-arch test\n        if: false\n"), wantIn: `key "if"`},
+		{name: "a working-directory", workflow: in("test", "        run: make test-arch test\n", "        run: make test-arch test\n        working-directory: sub\n"), wantIn: `key "working-directory"`},
 		{name: "an env on another step", workflow: in("goreleaser", "          cache: false\n", "          cache: false\n        env:\n          A: b\n"), wantIn: `key "env"`},
 		{name: "a local action", workflow: in("test", "{{commit actions/setup-go}}", "./.github/actions/setup"), wantIn: "uses"},
 		{name: "a reusable workflow", workflow: in("goreleaser", "    runs-on: ubuntu-latest\n", "    uses: example/repo/.github/workflows/x.yml@main\n"), wantIn: `holds no "runs-on", want exactly name, runs-on, permissions, steps, needs`},

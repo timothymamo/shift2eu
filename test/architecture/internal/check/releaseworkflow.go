@@ -147,7 +147,7 @@ var (
 	// testSteps are the test job's steps: the whole history, the guard that
 	// the tagged commit is on main (ADR 0015) before anything runs repository
 	// code, Go, the Node release the job pins for TestPiEnvDenyExtensionLoads
-	// (issue #548), set up and checked by the same steps as ci.yml's Test job
+	// (issue #548), set up and checked by the same steps as ci.yml's test-arch job
 	// (nodeSteps), and the tests, on a runner of their own, with
 	// SHIFT2EU_REQUIRE_NODE=1 so that check fails rather than skips.
 	testSteps = append([]releaseStep{
@@ -167,8 +167,10 @@ var (
 		},
 		setupGoStep,
 		// The four Node steps, declared once for this job and ci.yml's
-		// (nodeSteps, citestnode.go, issue #554).
-	}, nodeSteps(".github/workflows/release.yml", "Test", "make test")...)
+		// (nodeSteps, citestnode.go, issue #554). The step runs make test-arch
+		// before make test: make test leaves the architecture packages out
+		// (ADR 0059), and the release still runs every package.
+	}, nodeSteps(".github/workflows/release.yml", "Test", "make test-arch test")...)
 
 	// goreleaserSteps are the goreleaser job's steps: no repository code runs
 	// before goreleaser, which is asked for exactly release --clean; the site
@@ -1630,7 +1632,8 @@ const siteDeployJob = "site-deploy"
 //     SCW_SECRET_KEY in site-deploy;
 //   - the test job's steps are exactly actions/checkout of the whole history,
 //     the guard that the tagged commit is on main (an exact run: script),
-//     actions/setup-go and make test; the goreleaser job's exactly
+//     actions/setup-go, the four Node steps and make test-arch test; the
+//     goreleaser job's exactly
 //     actions/checkout, actions/setup-go, actions/download-artifact of site
 //     into bin, the check of the bundle against needs.site.outputs.sha256,
 //     goreleaser/goreleaser-action and
@@ -1727,7 +1730,7 @@ const siteDeployJob = "site-deploy"
 //     env:.
 //
 // The goreleaser job therefore runs no repository code before goreleaser, and
-// make test, which does, runs on another runner: neither the go env file nor
+// make test-arch test, which does, runs on another runner: neither the go env file nor
 // GITHUB_ENV or GITHUB_PATH carries over from it. The one other channel
 // between jobs, setup-go's Actions cache of GOMODCACHE and GOCACHE (shared by
 // every job with the same runner OS, Go version and go.sum, CI on main
@@ -2022,7 +2025,7 @@ type schemaReader struct {
 	// chompedRun reads a step's run: written as a literal block with a
 	// chomping indicator (|- or |+) as the literal block (|) it compares
 	// equal to, the newline after the last line dropped either way: ci.yml's
-	// Test job may write its run: steps so (CITestJobNode), release.yml's
+	// test-arch job may write its run: steps so (CITestJobNode), release.yml's
 	// closed schema may not.
 	chompedRun bool
 }

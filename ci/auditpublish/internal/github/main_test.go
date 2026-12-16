@@ -14,8 +14,10 @@ import (
 func TestMain(m *testing.M) {
 	switch filepath.Base(os.Args[0]) {
 	case fakeGHName:
+		skipRaceExitSleep()
 		os.Exit(fakeGHMain())
 	case fakeGitleaksName:
+		skipRaceExitSleep()
 		os.Exit(fakeGitleaksMain())
 	}
 

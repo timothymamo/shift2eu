@@ -1,7 +1,8 @@
 // Pins check.PinnedNodeVersion, the reader through which pienvdenyload_test.go
-// names the Node ci.yml's Test job pins and the pin tests hold ci.yml's and
-// release.yml's pins to one release (issues #554, #913): the line it reads, the
-// Renovate rule it requires above that line, and every document it refuses.
+// names the Node ci.yml's test-arch job pins and the pin tests hold ci.yml's
+// test-arch job and release.yml's Test job to one release (issues #554, #913):
+// the line it reads, the Renovate rule it requires above that line, and every
+// document it refuses.
 //
 // No workflow pins a Node by reading another document any more (issue #913):
 // each workflow that installs one holds its own NODE_VERSION, with the rule
@@ -33,9 +34,9 @@ const (
 var nodeRelease = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 
 // nodePinDoc is the fixture the cases that change one part of the pin start
-// from: the Test job's pin step as the workflows write it, the release in the
-// step's env: with the Renovate rule above it, and the step after it, whose
-// NODE_VERSION is the expression and not a second pin.
+// from: the pin step as ci.yml's test-arch job and release.yml's Test job write
+// it, the release in the step's env: with the Renovate rule above it, and the
+// step after it, whose NODE_VERSION is the expression and not a second pin.
 const nodePinDoc = `jobs:
   test:
     name: Test
@@ -184,9 +185,10 @@ func TestPinnedNodeVersion(t *testing.T) {
 
 // TestWorkflowsPinOneNodeRelease holds ci.yml's and release.yml's Node pins to
 // one release (issue #913): each workflow holds its own pin, and the same
-// TestPiEnvDenyExtensionLoads runs in both Test jobs, so a release one job
-// installs and the other does not would run the same load check on two Nodes -
-// and a skip in either names the release it needs as the one loaded.
+// TestPiEnvDenyExtensionLoads runs in ci.yml's test-arch job and release.yml's
+// Test job, so a release one job installs and the other does not would run the
+// same load check on two Nodes - and a skip in either names the release it
+// needs as the one loaded.
 func TestWorkflowsPinOneNodeRelease(t *testing.T) {
 	t.Parallel()
 
@@ -205,7 +207,7 @@ func TestWorkflowsPinOneNodeRelease(t *testing.T) {
 
 		version, err := check.PinnedNodeVersion(workflow.name, data)
 		if err != nil {
-			t.Fatalf("%v: each workflow that installs a Node for TestPiEnvDenyExtensionLoads pins it itself, in the NODE_VERSION of its Test job's pin step, with the Renovate rule above it (issue #913)", err)
+			t.Fatalf("%v: each workflow that installs a Node for TestPiEnvDenyExtensionLoads pins it itself, in the NODE_VERSION of the pin step ci.yml's test-arch job and release.yml's Test job write, with the Renovate rule above it (issue #913)", err)
 		}
 
 		if !nodeRelease.MatchString(version) {
@@ -216,7 +218,7 @@ func TestWorkflowsPinOneNodeRelease(t *testing.T) {
 	}
 
 	if pins[ciWorkflowPath] != pins[releaseWorkflowPath] {
-		t.Errorf("ci.yml pins Node %q and release.yml %q, want one release: the same TestPiEnvDenyExtensionLoads runs in both Test jobs, and a skip in either names the release it needs as the one it runs on (issue #913)", pins[ciWorkflowPath], pins[releaseWorkflowPath])
+		t.Errorf("ci.yml pins Node %q and release.yml %q, want one release: the same TestPiEnvDenyExtensionLoads runs in ci.yml's test-arch job and release.yml's Test job, and a skip in either names the release it needs as the one it runs on (issue #913)", pins[ciWorkflowPath], pins[releaseWorkflowPath])
 	}
 }
 

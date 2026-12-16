@@ -34,7 +34,7 @@ maintainer follows.
   failure there means the registry's published set changed: refresh the lock file with the command above.
 - `tests/`: `tofu test` files, with the Scaleway provider mocked.
 
-`make infra-check` (part of `make check`, and CI's Test job) runs `dev/infra-check.sh`: no credential, no
+`make infra-check` (part of `make check`, and CI's test-tools job, behind the Test check) runs `dev/infra-check.sh`: no credential, no
 call to Scaleway, no state passphrase (the state is not encrypted, ADR 0039). Besides `fmt`, `validate`
 and `test`, it runs the static rules of `dev/infra-rules.sh` (which lists them): among them no API key
 resource, no bucket ACL or `visibility`, exactly one IAM application and policy, only `scaleway/scaleway`,

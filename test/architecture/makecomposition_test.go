@@ -70,12 +70,14 @@ func readMakeSources(t *testing.T, root string) map[string]string {
 
 // TestMakeCheckRunsTheTemplateSteps pins make check's composition after the
 // split into the template core and mk/ (docs/adr/0057): the Makefile's
-// CHECK_STEPS is exactly lint-core, lint, test, vuln and check-extra, in that
-// order, and check-extra's prerequisites, spread over the mk/ files that add
-// them, are exactly tidy-check (the go pack's) and infra-check (shift2eu's).
+// CHECK_STEPS is exactly lint-core, lint, test-arch, test, vuln and check-extra,
+// in that order, and check-extra's prerequisites, spread over the mk/ files that
+// add them, are exactly tidy-check (the go pack's) and infra-check (shift2eu's).
 // Every step runs whatever an earlier one did, so a split that drops a step, or
 // a product check that stops being part of make check, would otherwise pass in
-// silence.
+// silence. test-arch is the step issue #1010 adds: make test excludes the two
+// architecture packages from its race run, and test-arch runs them without the
+// race detector, so make check still runs every package.
 func TestMakeCheckRunsTheTemplateSteps(t *testing.T) {
 	t.Parallel()
 
@@ -91,7 +93,7 @@ func TestMakeCheckRunsTheTemplateSteps(t *testing.T) {
 		t.Fatalf("the Makefile holds %d `CHECK_STEPS :=` lines, want exactly one: the template core owns make check's list", len(assignments))
 	}
 
-	wantSteps := []string{"lint-core", "lint", "test", "vuln", "check-extra"}
+	wantSteps := []string{"lint-core", "lint", "test-arch", "test", "vuln", "check-extra"}
 	if diff := cmp.Diff(wantSteps, strings.Fields(assignments[0][1])); diff != "" {
 		t.Errorf("the Makefile's CHECK_STEPS (-want +got): every step runs as its own make and a failure is repeated at the end, so a step missing here is one make check never runs:\n%s", diff)
 	}

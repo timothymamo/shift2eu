@@ -51,7 +51,7 @@
 // other line may be, and every entry of forbidigo's cloud-read-only group must
 // refuse a line of its own, so a pattern that silently stops matching fails.
 // The harness, runForbidigoProbe, serves any forbidigo group. Where
-// golangci-lint is not on PATH (CI's Test job) it skips, unless
+// golangci-lint is not on PATH (CI's test-race job) it skips, unless
 // SHIFT2EU_LINT_PROBES=require, which make lint and CI's lint-rules job (part
 // of the Lint check, issue #1009) set. Only CI fails on a golangci-lint
 // version other than the pinned one; elsewhere the probe runs and logs a

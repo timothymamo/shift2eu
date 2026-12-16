@@ -211,7 +211,7 @@
 //
 // TestReleaseArchivesHoldOneBinary holds .goreleaser.yaml to one archive per
 // binary, each with its own id and name and one checksums.txt for all
-// (check.GoReleaserArchives), and ci.yml's test job to installing the
+// (check.GoReleaserArchives), and ci.yml's test-tools job to installing the
 // GoReleaser release.yml runs, building those archives with it and checking
 // each holds exactly its own binary (check.DryRunVerifiesArchives), issue #147.
 //
@@ -261,8 +261,9 @@
 // directory its import path names, symlinks resolved. A change to either check
 // would reopen issue #206.
 //
-// The checks are tests: they run in make test, make check and CI's make cover,
-// with no workflow of their own. They need no credentials, and no network
+// The checks are tests: they run in make test-arch, without the race detector
+// and coverage (issue #1010, docs/adr/0059), so in make check and in CI's
+// test-arch job, with no workflow of their own. They need no credentials, and no network
 // beyond the go command's own: TestNoProductBinaryReachesChromedp lists the
 // browser-tagged test/browser, which go test ./... never builds, so on an empty
 // module cache that listing fetches chromedp through GOPROXY, verified by

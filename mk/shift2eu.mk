@@ -57,8 +57,8 @@ BASH32_IMAGE := bash:3.2.57@sha256:c96e207d53f6a1cd1758e53319fb534940b0715547f0d
 HEADLESS_SHELL := chromedp/headless-shell:161.0.8212.0@sha256:ca060e1eff9381b0b81280c49a60a609850aafc7037dfcc33093622d31eeccf3
 # The veraPDF make test-pdfua checks the golden PDFs with (PRD #891 milestone 1, docs/adr/0058): the veraPDF
 # project's own image, pinned by tag and digest; v1.30.4 is the first release with an arm64 image beside amd64.
-# Renovate updates both through the comment above it. CI's Test job runs make test-pdfua, so this is the one
-# copy of the pin.
+# Renovate updates both through the comment above it. CI's test-tools job (behind the Test check) runs make
+# test-pdfua, so this is the one copy of the pin.
 # renovate: datasource=docker depName=verapdf/cli
 VERAPDF_IMAGE := verapdf/cli:v1.30.4@sha256:33c75662a7e35b4984b1debb67b6be92aaa7831137d3b78f555f67662f8e2733
 # The Python make pdf-fonts runs the font subset generator in (PRD #891 milestone 3), pinned by tag and digest;
@@ -131,7 +131,8 @@ test-integration: ## Integration tests against real cloud APIs (read-only creden
 # test-e2e, so a failing row differs from make test-e2e by the bash alone. The recipe refuses to test anything
 # when the bash on that PATH is not 3.2.57. Linux only (the copied binaries are Linux ones); on a Mac run the
 # rows with /bin first on PATH. The directory is removed on every exit, an interrupt, a termination and a
-# hang-up included. Outside make test and make check; CI's Test job runs it after make test-e2e.
+# hang-up included. Outside make test and make check; CI's test-tools job (behind the Test check) runs it after
+# make test-e2e.
 .PHONY: test-bash32
 test-bash32: ## Run the inventory scripts' e2e rows under bash 3.2.57 (macOS /bin/bash's release), copied from the pinned bash image (docker or nerdctl; Linux)
 	@[ "$$(uname -s)" = Linux ] || { \
@@ -169,8 +170,8 @@ test-bash32: ## Run the inventory scripts' e2e rows under bash 3.2.57 (macOS /bi
 # a tmpfs on /tmp, where it puts its configuration. The golden names are word-split into the loop and the
 # container's arguments, so a golden path with whitespace or a glob character (under any of PDFUA_GLOBS) is
 # refused before anything runs. The directory is removed on every exit, an interrupt, a termination and a
-# hang-up included. Outside make test and make check, which stay container-free; CI's Test job runs it after
-# make test-bash32.
+# hang-up included. Outside make test and make check, which stay container-free; CI's test-tools job (behind
+# the Test check) runs it after make test-bash32.
 PDFUA_GLOBS = internal/adapter/report/pdfreport/testdata/*.pdf test/e2e/testdata/*.pdf.golden
 PDFUA_GOLDENS = $(wildcard $(PDFUA_GLOBS))
 

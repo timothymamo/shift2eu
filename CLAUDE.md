@@ -83,10 +83,11 @@ Hexagonal (ports and adapters). Dependencies point inwards only. See `docs/archi
 
 ```bash
 make worktree BRANCH=feat/12-short-name   # create or resume the worktree for a PR (prints its path)
-make check             # lint-core + lint + test + vuln + tidy-check + infra-check: must pass before every commit
+make check             # lint-core + lint + test-arch + test + vuln + tidy-check + infra-check: must pass before every commit
 make lint-core         # shellcheck, actionlint and gitleaks, whatever the language
 make lint              # golangci-lint natively and for every release target, incl. the depguard rules, then test/lint, incl. architecture rules
-make test              # unit, contract and golden tests with the race detector, no network of their own (module fetches: see Testing)
+make test              # unit, contract and golden tests with the race detector, no network of their own (module fetches: see Testing); every package but make test-arch's
+make test-arch         # test/architecture and its internal/check without the race detector and coverage (ADR 0059)
 make test-e2e          # build the binary and run it against testdata fixtures (test/e2e, //go:build e2e)
 make vuln              # govulncheck on the code and its dependencies
 make fmt               # gofumpt + goimports (golangci-lint fmt)

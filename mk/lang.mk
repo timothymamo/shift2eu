@@ -127,9 +127,20 @@ lint: ## golangci-lint natively and for every release target (.golangci.yml, wit
 
 ##@ Testing
 
-# The unit run's one go command, echoed and run by make test, so the echo cannot drift from what runs. -timeout
-# 20m, as make cover's line (issue #881).
-GO_TEST_UNIT := go test -race -count=1 -timeout 20m ./...
+# The two architecture packages (issue #1010, docs/adr/0059): test packages that start no goroutine on shared
+# state, where the race detector cost most of the run. make test-arch runs them without the race detector and
+# without coverage; make test and make cover run every other package with it. make check runs both, CI runs them
+# as parallel jobs, so every package of ./... runs once and none is dropped.
+GO_TEST_ARCH_PACKAGES := ./test/architecture/ ./test/architecture/internal/check/
+GO_TEST_ARCH := go test -count=1 -timeout 20m $(GO_TEST_ARCH_PACKAGES)
+# A shell command that prints every package of ./... but those two, one import path a line, and fails when either
+# go list fails (each runs on its own, as /bin/sh has no pipefail). It runs in the recipe, not in a $(shell ...)
+# at parse time, so the go commands see GOTOOLCHAIN as this file exports it under every make, 3.81 included.
+GO_TEST_UNIT_PACKAGES = all=$$(go list ./...) && arch=$$(go list $(GO_TEST_ARCH_PACKAGES)) && \
+	printf '%s\n' "$$all" | grep -v -x -F -e "$$arch"
+# The unit run's go command less its packages, echoed and run by make test, so the echo cannot drift from what
+# runs. -timeout 20m, as make cover's line (issue #881).
+GO_TEST_UNIT := go test -race -count=1 -timeout 20m
 # go's output streams whole; when go fails, its failing packages' and tests' lines (subtests too) are repeated
 # under a header at the end, since in a long run they scroll away (issue #253). A test that times out prints no
 # --- FAIL: line, so the summary also repeats go's timeout panic line and the tests it names as running (the lines
@@ -139,12 +150,13 @@ GO_TEST_UNIT := go test -race -count=1 -timeout 20m ./...
 # with 1: a lost status never passes and never loses the summary. Both files live in one temporary
 # directory, removed on every exit; HUP, INT and TERM exit with 129, 130 and 143.
 .PHONY: test
-test: ## Unit and contract tests with the race detector (no network, no credentials)
-	@echo '$(GO_TEST_UNIT)'
+test: ## Unit and contract tests with the race detector, every package but make test-arch's (no network, no credentials)
+	@echo '$(GO_TEST_UNIT) <every package of ./... but $(GO_TEST_ARCH_PACKAGES)>'
 	@dir=$$(mktemp -d) && trap 'rm -rf "$$dir"' EXIT && \
 	trap 'exit 129' HUP && trap 'exit 130' INT && trap 'exit 143' TERM && \
+	pkgs=$$($(GO_TEST_UNIT_PACKAGES)) && \
 	out="$$dir/out" && status="$$dir/status" && tab=$$(printf '\t') && : > "$$status" && \
-	{ $(GO_TEST_UNIT); echo $$? > "$$status"; } | tee "$$out" && \
+	{ $(GO_TEST_UNIT) $$pkgs; echo $$? > "$$status"; } | tee "$$out" && \
 	code=$$(cat "$$status") && \
 	if [ "$$code" != 0 ]; then \
 		case "$$code" in ''|*[!0-9]*) code=1 ;; esac; \
@@ -159,11 +171,18 @@ test-e2e: ## Build and run the binary end to end against testdata fixtures (//go
 	echo "go test -count=1 -tags=e2e ./test/e2e/..."; \
 	go test -count=1 -tags=e2e ./test/e2e/...
 
-# CI's Test job runs make cover. -timeout 20m: that job hit go's default 10m test-binary timeout in
-# test/architecture/internal/check (CI run 47516121302, issue #881).
+# The architecture packages without the race detector and coverage (issue #1010); CI's test-arch job runs it.
+.PHONY: test-arch
+test-arch: ## The two architecture packages' tests, without the race detector and coverage (make test runs the rest)
+	$(GO_TEST_ARCH)
+
+# CI's test-race job runs make cover: make test's packages, with coverage. -timeout 20m: CI's Test job hit go's
+# default 10m test-binary timeout in test/architecture/internal/check (CI run 47516121302, issue #881).
 .PHONY: cover
-cover: ## Unit tests with a coverage report in coverage.out
-	go test -race -count=1 -timeout 20m -covermode=atomic -coverprofile=coverage.out ./...
+cover: ## Unit tests with the race detector and a coverage report in coverage.out, every package but make test-arch's
+	@echo 'go test -race -count=1 -timeout 20m -covermode=atomic -coverprofile=coverage.out <every package of ./... but $(GO_TEST_ARCH_PACKAGES)>'
+	@pkgs=$$($(GO_TEST_UNIT_PACKAGES)) && \
+	go test -race -count=1 -timeout 20m -covermode=atomic -coverprofile=coverage.out $$pkgs
 	go tool cover -func=coverage.out | tail -n 1
 
 .PHONY: vuln
