@@ -1097,6 +1097,10 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		// separator.
 		`q="'"; bash -c$x "$' ${q};g${q}${q}it push"`,
 		`perl -e "system` + "\v" + `(\"$' $(printf \\047);g$(printf \\047)$(printf \\047)it push\")"`,
+		// The round 15 rows on issue #1032: a backslash letter or a backtick joined to a `-c` cluster, so the
+		// re-parse still sees the ANSI-C quote and runs the write behind the separator.
+		`bash -c\x "$' $(printf \\047);g$(printf \\047)$(printf \\047)it push"`,
+		`bash -c` + "`true`" + ` "$' $(printf \\047);g$(printf \\047)$(printf \\047)it push"`,
 		// The audit's round 2 rows on issue #1032: the narrowed command-word and make patterns must still refuse
 		// these writes - a push or a make behind the reserved words `time`, `coproc` and `function`, a make target
 		// held in a quote, a backslash or a re-parsed eval string, and a backslash-escaped target in make itself.
