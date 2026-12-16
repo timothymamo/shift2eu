@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.1](https://github.com/timothymamo/shift2eu/compare/v0.21.0...v0.21.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **agents:** stop the pi refusal lists refusing five read-only commands ([#1032](https://github.com/timothymamo/shift2eu/issues/1032)) ([#1034](https://github.com/timothymamo/shift2eu/issues/1034)) ([6814491](https://github.com/timothymamo/shift2eu/commit/681449186b91acd16de69528fec7635f5dbd7d45))
+
 ## [0.21.0](https://github.com/timothymamo/shift2eu/compare/v0.20.0...v0.21.0) (2026-12-16)
 
 
