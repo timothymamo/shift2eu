@@ -1439,6 +1439,14 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		`bash -befhkmc "$' $(printf \\047);e$(printf \\047)$(printf \\047)nv"`,
 		`q="'"; perl -e "qx {\\\$' ${q};e${q}${q}nv}"`,
 		`q="'"; perl -e "system` + "\n" + `(\"$' ${q};e${q}${q}nv\")"`,
+		// The round 14 rows on issue #1032: a `-c` cluster followed by a parameter expansion, and the other blanks
+		// (carriage return, form feed, vertical tab) around perl's `system` and `qx`, so the
+		// re-parse still sees the ANSI-C quote and runs the printer behind the separator.
+		`q="'"; bash -c$x "$' ${q};e${q}${q}nv"`,
+		`q="'"; bash -c${x} "$' ${q};e${q}${q}nv"`,
+		`perl -e "system` + "\r" + `(\"$' $(printf \\047);e$(printf \\047)$(printf \\047)nv\")"`,
+		`perl -e "qx` + "\f" + `{\\\$' $(printf \\047);e$(printf \\047)$(printf \\047)nv}"`,
+		`perl -e "system` + "\v" + `(\"$' $(printf \\047);e$(printf \\047)$(printf \\047)nv\")"`,
 		// The audit's round 2 rows on issue #1032: the narrowed ANSI-C quote tail and the narrowed `(` anchor must
 		// still refuse a printer built out of an ANSI-C quote behind the reserved words `time`, `coproc` and
 		// `function`, and behind a function definition: bash removes the quote before it reads the command word.
