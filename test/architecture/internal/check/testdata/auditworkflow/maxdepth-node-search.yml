@@ -1123,8 +1123,8 @@ jobs:
             # A full share that no longer fits is shortened to the time left, the largest whole seconds that
             # still pass the gate with a second of margin, while at least the 300-second floor remains; only
             # below it is the target recorded as not reached.
-            # shellcheck disable=SC2004 # SECONDS is read as ${SECONDS}, the one spelling the gate's check takes as a plain read (issue #1029)
             planned_secs="${secs}"
+            # shellcheck disable=SC2004 # SECONDS is read as ${SECONDS}, the one spelling the gate's check takes as a plain read (issue #1029)
             left=$((2157 - ${SECONDS}))
             if [ "${left}" -ge 300 ] && [ "${secs}" -gt "${left}" ]; then
               echo "fuzzing: ${pkg} ${name} shortened to ${left} s of ${secs} s (time gate)" >> "${results}/limits.txt"
