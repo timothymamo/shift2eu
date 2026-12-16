@@ -59,10 +59,12 @@ const (
 	auditFuzzID = "fuzz"
 	// auditNotCancelled is the if: of every step of the checks job after the
 	// fuzz step but the recording step (issue #1028): it runs unless the run is
-	// cancelled, and only while the job has not failed or the fuzz step is what
-	// failed, so a fuzz step that does not finish still lets the job's results
-	// be encrypted and uploaded, while an unrelated earlier failure mints no
-	// token and uploads nothing. continue-on-error on the fuzz step is the
+	// cancelled, and only while the job has not failed or the fuzz step's
+	// outcome is failure, so a fuzz step that does not finish still lets the
+	// job's results be encrypted and uploaded. A failure before the fuzz step
+	// skips it and them (no token, no upload); once its outcome is failure they
+	// run even if a later step fails, and the failed job then keeps the model
+	// job from consuming the ciphertext. continue-on-error on the fuzz step is the
 	// primary mechanism; the guard keeps the tail running should it be lost.
 	// always() would run it on a cancelled run too.
 	auditNotCancelled = "${{ !cancelled() && (success() || steps." + auditFuzzID + ".outcome == 'failure') }}"
@@ -4278,9 +4280,9 @@ func (a *auditReader) condition(s auditParsedStep, path string, want *auditStep)
 
 	switch {
 	case cond != "" && !ok:
-		a.r.fail("%s has no if:, want if: %s: every step after the fuzz step runs unless the run is cancelled, so a fuzz step that does not finish skips none of them (issue #1028, ADR 0040)", path, cond)
+		a.r.fail("%s has no if:, want if: %s: every step after the fuzz step runs unless the run is cancelled, and only while the job has not failed or the fuzz step's outcome is failure (issue #1028, ADR 0040)", path, cond)
 	case cond != "":
-		a.exact(e, path+": if", cond, ": every step after the fuzz step runs unless the run is cancelled, never on always(), so a fuzz step that does not finish skips none of them (issue #1028, ADR 0040)")
+		a.exact(e, path+": if", cond, ": every step after the fuzz step runs unless the run is cancelled, never on always(), and only while the job has not failed or the fuzz step's outcome is failure (issue #1028, ADR 0040)")
 	case ok:
 		a.r.fail("line %d: %s holds an if:, which only the steps after the fuzz step hold, each its pinned condition: any other step runs while the job has not failed (issue #1028, ADR 0040)", e.Num, path)
 	}
@@ -6025,15 +6027,16 @@ const auditShortenFloor = 300
 // SECONDS (the gate passes while SECONDS + 1 + v + reserve < limit, so
 // limit - 2 - reserve - SECONDS is the largest; the margin keeps it passing
 // should SECONDS tick between the two reads), only while that is at least
-// the floor and the full share no longer fits, that is exceeds left + 1,
-// with a limits line naming both. Its number
+// the floor and the full share exceeds left, with a limits line naming
+// both: a share that fits to the exact second is still cut by the one
+// second of margin. Its number
 // comes from the gate itself, so a gate that moves takes the shortening with
 // it. Its fourth line, the one write to the variable, is the one the body may
 // hold.
 func shortenLines(g timeGate) []string {
 	return []string{
 		fmt.Sprintf(`left=$((%d - ${SECONDS}))`, g.limit-3-g.reserve),
-		fmt.Sprintf(`if [ "${left}" -ge %d ] && [ "${%s}" -gt "$((left + 1))" ]; then`, auditShortenFloor, g.v),
+		fmt.Sprintf(`if [ "${left}" -ge %d ] && [ "${%s}" -gt "${left}" ]; then`, auditShortenFloor, g.v),
 		fmt.Sprintf(`echo "fuzzing: ${pkg} ${name} shortened to ${left} s of ${%s} s (time gate)" >> "${results}/limits.txt"`, g.v),
 		fmt.Sprintf(`%s="${left}"`, g.v),
 		`fi`,

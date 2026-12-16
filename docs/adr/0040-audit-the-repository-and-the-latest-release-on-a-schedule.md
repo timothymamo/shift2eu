@@ -4435,9 +4435,13 @@ which the container is killed and removed.
     still ends the job. Every step of the checks job after it also holds an `if:` with the cancelled
     guard: the mint of the secrets reader's token, the supply-chain reads, the encrypt and the upload
     hold `if: ${{ !cancelled() && (success() || steps.fuzz.outcome == 'failure') }}`, so they run after
-    a fuzz step that failed or timed out, still stop on a cancelled run (never `always()`, which would
-    run them on a cancelled run too), and are skipped after any other step's failure: a job that
-    already failed for another reason mints no secrets reader's token and uploads nothing.
+    a fuzz step that failed or timed out and still stop on a cancelled run (never `always()`, which
+    would run them on a cancelled run too). Exactly: a failure before the fuzz step skips them, and the
+    fuzz step with them (its outcome is then `skipped`), so no secrets reader's token is minted and
+    nothing is uploaded; once the fuzz step's outcome is `failure`, the condition holds for the rest of
+    the job, so they still run even when a later step (the recording step, the supply-chain reads)
+    fails. The job has then failed, so the model job, which needs it to succeed, does not run and never
+    consumes the ciphertext.
     *(Narrowed in review round 3 of issue #1028: the guard was `${{ !cancelled() }}` alone, which ran
     the mint and the reads after an unrelated failure too.)* `continue-on-error` stays the primary
     mechanism; the guards are defence in depth, kept so a later loss of it does not skip the upload
@@ -4451,8 +4455,10 @@ which the container is killed and removed.
     its crash inputs count` to `limits.txt`, so a fuzz step that did not finish is a check not run,
     never a check that is clean, and the limits say why. GitHub documents a step's outcome as
     `success`, `failure`, `cancelled` or `skipped`, and the runner marks a step its `timeout-minutes`
-    ended as `failure`, so the outcome cannot tell a timeout from a failure or a skip: the step records
-    all three as `fuzzing tool-failed` and the limits line names all three. The fuzz script's own
+    ended as `failure`, so the outcome tells a skip (`skipped`) from a failure but not a timeout from a
+    failure. The recording step reads the outcome only in its `if:` (it has no `env:`), so it records
+    all three as `fuzzing tool-failed` and its one limits line names a timeout, a failure and a skip
+    after an earlier failure. The fuzz script's own
     `fuzzing timed-out` (the gate stopped every target, or a staging timed out) is unchanged, and the
     recording step then writes nothing. A fuzz step that an earlier step's failure skipped is recorded
     `fuzzing tool-failed` too: the recording step's own condition still holds after that failure, so it
@@ -4477,18 +4483,20 @@ which the container is killed and removed.
     `left=$((2157 - ${SECONDS}))`, the whole seconds that still pass it with one second of margin
     (`2640 - 1 - 480 - 1 - 1 - SECONDS`: the gate passes while `SECONDS + 1 + secs + 480 < 2640`, so
     `2158 - SECONDS` is the largest, and the margin keeps a shortened share passing should `SECONDS`
-    tick between the shortening and the gate), and only when the full share no longer fits
-    (`[ "${secs}" -gt "$((left + 1))" ]`, since `left + 1` is the largest share that still passes the
-    gate) and `left`, the shortened value with its one-second margin, is at least the 300-second floor
-    (`[ "${left}" -ge 300 ]`), it sets
+    tick between the shortening and the gate), and only when the share exceeds that
+    (`[ "${secs}" -gt "${left}" ]`, `left` being one second below the largest share the gate passes)
+    and `left` is at least the 300-second floor (`[ "${left}" -ge 300 ]`), it sets
     `secs="${left}"` and writes `fuzzing: <pkg> <name> shortened to <left> s of <secs> s (time gate)`
     in the limits. One rule for every N, not only N = 1: the gate still bounds the worst case, since a
     shortened share passes it, and for N of 5 or more the share is already the floor, so the gate
-    only ever skips those. Only a target below the floor is stopped by the gate, as before: at 300
-    seconds of gate room (`left + 1` = 300, so `left` = 299) the floor applies to the shortened 299 and
-    the target is skipped. *(Review round 3 of issue #1029: the trigger was `secs > left`, which
-    shortened a full share by one second that still passed the gate.)* With N = 1 a 1500-second share
-    runs whole while `SECONDS` is at most 658 and is shortened to 1498 at 659.
+    only ever skips those. A share that fits to the exact second is still cut by one second: that
+    second is the margin, so the share never races the gate should `SECONDS` tick before it (with
+    N = 1 a 1500-second share runs whole while `SECONDS` is at most 657, is shortened to 1499 at 658
+    and to 1498 at 659). A share is skipped only when `left` is under the 300-second floor and the
+    share does not fit: at `SECONDS` = 1858 (`left` = 299) a 1500-second share is skipped, while a
+    300-second share (N of 5 or more) still runs whole. *(Review round 4 of issue #1029 kept
+    `secs > left`: round 3's `secs > left + 1` let a share that fits to the exact second through
+    unshortened, and a tick of `SECONDS` before the gate then gated it out entirely.)*
     `check.AuditWorkflow` allows exactly these five lines, whole and right before the gate (their
     number derived from the gate's own limit and reserve), as the one write to `secs` before it, and
     still refuses any other; the verbatim pin and the fixtures carry them.
