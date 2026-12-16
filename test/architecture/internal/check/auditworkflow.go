@@ -101,10 +101,13 @@ type auditStep struct {
 	// bound ends"); every other step runs only while the job has not failed.
 	cond string
 	// appPermissions, for an App token step, are its permission-* inputs,
-	// exactly: none for the publish job's mint, which inherits the App's
-	// installation permissions (issue #984), and the exact read pair for the
+	// exactly: the four writes of the publish job's mint (ADR 0040's
+	// amendment, issues #986 and #1014) and the exact read pair for the
 	// secrets reader's (issue #1000).
 	appPermissions []auditRead
+	// appTokenRule is how the permission messages of an App token step name
+	// its token and why it asks for exactly appPermissions.
+	appTokenRule appTokenRule
 	// tokenVar, when not "", is a shell variable holding a token, which the
 	// step's script names on exactly two lines: read_names's guard and its
 	// call (issue #1000).
@@ -2301,6 +2304,11 @@ var auditJobs = []auditJob{
 					{key: "permission-secrets", value: "read"},
 					{key: "permission-environments", value: "read"},
 				},
+				appTokenRule: appTokenRule{
+					who:      "the secrets reader's token",
+					valueWhy: "the secrets reader's token reads names alone",
+					issue:    "issue #1000",
+				},
 			},
 			{
 				name: "Supply-chain reads", githubToken: true,
@@ -2556,6 +2564,21 @@ var auditJobs = []auditJob{
 					{key: "client-id", value: varValue("AUDIT_APP_CLIENT_ID")},
 					{key: "private-key", value: secretValue("AUDIT_APP_PRIVATE_KEY")},
 				},
+				// Exactly the four writes the report needs, so a permission
+				// granted to the App later never reaches the token (ADR 0040,
+				// amendment of issues #986 and #1014).
+				appPermissions: []auditRead{
+					{key: "permission-contents", value: "write"},
+					{key: "permission-pull-requests", value: "write"},
+					{key: "permission-issues", value: "write"},
+					{key: "permission-repository-advisories", value: "write"},
+				},
+				appTokenRule: appTokenRule{
+					who: "the audit App's token",
+					valueWhy: "the audit App's token writes the report's branch, its pull request, " +
+						"the audit issues and the draft advisories",
+					issue: "issue #986",
+				},
 			},
 			{
 				name: "Publish the report",
@@ -2571,10 +2594,18 @@ var auditJobs = []auditJob{
 
 // auditAppPermissionPrefix starts every permission-* input of
 // actions/create-github-app-token, compared with the key lower-cased: GitHub
-// Actions reads an input's name without regard to case. The App token step
-// holds none: the token inherits exactly the App's installation permissions
-// (ADR 0040, Decision 1; issues #632 and #984).
+// Actions reads an input's name without regard to case. Each App token step
+// holds exactly its spec's appPermissions (ADR 0040's amendment, issues #986
+// and #1014; issue #1000).
 const auditAppPermissionPrefix = "permission-"
+
+// appTokenRule is how an App token step's permission messages name its token
+// (who), why a value is wrong (valueWhy) and the issue they cite.
+type appTokenRule struct {
+	who      string
+	valueWhy string
+	issue    string
+}
 
 // auditScheduleCron is the one cron of on: schedule: monthly, 04:17 UTC on the
 // 3rd (PRD #175 milestone 3, ADR 0040, "The cadence and the values derived from
@@ -2651,8 +2682,8 @@ var auditPin = mustCompile(`^([A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+)@([0-9a-f]{40})(?
 // audit's workflow, departs from the shape PRD #175 milestone 2 and ADR 0040
 // give it (test/architecture/internal/check/auditworkflow_test.go writes it
 // out): a workflow_dispatch with no inputs and the one schedule cron of PRD
-// #175 milestone 3 as its only triggers, no permission-* input on the App
-// token (issue #984), the one guard
+// #175 milestone 3 as its only triggers, exactly four write permission-*
+// inputs on the publish job's App token (issues #986 and #1014), the one guard
 // condition in every job and in the concurrency group, read-only scopes, three
 // jobs whose steps are a closed list in order, two ciphertexts and no other
 // hand-off, every secret and variable read in exactly one place, and every
@@ -4569,17 +4600,16 @@ func (a *auditReader) upload(with yamlread.Entry, path, artifact string) {
 }
 
 // appToken checks an App token step's with:: the App's client ID and key, and
-// its permission-* inputs exactly as its spec lists them: none on the publish
-// job's mint, so the token inherits exactly the App's installation permissions
-// (ADR 0040, Decision 1; issues #632 and #984), and the exact read pair on the
-// secrets reader's (issue #1000).
+// its permission-* inputs exactly as its spec lists them: the four writes on
+// the publish job's mint (ADR 0040's amendment, issues #986 and #1014), and
+// the exact read pair on the secrets reader's (issue #1000).
 func (a *auditReader) appToken(with yamlread.Entry, path string, want *auditStep) {
 	if want == nil {
 		return
 	}
 
 	inputs := []string{"client-id", "private-key"}
-	allowed := append(slices.Clone(inputs), a.appPermissions(with, path, want.appPermissions)...)
+	allowed := append(slices.Clone(inputs), a.appPermissions(with, path, want.appPermissions, want.appTokenRule)...)
 	keys := a.withKeys(with, path, allowed, inputs)
 
 	for _, read := range want.with {
@@ -4595,16 +4625,16 @@ func (a *auditReader) appToken(with yamlread.Entry, path string, want *auditStep
 
 // appPermissions holds the permission-* inputs of an App token step's with:
 // to want, exactly, and returns their keys, so that withKeys does not refuse
-// them a second time as unknown keys. With want empty (the publish job's
-// mint) every permission-* input is refused, each with its own reason; with
-// want given (the secrets reader's), an input want does not list, a value
-// other than its own, and an input of want missing are each refused. The keys
+// them a second time as unknown keys. With want empty every permission-* input
+// is refused; with want given, an input want does not list, a value other than
+// its own, an input given twice and an input of want missing are each
+// refused, in rule's words. The keys
 // are read off the block's own lines, lower-cased before the prefix check,
 // since the mapping reader refuses an upper-case key outright and GitHub
 // Actions reads an input's name without regard to case: a case variant is
 // refused by this rule, by name, and never stands in for want's key. A with:
 // that is missing or no mapping is left to withKeys to report.
-func (a *auditReader) appPermissions(with yamlread.Entry, path string, want []auditRead) []string {
+func (a *auditReader) appPermissions(with yamlread.Entry, path string, want []auditRead, rule appTokenRule) []string {
 	if with.Num == 0 {
 		return nil
 	}
@@ -4631,17 +4661,17 @@ func (a *auditReader) appPermissions(with yamlread.Entry, path string, want []au
 		found = append(found, key)
 
 		if len(want) > 0 {
-			a.wantedPermission(l.Num, path, key, strings.TrimSpace(rest), want, seen)
+			a.wantedPermission(l.Num, path, key, strings.TrimSpace(rest), want, rule, seen)
 
 			continue
 		}
 
-		a.r.fail("line %d: %s: with: holds %s: the step asks for no permission-* input, so the token inherits exactly the App's installation permissions; a permission the App does not hold fails the mint (run 45780739586), and with the four the report needs the report's branch write was refused (run 49137905240, issue #984; its cause is open, issue #986); the App's own setup bounds what the token can do (ADR 0040, Decision 1)", l.Num, path, key)
+		a.r.fail("line %d: %s: with: holds %s: the step asks for no permission-* input", l.Num, path, key)
 	}
 
 	for _, p := range want {
 		if !seen[p.key] {
-			a.r.fail("%s: with: holds no %s: %s: the secrets reader's token asks for exactly %s, so a mint the App cannot serve fails closed (issue #1000)", path, p.key, p.value, permissionList(want))
+			a.r.fail("%s: with: holds no %s: %s: %s asks for exactly %s, so a mint the App cannot serve fails closed (%s)", path, p.key, p.value, rule.who, permissionList(want), rule.issue)
 		}
 	}
 
@@ -4651,18 +4681,22 @@ func (a *auditReader) appPermissions(with yamlread.Entry, path string, want []au
 // wantedPermission checks one permission-* input of an App token step whose
 // spec lists its permissions: key must be one of want, by its exact
 // lower-case name, given once, with want's value.
-func (a *auditReader) wantedPermission(num int, path, key, value string, want []auditRead, seen map[string]bool) {
+func (a *auditReader) wantedPermission(num int, path, key, value string, want []auditRead, rule appTokenRule, seen map[string]bool) {
 	i := slices.IndexFunc(want, func(p auditRead) bool { return p.key == key })
 	if i < 0 {
-		a.r.fail("line %d: %s: with: holds %s: the secrets reader's token asks for exactly %s, by those lower-case names, and no other permission (issue #1000)", num, path, key, permissionList(want))
+		a.r.fail("line %d: %s: with: holds %s: %s asks for exactly %s, by those lower-case names, and no other permission (%s)", num, path, key, rule.who, permissionList(want), rule.issue)
 
 		return
+	}
+
+	if seen[key] {
+		a.r.fail("line %d: %s: with: holds %s twice: %s asks for each of %s once (%s)", num, path, key, rule.who, permissionList(want), rule.issue)
 	}
 
 	seen[key] = true
 
 	if value != want[i].value {
-		a.r.fail("line %d: %s: with: %s is %q, want %s: the secrets reader's token reads names alone (issue #1000)", num, path, key, value, want[i].value)
+		a.r.fail("line %d: %s: with: %s is %q, want %s: %s (%s)", num, path, key, value, want[i].value, rule.valueWhy, rule.issue)
 	}
 }
 

@@ -43,9 +43,15 @@ type Scope struct {
 	// Date is the run's UTC date, YYYY-MM-DD, which names the report's branch
 	// and file.
 	Date string
-	// Commit is the audited main commit, 40 lowercase hex: the report commit's
-	// one parent and the compare check's base. Empty for the artifact check.
+	// Commit is the audited main commit, 40 lowercase hex, which the report
+	// names and which must be main's head or an ancestor of it. Empty for the
+	// artifact check.
 	Commit string
+	// Base is main's head as PublishReport read it, 40 lowercase hex: the
+	// report commit's one parent and the base of the compares. Empty until
+	// PublishReport reads it; the client binds it, no caller passes it in
+	// (ADR 0040, amendment of issues #986 and #1014). A Base needs a Commit.
+	Base string
 }
 
 // ClientConfig is how a Client runs gh.
@@ -175,8 +181,8 @@ func NewArtifactsClient(cfg ClientConfig) (*Client, error) {
 // NewPublishClient returns the publish subcommand's Client: built as
 // NewClient builds one, with the same refusals, never read-only whatever
 // cfg.ReadOnly says, and refusing (publish.ErrConfig) a scope without the
-// audited commit, which the report commit's parent and the compare check
-// need. Its writes are the endpoint table's alone.
+// audited commit, which the report names and the compare of the audited
+// commit with main's head needs. Its writes are the endpoint table's alone.
 func NewPublishClient(cfg ClientConfig) (*Client, error) {
 	if cfg.Scope.Commit == "" {
 		return nil, refuse(publish.CheckPublishScope, "github client: a publish scope without its commit", publish.ErrConfig)
@@ -218,7 +224,8 @@ func checkTempDir(dir string) error {
 }
 
 // validateScope refuses a scope whose repository, run ID or date the core's
-// NewRun refuses, or whose commit is neither empty nor 40 lowercase hex. The
+// NewRun refuses, whose commit is neither empty nor 40 lowercase hex, or whose
+// base is neither empty nor 40 lowercase hex, or set without a commit. The
 // server URL is no part of a scope: NewRun is given a fixed valid one.
 func validateScope(s Scope) error {
 	if _, err := publish.NewRun("https://github.com", s.Repository, s.RunID, s.Date); err != nil {
@@ -227,6 +234,10 @@ func validateScope(s Scope) error {
 
 	if s.Commit != "" && !commitHex.MatchString(s.Commit) {
 		return refuse(publish.CheckScopeCommit, "the scope: the commit is not 40 lowercase hex", publish.ErrConfig)
+	}
+
+	if s.Base != "" && (s.Commit == "" || !commitHex.MatchString(s.Base)) {
+		return refuse(publish.CheckScopeBase, "the scope: the base is not 40 lowercase hex on a scope with its commit", publish.ErrConfig)
 	}
 
 	return nil

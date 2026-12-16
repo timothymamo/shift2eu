@@ -53,8 +53,10 @@
 // create, regressed, dismissed, not reproduced, and two drafts of one
 // fingerprint refused before any write), scans every text before the first
 // write, then files the draft advisories (FileAdvisories), the report through
-// the Git data API (PublishReport: the branch lookup, blob, tree, commit, the
-// one-file compare before the ref, the ref, the pull request) and the issues
+// the Git data API (PublishReport: the branch lookup, main's head and the
+// compare that proves the audited commit on it, blob, tree, a commit parented
+// on main's head, the one-file compare before the ref, the ref, the pull
+// request) and the issues
 // (CreateIssue). A PATCH names only a GHSA that the same run's listing showed
 // as one of the App's drafts. Every write goes through one helper that turns
 // a non-2xx status into publish.ErrGitHub and never retries. A creation

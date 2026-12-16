@@ -966,13 +966,13 @@ Fill both in when you make or renew it.
 **1. Create the audit App** `shift2eu-audit`. *Done 2026-11-22.* Install it on this repository only, with
 the permissions Decision 1 settled (Contents, Pull requests, Issues and Repository security advisories
 write, nothing else: no Actions, Attestations, Workflows or Administration), no webhook, and no other
-repository. Make its private key on the App's page and keep it for step 2. These grants are the whole
-bound of the publish job's token: the workflow's mint step asks for no `permission-*` input, so the token
-inherits exactly the installation's permissions (contents, pull_requests, issues, repository_advisories
-write, metadata read), for this repository alone (issue #632, ADR 0040's Decision 1; issue #634's
-narrowing to four inputs was reverted by issue #984 when its first run could not write the report's
-branch). Grant the App nothing more than the check below names; step 9 re-checks the grants and the
-installation's scope on every run.
+repository. Make its private key on the App's page and keep it for step 2. These grants are the outer
+bound of the publish job's token: the workflow's mint step asks for exactly `permission-contents`,
+`permission-pull-requests`, `permission-issues` and `permission-repository-advisories`, each `write`, for
+this repository alone, so a grant added to the App later does not reach the token (ADR 0040's Decision 1
+and its amendment of issues #986 and #1014; `test/architecture` refuses any other `permission-*` input).
+A permission the App does not hold fails the mint. Grant the App nothing more than the check below names;
+step 9 re-checks the grants and the installation's scope on every run.
 
 ```bash
 # GitHub, the installation's settings page: by hand
@@ -1355,9 +1355,10 @@ gh api repos/timothymamo/shift2eu/actions/workflows/scheduled-security-audit.yml
 # PASS, later: the next scheduled run appears at the next date the cron names (ADR 0040 records it)
 ```
 
-On every run, also re-check the audit App's bound: the publish job's token asks for no permission of its
-own and inherits the App's installation grants (issues #632 and #984, ADR 0040's Decision 1), so a grant or a
-repository added to the App later reaches the token at once. Step 1 checked them once; these lines check
+On every run, also re-check the audit App's bound: the publish job's token asks for exactly the four write
+permissions (ADR 0040's Decision 1 and its amendment of issues #986 and #1014), and the App's installation
+grants stay the outer bound of what it can be given; a repository added to the App's installation would
+still not reach it (the mint names this repository alone). Step 1 checked them once; these lines check
 them each time. A FAIL is a finding: stop the schedule (`gh workflow disable`) until the App is back to
 step 1's settings (`gh workflow disable scheduled-security-audit.yml --repo timothymamo/shift2eu`).
 The installation line compares the installation's permissions with the expected five, which are exactly
@@ -1832,10 +1833,10 @@ gh api repos/timothymamo/shift2eu/rulesets/<audit branches id> --jq '[.bypass_ac
 
 If the publish job failed at `Mint the audit App's token` with `The permissions requested are not granted
 to this installation` (run 45780739586, 2026-11-26, issue #632), the step asked for a permission the App
-does not hold. The step asks for none (issue #632, and again since issue #984 reverted issue #634's
-four): the token inherits exactly the App's grants (contents, pull_requests, issues, repository_advisories
-write, metadata read; step 1's check), and `test/architecture` refuses any `permission-*` input on it.
-Check step 1's grants, then start the new run.
+does not hold. The step asks for exactly `permission-contents`, `permission-pull-requests`,
+`permission-issues` and `permission-repository-advisories`, each `write` (ADR 0040's amendment of issues
+#986 and #1014), all of which step 1's grants hold, and `test/architecture` refuses any other
+`permission-*` input on it. Check step 1's grants, then start the new run.
 A run that fails there with another error, such as a wrong client ID or key, is step 10's key rotation.
 
 If the publish job failed because it found two App-authored draft advisories with one fingerprint (its
@@ -2023,12 +2024,15 @@ class, before the new run:
   the run's `security-audit/<date>-<run_id>` branch and pull request first, as on the exit-8 line.
 - `publish failed: see runbook` (exit 1): any other failure, among them two the publish program refuses
   before it makes any ref or pull request: an existing `security-audit/<date>-<run_id>` branch (the
-  branch lookup answered 200; nothing was written: delete the branch as above), and a report commit
-  whose compare with the audited commit is not one commit ahead of it and none behind, on the audited
-  commit as its merge base, with exactly one added file, the run's report (the blob, tree and commit were
-  written, but no ref and no pull request were made; the commit object is unreferenced and GitHub
-  collects it). Start the new run; if it repeats, the publish program needs a fix through a pull
-  request.
+  branch lookup answered 200; nothing was written: delete the branch as above), an audited commit that
+  is not main's head or an ancestor of it (the compare of the audited commit with main's head as read at
+  publish time; nothing was written), and a report commit whose compare with main's head is not one
+  commit ahead of it and none behind, on main's head as its merge base, with exactly one added file, the
+  run's report (the blob, tree and commit were written, but no ref and no pull request were made; the
+  commit object is unreferenced and GitHub collects it). The report commit's parent is main's head at
+  publish time, not the audited commit, which the report and its commit message name (ADR 0040's
+  amendment of issues #986 and #1014). Start the new run; if it repeats, the publish program needs a fix
+  through a pull request.
 
 The checks, by class line and exit code, each with its fix (`ci/auditpublish/internal/publish/check.go`
 holds the list; no other words can appear). Runs 45802249904 and 45808432244 printed `configuration
@@ -2051,6 +2055,7 @@ invalid: the reports directory not absolute and clean: see runbook`. The step no
 - `GITHUB_RUN_ID not a decimal of up to 20 digits`: the run ID variable is overridden; remove the override.
 - `the run's date not a real YYYY-MM-DD`: the runner's clock; start the new run.
 - `the commit argument not 40 lowercase hex` / `the scope's commit not 40 lowercase hex`: as `GITHUB_SHA`.
+- `the scope's base not 40 lowercase hex or without its commit`: the program itself (it binds main's head as the base, no flag sets it); it needs a fix through a pull request.
 - `a publish scope without its commit`: as `GITHUB_SHA`; the program needs a fix if `GITHUB_SHA` is set.
 - `AUDIT_FINGERPRINT_KEY unset or shorter than 32 bytes`: set the secret (step 2, `openssl rand -hex 32`).
 - `the gh path not absolute` / `the gh path names no file`: the `-gh` flag; check `gh` is at that path on the runner.
@@ -2081,7 +2086,8 @@ invalid: the reports directory not absolute and clean: see runbook`. The step no
 - `the newest report not a regular file` / `the newest report over the cap` / `the newest report not readable`: the newest name in `docs/security/audits/` is a link or no file, over 8 MiB, or unreadable in the checkout; fix it through a pull request.
 
 `GitHub call failed` (exit 8), the call by what it does, each as the item above:
-`listing the audit issues`, `creating the audit issue`, `listing the audit advisories`, `creating an advisory`, `updating an advisory`, `reading the tag's release`, `reading the latest release`, `listing the image's attestations`, `listing the run's artifacts`, `looking up the commit's runs`, `reading the report's branch`, `reading the audited commit`, `writing the report's blob`, `writing the report's tree`, `writing the report's commit`, `comparing the audited commit with the report's`, `writing the report's branch`, `opening the report's pull request`. gh's own failure (its path, the runner's network, a call past its deadline) is named by the call it failed, and a gh failure outside any named call prints the class's line alone, `GitHub call failed: see runbook`.
+`listing the audit issues`, `creating the audit issue`, `listing the audit advisories`, `creating an advisory`, `updating an advisory`, `reading the tag's release`, `reading the latest release`, `listing the image's attestations`, `listing the run's artifacts`, `looking up the commit's runs`, `reading the report's branch`, `reading main's head`, `comparing the audited commit with main's head`, `reading main's head commit`, `writing the report's blob`, `writing the report's tree`, `writing the report's commit`, `comparing main's head with the report's`, `writing the report's branch`, `writing the report's branch as main moved`, `opening the report's pull request`. gh's own failure (its path, the runner's network, a call past its deadline) is named by the call it failed, and a gh failure outside any named call prints the class's line alone, `GitHub call failed: see runbook`.
+`writing the report's branch as main moved` is the race of ADR 0040's amendment of issues #986 and #1014: the ref write was refused and main's head had moved since the program read it, a few seconds earlier. Nothing was referenced (no ref, no pull request; the written objects are unreferenced and GitHub collects them); the fix is to dispatch the run again. A refusal with main unmoved keeps `writing the report's branch`.
 
 The image subcommand (`auditpublish image`, its own step before `publish`, with the job's `github.token`
 and `attestations: read`) prints one of these lines:

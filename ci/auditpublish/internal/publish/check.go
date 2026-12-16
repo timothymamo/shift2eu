@@ -39,6 +39,7 @@ const (
 	CheckGHPath
 	CheckGHFile
 	CheckScopeCommit
+	CheckScopeBase
 	CheckPublishScope
 	CheckRunNotClients
 	CheckResultPath
@@ -103,12 +104,15 @@ const (
 	CheckListArtifacts
 	CheckCommitRuns
 	CheckReadReportBranch
-	CheckReadAuditedCommit
+	CheckReadMainHead
+	CheckAuditedOnMain
+	CheckReadMainHeadCommit
 	CheckWriteBlob
 	CheckWriteTree
 	CheckWriteCommit
 	CheckCompare
 	CheckWriteBranch
+	CheckWriteBranchMainMoved
 	CheckOpenPull
 
 	checkEnd
@@ -150,6 +154,7 @@ var checkPhrases = [checkEnd]struct {
 	CheckGHPath:              {ErrConfig, "the gh path not absolute"},
 	CheckGHFile:              {ErrConfig, "the gh path names no file"},
 	CheckScopeCommit:         {ErrConfig, "the scope's commit not 40 lowercase hex"},
+	CheckScopeBase:           {ErrConfig, "the scope's base not 40 lowercase hex or without its commit"},
 	CheckPublishScope:        {ErrConfig, "a publish scope without its commit"},
 	CheckRunNotClients:       {ErrConfig, "the run is not the client's"},
 	CheckResultPath:          {ErrConfig, "the result's path not absolute and clean"},
@@ -199,24 +204,27 @@ var checkPhrases = [checkEnd]struct {
 	CheckPreviousOverCap:     {ErrPreviousReport, "the newest report over the cap"},
 	CheckPreviousUnreadable:  {ErrPreviousReport, "the newest report not readable"},
 
-	CheckListIssues:        {ErrGitHub, "listing the audit issues"},
-	CheckCreateIssue:       {ErrGitHub, "creating the audit issue"},
-	CheckListAdvisories:    {ErrGitHub, "listing the audit advisories"},
-	CheckCreateAdvisory:    {ErrGitHub, "creating an advisory"},
-	CheckUpdateAdvisory:    {ErrGitHub, "updating an advisory"},
-	CheckReadTagRelease:    {ErrGitHub, "reading the tag's release"},
-	CheckReadLatestRelease: {ErrGitHub, "reading the latest release"},
-	CheckListAttestations:  {ErrGitHub, "listing the image's attestations"},
-	CheckListArtifacts:     {ErrGitHub, "listing the run's artifacts"},
-	CheckCommitRuns:        {ErrGitHub, "looking up the commit's runs"},
-	CheckReadReportBranch:  {ErrGitHub, "reading the report's branch"},
-	CheckReadAuditedCommit: {ErrGitHub, "reading the audited commit"},
-	CheckWriteBlob:         {ErrGitHub, "writing the report's blob"},
-	CheckWriteTree:         {ErrGitHub, "writing the report's tree"},
-	CheckWriteCommit:       {ErrGitHub, "writing the report's commit"},
-	CheckCompare:           {ErrGitHub, "comparing the audited commit with the report's"},
-	CheckWriteBranch:       {ErrGitHub, "writing the report's branch"},
-	CheckOpenPull:          {ErrGitHub, "opening the report's pull request"},
+	CheckListIssues:           {ErrGitHub, "listing the audit issues"},
+	CheckCreateIssue:          {ErrGitHub, "creating the audit issue"},
+	CheckListAdvisories:       {ErrGitHub, "listing the audit advisories"},
+	CheckCreateAdvisory:       {ErrGitHub, "creating an advisory"},
+	CheckUpdateAdvisory:       {ErrGitHub, "updating an advisory"},
+	CheckReadTagRelease:       {ErrGitHub, "reading the tag's release"},
+	CheckReadLatestRelease:    {ErrGitHub, "reading the latest release"},
+	CheckListAttestations:     {ErrGitHub, "listing the image's attestations"},
+	CheckListArtifacts:        {ErrGitHub, "listing the run's artifacts"},
+	CheckCommitRuns:           {ErrGitHub, "looking up the commit's runs"},
+	CheckReadReportBranch:     {ErrGitHub, "reading the report's branch"},
+	CheckReadMainHead:         {ErrGitHub, "reading main's head"},
+	CheckAuditedOnMain:        {ErrGitHub, "comparing the audited commit with main's head"},
+	CheckReadMainHeadCommit:   {ErrGitHub, "reading main's head commit"},
+	CheckWriteBlob:            {ErrGitHub, "writing the report's blob"},
+	CheckWriteTree:            {ErrGitHub, "writing the report's tree"},
+	CheckWriteCommit:          {ErrGitHub, "writing the report's commit"},
+	CheckCompare:              {ErrGitHub, "comparing main's head with the report's"},
+	CheckWriteBranch:          {ErrGitHub, "writing the report's branch"},
+	CheckWriteBranchMainMoved: {ErrGitHub, "writing the report's branch as main moved"},
+	CheckOpenPull:             {ErrGitHub, "opening the report's pull request"},
 }
 
 // checkError is an error marked with the check that refused it. Its text and
