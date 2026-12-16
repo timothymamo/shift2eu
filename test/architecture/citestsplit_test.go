@@ -286,6 +286,16 @@ func TestCITestSplitParallelJobs(t *testing.T) {
 				if key.name == "continue-on-error" || key.name == "if" {
 					t.Errorf("line %d: a step of the %s job holds %q, want no step skipped or excused: a failing check must fail Test", key.num, tc.id, key.name)
 				}
+
+				// The race and coverage jobs' run steps only call make test and
+				// make cover, whose go test flags they pin: an env: such as
+				// GOFLAGS: -race or GOFLAGS: -covermode=atomic would silently
+				// change what those jobs run. Job-level env: is already
+				// refused by the allowed-keys check above.
+				if (tc.id == ciTestRaceJob || tc.id == ciTestCoverJob) && key.name == "env" {
+					t.Errorf("line %d: a step of the %s job holds %q, want no step env: an env such as GOFLAGS would change the go test flags the Makefile test pins",
+						key.num, tc.id, key.name)
+				}
 			}
 
 			_, uses, isUses := ciScalar(item.lines, "uses")
