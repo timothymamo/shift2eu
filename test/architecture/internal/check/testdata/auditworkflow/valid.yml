@@ -36,11 +36,11 @@ jobs:
     # unseen.
     runs-on: ubuntu-24.04
     # GitHub ends a job at 360 minutes. The job's own timeout is the ceiling the run's steps stay under:
-    # their timeout-minutes add up to 353, and with the job's 5 minutes of set-up and post steps they stay
-    # within its 358, so a step's own timeout always fires before the job's. A step's timeout firing ends
+    # their timeout-minutes add up to 354, and with the job's 5 minutes of set-up and post steps they stay
+    # within its 359, so a step's own timeout always fires before the job's. A step's timeout firing ends
     # the job, and every later step of it is skipped; that is why no step lets its own timeouts reach its
     # own timeout-minutes.
-    timeout-minutes: 358
+    timeout-minutes: 359
     if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == 1 && (github.event_name == 'schedule' || github.triggering_actor == github.repository_owner) }}
     # Every job runs in the environment whose deployment branch policy is main
     # alone, which holds the two key pairs' public halves.
@@ -981,10 +981,13 @@ jobs:
       # 480 seconds are its create (120), its start's overhead past its fuzzing (120), its inspect (60),
       # its kill (60), its rm (60) and the image's removal after the loop (60), and the 1 is SECONDS counting whole seconds,
       # so the step's own last timeout fires by 2639 seconds, 61 under its 45 minutes, a margin for what
-      # no timeout counts; a target the gate stops is a limits line, never shortened to the time left, and
-      # a run whose every target the gate stopped is recorded timed-out. Its docker start runs under
-      # timeout -s KILL, so SIGKILL ends the CLI at the deadline and the kill stops the container.
+      # no timeout counts; a full slice that no longer fits is shortened to the time left, the largest
+      # whole seconds that still pass the gate, while at least the 300-second floor remains, and only a
+      # target below the floor is a limits line; a run whose every target the gate stopped is recorded
+      # timed-out. Its docker start runs under timeout -s KILL, so SIGKILL ends the CLI at the deadline
+      # and the kill stops the container.
       - name: Fuzz the committed Fuzz targets
+        id: fuzz
         timeout-minutes: 45
         env:
           GOFLAGS: -mod=readonly
@@ -1163,9 +1166,15 @@ jobs:
               echo "fuzzing: a plan line of an unexpected shape was not run" >> "${results}/limits.txt"
               continue
             fi
-            # The loop's time gate: a target starts only when its fuzzing and the 480 seconds of its
-            # timeouts and the image's removal end 60 seconds under the step's timeout, and the targets
-            # it did not reach are recorded.
+            # The loop's time gate: a target starts with its full share while SECONDS + 1 + secs + 480 < 2640.
+            # A full share that no longer fits is shortened to the time left, the largest whole seconds that
+            # still pass the gate, while at least the 300-second floor remains; only below it is the target
+            # recorded as not reached.
+            left=$((2158 - ${SECONDS}))
+            if [ "${left}" -ge 300 ] && [ "${secs}" -gt "${left}" ]; then
+              echo "fuzzing: ${pkg} ${name} shortened to ${left} s of ${secs} s (time gate)" >> "${results}/limits.txt"
+              secs="${left}"
+            fi
             if [ "$((SECONDS + 1 + secs + 480))" -ge 2640 ]; then
               gated_out=1
               echo "fuzzing: the step's 45 minutes ran out before ${pkg} ${name}" >> "${results}/limits.txt"
@@ -1236,6 +1245,26 @@ jobs:
             fi
           fi
           echo "finished"
+      # When the fuzz step itself did not finish, its script was killed before it could record the check
+      # in not-run.txt: record it here, once, unless the fuzz step already wrote a fuzzing line.
+      - name: Record fuzzing not run
+        timeout-minutes: 1
+        if: ${{ !cancelled() && steps.fuzz.outcome != 'success' }}
+        env:
+          FUZZ_OUTCOME: ${{ steps.fuzz.outcome }}
+        run: |
+          set -euo pipefail
+          results="${RUNNER_TEMP}/results"
+          if grep -q '^fuzzing ' "${results}/not-run.txt" 2> /dev/null; then
+            echo "finished"
+            exit 0
+          fi
+          if [ "${FUZZ_OUTCOME}" = "timed_out" ]; then
+            echo "fuzzing timed-out" >> "${results}/not-run.txt"
+          else
+            echo "fuzzing tool-failed" >> "${results}/not-run.txt"
+          fi
+          echo "finished"
       # Row 15's secret and environment names (issue #1000, ADR 0040's amendment): a token of the secrets
       # reader App, which holds Secrets read and Environments read alone. The endpoints it reads return
       # names (and for variables, values the jq filter drops), never a secret's value. continue-on-error: a
@@ -1245,6 +1274,7 @@ jobs:
         id: secrets-reader
         timeout-minutes: 2
         continue-on-error: true
+        if: ${{ !cancelled() }}
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.AUDIT_SECRETS_READER_CLIENT_ID }}
@@ -1261,6 +1291,7 @@ jobs:
       # limits, so that a permission that is fine is never chased for it.
       - name: Supply-chain reads
         timeout-minutes: 15
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -1374,6 +1405,7 @@ jobs:
           echo "finished"
       - name: Encrypt the checks' results to the model key
         timeout-minutes: 5
+        if: ${{ !cancelled() }}
         env:
           # The model key's public half: anything in this job could forge a
           # ciphertext with it, which is why the model job reads it as data.
@@ -1384,6 +1416,7 @@ jobs:
           "${RUNNER_TEMP}/bin/age" --encrypt --recipient "${AUDIT_MODEL_PUBLIC_KEY}" --output "${RUNNER_TEMP}/checks-result.age" "${RUNNER_TEMP}/checks.tar"
       - name: Upload the checks' ciphertext
         timeout-minutes: 5
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           # Ciphertext alone crosses: the checks' raw output stays on the runner.

@@ -935,9 +935,11 @@ jobs:
       # 480 seconds are its create (120), its start's overhead past its fuzzing (120), its inspect (60),
       # its kill (60), its rm (60) and the image's removal after the loop (60), and the 1 is SECONDS counting whole seconds,
       # so the step's own last timeout fires by 2639 seconds, 61 under its 45 minutes, a margin for what
-      # no timeout counts; a target the gate stops is a limits line, never shortened to the time left, and
-      # a run whose every target the gate stopped is recorded timed-out. Its docker start runs under
-      # timeout -s KILL, so SIGKILL ends the CLI at the deadline and the kill stops the container.
+      # no timeout counts; a full slice that no longer fits is shortened to the time left, the largest
+      # whole seconds that still pass the gate, while at least the 300-second floor remains, and only a
+      # target below the floor is a limits line; a run whose every target the gate stopped is recorded
+      # timed-out. Its docker start runs under timeout -s KILL, so SIGKILL ends the CLI at the deadline
+      # and the kill stops the container.
       - name: Fuzz the committed Fuzz targets
         timeout-minutes: 45
         env:
@@ -1117,9 +1119,15 @@ jobs:
               echo "fuzzing: a plan line of an unexpected shape was not run" >> "${results}/limits.txt"
               continue
             fi
-            # The loop's time gate: a target starts only when its fuzzing and the 480 seconds of its
-            # timeouts and the image's removal end 60 seconds under the step's timeout, and the targets
-            # it did not reach are recorded.
+            # The loop's time gate: a target starts with its full share while SECONDS + 1 + secs + 480 < 2640.
+            # A full share that no longer fits is shortened to the time left, the largest whole seconds that
+            # still pass the gate, while at least the 300-second floor remains; only below it is the target
+            # recorded as not reached.
+            left=$((2158 - ${SECONDS}))
+            if [ "${left}" -ge 300 ] && [ "${secs}" -gt "${left}" ]; then
+              echo "fuzzing: ${pkg} ${name} shortened to ${left} s of ${secs} s (time gate)" >> "${results}/limits.txt"
+              secs="${left}"
+            fi
             if [ "$((SECONDS + 1 + secs + 480))" -ge 2640 ]; then
               gated_out=1
               echo "fuzzing: the step's 45 minutes ran out before ${pkg} ${name}" >> "${results}/limits.txt"

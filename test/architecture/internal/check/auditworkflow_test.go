@@ -194,8 +194,8 @@ import (
 //     calls many times must hold a budget of its own, and then the step's bound
 //     is that budget plus one call's timeouts: row 15's read_api is 12 minutes
 //     plus one read's 2, 14 of its 15, however many reads it makes. The checks
-//     job's steps add up to 353, with the job's 5 minutes of set-up and post
-//     steps inside its 358.
+//     job's steps add up to 354, with the job's 5 minutes of set-up and post
+//     steps inside its 359.
 //   - Every step that can fail with a cause the box lists ends with an
 //     `::error title=Audit <job>::<kind>: see runbook step <N>` line on that
 //     failure, naming no secret and no finding's detail: the hardening step's
@@ -309,7 +309,7 @@ const (
 	auditCheckoutRef    = "          ref: ${{ github.sha }}\n"
 	auditNoCredentials  = "          persist-credentials: false\n"
 	auditArtifactUpload = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2"
-	auditChecksIf       = "    timeout-minutes: 358\n    if: ${{ " + auditGuard + " }}\n"
+	auditChecksIf       = "    timeout-minutes: 359\n    if: ${{ " + auditGuard + " }}\n"
 	auditModelIf        = "    timeout-minutes: 210\n    if: ${{ " + auditGuard + " }}\n"
 	auditPublishIf      = "    timeout-minutes: 90\n    if: ${{ " + auditGuard + " }}\n"
 	// auditChecksPermissions is the checks job's permissions block, whose comment
@@ -995,6 +995,7 @@ const (
 		"        id: secrets-reader\n" +
 		"        timeout-minutes: 2\n" +
 		"        continue-on-error: true\n" +
+		"        if: ${{ !cancelled() }}\n" +
 		"        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0\n" +
 		"        with:\n" +
 		"          client-id: ${{ vars.AUDIT_SECRETS_READER_CLIENT_ID }}\n" +
@@ -2615,7 +2616,7 @@ func TestAuditWorkflow(t *testing.T) {
 		// the owner. A weaker guard in one place opens exactly that path.
 		{
 			name:     "another guard in the checks job",
-			workflow: mutate(t, acceptedWorkflow, auditChecksIf, "    timeout-minutes: 358\n    if: ${{ always() }}\n"),
+			workflow: mutate(t, acceptedWorkflow, auditChecksIf, "    timeout-minutes: 359\n    if: ${{ always() }}\n"),
 			wantIn:   "guard",
 		},
 		{
@@ -2771,12 +2772,12 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "a job without a timeout",
-			workflow: mutate(t, acceptedWorkflow, "    timeout-minutes: 358\n", ""),
+			workflow: mutate(t, acceptedWorkflow, "    timeout-minutes: 359\n", ""),
 			wantIn:   "timeout-minutes",
 		},
 		{
 			name:     "a job timeout at GitHub's limit",
-			workflow: mutate(t, acceptedWorkflow, "    timeout-minutes: 358\n", "    timeout-minutes: 360\n"),
+			workflow: mutate(t, acceptedWorkflow, "    timeout-minutes: 359\n", "    timeout-minutes: 360\n"),
 			wantIn:   "timeout-minutes",
 		},
 
@@ -2886,7 +2887,7 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "github.token in the checks job's env",
-			workflow: mutate(t, acceptedWorkflow, "    timeout-minutes: 358\n", "    timeout-minutes: 358\n    env:\n      GH_TOKEN: ${{ github.token }}\n"),
+			workflow: mutate(t, acceptedWorkflow, "    timeout-minutes: 359\n", "    timeout-minutes: 359\n    env:\n      GH_TOKEN: ${{ github.token }}\n"),
 			wantIn:   "github.token",
 		},
 		{
@@ -2999,7 +3000,7 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "a job output",
-			workflow: mutate(t, acceptedWorkflow, "    timeout-minutes: 358\n", "    timeout-minutes: 358\n    outputs:\n      tag: ${{ steps.record.outputs.tag }}\n"),
+			workflow: mutate(t, acceptedWorkflow, "    timeout-minutes: 359\n", "    timeout-minutes: 359\n    outputs:\n      tag: ${{ steps.record.outputs.tag }}\n"),
 			wantIn:   "outputs",
 		},
 		{
@@ -4556,8 +4557,8 @@ func TestAuditWorkflow(t *testing.T) {
 			wantIn:   "hostile-inventories",
 		},
 		{
-			// The checks job's steps add up to 353 minutes: with the job's 5 minutes
-			// of set-up and post steps they stay within its 358, and a step raised by
+			// The checks job's steps add up to 354 minutes: with the job's 5 minutes
+			// of set-up and post steps they stay within its 359, and a step raised by
 			// 17 puts them past it.
 			name:     "a checks step adding up past the job's timeout",
 			workflow: mutate(t, acceptedWorkflow, "      - name: Check the image's runtime settings\n        timeout-minutes: 13\n", "      - name: Check the image's runtime settings\n        timeout-minutes: 30\n"),
@@ -7039,6 +7040,57 @@ func TestAuditWorkflow(t *testing.T) {
 			name:     "the publish job's age download by an escaped \\curl in backticks",
 			workflow: mutate(t, acceptedWorkflow, auditPublishAgeCurl, auditBacktickEscapedAgeCurl),
 			wantAll:  []string{auditStepLabel(auditDownloadPublishAge), "runs a download the check cannot read"},
+		},
+	)
+
+	// Issue #1028: every step after the fuzz step carries the cancelled guard,
+	// combined with any condition it already has, and the recording step runs
+	// when the fuzz step's outcome is not success, before the encrypt step.
+	tests = append(tests,
+		auditWorkflowCase{
+			name: "a step after the fuzz step without the cancelled guard",
+			workflow: mutate(t, acceptedWorkflow,
+				"      - name: Mint the secrets reader's token\n        id: secrets-reader\n        timeout-minutes: 2\n        continue-on-error: true\n        if: "+auditCancelledGuard+"\n",
+				"      - name: Mint the secrets reader's token\n        id: secrets-reader\n        timeout-minutes: 2\n        continue-on-error: true\n"),
+			wantAll: []string{"Mint the secrets reader's token", "cancelled"},
+		},
+		auditWorkflowCase{
+			name: "a later action step without the cancelled guard",
+			workflow: mutate(t, acceptedWorkflow,
+				"      - name: Upload the checks' ciphertext\n        timeout-minutes: 5\n        if: "+auditCancelledGuard+"\n",
+				"      - name: Upload the checks' ciphertext\n        timeout-minutes: 5\n"),
+			wantAll: []string{"Upload the checks' ciphertext", "cancelled"},
+		},
+		auditWorkflowCase{
+			name: "a step after the fuzz step with always() instead of the cancelled guard",
+			workflow: mutate(t, acceptedWorkflow,
+				"      - name: Supply-chain reads\n        timeout-minutes: 15\n        if: "+auditCancelledGuard+"\n",
+				"      - name: Supply-chain reads\n        timeout-minutes: 15\n        if: ${{ always() }}\n"),
+			wantAll: []string{"Supply-chain reads", "cancelled"},
+		},
+		auditWorkflowCase{
+			name: "the fuzz recording step without the cancelled guard",
+			workflow: mutate(t, acceptedWorkflow,
+				"        if: "+auditRecordFuzzCondition+"\n",
+				"        if: ${{ steps.fuzz.outcome != 'success' }}\n"),
+			wantAll: []string{auditRecordFuzzStepName, "cancelled"},
+		},
+		auditWorkflowCase{
+			name: "the fuzz recording step with its outcome condition replaced by the cancelled guard",
+			workflow: mutate(t, acceptedWorkflow,
+				"        if: "+auditRecordFuzzCondition+"\n",
+				"        if: "+auditCancelledGuard+"\n"),
+			wantAll: []string{auditRecordFuzzStepName, "steps.fuzz.outcome"},
+		},
+		auditWorkflowCase{
+			name:     "no fuzz recording step",
+			workflow: withoutStep(auditRecordFuzzStep),
+			wantIn:   auditRecordFuzzStepName,
+		},
+		auditWorkflowCase{
+			name:     "the fuzz recording step after the encrypt step",
+			workflow: moveStep("      - name: Upload the checks' ciphertext\n", auditRecordFuzzStep),
+			wantIn:   auditRecordFuzzStepName,
 		},
 	)
 
