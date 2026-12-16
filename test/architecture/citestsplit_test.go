@@ -1,11 +1,11 @@
-// Pins issue #1010's split of ci.yml's Test job into three parallel jobs and
-// a summary job, and of the go test run into an architecture run without the
-// race detector and a race run over every other package.
+// Pins issue #1010's split of ci.yml's Test job into parallel jobs behind a
+// summary job, and issue #1030's split of its race and coverage run into a
+// race job without coverage and a coverage job without the race detector.
 //
 // The Test check stays the required status check by its exact name, Test, and
 // is reported by a summary job of that id which runs no checkout and no Go and
-// fails unless the three parallel jobs all succeeded, as the Lint summary job
-// does. The three jobs carry the security shape the Test job had: pinned
+// fails unless the four parallel jobs all succeeded, as the Lint summary job
+// does. The four jobs carry the security shape the Test job had: pinned
 // actions, a checkout keeping no credential, setup-go with the build cache off,
 // a timeout, and no job or step skipped or excused.
 package architecture_test
@@ -22,14 +22,16 @@ import (
 	"github.com/google/go-cmp/cmp"
 )
 
-// The three parallel jobs of issue #1010 and their names: the ids the summary
-// Test job needs and the clear names the checks on GitHub show.
+// The four parallel jobs of issues #1010 and #1030 and their names: the ids
+// the summary Test job needs and the clear names the checks on GitHub show.
 const (
 	ciTestArchJob  = "test-arch"
+	ciTestCoverJob = "test-cover"
 	ciTestRaceJob  = "test-race"
 	ciTestToolsJob = "test-tools"
 
 	ciTestArchJobName  = "Test architecture"
+	ciTestCoverJobName = "Test coverage"
 	ciTestRaceJobName  = "Test with the race detector"
 	ciTestToolsJobName = "Test tools and builds"
 
@@ -48,7 +50,7 @@ const (
 
 // TestCITestSplitSummaryJob pins the summary job issue #1010 leaves under the
 // required check's id: jobs: test keeps the exact name Test, needs exactly
-// test-arch, test-race and test-tools, runs after a failed, skipped or
+// test-arch, test-race, test-cover and test-tools, runs after a failed, skipped or
 // cancelled run (if: always()) so a cancelled run fails the required check
 // rather than skipping it, checks each needed job's result in the same
 // four-line shape as the Lint summary job, and has no checkout, no Go and no
@@ -92,22 +94,22 @@ func TestCITestSplitSummaryJob(t *testing.T) {
 	}
 
 	if !hasNeeds {
-		t.Errorf("the test job holds no needs: key, want exactly %s, %s and %s", ciTestArchJob, ciTestRaceJob, ciTestToolsJob)
+		t.Errorf("the test job holds no needs: key, want exactly %s, %s, %s and %s", ciTestArchJob, ciTestRaceJob, ciTestCoverJob, ciTestToolsJob)
 	} else {
-		wantNeeds := []string{ciTestArchJob, ciTestRaceJob, ciTestToolsJob}
+		wantNeeds := []string{ciTestArchJob, ciTestRaceJob, ciTestCoverJob, ciTestToolsJob}
 		slices.Sort(wantNeeds)
 
 		gotNeeds := slices.Clone(needs)
 		slices.Sort(gotNeeds)
 
 		if diff := cmp.Diff(wantNeeds, gotNeeds); diff != "" {
-			t.Errorf("the test job's needs (-want +got):\n%s\nWant exactly %s, %s and %s, the three parallel jobs the summary report", diff, ciTestArchJob, ciTestRaceJob, ciTestToolsJob)
+			t.Errorf("the test job's needs (-want +got):\n%s\nWant exactly %s, %s, %s and %s, the four parallel jobs the summary report", diff, ciTestArchJob, ciTestRaceJob, ciTestCoverJob, ciTestToolsJob)
 		}
 	}
 
 	items := ciStepsOf(t, "the test job of .github/workflows/ci.yml", summary)
 	if len(items) != 1 {
-		t.Fatalf("the test job holds %d steps, want exactly one step reading the three jobs' results", len(items))
+		t.Fatalf("the test job holds %d steps, want exactly one step reading the four jobs' results", len(items))
 	}
 
 	step := items[0]
@@ -122,7 +124,7 @@ func TestCITestSplitSummaryJob(t *testing.T) {
 
 	for _, key := range []string{"continue-on-error", "if", "uses"} {
 		if _, _, ok := ciScalar(step.lines, key); ok {
-			t.Errorf("line %d: the test job's step holds %q, want no step skipped, excused or running an action: the summary only reads the three results",
+			t.Errorf("line %d: the test job's step holds %q, want no step skipped, excused or running an action: the summary only reads the four results",
 				step.num, key)
 		}
 	}
@@ -140,6 +142,7 @@ func TestCITestSplitSummaryJob(t *testing.T) {
 	wantEnv := map[string]string{
 		"ARCH_RESULT":  "${{ needs." + ciTestArchJob + ".result }}",
 		"RACE_RESULT":  "${{ needs." + ciTestRaceJob + ".result }}",
+		"COVER_RESULT": "${{ needs." + ciTestCoverJob + ".result }}",
 		"TOOLS_RESULT": "${{ needs." + ciTestToolsJob + ".result }}",
 	}
 
@@ -159,6 +162,7 @@ func TestCITestSplitSummaryJob(t *testing.T) {
 	checks := []struct{ job, variable string }{
 		{job: ciTestArchJob, variable: "ARCH_RESULT"},
 		{job: ciTestRaceJob, variable: "RACE_RESULT"},
+		{job: ciTestCoverJob, variable: "COVER_RESULT"},
 		{job: ciTestToolsJob, variable: "TOOLS_RESULT"},
 	}
 
@@ -176,12 +180,13 @@ func TestCITestSplitSummaryJob(t *testing.T) {
 	wantExactScript(t, fmt.Sprintf("run: script of the test job's summary step on line %d", step.num), run, wantScript)
 }
 
-// TestCITestSplitParallelJobs pins the three jobs issue #1010 splits the go
-// tests into: test-arch runs the two architecture packages without the race
-// detector and without coverage, test-race runs every other package with
-// -race -covermode=atomic and coverage, and test-tools runs every build, tool
-// and release check the Test job ran before. Every one keeps the security shape
-// the Test job had, and each of the Test job's steps is in exactly one of them.
+// TestCITestSplitParallelJobs pins the four jobs issues #1010 and #1030 split
+// the go tests into: test-arch runs the two architecture packages without the
+// race detector and without coverage, test-race runs every other package with
+// -race and no coverage, test-cover runs every other package with coverage and
+// without the race detector, and test-tools runs every build, tool and release
+// check the Test job ran before. Every one keeps the security shape the Test
+// job had, and each of the Test job's steps is in exactly one of them.
 func TestCITestSplitParallelJobs(t *testing.T) {
 	t.Parallel()
 
@@ -192,7 +197,7 @@ func TestCITestSplitParallelJobs(t *testing.T) {
 		t.Fatalf("read .github/workflows/ci.yml: %v", err)
 	}
 
-	// The top-level permissions stay contents: read; the three jobs inherit
+	// The top-level permissions stay contents: read; the four jobs inherit
 	// them and declare no permissions block of their own (check.CITestJobNode
 	// refuses permissions on test-arch).
 	topLines, err := ciLines(string(ci))
@@ -210,6 +215,7 @@ func TestCITestSplitParallelJobs(t *testing.T) {
 	wantJobs := []struct{ id, name string }{
 		{id: ciTestArchJob, name: ciTestArchJobName},
 		{id: ciTestRaceJob, name: ciTestRaceJobName},
+		{id: ciTestCoverJob, name: ciTestCoverJobName},
 		{id: ciTestToolsJob, name: ciTestToolsJobName},
 	}
 
@@ -279,6 +285,17 @@ func TestCITestSplitParallelJobs(t *testing.T) {
 			for _, key := range stepKeys {
 				if key.name == "continue-on-error" || key.name == "if" {
 					t.Errorf("line %d: a step of the %s job holds %q, want no step skipped or excused: a failing check must fail Test", key.num, tc.id, key.name)
+				}
+
+				// Every step of the race and coverage jobs, not only the run
+				// steps that call make test and make cover, refuses env:: an
+				// env: on any of them (checkout and setup-go included) such as
+				// GOFLAGS: -race or GOFLAGS: -covermode=atomic could silently
+				// change the go test flags those jobs run. Job-level env: is
+				// already refused by the allowed-keys check above.
+				if (tc.id == ciTestRaceJob || tc.id == ciTestCoverJob) && key.name == "env" {
+					t.Errorf("line %d: a step of the %s job holds %q, want no step env: an env such as GOFLAGS would change the go test flags the Makefile test pins",
+						key.num, tc.id, key.name)
 				}
 			}
 
@@ -363,7 +380,7 @@ func TestCITestSplitParallelJobs(t *testing.T) {
 		}
 	}
 
-	// The steps the old Test job ran, each in exactly one of the three jobs:
+	// The steps the old Test job ran, each in exactly one of the four jobs:
 	// nothing it ran is dropped and nothing runs twice. The Node steps and the
 	// GoReleaser install are pinned separately below.
 	stepsByJob := []struct {
@@ -371,7 +388,8 @@ func TestCITestSplitParallelJobs(t *testing.T) {
 		commands []string
 	}{
 		{id: ciTestArchJob, commands: []string{"make test-arch"}},
-		{id: ciTestRaceJob, commands: []string{"go mod tidy -diff", "make cover"}},
+		{id: ciTestRaceJob, commands: []string{"go mod tidy -diff", "make test"}},
+		{id: ciTestCoverJob, commands: []string{"make cover"}},
 		{id: ciTestToolsJob, commands: []string{
 			"make build",
 			"make test-e2e",
@@ -387,13 +405,27 @@ func TestCITestSplitParallelJobs(t *testing.T) {
 	for _, tc := range stepsByJob {
 		for _, command := range tc.commands {
 			if !slices.Contains(runLines[tc.id], command) {
-				t.Errorf("the %s job runs no step %q, want it there: issue #1010 splits the Test job's steps across %s, %s and %s",
-					tc.id, command, ciTestArchJob, ciTestRaceJob, ciTestToolsJob)
+				t.Errorf("the %s job runs no step %q, want it there: issues #1010 and #1030 split the Test job's steps across %s, %s, %s and %s",
+					tc.id, command, ciTestArchJob, ciTestRaceJob, ciTestCoverJob, ciTestToolsJob)
 			}
 
 			if got := runLineCounts[command]; got != 1 {
-				t.Errorf("the three parallel test jobs run %q %d time(s) among them, want exactly once", command, got)
+				t.Errorf("the four parallel test jobs run %q %d time(s) among them, want exactly once", command, got)
 			}
+		}
+	}
+
+	// test-race and test-cover run exactly the commands of their split, in
+	// order: the tidy check then the race run, and the coverage run alone.
+	for _, tc := range []struct {
+		id   string
+		want []string
+	}{
+		{id: ciTestRaceJob, want: []string{"go mod tidy -diff", "make test"}},
+		{id: ciTestCoverJob, want: []string{"make cover"}},
+	} {
+		if diff := cmp.Diff(tc.want, runLines[tc.id]); diff != "" {
+			t.Errorf("the %s job's run: scripts (-want +got):\n%s\nWant exactly %s, in this order", tc.id, diff, strings.Join(tc.want, ", "))
 		}
 	}
 
@@ -480,7 +512,7 @@ func TestCITestSplitParallelJobs(t *testing.T) {
 	}
 
 	// The Node pin stays in test-arch alone: no other parallel job installs it.
-	for _, id := range []string{ciTestRaceJob, ciTestToolsJob} {
+	for _, id := range []string{ciTestCoverJob, ciTestRaceJob, ciTestToolsJob} {
 		for _, item := range jobSteps[id] {
 			if _, uses, ok := ciScalar(item.lines, "uses"); ok && strings.HasPrefix(strings.TrimSpace(uses), "actions/setup-node@") {
 				t.Errorf("line %d: the %s job uses actions/setup-node@..., want the Node pin only in %s, where TestPiEnvDenyExtensionLoads runs",
@@ -490,12 +522,12 @@ func TestCITestSplitParallelJobs(t *testing.T) {
 	}
 }
 
-// TestMakeTestTargetsSplitTheArchitecturePackages pins issue #1010's Makefile
-// half by running make with a fake go that records each go test call: make
-// test-arch runs exactly the two architecture packages with neither -race nor
-// coverage, make test and make cover run every other package with -race and
-// exclude those two, and make cover keeps -covermode=atomic and a coverage
-// profile.
+// TestMakeTestTargetsSplitTheArchitecturePackages pins issues #1010 and #1030's
+// Makefile half by running make with a fake go that records each go test call:
+// make test-arch runs exactly the two architecture packages with neither -race
+// nor coverage, make test runs every other package with -race and no coverage,
+// and make cover runs those same packages with -covermode=set and a coverage
+// profile and without -race.
 func TestMakeTestTargetsSplitTheArchitecturePackages(t *testing.T) {
 	t.Parallel()
 
@@ -554,7 +586,7 @@ func TestMakeTestTargetsSplitTheArchitecturePackages(t *testing.T) {
 
 	makePath, err := exec.LookPath("make")
 	if err != nil {
-		t.Fatalf("find make on PATH: %v; CI runs this test through make cover, so make is installed there", err)
+		t.Fatalf("find make on PATH: %v; CI runs this test through make test-arch, so make is installed there", err)
 	}
 
 	fakeDir := t.TempDir()
@@ -571,7 +603,7 @@ func TestMakeTestTargetsSplitTheArchitecturePackages(t *testing.T) {
 		// wantRace is whether the go test call must pass -race.
 		wantRace bool
 		// wantCoverage is whether the go test call must pass
-		// -covermode=atomic and -coverprofile=coverage.out.
+		// -covermode=set and -coverprofile=coverage.out.
 		wantCoverage bool
 	}{
 		{
@@ -592,7 +624,7 @@ func TestMakeTestTargetsSplitTheArchitecturePackages(t *testing.T) {
 			name:         "make cover",
 			target:       "cover",
 			wantPackages: wantOther,
-			wantRace:     true,
+			wantRace:     false,
 			wantCoverage: true,
 		},
 	}
@@ -626,15 +658,23 @@ func TestMakeTestTargetsSplitTheArchitecturePackages(t *testing.T) {
 				t.Errorf("make %s runs go test %q: -race is %t, want %t", tc.target, strings.Join(args, " "), race, tc.wantRace)
 			}
 
+			if got := flags["-count"]; got != "1" {
+				t.Errorf("make %s runs go test %q: -count is %q, want %q", tc.target, strings.Join(args, " "), got, "1")
+			}
+
+			if got := flags["-timeout"]; got != "20m" {
+				t.Errorf("make %s runs go test %q: -timeout is %q, want %q", tc.target, strings.Join(args, " "), got, "20m")
+			}
+
 			for name := range given {
 				if strings.HasPrefix(name, "-cover") && tc.wantCoverage && name != "-covermode" && name != "-coverprofile" {
-					t.Errorf("make %s passes %s, want only -covermode=atomic and -coverprofile=coverage.out for the race run's coverage", tc.target, name)
+					t.Errorf("make %s passes %s, want only -covermode=set and -coverprofile=coverage.out", tc.target, name)
 				}
 			}
 
 			if tc.wantCoverage {
-				if got := flags["-covermode"]; got != "atomic" {
-					t.Errorf("make %s sets -covermode to %q, want %q", tc.target, got, "atomic")
+				if got := flags["-covermode"]; got != "set" {
+					t.Errorf("make %s sets -covermode to %q, want %q", tc.target, got, "set")
 				}
 
 				if got := flags["-coverprofile"]; got != "coverage.out" {

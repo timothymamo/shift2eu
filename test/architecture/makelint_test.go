@@ -719,7 +719,7 @@ func runMakeLint(t *testing.T, root string, env map[string]string) ([]byte, erro
 
 	makePath, err := exec.LookPath("make")
 	if err != nil {
-		t.Fatalf("find make on PATH: %v; CI runs this test through make cover, so make is installed there", err)
+		t.Fatalf("find make on PATH: %v; CI runs this test through make test-arch, so make is installed there", err)
 	}
 
 	cmd := exec.CommandContext(t.Context(), makePath, "-s", "-C", root, "lint")
