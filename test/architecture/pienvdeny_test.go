@@ -1388,7 +1388,7 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		// refuse a printer built out of an ANSI-C quote, which bash runs as the command word inside the
 		// subshell or the keyword's body.
 		`($'\x65nv')`,
-		`if($'\x65nv')`,
+		`if($'\x65nv'); then :; fi`,
 		// The round 4 rows on issue #1032 (the auditor's audit): bash removes a backslash-newline pair before it
 		// reads the words, so the reserved word before `(` is still `time`, `if`, `function` or `coproc`, and a
 		// function or coprocess name longer than the 512-character bound of the word before `(` still ends at the

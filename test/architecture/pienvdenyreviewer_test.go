@@ -1076,12 +1076,12 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		// `bash -c` string or through a pipe into `sh`, a make write behind the plain `(` anchor and behind the
 		// reserved word `if`.
 		`bash -c "make v\m-delete"`,
-		`bash -c "make v"m-delete"`,
-		`bash -c "make d"eck-x"`,
+		`bash -c "make v"m-delete`,
+		`bash -c "make d"eck-x`,
 		`bash -c "make a\gents-token"`,
 		`echo "make v\m-delete" | sh`,
 		`($'ls')`,
-		`if($'ls')`,
+		`if($'ls'); then :; fi`,
 		// The round 4 rows on issue #1032 (the auditor's audit): bash removes a backslash-newline pair before it
 		// reads the words, so the reserved word before `(` is still `time` or `function`, and a function or
 		// coprocess name longer than the 512-character bound of the word before `(` still ends at the `(` and runs
@@ -1090,9 +1090,12 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		"function \\" + "\n" + `f({git,} push); f`,
 		"function " + strings.Repeat("a", 600) + `($x push); ` + strings.Repeat("a", 600),
 		"coproc " + strings.Repeat("a", 600) + `($'\x67it' push)`,
-		// An accepted false refusal (issue #1032): a backslash after a make word cannot be told apart from a
-		// re-parsed `eval "make vm\-delete"`, so the reviewer searches with pi's grep tool instead.
-		`cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && rg -n "make cover|make test\b" Makefile mk/`,
+		// The nearest neighbours of the read-only rg row that issue #1032 allows: an `eval` string re-parsed into a
+		// make write, whether a backslash spells one letter or a `\n` inside the eval string becomes the target's
+		// middle, must still be refused. The reviewer's own `rg -n "make cover|make test\b" Makefile mk/` row moved
+		// to TestPiEnvDenyListAllowsTheReviewersReads.
+		`eval "make age\nts-token"`,
+		`eval "make v\m-delete"`,
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
@@ -1407,6 +1410,9 @@ func TestPiEnvDenyListAllowsTheReviewersReads(t *testing.T) {
 		// positional parameter, so the reviewer's list must leave all three alone.
 		`cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && gofmt -l test/architecture/citestsplit_test.go test/architecture/cilint_test.go test/lint/doc.go; echo "exit=$?"; rg -n "make test-arch test" .github/workflows/release.yml`,
 		`cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && awk 'length($0)>110 {print FILENAME":"FNR": "length($0)}' test/lint/doc.go test/architecture/citestsplit_test.go .github/workflows/ci.yml docs/adr/0059-split-the-ci-test-job-into-parallel-jobs-behind-one-test-check.md mk/lang.mk | head -20`,
+		// The fourth read-only command issue #1032 found refused: an rg search whose pattern spells `make` after a
+		// backslash in the quoted argument is text, not a make command, so the reviewer's list allows it again.
+		`cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && rg -n "make cover|make test\b" Makefile mk/`,
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
