@@ -179,5 +179,6 @@
 // program name built any other way.
 //
 // The package has no production code. The test runs in make test, make check
-// and CI's make cover, without the network or credentials.
+// and CI's make test (test-race, with the race detector) and make cover
+// (test-cover), without the network or credentials.
 package devenv

@@ -16,5 +16,6 @@
 //
 // The tests read the files from the repository root. They need no Docker daemon,
 // no network and no credentials, and they carry no build tag, so make test, make
-// check and CI's make cover run them. The package has no code of its own.
+// check and CI's make test (test-race, with the race detector) and make cover
+// (test-cover) run them. The package has no code of its own.
 package container

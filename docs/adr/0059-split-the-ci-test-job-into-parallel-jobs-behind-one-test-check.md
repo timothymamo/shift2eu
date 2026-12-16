@@ -92,13 +92,14 @@ coverage run are now separate, parallel jobs:
 - **`test-race`** (*Test with the race detector*): `go mod tidy -diff` and `make test`, every package but the
   two architecture packages with `-race` and without coverage.
 - **`test-cover`** (*Test coverage*, new): `make cover`, the same packages without `-race`, with
-  `-covermode=set -coverprofile=coverage.out` (set suffices without concurrent counters to keep exact). It
-  has the security shape of the other parallel jobs: pinned actions, a checkout keeping no credential,
-  `setup-go` with `cache: false`, `timeout-minutes: 40`.
+  `-covermode=set -coverprofile=coverage.out` (`set` records whether each block ran and stays exact without
+  atomic counters; `atomic` is only needed under `-race`). It has the security shape of the other parallel
+  jobs: pinned actions, a checkout keeping no credential, `setup-go` with `cache: false`,
+  `timeout-minutes: 40`.
 - **`test`** (*Test*) now `needs` four jobs, `test-arch`, `test-race`, `test-cover` and `test-tools`, and
   fails unless each result is `success`. The required check keeps its name, so the protection is unchanged.
 
-Every package still runs under the race detector once in CI, in `test-race`; the packages run a second time,
-without it, for coverage, on a runner of their own, so the Test check waits for the slower of the two rather
-than their combined cost. `make check` runs `make test` and not `make cover`, as before. `release.yml` is
+Every package of `make test`'s list still runs under the race detector once in CI, in `test-race`; the
+packages run a second time, without it, for coverage, on a runner of their own, so the Test check waits for
+the slower of the two rather than their combined cost. `make check` runs `make test` and not `make cover`, as before. `release.yml` is
 unchanged: it runs `make test-arch test`, which never measured coverage.
