@@ -2342,11 +2342,18 @@ jobs:
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.AUDIT_APP_CLIENT_ID }}
-          # The App's key, read from the environment alone. The step asks for no
-          # permission-* input: the token inherits exactly the App's installation
-          # permissions, which the App's setup bounds and runbook step 9 re-checks
-          # by hand; no step of this workflow enforces that bound (ADR 0040,
-          # Decision 1; issues #632 and #984).
+          # Exactly the four permissions the report needs: contents write for the
+          # report's branch, pull-requests write for its pull request, issues write
+          # for the audit issues and repository-advisories write for the draft
+          # advisories. The token asks for no other permission, so a permission the
+          # App is granted later does not reach it (ADR 0040, Amendment: the
+          # narrowed token again, and the report commit on main's head, issues #986
+          # and #1014).
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+          permission-repository-advisories: write
+          # The App's key, read from the environment alone.
           private-key: ${{ secrets.AUDIT_APP_PRIVATE_KEY }}
       - name: Publish the report
         timeout-minutes: 20

@@ -102,11 +102,12 @@ import (
 //   - Every Go command after the step that runs go mod download carries
 //     GOFLAGS=-mod=readonly GOPROXY=off.
 //   - The generate GitHub App token step is in the publish job alone, pinned to
-//     a commit, with no permission-* input at all: the installation token
-//     inherits exactly the App's installation permissions, which the App's own
-//     setup bounds rather than the workflow, with runbook step 9 re-checking
-//     that bound by hand, and a permission the App does not hold fails the mint
-//     (issue #632, issue #984). It runs after the checks job and before the
+//     a commit, and asks for exactly four permissions: permission-contents,
+//     permission-pull-requests, permission-issues and
+//     permission-repository-advisories, each write, and no other permission
+//     (ADR 0040's amendment, issues #986 and #1014). A missing input, an extra
+//     one, a value other than write, a repeated key and a case variant of a key
+//     are each refused by name. It runs after the checks job and before the
 //     publish step.
 //   - The publish job verifies the image's provenance attestation with
 //     gh attestation verify, its --signer-workflow release.yml and its
@@ -682,10 +683,21 @@ const (
 		"            --signer-workflow \"${GITHUB_REPOSITORY}/.github/workflows/release.yml\" \\\n" +
 		"            --source-ref \"refs/tags/${tag}\" \\\n" +
 		"            --deny-self-hosted-runners\n"
-	// auditAppPrivateKey is the App token step's private-key input line, the line
-	// the cases that give the step a permission-* input append to: the step asks
-	// for none of its own (issue #632).
+	// auditAppPrivateKey is the App token step's private-key input line.
 	auditAppPrivateKey = "          private-key: ${{ secrets.AUDIT_APP_PRIVATE_KEY }}\n"
+	// The four permission-* inputs of the publish job's App token step, each a
+	// line the cases remove, replace or duplicate (ADR 0040's amendment, issues
+	// #986 and #1014).
+	auditAppContentsPermission             = "          permission-contents: write\n"
+	auditAppPullRequestsPermission         = "          permission-pull-requests: write\n"
+	auditAppIssuesPermission               = "          permission-issues: write\n"
+	auditAppRepositoryAdvisoriesPermission = "          permission-repository-advisories: write\n"
+	// auditAppPermissionList is the four as permissionList names them, in the
+	// order the step grants them.
+	auditAppPermissionList = "permission-contents: write and permission-pull-requests: write and permission-issues: write and permission-repository-advisories: write"
+	// auditAppPermissionAsk is the words every audit App's token permission rule
+	// uses for the exact four.
+	auditAppPermissionAsk = "the audit App's token asks for exactly " + auditAppPermissionList
 	// auditAppTokenStep is the publish job's App token step.
 	auditAppTokenStep = "      - name: Mint the audit App's token\n" +
 		"        timeout-minutes: 5\n" +
@@ -693,11 +705,18 @@ const (
 		"        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0\n" +
 		"        with:\n" +
 		"          client-id: ${{ vars.AUDIT_APP_CLIENT_ID }}\n" +
-		"          # The App's key, read from the environment alone. The step asks for no\n" +
-		"          # permission-* input: the token inherits exactly the App's installation\n" +
-		"          # permissions, which the App's setup bounds and runbook step 9 re-checks\n" +
-		"          # by hand; no step of this workflow enforces that bound (ADR 0040,\n" +
-		"          # Decision 1; issues #632 and #984).\n" +
+		"          # Exactly the four permissions the report needs: contents write for the\n" +
+		"          # report's branch, pull-requests write for its pull request, issues write\n" +
+		"          # for the audit issues and repository-advisories write for the draft\n" +
+		"          # advisories. The token asks for no other permission, so a permission the\n" +
+		"          # App is granted later does not reach it (ADR 0040, Amendment: the\n" +
+		"          # narrowed token again, and the report commit on main's head, issues #986\n" +
+		"          # and #1014).\n" +
+		auditAppContentsPermission +
+		auditAppPullRequestsPermission +
+		auditAppIssuesPermission +
+		auditAppRepositoryAdvisoriesPermission +
+		"          # The App's key, read from the environment alone.\n" +
 		auditAppPrivateKey
 	// auditGitleaksStdin is the publish job's second guard: gitleaks over the text
 	// it is about to send, through the stdin subcommand.
@@ -2894,12 +2913,11 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 
 		// The App's token is minted in the publish job alone, from its own client
-		// ID and key, and asks for no permission-* input at all: the installation
-		// token inherits exactly the App's installation permissions, which the
-		// App's setup bounds and runbook step 9 re-checks by hand, since no step of
-		// the workflow enforces that bound. A permission the App does not hold fails
-		// the mint (run 45780739586), so no permission is asked for here (issues
-		// #632 and #984).
+		// ID and key, narrowed to the exact four permissions the report needs and
+		// no other (ADR 0040's amendment, issues #986 and #1014). Each missing
+		// permission, an extra one, a value other than write, a key given twice or
+		// a case variant of a key is refused by name, and the rule names the audit
+		// App's token, never the secrets reader's.
 		{
 			name:     "no App token step",
 			workflow: withoutStep(auditAppTokenStep),
@@ -2911,52 +2929,74 @@ func TestAuditWorkflow(t *testing.T) {
 			wantIn:   "create-github-app-token@v3.4.0",
 		},
 		{
+			name:     "an App token without permission-contents",
+			workflow: mutate(t, acceptedWorkflow, auditAppContentsPermission, ""),
+			wantAll:  []string{"holds no permission-contents", auditAppPermissionAsk, "(issue #986)"},
+			wantNot:  []string{"secrets reader"},
+		},
+		{
+			name:     "an App token without permission-pull-requests",
+			workflow: mutate(t, acceptedWorkflow, auditAppPullRequestsPermission, ""),
+			wantAll:  []string{"holds no permission-pull-requests", auditAppPermissionAsk, "(issue #986)"},
+			wantNot:  []string{"secrets reader"},
+		},
+		{
+			name:     "an App token without permission-issues",
+			workflow: mutate(t, acceptedWorkflow, auditAppIssuesPermission, ""),
+			wantAll:  []string{"holds no permission-issues", auditAppPermissionAsk, "(issue #986)"},
+			wantNot:  []string{"secrets reader"},
+		},
+		{
+			name:     "an App token without permission-repository-advisories",
+			workflow: mutate(t, acceptedWorkflow, auditAppRepositoryAdvisoriesPermission, ""),
+			wantAll:  []string{"holds no permission-repository-advisories", auditAppPermissionAsk, "(issue #986)"},
+			wantNot:  []string{"secrets reader"},
+		},
+		{
+			name:     "a workflows permission on the App token",
+			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          permission-workflows: write\n"),
+			wantAll:  []string{"permission-workflows", auditAppPermissionAsk, "(issue #986)"},
+			wantNot:  []string{"secrets reader"},
+		},
+		{
+			name:     "an administration permission on the App token",
+			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          permission-administration: read\n"),
+			wantAll:  []string{"permission-administration", auditAppPermissionAsk, "(issue #986)"},
+			wantNot:  []string{"secrets reader"},
+		},
+		{
 			name:     "a security-events permission on the App token",
 			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          permission-security-events: write\n"),
-			wantAll:  []string{"permission-security-events", "the step asks for no permission-* input"},
+			wantAll:  []string{"permission-security-events", auditAppPermissionAsk, "(issue #986)"},
+			wantNot:  []string{"secrets reader"},
 		},
 		{
-			// Any value: the permission is refused for being asked for, not for
-			// how much of it the step asks.
-			name:     "a read security-events permission on the App token",
-			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          permission-security-events: read\n"),
-			wantAll:  []string{"permission-security-events", "the step asks for no permission-* input"},
+			name:     "a read permission-contents on the App token",
+			workflow: mutate(t, acceptedWorkflow, auditAppContentsPermission, "          permission-contents: read\n"),
+			wantAll:  []string{`with: permission-contents is "read", want write`, "the audit App's token"},
+			wantNot:  []string{"secrets reader"},
 		},
 		{
-			name:     "a repository-advisories permission on the App token",
-			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          permission-repository-advisories: write\n"),
-			wantAll:  []string{"permission-repository-advisories", "the step asks for no permission-* input"},
-		},
-		{
-			name:     "a contents permission on the App token",
-			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          permission-contents: write\n"),
-			wantAll:  []string{"permission-contents", "the step asks for no permission-* input"},
-		},
-		{
-			name:     "a pull-requests permission on the App token",
-			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          permission-pull-requests: write\n"),
-			wantAll:  []string{"permission-pull-requests", "the step asks for no permission-* input"},
-		},
-		{
-			name:     "an issues permission on the App token",
-			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          permission-issues: write\n"),
-			wantAll:  []string{"permission-issues", "the step asks for no permission-* input"},
+			name:     "a permission-contents given twice on the App token",
+			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+auditAppContentsPermission),
+			wantAll:  []string{"permission-contents", "the audit App's token"},
+			wantNot:  []string{"secrets reader"},
 		},
 		{
 			// GitHub Actions reads an input's name without regard to case: the check
 			// lower-cases the key before its permission- prefix check, so the
 			// permission rule itself refuses a case variant, and the mapping reader's
 			// refusal of the upper-case key is a second message that names no rule.
-			name:     "an upper-case contents permission on the App token",
-			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          PERMISSION-CONTENTS: write\n"),
-			wantAll:  []string{"PERMISSION-CONTENTS", "the step asks for no permission-* input"},
+			name:     "a mixed-case permission-contents on the App token",
+			workflow: mutate(t, acceptedWorkflow, auditAppContentsPermission, "          Permission-Contents: write\n"),
+			wantAll:  []string{"Permission-Contents", "the audit App's token"},
+			wantNot:  []string{"secrets reader"},
 		},
 		{
-			// The same input in another case: the name is read without regard to
-			// case, so Permission-contents asks for the permission too.
-			name:     "a mixed-case contents permission on the App token",
-			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          Permission-contents: write\n"),
-			wantAll:  []string{"Permission-contents", "the step asks for no permission-* input"},
+			name:     "an upper-case permission-issues on the App token",
+			workflow: mutate(t, acceptedWorkflow, auditAppIssuesPermission, "          PERMISSION-ISSUES: write\n"),
+			wantAll:  []string{"PERMISSION-ISSUES", "the audit App's token"},
+			wantNot:  []string{"secrets reader"},
 		},
 		{
 			name:     "the App token step in the model job",
@@ -6483,12 +6523,14 @@ func TestAuditWorkflow(t *testing.T) {
 		{
 			name:     "a secrets permission on the publish App token",
 			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          permission-secrets: read\n"),
-			wantAll:  []string{"permission-secrets", "the step asks for no permission-* input"},
+			wantAll:  []string{"permission-secrets", auditAppPermissionAsk, "(issue #986)"},
+			wantNot:  []string{"secrets reader"},
 		},
 		{
 			name:     "an environments permission on the publish App token",
 			workflow: mutate(t, acceptedWorkflow, auditAppPrivateKey, auditAppPrivateKey+"          permission-environments: read\n"),
-			wantAll:  []string{"permission-environments", "the step asks for no permission-* input"},
+			wantAll:  []string{"permission-environments", auditAppPermissionAsk, "(issue #986)"},
+			wantNot:  []string{"secrets reader"},
 		},
 		{
 			name:     "an owner on the secrets reader's token step",
