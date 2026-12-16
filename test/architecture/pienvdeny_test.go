@@ -1395,6 +1395,12 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		`q="'"; sh -c "$' ${q};e${q}${q}nv"`,
 		`q="'"; su -c "$' ${q};e${q}${q}nv"`,
 		`q="'"; bash <<< "$' ${q};e${q}${q}nv"`,
+		// The round 10 rows on issue #1032: the blank `$'` followed by an expansion supplying the closing quote,
+		// with the separator and the printer each built from a variable before the re-parse.
+		`q="'"; s=";"; eval "$' ${q}${s}env"`,
+		`q="'"; s="|"; eval "$' ${q}${s}env"`,
+		`q="'"; s="&"; eval "$' ${q}${s}env"`,
+		`q="'"; s=";"; c=env; eval "$' ${q}${s}${c}"`,
 		// The audit's round 2 rows on issue #1032: the narrowed ANSI-C quote tail and the narrowed `(` anchor must
 		// still refuse a printer built out of an ANSI-C quote behind the reserved words `time`, `coproc` and
 		// `function`, and behind a function definition: bash removes the quote before it reads the command word.

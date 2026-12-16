@@ -1071,6 +1071,10 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		`q="'"; eval "$' ${q};g${q}${q}h pr merge 1"`,
 		`q="'"; eval "$' ${q};m${q}${q}ake vm-delete"`,
 		`q="'"; bash -c "$' ${q};g${q}${q}it push origin HEAD"`,
+		// The round 10 rows on issue #1032: the blank `$'` followed by an expansion supplying the closing quote,
+		// with the separator, the command and its argument each built from a variable before the re-parse.
+		`q="'"; s=";"; m=make; t=vm-delete; eval "$' ${q}${s}${m} ${t}"`,
+		`q="'"; s=";"; m=git; t=push; eval "$' ${q}${s}${m} ${t}"`,
 		// The audit's round 2 rows on issue #1032: the narrowed command-word and make patterns must still refuse
 		// these writes - a push or a make behind the reserved words `time`, `coproc` and `function`, a make target
 		// held in a quote, a backslash or a re-parsed eval string, and a backslash-escaped target in make itself.
