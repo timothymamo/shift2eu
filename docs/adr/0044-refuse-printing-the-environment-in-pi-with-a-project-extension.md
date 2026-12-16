@@ -3040,8 +3040,8 @@ the final lists (the issue removes no row, and the tests pass); a command outsid
 refused may now be allowed, but each such shape the review found is a bash syntax error (`foo($'\x65nv')`,
 `function`+newline+`f(...)`; an unclosed `$'` is not one of them, see below), a name bash rejects at run time (`function a\ b(...)`), or a re-parse whose target
 no pattern guards (`eval "make dec\bk"`). Beside each allowed row the issue adds the nearest command the narrowed
-pattern must still catch. Existing indexes are unchanged; the two new patterns (the long-name and the continuation
-overflow, below) are appended to each list.
+pattern must still catch. Existing indexes are unchanged; the four new patterns (the long-name and the continuation
+overflow, the re-parse pattern and its overflow, below) are appended to each list.
 
 - **`patterns[56]` and `reviewerPatterns[12]`, the command-word arms** (the brace expansion and the ANSI-C or
   locale quote that build a printer's name, see the Open forms' accepted row "A brace expansion, an ANSI-C quote
@@ -3053,8 +3053,10 @@ overflow, below) are appended to each list.
     not to a re-parse after expansion: in a double-quoted argument of `bash -c`, `sh -c`, `eval` or a pipe into
     a shell, the closing quote can come from an expansion (`q="'"; bash -c "$'env${q}"` makes the inner shell
     run `$'env'`, and `q='"'; eval '$"git'${q} push` runs `$"git" push`), so a literal closing quote cannot be
-    required. The blank rule holds whatever closes the quote later: a word built from `$'` and a blank starts
-    with that blank, so it names no command. The `'...$'` of `-run '^(...)$' -v` is followed by a space, and of
+    required. The blank rule protects only the first word of a re-parse: a word built from `$'` and a blank starts
+    with that blank, so it names no command, but a re-parse closes that word as one blank and reads what follows
+    as new syntax, so `q="'"; eval "$' ${q};e${q}${q}nv"` hands eval `$' ';e''nv`, which runs the printer
+    behind the `;`. A blank `$'` or `$"` after a re-parse word is the re-parse pattern's (below). The `'...$'` of `-run '^(...)$' -v` is followed by a space, and of
     the `grep`'s `"^\t}$\|^\t}$"` the first `$` is followed by a backslash, not a quote, and the closing `}$"` by
     a space, so both stay allowed;
   - the `(` anchor counts `(` as the start of a command only after a character that is not a letter, a digit or
@@ -3096,6 +3098,29 @@ overflow, below) are appended to each list.
     `ti\`+newline+`me<600 blanks>-p($'\x67it' push)` stay refused. The arm keeps its bound rather than dropping
     it, so every arm of the anchor stays bounded, as the cost tests expect of the others, and the overflow matches
     in one linear pass from each `\`+newline.
+- **The re-parse pattern, `patterns[89]` and `reviewerPatterns[27]`, and its overflow, `patterns[90]` and
+  `reviewerPatterns[28]`** (the auditor's round-6 finding, its option (a)): a `$'` or `$"` followed by a blank (a
+  space, a tab or a newline) is refused when a re-parsing construct comes before it within 512 characters, newlines
+  included (eval's string can hold a `;` or a newline, so the run crosses both):
+  `(\be['"\\]*v['"\\]*a['"\\]*l\b|\b(watch|tmux|screen|ssh|trap)\b|[ \t]-(e|e[A-Za-wyz][A-Za-z]{0,4}|[A-Za-df-z][A-Za-z]{0,5})?c[ \t'"]|--command\b|<<<|<\()[\s\S]{0,512}\$['"][ \t\n]`.
+  The constructs are `eval` (with quotes or backslashes between its letters, `e""val`), `watch`, `tmux`, `screen`,
+  `ssh` and `trap`, which hand a string to a shell; a `-c` option of any command, alone or at the end of a bundle
+  of up to six letters (`bash -c`, `sh -c`, `zsh -c`, `su -c`, `script -c`, `flock f -c`, `xargs sh -c`,
+  `bash -lc`, `bash -ec`), followed by a blank or a quote, and `--command`; a here-string `<<<`; and a process
+  substitution `<(`, which `source <(...)`, `. <(...)` and `bash <(...)` read as a script. `-count=1` is not read
+  as `-c`, since the `c` must end the option, and neither is find's `-exec`, which runs its arguments without a
+  shell: a cluster that starts with `ex` is left out (`find . -exec grep -n 'x$' {} +` stays allowed, while
+  `find . -exec sh -c "..."` is still read by its `-c`). The cluster's bound of six keeps the cluster and the 512-character
+  run within the multiplied-runs rule (7 times 513 lengths, under 4096). The run is bounded, so a `$'` more than 512
+  characters after the construct escapes it; the overflow, `[\s\S]{513}\$['"][ \t\n]`, refuses a blank `$'` or `$"`
+  that 513 or more characters precede, whatever they hold. An overflow anchored at the construct
+  (`<construct>[\s\S]{513}`) was tried and dropped: it refused the pinned 32 KiB commands of `find -exec` and
+  `"/bin/bash" -c` repeated (`TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes`), which hold no `$'`. Both
+  pass the shape check with no exception; node measures the pattern at most 7 ms and the overflow 26 ms over a 32 KiB
+  command (`eval `, `<<< `, `bash -c `, `$'` and a run of a's repeated, a scratch probe), linear, the overflow's
+  cost being its 513 characters per start. The issue's five commands hold no construct before a blank `$'` and
+  stay allowed. Pre-existing and out of this pattern's reach: text piped into a shell (`echo e""nv | bash`) was
+  never refused, since the re-parse comes after the text, and stays so.
 - **`reviewerPatterns[14]`, the splice in a make word** (the issue #815 third round's *A splice in a make word*,
   above). After the `make` word a brace or a `$` refuses, as before; a quote now refuses unless a
   space, a tab or the end of the command follows it. A quote that ends a word is safe, but one that does not can
@@ -3134,7 +3159,10 @@ of more than 512 characters is refused whatever follows it and wherever it stand
 `rg -n "function handleClick" src/` stay allowed), a `(` within 512 characters after a backslash-newline on the
 same logical line is read as opening a command whatever word stands before it, and a backslash-newline followed by
 more than 512 characters with no newline, `;`, `&`, `|`, `(`, `)`, `<`, `>` or backtick is refused whatever
-follows, text included: all three are accepted false refusals.
+follows, text included: all three are accepted false refusals. So, for both roles, is a `$'` or `$"` followed
+by a blank within 512 characters after a re-parse construct, text included (`rg -n "eval" f; echo x$' a`,
+`grep -c 'x$' f`, `ssh-keygen -lf k; grep -n 'x$' f`), and one that 513 or more characters precede on any
+command (a `go test ... -run '^(...)$' -v` longer than 512 characters before its `$'`).
 
 Out of reach: zsh's glob qualifiers, which run code from a word with no `$` or command-position `(` that bash
 reads (`foo(e:...:)`, `*(e:'env':)`). The lists are bash-oriented: they read commands as bash parses them, and
