@@ -3104,20 +3104,25 @@ overflow, the re-parse pattern and its overflow, below) are appended to each lis
   `reviewerPatterns[28]`** (the auditor's round-6 finding, its option (a)): a `$'` or `$"` followed by a blank (a
   space, a tab or a newline) is refused when a re-parsing construct comes before it within 512 characters, newlines
   included (eval's string can hold a `;` or a newline, so the run crosses both):
-  `(\be['"\\]*v['"\\]*a['"\\]*l\b|\b(watch|tmux|screen|ssh|trap)\b|[ \t]-(([A-Za-z]{1,2}|[A-Za-z]{4,5}|[A-Za-df-z][A-Za-z]{2}|e[A-Za-wyz][A-Za-z]|ex[A-Za-df-z])c[abefhiklmnpqrstuvxBCEHPT]{0,4}[abefhiklmnopqrstuvxBCEHOPT]?|exec[abefhiklmnpqrstuvxBCEHPT]{0,4}[abefhiklmnopqrstuvxBCEHOPT]|c([abefhiklmnopqrstuvxBCEHOPT]|[abefhiklmnqrstuvxBCEHPT][abefhiklmnopqrstuvxBCEHOPT]|p[abefhiklmnopqrstvxBCEHOPT]|[abefhiklmnpqrstuvxBCEHPT]{2,4}[abefhiklmnopqrstuvxBCEHOPT])?)[ \t'"]|--command\b|\b(system|popen)[ \t]{0,8}[\\("']|\bqx[^\w\s]|<<|<\()[\s\S]{0,512}\$['"][ \t\n]`.
+  `(\be['"\\]*v['"\\]*a['"\\]*l\b|\b(watch|tmux|screen|ssh|trap)\b|[ \t]-(([A-Za-z]{1,2}|[A-Za-z]{4,6}|[A-Za-df-z][A-Za-z]{2}|e[A-Za-wyz][A-Za-z]|ex[A-Za-df-z])c[abefhiklmnpqrstuvxBCEHPT]{0,4}[abefhiklmnopqrstuvxBCEHOPT]?|exec[abefhiklmnpqrstuvxBCEHPT]{0,4}[abefhiklmnopqrstuvxBCEHOPT]|c([abefhiklmnopqrstuvxBCEHOPT]|[abefhiklmnqrstuvxBCEHPT][abefhiklmnopqrstuvxBCEHOPT]|p[abefhiklmnopqrstvxBCEHOPT]|[abefhiklmnpqrstuvxBCEHPT]{2,4}[abefhiklmnopqrstuvxBCEHOPT])?)([ \t'"]|\\\n)|[ \t](["'\\]+-[A-Za-z'"\\]{0,12}|-[A-Za-z]{0,6}['"\\][A-Za-z'"\\]{0,11})c[A-Za-z'"\\]{0,6}([ \t]|\\\n)|--command\b|\b(system|popen)[ \t\n]{0,8}[\\("']|\bqx[ \t\n]{0,8}[^\w\s]|<<|<\()[\s\S]{0,512}\$['"][ \t\n]`.
   The constructs are `eval` (with quotes or backslashes between its letters, `e""val`), `watch`, `tmux`, `screen`,
   `ssh` and `trap`, which hand a string to a shell; a `-c` option of any command, alone or anywhere in a short
   option cluster (`bash -c`, `sh -c`, `zsh -c`, `su -c`, `script -c`, `flock f -c`, `xargs sh -c`, `bash -lc`,
   `bash -ec`, `bash -exc`, `sh -exuc`, `bash -ce`, `bash -cx`, `xargs -I{} sh -ce`, `time bash -ce`,
-  `script -cq`, `bash -co pipefail`), followed by a blank or a quote, and `--command`; an interpreter's call that
+  `script -cq`, `bash -co pipefail`, `bash -befhkmc`), followed by a blank, a quote or a backslash-newline
+  (`bash -c\`+newline, coder round 15), with a quote or a backslash in or before the cluster too, which quote
+  removal drops (`bash -'c'`, `bash -"c"`, `bash -\c`, `bash -e'c'`, `bash "-c"`, `bash '-c'`: a second arm,
+  `[ \t](["'\\]+-...|-[A-Za-z]{0,6}["'\\]...)c...`, which needs that quote or backslash, so `-exec` and `-cpu`
+  stay spared), and `--command`; an interpreter's call that
   hands a string to `/bin/sh -c`, `system(`, `system "..."` (perl's form without parentheses, its quote escaped
-  inside a double-quoted program too: `system \"`), `popen(` (awk's `system()`, perl's `system`, python's
-  `os.system(` and `os.popen(`, ruby's `system(`, C's `popen(`) and perl's `qx` with any delimiter (`qx{...}`,
-  `qx(...)`); a here-doc or a here-string, `<<` (`bash <<X`, `source /dev/stdin <<X`, `. /dev/fd/0 <<X`,
+  inside a double-quoted program too: `system \"`), `popen(`, with up to eight blanks or newlines before the
+  parenthesis or quote (awk's `system()`, perl's `system`, python's
+  `os.system(` and `os.popen(`, ruby's `system(`, C's `popen(`) and perl's `qx` with up to eight blanks or newlines
+  before any delimiter (`qx{...}`, `qx(...)`, `qx {...}`); a here-doc or a here-string, `<<` (`bash <<X`, `source /dev/stdin <<X`, `. /dev/fd/0 <<X`,
   `bash <<< "..."`), whose unquoted body or string bash expands and the shell it feeds parses again; and a process
   substitution `<(`, which `source <(...)`, `. <(...)` and `bash <(...)` read as a script.
-  The `-c` arm (coder round 14, the reviewer's round-7 finding 2) reads a cluster as up to five letters, the `c`,
-  and up to five letters. The letters before the `c` may be any letter, as before. The letters after it are only
+  The `-c` arm (coder round 14, the reviewer's round-7 finding 2) reads a cluster as up to six letters (five
+  before coder round 15), the `c`, and up to five letters. The letters before the `c` may be any letter, as before. The letters after it are only
   the single-letter options of bash and sh (`set`'s `a b e f h k m n p t u v x B C E H P T`, the invocation's
   `i l r s`) and `script`'s `q`, with `o` and `O`, which take a value, allowed only as the last letter
   (`bash -co pipefail "..."`). That spares go's flags whose name starts with `c`: `-count=1`, `-count 1`,
@@ -3128,12 +3133,15 @@ overflow, the re-parse pattern and its overflow, below) are appended to each lis
   `find . -exec grep -n 'x$' {} +` stays allowed, as does `-execdir`, whose `d` is no bash letter, while
   `find . -exec sh -c "..."` is read by its `-c`. Go has no regex lookahead (RE2), so both exclusions are written
   as alternatives that leave out one string each. Accepted false refusals of the arm, each followed later in the
-  same command by a blank `$'` or `$"`: go's `-c` (compile the test binary), a cluster such as `-cx` of any other
-  command, and a text search for `system(`, `system "`, `popen(` or `qx{` (`rg -n 'system\(' f`, then a `$'`);
-  write the search with the grep tool. The cluster's bounds keep it within the multiplied-runs rule beside the
-  512-character run, and the cost tests pass with no exception. The run is bounded, so a `$'` more than 512
-  characters after the construct escapes it; the overflow, `[\s\S]{513}\$['"][ \t\n]`, refuses a blank `$'` or `$"`
-  that 513 or more characters precede, whatever they hold. An overflow anchored at the construct
+  same command by a blank `$'` or `$"`: go's `-c` (compile the test binary), any other command's `-c` flag or
+  cluster (`grep -c 'x$' f`, `wc -c f`, `head -c 100 f`, `cut -c 1-5 f`, `sort -c f`, `ls -lc`, `git log -c`,
+  `git -c key=val`, `-cx`), a process substitution `<(` (`diff <(sort a) <(grep -n 'x$' b)`), a here-doc
+  (`cat <<'EOF' | grep 'x$'`), and a text search for `system(`, `system "`, `popen(` or `qx{` (`rg -n 'system\(' f`,
+  then a `$'`); write the search with pi's grep tool, which these patterns do not read. The cluster's bounds keep
+  it within the multiplied-runs rule beside the 512-character run, and the cost tests pass with no exception. The
+  run after the construct is bounded to 512 characters; beyond that the overflow, `[\s\S]{513}\$['"][ \t\n]`,
+  refuses any blank `$'` or `$"` that 513 or more characters precede, whatever they hold, so no `$'` escapes by
+  distance. An overflow anchored at the construct
   (`<construct>[\s\S]{513}`) was tried and dropped: it refused the pinned 32 KiB commands of `find -exec` and
   `"/bin/bash" -c` repeated (`TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes`), which hold no `$'`. Both
   pass the shape check with no exception; node measures the pattern at most 7 ms and the overflow 26 ms over a 32 KiB
@@ -3142,7 +3150,8 @@ overflow, the re-parse pattern and its overflow, below) are appended to each lis
   stay allowed. Pre-existing and out of this pattern's reach: text piped into a shell (`echo e""nv | bash`), since
   the re-parse comes after the text; a script file written and then run (`bash file`); an interpreter's
   shell call this pattern does not name (perl's `exec "..."` and backticks, python's `subprocess` with
-  `shell=True`), and a call name split from its parenthesis by more than eight blanks or a newline; a line
+  `shell=True`), a call name split from its parenthesis by more than eight blanks or newlines, and a
+  backslash-newline inside the name (`sys\`+newline+`tem(`); a line
   continuation before the `-c` (`bash \`+newline+`-c "..."`), whose `-` the arm's leading blank does not reach,
   allowed before this branch too; and `declare -a "x=(...)"`, which expands its quoted value again. Every one of
   them was reachable without the `$'` prefix before this branch, as the quote-split
@@ -3189,7 +3198,7 @@ same logical line is read as opening a command whatever word stands before it, a
 more than 512 characters with no newline, `;`, `&`, `|`, `(`, `)`, `<`, `>` or backtick is refused whatever
 follows, text included: all three are accepted false refusals. So, for both roles, is a `$'` or `$"` followed
 by a blank within 512 characters after a re-parse construct, text included (`rg -n "eval" f; echo x$' a`,
-`grep -c 'x$' f`, `ssh-keygen -lf k; grep -n 'x$' f`; a here-doc or a here-string, `<<`, followed within 512
+`grep -c 'x$' f`, `ssh-keygen -lf k; grep -n 'x$' f`, `diff <(sort a) <(grep -n 'x$' b)`; a here-doc or a here-string, `<<`, followed within 512
 characters by a blank `$'` or `$"`, such as `cat <<X` with a body line `x$' a`), and one that 513 or more characters precede on any
 command (a `go test ... -run '^(...)$' -v` longer than 512 characters before its `$'`).
 
