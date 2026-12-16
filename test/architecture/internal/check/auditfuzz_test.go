@@ -23,6 +23,42 @@ const auditFuzzWorkflow = "../../../../.github/workflows/scheduled-security-audi
 // limits lines issue #1016 pins.
 const auditFuzzStepName = "Fuzz the committed Fuzz targets"
 
+// Issue #1028: the fuzz step's id, the cancelled guard every later step of the
+// checks job carries, and the step that records fuzzing as not run when the
+// fuzz step itself did not finish.
+const (
+	auditFuzzStepID          = "fuzz"
+	auditCancelledGuard      = "${{ !cancelled() && (success() || steps.fuzz.outcome == 'failure') }}"
+	auditRecordFuzzStepName  = "Record fuzzing not run"
+	auditRecordFuzzCondition = "${{ !cancelled() && steps.fuzz.outcome != 'success' }}"
+	auditRecordFuzzLimits    = "fuzzing: the fuzz step did not finish (it failed, ran past its 45 minutes or was skipped after an earlier step failed); a target with an .exit file under fuzzing/targets ran, and its crash inputs count"
+	auditRecordFuzzScript    = `set -euo pipefail
+results="${RUNNER_TEMP}/results"
+mkdir -p "${results}"
+if grep -q '^fuzzing ' "${results}/not-run.txt" 2> /dev/null; then
+  echo "finished"
+  exit 0
+fi
+echo "fuzzing tool-failed" >> "${results}/not-run.txt"
+echo "fuzzing: the fuzz step did not finish (it failed, ran past its 45 minutes or was skipped after an earlier step failed); a target with an .exit file under fuzzing/targets ran, and its crash inputs count" >> "${results}/limits.txt"
+echo "finished"
+`
+	auditRecordFuzzStep = "      - name: Record fuzzing not run\n" +
+		"        timeout-minutes: 1\n" +
+		"        if: ${{ !cancelled() && steps.fuzz.outcome != 'success' }}\n" +
+		"        run: |\n" +
+		"          set -euo pipefail\n" +
+		"          results=\"${RUNNER_TEMP}/results\"\n" +
+		"          mkdir -p \"${results}\"\n" +
+		"          if grep -q '^fuzzing ' \"${results}/not-run.txt\" 2> /dev/null; then\n" +
+		"            echo \"finished\"\n" +
+		"            exit 0\n" +
+		"          fi\n" +
+		"          echo \"fuzzing tool-failed\" >> \"${results}/not-run.txt\"\n" +
+		"          echo \"fuzzing: the fuzz step did not finish (it failed, ran past its 45 minutes or was skipped after an earlier step failed); a target with an .exit file under fuzzing/targets ran, and its crash inputs count\" >> \"${results}/limits.txt\"\n" +
+		"          echo \"finished\"\n"
+)
+
 // auditFuzzWorkflowBytes reads the shipped workflow.
 func auditFuzzWorkflowBytes(t *testing.T) []byte {
 	t.Helper()
@@ -941,7 +977,6 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 			"  else\n" +
 			"    ran_any=1\n" +
 			"    ran_targets=\"${ran_targets} ${pkg} ${name} (${secs} seconds);\"\n" +
-			"    share_secs=\"${secs}\"\n" +
 			"    if [ -z \"${started}\" ]; then\n" +
 			"      echo \"fuzzing: ${pkg} ${name}: its state could not be read, exit ${rc}\" >> \"${results}/limits.txt\"\n" +
 			"    fi\n" +
@@ -953,7 +988,7 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 			"    fi\n" +
 			"  fi\n"
 		if !strings.Contains(script, wantOutcome) {
-			t.Errorf("the %q step's start outcome differs from %q, want a StartedAt of 0001-01-01T00:00:00Z recorded as docker start failed in the limits with tool_failed=1 and no ran_any, ran_targets or share_secs, and an empty or unreadable state recorded as its state could not be read while counted as ran with an OOM kill recorded as killed for memory (issue #1016)", auditFuzzStepName, wantOutcome)
+			t.Errorf("the %q step's start outcome differs from %q, want a StartedAt of 0001-01-01T00:00:00Z recorded as docker start failed in the limits with tool_failed=1 and no ran_any or ran_targets, and an empty or unreadable state recorded as its state could not be read while counted as ran with an OOM kill recorded as killed for memory (issue #1016)", auditFuzzStepName, wantOutcome)
 		}
 
 		if strings.Contains(script, `if [ "${rc}" -eq 125 ]; then`) {
@@ -1185,7 +1220,7 @@ printf 'ran_any=%%s\ntool_failed=%%s\nran_targets=%%s\nshare_secs=%%s\n' "${ran_
 		for _, line := range commands {
 			if strings.Contains(line, "limits.txt") &&
 				strings.Contains(line, "the 25-minute budget was shared") &&
-				strings.Contains(line, "${share_secs} seconds a target") {
+				strings.Contains(line, "${planned_secs} seconds a target") {
 				shareFound = true
 
 				break
@@ -1193,7 +1228,7 @@ printf 'ran_any=%%s\ntool_failed=%%s\nran_targets=%%s\nshare_secs=%%s\n' "${ran_
 		}
 
 		if !shareFound {
-			t.Errorf("the %q step writes no limits.txt line saying the 25-minute budget was shared and naming ${share_secs} seconds a target, want the limits to state the share and every target that ran with its seconds (issue #1016)", auditFuzzStepName)
+			t.Errorf("the %q step writes no limits.txt line saying the 25-minute budget was shared and naming ${planned_secs} seconds a target, want the limits to state the planned share and every target that ran with its served seconds (issue #1016)", auditFuzzStepName)
 		}
 
 		rotationFound := false
@@ -1208,6 +1243,92 @@ printf 'ran_any=%%s\ntool_failed=%%s\nran_targets=%%s\nshare_secs=%%s\n' "${ran_
 
 		if !rotationFound {
 			t.Errorf("the %q step writes no limits.txt line naming ${pkg} ${name} as not run this run by the rotation, want every target the rotation skipped named in the limits (issue #1016)", auditFuzzStepName)
+		}
+	})
+
+	t.Run("the summary states the planned share and each target's served seconds", func(t *testing.T) {
+		t.Parallel()
+
+		bash := auditBash(t)
+		code := auditWorkflowStepCode(t, string(auditFuzzWorkflowBytes(t)), auditFuzzStepName)
+
+		start := slices.IndexFunc(code, func(line string) bool { return strings.TrimSpace(line) == "n=0" })
+		if start < 0 {
+			t.Fatalf("the %q step holds no n=0 line, want the target loop's initialisation the summary follows (issue #1029)", auditFuzzStepName)
+		}
+
+		summary := slices.IndexFunc(code, func(line string) bool {
+			return strings.Contains(line, "the 25-minute budget was shared")
+		})
+		if summary < start {
+			t.Fatalf("the %q step holds no limits line saying the 25-minute budget was shared after n=0, want the summary of the shared budget (issue #1029)", auditFuzzStepName)
+		}
+
+		end := -1
+		for i := summary; i < len(code); i++ {
+			if strings.TrimSpace(code[i]) == "fi" {
+				end = i + 1
+
+				break
+			}
+		}
+
+		if end < 0 {
+			t.Fatalf("the %q step's shared-budget summary opens an if with no fi, want the summary block whole (issue #1029)", auditFuzzStepName)
+		}
+
+		dir := t.TempDir()
+		results := filepath.Join(dir, "results")
+		out := filepath.Join(results, "fuzzing")
+		if err := os.MkdirAll(filepath.Join(out, "targets"), 0o750); err != nil {
+			t.Fatalf("create the results tree: %v", err)
+		}
+
+		const plan = "run 750 internal/fuzz/pkgA FuzzA\nrun 750 internal/fuzz/pkgB FuzzB\n"
+		if err := os.WriteFile(filepath.Join(out, "plan.txt"), []byte(plan), 0o600); err != nil {
+			t.Fatalf("write the two-target plan: %v", err)
+		}
+
+		script := fmt.Sprintf(`set -euo pipefail
+results=%s
+out=%s
+GITHUB_RUN_ID=1
+unset SECONDS
+SECONDS=0
+timeout() {
+  case "$*" in
+    *"docker create"*) printf 'cid\n' ;;
+    *"docker start"*) SECONDS=$((SECONDS + 1800)) ;;
+    *"docker inspect"*) printf '2026-01-01T00:00:00Z false\n' ;;
+  esac
+  return 0
+}
+%s
+`, strconv.Quote(results), strconv.Quote(out), strings.Join(code[start:end], "\n"))
+
+		var stdout, stderr bytes.Buffer
+
+		cmd := exec.CommandContext(t.Context(), bash, "-c", script)
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("running the %q step's target loop and summary failed: %v, stdout %q, stderr %q", auditFuzzStepName, err, stdout.String(), stderr.String())
+		}
+
+		data, err := os.ReadFile(filepath.Join(results, "limits.txt"))
+		if err != nil {
+			t.Fatalf("read the limits file: %v", err)
+		}
+
+		limits := string(data)
+		for _, want := range []string{
+			"fuzzing: internal/fuzz/pkgB FuzzB shortened to 357 s of 750 s (time gate)",
+			"fuzzing: the 25-minute budget was shared, 750 seconds a target (1500 / min(N, 5)), across the targets that ran: internal/fuzz/pkgA FuzzA (750 seconds); internal/fuzz/pkgB FuzzB (357 seconds);",
+		} {
+			if !strings.Contains(limits, want) {
+				t.Errorf("the %q step's loop and summary over two 750-second targets with the second shortened at SECONDS=1800 wrote limits %q, want it to hold %q: the summary names the planned share and every target's served seconds, never the last shortened value as everyone's share (issue #1029)", auditFuzzStepName, limits, want)
+			}
 		}
 	})
 
@@ -1234,7 +1355,7 @@ printf 'ran_any=%%s\ntool_failed=%%s\nran_targets=%%s\nshare_secs=%%s\n' "${ran_
 			text string
 		}{
 			{"the step's timeout-minutes stays 45", "        timeout-minutes: 45\n"},
-			{"the checks job's total timeout stays 358", "    timeout-minutes: 358\n"},
+			{"the checks job's total timeout stays 359", "    timeout-minutes: 359\n"},
 			{"the step's GOFLAGS stays -mod=readonly", "          GOFLAGS: -mod=readonly\n"},
 			{"the step's GOPROXY stays off", "          GOPROXY: \"off\"\n"},
 		} {
@@ -1268,4 +1389,427 @@ printf 'ran_any=%%s\ntool_failed=%%s\nran_targets=%%s\nshare_secs=%%s\n' "${ran_
 			})
 		}
 	})
+}
+
+// TestAuditWorkflowRequiresTheCancelledGuardAfterTheFuzzStep pins issue #1028's
+// guard: every step of the checks job after the fuzz step carries the cancelled
+// guard, combined with any condition the step already has, so a cancelled run
+// refuses every later step and a failed or timed-out fuzz step still records
+// its outcome.
+func TestAuditWorkflowRequiresTheCancelledGuardAfterTheFuzzStep(t *testing.T) {
+	t.Parallel()
+
+	src := string(auditFuzzWorkflowBytes(t))
+	lines := strings.Split(src, "\n")
+
+	fuzzHead := "      - name: " + auditFuzzStepName
+	fuzzAt := slices.Index(lines, fuzzHead)
+	if fuzzAt < 0 {
+		t.Fatalf("the shipped workflow holds no step whose line is %q, want the fuzz step of issue #1016", fuzzHead)
+	}
+
+	modelAt := slices.Index(lines, "  model:")
+	if modelAt <= fuzzAt {
+		t.Fatalf("the shipped workflow holds no model job after %q, want the end of the checks job's steps", fuzzHead)
+	}
+
+	fuzzBlock := auditStepBlock(t, src, fuzzHead)
+	if !slices.Contains(strings.Split(fuzzBlock, "\n"), "        id: "+auditFuzzStepID) {
+		t.Errorf("the shipped workflow's %q step holds no id: %s, want the id the recording step reads steps.%s.outcome through (issue #1028)", auditFuzzStepName, auditFuzzStepID, auditFuzzStepID)
+	}
+
+	if !slices.Contains(strings.Split(fuzzBlock, "\n"), "        continue-on-error: true") {
+		t.Errorf("the shipped workflow's %q step holds no continue-on-error: true, want a timed-out fuzz step not to fail the checks job so its results are still encrypted and uploaded and the model job runs (issue #1028)", auditFuzzStepName)
+	}
+
+	later := []struct {
+		name      string
+		condition string
+	}{
+		{auditRecordFuzzStepName, auditRecordFuzzCondition},
+		{"Mint the secrets reader's token", auditCancelledGuard},
+		{"Supply-chain reads", auditCancelledGuard},
+		{"Encrypt the checks' results to the model key", auditCancelledGuard},
+		{"Upload the checks' ciphertext", auditCancelledGuard},
+	}
+
+	for _, want := range later {
+		head := "      - name: " + want.name
+		if slices.Index(lines[fuzzAt+1:modelAt], head) < 0 {
+			t.Errorf("the checks job holds no step %q after the fuzz step, want it before the encrypt step carries the results (issue #1028)", want.name)
+
+			continue
+		}
+
+		block := auditStepBlock(t, src, head)
+		wantLine := "        if: " + want.condition
+		if !slices.Contains(strings.Split(block, "\n"), wantLine) {
+			t.Errorf("the checks job's %q step holds no %q, want the cancelled guard combined with the step's own condition (issue #1028)", want.name, wantLine)
+		}
+	}
+
+	for i := fuzzAt + 1; i < modelAt; i++ {
+		if !strings.HasPrefix(lines[i], "      - name: ") {
+			continue
+		}
+
+		name := strings.TrimPrefix(lines[i], "      - name: ")
+		known := false
+		for _, want := range later {
+			if want.name == name {
+				known = true
+
+				break
+			}
+		}
+
+		if known {
+			continue
+		}
+
+		block := auditStepBlock(t, src, lines[i])
+		condition := ""
+
+		for _, line := range strings.Split(block, "\n") {
+			if strings.HasPrefix(line, "        if: ") {
+				condition = strings.TrimPrefix(line, "        if: ")
+			}
+		}
+
+		if condition != auditCancelledGuard {
+			t.Errorf("the step %q after the fuzz step carries if: %q, want %q: a cancelled run is refused, and the step runs when the job has not failed or the fuzz step failed, never on always() or bare !cancelled() after any earlier failure (issue #1028)", name, condition, auditCancelledGuard)
+		}
+	}
+}
+
+// TestAuditWorkflowPinsTheFuzzStepNotRunRecord pins issue #1028's recording step:
+// the exact step, its condition and its script, its place before the encrypt
+// step, and that it writes fuzzing tool-failed to not-run.txt and its limits
+// line once, without duplicating a fuzzing line the fuzz step already wrote.
+func TestAuditWorkflowPinsTheFuzzStepNotRunRecord(t *testing.T) {
+	t.Parallel()
+
+	src := string(auditFuzzWorkflowBytes(t))
+	head := "      - name: " + auditRecordFuzzStepName
+	if !strings.Contains(src, head+"\n") {
+		t.Fatalf("the shipped workflow holds no step %q, want the step that records fuzzing not run when the fuzz step did not finish (issue #1028)", auditRecordFuzzStepName)
+	}
+
+	recordAt := strings.Index(src, head+"\n")
+	encryptHead := "      - name: Encrypt the checks' results to the model key\n"
+	encryptAt := strings.Index(src, encryptHead)
+	if encryptAt < 0 {
+		t.Fatalf("the shipped workflow holds no step whose line is %q, want the step the record must precede (issue #1028)", strings.TrimSpace(encryptHead))
+	}
+
+	if recordAt > encryptAt {
+		t.Errorf("the shipped workflow's %q step stands after %q, want it before it so the encrypt step reads fuzzing in not-run.txt (issue #1028)", auditRecordFuzzStepName, strings.TrimSpace(encryptHead))
+	}
+
+	step := auditStepBlock(t, src, head)
+	for _, want := range []string{
+		head + "\n",
+		"        timeout-minutes: 1\n",
+		"        if: " + auditRecordFuzzCondition + "\n",
+		"        run: |\n",
+	} {
+		if !strings.Contains(step, want) {
+			t.Errorf("the shipped workflow's %q step holds no %q, want the recording step's exact condition and timeout (issue #1028)", auditRecordFuzzStepName, want)
+		}
+	}
+
+	for _, not := range []string{"        env:\n", "FUZZ_OUTCOME"} {
+		if strings.Contains(step, not) {
+			t.Errorf("the shipped workflow's %q step holds %q, want no env: and no FUZZ_OUTCOME: steps.fuzz.outcome is only success, failure, cancelled or skipped, so a timed_out branch is dead and the step records tool-failed and its limits line (issue #1028)", auditRecordFuzzStepName, not)
+		}
+	}
+
+	code := auditWorkflowStepCode(t, src, auditRecordFuzzStepName)
+	got := strings.Join(code, "\n") + "\n"
+	if diff := cmp.Diff(auditRecordFuzzScript, got); diff != "" {
+		t.Errorf("the shipped workflow's %q step's script differs from the pinned recording script (-want +got):\n%s\nwant the exact script of issue #1028", auditRecordFuzzStepName, diff)
+	}
+
+	bash := auditBash(t)
+
+	for _, tc := range []struct {
+		name           string
+		existing       string
+		missingResults bool
+		wantNotRun     string
+		wantLimits     string
+	}{
+		{
+			name:       "a fuzz step that did not finish records tool-failed and its limits line",
+			wantNotRun: "fuzzing tool-failed\n",
+			wantLimits: auditRecordFuzzLimits + "\n",
+		},
+		{
+			name:           "a missing results directory is created and gets both files",
+			missingResults: true,
+			wantNotRun:     "fuzzing tool-failed\n",
+			wantLimits:     auditRecordFuzzLimits + "\n",
+		},
+		{
+			name:       "an existing fuzzing tool-failed line is not duplicated",
+			existing:   "fuzzing tool-failed\n",
+			wantNotRun: "fuzzing tool-failed\n",
+		},
+		{
+			name:       "an existing no-fuzz-targets line is not duplicated",
+			existing:   "fuzzing no-fuzz-targets\n",
+			wantNotRun: "fuzzing no-fuzz-targets\n",
+		},
+		{
+			name:       "an existing fuzzing line beside another check's is not duplicated",
+			existing:   "release-integrity tool-failed\nfuzzing timed-out\n",
+			wantNotRun: "release-integrity tool-failed\nfuzzing timed-out\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			results := filepath.Join(dir, "results")
+			if !tc.missingResults {
+				if err := os.MkdirAll(results, 0o750); err != nil {
+					t.Fatalf("create the results directory: %v", err)
+				}
+			}
+
+			notRun := filepath.Join(results, "not-run.txt")
+			if tc.existing != "" {
+				if err := os.WriteFile(notRun, []byte(tc.existing), 0o600); err != nil {
+					t.Fatalf("write the existing not-run.txt: %v", err)
+				}
+			}
+
+			script := fmt.Sprintf("RUNNER_TEMP=%s\n%s", strconv.Quote(dir), auditRecordFuzzScript)
+
+			out, err := exec.CommandContext(t.Context(), bash, "-c", script).CombinedOutput()
+			if err != nil {
+				t.Fatalf("running the %q step's script failed: %v, output %q", auditRecordFuzzStepName, err, out)
+			}
+
+			data, err := os.ReadFile(notRun)
+			if err != nil {
+				t.Fatalf("read the recording step's not-run.txt: %v", err)
+			}
+
+			if got := string(data); got != tc.wantNotRun {
+				t.Errorf("the %q step's script with existing not-run.txt %q wrote %q, want %q: fuzzing is recorded once (issue #1028)", auditRecordFuzzStepName, tc.existing, got, tc.wantNotRun)
+			}
+
+			limitsData, err := os.ReadFile(filepath.Join(results, "limits.txt"))
+			if err != nil && !os.IsNotExist(err) {
+				t.Fatalf("read the recording step's limits.txt: %v", err)
+			}
+
+			if got := string(limitsData); got != tc.wantLimits {
+				t.Errorf("the %q step's script with existing not-run.txt %q wrote limits %q, want %q: a fuzz step that did not finish is named in the limits once, unless not-run.txt already holds a fuzzing line (issue #1028)", auditRecordFuzzStepName, tc.existing, got, tc.wantLimits)
+			}
+		})
+	}
+}
+
+// TestAuditFuzzTimeGateShortensToTheTimeLeft pins issue #1029's arithmetic on
+// the shipped fuzz step's plan-loop prelude: a full share that still passes the
+// gate runs whole; one that exceeds the time left is shortened to the time
+// left (2157 - SECONDS), provided that is at least the 300-second floor, with a
+// limits line naming the shortened seconds; below the floor the target is
+// skipped as before.
+func TestAuditFuzzTimeGateShortensToTheTimeLeft(t *testing.T) {
+	t.Parallel()
+
+	code := auditWorkflowStepCode(t, string(auditFuzzWorkflowBytes(t)), auditFuzzStepName)
+
+	loopAt := -1
+	for i, line := range code {
+		if strings.TrimSpace(line) == "while read -r action secs pkg name; do" {
+			loopAt = i
+
+			break
+		}
+	}
+
+	if loopAt < 0 {
+		t.Fatalf("the %q step holds no `while read -r action secs pkg name; do` loop, want the plan loop the time gate bounds (issue #1029)", auditFuzzStepName)
+	}
+
+	nextAt := -1
+	for i := loopAt + 1; i < len(code); i++ {
+		if strings.TrimSpace(code[i]) == "n=$((n + 1))" {
+			nextAt = i
+
+			break
+		}
+	}
+
+	if nextAt <= loopAt {
+		t.Fatalf("the %q step holds no n=$((n + 1)) after its plan loop header, want the line just past the time gate (issue #1029)", auditFuzzStepName)
+	}
+
+	prelude := strings.Join(code[loopAt+1:nextAt], "\n")
+	bash := auditBash(t)
+
+	for _, tc := range []struct {
+		name       string
+		seconds    int
+		secs       int
+		wantRan    bool
+		wantSecs   string
+		wantGated  string
+		wantLimits []string
+		notLimits  []string
+	}{
+		{
+			name: "N=1 full slice fits", seconds: 0, secs: 1500,
+			wantRan: true, wantSecs: "1500", wantGated: "0", notLimits: []string{"shortened to", "ran out before"},
+		},
+		{
+			name: "N=3 full slice fits", seconds: 0, secs: 500,
+			wantRan: true, wantSecs: "500", wantGated: "0", notLimits: []string{"shortened to", "ran out before"},
+		},
+		{
+			name: "N=1 full slice that still passes the gate at its last second is not shortened", seconds: 657, secs: 1500,
+			wantRan: true, wantSecs: "1500", wantGated: "0", notLimits: []string{"shortened to", "ran out before"},
+		},
+		{
+			name: "N=1 full slice one second past the gate is shortened to the time left", seconds: 658, secs: 1500,
+			wantRan: true, wantSecs: "1499", wantGated: "0",
+			wantLimits: []string{"fuzzing: internal/fuzz/pkg00 FuzzTarget00 shortened to 1499 s of 1500 s (time gate)"},
+			notLimits:  []string{"ran out before"},
+		},
+		{
+			name: "N=1 full slice two seconds past the gate is shortened to the time left", seconds: 659, secs: 1500,
+			wantRan: true, wantSecs: "1498", wantGated: "0",
+			wantLimits: []string{"fuzzing: internal/fuzz/pkg00 FuzzTarget00 shortened to 1498 s of 1500 s (time gate)"},
+			notLimits:  []string{"ran out before"},
+		},
+		{
+			name: "N=1 full slice no longer fits is shortened to the time left", seconds: 1000, secs: 1500,
+			wantRan: true, wantSecs: "1157", wantGated: "0",
+			wantLimits: []string{"fuzzing: internal/fuzz/pkg00 FuzzTarget00 shortened to 1157 s of 1500 s (time gate)"},
+			notLimits:  []string{"ran out before"},
+		},
+		{
+			name: "N=3 full slice no longer fits is shortened to the time left", seconds: 1800, secs: 500,
+			wantRan: true, wantSecs: "357", wantGated: "0",
+			wantLimits: []string{"fuzzing: internal/fuzz/pkg00 FuzzTarget00 shortened to 357 s of 500 s (time gate)"},
+			notLimits:  []string{"ran out before"},
+		},
+		{
+			name: "N=1 target with exactly the floor left is shortened to 300 seconds", seconds: 1857, secs: 1500,
+			wantRan: true, wantSecs: "300", wantGated: "0",
+			wantLimits: []string{"fuzzing: internal/fuzz/pkg00 FuzzTarget00 shortened to 300 s of 1500 s (time gate)"},
+			notLimits:  []string{"ran out before"},
+		},
+		{
+			name: "N=3 target with exactly the floor left is shortened to 300 seconds", seconds: 1857, secs: 500,
+			wantRan: true, wantSecs: "300", wantGated: "0",
+			wantLimits: []string{"fuzzing: internal/fuzz/pkg00 FuzzTarget00 shortened to 300 s of 500 s (time gate)"},
+			notLimits:  []string{"ran out before"},
+		},
+		{
+			name: "N=5 floor share that still passes the gate at its last second runs whole", seconds: 1858, secs: 300,
+			wantRan: true, wantSecs: "300", wantGated: "0", notLimits: []string{"shortened to", "ran out before"},
+		},
+		{
+			name: "N=1 target below the floor is skipped", seconds: 1858, secs: 1500,
+			wantRan: false, wantGated: "1",
+			wantLimits: []string{"fuzzing: the step's 45 minutes ran out before internal/fuzz/pkg00 FuzzTarget00"},
+			notLimits:  []string{"shortened to"},
+		},
+		{
+			name: "N=3 target below the floor is skipped", seconds: 1858, secs: 500,
+			wantRan: false, wantGated: "1",
+			wantLimits: []string{"fuzzing: the step's 45 minutes ran out before internal/fuzz/pkg00 FuzzTarget00"},
+			notLimits:  []string{"shortened to"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			results := filepath.Join(dir, "results")
+			out := filepath.Join(results, "fuzzing")
+			if err := os.MkdirAll(filepath.Join(out, "targets"), 0o750); err != nil {
+				t.Fatalf("create the results tree: %v", err)
+			}
+
+			plan := fmt.Sprintf("run %d internal/fuzz/pkg00 FuzzTarget00\n", tc.secs)
+			script := fmt.Sprintf(`set -euo pipefail
+results=%s
+out=%s
+n=0
+SECONDS=%d
+gated_out=0
+tool_failed=0
+ran_any=0
+ran_targets=""
+share_secs=0
+while read -r action secs pkg name; do
+%s
+  n=$((n + 1))
+  ran_any=1
+  printf 'ran %%s\n' "${secs}"
+done <<'PLAN'
+%sPLAN
+printf 'gated_out=%%s\n' "${gated_out}"
+`, strconv.Quote(results), strconv.Quote(out), tc.seconds, prelude, plan)
+
+			var stdout, stderr bytes.Buffer
+
+			cmd := exec.CommandContext(t.Context(), bash, "-c", script)
+			cmd.Stdout = &stdout
+			cmd.Stderr = &stderr
+
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("running the %q step's plan-loop prelude at SECONDS=%d, secs=%d failed: %v, stdout %q, stderr %q", auditFuzzStepName, tc.seconds, tc.secs, err, stdout.String(), stderr.String())
+			}
+
+			gotRan, gotGated := "", ""
+
+			for _, line := range strings.Split(strings.TrimSpace(stdout.String()), "\n") {
+				switch {
+				case strings.HasPrefix(line, "ran "):
+					gotRan = strings.TrimPrefix(line, "ran ")
+				case strings.HasPrefix(line, "gated_out="):
+					gotGated = strings.TrimPrefix(line, "gated_out=")
+				default:
+					t.Fatalf("running the %q step's plan-loop prelude printed unexpected line %q", auditFuzzStepName, line)
+				}
+			}
+
+			if tc.wantRan {
+				if gotRan != tc.wantSecs {
+					t.Errorf("the %q step's plan loop at SECONDS=%d with planned secs=%d ran %q seconds, want %q seconds (issue #1029)", auditFuzzStepName, tc.seconds, tc.secs, gotRan, tc.wantSecs)
+				}
+			} else if gotRan != "" {
+				t.Errorf("the %q step's plan loop at SECONDS=%d with planned secs=%d ran for %q seconds, want the target skipped (issue #1029)", auditFuzzStepName, tc.seconds, tc.secs, gotRan)
+			}
+
+			if gotGated != tc.wantGated {
+				t.Errorf("the %q step's plan loop at SECONDS=%d with planned secs=%d set gated_out=%q, want %q (issue #1029)", auditFuzzStepName, tc.seconds, tc.secs, gotGated, tc.wantGated)
+			}
+
+			data, err := os.ReadFile(filepath.Join(results, "limits.txt"))
+			if err != nil && !os.IsNotExist(err) {
+				t.Fatalf("read the limits file: %v", err)
+			}
+
+			limits := string(data)
+			for _, want := range tc.wantLimits {
+				if !strings.Contains(limits, want) {
+					t.Errorf("the %q step's plan loop at SECONDS=%d with planned secs=%d wrote limits %q, want %q (issue #1029)", auditFuzzStepName, tc.seconds, tc.secs, limits, want)
+				}
+			}
+
+			for _, not := range tc.notLimits {
+				if strings.Contains(limits, not) {
+					t.Errorf("the %q step's plan loop at SECONDS=%d with planned secs=%d wrote limits %q, want none holding %q (issue #1029)", auditFuzzStepName, tc.seconds, tc.secs, limits, not)
+				}
+			}
+		})
+	}
 }
