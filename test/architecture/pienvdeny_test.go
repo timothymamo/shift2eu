@@ -1411,6 +1411,10 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		// The round 12 rows on issue #1032 (the reviewer's re-parsers): `-c` anywhere in a short option cluster,
 		// an interpreter's `system()` handing the string to a shell, and more here-doc spellings fed to a shell or
 		// read as its input, so each outer shell parses the ANSI-C quote and runs the printer behind the separator.
+		// The `awk` row and the first `perl` row pin the `system(` arm of the re-parse pattern. In the `perl` row
+		// `$'` interpolates in Perl's double-quoted string (the postmatch), so it is the `awk` row, not that one,
+		// whose payload reaches /bin/sh as written; the second `perl` row escapes the `$` and pins the same arm
+		// with a payload that does reach /bin/sh.
 		`bash -ce "$' $(printf \\047);e$(printf \\047)$(printf \\047)nv"`,
 		`bash -cx "$' $(printf \\047);e$(printf \\047)$(printf \\047)nv"`,
 		`xargs -I{} sh -ce "$' $(printf \\047);e$(printf \\047)$(printf \\047)nv"`,
@@ -1418,11 +1422,23 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		`script -cq "$' $(printf \\047);e$(printf \\047)$(printf \\047)nv"`,
 		`q="'"; awk "BEGIN{system(\"$' ${q};e${q}${q}nv\")}"`,
 		`q="'"; perl -e "system(\"$' ${q};e${q}${q}nv\")"`,
+		`q="'"; perl -e "system(\"\\\$' ${q};e${q}${q}nv\")"`,
 		`q="'"; sh <<X` + "\n" + `$' ${q};e${q}${q}nv` + "\n" + `X`,
 		`q="'"; . /dev/stdin <<X` + "\n" + `$' ${q};e${q}${q}nv` + "\n" + `X`,
 		`q="'"; bash /dev/fd/3 3<<X` + "\n" + `$' ${q};e${q}${q}nv` + "\n" + `X`,
 		`q="'"; cat <<X | bash` + "\n" + `$' ${q};e${q}${q}nv` + "\n" + `X`,
 		`q="'"; bash <<-X` + "\n" + `$' ${q};e${q}${q}nv` + "\n" + `X`,
+		// The round 13 rows on issue #1032 (the round 8 defence-in-depth rows): a quoted `-c` letter in a cluster,
+		// a backslash-newline continuation after the cluster, a six-letter cluster, `qx` with whitespace before its
+		// delimiter and `system` split from `(` by a newline, so each outer shell parses the ANSI-C quote and runs
+		// the printer behind the separator.
+		`q="'"; bash -'c' "$' ${q};e${q}${q}nv"`,
+		`q="'"; bash -\c "$' ${q};e${q}${q}nv"`,
+		`q="'"; bash -e'c' "$' ${q};e${q}${q}nv"`,
+		`q="'"; bash -c\` + "\n" + ` "$' ${q};e${q}${q}nv"`,
+		`bash -befhkmc "$' $(printf \\047);e$(printf \\047)$(printf \\047)nv"`,
+		`q="'"; perl -e "qx {\\\$' ${q};e${q}${q}nv}"`,
+		`q="'"; perl -e "system` + "\n" + `(\"$' ${q};e${q}${q}nv\")"`,
 		// The audit's round 2 rows on issue #1032: the narrowed ANSI-C quote tail and the narrowed `(` anchor must
 		// still refuse a printer built out of an ANSI-C quote behind the reserved words `time`, `coproc` and
 		// `function`, and behind a function definition: bash removes the quote before it reads the command word.
