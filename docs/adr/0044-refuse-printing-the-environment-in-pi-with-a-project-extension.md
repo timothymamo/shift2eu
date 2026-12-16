@@ -3048,8 +3048,10 @@ overflow, the re-parse pattern and its overflow, below) are appended to each lis
   or a locale quote in a command word"):
   - the `$'` or `$"` tail is refused when the quote is followed by any character but a blank (a space, a tab or
     a newline), or by a closing quote of its kind within 512 characters, or by more than 511 characters (the
-    bound keeps the arm linear); only a `$'` or `$"` followed by a blank or the end, and with no closing quote
-    within 512 characters, is allowed. An unclosed `$'` is a syntax error only to the shell that parses it,
+    bound keeps the arm linear), and a `$'` or `$"` at the end of the command is refused too (the tail reads
+    `['"]([^ \t\n]|$)`). Only a `$'` or `$"` that a blank follows, with no closing quote of its kind and fewer
+    than 512 characters after it, is allowed, and then only when no re-parse construct comes before it and fewer
+    than 513 characters do (the re-parse pattern and its overflow, below). An unclosed `$'` is a syntax error only to the shell that parses it,
     not to a re-parse after expansion: in a double-quoted argument of `bash -c`, `sh -c`, `eval` or a pipe into
     a shell, the closing quote can come from an expansion (`q="'"; bash -c "$'env${q}"` makes the inner shell
     run `$'env'`, and `q='"'; eval '$"git'${q} push` runs `$"git" push`), so a literal closing quote cannot be
