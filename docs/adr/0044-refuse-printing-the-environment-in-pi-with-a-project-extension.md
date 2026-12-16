@@ -3104,19 +3104,34 @@ overflow, the re-parse pattern and its overflow, below) are appended to each lis
   `reviewerPatterns[28]`** (the auditor's round-6 finding, its option (a)): a `$'` or `$"` followed by a blank (a
   space, a tab or a newline) is refused when a re-parsing construct comes before it within 512 characters, newlines
   included (eval's string can hold a `;` or a newline, so the run crosses both):
-  `(\be['"\\]*v['"\\]*a['"\\]*l\b|\b(watch|tmux|screen|ssh|trap)\b|[ \t]-(e|ex|e[A-Za-wyz][A-Za-z]{0,4}|ex[A-Za-df-z][A-Za-z]{0,3}|[A-Za-df-z][A-Za-z]{0,5})?c[ \t'"]|--command\b|<<|<\()[\s\S]{0,512}\$['"][ \t\n]`.
+  `(\be['"\\]*v['"\\]*a['"\\]*l\b|\b(watch|tmux|screen|ssh|trap)\b|[ \t]-(([A-Za-z]{1,2}|[A-Za-z]{4,5}|[A-Za-df-z][A-Za-z]{2}|e[A-Za-wyz][A-Za-z]|ex[A-Za-df-z])c[abefhiklmnpqrstuvxBCEHPT]{0,4}[abefhiklmnopqrstuvxBCEHOPT]?|exec[abefhiklmnpqrstuvxBCEHPT]{0,4}[abefhiklmnopqrstuvxBCEHOPT]|c([abefhiklmnopqrstuvxBCEHOPT]|[abefhiklmnqrstuvxBCEHPT][abefhiklmnopqrstuvxBCEHOPT]|p[abefhiklmnopqrstvxBCEHOPT]|[abefhiklmnpqrstuvxBCEHPT]{2,4}[abefhiklmnopqrstuvxBCEHOPT])?)[ \t'"]|--command\b|\b(system|popen)[ \t]{0,8}[\\("']|\bqx[^\w\s]|<<|<\()[\s\S]{0,512}\$['"][ \t\n]`.
   The constructs are `eval` (with quotes or backslashes between its letters, `e""val`), `watch`, `tmux`, `screen`,
-  `ssh` and `trap`, which hand a string to a shell; a `-c` option of any command, alone or at the end of a bundle
-  of up to six letters (`bash -c`, `sh -c`, `zsh -c`, `su -c`, `script -c`, `flock f -c`, `xargs sh -c`,
-  `bash -lc`, `bash -ec`, `bash -exc`, `sh -exuc`), followed by a blank or a quote, and `--command`; a here-doc or
-  a here-string, `<<` (`bash <<X`, `source /dev/stdin <<X`, `. /dev/fd/0 <<X`, `bash <<< "..."`), whose unquoted
-  body or string bash expands and the shell it feeds parses again; and a process
-  substitution `<(`, which `source <(...)`, `. <(...)` and `bash <(...)` read as a script. `-count=1` is not read
-  as `-c`, since the `c` must end the option, and neither is find's `-exec`, which runs its arguments without a
-  shell: a cluster whose third letter is `e` after `ex` is left out (the arms `ex` and `ex[A-Za-df-z]...` exclude
-  it), so `find . -exec grep -n 'x$' {} +` stays allowed, while `bash -exc` and `sh -exuc` (the cluster
-  `-e -x -c`, auditor round 7) and `find . -exec sh -c "..."` are read by their `-c`. The cluster's bound of six keeps the cluster and the 512-character
-  run within the multiplied-runs rule (7 times 513 lengths, under 4096). The run is bounded, so a `$'` more than 512
+  `ssh` and `trap`, which hand a string to a shell; a `-c` option of any command, alone or anywhere in a short
+  option cluster (`bash -c`, `sh -c`, `zsh -c`, `su -c`, `script -c`, `flock f -c`, `xargs sh -c`, `bash -lc`,
+  `bash -ec`, `bash -exc`, `sh -exuc`, `bash -ce`, `bash -cx`, `xargs -I{} sh -ce`, `time bash -ce`,
+  `script -cq`, `bash -co pipefail`), followed by a blank or a quote, and `--command`; an interpreter's call that
+  hands a string to `/bin/sh -c`, `system(`, `system "..."` (perl's form without parentheses, its quote escaped
+  inside a double-quoted program too: `system \"`), `popen(` (awk's `system()`, perl's `system`, python's
+  `os.system(` and `os.popen(`, ruby's `system(`, C's `popen(`) and perl's `qx` with any delimiter (`qx{...}`,
+  `qx(...)`); a here-doc or a here-string, `<<` (`bash <<X`, `source /dev/stdin <<X`, `. /dev/fd/0 <<X`,
+  `bash <<< "..."`), whose unquoted body or string bash expands and the shell it feeds parses again; and a process
+  substitution `<(`, which `source <(...)`, `. <(...)` and `bash <(...)` read as a script.
+  The `-c` arm (coder round 14, the reviewer's round-7 finding 2) reads a cluster as up to five letters, the `c`,
+  and up to five letters. The letters before the `c` may be any letter, as before. The letters after it are only
+  the single-letter options of bash and sh (`set`'s `a b e f h k m n p t u v x B C E H P T`, the invocation's
+  `i l r s`) and `script`'s `q`, with `o` and `O`, which take a value, allowed only as the last letter
+  (`bash -co pipefail "..."`). That spares go's flags whose name starts with `c`: `-count=1`, `-count 1`,
+  `-cover` and `-coverprofile=x` hold an `o` before their end, and `-cpu 4`, whose `p` and `u` are both bash
+  letters, is excluded by name (the arm with no letter before the `c` leaves out exactly the suffix `pu`), so
+  `bash -cpu` alone is not read, while `bash -xcpu` is. Find's `-exec`, which runs its arguments without a shell,
+  is excluded by name too (the letters `exe` before the `c` are read only with a letter after it, `-execx`), so
+  `find . -exec grep -n 'x$' {} +` stays allowed, as does `-execdir`, whose `d` is no bash letter, while
+  `find . -exec sh -c "..."` is read by its `-c`. Go has no regex lookahead (RE2), so both exclusions are written
+  as alternatives that leave out one string each. Accepted false refusals of the arm, each followed later in the
+  same command by a blank `$'` or `$"`: go's `-c` (compile the test binary), a cluster such as `-cx` of any other
+  command, and a text search for `system(`, `system "`, `popen(` or `qx{` (`rg -n 'system\(' f`, then a `$'`);
+  write the search with the grep tool. The cluster's bounds keep it within the multiplied-runs rule beside the
+  512-character run, and the cost tests pass with no exception. The run is bounded, so a `$'` more than 512
   characters after the construct escapes it; the overflow, `[\s\S]{513}\$['"][ \t\n]`, refuses a blank `$'` or `$"`
   that 513 or more characters precede, whatever they hold. An overflow anchored at the construct
   (`<construct>[\s\S]{513}`) was tried and dropped: it refused the pinned 32 KiB commands of `find -exec` and
@@ -3126,8 +3141,11 @@ overflow, the re-parse pattern and its overflow, below) are appended to each lis
   cost being its 513 characters per start. The issue's five commands hold no construct before a blank `$'` and
   stay allowed. Pre-existing and out of this pattern's reach: text piped into a shell (`echo e""nv | bash`), since
   the re-parse comes after the text; a script file written and then run (`bash file`); an interpreter's
-  `system()` (`awk 'BEGIN{system(...)}'`, `perl -e "system(...)"`); and `declare -a "x=(...)"`, which expands its
-  quoted value again. Every one of them was reachable without the `$'` prefix before this branch, as the quote-split
+  shell call this pattern does not name (perl's `exec "..."` and backticks, python's `subprocess` with
+  `shell=True`), and a call name split from its parenthesis by more than eight blanks or a newline; a line
+  continuation before the `-c` (`bash \`+newline+`-c "..."`), whose `-` the arm's leading blank does not reach,
+  allowed before this branch too; and `declare -a "x=(...)"`, which expands its quoted value again. Every one of
+  them was reachable without the `$'` prefix before this branch, as the quote-split
   open form (a command word split by quotes, `e''nv`, the Open forms' accepted row above), so the pattern adds no
   capability by leaving them out, and the reasons name the re-parsers they list as examples ("such as"), not as the
   whole set.
