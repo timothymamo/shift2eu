@@ -1188,7 +1188,7 @@ pass, most often with the grep tool or by writing the word out):
 | Reads that a refused verb holds: `git bisect log` and `view`, `git maintenance --help` and `reference`, `git send-pack --dry-run`, `git replay --ref-action=print`, `git subtree split` without `--rejoin`, their dashed forms | reviewer | The verb is refused whole | R5, #815 |
 | A quoted or escaped word, or quoted option value, before git's or gh's verb (`git -C "$W" log`, `git -c 'x=y' log`, `gh pr -R "o/r" view 1`); a quoted option or value starting with `-` after `gh api`; a word `--output` after `git log`, `show` or `diff` (`git log -- --output`); `git format-patch --stdout`; `gh release download`; `gh codespace list`; a `git`, `gh` or `make` command continued on a second line; a parameter expansion as the command word (`$EDITOR x`, `"$GO" test`) | reviewer | Bash removes quotes and joins lines before it reads the words | #815 |
 | `git merge-tree --trivial-merge`, `git clone`, `git init`, `gh attestation download` wherever they write, and every `HOME=` and `XDG_CONFIG_HOME=` | reviewer | A write outside the worktree reads the same; a home elsewhere defines an alias | #815 A2 |
-| A quote, backslash or `$` right after a letter, a digit or a `-` outside a quoted string on a `git` or `gh` segment (`git log -S'x'`, `git log -S"x"`, `git log --grep=a\.b`); a quoted third word of a gh group (`gh pr view "1"`); a backslash, brace or `$` after a `make` word, or a quote there that a letter or anything but a blank or the end follows (`make test GOFLAGS='-run x'`, `rg -n "make cover\|make test\b"`; narrowed by #1032); a bare `HOME`, `XDG_CONFIG_HOME`, `GH_CONFIG_DIR` or `GIT_CONFIG…` name, as text too | reviewer | Bash removes them before it reads the word, so a splice is read as the verb | #815 A3 |
+| A quote, backslash or `$` right after a letter, a digit or a `-` outside a quoted string on a `git` or `gh` segment (`git log -S'x'`, `git log -S"x"`, `git log --grep=a\.b`); a quoted third word of a gh group (`gh pr view "1"`); a backslash no `b` follows, a brace or a `$` after a `make` word, or a quote there that a letter or anything but a blank or the end follows (`make test GOFLAGS='-run x'`, `rg -n "make test\."`; narrowed by #1032); a bare `HOME`, `XDG_CONFIG_HOME`, `GH_CONFIG_DIR` or `GIT_CONFIG…` name, as text too | reviewer | Bash removes them before it reads the word, so a splice is read as the verb | #815 A3 |
 | A `$` that opens a word on a `git` or `gh` segment (`git -C $W log`, `gh pr view $N`, `git diff $(git merge-base origin/main HEAD)`), a parameter in a double-quoted value, a `$` after a space in a single-quoted value; two backtick substitutions after a `git` or `gh` word; a brace expansion after the verb that is text, a double-quoted string holding a backslash before one, a quoted brace behind more than eight quoted strings; a splice before the `=` of an `export`, `readonly`, `declare`, `typeset`, `local` or `env` word (`local 'A=b'`); any `--l…` after `git fsck` | reviewer | The pattern does not tell a path or a number from a verb | #815 final |
 | A name word of `printf -v` holding a quote, a backslash, a brace, a backtick or a `$` (`printf -v "$name" x`), any later word of `read` holding one (`read x "$y"`, `echo read 'x'`), and a gh api line with a quoted string followed by more than 120 unquoted characters and a write flag within 512 | reviewer | The name is spliced the same way; the bound keeps gh api's scanner linear | #815 5 |
 | Any `alias` word followed by an `=` on its line, any `hash` with an option holding `p` on its line (text included), and a bare mention of `BASH_ALIASES` or `BASH_CMDS` (`declare -p BASH_ALIASES`, `grep BASH_CMDS f`) | reviewer | They read the definitions bash runs, through quotes | #815 6 |
@@ -1352,7 +1352,8 @@ below: the status token pattern is linear now, and its 512-character bound is th
     the segment after `make`: `make v''m-delete`, `make v\m-delete`, `make ""vm-delete`, `make {vm-,}delete`,
     `make ${x}vm-delete`, `make $'vm'-delete`. `make check`, `make test-e2e`, `make -j4 check` and
     `make check 2>&1` stay allowed. (Narrowed by the issue #1032 amendment: a quote refuses there only when
-    something other than a blank or the end of the command follows it.)
+    something other than a blank or the end of the command follows it, and a backslash only when no `b`
+    follows it.)
   - *gh's default alias `co`* (M3). `co` is gh's own alias for `pr checkout`, so `gh co` is refused beside
     `gh codespace` and `gh cs`, whatever follows it (`gh co 1`, `gh co -R o/r 1`); `gh alias list` stays
     allowed.
@@ -1378,7 +1379,7 @@ below: the status token pattern is linear now, and its 512-character bound is th
   refused row; `git log -S"x"`, `git log --grep=a\.b`, a double-quoted string holding an escaped quote); a
   quoted third word of a gh group (`gh pr view "1"`); any quote, backslash, brace or `$` in the segment after
   a `make` word, text included (`make test GOFLAGS='-run x'`, `grep -n "make check" Makefile`; the issue #1032
-  amendment allows a quote that a blank or the end follows, so the `grep` is allowed since); and every
+  amendment allows a quote that a blank or the end follows, so the `grep` is allowed since, and a `\b`); and every
   bare `HOME`, `XDG_CONFIG_HOME`, `GH_CONFIG_DIR` or `GIT_CONFIG…` name above, as text too
   (`grep -rn HOME docs`).
 - **The final audit** (rows in `pienvdenyreviewer_test.go` and `pienvdeny_test.go`). The audit of the whole
@@ -3062,23 +3063,32 @@ is appended to each list.
     `coproc <600 a>($'\x67it' push)` stay refused, as the 512-character overflow rows of `systemctl`, `git`, `gh`
     and `make` refuse a segment the bounded pattern cannot read whole.
 - **`reviewerPatterns[14]`, the splice in a make word** (the issue #815 third round's *A splice in a make word*,
-  above). After the `make` word a backslash, a brace or a `$` refuses, as before; a quote now refuses unless a
+  above). After the `make` word a brace or a `$` refuses, as before; a quote now refuses unless a
   space, a tab or the end of the command follows it. A quote that ends a word is safe, but one that does not can
   close a string opened before `make` that `eval`, `bash -c`, `sh -c` or a pipe to `sh` parses again, joining the
   target back together: `eval "make v"m-delete` and `eval "make vm\-delete"` run `make vm-delete` and stay
   refused, with `make v''m-delete`, `make ""vm-delete`, `make {vm-,}delete`, `make ${x}vm-delete` and
-  `make $'vm'-delete`. `rg -n "make test-arch test" .github/workflows/release.yml` and `grep -n "make check"
-  Makefile` are allowed now. `reviewerReason` says so: it names the quote rule and gives `rg -n "make test\b"` as
-  refused and `rg -n "make test-arch test" f` as fine.
+  `make $'vm'-delete`. A backslash refuses unless a `b` follows it (`\\([^b]|$)`): the one exception is `\b`.
+  Wherever plain bash or a re-parse (`eval`, `bash -c`, `sh -c`, a pipe to `sh`) removes the backslash, `\b`
+  becomes a plain `b`, which only inserts a `b` into a word; no target `reviewerPatterns[4]` guards (`vm-*`,
+  `deck*`, `worktree`, `agents-token`) holds a `b`, and [4] anchors each at the start of a word, so inserting one
+  never builds a guarded target (`make \bdeck` runs `make bdeck`, which no Makefile defines). A doubled
+  backslash still refuses, since its first backslash is followed by a backslash, not a `b`: `make \\b` and
+  `eval "make dec\\\k"` stay refused, with `eval "make dec\k"`, `eval "make d\eck"`, `eval "make v\m-delete"` and
+  `eval "make age\nts-token"`; and `\b` cannot end a quote trick, since the quote rule still reads the quote after
+  it: `eval "make dec\b"k` and `eval "make \b"deck` stay refused. **A guarded target that holds a `b` reopens
+  this:** whoever adds one to [4] drops the `\b` exception in the same change. `rg -n "make test-arch test"
+  .github/workflows/release.yml`, `grep -n "make check" Makefile` and the issue's fifth command,
+  `rg -n "make cover|make test\b" Makefile mk/`, are allowed now. `reviewerReason` says so: it names the quote
+  rule and the `\b` exception, and gives `rg -n "make test\."` as refused.
 - **Unchanged:** `patterns[48]`, the `op` CLI pattern, keeps the old `(` anchor (`(^|[\n;&|()`{])`): it was not
   among the refusals, and a narrower anchor there would need rows of its own. Both changed patterns keep the shape
   check's exceptions as they were (`reviewerPatterns[12]`'s `${` arm stays the recorded one), and the cost tests
   (`pienvdenycost*_test.go`) and the answers of `TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes` hold.
 
 Accepted false refusals, added to those above, text included: for the reviewer, a `make` word followed on its
-segment by a backslash, a brace, a `$`, or a quote that a letter or anything but a blank or the end follows
-(`rg -n "make cover|make test\b" ...`, the issue's fifth command: its `\b` follows the word; `make test
-GOFLAGS='-run x'`). The reviewer searches with pi's grep tool, which these patterns do not read. The accepted rows
+segment by a backslash that no `b` follows, a brace, a `$`, or a quote that a letter or anything but a blank or
+the end follows (`rg -n "make test\." f`, `make test GOFLAGS='-run x'`). The reviewer searches with pi's grep tool, which these patterns do not read. The accepted rows
 of the earlier rounds for the `$'` and brace arms stay: a closed ANSI-C or locale quote, or a brace expansion, in a
 command word is still refused (`x$'\t'y` as a command). For both roles, a `coproc` or `function` name of more
 than 512 characters is refused whatever follows it, and a `(` after a backslash-newline on the same logical line
