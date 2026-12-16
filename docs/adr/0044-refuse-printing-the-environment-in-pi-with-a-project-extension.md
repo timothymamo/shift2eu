@@ -3038,7 +3038,7 @@ reviewer's `awk 'length($0)>110 {print ...}' f` by `reviewerPatterns[12]`, its `
 are narrowed to the shape bash itself parses. Every refused row of the earlier rounds' tables still refuses against
 the final lists (the issue removes no row, and the tests pass); a command outside those tables that the old anchor
 refused may now be allowed, but each such shape the review found is a bash syntax error (`foo($'\x65nv')`,
-`function`+newline+`f(...)`), a name bash rejects at run time (`function a\ b(...)`), or a re-parse whose target
+`function`+newline+`f(...)`; an unclosed `$'` is not one of them, see below), a name bash rejects at run time (`function a\ b(...)`), or a re-parse whose target
 no pattern guards (`eval "make dec\bk"`). Beside each allowed row the issue adds the nearest command the narrowed
 pattern must still catch. Existing indexes are unchanged; the two new patterns (the long-name and the continuation
 overflow, below) are appended to each list.
@@ -3046,10 +3046,17 @@ overflow, below) are appended to each list.
 - **`patterns[56]` and `reviewerPatterns[12]`, the command-word arms** (the brace expansion and the ANSI-C or
   locale quote that build a printer's name, see the Open forms' accepted row "A brace expansion, an ANSI-C quote
   or a locale quote in a command word"):
-  - the `$'` or `$"` tail now needs a closing quote of its kind within 512 characters, or more than 511
-    characters after it (the bound keeps the arm linear). An unclosed `$'` is a bash syntax error, so it runs
-    nothing; the `'...$'` of `-run '^(...)$'` closes the tester's own quoted string, not an ANSI-C one, and the
-    `}$"` of the `grep` the same;
+  - the `$'` or `$"` tail is refused when the quote is followed by any character but a blank (a space, a tab or
+    a newline), or by a closing quote of its kind within 512 characters, or by more than 511 characters (the
+    bound keeps the arm linear); only a `$'` or `$"` followed by a blank or the end, and with no closing quote
+    within 512 characters, is allowed. An unclosed `$'` is a syntax error only to the shell that parses it,
+    not to a re-parse after expansion: in a double-quoted argument of `bash -c`, `sh -c`, `eval` or a pipe into
+    a shell, the closing quote can come from an expansion (`q="'"; bash -c "$'env${q}"` makes the inner shell
+    run `$'env'`, and `q='"'; eval '$"git'${q} push` runs `$"git" push`), so a literal closing quote cannot be
+    required. The blank rule holds whatever closes the quote later: a word built from `$'` and a blank starts
+    with that blank, so it names no command. The `'...$'` of `-run '^(...)$' -v` is followed by a space, and of
+    the `grep`'s `"^\t}$\|^\t}$"` the first `$` is followed by a backslash, not a quote, and the closing `}$"` by
+    a space, so both stay allowed;
   - the `(` anchor counts `(` as the start of a command only after a character that is not a letter, a digit or
     `_`, after a reserved word (`if`, `then`, `else`, `elif`, `fi`, `do`, `done`, `while`, `until`, `for`,
     `case`, `esac`, `in`, `select`, `function`, `time`, `coproc`), after `time` with one to four options, or
