@@ -1082,6 +1082,14 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		`echo "make v\m-delete" | sh`,
 		`($'ls')`,
 		`if($'ls')`,
+		// The round 4 rows on issue #1032 (the auditor's audit): bash removes a backslash-newline pair before it
+		// reads the words, so the reserved word before `(` is still `time` or `function`, and a function or
+		// coprocess name longer than the 512-character bound of the word before `(` still ends at the `(` and runs
+		// the write behind it. Each row is a write the narrowed `(` anchor must still refuse.
+		"ti\\" + "\n" + `me($'\x67it' push)`,
+		"function \\" + "\n" + `f({git,} push); f`,
+		"function " + strings.Repeat("a", 600) + `($x push); ` + strings.Repeat("a", 600),
+		"coproc " + strings.Repeat("a", 600) + `($'\x67it' push)`,
 		// An accepted false refusal (issue #1032): a backslash after a make word cannot be told apart from a
 		// re-parsed `eval "make vm\-delete"`, so the reviewer searches with pi's grep tool instead.
 		`cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && rg -n "make cover|make test\b" Makefile mk/`,

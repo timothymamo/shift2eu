@@ -1389,6 +1389,19 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		// subshell or the keyword's body.
 		`($'\x65nv')`,
 		`if($'\x65nv')`,
+		// The round 4 rows on issue #1032 (the auditor's audit): bash removes a backslash-newline pair before it
+		// reads the words, so the reserved word before `(` is still `time`, `if`, `function` or `coproc`, and a
+		// function or coprocess name longer than the 512-character bound of the word before `(` still ends at the
+		// `(` and runs the printer behind it. Each row is a printer the narrowed `(` anchor must still refuse.
+		"ti\\" + "\n" + `me($'\x65nv')`,
+		"i\\" + "\n" + `f($'\x65nv') then :; fi`,
+		"fun\\" + "\n" + `ction f($'\x65nv'); f`,
+		"function \\" + "\n" + `f($'\x65nv'); f`,
+		"function ff\\" + "\n" + `ff($'\x65nv'); ffff`,
+		"coproc \\" + "\n" + `N($'\x65nv')`,
+		"function " + strings.Repeat("a", 513) + `($'\x65nv'); ` + strings.Repeat("a", 513),
+		"function " + strings.Repeat("a", 600) + `({env,}); ` + strings.Repeat("a", 600),
+		"coproc " + strings.Repeat("a", 600) + `($'\x65nv')`,
 	}
 
 	// A quote or a backslash right after a word character, and a positional parameter in front of the verb, for
