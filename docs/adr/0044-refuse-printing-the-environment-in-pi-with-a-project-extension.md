@@ -3163,10 +3163,16 @@ overflow, the re-parse pattern and its overflow, below) are appended to each lis
   continuation before the `-c` (`bash \`+newline+`-c "..."`), whose `-` the arm's leading blank does not reach,
   allowed before this branch too; a bare `-c` cluster (no quote or backslash in it) longer than the first
   arm's bounds, seven or more letters before the `c` or six or more after it (the shortest of each, checked in
-  node: `bash -abefhkmc "..."` and `bash -cbefhkm "..."`, while `bash -abefhkc` and `bash -cbefhk` are read);
-  a quoted or escaped cluster is read by the second arm up to twelve characters before the `c`
-  (`bash '-abefhkmc' "$' x"` is refused) but, like the bare one, not at six or more after it, its closing quote
-  counted (`bash '-cbefhkm' "$' x"` and `bash '-abefhkmnoprstc' "$' x"` are allowed, checked in node); a backslash-newline inside
+  node: `bash -abefhkmc "$' x"` and `bash -cbefhkm "$' x"`, while `bash -abefhkc "$' x"` and
+  `bash -cbefhk "$' x"` are read); a quoted or escaped cluster beyond the second arm's bounds. That arm,
+  `c[A-Za-z'"\\]{0,6}` after the `c`, reads up to six characters there, the closing quote among them, and
+  stops at seven (six letters and the quote): `bash '-cbefhk' "$' x"` is refused, `bash '-cbefhkm' "$' x"`
+  allowed (as acbabc79 allowed it; the bare `bash -cbefhkm "$' x"` is the one acbabc79 refused). Before the
+  `c` it reads up to twelve characters when the quote or backslash comes before the `-`
+  (`["'\\]+-[A-Za-z'"\\]{0,12}`: `bash '-abefhkmnoprsc' "$' x"` is refused, `bash '-abefhkmnoprstc' "$' x"`
+  allowed), and up to eighteen when it comes inside the cluster after up to six letters
+  (`-[A-Za-z]{0,6}['"\\][A-Za-z'"\\]{0,11}`: `bash -abcdef'ghijklmnopqc "$' x"` is refused,
+  `bash -abcdef'ghijklmnopqrc "$' x"` is not read by the arm), all checked in node; a backslash-newline inside
   the cluster (`bash -\`+newline+`c "..."`), allowed by acbabc79 too; and `declare -a "x=(...)"`, which expands its quoted value again. Every one of
   them was reachable without the `$'` prefix before this branch, as the quote-split
   open form (a command word split by quotes, `e''nv`, the Open forms' accepted row above; acbabc79 allows its
