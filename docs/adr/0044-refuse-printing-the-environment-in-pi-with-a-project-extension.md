@@ -3035,9 +3035,13 @@ On 2026-12-15 and 2026-12-16 the lists refused five read-only commands the teste
 `grep -n "^\t}$\|^\t}$" f | awk -F: '$1>6000'` were refused by `patterns[56]` as printing the environment; the
 reviewer's `awk 'length($0)>110 {print ...}' f` by `reviewerPatterns[12]`, its `rg -n "make test-arch test" f` and
 `rg -n "make cover|make test\b" ...` by `reviewerPatterns[14]`. Each cost the pane a retry, not its work. Three arms
-are narrowed to the shape bash itself parses; every earlier refused row still refuses, and the issue adds, beside
-each allowed row, the nearest command the narrowed pattern must still catch. Existing indexes are unchanged; the one new pattern
-is appended to each list.
+are narrowed to the shape bash itself parses. Every refused row of the earlier rounds' tables still refuses against
+the final lists (the issue removes no row, and the tests pass); a command outside those tables that the old anchor
+refused may now be allowed, but each such shape the review found is a bash syntax error (`foo($'\x65nv')`,
+`function`+newline+`f(...)`), a name bash rejects at run time (`function a\ b(...)`), or a re-parse whose target
+no pattern guards (`eval "make dec\bk"`). Beside each allowed row the issue adds the nearest command the narrowed
+pattern must still catch. Existing indexes are unchanged; the two new patterns (the long-name and the continuation
+overflow, below) are appended to each list.
 
 - **`patterns[56]` and `reviewerPatterns[12]`, the command-word arms** (the brace expansion and the ANSI-C or
   locale quote that build a printer's name, see the Open forms' accepted row "A brace expansion, an ANSI-C quote
@@ -3055,15 +3059,19 @@ is appended to each list.
     `function \`+newline+`f(` and `function ff\`+newline+`ff(` are `time(`, `if(`, `function f(` and
     `function ffff(`, which open a command; the anchor cannot read every word a continuation splits, so a `(`
     within 512 characters after one (none of them a newline, `;`, `&`, `|`, `(`, `)`, `<`, `>` or a backtick)
-    anchors whatever word precedes it, and a continuation followed by more such characters has the overflow
-    below. Awk's `length($0)` and the regex's `^(` hold no continuation
+    anchors whatever word precedes it, and a continuation followed by more than 512 such characters is refused
+    by the continuation overflow below, whatever follows, so a `(` after a continuation is caught at any
+    distance. Awk's `length($0)` and the regex's `^(` hold no continuation
     and are text, not a subshell. A subshell, a function body still open a command: `({env,})`, `x; ($'env')`,
     `f() ({env,})`, `function f ({env,})` and `coproc c ({env,})` stay refused.
   - a `coproc` or `function` name past the anchor's 512-character bound has an overflow pattern of its own,
     `\b(coproc|function)[ \t]+[^\s;&|()<>`]{513}`, added at the end of both lists (`patterns[87]`,
     `reviewerPatterns[25]`) so that no earlier index moves: `function <600 a>($'\x65nv')` and
     `coproc <600 a>($'\x67it' push)` stay refused, as the 512-character overflow rows of `systemctl`, `git`, `gh`
-    and `make` refuse a segment the bounded pattern cannot read whole.
+    and `make` refuse a segment the bounded pattern cannot read whole. It reads an unbroken name: a name a
+    backslash-newline splits, or a run of more than 512 characters after a continuation, is the continuation
+    arm's or the continuation overflow's. Neither overflow is anchored to a command's start, so both refuse text
+    too (below).
   - a backslash-newline followed by more characters than the continuation arm's 512 has an overflow pattern of
     its own too, `\\\n[^\n;&|()<>`]{513}`, appended the same way (`patterns[88]`, `reviewerPatterns[26]`):
     `function \`+newline+`<600 a>($'\x65nv')`, `cop\`+newline+`roc <600 a>(...)` and
@@ -3078,11 +3086,14 @@ is appended to each list.
   refused, with `make v''m-delete`, `make ""vm-delete`, `make {vm-,}delete`, `make ${x}vm-delete` and
   `make $'vm'-delete`. A backslash refuses unless a `b` follows it (`\\([^b]|$)`): the one exception is `\b`.
   Wherever plain bash or a re-parse (`eval`, `bash -c`, `sh -c`, a pipe to `sh`) removes the backslash, `\b`
-  becomes a plain `b`, which only inserts a `b` into a word; no target `reviewerPatterns[4]` guards (`vm-*`,
-  `deck*`, `worktree`, `agents-token`) holds a `b`, and [4] anchors each at the start of a word, so inserting one
+  becomes a plain `b`, which only inserts a `b` into a word; where `printf` or `echo -e` reads it before a pipe
+  to `sh` (`printf "make dec\bk" | sh`, `echo -e "make dec\bk" | sh`), it becomes a backspace byte (0x08)
+  instead, which also stays in the word. No target `reviewerPatterns[4]` guards (`vm-*`, `deck*`, `worktree`,
+  `agents-token`) holds a `b` or a backspace, and [4] anchors each at the start of a word, so inserting either
   never builds a guarded target (`make \bdeck` runs `make bdeck`, which no Makefile defines). A doubled
   backslash still refuses, since its first backslash is followed by a backslash, not a `b`: `make \\b` and
-  `eval "make dec\\\k"` stay refused, with `eval "make dec\k"`, `eval "make d\eck"`, `eval "make v\m-delete"` and
+  `eval "make dec\\k"` (two backslashes, which the re-parse reads as `deck`) stay refused, with
+  `eval "make dec\\\k"`, `eval "make dec\k"`, `eval "make d\eck"`, `eval "make v\m-delete"` and
   `eval "make age\nts-token"`; and `\b` cannot end a quote trick, since the quote rule still reads the quote after
   it: `eval "make dec\b"k` and `eval "make \b"deck` stay refused. **A guarded target that holds a `b` reopens
   this:** whoever adds one to [4] drops the `\b` exception in the same change. `rg -n "make test-arch test"
@@ -3098,11 +3109,13 @@ Accepted false refusals, added to those above, text included: for the reviewer, 
 segment by a backslash that no `b` follows, a brace, a `$`, or a quote that a letter or anything but a blank or
 the end follows (`rg -n "make test\." f`, `make test GOFLAGS='-run x'`). The reviewer searches with pi's grep tool, which these patterns do not read. The accepted rows
 of the earlier rounds for the `$'` and brace arms stay: a closed ANSI-C or locale quote, or a brace expansion, in a
-command word is still refused (`x$'\t'y` as a command). For both roles, a `coproc` or `function` name of more
-than 512 characters is refused whatever follows it, a `(` within 512 characters after a backslash-newline on the
+command word is still refused (`x$'\t'y` as a command). For both roles, an unbroken `coproc` or `function` name
+of more than 512 characters is refused whatever follows it and wherever it stands, text included
+(`grep -n "function <520 a>" f`, `echo "coproc <520 a>"`; `grep -n "function foo" f` and
+`rg -n "function handleClick" src/` stay allowed), a `(` within 512 characters after a backslash-newline on the
 same logical line is read as opening a command whatever word stands before it, and a backslash-newline followed by
 more than 512 characters with no newline, `;`, `&`, `|`, `(`, `)`, `<`, `>` or backtick is refused whatever
-follows: all three are accepted false refusals.
+follows, text included: all three are accepted false refusals.
 
 Out of reach: zsh's glob qualifiers, which run code from a word with no `$` or command-position `(` that bash
 reads (`foo(e:...:)`, `*(e:'env':)`). The lists are bash-oriented: they read commands as bash parses them, and
