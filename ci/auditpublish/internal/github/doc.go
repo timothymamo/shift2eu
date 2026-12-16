@@ -11,7 +11,8 @@
 // commit and its security-audit/* ref, the report's pull request, the audit
 // App's issues, and the repository's security advisories, whose state is only
 // ever "draft". It never publishes an advisory, requests a CVE, reviews or
-// merges a pull request, or touches a tag, a release or another branch. A
+// merges a pull request, touches a tag or a release, or writes to another
+// branch (main's ref it only reads, for the report commit's parent). A
 // listing reads at most ten pages: the issue listing's row accepts pages 1 to
 // 10 only.
 //

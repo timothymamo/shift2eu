@@ -154,7 +154,7 @@ var checkPhrases = [checkEnd]struct {
 	CheckGHPath:              {ErrConfig, "the gh path not absolute"},
 	CheckGHFile:              {ErrConfig, "the gh path names no file"},
 	CheckScopeCommit:         {ErrConfig, "the scope's commit not 40 lowercase hex"},
-	CheckScopeBase:           {ErrConfig, "the scope's base not 40 lowercase hex or without its commit"},
+	CheckScopeBase:           {ErrConfig, "the scope's base set by a writing client's caller or not 40 lowercase hex with its commit"},
 	CheckPublishScope:        {ErrConfig, "a publish scope without its commit"},
 	CheckRunNotClients:       {ErrConfig, "the run is not the client's"},
 	CheckResultPath:          {ErrConfig, "the result's path not absolute and clean"},

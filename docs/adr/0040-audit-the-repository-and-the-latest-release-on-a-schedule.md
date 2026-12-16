@@ -6385,8 +6385,10 @@ older commit is merged on a newer main, as any merge of the report pull request 
 `{repo}/compare/{commit}\.\.\.{sha}` is replaced by two, `{repo}/compare/{commit}\.\.\.{base}` and
 `{repo}/compare/{base}\.\.\.{sha}`; `BodyCommit` is `{message, tree: <40 hex>, parents: [{base}]}` and
 refuses every body while `{base}` is unset. `{base}` is a new field of `Scope`, `Base`, empty until step
-2 answers: the scope check refuses a `Base` that is neither empty nor 40 lowercase hex, and one set
-without `Commit`. The client binds it once from step 2's answer; no caller passes it in.
+2 answers: `NewClient` refuses a scope whose caller set any `Base` on a client that may write, and the
+table's scope check one that is not 40 lowercase hex with its `Commit` ("the scope's base set by a
+writing client's caller or not 40 lowercase hex with its commit"), and `PublishReport` binds it from step 2's answer only while it runs, clearing it on every
+return, success or refusal, so no later call can parent a commit on it or compare against it.
 
 *The remaining window, and the limits line.* Main can still move between step 2 and step 9, a few
 seconds of calls. If hypothesis (a) holds in its tree reading, a workflow merge in that window refuses

@@ -66,7 +66,10 @@ func PublishReport(ctx context.Context, c *Client, plan ReportPlan) error {
 		return refuse(publish.CheckNoClient, "report: no publish client", publish.ErrConfig)
 	}
 
+	// Main's head is bound only while PublishReport runs: cleared on every
+	// return, so no later Call can parent a commit on it or compare against it.
 	c.scope.Base = ""
+	defer func() { c.scope.Base = "" }()
 
 	repo := "repos/" + c.scope.Repository
 	branch := branchOf(c.scope)

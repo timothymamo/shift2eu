@@ -48,9 +48,10 @@ type Scope struct {
 	// artifact check.
 	Commit string
 	// Base is main's head as PublishReport read it, 40 lowercase hex: the
-	// report commit's one parent and the base of the compares. Empty until
-	// PublishReport reads it; the client binds it, no caller passes it in
-	// (ADR 0040, amendment of issues #986 and #1014). A Base needs a Commit.
+	// report commit's one parent and the base of the compares. PublishReport
+	// binds it only while it runs and clears it on every return; NewClient
+	// refuses a scope whose caller set it on a client that may write (ADR
+	// 0040, amendment of issues #986 and #1014).
 	Base string
 }
 
@@ -151,7 +152,7 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 		return nil, refuse(publish.CheckToken, "github client: an empty token", publish.ErrConfig)
 	}
 
-	if err := validateScope(cfg.Scope); err != nil {
+	if err := validateCallerScope(cfg.Scope, cfg.ReadOnly); err != nil {
 		return nil, fmt.Errorf("github client: %w", err)
 	}
 
@@ -227,6 +228,7 @@ func checkTempDir(dir string) error {
 // NewRun refuses, whose commit is neither empty nor 40 lowercase hex, or whose
 // base is neither empty nor 40 lowercase hex, or set without a commit. The
 // server URL is no part of a scope: NewRun is given a fixed valid one.
+// NewClient checks more for a client that may write (validateCallerScope).
 func validateScope(s Scope) error {
 	if _, err := publish.NewRun("https://github.com", s.Repository, s.RunID, s.Date); err != nil {
 		return fmt.Errorf("the scope: %w", err)
@@ -238,6 +240,23 @@ func validateScope(s Scope) error {
 
 	if s.Base != "" && (s.Commit == "" || !commitHex.MatchString(s.Base)) {
 		return refuse(publish.CheckScopeBase, "the scope: the base is not 40 lowercase hex on a scope with its commit", publish.ErrConfig)
+	}
+
+	return nil
+}
+
+// validateCallerScope is validateScope for the scope a caller hands NewClient,
+// which also refuses any base on a client that may write: only PublishReport
+// binds main's head, and only while it runs, so no caller can parent a commit
+// on a base of its choosing (ADR 0040, amendment of issues #986 and #1014). A
+// read-only client writes nothing, so a base there parents nothing.
+func validateCallerScope(s Scope, readOnly bool) error {
+	if err := validateScope(s); err != nil {
+		return err
+	}
+
+	if s.Base != "" && !readOnly {
+		return refuse(publish.CheckScopeBase, "the scope: a base set by its caller", publish.ErrConfig)
 	}
 
 	return nil

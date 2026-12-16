@@ -2055,7 +2055,7 @@ invalid: the reports directory not absolute and clean: see runbook`. The step no
 - `GITHUB_RUN_ID not a decimal of up to 20 digits`: the run ID variable is overridden; remove the override.
 - `the run's date not a real YYYY-MM-DD`: the runner's clock; start the new run.
 - `the commit argument not 40 lowercase hex` / `the scope's commit not 40 lowercase hex`: as `GITHUB_SHA`.
-- `the scope's base not 40 lowercase hex or without its commit`: the program itself (it binds main's head as the base, no flag sets it); it needs a fix through a pull request.
+- `the scope's base set by a writing client's caller or not 40 lowercase hex with its commit`: the program itself (only the report's publish binds main's head as the base, while it runs; no flag sets it); it needs a fix through a pull request.
 - `a publish scope without its commit`: as `GITHUB_SHA`; the program needs a fix if `GITHUB_SHA` is set.
 - `AUDIT_FINGERPRINT_KEY unset or shorter than 32 bytes`: set the secret (step 2, `openssl rand -hex 32`).
 - `the gh path not absolute` / `the gh path names no file`: the `-gh` flag; check `gh` is at that path on the runner.

@@ -70,8 +70,8 @@ type Endpoint struct {
 
 // Endpoints returns a copy of the endpoint table: every call the publish
 // program and the artifact check may make, and nothing else: no PUT, no
-// DELETE, no merge or review of a pull request, no CVE request, no tag,
-// release or other branch. The issue listing accepts pages 1 to 10 only: a
+// DELETE, no merge or review of a pull request, no CVE request, no tag, no
+// release and no write to another branch (main's ref is only read). The issue listing accepts pages 1 to 10 only: a
 // listing longer than ten pages fails closed. The table itself is
 // unexported, so no caller can change what Allowed checks.
 func Endpoints() []Endpoint { return slices.Clone(endpoints) }
