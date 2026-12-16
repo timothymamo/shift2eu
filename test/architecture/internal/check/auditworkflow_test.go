@@ -995,7 +995,7 @@ const (
 		"        id: secrets-reader\n" +
 		"        timeout-minutes: 2\n" +
 		"        continue-on-error: true\n" +
-		"        if: ${{ !cancelled() }}\n" +
+		"        if: ${{ !cancelled() && (success() || steps.fuzz.outcome == 'failure') }}\n" +
 		"        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0\n" +
 		"        with:\n" +
 		"          client-id: ${{ vars.AUDIT_SECRETS_READER_CLIENT_ID }}\n" +
@@ -1376,7 +1376,6 @@ const (
 		"            else\n" +
 		"              ran_any=1\n" +
 		"              ran_targets=\"${ran_targets} ${pkg} ${name} (${secs} seconds);\"\n" +
-		"              share_secs=\"${secs}\"\n" +
 		"              if [ -z \"${started}\" ]; then\n" +
 		"                echo \"fuzzing: ${pkg} ${name}: its state could not be read, exit ${rc}\" >> \"${results}/limits.txt\"\n" +
 		"              fi\n" +
@@ -1573,7 +1572,6 @@ const (
 		"              tool_failed=1\n" +
 		"            else\n" +
 		"              ran_targets=\"${ran_targets} ${pkg} ${name} (${secs} seconds);\"\n" +
-		"              share_secs=\"${secs}\"\n" +
 		"              if [ -z \"${started}\" ]; then\n" +
 		"                echo \"fuzzing: ${pkg} ${name}: its state could not be read, exit ${rc}\" >> \"${results}/limits.txt\"\n" +
 		"              fi\n" +
@@ -1609,7 +1607,6 @@ const (
 		"            else\n" +
 		"              ran_any=1\n" +
 		"              ran_targets=\"${ran_targets} ${pkg} ${name} (${secs} seconds);\"\n" +
-		"              share_secs=\"${secs}\"\n" +
 		"              if [ -z \"${started}\" ]; then\n" +
 		"                echo \"fuzzing: ${pkg} ${name}: its state could not be read, exit ${rc}\" >> \"${results}/limits.txt\"\n" +
 		"              fi\n" +
@@ -7075,6 +7072,13 @@ func TestAuditWorkflow(t *testing.T) {
 			wantAll: []string{"Supply-chain reads", "cancelled"},
 		},
 		auditWorkflowCase{
+			name: "a step after the fuzz step with bare !cancelled() instead of the narrowed guard",
+			workflow: mutate(t, acceptedWorkflow,
+				"      - name: Supply-chain reads\n        timeout-minutes: 15\n        if: "+auditCancelledGuard+"\n",
+				"      - name: Supply-chain reads\n        timeout-minutes: 15\n        if: ${{ !cancelled() }}\n"),
+			wantAll: []string{"Supply-chain reads", "cancelled"},
+		},
+		auditWorkflowCase{
 			name: "the fuzz recording step without the cancelled guard",
 			workflow: mutate(t, acceptedWorkflow,
 				"        if: "+auditRecordFuzzCondition+"\n",
@@ -7087,6 +7091,13 @@ func TestAuditWorkflow(t *testing.T) {
 				"        if: "+auditRecordFuzzCondition+"\n",
 				"        if: "+auditCancelledGuard+"\n"),
 			wantAll: []string{auditRecordFuzzStepName, "steps.fuzz.outcome"},
+		},
+		auditWorkflowCase{
+			name: "the fuzz recording step with an env: entry",
+			workflow: mutate(t, acceptedWorkflow,
+				"      - name: Record fuzzing not run\n        timeout-minutes: 1\n        if: "+auditRecordFuzzCondition+"\n",
+				"      - name: Record fuzzing not run\n        timeout-minutes: 1\n        if: "+auditRecordFuzzCondition+"\n        env:\n          FUZZ_OUTCOME: ${{ steps.fuzz.outcome }}\n"),
+			wantAll: []string{auditRecordFuzzStepName, "env"},
 		},
 		auditWorkflowCase{
 			name:     "no fuzz recording step",

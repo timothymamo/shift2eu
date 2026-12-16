@@ -266,7 +266,7 @@ if [ "${rc}" -ne 0 ]; then
 fi
 n=0
 ran_targets=""
-share_secs=0
+planned_secs=0
 gated_out=0
 tool_failed=0
 while read -r action secs pkg name; do
@@ -284,8 +284,9 @@ while read -r action secs pkg name; do
     echo "fuzzing: a plan line of an unexpected shape was not run" >> "${results}/limits.txt"
     continue
   fi
+  planned_secs="${secs}"
   left=$((2157 - ${SECONDS}))
-  if [ "${left}" -ge 300 ] && [ "${secs}" -gt "${left}" ]; then
+  if [ "${left}" -ge 300 ] && [ "${secs}" -gt "$((left + 1))" ]; then
     echo "fuzzing: ${pkg} ${name} shortened to ${left} s of ${secs} s (time gate)" >> "${results}/limits.txt"
     secs="${left}"
   fi
@@ -328,7 +329,6 @@ while read -r action secs pkg name; do
   else
     ran_any=1
     ran_targets="${ran_targets} ${pkg} ${name} (${secs} seconds);"
-    share_secs="${secs}"
     if [ -z "${started}" ]; then
       echo "fuzzing: ${pkg} ${name}: its state could not be read, exit ${rc}" >> "${results}/limits.txt"
     fi
@@ -347,7 +347,7 @@ while read -r action secs pkg name; do
 done < "${out}/plan.txt"
 timeout 1m docker image rm "audit-fuzz:${GITHUB_RUN_ID}" > /dev/null || true
 if [ -n "${ran_targets}" ]; then
-  echo "fuzzing: the 25-minute budget was shared, ${share_secs} seconds a target (1500 / min(N, 5)), across the targets that ran:${ran_targets}" >> "${results}/limits.txt"
+  echo "fuzzing: the 25-minute budget was shared, ${planned_secs} seconds a target (1500 / min(N, 5)), across the targets that ran:${ran_targets}" >> "${results}/limits.txt"
 fi
 if [ "${ran_any}" -eq 0 ]; then
   if [ "${gated_out}" -eq 1 ] && [ "${tool_failed}" -eq 0 ]; then

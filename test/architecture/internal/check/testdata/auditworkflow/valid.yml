@@ -1149,7 +1149,7 @@ jobs:
           fi
           n=0
           ran_targets=""
-          share_secs=0
+          planned_secs=0
           gated_out=0
           tool_failed=0
           while read -r action secs pkg name; do
@@ -1172,8 +1172,9 @@ jobs:
             # still pass the gate with a second of margin, while at least the 300-second floor remains; only
             # below it is the target recorded as not reached.
             # shellcheck disable=SC2004 # SECONDS is read as ${SECONDS}, the one spelling the gate's check takes as a plain read (issue #1029)
+            planned_secs="${secs}"
             left=$((2157 - ${SECONDS}))
-            if [ "${left}" -ge 300 ] && [ "${secs}" -gt "${left}" ]; then
+            if [ "${left}" -ge 300 ] && [ "${secs}" -gt "$((left + 1))" ]; then
               echo "fuzzing: ${pkg} ${name} shortened to ${left} s of ${secs} s (time gate)" >> "${results}/limits.txt"
               secs="${left}"
             fi
@@ -1216,7 +1217,6 @@ jobs:
             else
               ran_any=1
               ran_targets="${ran_targets} ${pkg} ${name} (${secs} seconds);"
-              share_secs="${secs}"
               if [ -z "${started}" ]; then
                 echo "fuzzing: ${pkg} ${name}: its state could not be read, exit ${rc}" >> "${results}/limits.txt"
               fi
@@ -1235,7 +1235,7 @@ jobs:
           done < "${out}/plan.txt"
           timeout 1m docker image rm "audit-fuzz:${GITHUB_RUN_ID}" > /dev/null || true
           if [ -n "${ran_targets}" ]; then
-            echo "fuzzing: the 25-minute budget was shared, ${share_secs} seconds a target (1500 / min(N, 5)), across the targets that ran:${ran_targets}" >> "${results}/limits.txt"
+            echo "fuzzing: the 25-minute budget was shared, ${planned_secs} seconds a target (1500 / min(N, 5)), across the targets that ran:${ran_targets}" >> "${results}/limits.txt"
           fi
           # Each target's outcome is a limits line: fuzzing is recorded as not run only when no target of
           # the loop ran at all.
@@ -1255,12 +1255,13 @@ jobs:
         run: |
           set -euo pipefail
           results="${RUNNER_TEMP}/results"
+          mkdir -p "${results}"
           if grep -q '^fuzzing ' "${results}/not-run.txt" 2> /dev/null; then
             echo "finished"
             exit 0
           fi
           echo "fuzzing tool-failed" >> "${results}/not-run.txt"
-          echo "fuzzing: the fuzz step did not finish (it failed or ran past its 45 minutes)" >> "${results}/limits.txt"
+          echo "fuzzing: the fuzz step did not finish (it failed, ran past its 45 minutes or was skipped after an earlier step failed); a target with an .exit file under fuzzing/targets ran, and its crash inputs count" >> "${results}/limits.txt"
           echo "finished"
       # Row 15's secret and environment names (issue #1000, ADR 0040's amendment): a token of the secrets
       # reader App, which holds Secrets read and Environments read alone. The endpoints it reads return
@@ -1271,7 +1272,7 @@ jobs:
         id: secrets-reader
         timeout-minutes: 2
         continue-on-error: true
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (success() || steps.fuzz.outcome == 'failure') }}
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.AUDIT_SECRETS_READER_CLIENT_ID }}
@@ -1288,7 +1289,7 @@ jobs:
       # limits, so that a permission that is fine is never chased for it.
       - name: Supply-chain reads
         timeout-minutes: 15
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (success() || steps.fuzz.outcome == 'failure') }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -1402,7 +1403,7 @@ jobs:
           echo "finished"
       - name: Encrypt the checks' results to the model key
         timeout-minutes: 5
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (success() || steps.fuzz.outcome == 'failure') }}
         env:
           # The model key's public half: anything in this job could forge a
           # ciphertext with it, which is why the model job reads it as data.
@@ -1413,7 +1414,7 @@ jobs:
           "${RUNNER_TEMP}/bin/age" --encrypt --recipient "${AUDIT_MODEL_PUBLIC_KEY}" --output "${RUNNER_TEMP}/checks-result.age" "${RUNNER_TEMP}/checks.tar"
       - name: Upload the checks' ciphertext
         timeout-minutes: 5
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (success() || steps.fuzz.outcome == 'failure') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           # Ciphertext alone crosses: the checks' raw output stays on the runner.
