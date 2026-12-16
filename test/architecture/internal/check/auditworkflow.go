@@ -59,10 +59,13 @@ const (
 	auditFuzzID = "fuzz"
 	// auditNotCancelled is the if: of every step of the checks job after the
 	// fuzz step but the recording step (issue #1028): it runs unless the run is
-	// cancelled, so a fuzz step that does not finish still lets the job's
-	// results be encrypted and uploaded. always() would run it on a cancelled
-	// run too.
-	auditNotCancelled = "${{ !cancelled() }}"
+	// cancelled, and only while the job has not failed or the fuzz step is what
+	// failed, so a fuzz step that does not finish still lets the job's results
+	// be encrypted and uploaded, while an unrelated earlier failure mints no
+	// token and uploads nothing. continue-on-error on the fuzz step is the
+	// primary mechanism; the guard keeps the tail running should it be lost.
+	// always() would run it on a cancelled run too.
+	auditNotCancelled = "${{ !cancelled() && (success() || steps." + auditFuzzID + ".outcome == 'failure') }}"
 	// auditFuzzRecordIf is the recording step's if: the cancelled guard,
 	// combined with its own condition, a fuzz step that did not succeed.
 	auditFuzzRecordIf = "${{ !cancelled() && steps." + auditFuzzID + ".outcome != 'success' }}"
@@ -90,9 +93,10 @@ type auditStep struct {
 	continueWhy     string
 	// cond, when not "", is the step's if:, exactly; a step whose cond is ""
 	// holds no if:. Every step of the checks job after the fuzz step holds the
-	// cancelled guard, auditNotCancelled, alone or combined with its own
-	// condition, never always() (issue #1028, ADR 0040's "Where the bound
-	// ends"); every other step runs only while the job has not failed.
+	// cancelled guard: the recording step combined with its own condition
+	// (auditFuzzRecordIf), every later one the narrowed guard
+	// (auditNotCancelled), never always() (issue #1028, ADR 0040's "Where the
+	// bound ends"); every other step runs only while the job has not failed.
 	cond string
 	// appPermissions, for an App token step, are its permission-* inputs,
 	// exactly: none for the publish job's mint, which inherits the App's
@@ -730,16 +734,20 @@ var (
 	// step did not finish, and nothing when the fuzz step already wrote a
 	// fuzzing line, so not-run.txt names the check once. A step's outcome is
 	// only success, failure, cancelled or skipped, so a timeout cannot be told
-	// from a failure: the limits line names both.
+	// from a failure: the limits line names both, and the skip after an
+	// earlier failure too. It creates the results directory, which an earlier
+	// failure may have left unmade, and says that a target with an .exit file
+	// ran, so a partial run's crash inputs still count.
 	fuzzRecordScript = []string{
 		`set -euo pipefail`,
 		`results="${RUNNER_TEMP}/results"`,
+		`mkdir -p "${results}"`,
 		`if grep -q '^fuzzing ' "${results}/not-run.txt" 2> /dev/null; then`,
 		`  echo "finished"`,
 		`  exit 0`,
 		`fi`,
 		`echo "fuzzing tool-failed" >> "${results}/not-run.txt"`,
-		`echo "fuzzing: the fuzz step did not finish (it failed or ran past its 45 minutes)" >> "${results}/limits.txt"`,
+		`echo "fuzzing: the fuzz step did not finish (it failed, ran past its 45 minutes or was skipped after an earlier step failed); a target with an .exit file under fuzzing/targets ran, and its crash inputs count" >> "${results}/limits.txt"`,
 		`echo "finished"`,
 	}
 	// supplyChainScript is row 15's whole script, line by line (review round
@@ -2259,12 +2267,16 @@ var auditJobs = []auditJob{
 			// Issue #1028: a fuzz step that did not finish ended before its
 			// script recorded the check, so this step records it, once, from
 			// the step's outcome alone. From here on every step runs unless
-			// the run is cancelled (cond).
+			// the run is cancelled or an earlier step but the fuzz step
+			// failed (cond).
+			// It reads the fuzz step's outcome in its if: alone: no env:
+			// at all, so nothing outside the pinned script shapes it.
 			{
-				name:    "Record fuzzing not run",
-				minutes: 1,
-				cond:    auditFuzzRecordIf,
-				script:  fuzzRecordScript,
+				name:     "Record fuzzing not run",
+				minutes:  1,
+				cond:     auditFuzzRecordIf,
+				envNames: []string{},
+				script:   fuzzRecordScript,
 			},
 			// Row 15's secret and environment names (issue #1000, ADR 0040's
 			// amendment): the secrets reader App's token, minted last before
@@ -4377,7 +4389,9 @@ func (a *auditReader) reads(path string, want *auditStep, env []auditVar) {
 			a.allow(v.num, v.value)
 		}
 
-		if want.envNames != nil && !slices.Contains(want.envNames, v.name) {
+		if want.envNames != nil && len(want.envNames) == 0 {
+			a.r.fail("line %d: %s sets %s in its env:, want no env: at all", v.num, path, v.name)
+		} else if want.envNames != nil && !slices.Contains(want.envNames, v.name) {
 			a.r.fail("line %d: %s sets %s in its env:, want only %s", v.num, path, v.name, strings.Join(want.envNames, ", "))
 		}
 	}
@@ -6011,14 +6025,15 @@ const auditShortenFloor = 300
 // SECONDS (the gate passes while SECONDS + 1 + v + reserve < limit, so
 // limit - 2 - reserve - SECONDS is the largest; the margin keeps it passing
 // should SECONDS tick between the two reads), only while that is at least
-// the floor and below the share, with a limits line naming both. Its number
+// the floor and the full share no longer fits, that is exceeds left + 1,
+// with a limits line naming both. Its number
 // comes from the gate itself, so a gate that moves takes the shortening with
 // it. Its fourth line, the one write to the variable, is the one the body may
 // hold.
 func shortenLines(g timeGate) []string {
 	return []string{
 		fmt.Sprintf(`left=$((%d - ${SECONDS}))`, g.limit-3-g.reserve),
-		fmt.Sprintf(`if [ "${left}" -ge %d ] && [ "${%s}" -gt "${left}" ]; then`, auditShortenFloor, g.v),
+		fmt.Sprintf(`if [ "${left}" -ge %d ] && [ "${%s}" -gt "$((left + 1))" ]; then`, auditShortenFloor, g.v),
 		fmt.Sprintf(`echo "fuzzing: ${pkg} ${name} shortened to ${left} s of ${%s} s (time gate)" >> "${results}/limits.txt"`, g.v),
 		fmt.Sprintf(`%s="${left}"`, g.v),
 		`fi`,

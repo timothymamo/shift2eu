@@ -4430,24 +4430,36 @@ which the container is killed and removed.
     `needs: checks`, did not run. The fuzz step now has `id: fuzz` and `continue-on-error: true`: a fuzz
     step that fails or reaches its 45 minutes fails that step alone (its outcome stays `failure`, its
     conclusion and the job's become `success`), so the checks job succeeds and the model job runs on
-    what every other row found, with fuzzing recorded as not run. It is the second step that holds
-    `continue-on-error`, after the secrets reader's token step; every other step's failure still ends
-    the job. Every step of the checks job after it also holds an `if:` with the cancelled guard: the
-    mint of the secrets reader's token, the supply-chain reads, the encrypt and the upload hold
-    `if: ${{ !cancelled() }}`, so they run after a fuzz step that failed or timed out and still stop on
-    a cancelled run (never `always()`, which would run them on a cancelled run too); with
-    `continue-on-error` the guards are defence in depth, kept so a later loss of it does not skip the
-    upload. A new step right after the fuzz step, "Record fuzzing not run" (`timeout-minutes: 1`, no
-    `env:`), runs on `${{ !cancelled() && steps.fuzz.outcome != 'success' }}`: unless `not-run.txt`
+    what every other row found, with fuzzing recorded as not run. It shares `continue-on-error` with
+    the secrets reader's token step, the only other step that holds it; every other step's failure
+    still ends the job. Every step of the checks job after it also holds an `if:` with the cancelled
+    guard: the mint of the secrets reader's token, the supply-chain reads, the encrypt and the upload
+    hold `if: ${{ !cancelled() && (success() || steps.fuzz.outcome == 'failure') }}`, so they run after
+    a fuzz step that failed or timed out, still stop on a cancelled run (never `always()`, which would
+    run them on a cancelled run too), and are skipped after any other step's failure: a job that
+    already failed for another reason mints no secrets reader's token and uploads nothing.
+    *(Narrowed in review round 3 of issue #1028: the guard was `${{ !cancelled() }}` alone, which ran
+    the mint and the reads after an unrelated failure too.)* `continue-on-error` stays the primary
+    mechanism; the guards are defence in depth, kept so a later loss of it does not skip the upload
+    when it is the fuzz step that failed. A new step right after the fuzz step, "Record fuzzing not
+    run" (`timeout-minutes: 1`, no `env:`, which the check refuses on it), runs on
+    `${{ !cancelled() && steps.fuzz.outcome != 'success' }}`: it creates the results directory
+    (`mkdir -p "${results}"`, which an earlier failure may have left unmade) and, unless `not-run.txt`
     already holds a `^fuzzing ` line (the fuzz step's own record), it appends `fuzzing tool-failed` to
-    `not-run.txt` and `fuzzing: the fuzz step did not finish (it failed or ran past its 45 minutes)` to
-    `limits.txt`, so a fuzz step that did not finish is a check not run, never a check that is clean,
-    and the limits say why. GitHub documents a step's outcome as `success`, `failure`, `cancelled` or
-    `skipped`, and the runner marks a step its `timeout-minutes` ended as `failure`, so the outcome
-    cannot tell a timeout from a failure: the step records both as `fuzzing tool-failed` and the limits
-    line names both. The fuzz script's own `fuzzing timed-out` (the gate stopped every target, or a
-    staging timed out) is unchanged, and the recording step then writes nothing. A fuzz step that an
-    earlier step's failure skipped is recorded `fuzzing tool-failed` too. `check.AuditWorkflow` takes
+    `not-run.txt` and `fuzzing: the fuzz step did not finish (it failed, ran past its 45 minutes or was
+    skipped after an earlier step failed); a target with an .exit file under fuzzing/targets ran, and
+    its crash inputs count` to `limits.txt`, so a fuzz step that did not finish is a check not run,
+    never a check that is clean, and the limits say why. GitHub documents a step's outcome as
+    `success`, `failure`, `cancelled` or `skipped`, and the runner marks a step its `timeout-minutes`
+    ended as `failure`, so the outcome cannot tell a timeout from a failure or a skip: the step records
+    all three as `fuzzing tool-failed` and the limits line names all three. The fuzz script's own
+    `fuzzing timed-out` (the gate stopped every target, or a staging timed out) is unchanged, and the
+    recording step then writes nothing. A fuzz step that an earlier step's failure skipped is recorded
+    `fuzzing tool-failed` too: the recording step's own condition still holds after that failure, so it
+    runs. **Partial runs:** when the fuzz step stops after some targets ran, `fuzzing tool-failed` is
+    still written, but the `.exit` files and crash inputs of the targets that ran still count, and the
+    model triages those crashes as row 13; only a target without an `.exit` file under
+    `fuzzing/targets` did not run. `check.AuditWorkflow` takes
     `if:` as a step key and holds each step's `if:` to its spec exactly: the cancelled guard on each
     step after the fuzz step, the recording step's combined condition, and no `if:` on any other step,
     since an `if:` could skip a check; it allows `continue-on-error: true` on exactly the fuzz step and
@@ -4465,19 +4477,30 @@ which the container is killed and removed.
     `left=$((2157 - ${SECONDS}))`, the whole seconds that still pass it with one second of margin
     (`2640 - 1 - 480 - 1 - 1 - SECONDS`: the gate passes while `SECONDS + 1 + secs + 480 < 2640`, so
     `2158 - SECONDS` is the largest, and the margin keeps a shortened share passing should `SECONDS`
-    tick between the shortening and the gate), and when `left` is at least the 300-second floor and the target's share is more, it sets
+    tick between the shortening and the gate), and only when the full share no longer fits
+    (`[ "${secs}" -gt "$((left + 1))" ]`, since `left + 1` is the largest share that still passes the
+    gate) and `left`, the shortened value with its one-second margin, is at least the 300-second floor
+    (`[ "${left}" -ge 300 ]`), it sets
     `secs="${left}"` and writes `fuzzing: <pkg> <name> shortened to <left> s of <secs> s (time gate)`
     in the limits. One rule for every N, not only N = 1: the gate still bounds the worst case, since a
     shortened share passes it, and for N of 5 or more the share is already the floor, so the gate
-    only ever skips those. Only a target below the floor is stopped by the gate, as before.
+    only ever skips those. Only a target below the floor is stopped by the gate, as before: at 300
+    seconds of gate room (`left + 1` = 300, so `left` = 299) the floor applies to the shortened 299 and
+    the target is skipped. *(Review round 3 of issue #1029: the trigger was `secs > left`, which
+    shortened a full share by one second that still passed the gate.)* With N = 1 a 1500-second share
+    runs whole while `SECONDS` is at most 658 and is shortened to 1498 at 659.
     `check.AuditWorkflow` allows exactly these five lines, whole and right before the gate (their
     number derived from the gate's own limit and reserve), as the one write to `secs` before it, and
     still refuses any other; the verbatim pin and the fixtures carry them.
   - **The limits.** One line per target the rotation leaves out (`fuzzing: <pkg> <name> not run this
     run, left out by the rotation ...`), one per target the gate shortens (`fuzzing: <pkg> <name>
     shortened to <left> s of <secs> s (time gate)`, issue #1029), one per target the gate stops
-    (`fuzzing: the step's 45 minutes ran out before <pkg> <name>`), and one that states the share and
-    names every target that ran with its seconds. Fuzzing is recorded as not run only when no target
+    (`fuzzing: the step's 45 minutes ran out before <pkg> <name>`), and one that states the planned
+    share, the plan's `1500 / min(N, 5)` (`planned_secs`, set from each plan line before any
+    shortening; review round 3 of issue #1029, which wrote the last target's served seconds there
+    instead), and names every target that ran with the seconds it was served (`fuzzing: the 25-minute
+    budget was shared, <planned> seconds a target (1500 / min(N, 5)), across the targets that ran:
+    <pkg> <name> (<served> seconds); ...`). Fuzzing is recorded as not run only when no target
     ran (or, since issue #1028, as `fuzzing tool-failed` by the recording step when the fuzz step did
     not finish, with its own limits line): `fuzzing timed-out` when the
     time gate stopped a target (the gate's branch sets `gated_out=1`, `gated_out=0` before the loop)

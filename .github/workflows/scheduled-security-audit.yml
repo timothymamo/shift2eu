@@ -45,14 +45,17 @@ jobs:
     # GitHub ends a job at 360 minutes. The job's own timeout is the ceiling the run's steps stay under:
     # their timeout-minutes add up to 354, and with the job's 5 minutes of set-up and post steps they stay
     # within its 359 (test/architecture holds the sum), so a step's own timeout always fires before the
-    # job's. A step's timeout firing fails the job, and every later step without a condition of its own
-    # is skipped: that is why every step a check could hang runs that check under a timeout of its own
+    # job's. A step's timeout firing fails the job, and every later step is skipped, the guarded ones
+    # after the fuzz step included (below), but for the fuzz step's record: that is why every step a check could hang runs that check under a timeout of its own
     # that records it "not run", and why no step lets its own timeouts reach its own timeout-minutes.
     # The fuzz step is the one check step that holds continue-on-error (issue #1028): its loop's time gate
     # keeps it under its 45 minutes, but should it still not finish, its timeout or failure fails that
     # step alone, not the job, so the model job, which needs this one to succeed, still runs on what the
-    # other checks found. Every step after it also runs unless the run is cancelled, and the next one
-    # records fuzzing as not run when the fuzz step did not finish (ADR 0040, "Where the bound ends").
+    # other checks found. The next step records fuzzing as not run when the fuzz step did not finish
+    # (also when it was skipped after an earlier failure), and every step after that runs unless the run
+    # is cancelled, but only while the job has not failed or the fuzz step is the step that failed: an
+    # unrelated earlier failure skips them, so no token is minted for a job that already failed
+    # (ADR 0040, "Where the bound ends").
     timeout-minutes: 359
     if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == 1 && (github.event_name == 'schedule' || github.triggering_actor == github.repository_owner) }}
     # Every job runs in the environment whose deployment branch policy is main alone, which holds the
@@ -1109,8 +1112,10 @@ jobs:
       # <secs> s (time gate)" limits line; only a target below the floor is stopped by the gate, a limits
       # line. Its docker start runs under timeout -s KILL, so SIGKILL ends the CLI at the deadline and the
       # kill stops the container. Should the step still not finish, continue-on-error keeps its failure
-      # from failing the job (issue #1028): the steps after it run unless the run is cancelled, the next
-      # step records fuzzing as not run, and the model job still runs.
+      # from failing the job (issue #1028): the next step records fuzzing as not run, the steps after it
+      # run unless the run is cancelled or an earlier step failed, and the model job still runs. The
+      # summary line states the planned share (1500 / min(N, 5), planned_secs) and each target's served
+      # seconds, which a shortened target's line shows below that share.
       # The records (issue #1016): a target's outcome comes from the container's state, read by docker
       # inspect after its start. A StartedAt of 0001-01-01T00:00:00Z never started: a "docker start
       # failed" limits line and a tool failure, never a run. An empty state (the inspect failed or timed
@@ -1302,7 +1307,7 @@ jobs:
           fi
           n=0
           ran_targets=""
-          share_secs=0
+          planned_secs=0
           # gated_out marks that the time gate stopped a target, tool_failed that a create or docker's own
           # start failed: the end record is timed-out only when the gate stopped them and no tool failed.
           gated_out=0
@@ -1330,15 +1335,17 @@ jobs:
             # The time gate (issue #1016): a target starts only while SECONDS + 1 + secs + 480 < 2640, so
             # its fuzzing, the 480 seconds of its own timeouts and the image's removal end by 2639 seconds,
             # 61 under the step's 45 minutes: the margin covers what no timeout counts (the discovery, go
-            # env, fuzz_plan, the echoes, each timeout's latency). A full share that no longer fits is
-            # shortened first (issue #1029) to left = 2157 - SECONDS = 2639 - 1 - 480 - 1 - SECONDS: the
-            # largest whole seconds that pass the gate less one second of margin, so the share still passes
-            # should SECONDS tick before the gate reads it, while at least the 300-second floor remains, and
+            # env, fuzz_plan, the echoes, each timeout's latency). A full share that no longer fits
+            # (secs > left + 1, the largest whole seconds that still pass the gate) is shortened first
+            # (issue #1029) to left = 2157 - SECONDS = 2639 - 1 - 480 - 1 - SECONDS: the largest whole
+            # seconds that pass the gate less one second of margin, so the share still passes should SECONDS
+            # tick before the gate reads it, while the shortened value is at least the 300-second floor, and
             # named in the limits. Only a target below the floor is not reached: it is recorded, and gated_out
-            # marks that the gate stopped one.
+            # marks that the gate stopped one. planned_secs keeps the plan's share for the summary line.
+            planned_secs="${secs}"
             # shellcheck disable=SC2004 # SECONDS is read as ${SECONDS}, the one spelling the gate's check takes as a plain read (issue #1029)
             left=$((2157 - ${SECONDS}))
-            if [ "${left}" -ge 300 ] && [ "${secs}" -gt "${left}" ]; then
+            if [ "${left}" -ge 300 ] && [ "${secs}" -gt "$((left + 1))" ]; then
               echo "fuzzing: ${pkg} ${name} shortened to ${left} s of ${secs} s (time gate)" >> "${results}/limits.txt"
               secs="${left}"
             fi
@@ -1395,7 +1402,6 @@ jobs:
             else
               ran_any=1
               ran_targets="${ran_targets} ${pkg} ${name} (${secs} seconds);"
-              share_secs="${secs}"
               if [ -z "${started}" ]; then
                 echo "fuzzing: ${pkg} ${name}: its state could not be read, exit ${rc}" >> "${results}/limits.txt"
               fi
@@ -1417,7 +1423,7 @@ jobs:
           done < "${out}/plan.txt"
           timeout 1m docker image rm "audit-fuzz:${GITHUB_RUN_ID}" > /dev/null || true
           if [ -n "${ran_targets}" ]; then
-            echo "fuzzing: the 25-minute budget was shared, ${share_secs} seconds a target (1500 / min(N, 5)), across the targets that ran:${ran_targets}" >> "${results}/limits.txt"
+            echo "fuzzing: the 25-minute budget was shared, ${planned_secs} seconds a target (1500 / min(N, 5)), across the targets that ran:${ran_targets}" >> "${results}/limits.txt"
           fi
           # Each target's outcome is a limits line: fuzzing is recorded as not run only when no target of
           # the loop ran at all: timed-out when the time gate stopped the targets and no tool failed, else
@@ -1430,25 +1436,32 @@ jobs:
             fi
           fi
           echo "finished"
-      # Issue #1028: when the fuzz step did not finish (its timeout fired, or its script failed or never
-      # ran), its script ended before it could record the check in not-run.txt. This step records it,
-      # once, as tool-failed with a limits line saying the fuzz step did not finish, and writes nothing
-      # when the fuzz step already wrote a fuzzing line. A step's outcome is only success, failure,
-      # cancelled or skipped, so a timeout cannot be told from a failure here: the limits line names both.
-      # It and every later step of the job run unless the run is cancelled, so the job's results are
-      # still encrypted and uploaded when the fuzz step did not finish.
+      # Issue #1028: when the fuzz step did not finish (its timeout fired, its script failed, or it was
+      # skipped after an earlier step failed), its script ended before it could record the check in
+      # not-run.txt. This step records it, once, as tool-failed with a limits line saying the fuzz step
+      # did not finish, and writes nothing when the fuzz step already wrote a fuzzing line. A step's
+      # outcome is only success, failure, cancelled or skipped, so a timeout cannot be told from a failure
+      # or a skip here: the limits line names all three. A fuzz step stopped after some targets ran leaves
+      # their .exit files and crash inputs under fuzzing/targets: they still count, and the limits line
+      # says so. It creates the results directory, which an earlier failure may have left unmade, and
+      # has no env: (the check refuses one): it reads the fuzz step's outcome in its if: alone.
+      # The steps after it run unless the run is cancelled, and only while the job has not failed or the
+      # fuzz step is the step that failed: an unrelated earlier failure mints no token and uploads
+      # nothing. continue-on-error on the fuzz step keeps the job passing; the guard keeps the job's
+      # results encrypted and uploaded should that ever be lost.
       - name: Record fuzzing not run
         timeout-minutes: 1
         if: ${{ !cancelled() && steps.fuzz.outcome != 'success' }}
         run: |
           set -euo pipefail
           results="${RUNNER_TEMP}/results"
+          mkdir -p "${results}"
           if grep -q '^fuzzing ' "${results}/not-run.txt" 2> /dev/null; then
             echo "finished"
             exit 0
           fi
           echo "fuzzing tool-failed" >> "${results}/not-run.txt"
-          echo "fuzzing: the fuzz step did not finish (it failed or ran past its 45 minutes)" >> "${results}/limits.txt"
+          echo "fuzzing: the fuzz step did not finish (it failed, ran past its 45 minutes or was skipped after an earlier step failed); a target with an .exit file under fuzzing/targets ran, and its crash inputs count" >> "${results}/limits.txt"
           echo "finished"
       # Row 15's secret and environment names (issue #1000, ADR 0040's amendment): a token of the secrets
       # reader App, which holds Secrets read and Environments read alone. The endpoints it reads return
@@ -1459,7 +1472,7 @@ jobs:
         id: secrets-reader
         timeout-minutes: 2
         continue-on-error: true
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (success() || steps.fuzz.outcome == 'failure') }}
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.AUDIT_SECRETS_READER_CLIENT_ID }}
@@ -1481,7 +1494,7 @@ jobs:
       # the limits, so that a permission that is fine is never chased for it.
       - name: Supply-chain reads
         timeout-minutes: 15
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (success() || steps.fuzz.outcome == 'failure') }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -1597,7 +1610,7 @@ jobs:
       # half, so the model job treats what it decrypts as untrusted input.
       - name: Encrypt the checks' results to the model key
         timeout-minutes: 5
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (success() || steps.fuzz.outcome == 'failure') }}
         env:
           AUDIT_MODEL_PUBLIC_KEY: ${{ vars.AUDIT_MODEL_PUBLIC_KEY }}
         run: |
@@ -1607,7 +1620,7 @@ jobs:
           echo "finished"
       - name: Upload the checks' ciphertext
         timeout-minutes: 5
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (success() || steps.fuzz.outcome == 'failure') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: checks-result
