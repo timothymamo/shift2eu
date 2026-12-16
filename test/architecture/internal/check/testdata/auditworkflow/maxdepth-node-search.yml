@@ -1126,7 +1126,7 @@ jobs:
             # shellcheck disable=SC2004 # SECONDS is read as ${SECONDS}, the one spelling the gate's check takes as a plain read (issue #1029)
             planned_secs="${secs}"
             left=$((2157 - ${SECONDS}))
-            if [ "${left}" -ge 300 ] && [ "${secs}" -gt "$((left + 1))" ]; then
+            if [ "${left}" -ge 300 ] && [ "${secs}" -gt "${left}" ]; then
               echo "fuzzing: ${pkg} ${name} shortened to ${left} s of ${secs} s (time gate)" >> "${results}/limits.txt"
               secs="${left}"
             fi

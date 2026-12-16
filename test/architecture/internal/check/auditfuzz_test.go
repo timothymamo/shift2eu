@@ -1614,10 +1614,10 @@ func TestAuditWorkflowPinsTheFuzzStepNotRunRecord(t *testing.T) {
 
 // TestAuditFuzzTimeGateShortensToTheTimeLeft pins issue #1029's arithmetic on
 // the shipped fuzz step's plan-loop prelude: a full share that still passes the
-// gate runs whole; one that no longer fits is shortened to the largest whole
-// seconds that do pass it (2157 - SECONDS), provided that is at least the
-// 300-second floor, with a limits line naming the shortened seconds; below the
-// floor the target is skipped as before.
+// gate runs whole; one that exceeds the time left is shortened to the time
+// left (2157 - SECONDS), provided that is at least the 300-second floor, with a
+// limits line naming the shortened seconds; below the floor the target is
+// skipped as before.
 func TestAuditFuzzTimeGateShortensToTheTimeLeft(t *testing.T) {
 	t.Parallel()
 
@@ -1671,11 +1671,17 @@ func TestAuditFuzzTimeGateShortensToTheTimeLeft(t *testing.T) {
 			wantRan: true, wantSecs: "500", wantGated: "0", notLimits: []string{"shortened to", "ran out before"},
 		},
 		{
-			name: "N=1 full slice that still passes the gate at its last second is not shortened", seconds: 658, secs: 1500,
+			name: "N=1 full slice that still passes the gate at its last second is not shortened", seconds: 657, secs: 1500,
 			wantRan: true, wantSecs: "1500", wantGated: "0", notLimits: []string{"shortened to", "ran out before"},
 		},
 		{
-			name: "N=1 full slice one second past the gate is shortened to the time left", seconds: 659, secs: 1500,
+			name: "N=1 full slice one second past the gate is shortened to the time left", seconds: 658, secs: 1500,
+			wantRan: true, wantSecs: "1499", wantGated: "0",
+			wantLimits: []string{"fuzzing: internal/fuzz/pkg00 FuzzTarget00 shortened to 1499 s of 1500 s (time gate)"},
+			notLimits:  []string{"ran out before"},
+		},
+		{
+			name: "N=1 full slice two seconds past the gate is shortened to the time left", seconds: 659, secs: 1500,
 			wantRan: true, wantSecs: "1498", wantGated: "0",
 			wantLimits: []string{"fuzzing: internal/fuzz/pkg00 FuzzTarget00 shortened to 1498 s of 1500 s (time gate)"},
 			notLimits:  []string{"ran out before"},
@@ -1703,6 +1709,10 @@ func TestAuditFuzzTimeGateShortensToTheTimeLeft(t *testing.T) {
 			wantRan: true, wantSecs: "300", wantGated: "0",
 			wantLimits: []string{"fuzzing: internal/fuzz/pkg00 FuzzTarget00 shortened to 300 s of 500 s (time gate)"},
 			notLimits:  []string{"ran out before"},
+		},
+		{
+			name: "N=5 floor share that still passes the gate at its last second runs whole", seconds: 1858, secs: 300,
+			wantRan: true, wantSecs: "300", wantGated: "0", notLimits: []string{"shortened to", "ran out before"},
 		},
 		{
 			name: "N=1 target below the floor is skipped", seconds: 1858, secs: 1500,

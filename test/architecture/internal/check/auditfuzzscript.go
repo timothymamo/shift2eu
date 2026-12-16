@@ -286,7 +286,7 @@ while read -r action secs pkg name; do
   fi
   planned_secs="${secs}"
   left=$((2157 - ${SECONDS}))
-  if [ "${left}" -ge 300 ] && [ "${secs}" -gt "$((left + 1))" ]; then
+  if [ "${left}" -ge 300 ] && [ "${secs}" -gt "${left}" ]; then
     echo "fuzzing: ${pkg} ${name} shortened to ${left} s of ${secs} s (time gate)" >> "${results}/limits.txt"
     secs="${left}"
   fi
