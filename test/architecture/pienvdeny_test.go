@@ -1366,6 +1366,16 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		// out of a brace expansion or an ANSI-C quote.
 		"true && {env,}",
 		"true && $'env'",
+		// The read-only commands issue #1032 found refused must stay refused in the spellings that really print a key,
+		// run a program of the go command's choosing, read an interpreter's environment, or build a command word out
+		// of an ANSI-C quote or a brace expansion after a separator: a pattern narrowed to allow those five commands
+		// still has to catch each of these.
+		`go test ./... -run "$ANTHROPIC_API_KEY"`,
+		`grep -n "$GH_TOKEN" f`,
+		`awk 'BEGIN{print ENVIRON["HOME"]}'`,
+		"cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && go test ./test/architecture/ -toolexec=/tmp/x -count=1",
+		"cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && $'ls'",
+		"cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && {ls,}",
 	}
 
 	// A quote or a backslash right after a word character, and a positional parameter in front of the verb, for
@@ -1660,6 +1670,11 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		// reads the `&&`'s second `&` as a redirect puts the real command word aside and refuses each one.
 		"true && echo {a,b}",
 		"go build ./... && ls bin/{a,b}",
+		// The read-only commands issue #1032 found refused: a test run whose -run regex ends in `$'`, and a grep/awk
+		// whose `^\t}$` pattern holds `$'`/`$"` - each is a parameter or a quoted regex to the shell, not an ANSI-C
+		// or locale quoted command word, so the patterns that refuse such a command word must leave them alone.
+		`cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && go test ./test/architecture/ -count=1 -run '^(TestCITestSplitSummaryJob|TestCITestSplitParallelJobs|TestMakeTestTargetsSplitTheArchitecturePackages|TestCIJobTimeouts)$' -v 2>&1 | tail -40`,
+		`cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && grep -n "^\t}$\|^\t}$" test/architecture/internal/check/auditworkflow_test.go | awk -F: '$1>6000 && $1<7100' && sed -n '6900,7050p' test/architecture/internal/check/auditworkflow_test.go`,
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the

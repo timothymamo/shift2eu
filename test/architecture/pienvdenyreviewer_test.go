@@ -1047,6 +1047,16 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		"gh auth status -at",
 		"gh auth status -tah github.com",
 		`"/usr/bin/gh" auth status -th github.com`,
+		// The read-only commands issue #1032 found refused must stay refused where a make command really runs after a
+		// separator, with a target spelled by a quote, a brace or a `$`, or where an ANSI-C quote or a brace expansion
+		// builds the command word after `&&`: a pattern narrowed to allow the commands of that issue still has to
+		// catch each of these.
+		"rg -n x f; make vm-delete",
+		"cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && make v''m-delete",
+		"cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && make $TARGET",
+		`cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && make -f x.mk "$T"`,
+		"cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && $'ls'",
+		"cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && {ls,}",
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
@@ -1355,6 +1365,13 @@ func TestPiEnvDenyListAllowsTheReviewersReads(t *testing.T) {
 		"gh auth status -h host-t",
 		`"/bin/bash" -c 'echo ok'`,
 		`"/usr/bin/timeout" 5 go test ./...`,
+		// The read-only commands issue #1032 found refused: a gofmt/echo/rg line whose search argument spells `make`,
+		// an awk program holding `$0` and `$?`, and an rg search whose pattern spells `make` - the make word is text
+		// inside a quoted argument, not a make command, and `$0` is awk's field, not a command word built from a
+		// positional parameter, so the reviewer's list must leave all three alone.
+		`cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && gofmt -l test/architecture/citestsplit_test.go test/architecture/cilint_test.go test/lint/doc.go; echo "exit=$?"; rg -n "make test-arch test" .github/workflows/release.yml`,
+		`cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && awk 'length($0)>110 {print FILENAME":"FNR": "length($0)}' test/lint/doc.go test/architecture/citestsplit_test.go .github/workflows/ci.yml docs/adr/0059-split-the-ci-test-job-into-parallel-jobs-behind-one-test-check.md mk/lang.mk | head -20`,
+		`cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && rg -n "make cover|make test\b" Makefile mk/`,
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
