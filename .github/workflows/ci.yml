@@ -190,14 +190,14 @@ jobs:
             exit 1
           fi
 
-  # Test is a required status check. Issue #1010 split the tests into three parallel jobs (docs/adr/0059):
-  # test-arch, test-race and test-tools. This job reports them as the one Test check and fails unless all
-  # three succeeded, as the Lint job above reports its jobs. It runs after a failed, skipped or cancelled job,
+  # Test is a required status check. Issues #1010 and #1030 split the tests into four parallel jobs
+  # (docs/adr/0059): test-arch, test-race, test-cover and test-tools. This job reports them as the one Test
+  # check and fails unless all four succeeded, as the Lint job above reports its jobs. It runs after a failed, skipped or cancelled job,
   # so a cancelled run fails the required check instead of being skipped, which GitHub counts as passing (a
   # run cancelled by a newer push only marks the superseded commit).
   test:
     name: Test
-    needs: [test-arch, test-race, test-tools]
+    needs: [test-arch, test-race, test-cover, test-tools]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
@@ -205,6 +205,7 @@ jobs:
         env:
           ARCH_RESULT: ${{ needs.test-arch.result }}
           RACE_RESULT: ${{ needs.test-race.result }}
+          COVER_RESULT: ${{ needs.test-cover.result }}
           TOOLS_RESULT: ${{ needs.test-tools.result }}
         run: |
           if [ "$ARCH_RESULT" != "success" ]; then
@@ -215,17 +216,21 @@ jobs:
             echo "test-race finished with result '$RACE_RESULT', want 'success'" >&2
             exit 1
           fi
+          if [ "$COVER_RESULT" != "success" ]; then
+            echo "test-cover finished with result '$COVER_RESULT', want 'success'" >&2
+            exit 1
+          fi
           if [ "$TOOLS_RESULT" != "success" ]; then
             echo "test-tools finished with result '$TOOLS_RESULT', want 'success'" >&2
             exit 1
           fi
 
-  # The race detector's run: every package but the two architecture packages, with -race and coverage
-  # (make cover), and the go.mod tidy check.
+  # The race detector's run: every package but the two architecture packages, with -race and without
+  # coverage (make test), and the go.mod tidy check. Coverage runs in test-cover below (issue #1030).
   test-race:
     name: Test with the race detector
     runs-on: ubuntu-latest
-    # 40 minutes, as each of the three test jobs (issue #1009): a stuck step fails rather than waits out
+    # 40 minutes, as each of the four test jobs (issue #1009): a stuck step fails rather than waits out
     # the runner's six-hour default.
     timeout-minutes: 40
     steps:
@@ -244,6 +249,25 @@ jobs:
       - name: go.mod is tidy
         run: go mod tidy -diff
       - name: Unit and contract tests
+        run: make test
+
+  # The coverage run: the same packages as test-race, with -covermode=set and without the race detector
+  # (make cover). Issue #1030: -race with -covermode=atomic took pdfreport's tests from about 2 s to 39 s
+  # locally, so coverage runs on its own, in parallel; every package still runs under -race in test-race.
+  test-cover:
+    name: Test coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # cache: false (issue #627, ADR 0040), as in test-race above.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Unit and contract tests with coverage
         run: make cover
 
   # The two architecture packages, test/architecture and test/architecture/internal/check, without the race

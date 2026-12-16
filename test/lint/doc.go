@@ -2,7 +2,7 @@
 // cannot express, written as plain tests, and the probe that proves a
 // golangci-lint rule still fires. make lint runs them after golangci-lint, and
 // as they carry no build tag, make test, make check and make cover (CI's Test
-// job) run them too. It holds doc.go and _test.go files only, which the strict
+// check, its test-race and test-cover jobs) run them too. It holds doc.go and _test.go files only, which the strict
 // depguard rule test-docs-are-pure keeps so: the checker the shellcheck
 // directive rule below runs lives in test/internal/shellcheck (issue #177).
 //
@@ -51,7 +51,7 @@
 // other line may be, and every entry of forbidigo's cloud-read-only group must
 // refuse a line of its own, so a pattern that silently stops matching fails.
 // The harness, runForbidigoProbe, serves any forbidigo group. Where
-// golangci-lint is not on PATH (CI's test-race job) it skips, unless
+// golangci-lint is not on PATH (CI's test-race and test-cover jobs) it skips, unless
 // SHIFT2EU_LINT_PROBES=require, which make lint and CI's lint-rules job (part
 // of the Lint check, issue #1009) set. Only CI fails on a golangci-lint
 // version other than the pinned one; elsewhere the probe runs and logs a
