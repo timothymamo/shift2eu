@@ -284,7 +284,7 @@ while read -r action secs pkg name; do
     echo "fuzzing: a plan line of an unexpected shape was not run" >> "${results}/limits.txt"
     continue
   fi
-  left=$((2158 - ${SECONDS}))
+  left=$((2157 - ${SECONDS}))
   if [ "${left}" -ge 300 ] && [ "${secs}" -gt "${left}" ]; then
     echo "fuzzing: ${pkg} ${name} shortened to ${left} s of ${secs} s (time gate)" >> "${results}/limits.txt"
     secs="${left}"

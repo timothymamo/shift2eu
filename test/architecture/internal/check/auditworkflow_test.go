@@ -6380,8 +6380,8 @@ func TestAuditWorkflow(t *testing.T) {
 
 		// Issue #1000 (ADR 0040's amendment): the secrets reader's token in the
 		// checks job, the exact pair of permissions it asks for, continue-on-error
-		// on that step alone, the names reads through read_names, and agent-ci's
-		// called AI review workflow fetched into the results.
+		// on the fuzz step and that step alone, the names reads through read_names,
+		// and agent-ci's called AI review workflow fetched into the results.
 		{
 			name:     "no secrets reader token step",
 			workflow: withoutStep(auditSecretsReaderStep),
@@ -6408,14 +6408,18 @@ func TestAuditWorkflow(t *testing.T) {
 			wantIn:   `id is "publish-app", want app`,
 		},
 		{
-			name:     "the secrets reader step without continue-on-error",
-			workflow: mutate(t, acceptedWorkflow, "        continue-on-error: true\n", ""),
-			wantIn:   "continue-on-error",
+			name: "the secrets reader step without continue-on-error",
+			workflow: mutate(t, acceptedWorkflow,
+				"      - name: Mint the secrets reader's token\n        id: secrets-reader\n        timeout-minutes: 2\n        continue-on-error: true\n",
+				"      - name: Mint the secrets reader's token\n        id: secrets-reader\n        timeout-minutes: 2\n"),
+			wantIn: "continue-on-error",
 		},
 		{
-			name:     "the secrets reader step with continue-on-error false",
-			workflow: mutate(t, acceptedWorkflow, "        continue-on-error: true\n", "        continue-on-error: false\n"),
-			wantIn:   "continue-on-error",
+			name: "the secrets reader step with continue-on-error false",
+			workflow: mutate(t, acceptedWorkflow,
+				"      - name: Mint the secrets reader's token\n        id: secrets-reader\n        timeout-minutes: 2\n        continue-on-error: true\n",
+				"      - name: Mint the secrets reader's token\n        id: secrets-reader\n        timeout-minutes: 2\n        continue-on-error: false\n"),
+			wantIn: "continue-on-error",
 		},
 		{
 			name:     "continue-on-error on another step",
@@ -6433,9 +6437,11 @@ func TestAuditWorkflow(t *testing.T) {
 			wantIn:   "continue-on-error",
 		},
 		{
-			name:     "the secrets reader step with continue-on-error as an expression",
-			workflow: mutate(t, acceptedWorkflow, "        continue-on-error: true\n", "        continue-on-error: ${{ true }}\n"),
-			wantIn:   "continue-on-error",
+			name: "the secrets reader step with continue-on-error as an expression",
+			workflow: mutate(t, acceptedWorkflow,
+				"      - name: Mint the secrets reader's token\n        id: secrets-reader\n        timeout-minutes: 2\n        continue-on-error: true\n",
+				"      - name: Mint the secrets reader's token\n        id: secrets-reader\n        timeout-minutes: 2\n        continue-on-error: ${{ true }}\n"),
+			wantIn: "continue-on-error",
 		},
 		{
 			name:     "job-level continue-on-error on the checks job",
@@ -7091,6 +7097,13 @@ func TestAuditWorkflow(t *testing.T) {
 			name:     "the fuzz recording step after the encrypt step",
 			workflow: moveStep("      - name: Upload the checks' ciphertext\n", auditRecordFuzzStep),
 			wantIn:   auditRecordFuzzStepName,
+		},
+		auditWorkflowCase{
+			name: "the fuzz step without continue-on-error",
+			workflow: mutate(t, acceptedWorkflow,
+				"      - name: Fuzz the committed Fuzz targets\n        id: fuzz\n        timeout-minutes: 45\n        continue-on-error: true\n",
+				"      - name: Fuzz the committed Fuzz targets\n        id: fuzz\n        timeout-minutes: 45\n"),
+			wantAll: []string{auditFuzzStepName, "continue-on-error"},
 		},
 	)
 

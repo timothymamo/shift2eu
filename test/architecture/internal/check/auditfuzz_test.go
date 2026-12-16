@@ -31,24 +31,20 @@ const (
 	auditCancelledGuard      = "${{ !cancelled() }}"
 	auditRecordFuzzStepName  = "Record fuzzing not run"
 	auditRecordFuzzCondition = "${{ !cancelled() && steps.fuzz.outcome != 'success' }}"
+	auditRecordFuzzLimits    = "fuzzing: the fuzz step did not finish (it failed or ran past its 45 minutes)"
 	auditRecordFuzzScript    = `set -euo pipefail
 results="${RUNNER_TEMP}/results"
 if grep -q '^fuzzing ' "${results}/not-run.txt" 2> /dev/null; then
   echo "finished"
   exit 0
 fi
-if [ "${FUZZ_OUTCOME}" = "timed_out" ]; then
-  echo "fuzzing timed-out" >> "${results}/not-run.txt"
-else
-  echo "fuzzing tool-failed" >> "${results}/not-run.txt"
-fi
+echo "fuzzing tool-failed" >> "${results}/not-run.txt"
+echo "fuzzing: the fuzz step did not finish (it failed or ran past its 45 minutes)" >> "${results}/limits.txt"
 echo "finished"
 `
 	auditRecordFuzzStep = "      - name: Record fuzzing not run\n" +
 		"        timeout-minutes: 1\n" +
 		"        if: ${{ !cancelled() && steps.fuzz.outcome != 'success' }}\n" +
-		"        env:\n" +
-		"          FUZZ_OUTCOME: ${{ steps.fuzz.outcome }}\n" +
 		"        run: |\n" +
 		"          set -euo pipefail\n" +
 		"          results=\"${RUNNER_TEMP}/results\"\n" +
@@ -56,11 +52,8 @@ echo "finished"
 		"            echo \"finished\"\n" +
 		"            exit 0\n" +
 		"          fi\n" +
-		"          if [ \"${FUZZ_OUTCOME}\" = \"timed_out\" ]; then\n" +
-		"            echo \"fuzzing timed-out\" >> \"${results}/not-run.txt\"\n" +
-		"          else\n" +
-		"            echo \"fuzzing tool-failed\" >> \"${results}/not-run.txt\"\n" +
-		"          fi\n" +
+		"          echo \"fuzzing tool-failed\" >> \"${results}/not-run.txt\"\n" +
+		"          echo \"fuzzing: the fuzz step did not finish (it failed or ran past its 45 minutes)\" >> \"${results}/limits.txt\"\n" +
 		"          echo \"finished\"\n"
 )
 
@@ -1338,6 +1331,10 @@ func TestAuditWorkflowRequiresTheCancelledGuardAfterTheFuzzStep(t *testing.T) {
 		t.Errorf("the shipped workflow's %q step holds no id: %s, want the id the recording step reads steps.%s.outcome through (issue #1028)", auditFuzzStepName, auditFuzzStepID, auditFuzzStepID)
 	}
 
+	if !slices.Contains(strings.Split(fuzzBlock, "\n"), "        continue-on-error: true") {
+		t.Errorf("the shipped workflow's %q step holds no continue-on-error: true, want a timed-out fuzz step not to fail the checks job so its results are still encrypted and uploaded and the model job runs (issue #1028)", auditFuzzStepName)
+	}
+
 	later := []struct {
 		name      string
 		condition string
@@ -1400,8 +1397,8 @@ func TestAuditWorkflowRequiresTheCancelledGuardAfterTheFuzzStep(t *testing.T) {
 
 // TestAuditWorkflowPinsTheFuzzStepNotRunRecord pins issue #1028's recording step:
 // the exact step, its condition and its script, its place before the encrypt
-// step, and that it writes fuzzing to not-run.txt once, with the why id of the
-// fuzz step's outcome, without duplicating a line the fuzz step already wrote.
+// step, and that it writes fuzzing tool-failed to not-run.txt and its limits
+// line once, without duplicating a fuzzing line the fuzz step already wrote.
 func TestAuditWorkflowPinsTheFuzzStepNotRunRecord(t *testing.T) {
 	t.Parallel()
 
@@ -1427,11 +1424,16 @@ func TestAuditWorkflowPinsTheFuzzStepNotRunRecord(t *testing.T) {
 		head + "\n",
 		"        timeout-minutes: 1\n",
 		"        if: " + auditRecordFuzzCondition + "\n",
-		"        env:\n          FUZZ_OUTCOME: ${{ steps.fuzz.outcome }}\n",
 		"        run: |\n",
 	} {
 		if !strings.Contains(step, want) {
-			t.Errorf("the shipped workflow's %q step holds no %q, want the recording step's exact condition, env and timeout (issue #1028)", auditRecordFuzzStepName, want)
+			t.Errorf("the shipped workflow's %q step holds no %q, want the recording step's exact condition and timeout (issue #1028)", auditRecordFuzzStepName, want)
+		}
+	}
+
+	for _, not := range []string{"        env:\n", "FUZZ_OUTCOME"} {
+		if strings.Contains(step, not) {
+			t.Errorf("the shipped workflow's %q step holds %q, want no env: and no FUZZ_OUTCOME: steps.fuzz.outcome is only success, failure, cancelled or skipped, so a timed_out branch is dead and the step records tool-failed and its limits line (issue #1028)", auditRecordFuzzStepName, not)
 		}
 	}
 
@@ -1444,16 +1446,31 @@ func TestAuditWorkflowPinsTheFuzzStepNotRunRecord(t *testing.T) {
 	bash := auditBash(t)
 
 	for _, tc := range []struct {
-		name     string
-		outcome  string
-		existing string
-		want     string
+		name       string
+		existing   string
+		wantNotRun string
+		wantLimits string
 	}{
-		{name: "a timed out fuzz step records fuzzing timed-out", outcome: "timed_out", want: "fuzzing timed-out\n"},
-		{name: "a failed fuzz step records fuzzing tool-failed", outcome: "failure", want: "fuzzing tool-failed\n"},
-		{name: "an existing fuzzing tool-failed line is not duplicated", outcome: "failure", existing: "fuzzing tool-failed\n", want: "fuzzing tool-failed\n"},
-		{name: "an existing no-fuzz-targets line is not duplicated", outcome: "failure", existing: "fuzzing no-fuzz-targets\n", want: "fuzzing no-fuzz-targets\n"},
-		{name: "an existing fuzzing line beside another check's is not duplicated", outcome: "failure", existing: "release-integrity tool-failed\nfuzzing timed-out\n", want: "release-integrity tool-failed\nfuzzing timed-out\n"},
+		{
+			name:       "a fuzz step that did not finish records tool-failed and its limits line",
+			wantNotRun: "fuzzing tool-failed\n",
+			wantLimits: auditRecordFuzzLimits + "\n",
+		},
+		{
+			name:       "an existing fuzzing tool-failed line is not duplicated",
+			existing:   "fuzzing tool-failed\n",
+			wantNotRun: "fuzzing tool-failed\n",
+		},
+		{
+			name:       "an existing no-fuzz-targets line is not duplicated",
+			existing:   "fuzzing no-fuzz-targets\n",
+			wantNotRun: "fuzzing no-fuzz-targets\n",
+		},
+		{
+			name:       "an existing fuzzing line beside another check's is not duplicated",
+			existing:   "release-integrity tool-failed\nfuzzing timed-out\n",
+			wantNotRun: "release-integrity tool-failed\nfuzzing timed-out\n",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1471,11 +1488,11 @@ func TestAuditWorkflowPinsTheFuzzStepNotRunRecord(t *testing.T) {
 				}
 			}
 
-			script := fmt.Sprintf("RUNNER_TEMP=%s\nFUZZ_OUTCOME=%s\n%s", strconv.Quote(dir), strconv.Quote(tc.outcome), auditRecordFuzzScript)
+			script := fmt.Sprintf("RUNNER_TEMP=%s\n%s", strconv.Quote(dir), auditRecordFuzzScript)
 
 			out, err := exec.CommandContext(t.Context(), bash, "-c", script).CombinedOutput()
 			if err != nil {
-				t.Fatalf("running the %q step's script with FUZZ_OUTCOME=%q failed: %v, output %q", auditRecordFuzzStepName, tc.outcome, err, out)
+				t.Fatalf("running the %q step's script failed: %v, output %q", auditRecordFuzzStepName, err, out)
 			}
 
 			data, err := os.ReadFile(notRun)
@@ -1483,8 +1500,17 @@ func TestAuditWorkflowPinsTheFuzzStepNotRunRecord(t *testing.T) {
 				t.Fatalf("read the recording step's not-run.txt: %v", err)
 			}
 
-			if got := string(data); got != tc.want {
-				t.Errorf("the %q step's script with FUZZ_OUTCOME=%q and existing not-run.txt %q wrote %q, want %q: fuzzing is recorded once, with the outcome's why id (issue #1028)", auditRecordFuzzStepName, tc.outcome, tc.existing, got, tc.want)
+			if got := string(data); got != tc.wantNotRun {
+				t.Errorf("the %q step's script with existing not-run.txt %q wrote %q, want %q: fuzzing is recorded once (issue #1028)", auditRecordFuzzStepName, tc.existing, got, tc.wantNotRun)
+			}
+
+			limitsData, err := os.ReadFile(filepath.Join(results, "limits.txt"))
+			if err != nil && !os.IsNotExist(err) {
+				t.Fatalf("read the recording step's limits.txt: %v", err)
+			}
+
+			if got := string(limitsData); got != tc.wantLimits {
+				t.Errorf("the %q step's script with existing not-run.txt %q wrote limits %q, want %q: a fuzz step that did not finish is named in the limits once, unless not-run.txt already holds a fuzzing line (issue #1028)", auditRecordFuzzStepName, tc.existing, got, tc.wantLimits)
 			}
 		})
 	}
@@ -1493,7 +1519,7 @@ func TestAuditWorkflowPinsTheFuzzStepNotRunRecord(t *testing.T) {
 // TestAuditFuzzTimeGateShortensToTheTimeLeft pins issue #1029's arithmetic on
 // the shipped fuzz step's plan-loop prelude: a full share that still passes the
 // gate runs whole; one that no longer fits is shortened to the largest whole
-// seconds that do pass it (2158 - SECONDS), provided that is at least the
+// seconds that do pass it (2157 - SECONDS), provided that is at least the
 // 300-second floor, with a limits line naming the shortened seconds; below the
 // floor the target is skipped as before.
 func TestAuditFuzzTimeGateShortensToTheTimeLeft(t *testing.T) {
@@ -1550,36 +1576,36 @@ func TestAuditFuzzTimeGateShortensToTheTimeLeft(t *testing.T) {
 		},
 		{
 			name: "N=1 full slice no longer fits is shortened to the time left", seconds: 1000, secs: 1500,
-			wantRan: true, wantSecs: "1158", wantGated: "0",
-			wantLimits: []string{"fuzzing: internal/fuzz/pkg00 FuzzTarget00 shortened to 1158 s of 1500 s (time gate)"},
+			wantRan: true, wantSecs: "1157", wantGated: "0",
+			wantLimits: []string{"fuzzing: internal/fuzz/pkg00 FuzzTarget00 shortened to 1157 s of 1500 s (time gate)"},
 			notLimits:  []string{"ran out before"},
 		},
 		{
 			name: "N=3 full slice no longer fits is shortened to the time left", seconds: 1800, secs: 500,
-			wantRan: true, wantSecs: "358", wantGated: "0",
-			wantLimits: []string{"fuzzing: internal/fuzz/pkg00 FuzzTarget00 shortened to 358 s of 500 s (time gate)"},
+			wantRan: true, wantSecs: "357", wantGated: "0",
+			wantLimits: []string{"fuzzing: internal/fuzz/pkg00 FuzzTarget00 shortened to 357 s of 500 s (time gate)"},
 			notLimits:  []string{"ran out before"},
 		},
 		{
-			name: "N=1 target with exactly the floor left is shortened to 300 seconds", seconds: 1858, secs: 1500,
+			name: "N=1 target with exactly the floor left is shortened to 300 seconds", seconds: 1857, secs: 1500,
 			wantRan: true, wantSecs: "300", wantGated: "0",
 			wantLimits: []string{"fuzzing: internal/fuzz/pkg00 FuzzTarget00 shortened to 300 s of 1500 s (time gate)"},
 			notLimits:  []string{"ran out before"},
 		},
 		{
-			name: "N=3 target with exactly the floor left is shortened to 300 seconds", seconds: 1858, secs: 500,
+			name: "N=3 target with exactly the floor left is shortened to 300 seconds", seconds: 1857, secs: 500,
 			wantRan: true, wantSecs: "300", wantGated: "0",
 			wantLimits: []string{"fuzzing: internal/fuzz/pkg00 FuzzTarget00 shortened to 300 s of 500 s (time gate)"},
 			notLimits:  []string{"ran out before"},
 		},
 		{
-			name: "N=1 target below the floor is skipped", seconds: 1859, secs: 1500,
+			name: "N=1 target below the floor is skipped", seconds: 1858, secs: 1500,
 			wantRan: false, wantGated: "1",
 			wantLimits: []string{"fuzzing: the step's 45 minutes ran out before internal/fuzz/pkg00 FuzzTarget00"},
 			notLimits:  []string{"shortened to"},
 		},
 		{
-			name: "N=3 target below the floor is skipped", seconds: 1859, secs: 500,
+			name: "N=3 target below the floor is skipped", seconds: 1858, secs: 500,
 			wantRan: false, wantGated: "1",
 			wantLimits: []string{"fuzzing: the step's 45 minutes ran out before internal/fuzz/pkg00 FuzzTarget00"},
 			notLimits:  []string{"shortened to"},

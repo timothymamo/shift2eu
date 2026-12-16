@@ -989,6 +989,7 @@ jobs:
       - name: Fuzz the committed Fuzz targets
         id: fuzz
         timeout-minutes: 45
+        continue-on-error: true
         env:
           GOFLAGS: -mod=readonly
           GOPROXY: "off"
@@ -1168,9 +1169,10 @@ jobs:
             fi
             # The loop's time gate: a target starts with its full share while SECONDS + 1 + secs + 480 < 2640.
             # A full share that no longer fits is shortened to the time left, the largest whole seconds that
-            # still pass the gate, while at least the 300-second floor remains; only below it is the target
-            # recorded as not reached.
-            left=$((2158 - ${SECONDS}))
+            # still pass the gate with a second of margin, while at least the 300-second floor remains; only
+            # below it is the target recorded as not reached.
+            # shellcheck disable=SC2004 # SECONDS is read as ${SECONDS}, the one spelling the gate's check takes as a plain read (issue #1029)
+            left=$((2157 - ${SECONDS}))
             if [ "${left}" -ge 300 ] && [ "${secs}" -gt "${left}" ]; then
               echo "fuzzing: ${pkg} ${name} shortened to ${left} s of ${secs} s (time gate)" >> "${results}/limits.txt"
               secs="${left}"
@@ -1250,8 +1252,6 @@ jobs:
       - name: Record fuzzing not run
         timeout-minutes: 1
         if: ${{ !cancelled() && steps.fuzz.outcome != 'success' }}
-        env:
-          FUZZ_OUTCOME: ${{ steps.fuzz.outcome }}
         run: |
           set -euo pipefail
           results="${RUNNER_TEMP}/results"
@@ -1259,11 +1259,8 @@ jobs:
             echo "finished"
             exit 0
           fi
-          if [ "${FUZZ_OUTCOME}" = "timed_out" ]; then
-            echo "fuzzing timed-out" >> "${results}/not-run.txt"
-          else
-            echo "fuzzing tool-failed" >> "${results}/not-run.txt"
-          fi
+          echo "fuzzing tool-failed" >> "${results}/not-run.txt"
+          echo "fuzzing: the fuzz step did not finish (it failed or ran past its 45 minutes)" >> "${results}/limits.txt"
           echo "finished"
       # Row 15's secret and environment names (issue #1000, ADR 0040's amendment): a token of the secrets
       # reader App, which holds Secrets read and Environments read alone. The endpoints it reads return
