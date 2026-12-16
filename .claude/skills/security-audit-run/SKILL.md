@@ -6,7 +6,7 @@ description: The whole-tree and latest-release security audit of shift2eu that t
 # Security audit run
 
 This skill is the model's part of the scheduled security audit (PRD #175,
-[`prds/175-scheduled-security-audit.md`](../../../prds/175-scheduled-security-audit.md); its schedule and
+[`prds/done/175-scheduled-security-audit.md`](../../../prds/done/175-scheduled-security-audit.md); its schedule and
 disclosure rules are in [`docs/security/README.md`](../../../docs/security/README.md)). It audits the whole
 repository on `main` and its **latest published release**, not a change. To audit a diff, a branch or a
 pull request, stop and use [`security-audit`](../security-audit/SKILL.md) instead.

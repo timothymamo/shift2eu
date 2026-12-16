@@ -1,9 +1,11 @@
 # PRD #175: A scheduled read-only security audit of the repository and the latest release
 
-**Status:** In progress: milestones 1 and 2 done (PRs #444 to #565; one criterion of milestone 2, "A failed run
-is visible", stays open in part); milestone 3's PR merged (PR #960, 2026-12-13: the monthly schedule, the
-staleness check and the gap-threshold check), with one of its boxes still open: the second scheduled run's
-report.
+**Status:** Done (closed by the maintainer on 2026-12-16). Two parts were closed without being met: milestone
+2's "A failed run is visible", open in part (the model step's one line cannot tell an expired token from the
+usage limit), and milestone 3's second scheduled run's report; their boxes stay unticked. Earlier status:
+milestones 1 and 2 done (PRs #444 to #565; one criterion of milestone 2, "A failed run is visible", stays open
+in part); milestone 3's PR merged (PR #960, 2026-12-13: the monthly schedule, the staleness check and the
+gap-threshold check), with one of its boxes still open: the second scheduled run's report.
 **Issue:** #175
 
 **Scope note (2026-11-20):** `shift2eu-server`, the HTTP API, is no longer released (ADR 0037, issue
@@ -18,7 +20,7 @@ reviewed: each unit's `security-audit` pass, the AI reviewer of PRD #161 milesto
 approval, and gosec, govulncheck and CodeQL in CI. But all of them look at a **diff**. Nothing looks at the
 whole tree, its git history and the **released** artifacts as an attacker would. Nothing tests the
 released CLI with hostile input, checks a published release end to end against
-[the release verification guide](../docs/guide/verify-releases.md), or notices that a dependency nobody
+[the release verification guide](../../docs/guide/verify-releases.md), or notices that a dependency nobody
 touched has a new advisory.
 
 The maintainer has no regular, dated record of the project's security posture. Users who run a release
@@ -481,6 +483,7 @@ Time and failures:
   open for that one point. Since PR #594 (issue #590) the sandbox preflight names a token that is not
   logged in, invalid or expired apart from the usage limit, but the model step's launcher line still cannot
   tell them apart, as runbook step 10 in `docs/dev-environment.md` says.)*
+  *Closed as done by the maintainer on 2026-12-16 without this part; not tracked further.*
 - [x] The maintainer's runbook (below) is in `docs/dev-environment.md`, with a check after each step. It
   names no cadence and links to `docs/security/README.md` where it refers to it.
 
@@ -525,6 +528,8 @@ Time and failures:
   - *Still open:* the schedule goes live with milestone 3's PR's merge, but this box also needs the second
     scheduled run's report: earlier findings marked fixed, still open or regressed, the private-findings
     line, and the issues for the first report's public findings.
+  - *Closed as done by the maintainer on 2026-12-16 without this part; not tracked further. The monthly
+    schedule runs the second scheduled run on 2027-01-03 regardless.*
 - [x] GitHub silently disables a public repository's scheduled workflows after 60 days without repository
   activity, and a skipped schedule fails nothing. So a **staleness check**, in the `release-tag` skill's
   checks and the `dispatch` skill's flow, names runbook step 9 and fails when:
@@ -682,6 +687,7 @@ PoCs go only into the encrypted results or an advisory, never into `testdata/`.
    (`feat/175-m3-audit-schedule`, PR #960, merged 2026-12-13) adds the schedule, the staleness check and
    the gap-threshold check. A manual run that opens no issue is done (issue #1001). Still open: the second
    scheduled run's report, so this PRD stays in `prds/`.
+   *Closed as done by the maintainer on 2026-12-16 without this part; not tracked further.*
 
 Security-sensitive throughout: **every milestone's PR runs the `security-audit` skill**, and the
 workflow, settings, launcher, wrapper and publish script get the AI reviewer of PRD #161 milestone 4 like
@@ -690,7 +696,7 @@ any other change.
 ## Maintainer runbook
 
 *Moved 2026-11-24 (PR 5a):* the runbook is now
-[`docs/dev-environment.md`, The scheduled security audit](../docs/dev-environment.md#the-scheduled-security-audit),
+[`docs/dev-environment.md`, The scheduled security audit](../../docs/dev-environment.md#the-scheduled-security-audit),
 with a check after each step. Its steps keep their numbers, so "runbook step N" here, in ADR 0040, in the
 code's summary lines ("see runbook step 10", "see runbook step 11") and in the tests names that section's
 step N: 1 create the audit App, 2 the `security-audit` environment, 3 the `security` label and the

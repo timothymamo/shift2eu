@@ -33,7 +33,7 @@
 
 ## Context
 
-PRD #175 ([`prds/175-scheduled-security-audit.md`](../../prds/175-scheduled-security-audit.md)). Every
+PRD #175 ([`prds/done/175-scheduled-security-audit.md`](../../prds/done/175-scheduled-security-audit.md)). Every
 change to `shift2eu` is reviewed as a **diff**: each unit's `security-audit` pass, the AI reviewer
 ([ADR 0033](0033-review-pull-requests-with-an-ai-reviewer-that-only-comments-or-requests-changes.md)),
 the maintainer's approval, and gosec, govulncheck and CodeQL in CI. Nothing looks at the whole tree, its
