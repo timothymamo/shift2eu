@@ -1,10 +1,10 @@
 // Package lint holds rules on the repository's Go source that golangci-lint
 // cannot express, written as plain tests, and the probe that proves a
 // golangci-lint rule still fires. make lint runs them after golangci-lint, and
-// as they carry no build tag, make test, make check and make cover (CI's Test
-// check, its test-race and test-cover jobs) run them too. It holds doc.go and
-// _test.go files only, which the strict depguard rule test-docs-are-pure keeps
-// so: the checker the shellcheck directive rule below runs lives in
+// as they carry no build tag, make test (CI's test-race job), make check and
+// make cover (CI's test-cover job) run them too. It holds doc.go and _test.go
+// files only, which the strict depguard rule test-docs-are-pure keeps so: the
+// checker the shellcheck directive rule below runs lives in
 // test/internal/shellcheck (issue #177).
 //
 // TestTrackedShellScriptsNameTheirShellcheckCodes holds every shell script git

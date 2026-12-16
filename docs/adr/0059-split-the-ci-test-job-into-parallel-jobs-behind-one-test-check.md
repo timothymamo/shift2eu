@@ -1,7 +1,7 @@
 # 0059. Split the CI Test job into parallel jobs behind one Test check
 
-- Status: Accepted. Amended 2026-12-16 by issue #1030: coverage runs in a fifth job, `test-cover`, without
-  the race detector, and `test-race` runs `make test` without coverage (Amendment, below).
+- Status: Accepted. Amended 2026-12-16 by issue #1030: coverage runs in a fourth parallel test job, `test-cover`,
+  without the race detector, and `test-race` runs `make test` without coverage (Amendment, below).
 - Date: 2026-12-15
 
 ## Context

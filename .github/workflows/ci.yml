@@ -192,9 +192,10 @@ jobs:
 
   # Test is a required status check. Issues #1010 and #1030 split the tests into four parallel jobs
   # (docs/adr/0059): test-arch, test-race, test-cover and test-tools. This job reports them as the one Test
-  # check and fails unless all four succeeded, as the Lint job above reports its jobs. It runs after a failed, skipped or cancelled job,
-  # so a cancelled run fails the required check instead of being skipped, which GitHub counts as passing (a
-  # run cancelled by a newer push only marks the superseded commit).
+  # check and fails unless all four succeeded, as the Lint job above reports its jobs. It runs after a
+  # failed, skipped or cancelled job, so a cancelled run fails the required check instead of being
+  # skipped, which GitHub counts as passing (a run cancelled by a newer push only marks the superseded
+  # commit).
   test:
     name: Test
     needs: [test-arch, test-race, test-cover, test-tools]
