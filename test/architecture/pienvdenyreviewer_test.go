@@ -1115,6 +1115,11 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		`eval "make v"m-delete`,
 		`eval "make dec"k`,
 		`eval "make dec\k"`,
+		// The two sides of reviewerPatterns[14]'s `\\([^b]|$)` boundary (issue #1035): a doubled backslash is
+		// refused before the re-parse reads it as deck, and a `\b` inside a quote is refused by the quote rule
+		// because its quote is followed by k, not a blank or the end of the command.
+		`eval "make dec\\k"`,
+		`eval "make dec\b"k`,
 		// The round 3 rows on issue #1032: the narrowed make pattern, the plain `(` anchor and the ANSI-C quote tail
 		// must still refuse the writes a pasted instruction makes in those spellings - a target re-parsed inside a
 		// `bash -c` string or through a pipe into `sh`, a make write behind the plain `(` anchor and behind the

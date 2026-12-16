@@ -69,3 +69,38 @@ func TestNoPhraseIsRunningGH(t *testing.T) {
 		}
 	}
 }
+
+// TestTheReportPhrasesAreTheAmendments pins issues #986 and #1014's fixed
+// phrases: the report publication reads main's head at publish time and names
+// each call by what it does; the two phrases of the audited-commit read and
+// the old report compare are gone.
+func TestTheReportPhrasesAreTheAmendments(t *testing.T) {
+	t.Parallel()
+
+	present := make(map[string]bool, len(checkPhrases))
+
+	for check := checkNone + 1; check < checkEnd; check++ {
+		present[checkPhrases[check].phrase] = true
+	}
+
+	for _, phrase := range []string{
+		"reading main's head",
+		"comparing the audited commit with main's head",
+		"reading main's head commit",
+		"comparing main's head with the report's",
+		"writing the report's branch as main moved",
+	} {
+		if !present[phrase] {
+			t.Errorf("checkPhrases holds no %q, want the phrase the report publication's refusal prints (ADR 0040, issues #986 and #1014)", phrase)
+		}
+	}
+
+	for _, phrase := range []string{
+		"reading the audited commit",
+		"comparing the audited commit with the report's",
+	} {
+		if present[phrase] {
+			t.Errorf("checkPhrases still holds %q, want it replaced by the main-head phrases (ADR 0040, issues #986 and #1014)", phrase)
+		}
+	}
+}

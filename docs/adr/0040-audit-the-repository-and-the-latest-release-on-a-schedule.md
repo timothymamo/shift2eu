@@ -309,7 +309,10 @@ such input) with `permission-contents`, `permission-pull-requests` and `permissi
 App token's four permissions" at the end of this record, which supersedes this paragraph's first
 sentence. *Amended 2026-12-13 (issue #984):* the follow-up is reverted, and this paragraph holds again
 as written: with the four inputs, the first run could not write the report's branch (the note under
-that amendment).
+that amendment). *Amended 2026-12-16 (issues #986 and #1014):* the four inputs are asked for again, and
+the report commit is parented on main's head read at publish time; see "Amendment: the narrowed token
+again, and the report commit on main's head" at the end of this record, which supersedes this
+paragraph's first sentence.
 
 What those permissions also allow, beyond what the audit needs, and what narrows each:
 
@@ -1173,7 +1176,10 @@ compared or written. The artifact check's and the image check's steps get the jo
   the audit's own run. Tests that feed a scanner the marker build it in code from its two parts.
 
 **The endpoint table.** `R` is `repos/<owner>/<name>` of `GITHUB_REPOSITORY`; the run ID, the date, the
-branch and the audited commit are this run's own:
+branch and the audited commit are this run's own. *Amended 2026-12-16 (issue #986):* the report commit's
+parent is main's head as the program read it, no longer the audited commit, and the table and
+`PublishReport`'s calls below change with it; see "Amendment: the narrowed token again, and the report
+commit on main's head" at the end of this record.
 
 | Method | Endpoint | Body |
 |---|---|---|
@@ -6123,6 +6129,9 @@ it as data, never as instructions.
 
 ### Why the narrowed token's branch write was refused is open (issue #986)
 
+*Amended 2026-12-16:* decided by "Amendment: the narrowed token again, and the report commit on main's
+head" at the end of this record; this section stays as the record of the question.
+
 The publish token stays **the full installation token**: the mint step asks for no `permission-*` input,
 as issue #984 restored. Issue #986 stays open until the maintainer's diagnostic below answers it.
 
@@ -6225,3 +6234,184 @@ among their own patterns), so the decision runs the check on it, and its diff is
 `test/ci`'s `pinpathschanged_test.go` runs the script in temporary git repositories with real merge commits,
 and `test/architecture`'s `TestCosignPinWorkflow` and `test/devenv`'s workflow tests hold the steps' shape and
 guards. The decision stands.
+
+## Amendment: the narrowed token again, and the report commit on main's head (issues #986 and #1014, 2026-12-16)
+
+*Problem.* Issue #634 narrowed the publish token to four `permission-*` inputs (PR #960, main `ddbe7449`);
+run 49137905240 then wrote the report's blob, tree and commit and was refused creating its branch
+(`POST R/git/refs`, "writing the report's branch"), and PR #985 reverted the narrowing (issue #984). Since
+then the token is the full installation token, which audit finding fp-9bd3ed419d4c (issue #1014, zizmor
+rule `github-app`, low) and the earlier fp-6f7c932497a3 and fp-acc5a3ed6f54 name: a permission granted to
+the App later reaches the token at once.
+
+*The runs.* The report commit's parent has been the audited commit, so its tree is the audited commit's
+plus the report. "Workflow commits" are the commits that changed `.github/workflows/` merged on main
+between the run's head and its Publish job:
+
+| Run | Token | Head | Workflow commits merged on main between the run's head and its Publish job | Publish |
+|---|---|---|---|---|
+| 49137905240 | narrowed | `ddbe7449` | 5: `95d6eb2b`, `a3263285`, `75c68c93` (17:05Z), `681abc00` (17:20Z) before Publish at 17:48Z; `d5b11c6d` (17:50Z) after | refused at ref creation |
+| 49521151931 | full | `f77bf798` | none | published |
+| 49256157950 | full | `a91085ce` | none | published |
+| 48779973249 | full | `af7c4eca` | none | published |
+| 48635250486 | full | `6eebf412` | none | published |
+
+The maintainer's diagnostic step 0 (2026-12-15, reads only, issue #986's first comment): the refused
+branch `security-audit/2026-12-13-49137905240` has **no rule suite**, so the refusal came before any
+ruleset was evaluated; the control, run 49256157950's branch, has suite 5801405325 with `bypass` on
+"Audit report branches", whose one bypass actor is the audit App (`Integration` 5875190, `always`). The
+one refused run is the narrowed one and also the one run whose main moved under `.github/workflows/`
+during the run: the two factors are confounded, and no run has tested either alone.
+
+*What the documentation establishes, and what it does not.*
+
+- `POST /repos/{owner}/{repo}/git/refs` is listed under "Repository permissions for 'Contents'" (write)
+  and again under "Repository permissions for 'Workflows'" (write), each row with the "Additional
+  permissions" mark, which the page defines as an endpoint that "requires more than one permission or
+  accepts any one permission from a set" and refers to the endpoint's own page
+  (https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps). The Workflows
+  table holds exactly the six endpoints that can put a commit behind a ref or a file into the tree:
+  `PUT` and `DELETE .../contents/{path}`, `POST .../git/refs`, `PATCH .../git/refs/{ref}`, `POST
+  .../releases`, `PATCH .../releases/{release_id}`.
+- The endpoint's own page states no permission and no workflow rule; its only constraint is that a
+  reference cannot be created in an empty repository
+  (https://docs.github.com/en/rest/git/refs#create-a-reference).
+- The installation-token API: "If `permissions` is not specified, the installation access token will
+  have all of the permissions that were granted"; a token cannot be granted a permission the App was not;
+  the `permissions` object lists `workflows` ("to update GitHub Actions workflow files", `write` only) and
+  no `repository_advisories` key; the page says nothing of rulesets or bypass
+  (https://docs.github.com/en/rest/apps/apps#create-an-installation-access-token-for-an-app). The action's
+  README: "By default, the token inherits all of the installation's permissions", and each
+  `permission-<name>` input narrows it (https://github.com/actions/create-github-app-token#readme).
+- The Workflows permission is the one an App asks for to "access or edit" files in `.github/workflows`
+  (https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app).
+- The one documented rule of that check on a ref-less commit is about releases: since 2023-11-02 creating
+  a release whose `target_commitish` is a commit SHA "that modifies an Actions workflow file" and has no
+  existing ref needs `workflows: write`
+  (https://github.blog/changelog/2023-11-02-github-actions-enforcing-workflow-scope-when-creating-a-release).
+- The refusal "refusing to allow a GitHub App to create or update workflow ... without `workflows`
+  permission" is git push's answer to a push that adds or changes a workflow file; it appears in GitHub's
+  community answers and issue trackers (for example
+  https://github.com/actions/create-github-app-token/issues/301), not in GitHub's reference documentation.
+
+So the documentation establishes: ref creation needs **Contents write** and, when the ref brings in a
+workflow change, **Workflows write**; nothing else, never Administration. It does **not** establish
+against what the change is measured. Read literally, "a commit that modifies a workflow file" is the
+commit's own diff from its parent, and the report commit's own diff was only the report, so under that
+reading hypothesis (a) of issue #986 (the workflow-file check, a race the full token would hit too) does
+not explain run 49137905240. Read as "the new ref's tree differs from the default branch's under
+`.github/workflows/`", it does. Hypothesis (b), that a token narrowed with `permissions` loses the App's
+ruleset bypass, is neither stated nor ruled out by any page, but step 0's missing rule suite speaks
+against it: a lost bypass is a ruleset refusal, which leaves a `fail` suite. Both stay hypotheses; the
+decisions below do not depend on which is right.
+
+*Decision 1 (D1): the token asks for exactly four permissions again.* The publish job's mint step passes
+`permission-contents: write`, `permission-pull-requests: write`, `permission-issues: write` and
+`permission-repository-advisories: write`, and nothing else: no `permission-workflows` (the App holds no
+Workflows permission and never will, Decision 1) and no `permission-administration`, since the
+documentation names no other permission for ref creation. The mint accepted exactly this set in run
+49137905240. `check.AuditWorkflow` (`test/architecture`) pins exactly that set on the step "Mint the
+audit App's token", as it pins the secrets reader's read pair: a missing input, an input outside the
+four (`permission-workflows`, `permission-administration`, `permission-security-events`, any other), a
+value other than `write`, an input given twice and a case variant of a key (`Permission-Contents`) are
+each refused by name; `client-id` and `private-key` stay the only other keys. The step's comment states
+the four and cites this amendment. Decision 1's grants remain the outer bound, and the runbook's step 9
+still re-checks them every run.
+
+*Decision 2 (D2): the report commit's parent is main's head at publish time.* Weighed:
+
+- (a) **Parent on main's head** read at publish time, the audited commit named in the commit message
+  (it already is: `Commit <sha>, release ...`) and in the report and the pull request's body. The new
+  ref's tree is then main's tree plus the report, so its workflow files equal main's under **both**
+  readings above, and the ref creation needs Contents write alone. A run no longer fails because main's
+  workflows moved during its hours, and the next narrowed run tests (b) alone. **Taken.**
+- (b) **Detect the divergence** (compare the audited commit with main's head for `.github/workflows/`
+  changes) and fail with a line naming the race. It fixes nothing: every run that overlaps a Renovate
+  action bump or any workflow merge still publishes nothing, and a compare's file list is paged at 300
+  files, so a long gap needs more reads. Rejected.
+- (c) **Give the App Workflows write**, or retry the ref write on a refusal. The first breaks Decision 1
+  (the App can never change `.github/workflows/`, which the audit-paths fence relies on); the second
+  breaks "a write is never retried". Rejected. The documentation suggests no better option: no endpoint
+  creates a ref while skipping the check, and a ruleset cannot waive a permission.
+
+(a) keeps every security property:
+
+- **The fixed endpoint table** stays fixed. It gains one read row, and main's head becomes a bound value,
+  `{base}`, which every row that names it matches only once the program has read it (as `{commit}` does
+  for a scope without one). The commit body's one parent is `{base}`, no longer free.
+- **Only the report changes.** The compare before the ref binds the new commit to `{base}` exactly as it
+  bound it to the audited commit: `ahead`, `ahead_by` 1, `behind_by` 0, the merge base `{base}`, and
+  exactly one file, the report's path, `added`. The pull request's diff against main is therefore the
+  report alone, as before, and the audit-paths check (`docs/security/` only, base `main`) is unchanged.
+- **The audited commit stays bound.** Before the write, a second compare proves the audited commit is
+  main's head or an ancestor of it (`ahead` or `identical`, `behind_by` 0, the merge base the audited
+  commit), so `{base}` is a later state of the same `main`, never another branch's commit; the table
+  allows that compare only from `{commit}` to `{base}`.
+- **No workflow runs anything new.** The compare still comes before the ref, so a push-triggered
+  workflow on the report's branch runs main's head plus the report, which `main`'s own runs already
+  cover; before, it ran the audited commit's older workflows plus the report.
+
+What (a) changes: the report's branch holds main's later commits beside the audited one, so its tree is
+not the audited tree; the report states the audited commit, which is what it audits. A report of an
+older commit is merged on a newer main, as any merge of the report pull request did before.
+
+*The calls of `PublishReport`*, in this order (replacing "The report's publication (PR 4b)"):
+
+1. `GET R/git/ref/heads/<branch>`: unchanged (404 goes on, 200 `ErrBranchExists`, any other status
+   `ErrGitHub`, "reading the report's branch").
+2. `GET R/git/ref/heads/main` (new row): 200 with `ref` exactly `refs/heads/main`, `object.type`
+   `commit` and `object.sha` 40 lowercase hex, which becomes `{base}`; anything else is `ErrGitHub`,
+   "reading main's head".
+3. `GET R/compare/<audited commit>...<base>`: 200 with `status` `ahead` or `identical`, `behind_by` 0
+   and `merge_base_commit.sha` the audited commit, its files not read; another 200 is `ErrReportDiff`
+   (outcome 1), another status or no comparison `ErrGitHub`, "comparing the audited commit with main's
+   head". Nothing is written before it passes.
+4. `GET R/git/commits/<base>` (row 4): the answer's `sha` must be `{base}`, its `tree.sha` (40 hex) is
+   the base tree; anything else is `ErrGitHub`, "reading main's head commit". The audited commit itself
+   is no longer read: step 3 proved it on main.
+5. `POST R/git/blobs`, 6. `POST R/git/trees` (base tree step 4's), unchanged; 7. `POST R/git/commits`
+   with `parents: [<base>]`.
+8. `GET R/compare/<base>...<step 7's sha>`: the checks of the former step 6 with `{base}` for the audited
+   commit (`ahead`, 1, 0, merge base `{base}`, exactly the report added); `ErrReportDiff` otherwise,
+   `ErrGitHub` on another status, "comparing main's head with the report's".
+9. `POST R/git/refs`, unchanged. **On a refusal**, one more call, `GET R/git/ref/heads/main` (step 2's
+   row, the one call a run makes twice, and only here): if it answers as step 2 requires with a sha
+   other than `{base}`, the refusal is marked "writing the report's branch as main moved"; in every
+   other case (the same sha, any other answer, gh's own failure) it stays "writing the report's
+   branch". Both are `ErrGitHub`, outcome 8, and nothing is written after either.
+10. `POST R/pulls`, unchanged.
+
+*The table's changes:* a new row `GET {repo}/git/ref/heads/main` (no body); the compare row
+`{repo}/compare/{commit}\.\.\.{sha}` is replaced by two, `{repo}/compare/{commit}\.\.\.{base}` and
+`{repo}/compare/{base}\.\.\.{sha}`; `BodyCommit` is `{message, tree: <40 hex>, parents: [{base}]}` and
+refuses every body while `{base}` is unset. `{base}` is a new field of `Scope`, `Base`, empty until step
+2 answers: `NewClient` refuses a scope whose caller set any `Base` on a client that may write, and the
+table's scope check one that is not 40 lowercase hex with its `Commit` ("the scope's base set by a
+writing client's caller or not 40 lowercase hex with its commit"), and `PublishReport` binds it from step 2's answer only while it runs, clearing it on every
+return, success or refusal, so no later call can parent a commit on it or compare against it.
+
+*The remaining window, and the limits line.* Main can still move between step 2 and step 9, a few
+seconds of calls. If hypothesis (a) holds in its tree reading, a workflow merge in that window refuses
+the ref, and the summary line is `GitHub call failed: writing the report's branch as main moved: see
+runbook`; runbook step 11 says it is that race and that the fix is to dispatch the run again (a refused
+run publishes nothing: no ref, no pull request, only unreferenced objects GitHub collects). A refusal
+with main unmoved keeps `GitHub call failed: writing the report's branch: see runbook`. The status is
+still not logged.
+
+*What the next run tells.* With D2 in place no run has a workflow difference between its new ref and
+main, so a narrowed run refused at the ref with main unmoved points at (b) or a cause no page names. The
+fallback is then issue #632's option (a) once more, one documented revert of D1 alone: the four
+`permission-*` lines of the mint step; in `check.AuditWorkflow`, the publish step's four
+`appPermissions` (its spec then asks for none, and every `permission-*` input is refused as before this
+amendment); and the cases of `auditworkflow_test.go` and the lines of `testdata/auditworkflow/valid.yml`
+that pin them. D2 stays either way: it removes a race the full token may also hit. The maintainer's
+timed race run (issue #986, step 1) is no longer needed to decide; it can still confirm the tree reading
+of (a) on the old code, at the cost of one run.
+
+*Where it is held.* `ci/auditpublish/internal/github` (`endpoints.go`'s table and body rules,
+`report.go`'s `PublishReport`, `client.go`'s `Scope`) and its fake-`gh` tests; the check phrases in
+`ci/auditpublish/internal/publish/check.go` ("reading main's head", "comparing the audited commit with
+main's head", "reading main's head commit", "comparing main's head with the report's", "writing the
+report's branch as main moved"; "reading the audited commit" and "comparing the audited commit with the
+report's" go) and runbook step 11's list in `docs/dev-environment.md`; `check.AuditWorkflow` and the
+mint step in `.github/workflows/scheduled-security-audit.yml` for D1.

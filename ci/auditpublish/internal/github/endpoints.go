@@ -24,7 +24,8 @@ const (
 	// BodyTree is {base_tree: <40 hex>, tree: [one entry]}: the entry's path is
 	// this run's report, its mode "100644", its type "blob", its sha 40 hex.
 	BodyTree
-	// BodyCommit is {message, tree: <40 hex>, parents: [the audited commit]}.
+	// BodyCommit is {message, tree: <40 hex>, parents: [main's head, the
+	// scope's Base]}; every body is refused while Base is unset.
 	BodyCommit
 	// BodyRef is {ref: "refs/heads/<this run's branch>", sha: <40 hex>}.
 	BodyRef
@@ -52,13 +53,15 @@ const (
 //   - {run}: the scope's run ID;
 //   - {branch}: security-audit/<date>-<run ID> of the scope;
 //   - {commit}: the scope's audited commit;
+//   - {base}: main's head as the publish client read it (the scope's Base);
 //   - {sha}: any 40 lowercase hex;
 //   - {tag}: a release tag v<major>.<minor>.<patch>;
 //   - {digest}: sha256: and 64 lowercase hex;
 //   - {ghsa}: a GHSA identifier.
 //
 // A row whose pattern or body rule needs the audited commit matches nothing
-// for a scope without one (the artifact check's).
+// for a scope without one (the artifact check's), and a row that needs main's
+// head nothing until the client has read it.
 type Endpoint struct {
 	Method  string
 	Pattern string
@@ -67,8 +70,8 @@ type Endpoint struct {
 
 // Endpoints returns a copy of the endpoint table: every call the publish
 // program and the artifact check may make, and nothing else: no PUT, no
-// DELETE, no merge or review of a pull request, no CVE request, no tag,
-// release or other branch. The issue listing accepts pages 1 to 10 only: a
+// DELETE, no merge or review of a pull request, no CVE request, no tag, no
+// release and no write to another branch (main's ref is only read). The issue listing accepts pages 1 to 10 only: a
 // listing longer than ten pages fails closed. The table itself is
 // unexported, so no caller can change what Allowed checks.
 func Endpoints() []Endpoint { return slices.Clone(endpoints) }
@@ -82,11 +85,16 @@ var endpoints = []Endpoint{
 	{Method: "GET", Pattern: `{repo}/attestations/{digest}\?per_page=100`, Body: BodyNone},
 	{Method: "GET", Pattern: `{repo}/git/commits/{sha}`, Body: BodyNone},
 	{Method: "GET", Pattern: `{repo}/git/ref/heads/{branch}`, Body: BodyNone},
+	// Row 5b: main's head, the report commit's parent (ADR 0040, amendment of
+	// issues #986 and #1014).
+	{Method: "GET", Pattern: `{repo}/git/ref/heads/main`, Body: BodyNone},
 	{Method: "POST", Pattern: `{repo}/git/blobs`, Body: BodyBlob},
 	{Method: "POST", Pattern: `{repo}/git/trees`, Body: BodyTree},
 	{Method: "POST", Pattern: `{repo}/git/commits`, Body: BodyCommit},
 	{Method: "POST", Pattern: `{repo}/git/refs`, Body: BodyRef},
-	{Method: "GET", Pattern: `{repo}/compare/{commit}\.\.\.{sha}`, Body: BodyNone},
+	// Row 10: the audited commit on main's head, and the report commit on it.
+	{Method: "GET", Pattern: `{repo}/compare/{commit}\.\.\.{base}`, Body: BodyNone},
+	{Method: "GET", Pattern: `{repo}/compare/{base}\.\.\.{sha}`, Body: BodyNone},
 	{Method: "POST", Pattern: `{repo}/pulls`, Body: BodyPull},
 	{Method: "GET", Pattern: `{repo}/issues\?creator=shift2eu-audit%5Bbot%5D&state=all&per_page=100&page=(?:[1-9]|10)`, Body: BodyNone},
 	{Method: "POST", Pattern: `{repo}/issues`, Body: BodyIssue},
@@ -154,10 +162,11 @@ func Allowed(scope Scope, method, endpoint string, body []byte) error {
 }
 
 // compileRow fills a row's placeholders from the scope and anchors it. It
-// reports false for a row that needs the audited commit when the scope has
-// none.
+// reports false for a row that needs the audited commit, or main's head, when
+// the scope has none.
 func compileRow(row Endpoint, scope Scope) (*regexp.Regexp, bool) {
-	if strings.Contains(row.Pattern, "{commit}") && scope.Commit == "" {
+	if strings.Contains(row.Pattern, "{commit}") && scope.Commit == "" ||
+		strings.Contains(row.Pattern, "{base}") && scope.Base == "" {
 		return nil, false
 	}
 
@@ -166,6 +175,7 @@ func compileRow(row Endpoint, scope Scope) (*regexp.Regexp, bool) {
 		"{run}", regexp.QuoteMeta(scope.RunID),
 		"{branch}", regexp.QuoteMeta(branchOf(scope)),
 		"{commit}", regexp.QuoteMeta(scope.Commit),
+		"{base}", regexp.QuoteMeta(scope.Base),
 		"{sha}", shaPattern,
 		"{tag}", tagPattern,
 		"{digest}", digestPattern,
@@ -225,13 +235,13 @@ var bodyRules = map[BodyRule]func(map[string]json.RawMessage, Scope) bool{
 			isStringValue(e["type"], "blob") && isSHA(e["sha"])
 	},
 	BodyCommit: func(o map[string]json.RawMessage, s Scope) bool {
-		if s.Commit == "" || !exactKeys(o, "message", "tree", "parents") || !isString(o["message"]) || !isSHA(o["tree"]) {
+		if s.Commit == "" || s.Base == "" || !exactKeys(o, "message", "tree", "parents") || !isString(o["message"]) || !isSHA(o["tree"]) {
 			return false
 		}
 
 		var parents []json.RawMessage
 
-		return json.Unmarshal(o["parents"], &parents) == nil && len(parents) == 1 && isStringValue(parents[0], s.Commit)
+		return json.Unmarshal(o["parents"], &parents) == nil && len(parents) == 1 && isStringValue(parents[0], s.Base)
 	},
 	BodyRef: func(o map[string]json.RawMessage, s Scope) bool {
 		return exactKeys(o, "ref", "sha") && isStringValue(o["ref"], "refs/heads/"+branchOf(s)) && isSHA(o["sha"])

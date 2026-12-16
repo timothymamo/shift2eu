@@ -35,7 +35,7 @@ func fixtureBodies() map[string]string {
 	return map[string]string{
 		"blob":           `{"content":"aGVsbG8=","encoding":"utf-8"}`,
 		"tree":           `{"base_tree":"` + fixtureCommit + `","tree":[{"path":"` + fixtureReportPath + `","mode":"100644","type":"blob","sha":"` + fixtureSHA + `"}]}`,
-		"commit":         `{"message":"the audit report","tree":"` + fixtureSHA + `","parents":["` + fixtureCommit + `"]}`,
+		"commit":         `{"message":"the audit report","tree":"` + fixtureSHA + `","parents":["` + fixtureBaseCommitSHA + `"]}`,
 		"ref":            `{"ref":"` + fixtureBranchRef + `","sha":"` + fixtureSHA + `"}`,
 		"pull":           `{"title":"t","body":"b","head":"` + fixtureBranch + `","base":"main","maintainer_can_modify":false,"draft":false}`,
 		"issue":          `{"title":"t","body":"b","labels":["security"]}`,
@@ -68,11 +68,13 @@ func acceptedEndpoints() []endpointCase {
 		{name: "row 3: an image digest's attestations", method: "GET", endpoint: fixtureRepoPrefix + "/attestations/" + fixtureDigest + "?per_page=100"},
 		{name: "row 4: a commit", method: "GET", endpoint: fixtureRepoPrefix + "/git/commits/" + fixtureCommit},
 		{name: "row 5: the report branch", method: "GET", endpoint: fixtureRepoPrefix + "/git/ref/heads/" + fixtureBranch},
+		{name: "row 5b: main's head", method: "GET", endpoint: fixtureMainEndpoint},
 		{name: "row 6: a blob", method: "POST", endpoint: fixtureRepoPrefix + "/git/blobs", body: b["blob"]},
 		{name: "row 7: a tree", method: "POST", endpoint: fixtureRepoPrefix + "/git/trees", body: b["tree"]},
 		{name: "row 8: a commit", method: "POST", endpoint: fixtureRepoPrefix + "/git/commits", body: b["commit"]},
 		{name: "row 9: a ref", method: "POST", endpoint: fixtureRepoPrefix + "/git/refs", body: b["ref"]},
-		{name: "row 10: the compare of the report commit", method: "GET", endpoint: fixtureRepoPrefix + "/compare/" + fixtureCommit + "..." + fixtureSHA},
+		{name: "row 10: the audited commit on main's head", method: "GET", endpoint: fixtureRepoPrefix + "/compare/" + fixtureCommit + "..." + fixtureBaseCommitSHA},
+		{name: "row 10: the report commit on main's head", method: "GET", endpoint: fixtureRepoPrefix + "/compare/" + fixtureBaseCommitSHA + "..." + fixtureSHA},
 		{name: "row 11: the report's pull request", method: "POST", endpoint: fixtureRepoPrefix + "/pulls", body: b["pull"]},
 		{name: "row 12: the issues' first page", method: "GET", endpoint: fixtureIssuesQuery + "page=1"},
 		{name: "row 12: the issues' tenth page", method: "GET", endpoint: fixtureIssuesQuery + "page=10"},
@@ -103,7 +105,7 @@ func writeEndpoints() []endpointCase {
 
 // refusedEndpoints is a near miss of every row: another repository, another run
 // ID, another branch or date or ref, a tree of two entries or another path, a
-// commit whose parent is not the audited SHA, a pull request a maintainer may
+// commit whose parent is not main's head ({base}), a pull request a maintainer may
 // modify or that targets another base, an issue with another label or an extra
 // key, an advisory created with state, cve_id, credits or collaborators and one
 // updated to anything but draft, an unknown body key, a body on a read, PUT and
@@ -125,8 +127,10 @@ func refusedEndpoints() []endpointCase {
 		{name: "an uppercase commit", method: "GET", endpoint: fixtureRepoPrefix + "/git/commits/" + strings.ToUpper(fixtureCommit)},
 		{name: "another date's branch", method: "GET", endpoint: fixtureRepoPrefix + "/git/ref/heads/security-audit/2026-12-04-" + fixtureRunID},
 		{name: "another run's branch", method: "GET", endpoint: fixtureRepoPrefix + "/git/ref/heads/security-audit/" + fixtureDate + "-1234567891"},
-		{name: "a branch outside security-audit", method: "GET", endpoint: fixtureRepoPrefix + "/git/ref/heads/main"},
-		{name: "a compare against another base", method: "GET", endpoint: fixtureRepoPrefix + "/compare/" + fixtureSHA + "..." + fixtureSHA},
+		{name: "a branch other than the report branch or main", method: "GET", endpoint: fixtureRepoPrefix + "/git/ref/heads/develop"},
+		{name: "a body on the read of main's head", method: "GET", endpoint: fixtureMainEndpoint, body: b["issue"]},
+		{name: "a compare of the audited commit with another sha", method: "GET", endpoint: fixtureRepoPrefix + "/compare/" + fixtureCommit + "..." + fixtureSHA},
+		{name: "a compare from another commit", method: "GET", endpoint: fixtureRepoPrefix + "/compare/" + fixtureOtherCommitSHA + "..." + fixtureBaseCommitSHA},
 		{
 			name: "a ref to another date's branch", method: "POST", endpoint: fixtureRepoPrefix + "/git/refs",
 			body: `{"ref":"refs/heads/security-audit/2026-12-04-` + fixtureRunID + `","sha":"` + fixtureSHA + `"}`,
@@ -163,11 +167,15 @@ func refusedEndpoints() []endpointCase {
 		},
 		{
 			name: "a commit with two parents", method: "POST", endpoint: fixtureRepoPrefix + "/git/commits",
-			body: `{"message":"m","tree":"` + fixtureSHA + `","parents":["` + fixtureCommit + `","` + fixtureSHA + `"]}`,
+			body: `{"message":"m","tree":"` + fixtureSHA + `","parents":["` + fixtureBaseCommitSHA + `","` + fixtureSHA + `"]}`,
 		},
 		{
 			name: "a commit with another parent", method: "POST", endpoint: fixtureRepoPrefix + "/git/commits",
 			body: `{"message":"m","tree":"` + fixtureSHA + `","parents":["` + fixtureSHA + `"]}`,
+		},
+		{
+			name: "a commit parented on the audited commit", method: "POST", endpoint: fixtureRepoPrefix + "/git/commits",
+			body: `{"message":"m","tree":"` + fixtureSHA + `","parents":["` + fixtureCommit + `"]}`,
 		},
 		{
 			name: "a commit with no parent", method: "POST", endpoint: fixtureRepoPrefix + "/git/commits",
@@ -324,7 +332,7 @@ func TestAllowedAcceptsEveryRowOfTheTable(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			if err := github.Allowed(testScope(), tc.method, tc.endpoint, bodyBytes(tc.body)); err != nil {
+			if err := github.Allowed(endpointScope(), tc.method, tc.endpoint, bodyBytes(tc.body)); err != nil {
 				t.Errorf("Allowed(%s %s): %v, want no error", tc.method, tc.endpoint, err)
 			}
 		})
@@ -343,7 +351,7 @@ func TestAllowedRefusesANearMissOfEveryRow(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			err := github.Allowed(testScope(), tc.method, tc.endpoint, bodyBytes(tc.body))
+			err := github.Allowed(endpointScope(), tc.method, tc.endpoint, bodyBytes(tc.body))
 			if !errors.Is(err, github.ErrEndpointRefused) {
 				t.Fatalf("Allowed(%s %s) = %v, want an error wrapping ErrEndpointRefused", tc.method, tc.endpoint, err)
 			}
@@ -576,6 +584,132 @@ func TestEndpointsReturnsACopy(t *testing.T) {
 
 	if diff := cmp.Diff(want, github.Endpoints()); diff != "" {
 		t.Errorf("Endpoints() after a caller changed its copy (-want +got):\n%s", diff)
+	}
+}
+
+// endpointScope is the publish run's scope once main's head is bound: the
+// audited commit and the base main's head answers with.
+func endpointScope() github.Scope {
+	s := testScope()
+	s.Base = fixtureBaseCommitSHA
+
+	return s
+}
+
+// TestEndpointsHoldsTheMainHeadAndCompareRows pins the amendment's table: the
+// read of main's head, the two base-bound compares, and not the old compare
+// from the audited commit to a free sha.
+func TestEndpointsHoldsTheMainHeadAndCompareRows(t *testing.T) {
+	t.Parallel()
+
+	table := github.Endpoints()
+
+	for _, want := range []github.Endpoint{
+		{Method: "GET", Pattern: `{repo}/git/ref/heads/main`, Body: github.BodyNone},
+		{Method: "GET", Pattern: `{repo}/compare/{commit}\.\.\.{base}`, Body: github.BodyNone},
+		{Method: "GET", Pattern: `{repo}/compare/{base}\.\.\.{sha}`, Body: github.BodyNone},
+	} {
+		if !slices.Contains(table, want) {
+			t.Errorf("Endpoints() holds no %+v, want the row ADR 0040's amendment adds to the fixed table (issues #986 and #1014)", want)
+		}
+	}
+
+	old := github.Endpoint{Method: "GET", Pattern: `{repo}/compare/{commit}\.\.\.{sha}`, Body: github.BodyNone}
+	if slices.Contains(table, old) {
+		t.Errorf("Endpoints() still holds %+v, want it replaced by the two base-bound compare rows (ADR 0040, issues #986 and #1014)", old)
+	}
+}
+
+// TestAllowedChecksTheBaseBinding pins the base-bound rows and body: main's
+// head's read, the two compares that name it, and the report commit whose one
+// parent is main's head. Each is allowed only once the client has bound Base,
+// and a parent of the audited commit or any other sha is refused.
+func TestAllowedChecksTheBaseBinding(t *testing.T) {
+	t.Parallel()
+
+	b := fixtureBodies()
+	base := endpointScope()
+	noBase := testScope()
+
+	for _, tc := range []struct {
+		name     string
+		scope    github.Scope
+		method   string
+		endpoint string
+		body     string
+		accepted bool
+	}{
+		{name: "main's head without a base", scope: noBase, method: "GET", endpoint: fixtureMainEndpoint, accepted: true},
+		{name: "main's head with the base", scope: base, method: "GET", endpoint: fixtureMainEndpoint, accepted: true},
+		{name: "the audited commit on main's head", scope: base, method: "GET", endpoint: fixtureRepoPrefix + "/compare/" + fixtureCommit + "..." + fixtureBaseCommitSHA, accepted: true},
+		{name: "the report commit on main's head", scope: base, method: "GET", endpoint: fixtureRepoPrefix + "/compare/" + fixtureBaseCommitSHA + "..." + fixtureSHA, accepted: true},
+		{name: "a commit parented on main's head", scope: base, method: "POST", endpoint: fixtureRepoPrefix + "/git/commits", body: b["commit"], accepted: true},
+		{name: "the audited compare without a base", scope: noBase, method: "GET", endpoint: fixtureRepoPrefix + "/compare/" + fixtureCommit + "..." + fixtureBaseCommitSHA},
+		{name: "the audited compare with another sha", scope: base, method: "GET", endpoint: fixtureRepoPrefix + "/compare/" + fixtureCommit + "..." + fixtureSHA},
+		{name: "the report compare without a base", scope: noBase, method: "GET", endpoint: fixtureRepoPrefix + "/compare/" + fixtureBaseCommitSHA + "..." + fixtureSHA},
+		{name: "a commit parented on main's head without a base", scope: noBase, method: "POST", endpoint: fixtureRepoPrefix + "/git/commits", body: b["commit"]},
+		{
+			name: "a commit parented on the audited commit", scope: base, method: "POST", endpoint: fixtureRepoPrefix + "/git/commits",
+			body: `{"message":"m","tree":"` + fixtureSHA + `","parents":["` + fixtureCommit + `"]}`,
+		},
+		{
+			name: "a commit with two parents", scope: base, method: "POST", endpoint: fixtureRepoPrefix + "/git/commits",
+			body: `{"message":"m","tree":"` + fixtureSHA + `","parents":["` + fixtureBaseCommitSHA + `","` + fixtureSHA + `"]}`,
+		},
+		{
+			name: "a commit parented on another sha", scope: base, method: "POST", endpoint: fixtureRepoPrefix + "/git/commits",
+			body: `{"message":"m","tree":"` + fixtureSHA + `","parents":["` + fixtureOtherCommitSHA + `"]}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := github.Allowed(tc.scope, tc.method, tc.endpoint, bodyBytes(tc.body))
+
+			switch {
+			case tc.accepted && err != nil:
+				t.Fatalf("Allowed(%s %s) = %v, want no error: the call is inside the base-bound row", tc.method, tc.endpoint, err)
+			case !tc.accepted && !errors.Is(err, github.ErrEndpointRefused):
+				t.Fatalf("Allowed(%s %s) = %v, want an error wrapping ErrEndpointRefused", tc.method, tc.endpoint, err)
+			}
+		})
+	}
+}
+
+// TestAllowedRefusesAnInvalidBaseScope pins the scope rule of the base field:
+// a Base that is neither empty nor 40 lowercase hex, and a Base set without a
+// Commit, are refused by the endpoint check.
+func TestAllowedRefusesAnInvalidBaseScope(t *testing.T) {
+	t.Parallel()
+
+	withBase := func(value string) github.Scope {
+		s := testScope()
+		s.Base = value
+
+		return s
+	}
+
+	for _, tc := range []struct {
+		name  string
+		scope github.Scope
+	}{
+		{name: "a base shorter than 40 hex", scope: withBase("0123")},
+		{name: "an uppercase base", scope: withBase(strings.ToUpper(fixtureBaseCommitSHA))},
+		{name: "a 64-hex base", scope: withBase(strings.Repeat("a", 64))},
+		{name: "a base that is no hex", scope: withBase(strings.Repeat("g", 40))},
+		{
+			name:  "a base without a commit",
+			scope: github.Scope{Repository: fixtureRepository, RunID: fixtureRunID, Date: fixtureDate, Base: fixtureBaseCommitSHA},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := github.Allowed(tc.scope, "GET", fixtureMainEndpoint, nil)
+			if !errors.Is(err, github.ErrEndpointRefused) {
+				t.Fatalf("Allowed with %s = %v, want an error wrapping ErrEndpointRefused", tc.name, err)
+			}
+		})
 	}
 }
 

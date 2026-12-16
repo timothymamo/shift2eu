@@ -85,12 +85,15 @@ const (
 	lineGitHubArtifacts      = "GitHub call failed: listing the run's artifacts: see runbook"
 	lineGitHubCommitRuns     = "GitHub call failed: looking up the commit's runs: see runbook"
 	lineGitHubReportBranch   = "GitHub call failed: reading the report's branch: see runbook"
-	lineGitHubAuditedCommit  = "GitHub call failed: reading the audited commit: see runbook"
+	lineGitHubMainHead       = "GitHub call failed: reading main's head: see runbook"
+	lineGitHubAuditedCompare = "GitHub call failed: comparing the audited commit with main's head: see runbook"
+	lineGitHubMainHeadCommit = "GitHub call failed: reading main's head commit: see runbook"
 	lineGitHubBlob           = "GitHub call failed: writing the report's blob: see runbook"
 	lineGitHubTree           = "GitHub call failed: writing the report's tree: see runbook"
 	lineGitHubCommit         = "GitHub call failed: writing the report's commit: see runbook"
-	lineGitHubCompare        = "GitHub call failed: comparing the audited commit with the report's: see runbook"
+	lineGitHubReportCompare  = "GitHub call failed: comparing main's head with the report's: see runbook"
 	lineGitHubRef            = "GitHub call failed: writing the report's branch: see runbook"
+	lineGitHubRefMoved       = "GitHub call failed: writing the report's branch as main moved: see runbook"
 	lineGitHubPull           = "GitHub call failed: opening the report's pull request: see runbook"
 
 	// lineGitHubAlone is the class's line with no check's words: a gh that
@@ -1311,16 +1314,42 @@ func TestGitHubRefusalNamesTheFailedCheck(t *testing.T) {
 			},
 		},
 		{
-			name:   "a failed read of the audited commit",
+			name:   "a failed read of main's head",
 			source: "report.go: PublishReport",
 			class:  publish.ErrGitHub,
-			want:   lineGitHubAuditedCommit,
+			want:   lineGitHubMainHead,
 			code:   8,
 			leaks:  []string{valueMarker},
 			drive: func(t *testing.T) error {
 				t.Helper()
 
-				return reportRefusal(t, fixtureCommitEndpoint)
+				return reportRefusal(t, fixtureMainEndpoint)
+			},
+		},
+		{
+			name:   "a failed comparison of the audited commit with main's head",
+			source: "report.go: PublishReport",
+			class:  publish.ErrGitHub,
+			want:   lineGitHubAuditedCompare,
+			code:   8,
+			leaks:  []string{valueMarker},
+			drive: func(t *testing.T) error {
+				t.Helper()
+
+				return reportRefusal(t, auditedCompareEndpoint())
+			},
+		},
+		{
+			name:   "a failed read of main's head commit",
+			source: "report.go: PublishReport",
+			class:  publish.ErrGitHub,
+			want:   lineGitHubMainHeadCommit,
+			code:   8,
+			leaks:  []string{valueMarker},
+			drive: func(t *testing.T) error {
+				t.Helper()
+
+				return reportRefusal(t, baseCommitEndpoint())
 			},
 		},
 		{
@@ -1363,10 +1392,10 @@ func TestGitHubRefusalNamesTheFailedCheck(t *testing.T) {
 			},
 		},
 		{
-			name:   "a failed comparison of the audited commit with the report's",
+			name:   "a failed comparison of main's head with the report's",
 			source: "report.go: PublishReport",
 			class:  publish.ErrGitHub,
-			want:   lineGitHubCompare,
+			want:   lineGitHubReportCompare,
 			code:   8,
 			leaks:  []string{valueMarker},
 			drive: func(t *testing.T) error {
@@ -1386,6 +1415,19 @@ func TestGitHubRefusalNamesTheFailedCheck(t *testing.T) {
 				t.Helper()
 
 				return reportRefusal(t, fixtureRefsEndpoint)
+			},
+		},
+		{
+			name:   "a failed write of the report's branch as main moved",
+			source: "report.go: PublishReport",
+			class:  publish.ErrGitHub,
+			want:   lineGitHubRefMoved,
+			code:   8,
+			leaks:  []string{valueMarker},
+			drive: func(t *testing.T) error {
+				t.Helper()
+
+				return reportRefusalMainMoved(t)
 			},
 		},
 		{
@@ -1544,10 +1586,32 @@ func reportRefusal(t *testing.T, endpoint string) error {
 	return github.PublishReport(t.Context(), client, fixturePlan(t))
 }
 
-// reportCompareEndpoint is the compare call of the run's report: the audited
-// commit against the commit the report's write answers with.
+// reportCompareEndpoint is the compare call of the run's report: main's head
+// against the commit the report's write answers with.
 func reportCompareEndpoint() string {
-	return fixtureRepoPrefix + "/compare/" + fixtureCommit + "..." + fixtureReportCommitSHA
+	return fixtureRepoPrefix + "/compare/" + fixtureBaseCommitSHA + "..." + fixtureReportCommitSHA
+}
+
+// reportRefusalMainMoved drives PublishReport with a refused ref and a second
+// read of main's head that answers another commit: the race the refusal names.
+func reportRefusalMainMoved(t *testing.T) error {
+	t.Helper()
+
+	routes := make([]Route, 0, len(reportRoutes())+1)
+
+	for _, r := range reportRoutes() {
+		if r.Method == "POST" && r.Endpoint == fixtureRefsEndpoint {
+			r = Route{Method: r.Method, Endpoint: r.Endpoint, Status: 500, Body: map[string]string{"message": valueMarker}}
+		}
+
+		routes = append(routes, r)
+	}
+
+	routes = append(routes, Route{Method: "GET", Endpoint: fixtureMainEndpoint, Status: 200, Body: mainHeadAnswer(fixtureOtherCommitSHA)})
+
+	client := newFixtureClient(t, newFakeGH(t, routes...).Path)
+
+	return github.PublishReport(t.Context(), client, fixturePlan(t))
 }
 
 // runPublish drives a whole publish run over the run's own answers: the result

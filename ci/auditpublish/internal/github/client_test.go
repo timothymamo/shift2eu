@@ -53,6 +53,17 @@ func TestNewClientRefusesAConfigItCannotRunGHWith(t *testing.T) {
 		{name: "a commit that is not 40 hex", refuse: func(c *github.ClientConfig) { c.Scope.Commit = "0123" }},
 		{name: "a 64-hex commit", refuse: func(c *github.ClientConfig) { c.Scope.Commit = strings.Repeat("0", 64) }},
 		{name: "an uppercase commit", refuse: func(c *github.ClientConfig) { c.Scope.Commit = strings.ToUpper(fixtureCommit) }},
+		{name: "a base the caller set", refuse: func(c *github.ClientConfig) { c.Scope.Base = fixtureBaseCommitSHA }},
+		{name: "a base that is not 40 hex", refuse: func(c *github.ClientConfig) { c.Scope.Base = "0123" }},
+		{name: "an uppercase base", refuse: func(c *github.ClientConfig) { c.Scope.Base = strings.ToUpper(fixtureBaseCommitSHA) }},
+		{name: "a 64-hex base", refuse: func(c *github.ClientConfig) { c.Scope.Base = strings.Repeat("a", 64) }},
+		{
+			name: "a base without a commit",
+			refuse: func(c *github.ClientConfig) {
+				c.Scope.Commit = ""
+				c.Scope.Base = fixtureBaseCommitSHA
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -350,12 +361,12 @@ func TestCallRefusesEveryWriteOfAReadOnlyClient(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			if err := github.Allowed(testScope(), tc.method, tc.endpoint, bodyBytes(tc.body)); err != nil {
+			if err := github.Allowed(endpointScope(), tc.method, tc.endpoint, bodyBytes(tc.body)); err != nil {
 				t.Fatalf("Allowed(%s %s) = %v, want no error: the case's request is one the table accepts", tc.method, tc.endpoint, err)
 			}
 
 			fake := newFakeGH(t)
-			client := newReadOnlyClient(t, fake.Path, testScope())
+			client := newReadOnlyClient(t, fake.Path, endpointScope())
 
 			_, err := client.Call(t.Context(), github.Request{Method: tc.method, Endpoint: tc.endpoint, Body: requestBody(t, tc.body)})
 			if !errors.Is(err, github.ErrEndpointRefused) {
@@ -430,7 +441,7 @@ func TestNewArtifactsClientIsReadOnlyByConstruction(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
 
-				if err := github.Allowed(testScope(), tc.method, tc.endpoint, bodyBytes(tc.body)); err != nil {
+				if err := github.Allowed(endpointScope(), tc.method, tc.endpoint, bodyBytes(tc.body)); err != nil {
 					t.Fatalf("Allowed(%s %s) = %v, want no error: the case's request is one the table accepts", tc.method, tc.endpoint, err)
 				}
 
@@ -439,7 +450,7 @@ func TestNewArtifactsClientIsReadOnlyByConstruction(t *testing.T) {
 					GHPath:  fake.Path,
 					Token:   github.NewToken(fixtureToken(t)),
 					TempDir: t.TempDir(),
-					Scope:   testScope(),
+					Scope:   endpointScope(),
 					// The flag the constructor must not depend on.
 					ReadOnly: false,
 				})

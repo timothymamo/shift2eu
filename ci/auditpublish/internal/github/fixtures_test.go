@@ -72,6 +72,7 @@ const (
 	// The Git data API's endpoints of a report publication, and the
 	// attestation listing of an image digest.
 	fixtureBranchEndpoint       = fixtureRepoPrefix + "/git/ref/heads/" + fixtureBranch
+	fixtureMainEndpoint         = fixtureRepoPrefix + "/git/ref/heads/main"
 	fixtureCommitEndpoint       = fixtureRepoPrefix + "/git/commits/" + fixtureCommit
 	fixtureBlobsEndpoint        = fixtureRepoPrefix + "/git/blobs"
 	fixtureTreesEndpoint        = fixtureRepoPrefix + "/git/trees"
@@ -99,6 +100,11 @@ const (
 	// fixtureOtherCommitSHA is a 40-hex run no answer of a report publication
 	// carries: the commit-run check's one lookup.
 	fixtureOtherCommitSHA = "e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0"
+
+	// fixtureBaseCommitSHA is main's head as the publish run reads it: the
+	// report commit's parent and the base tree's commit, distinct from the
+	// audited commit, the tree, the blob and the report commit.
+	fixtureBaseCommitSHA = "f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0"
 )
 
 // fixtureFinding returns one finding of the model's result document: a
