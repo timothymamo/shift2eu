@@ -4307,8 +4307,8 @@ which the container is killed and removed.
     nor each timeout's latency in ending its command, and the first shape, `< 2700`, ended at 2699
     seconds with no slack at all where the old 25-minute loop budget had 180 (review round 2 of issue
     #1016, the auditor's L1). *(Since issue #1029 a share that no longer fits is first shortened to
-    the time left while at least 300 seconds remain, "The shortening" below, so the gate stops only a
-    target below the floor; the worst case is unchanged.)* The staging before the loop is at most 1110 seconds (the pull 5
+    the time left while at least 300 seconds remain, "The shortening" below, so the gate stops a target
+    only when `left` is below the 300-second floor and the share does not fit; the worst case is unchanged.)* The staging before the loop is at most 1110 seconds (the pull 5
     minutes, the tree's extraction 2, the staging container's create 2, the tree's copy 2, the module
     cache's copy 5, the commit 2 and its removal 30 seconds). With four targets of 375 seconds the
     gate starts a target while `SECONDS` is below 1784: a round whose every timeout fires takes 795
@@ -4464,8 +4464,13 @@ which the container is killed and removed.
     `fuzzing tool-failed` too: the recording step's own condition still holds after that failure, so it
     runs. **Partial runs:** when the fuzz step stops after some targets ran, `fuzzing tool-failed` is
     still written, but the `.exit` files and crash inputs of the targets that ran still count, and the
-    model triages those crashes as row 13; only a target without an `.exit` file under
-    `fuzzing/targets` did not run. `check.AuditWorkflow` takes
+    model triages those crashes as row 13; a target without an `.exit` file under
+    `fuzzing/targets` did not run, and neither did one whose `docker start` failed: the script writes
+    `<n>-<name>.exit` for every target that reached `docker start`, so a target that never started
+    has an `.exit` file too, but its `<n>-<name>.state` holds the StartedAt `0001-01-01T00:00:00Z`
+    and the limits hold `fuzzing: <pkg> <name>: docker start failed with exit <rc>`; the triager
+    treats it as not run despite its `.exit` file (the recording step's limits line, which is pinned,
+    leaves that nuance to the triage). `check.AuditWorkflow` takes
     `if:` as a step key and holds each step's `if:` to its spec exactly: the cancelled guard on each
     step after the fuzz step, the recording step's combined condition, and no `if:` on any other step,
     since an `if:` could skip a check; it allows `continue-on-error: true` on exactly the fuzz step and
@@ -4490,11 +4495,14 @@ which the container is killed and removed.
     in the limits. One rule for every N, not only N = 1: the gate still bounds the worst case, since a
     shortened share passes it, and for N of 5 or more the share is already the floor, so the gate
     only ever skips those. A share that fits to the exact second is still cut by one second: that
-    second is the margin, so the share never races the gate should `SECONDS` tick before it (with
-    N = 1 a 1500-second share runs whole while `SECONDS` is at most 657, is shortened to 1499 at 658
-    and to 1498 at 659). A share is skipped only when `left` is under the 300-second floor and the
-    share does not fit: at `SECONDS` = 1858 (`left` = 299) a 1500-second share is skipped, while a
-    300-second share (N of 5 or more) still runs whole. *(Review round 4 of issue #1029 kept
+    second is the margin, so a shortened share does not race the gate should `SECONDS` tick before it
+    (with N = 1 a 1500-second share runs whole while `SECONDS` is at most 657, is shortened to 1499
+    at 658 and to 1498 at 659). The margin exists only while `left` is at least 300: the floor is never
+    lowered for it. A share is skipped only when `left` is under the 300-second floor and the share
+    does not fit: at `SECONDS` = 1858 (`left` = 299) a 1500-second share is skipped, and a
+    300-second share (N of 5 or more) fits to the exact second with no margin, so it runs whole only
+    if `SECONDS` has not ticked by the gate; if it has, the gate stops it (`fuzzing: the step's 45
+    minutes ran out before <pkg> <name>`). *(Review round 4 of issue #1029 kept
     `secs > left`: round 3's `secs > left + 1` let a share that fits to the exact second through
     unshortened, and a tick of `SECONDS` before the gate then gated it out entirely.)*
     `check.AuditWorkflow` allows exactly these five lines, whole and right before the gate (their

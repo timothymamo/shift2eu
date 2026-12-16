@@ -4278,11 +4278,19 @@ func (a *auditReader) condition(s auditParsedStep, path string, want *auditStep)
 		cond = want.cond
 	}
 
+	// The reason follows the condition: the recording step runs after a
+	// failure before the fuzz step too, the rest of the tail only under the
+	// narrowed guard.
+	reason := "every step after the recording step runs unless the run is cancelled, never on always(), and only while the job has not failed or the fuzz step's outcome is failure (issue #1028, ADR 0040)"
+	if cond == auditFuzzRecordIf {
+		reason = "the recording step runs unless the run is cancelled, never on always(), whenever the fuzz step did not succeed, also when a failure before it skipped it (issue #1028, ADR 0040)"
+	}
+
 	switch {
 	case cond != "" && !ok:
-		a.r.fail("%s has no if:, want if: %s: every step after the fuzz step runs unless the run is cancelled, and only while the job has not failed or the fuzz step's outcome is failure (issue #1028, ADR 0040)", path, cond)
+		a.r.fail("%s has no if:, want if: %s: %s", path, cond, reason)
 	case cond != "":
-		a.exact(e, path+": if", cond, ": every step after the fuzz step runs unless the run is cancelled, never on always(), and only while the job has not failed or the fuzz step's outcome is failure (issue #1028, ADR 0040)")
+		a.exact(e, path+": if", cond, ": "+reason)
 	case ok:
 		a.r.fail("line %d: %s holds an if:, which only the steps after the fuzz step hold, each its pinned condition: any other step runs while the job has not failed (issue #1028, ADR 0040)", e.Num, path)
 	}

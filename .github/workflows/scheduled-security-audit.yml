@@ -45,9 +45,11 @@ jobs:
     # GitHub ends a job at 360 minutes. The job's own timeout is the ceiling the run's steps stay under:
     # their timeout-minutes add up to 354, and with the job's 5 minutes of set-up and post steps they stay
     # within its 359 (test/architecture holds the sum), so a step's own timeout always fires before the
-    # job's. A step's timeout firing fails the job, and every later step is skipped, the guarded ones
-    # after the fuzz step included (below), but for the fuzz step's record: that is why every step a check could hang runs that check under a timeout of its own
-    # that records it "not run", and why no step lets its own timeouts reach its own timeout-minutes.
+    # job's. A step's timeout firing (the fuzz step's excepted, below) fails the job, and the later steps
+    # without a guard are skipped; the recording step runs unless the run is cancelled, and the narrowed
+    # guard runs the rest of the tail only while the job has not failed or the fuzz step's outcome is
+    # failure. That is why every step a check could hang runs that check under a timeout of its own that
+    # records it "not run", and why no step lets its own timeouts reach its own timeout-minutes.
     # The fuzz step is the one check step that holds continue-on-error (issue #1028): its loop's time gate
     # keeps it under its 45 minutes, but should it still not finish, its timeout or failure fails that
     # step alone, not the job, so the model job, which needs this one to succeed, still runs on what the
@@ -1111,11 +1113,14 @@ jobs:
       # minutes, a margin for what no timeout counts. A full share that no longer fits is shortened to the
       # time left (issue #1029), left = 2157 - SECONDS, the whole seconds that still pass the gate with a
       # second of margin, while at least the 300-second floor remains, with a "shortened to <left> s of
-      # <secs> s (time gate)" limits line; only a target below the floor is stopped by the gate, a limits
-      # line. Its docker start runs under timeout -s KILL, so SIGKILL ends the CLI at the deadline and the
-      # kill stops the container. Should the step still not finish, continue-on-error keeps its failure
-      # from failing the job (issue #1028): the next step records fuzzing as not run, the steps after it
-      # run unless the run is cancelled or an earlier step failed, and the model job still runs. The
+      # <secs> s (time gate)" limits line; only when left is below the 300-second floor and the share does
+      # not fit is the target not reached, a limits line. Its docker start runs under timeout -s KILL, so
+      # SIGKILL ends the CLI at the deadline and the kill stops the container. Should the step still not
+      # finish, continue-on-error keeps its failure from failing the job (issue #1028): the next step
+      # records fuzzing as not run; the steps after it run unless the run is cancelled and only while the
+      # job has not failed or the fuzz step's outcome is failure (a failure before the fuzz step skips
+      # them; once the fuzz step failed they still run, and a failed job keeps the model job from
+      # consuming the ciphertext); the model job runs when the checks job succeeds. The
       # summary line states the planned share (1500 / min(N, 5), planned_secs) and each target's served
       # seconds, which a shortened target's line shows below that share.
       # The records (issue #1016): a target's outcome comes from the container's state, read by docker
@@ -1342,8 +1347,9 @@ jobs:
             # = 2639 - 1 - 480 - 1 - SECONDS: one second below the largest whole seconds that pass the gate,
             # so the share still passes should SECONDS tick before the gate reads it, while left is at least
             # the 300-second floor, and named in the limits. A share that fits to the exact second is still
-            # cut by that one second (1500 to 1499 at SECONDS 658): the second is the margin. Only a target below the floor is not reached: it is recorded, and gated_out
-            # marks that the gate stopped one. planned_secs keeps the plan's share for the summary line.
+            # cut by that one second (1500 to 1499 at SECONDS 658): the second is the margin. Only when
+            # left is below the 300-second floor and the share does not fit is the target not reached: it
+            # is recorded, and gated_out marks that the gate stopped one. planned_secs keeps the plan's share for the summary line.
             planned_secs="${secs}"
             # shellcheck disable=SC2004 # SECONDS is read as ${SECONDS}, the one spelling the gate's check takes as a plain read (issue #1029)
             left=$((2157 - ${SECONDS}))
