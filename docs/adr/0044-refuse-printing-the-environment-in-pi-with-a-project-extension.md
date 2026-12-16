@@ -3060,9 +3060,13 @@ overflow, below) are appended to each list.
     `function \`+newline+`f(` and `function ff\`+newline+`ff(` are `time(`, `if(`, `function f(` and
     `function ffff(`, which open a command; the anchor cannot read every word a continuation splits, so a `(`
     within 512 characters after one (none of them a newline, `;`, `&`, `|`, `(`, `)`, `<`, `>` or a backtick)
-    anchors whatever word precedes it, and a continuation followed by more than 512 such characters is refused
-    by the continuation overflow below, whatever follows, so a `(` after a continuation is caught at any
-    distance. Awk's `length($0)` and the regex's `^(` hold no continuation
+    anchors whatever word precedes it, and a continuation followed by 513 or more such characters in one
+    unbroken run is refused by the continuation overflow below, whatever follows. The two do not cover every
+    distance: a run that one of the excluded characters splits falls outside both, so
+    `function \`+newline+`<257 a>;<257 a>($'\x65nv')` is neither anchored nor refused. The shapes of that kind
+    checked for this amendment are bash syntax errors or define a name bash rejects, so they run nothing; a
+    `(` after a continuation is caught within the arm's 512 characters, or by the overflow's unbroken run,
+    not at any distance. Awk's `length($0)` and the regex's `^(` hold no continuation
     and are text, not a subshell. A subshell, a function body still open a command: `({env,})`, `x; ($'env')`,
     `f() ({env,})`, `function f ({env,})` and `coproc c ({env,})` stay refused. The name class names bash's
     blanks rather than `\s`: JavaScript's `\s`, which the extension runs, is wider than bash's blanks (it also
@@ -3118,7 +3122,8 @@ the end follows (`rg -n "make test\." f`, `make test GOFLAGS='-run x'`). The rev
 of the earlier rounds for the `$'` and brace arms stay: a closed ANSI-C or locale quote, or a brace expansion, in a
 command word is still refused (`x$'\t'y` as a command). For both roles, an unbroken `coproc` or `function` name
 of more than 512 characters is refused whatever follows it and wherever it stands, text included
-(`grep -n "function <520 a>" f`, `echo "coproc <520 a>"`; `grep -n "function foo" f` and
+(`grep -n "function <520 a>" f`, `echo "coproc <520 a>"`, where `<520 a>` is placeholder notation for a name of
+520 `a` characters written out, not the literal text; `grep -n "function foo" f` and
 `rg -n "function handleClick" src/` stay allowed), a `(` within 512 characters after a backslash-newline on the
 same logical line is read as opening a command whatever word stands before it, and a backslash-newline followed by
 more than 512 characters with no newline, `;`, `&`, `|`, `(`, `)`, `<`, `>` or backtick is refused whatever
