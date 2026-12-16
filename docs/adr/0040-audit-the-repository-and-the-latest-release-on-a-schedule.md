@@ -4426,29 +4426,34 @@ which the container is killed and removed.
     residual risk, not chased further in issue #1016. *Amended 2026-12-16 (issue #1028):* a fuzz step
     that does not finish no longer skips the checks job's last steps. Until then a fuzz step that still
     reached its 45 minutes failed the job, and every later step was skipped, the encrypt and upload
-    steps included, so no row's results left the job, not only fuzzing's. The fuzz step now has `id: fuzz`, and every
-    step of the checks job after it holds an `if:` with the cancelled guard: the mint of the secrets
-    reader's token, the supply-chain reads, the encrypt and the upload hold `if: ${{ !cancelled() }}`,
-    so they run after a fuzz step that failed or timed out and still stop on a cancelled run (never
-    `always()`, which would run them on a cancelled run too). A new step right after the fuzz step,
-    "Record fuzzing not run" (`timeout-minutes: 1`), runs on
-    `${{ !cancelled() && steps.fuzz.outcome != 'success' }}` with `FUZZ_OUTCOME: ${{ steps.fuzz.outcome }}`:
-    unless `not-run.txt` already holds a `^fuzzing ` line (the fuzz step's own record), it appends
-    `fuzzing timed-out` when the outcome is `timed_out` and `fuzzing tool-failed` otherwise, so a fuzz
-    step that did not finish is a check not run, never a check that is clean. GitHub documents a step's
-    outcome as `success`, `failure`, `cancelled` or `skipped`, and the runner marks a step its
-    `timeout-minutes` ended as `failure`, so a fuzz step that times out is, as far as the runner's
-    outcome shows, recorded `fuzzing tool-failed`: the first run that meets it says which. A fuzz step
-    that an earlier step's failure skipped is recorded `fuzzing tool-failed` too. The failed step still
-    fails the checks job, so the model job, which `needs: checks` and holds no status condition of its
-    own, does not run, and the run still publishes no report: the ciphertext is uploaded, but nothing
-    reads it. Letting the model job run on it needs either `continue-on-error: true` on the fuzz step
-    (its outcome stays `failure`, its conclusion and the job's become `success`) or a status condition
-    on the model job, which this amendment does not take. `check.AuditWorkflow` takes `if:` as a step key and holds each step's `if:` to
-    its spec exactly: the cancelled guard on each step after the fuzz step, the recording step's
-    combined condition, and no `if:` on any other step, since an `if:` could skip a check; the
-    recording step is in the closed step list between row 14 and the mint, with its timeout, its one
-    `env:` name and its script pinned line by line; and the fuzz step's `id` is `fuzz`. The steps then
+    steps included, so no row's results left the job, not only fuzzing's, and the model job, which
+    `needs: checks`, did not run. The fuzz step now has `id: fuzz` and `continue-on-error: true`: a fuzz
+    step that fails or reaches its 45 minutes fails that step alone (its outcome stays `failure`, its
+    conclusion and the job's become `success`), so the checks job succeeds and the model job runs on
+    what every other row found, with fuzzing recorded as not run. It is the second step that holds
+    `continue-on-error`, after the secrets reader's token step; every other step's failure still ends
+    the job. Every step of the checks job after it also holds an `if:` with the cancelled guard: the
+    mint of the secrets reader's token, the supply-chain reads, the encrypt and the upload hold
+    `if: ${{ !cancelled() }}`, so they run after a fuzz step that failed or timed out and still stop on
+    a cancelled run (never `always()`, which would run them on a cancelled run too); with
+    `continue-on-error` the guards are defence in depth, kept so a later loss of it does not skip the
+    upload. A new step right after the fuzz step, "Record fuzzing not run" (`timeout-minutes: 1`, no
+    `env:`), runs on `${{ !cancelled() && steps.fuzz.outcome != 'success' }}`: unless `not-run.txt`
+    already holds a `^fuzzing ` line (the fuzz step's own record), it appends `fuzzing tool-failed` to
+    `not-run.txt` and `fuzzing: the fuzz step did not finish (it failed or ran past its 45 minutes)` to
+    `limits.txt`, so a fuzz step that did not finish is a check not run, never a check that is clean,
+    and the limits say why. GitHub documents a step's outcome as `success`, `failure`, `cancelled` or
+    `skipped`, and the runner marks a step its `timeout-minutes` ended as `failure`, so the outcome
+    cannot tell a timeout from a failure: the step records both as `fuzzing tool-failed` and the limits
+    line names both. The fuzz script's own `fuzzing timed-out` (the gate stopped every target, or a
+    staging timed out) is unchanged, and the recording step then writes nothing. A fuzz step that an
+    earlier step's failure skipped is recorded `fuzzing tool-failed` too. `check.AuditWorkflow` takes
+    `if:` as a step key and holds each step's `if:` to its spec exactly: the cancelled guard on each
+    step after the fuzz step, the recording step's combined condition, and no `if:` on any other step,
+    since an `if:` could skip a check; it allows `continue-on-error: true` on exactly the fuzz step and
+    the secrets reader's token step; the recording step is in the closed step list between row 14 and
+    the mint, with its timeout, no `env:` and its script pinned line by line; and the fuzz step's `id`
+    is `fuzz`. The steps then
     add up to 354 minutes, and the checks job's `timeout-minutes` is 359 (5 minutes of set-up and post
     steps, 1 below GitHub's 360). The fuzz step's 45 minutes, its 25-minute budget and its sandbox are
     unchanged.
@@ -4457,9 +4462,10 @@ which the container is killed and removed.
     (N = 1, 1500 seconds) the gate started it only while `SECONDS` was below 659, so a staging of 659
     seconds or more, though under its own timeouts, skipped the only target and the run recorded
     fuzzing as not run. Right before the gate, the loop now computes
-    `left=$((2158 - ${SECONDS}))`, the largest whole seconds that still pass it
-    (`2640 - 1 - 480 - 1 - SECONDS`, since the gate passes while `SECONDS + 1 + secs + 480 < 2640`),
-    and when `left` is at least the 300-second floor and the target's share is more, it sets
+    `left=$((2157 - ${SECONDS}))`, the whole seconds that still pass it with one second of margin
+    (`2640 - 1 - 480 - 1 - 1 - SECONDS`: the gate passes while `SECONDS + 1 + secs + 480 < 2640`, so
+    `2158 - SECONDS` is the largest, and the margin keeps a shortened share passing should `SECONDS`
+    tick between the shortening and the gate), and when `left` is at least the 300-second floor and the target's share is more, it sets
     `secs="${left}"` and writes `fuzzing: <pkg> <name> shortened to <left> s of <secs> s (time gate)`
     in the limits. One rule for every N, not only N = 1: the gate still bounds the worst case, since a
     shortened share passes it, and for N of 5 or more the share is already the floor, so the gate
@@ -4472,7 +4478,8 @@ which the container is killed and removed.
     shortened to <left> s of <secs> s (time gate)`, issue #1029), one per target the gate stops
     (`fuzzing: the step's 45 minutes ran out before <pkg> <name>`), and one that states the share and
     names every target that ran with its seconds. Fuzzing is recorded as not run only when no target
-    ran (or, since issue #1028, by the recording step when the fuzz step did not finish): `fuzzing timed-out` when the
+    ran (or, since issue #1028, as `fuzzing tool-failed` by the recording step when the fuzz step did
+    not finish, with its own limits line): `fuzzing timed-out` when the
     time gate stopped a target (the gate's branch sets `gated_out=1`, `gated_out=0` before the loop)
     and no tool failed (`tool_failed=0` before the loop, set to 1 by a failed create or a container
     whose state's `StartedAt` is the zero time), since the step's time ran out, and `fuzzing
@@ -6041,7 +6048,7 @@ App credential.
 
 `check.AuditWorkflow` holds all of it: the step in the closed list between row 14 and row 15, its `id`,
 its timeout, its two `with:` reads and exact pair of permissions (a missing one, another one, another
-value or another case refused), `continue-on-error` on that step alone and only as `true`, the publish
+value or another case refused), `continue-on-error` on that step alone (and, since issue #1028, the fuzz step) and only as `true`, the publish
 mint's `id: app` and still no `permission-*` input there, the key, client ID and token output each read
 in its one place, the supply-chain step's four `env:` names, `read_names`'s guard as the function's
 first lines and its call after them, the three names reads through it and their old `read_api` forms

@@ -80,11 +80,14 @@ type auditStep struct {
 	// id, when not "", is the step's id:, exactly: the name another step reads
 	// its outputs by (issue #1000).
 	id string
-	// continueOnError is the one step that holds continue-on-error: true, the
-	// secrets reader's token step, whose failed mint must not end the job
-	// (issue #1000, ADR 0040's amendment); every other step holds no
-	// continue-on-error.
+	// continueOnError marks the two steps that hold continue-on-error: true:
+	// the secrets reader's token step, whose failed mint must not end the job
+	// (issue #1000, ADR 0040's amendment), and the fuzz step, whose timeout
+	// must not fail the checks job, so the model job still runs (issue #1028).
+	// continueWhy says why, for the message when it is missing. Every other
+	// step holds no continue-on-error.
 	continueOnError bool
+	continueWhy     string
 	// cond, when not "", is the step's if:, exactly; a step whose cond is ""
 	// holds no if:. Every step of the checks job after the fuzz step holds the
 	// cancelled guard, auditNotCancelled, alone or combined with its own
@@ -723,9 +726,11 @@ var (
 	// round 2, E).
 	anyCurl = command(`(?m)(?:^|[\s;&|(/"'])curl(?:$|[\s;&|)"'])`, `curl: the supply-chain reads step reads through gh api alone, agent-ci's file included (issue #1000)`)
 	// fuzzRecordScript is the recording step's whole script, line by line
-	// (issue #1028): fuzzing timed-out on a timed_out outcome, tool-failed on
-	// any other, and nothing when the fuzz step already wrote a fuzzing line,
-	// so not-run.txt names the check once.
+	// (issue #1028): fuzzing tool-failed, with a limits line saying the fuzz
+	// step did not finish, and nothing when the fuzz step already wrote a
+	// fuzzing line, so not-run.txt names the check once. A step's outcome is
+	// only success, failure, cancelled or skipped, so a timeout cannot be told
+	// from a failure: the limits line names both.
 	fuzzRecordScript = []string{
 		`set -euo pipefail`,
 		`results="${RUNNER_TEMP}/results"`,
@@ -733,11 +738,8 @@ var (
 		`  echo "finished"`,
 		`  exit 0`,
 		`fi`,
-		`if [ "${FUZZ_OUTCOME}" = "timed_out" ]; then`,
-		`  echo "fuzzing timed-out" >> "${results}/not-run.txt"`,
-		`else`,
-		`  echo "fuzzing tool-failed" >> "${results}/not-run.txt"`,
-		`fi`,
+		`echo "fuzzing tool-failed" >> "${results}/not-run.txt"`,
+		`echo "fuzzing: the fuzz step did not finish (it failed or ran past its 45 minutes)" >> "${results}/limits.txt"`,
 		`echo "finished"`,
 	}
 	// supplyChainScript is row 15's whole script, line by line (review round
@@ -2221,6 +2223,12 @@ var auditJobs = []auditJob{
 				// Its id is the name the recording step reads its outcome by
 				// (issue #1028).
 				id: auditFuzzID,
+				// A fuzz step that did not finish fails its own step, not the
+				// job: the steps after it record it and still encrypt and upload
+				// the results, and the model job, which needs this job to
+				// succeed, still runs (issue #1028).
+				continueOnError: true,
+				continueWhy:     "a fuzz step that did not finish must not fail the checks job, so its results are uploaded and the model job still runs (issue #1028)",
 				// Its staging reads the tree, the module cache and the Go image
 				// (review round I of PR 5c, M2): bounded like row 13's, and its
 				// loop stopped by a budget. Its script is pinned verbatim, comments
@@ -2253,12 +2261,10 @@ var auditJobs = []auditJob{
 			// the step's outcome alone. From here on every step runs unless
 			// the run is cancelled (cond).
 			{
-				name:     "Record fuzzing not run",
-				minutes:  1,
-				cond:     auditFuzzRecordIf,
-				env:      []auditRead{{key: "FUZZ_OUTCOME", value: "${{ steps." + auditFuzzID + ".outcome }}"}},
-				envNames: []string{"FUZZ_OUTCOME"},
-				script:   fuzzRecordScript,
+				name:    "Record fuzzing not run",
+				minutes: 1,
+				cond:    auditFuzzRecordIf,
+				script:  fuzzRecordScript,
 			},
 			// Row 15's secret and environment names (issue #1000, ADR 0040's
 			// amendment): the secrets reader App's token, minted last before
@@ -2270,6 +2276,7 @@ var auditJobs = []auditJob{
 				id:              "secrets-reader",
 				minutes:         2,
 				continueOnError: true,
+				continueWhy:     "a failed mint of the secrets reader's token must not end the job; the names reads are then recorded not run (read refused) (issue #1000)",
 				cond:            auditNotCancelled,
 				uses:            auditAppToken,
 				with: []auditRead{
@@ -4267,20 +4274,21 @@ func (a *auditReader) condition(s auditParsedStep, path string, want *auditStep)
 	}
 }
 
-// continueOnError refuses continue-on-error on every step but the one whose
-// spec holds it, the secrets reader's token step, which must hold exactly
-// continue-on-error: true: a failed mint there must not end the job, and a
-// failure anywhere else must (issue #1000, ADR 0040's amendment).
+// continueOnError refuses continue-on-error on every step but the two whose
+// spec holds it, the secrets reader's token step and the fuzz step, which must
+// each hold exactly continue-on-error: true: a failed mint or a fuzz step that
+// did not finish must not end the job, and a failure anywhere else must
+// (issues #1000 and #1028, ADR 0040's amendment).
 func (a *auditReader) continueOnError(s auditParsedStep, path string, want *auditStep) {
 	e, ok := s.keys["continue-on-error"]
 
 	switch {
 	case want != nil && want.continueOnError && !ok:
-		a.r.fail("%s has no continue-on-error: true: a failed mint of the secrets reader's token must not end the job; the names reads are then recorded not run (read refused) (issue #1000)", path)
+		a.r.fail("%s has no continue-on-error: true: %s", path, want.continueWhy)
 	case want != nil && want.continueOnError:
-		a.exact(e, path+": continue-on-error", "true", ": a failed mint of the secrets reader's token must not end the job (issue #1000)")
+		a.exact(e, path+": continue-on-error", "true", ": "+want.continueWhy)
 	case ok:
-		a.r.fail("line %d: %s holds continue-on-error, which only the secrets reader's token step holds: a failure of any other step ends the job (issue #1000)", e.Num, path)
+		a.r.fail("line %d: %s holds continue-on-error, which only the secrets reader's token step and the fuzz step hold: a failure of any other step ends the job (issues #1000 and #1028)", e.Num, path)
 	}
 }
 
@@ -5998,16 +6006,18 @@ func (a *auditReader) gate(body []string, path, header string) (timeGate, bool) 
 const auditShortenFloor = 300
 
 // shortenLines returns the shortening that may stand right before g, trimmed
-// (issue #1029): a share that no longer fits is lowered to the largest whole
-// seconds that still pass the gate, limit - 2 - reserve - SECONDS (the gate
-// passes while SECONDS + 1 + v + reserve < limit), only while that is at least
+// (issue #1029): a share that no longer fits is lowered to the whole seconds
+// that still pass the gate with one second of margin, limit - 3 - reserve -
+// SECONDS (the gate passes while SECONDS + 1 + v + reserve < limit, so
+// limit - 2 - reserve - SECONDS is the largest; the margin keeps it passing
+// should SECONDS tick between the two reads), only while that is at least
 // the floor and below the share, with a limits line naming both. Its number
 // comes from the gate itself, so a gate that moves takes the shortening with
 // it. Its fourth line, the one write to the variable, is the one the body may
 // hold.
 func shortenLines(g timeGate) []string {
 	return []string{
-		fmt.Sprintf(`left=$((%d - ${SECONDS}))`, g.limit-2-g.reserve),
+		fmt.Sprintf(`left=$((%d - ${SECONDS}))`, g.limit-3-g.reserve),
 		fmt.Sprintf(`if [ "${left}" -ge %d ] && [ "${%s}" -gt "${left}" ]; then`, auditShortenFloor, g.v),
 		fmt.Sprintf(`echo "fuzzing: ${pkg} ${name} shortened to ${left} s of ${%s} s (time gate)" >> "${results}/limits.txt"`, g.v),
 		fmt.Sprintf(`%s="${left}"`, g.v),
