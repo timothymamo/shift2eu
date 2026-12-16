@@ -3161,9 +3161,12 @@ overflow, the re-parse pattern and its overflow, below) are appended to each lis
   `shell=True`), a call name split from its parenthesis, or `qx` from its delimiter, by more than eight
   blanks, and a backslash-newline inside the name (`sys\`+newline+`tem(`); a line
   continuation before the `-c` (`bash \`+newline+`-c "..."`), whose `-` the arm's leading blank does not reach,
-  allowed before this branch too; a `-c` cluster longer than the arm's bounds, seven or more letters before
-  the `c` or six or more after it (the shortest of each, checked in node: `bash -abefhkmc "..."` and
-  `bash -cbefhkm "..."`, while `bash -abefhkc` and `bash -cbefhk` are read); a backslash-newline inside
+  allowed before this branch too; a bare `-c` cluster (no quote or backslash in it) longer than the first
+  arm's bounds, seven or more letters before the `c` or six or more after it (the shortest of each, checked in
+  node: `bash -abefhkmc "..."` and `bash -cbefhkm "..."`, while `bash -abefhkc` and `bash -cbefhk` are read);
+  a quoted or escaped cluster is read by the second arm up to twelve characters before the `c`
+  (`bash '-abefhkmc' "$' x"` is refused) but, like the bare one, not at six or more after it, its closing quote
+  counted (`bash '-cbefhkm' "$' x"` and `bash '-abefhkmnoprstc' "$' x"` are allowed, checked in node); a backslash-newline inside
   the cluster (`bash -\`+newline+`c "..."`), allowed by acbabc79 too; and `declare -a "x=(...)"`, which expands its quoted value again. Every one of
   them was reachable without the `$'` prefix before this branch, as the quote-split
   open form (a command word split by quotes, `e''nv`, the Open forms' accepted row above; acbabc79 allows its
