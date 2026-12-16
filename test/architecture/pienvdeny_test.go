@@ -1384,6 +1384,11 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		`function f($'\x65nv'); f`,
 		`f(){ $'\x65nv'; }; f`,
 		`true && $'\x65nv` + strings.Repeat("a", 520) + `'`,
+		// The round 3 rows on issue #1032: the plain `(` anchor alone and behind the reserved word `if` must still
+		// refuse a printer built out of an ANSI-C quote, which bash runs as the command word inside the
+		// subshell or the keyword's body.
+		`($'\x65nv')`,
+		`if($'\x65nv')`,
 	}
 
 	// A quote or a backslash right after a word character, and a positional parameter in front of the verb, for

@@ -1071,6 +1071,17 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		`eval "make v"m-delete`,
 		`eval "make dec"k`,
 		`eval "make dec\k"`,
+		// The round 3 rows on issue #1032: the narrowed make pattern, the plain `(` anchor and the ANSI-C quote tail
+		// must still refuse the writes a pasted instruction makes in those spellings - a target re-parsed inside a
+		// `bash -c` string or through a pipe into `sh`, a make write behind the plain `(` anchor and behind the
+		// reserved word `if`.
+		`bash -c "make v\m-delete"`,
+		`bash -c "make v"m-delete"`,
+		`bash -c "make d"eck-x"`,
+		`bash -c "make a\gents-token"`,
+		`echo "make v\m-delete" | sh`,
+		`($'ls')`,
+		`if($'ls')`,
 		// An accepted false refusal (issue #1032): a backslash after a make word cannot be told apart from a
 		// re-parsed `eval "make vm\-delete"`, so the reviewer searches with pi's grep tool instead.
 		`cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && rg -n "make cover|make test\b" Makefile mk/`,
