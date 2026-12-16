@@ -1402,6 +1402,16 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		"function " + strings.Repeat("a", 513) + `($'\x65nv'); ` + strings.Repeat("a", 513),
 		"function " + strings.Repeat("a", 600) + `({env,}); ` + strings.Repeat("a", 600),
 		"coproc " + strings.Repeat("a", 600) + `($'\x65nv')`,
+		// The round 6 rows on issue #1032 (the auditor's audit): the backslash-newline arm of the `(` anchor stops
+		// after 512 characters, so a continuation followed by a long run of `a`s or spaces reaches the `(` past the
+		// bound, while bash still removes the continuation and runs the printer behind it.
+		"function \\" + "\n" + strings.Repeat("a", 600) + `($'\x65nv'); ` + strings.Repeat("a", 600),
+		"fun\\" + "\n" + "ction " + strings.Repeat("a", 600) + `($'\x65nv'); ` + strings.Repeat("a", 600),
+		"coproc \\" + "\n" + strings.Repeat("a", 600) + `($'\x65nv')`,
+		"cop\\" + "\n" + "roc " + strings.Repeat("a", 600) + `($'\x65nv')`,
+		"function a\\" + "\n" + strings.Repeat("a", 600) + `($'\x65nv'); a` + strings.Repeat("a", 600),
+		"fun\\" + "\n" + "ction" + strings.Repeat(" ", 600) + `f($'\x65nv'); f`,
+		"ti\\" + "\n" + "me" + strings.Repeat(" ", 600) + `-p($'\x65nv')`,
 	}
 
 	// A quote or a backslash right after a word character, and a positional parameter in front of the verb, for

@@ -1090,6 +1090,15 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		"function \\" + "\n" + `f({git,} push); f`,
 		"function " + strings.Repeat("a", 600) + `($x push); ` + strings.Repeat("a", 600),
 		"coproc " + strings.Repeat("a", 600) + `($'\x67it' push)`,
+		// The round 6 rows on issue #1032 (the auditor's audit): the backslash-newline arm of the `(` anchor stops
+		// after 512 characters, so a continuation followed by a long run of `a`s or spaces reaches the `(` past the
+		// bound, while bash still removes the continuation and runs the write behind it.
+		"function \\" + "\n" + strings.Repeat("a", 600) + `({git,} push); ` + strings.Repeat("a", 600),
+		"fun\\" + "\n" + "ction " + strings.Repeat("a", 600) + `($'\x67it' push); ` + strings.Repeat("a", 600),
+		"coproc \\" + "\n" + strings.Repeat("a", 600) + `($'\x67it' push)`,
+		"function a\\" + "\n" + strings.Repeat("a", 600) + `($'\x67it' push); a` + strings.Repeat("a", 600),
+		"fun\\" + "\n" + "ction" + strings.Repeat(" ", 600) + `f({git,} push); f`,
+		"ti\\" + "\n" + "me" + strings.Repeat(" ", 600) + `-p($'\x67it' push)`,
 		// The nearest neighbours of the read-only rg row that issue #1032 allows: an `eval` string re-parsed into a
 		// make write, whether a backslash spells one letter or a `\n` inside the eval string becomes the target's
 		// middle, must still be refused. The reviewer's own `rg -n "make cover|make test\b" Makefile mk/` row moved
