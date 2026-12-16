@@ -3921,7 +3921,7 @@ last; from 2026-12-11, issue #634, it asked for `contents`, `pull-requests`, `is
 the end of this record and its note); the publish step alone
 holds the App's token and `AUDIT_FINGERPRINT_KEY`.
 
-**Time budget:** checks 180 minutes (340 since review round D of PR 5c, 355 since round E, below, 358 since issue #944's self-test took the scan's 8 minutes), model 210 (120 until issue #836, 198 until issue #847, 205 until issue #863; its model step 90, around the preflight's 10-minute and
+**Time budget:** checks 180 minutes (340 since review round D of PR 5c, 355 since round E, below, 358 since issue #944's self-test took the scan's 8 minutes, 359 since issue #1028's 1-minute recording step), model 210 (120 until issue #836, 198 until issue #847, 205 until issue #863; its model step 90, around the preflight's 10-minute and
 the audit's 40-minute deadlines), publish 90 (30 until issue #847); every step has its own `timeout-minutes`. *Amended
 2026-12-02 (issue #836):* the model job's steps' own timeouts add up to 193 minutes, past its 120, so
 the job's limit, not a step's, could end a step still within its own and skip every later step, the
@@ -4306,7 +4306,9 @@ which the container is killed and removed.
     step's timeouts, never its commands outside one (the discovery, `go env`, `fuzz_plan`, the echoes)
     nor each timeout's latency in ending its command, and the first shape, `< 2700`, ended at 2699
     seconds with no slack at all where the old 25-minute loop budget had 180 (review round 2 of issue
-    #1016, the auditor's L1). The staging before the loop is at most 1110 seconds (the pull 5
+    #1016, the auditor's L1). *(Since issue #1029 a share that no longer fits is first shortened to
+    the time left while at least 300 seconds remain, "The shortening" below, so the gate stops only a
+    target below the floor; the worst case is unchanged.)* The staging before the loop is at most 1110 seconds (the pull 5
     minutes, the tree's extraction 2, the staging container's create 2, the tree's copy 2, the module
     cache's copy 5, the commit 2 and its removal 30 seconds). With four targets of 375 seconds the
     gate starts a target while `SECONDS` is below 1784: a round whose every timeout fires takes 795
@@ -4421,16 +4423,56 @@ which the container is killed and removed.
     `${goroot}/bin`, which the "Download the pinned tools and verify their checksums" step puts on
     PATH), the pinned actions' code,
     and the runner image. A later review that finds a route beyond this stated end is recorded as
-    residual risk, not chased further in issue #1016.
-  - **A known limit.** A target the gate stops is skipped, never shortened to the time left. With one
-    target (N = 1, 1500 seconds) the gate starts it only while `SECONDS` is below 659, so a staging
-    of 659 seconds or more, though under its own timeouts, skips the only target and the run records
-    fuzzing as not run. Shortening a target to fit is the maintainer's decision, not taken here (the
-    auditor's N1).
+    residual risk, not chased further in issue #1016. *Amended 2026-12-16 (issue #1028):* a fuzz step
+    that does not finish no longer skips the checks job's last steps. Until then a fuzz step that still
+    reached its 45 minutes failed the job, and every later step was skipped, the encrypt and upload
+    steps included, so no row's results left the job, not only fuzzing's. The fuzz step now has `id: fuzz`, and every
+    step of the checks job after it holds an `if:` with the cancelled guard: the mint of the secrets
+    reader's token, the supply-chain reads, the encrypt and the upload hold `if: ${{ !cancelled() }}`,
+    so they run after a fuzz step that failed or timed out and still stop on a cancelled run (never
+    `always()`, which would run them on a cancelled run too). A new step right after the fuzz step,
+    "Record fuzzing not run" (`timeout-minutes: 1`), runs on
+    `${{ !cancelled() && steps.fuzz.outcome != 'success' }}` with `FUZZ_OUTCOME: ${{ steps.fuzz.outcome }}`:
+    unless `not-run.txt` already holds a `^fuzzing ` line (the fuzz step's own record), it appends
+    `fuzzing timed-out` when the outcome is `timed_out` and `fuzzing tool-failed` otherwise, so a fuzz
+    step that did not finish is a check not run, never a check that is clean. GitHub documents a step's
+    outcome as `success`, `failure`, `cancelled` or `skipped`, and the runner marks a step its
+    `timeout-minutes` ended as `failure`, so a fuzz step that times out is, as far as the runner's
+    outcome shows, recorded `fuzzing tool-failed`: the first run that meets it says which. A fuzz step
+    that an earlier step's failure skipped is recorded `fuzzing tool-failed` too. The failed step still
+    fails the checks job, so the model job, which `needs: checks` and holds no status condition of its
+    own, does not run, and the run still publishes no report: the ciphertext is uploaded, but nothing
+    reads it. Letting the model job run on it needs either `continue-on-error: true` on the fuzz step
+    (its outcome stays `failure`, its conclusion and the job's become `success`) or a status condition
+    on the model job, which this amendment does not take. `check.AuditWorkflow` takes `if:` as a step key and holds each step's `if:` to
+    its spec exactly: the cancelled guard on each step after the fuzz step, the recording step's
+    combined condition, and no `if:` on any other step, since an `if:` could skip a check; the
+    recording step is in the closed step list between row 14 and the mint, with its timeout, its one
+    `env:` name and its script pinned line by line; and the fuzz step's `id` is `fuzz`. The steps then
+    add up to 354 minutes, and the checks job's `timeout-minutes` is 359 (5 minutes of set-up and post
+    steps, 1 below GitHub's 360). The fuzz step's 45 minutes, its 25-minute budget and its sandbox are
+    unchanged.
+  - **The shortening** (*amended 2026-12-16, issue #1029, in place of round 10's known limit*). Until
+    then a target the gate stopped was skipped, never shortened to the time left: with one target
+    (N = 1, 1500 seconds) the gate started it only while `SECONDS` was below 659, so a staging of 659
+    seconds or more, though under its own timeouts, skipped the only target and the run recorded
+    fuzzing as not run. Right before the gate, the loop now computes
+    `left=$((2158 - ${SECONDS}))`, the largest whole seconds that still pass it
+    (`2640 - 1 - 480 - 1 - SECONDS`, since the gate passes while `SECONDS + 1 + secs + 480 < 2640`),
+    and when `left` is at least the 300-second floor and the target's share is more, it sets
+    `secs="${left}"` and writes `fuzzing: <pkg> <name> shortened to <left> s of <secs> s (time gate)`
+    in the limits. One rule for every N, not only N = 1: the gate still bounds the worst case, since a
+    shortened share passes it, and for N of 5 or more the share is already the floor, so the gate
+    only ever skips those. Only a target below the floor is stopped by the gate, as before.
+    `check.AuditWorkflow` allows exactly these five lines, whole and right before the gate (their
+    number derived from the gate's own limit and reserve), as the one write to `secs` before it, and
+    still refuses any other; the verbatim pin and the fixtures carry them.
   - **The limits.** One line per target the rotation leaves out (`fuzzing: <pkg> <name> not run this
-    run, left out by the rotation ...`), one per target the gate stops (`fuzzing: the step's 45 minutes
-    ran out before <pkg> <name>`), and one that states the share and names every target that ran with
-    its seconds. Fuzzing is recorded as not run only when no target ran: `fuzzing timed-out` when the
+    run, left out by the rotation ...`), one per target the gate shortens (`fuzzing: <pkg> <name>
+    shortened to <left> s of <secs> s (time gate)`, issue #1029), one per target the gate stops
+    (`fuzzing: the step's 45 minutes ran out before <pkg> <name>`), and one that states the share and
+    names every target that ran with its seconds. Fuzzing is recorded as not run only when no target
+    ran (or, since issue #1028, by the recording step when the fuzz step did not finish): `fuzzing timed-out` when the
     time gate stopped a target (the gate's branch sets `gated_out=1`, `gated_out=0` before the loop)
     and no tool failed (`tool_failed=0` before the loop, set to 1 by a failed create or a container
     whose state's `StartedAt` is the zero time), since the step's time ran out, and `fuzzing
