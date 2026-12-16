@@ -1366,6 +1366,137 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		// out of a brace expansion or an ANSI-C quote.
 		"true && {env,}",
 		"true && $'env'",
+		// The read-only commands issue #1032 found refused must stay refused in the spellings that really print a key,
+		// run a program of the go command's choosing, read an interpreter's environment, or build a command word out
+		// of an ANSI-C quote or a brace expansion after a separator: a pattern narrowed to allow those five commands
+		// still has to catch each of these.
+		`go test ./... -run "$ANTHROPIC_API_KEY"`,
+		`grep -n "$GH_TOKEN" f`,
+		`awk 'BEGIN{print ENVIRON["HOME"]}'`,
+		"cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && go test ./test/architecture/ -toolexec=/tmp/x -count=1",
+		"cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && $'ls'",
+		// The round 8 rows on issue #1032: the reviewer's finding that the narrowed `$'`/`$"` tail needs a literal
+		// closing quote and misses a quote an expansion supplies before a re-parse. The outer shell keeps the `$'`
+		// literal inside the double quotes or the single-quoted eval string, `${q}` adds the closing quote, and the
+		// inner shell parses `$'env'`.
+		`q="'"; bash -c "$'env${q}"`,
+		`q="'"; eval "$'env${q}"`,
+		`q='"'; eval '$"env'${q}`,
+		"cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && {ls,}",
+		// The round 9 rows on issue #1032 (the auditor's finding on round 10): the blank rule allows a `$'`/`$"`
+		// followed by a blank, and an expansion supplies the closing quote before a re-parse, so the outer shell
+		// parses `$' '` as a blank command and runs the printer behind the `;`, `&&`, a newline or a wrapper.
+		`q="'"; eval "$' ${q};e${q}${q}nv"`,
+		`q="'"; eval "$' ${q};p${q}${q}rintenv"`,
+		`q="'"; eval "$' ${q}&&e${q}${q}nv"`,
+		`q="'"; eval "$' ${q}` + "\n" + `e${q}${q}nv"`,
+		`q='"'; eval '$" '${q}';e'${q}${q}'nv'`,
+		`q="'"; bash -c "$' ${q};e${q}${q}nv"`,
+		`q="'"; sh -c "$' ${q};e${q}${q}nv"`,
+		`q="'"; su -c "$' ${q};e${q}${q}nv"`,
+		`q="'"; bash <<< "$' ${q};e${q}${q}nv"`,
+		// The round 10 rows on issue #1032: the blank `$'` followed by an expansion supplying the closing quote,
+		// with the separator and the printer each built from a variable before the re-parse.
+		`q="'"; s=";"; eval "$' ${q}${s}env"`,
+		`q="'"; s="|"; eval "$' ${q}${s}env"`,
+		`q="'"; s="&"; eval "$' ${q}${s}env"`,
+		`q="'"; s=";"; c=env; eval "$' ${q}${s}${c}"`,
+		// The round 11 rows on issue #1032 (the auditor's finding): the re-parse pattern misses `-c` clusters that
+		// start with `ex` (`bash -exc` is `-e -x -c`) and here-docs fed to a shell, so each outer shell parses the
+		// ANSI-C quote and runs the printer behind the separator.
+		`q="'"; bash -exc "$' ${q};e${q}${q}nv"`,
+		`q="'"; sh -exuc "$' ${q};e${q}${q}nv"`,
+		`q="'"; bash <<X` + "\n" + `$' ${q};e${q}${q}nv` + "\n" + `X`,
+		`q="'"; source /dev/stdin <<X` + "\n" + `$' ${q};e${q}${q}nv` + "\n" + `X`,
+		// The round 12 rows on issue #1032 (the reviewer's re-parsers): `-c` anywhere in a short option cluster,
+		// an interpreter's `system()` handing the string to a shell, and more here-doc spellings fed to a shell or
+		// read as its input, so each outer shell parses the ANSI-C quote and runs the printer behind the separator.
+		// The `awk` row and the first `perl` row pin the `system(` arm of the re-parse pattern. In the `perl` row
+		// `$'` interpolates in Perl's double-quoted string (the postmatch), so it is the `awk` row, not that one,
+		// whose payload reaches /bin/sh as written; the second `perl` row escapes the `$` and pins the same arm
+		// with a payload that does reach /bin/sh.
+		`bash -ce "$' $(printf \\047);e$(printf \\047)$(printf \\047)nv"`,
+		`bash -cx "$' $(printf \\047);e$(printf \\047)$(printf \\047)nv"`,
+		`xargs -I{} sh -ce "$' $(printf \\047);e$(printf \\047)$(printf \\047)nv"`,
+		`time bash -ce "$' $(printf \\047);e$(printf \\047)$(printf \\047)nv"`,
+		`script -cq "$' $(printf \\047);e$(printf \\047)$(printf \\047)nv"`,
+		`q="'"; awk "BEGIN{system(\"$' ${q};e${q}${q}nv\")}"`,
+		`q="'"; perl -e "system(\"$' ${q};e${q}${q}nv\")"`,
+		`q="'"; perl -e "system(\"\\\$' ${q};e${q}${q}nv\")"`,
+		`q="'"; sh <<X` + "\n" + `$' ${q};e${q}${q}nv` + "\n" + `X`,
+		`q="'"; . /dev/stdin <<X` + "\n" + `$' ${q};e${q}${q}nv` + "\n" + `X`,
+		`q="'"; bash /dev/fd/3 3<<X` + "\n" + `$' ${q};e${q}${q}nv` + "\n" + `X`,
+		`q="'"; cat <<X | bash` + "\n" + `$' ${q};e${q}${q}nv` + "\n" + `X`,
+		`q="'"; bash <<-X` + "\n" + `$' ${q};e${q}${q}nv` + "\n" + `X`,
+		// The round 13 rows on issue #1032 (the round 8 defence-in-depth rows): a quoted `-c` letter in a cluster,
+		// a backslash-newline continuation after the cluster, a six-letter cluster, `qx` with whitespace before its
+		// delimiter and `system` split from `(` by a newline, so each outer shell parses the ANSI-C quote and runs
+		// the printer behind the separator.
+		`q="'"; bash -'c' "$' ${q};e${q}${q}nv"`,
+		`q="'"; bash -\c "$' ${q};e${q}${q}nv"`,
+		`q="'"; bash -e'c' "$' ${q};e${q}${q}nv"`,
+		`q="'"; bash -c\` + "\n" + ` "$' ${q};e${q}${q}nv"`,
+		`bash -befhkmc "$' $(printf \\047);e$(printf \\047)$(printf \\047)nv"`,
+		`q="'"; perl -e "qx {\\\$' ${q};e${q}${q}nv}"`,
+		`q="'"; perl -e "system` + "\n" + `(\"$' ${q};e${q}${q}nv\")"`,
+		// The round 14 rows on issue #1032: a `-c` cluster followed by a parameter expansion, and the other blanks
+		// (carriage return, form feed, vertical tab) around perl's `system` and `qx`, so the
+		// re-parse still sees the ANSI-C quote and runs the printer behind the separator.
+		`q="'"; bash -c$x "$' ${q};e${q}${q}nv"`,
+		`q="'"; bash -c${x} "$' ${q};e${q}${q}nv"`,
+		`perl -e "system` + "\r" + `(\"$' $(printf \\047);e$(printf \\047)$(printf \\047)nv\")"`,
+		`perl -e "qx` + "\f" + `{\\\$' $(printf \\047);e$(printf \\047)$(printf \\047)nv}"`,
+		`perl -e "system` + "\v" + `(\"$' $(printf \\047);e$(printf \\047)$(printf \\047)nv\")"`,
+		// The round 15 rows on issue #1032: a backslash letter or a backtick joined to a `-c` cluster, so the
+		// re-parse still sees the ANSI-C quote and runs the printer behind the separator.
+		`bash -c\x "$' $(printf \\047);e$(printf \\047)$(printf \\047)nv"`,
+		`bash -c\e "$' $(printf \\047);e$(printf \\047)$(printf \\047)nv"`,
+		`bash -c` + "`true`" + ` "$' $(printf \\047);e$(printf \\047)$(printf \\047)nv"`,
+		// The audit's round 2 rows on issue #1032: the narrowed ANSI-C quote tail and the narrowed `(` anchor must
+		// still refuse a printer built out of an ANSI-C quote behind the reserved words `time`, `coproc` and
+		// `function`, and behind a function definition: bash removes the quote before it reads the command word.
+		`time -p($'\x65nv')`,
+		`coproc N({env,})`,
+		`function f($'\x65nv'); f`,
+		`f(){ $'\x65nv'; }; f`,
+		`true && $'\x65nv` + strings.Repeat("a", 520) + `'`,
+		// The round 3 rows on issue #1032: the plain `(` anchor alone and behind the reserved word `if` must still
+		// refuse a printer built out of an ANSI-C quote, which bash runs as the command word inside the
+		// subshell or the keyword's body.
+		`($'\x65nv')`,
+		`if($'\x65nv'); then :; fi`,
+		// The round 4 rows on issue #1032 (the auditor's audit): bash removes a backslash-newline pair before it
+		// reads the words, so the reserved word before `(` is still `time`, `if`, `function` or `coproc`, and a
+		// function or coprocess name longer than the 512-character bound of the word before `(` still ends at the
+		// `(` and runs the printer behind it. Each row is a printer the narrowed `(` anchor must still refuse.
+		"ti\\" + "\n" + `me($'\x65nv')`,
+		"i\\" + "\n" + `f($'\x65nv') then :; fi`,
+		"fun\\" + "\n" + `ction f($'\x65nv'); f`,
+		"function \\" + "\n" + `f($'\x65nv'); f`,
+		"function ff\\" + "\n" + `ff($'\x65nv'); ffff`,
+		"coproc \\" + "\n" + `N($'\x65nv')`,
+		"function " + strings.Repeat("a", 513) + `($'\x65nv'); ` + strings.Repeat("a", 513),
+		"function " + strings.Repeat("a", 600) + `({env,}); ` + strings.Repeat("a", 600),
+		"coproc " + strings.Repeat("a", 600) + `($'\x65nv')`,
+		// The round 6 rows on issue #1032 (the auditor's audit): the backslash-newline arm of the `(` anchor stops
+		// after 512 characters, so a continuation followed by a long run of `a`s or spaces reaches the `(` past the
+		// bound, while bash still removes the continuation and runs the printer behind it.
+		"function \\" + "\n" + strings.Repeat("a", 600) + `($'\x65nv'); ` + strings.Repeat("a", 600),
+		"fun\\" + "\n" + "ction " + strings.Repeat("a", 600) + `($'\x65nv'); ` + strings.Repeat("a", 600),
+		"coproc \\" + "\n" + strings.Repeat("a", 600) + `($'\x65nv')`,
+		"cop\\" + "\n" + "roc " + strings.Repeat("a", 600) + `($'\x65nv')`,
+		"function a\\" + "\n" + strings.Repeat("a", 600) + `($'\x65nv'); a` + strings.Repeat("a", 600),
+		"fun\\" + "\n" + "ction" + strings.Repeat(" ", 600) + `f($'\x65nv'); f`,
+		"ti\\" + "\n" + "me" + strings.Repeat(" ", 600) + `-p($'\x65nv')`,
+		// The round 7 rows on issue #1032 (the auditor's audit): the `function NAME(` arm and the long-name overflow
+		// use JS `\s`, which also matches \v, \f, \r and U+00A0, but bash treats those as ordinary word characters, so
+		// each of these defines and runs a printer. The control characters are built with Go escapes, never pasted.
+		"function a" + "\v" + "b({print,}env); a" + "\v" + "b",         // vertical tab in the function name
+		"function a" + "\f" + "b({print,}env)",                         // form feed in the function name
+		"function a" + "\r" + "b({print,}env)",                         // carriage return in the function name
+		"function a" + "\u00a0" + "b({print,}env)",                     // NBSP in the function name
+		"function a" + "\v" + "b($'\\x70rintenv')",                     // vertical tab around an ANSI-C printer
+		"function a" + "\v" + strings.Repeat("a", 600) + `($'\x65nv')`, // vertical tab before a long name
 	}
 
 	// A quote or a backslash right after a word character, and a positional parameter in front of the verb, for
@@ -1546,6 +1677,7 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		// remote command of `docker exec` and of `ssh`, and a program run through `exec` itself. None of
 		// them clears the environment or starts a login shell, so none of them may be refused.
 		"find . -exec grep -l foo {} +",
+		"find . -exec grep -n 'x$' {} +",
 		"find . -name '*.go' -exec gofumpt -l {} \\;",
 		"env -u X go test ./...",
 		"env -C sub make test",
@@ -1660,6 +1792,12 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		// reads the `&&`'s second `&` as a redirect puts the real command word aside and refuses each one.
 		"true && echo {a,b}",
 		"go build ./... && ls bin/{a,b}",
+		// The read-only commands issue #1032 found refused: a test run whose -run regex ends in `$'`, and a grep/awk
+		// whose `^\t}$` pattern holds `$'`/`$"` - each is a parameter or a quoted regex to the shell, not an ANSI-C
+		// or locale quoted command word, so the patterns that refuse such a command word must leave them alone.
+		`cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && go test ./test/architecture/ -count=1 -run '^(TestCITestSplitSummaryJob|TestCITestSplitParallelJobs|TestMakeTestTargetsSplitTheArchitecturePackages|TestCIJobTimeouts)$' -v 2>&1 | tail -40`,
+		`cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && grep -n "^\t}$\|^\t}$" test/architecture/internal/check/auditworkflow_test.go | awk -F: '$1>6000 && $1<7100' && sed -n '6900,7050p' test/architecture/internal/check/auditworkflow_test.go`,
+		"go test ./... -count 1 -run '^(TestA)$' -v",
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the

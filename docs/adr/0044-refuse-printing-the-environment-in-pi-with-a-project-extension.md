@@ -1188,7 +1188,7 @@ pass, most often with the grep tool or by writing the word out):
 | Reads that a refused verb holds: `git bisect log` and `view`, `git maintenance --help` and `reference`, `git send-pack --dry-run`, `git replay --ref-action=print`, `git subtree split` without `--rejoin`, their dashed forms | reviewer | The verb is refused whole | R5, #815 |
 | A quoted or escaped word, or quoted option value, before git's or gh's verb (`git -C "$W" log`, `git -c 'x=y' log`, `gh pr -R "o/r" view 1`); a quoted option or value starting with `-` after `gh api`; a word `--output` after `git log`, `show` or `diff` (`git log -- --output`); `git format-patch --stdout`; `gh release download`; `gh codespace list`; a `git`, `gh` or `make` command continued on a second line; a parameter expansion as the command word (`$EDITOR x`, `"$GO" test`) | reviewer | Bash removes quotes and joins lines before it reads the words | #815 |
 | `git merge-tree --trivial-merge`, `git clone`, `git init`, `gh attestation download` wherever they write, and every `HOME=` and `XDG_CONFIG_HOME=` | reviewer | A write outside the worktree reads the same; a home elsewhere defines an alias | #815 A2 |
-| A quote, backslash or `$` right after a letter, a digit or a `-` outside a quoted string on a `git` or `gh` segment (`git log -S'x'`, `git log -S"x"`, `git log --grep=a\.b`); a quoted third word of a gh group (`gh pr view "1"`); a quote, backslash, brace or `$` after a `make` word (`make test GOFLAGS='-run x'`, `grep -n "make check" Makefile`); a bare `HOME`, `XDG_CONFIG_HOME`, `GH_CONFIG_DIR` or `GIT_CONFIG…` name, as text too | reviewer | Bash removes them before it reads the word, so a splice is read as the verb | #815 A3 |
+| A quote, backslash or `$` right after a letter, a digit or a `-` outside a quoted string on a `git` or `gh` segment (`git log -S'x'`, `git log -S"x"`, `git log --grep=a\.b`); a quoted third word of a gh group (`gh pr view "1"`); a backslash no `b` follows, a brace or a `$` after a `make` word, or a quote there that a letter or anything but a blank or the end follows (`make test GOFLAGS='-run x'`, `rg -n "make test\."`; narrowed by #1032); a bare `HOME`, `XDG_CONFIG_HOME`, `GH_CONFIG_DIR` or `GIT_CONFIG…` name, as text too | reviewer | Bash removes them before it reads the word, so a splice is read as the verb | #815 A3 |
 | A `$` that opens a word on a `git` or `gh` segment (`git -C $W log`, `gh pr view $N`, `git diff $(git merge-base origin/main HEAD)`), a parameter in a double-quoted value, a `$` after a space in a single-quoted value; two backtick substitutions after a `git` or `gh` word; a brace expansion after the verb that is text, a double-quoted string holding a backslash before one, a quoted brace behind more than eight quoted strings; a splice before the `=` of an `export`, `readonly`, `declare`, `typeset`, `local` or `env` word (`local 'A=b'`); any `--l…` after `git fsck` | reviewer | The pattern does not tell a path or a number from a verb | #815 final |
 | A name word of `printf -v` holding a quote, a backslash, a brace, a backtick or a `$` (`printf -v "$name" x`), any later word of `read` holding one (`read x "$y"`, `echo read 'x'`), and a gh api line with a quoted string followed by more than 120 unquoted characters and a write flag within 512 | reviewer | The name is spliced the same way; the bound keeps gh api's scanner linear | #815 5 |
 | Any `alias` word followed by an `=` on its line, any `hash` with an option holding `p` on its line (text included), and a bare mention of `BASH_ALIASES` or `BASH_CMDS` (`declare -p BASH_ALIASES`, `grep BASH_CMDS f`) | reviewer | They read the definitions bash runs, through quotes | #815 6 |
@@ -1351,7 +1351,9 @@ below: the status token pattern is linear now, and its 512-character bound is th
   - *A splice in a make word.* A second pattern refuses a quote, a backslash, a brace or a `$` anywhere in
     the segment after `make`: `make v''m-delete`, `make v\m-delete`, `make ""vm-delete`, `make {vm-,}delete`,
     `make ${x}vm-delete`, `make $'vm'-delete`. `make check`, `make test-e2e`, `make -j4 check` and
-    `make check 2>&1` stay allowed.
+    `make check 2>&1` stay allowed. (Narrowed by the issue #1032 amendment: a quote refuses there only when
+    something other than a blank or the end of the command follows it, and a backslash only when no `b`
+    follows it.)
   - *gh's default alias `co`* (M3). `co` is gh's own alias for `pr checkout`, so `gh co` is refused beside
     `gh codespace` and `gh cs`, whatever follows it (`gh co 1`, `gh co -R o/r 1`); `gh alias list` stays
     allowed.
@@ -1376,7 +1378,8 @@ below: the status token pattern is linear now, and its 512-character bound is th
   letter, a digit or a `-` outside a quoted string on a `git` or `gh` segment (`git log -S'x'`, pinned as a
   refused row; `git log -S"x"`, `git log --grep=a\.b`, a double-quoted string holding an escaped quote); a
   quoted third word of a gh group (`gh pr view "1"`); any quote, backslash, brace or `$` in the segment after
-  a `make` word, text included (`make test GOFLAGS='-run x'`, `grep -n "make check" Makefile`); and every
+  a `make` word, text included (`make test GOFLAGS='-run x'`, `grep -n "make check" Makefile`; the issue #1032
+  amendment allows a quote that a blank or the end follows, so the `grep` is allowed since, and a `\b`); and every
   bare `HOME`, `XDG_CONFIG_HOME`, `GH_CONFIG_DIR` or `GIT_CONFIG…` name above, as text too
   (`grep -rn HOME docs`).
 - **The final audit** (rows in `pienvdenyreviewer_test.go` and `pienvdeny_test.go`). The audit of the whole
@@ -3024,3 +3027,207 @@ The same issue adds one sentence to the tester's prompt (`.dot-agent-deck.toml`)
 succeed; the tester treats that line as expected, carries on, and never reports it as a failure or works around it.
 After the merge the maintainer carries the list into agents-host's copy and runs `make vm-pi-tester` (CLAUDE.md,
 Multi-agent workflow); agents do neither step.
+
+## Amendment (2026-12-16, issue #1032): the `$'`, `(` and `make` arms narrowed to what bash parses
+
+On 2026-12-15 and 2026-12-16 the lists refused five read-only commands the tester and the reviewer ran (issue
+#1032). The tester's `go test ./test/architecture/ -run '^(TestA|TestB)$' -v` and
+`grep -n "^\t}$\|^\t}$" f | awk -F: '$1>6000'` were refused by `patterns[56]` as printing the environment; the
+reviewer's `awk 'length($0)>110 {print ...}' f` by `reviewerPatterns[12]`, its `rg -n "make test-arch test" f` and
+`rg -n "make cover|make test\b" ...` by `reviewerPatterns[14]`. Each cost the pane a retry, not its work. Three arms
+are narrowed to the shape bash itself parses. Every refused row of the earlier rounds' tables still refuses against
+the final lists (the issue removes no row, and the tests pass); a command outside those tables that the old anchor
+refused may now be allowed, but each such shape the review found is a bash syntax error (`foo($'\x65nv')`,
+`function`+newline+`f(...)`; an unclosed `$'` is not one of them, see below), a name bash rejects at run time (`function a\ b(...)`), or a re-parse whose target
+no pattern guards (`eval "make dec\bk"`). Beside each allowed row the issue adds the nearest command the narrowed
+pattern must still catch. Existing indexes are unchanged; the four new patterns (the long-name and the continuation
+overflow, the re-parse pattern and its overflow, below) are appended to each list.
+
+- **`patterns[56]` and `reviewerPatterns[12]`, the command-word arms** (the brace expansion and the ANSI-C or
+  locale quote that build a printer's name, see the Open forms' accepted row "A brace expansion, an ANSI-C quote
+  or a locale quote in a command word"):
+  - the `$'` or `$"` tail is refused when the quote is followed by any character but a blank (a space, a tab or
+    a newline), or by a closing quote of its kind within 512 characters, or by more than 511 characters (the
+    bound keeps the arm linear), and a `$'` or `$"` at the end of the command is refused too (the tail reads
+    `['"]([^ \t\n]|$)`). Only a `$'` or `$"` that a blank follows, with no closing quote of its kind and fewer
+    than 512 characters after it, is allowed, and then only when no re-parse construct comes before it and fewer
+    than 513 characters do (the re-parse pattern and its overflow, below). An unclosed `$'` is a syntax error only to the shell that parses it,
+    not to a re-parse after expansion: in a double-quoted argument of `bash -c`, `sh -c`, `eval` or a pipe into
+    a shell, the closing quote can come from an expansion (`q="'"; bash -c "$'env${q}"` makes the inner shell
+    run `$'env'`, and `q='"'; eval '$"git'${q} push` runs `$"git" push`), so a literal closing quote cannot be
+    required. The blank rule protects only the first word of a re-parse: a word built from `$'` and a blank starts
+    with that blank, so it names no command, but a re-parse closes that word as one blank and reads what follows
+    as new syntax, so `q="'"; eval "$' ${q};e${q}${q}nv"` hands eval `$' ';e''nv`, which runs the printer
+    behind the `;`. A blank `$'` or `$"` after a re-parse word is the re-parse pattern's (below). The `'...$'` of `-run '^(...)$' -v` is followed by a space, and of
+    the `grep`'s `"^\t}$\|^\t}$"` the first `$` is followed by a backslash, not a quote, and the closing `}$"` by
+    a space, so both stay allowed;
+  - the `(` anchor counts `(` as the start of a command only after a character that is not a letter, a digit or
+    `_`, after a reserved word (`if`, `then`, `else`, `elif`, `fi`, `do`, `done`, `while`, `until`, `for`,
+    `case`, `esac`, `in`, `select`, `function`, `time`, `coproc`), after `time` with one to four options, or
+    after `coproc NAME` or `function NAME` (a name of up to 512 characters, read up to a space, a tab, a newline
+    or a separator: `[^ \t\n;&|()<>`]{1,512}`), or after a backslash-newline earlier
+    on the same logical line (`\\\n[^\n;&|()<>`]{0,512}` just before the `(`). Bash removes a backslash-newline
+    before it reads words, so `ti\`+newline+`me(`, `i\`+newline+`f(`, `fun\`+newline+`ction f(`,
+    `function \`+newline+`f(` and `function ff\`+newline+`ff(` are `time(`, `if(`, `function f(` and
+    `function ffff(`, which open a command; the anchor cannot read every word a continuation splits, so a `(`
+    within 512 characters after one (none of them a newline, `;`, `&`, `|`, `(`, `)`, `<`, `>` or a backtick)
+    anchors whatever word precedes it, and a continuation followed by 513 or more such characters in one
+    unbroken run is refused by the continuation overflow below, whatever follows. The two do not cover every
+    distance: a run that one of the excluded characters splits falls outside both, so
+    `function \`+newline+`<257 a>;<257 a>($'\x65nv')` is neither anchored nor refused. The shapes of that kind
+    checked for this amendment are bash syntax errors or define a name bash rejects, so they run nothing; a
+    `(` after a continuation is caught within the arm's 512 characters, or by the overflow's unbroken run,
+    not at any distance. Awk's `length($0)` and the regex's `^(` hold no continuation
+    and are text, not a subshell. A subshell, a function body still open a command: `({env,})`, `x; ($'env')`,
+    `f() ({env,})`, `function f ({env,})` and `coproc c ({env,})` stay refused. The name class names bash's
+    blanks rather than `\s`: JavaScript's `\s`, which the extension runs, is wider than bash's blanks (it also
+    matches `\v`, `\f`, `\r`, U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F, U+3000 and U+FEFF), and
+    bash takes every one of those as a character of the word, so `function a`+`\v`+`b({print,}env); a`+`\v`+`b`
+    defines and runs a function whose name a `\s` class would have ended early, leaving the `(` unanchored. Go's
+    RE2 `\s` is narrower (`[\t\n\f\r ]`), so the Go tests see `\v` and U+00A0 as the extension does only with
+    this class.
+  - a `coproc` or `function` name past the anchor's 512-character bound has an overflow pattern of its own,
+    `\b(coproc|function)[ \t]+[^ \t\n;&|()<>`]{513}`, added at the end of both lists (`patterns[87]`,
+    `reviewerPatterns[25]`) so that no earlier index moves: `function <600 a>($'\x65nv')` and
+    `coproc <600 a>($'\x67it' push)` stay refused, as the 512-character overflow rows of `systemctl`, `git`, `gh`
+    and `make` refuse a segment the bounded pattern cannot read whole. It reads a name up to a space, a tab, a newline or a separator, as the arm does: a name a
+    backslash-newline splits, or a run of more than 512 characters after a continuation, is the continuation
+    arm's or the continuation overflow's. Neither overflow is anchored to a command's start, so both refuse text
+    too (below).
+  - a backslash-newline followed by more characters than the continuation arm's 512 has an overflow pattern of
+    its own too, `\\\n[^\n;&|()<>`]{513}`, appended the same way (`patterns[88]`, `reviewerPatterns[26]`):
+    `function \`+newline+`<600 a>($'\x65nv')`, `cop\`+newline+`roc <600 a>(...)` and
+    `ti\`+newline+`me<600 blanks>-p($'\x67it' push)` stay refused. The arm keeps its bound rather than dropping
+    it, so every arm of the anchor stays bounded, as the cost tests expect of the others, and the overflow matches
+    in one linear pass from each `\`+newline.
+- **The re-parse pattern, `patterns[89]` and `reviewerPatterns[27]`, and its overflow, `patterns[90]` and
+  `reviewerPatterns[28]`** (the auditor's round-6 finding, its option (a)): a `$'` or `$"` followed by a blank (a
+  space, a tab or a newline) is refused when a re-parsing construct comes before it within 512 characters, newlines
+  included (eval's string can hold a `;` or a newline, so the run crosses both):
+  `` (\be['"\\]*v['"\\]*a['"\\]*l\b|\b(watch|tmux|screen|ssh|trap)\b|[ \t]-(([A-Za-z]{1,2}|[A-Za-z]{4,6}|[A-Za-df-z][A-Za-z]{2}|e[A-Za-wyz][A-Za-z]|ex[A-Za-df-z])c[abefhiklmnpqrstuvxBCEHPT]{0,4}[abefhiklmnopqrstuvxBCEHOPT]?|exec[abefhiklmnpqrstuvxBCEHPT]{0,4}[abefhiklmnopqrstuvxBCEHOPT]|c([abefhiklmnopqrstuvxBCEHOPT]|[abefhiklmnqrstuvxBCEHPT][abefhiklmnopqrstuvxBCEHOPT]|p[abefhiklmnopqrstvxBCEHOPT]|[abefhiklmnpqrstuvxBCEHPT]{2,4}[abefhiklmnopqrstuvxBCEHOPT])?)[ \t'"$`\\]|[ \t](["'\\]+-[A-Za-z'"\\]{0,12}|-[A-Za-z]{0,6}['"\\][A-Za-z'"\\]{0,11})c[A-Za-z'"\\]{0,6}[ \t$`\\]|--command\b|\b(system|popen)[ \t\n\x0b\x0c\r]{0,8}[\\("']|\bqx[ \t\n\x0b\x0c\r]{0,8}[^\w\s]|<<|<\()[\s\S]{0,512}\$['"][ \t\n] ``.
+  The constructs are `eval` (with quotes or backslashes between its letters, `e""val`), `watch`, `tmux`, `screen`,
+  `ssh` and `trap`, which hand a string to a shell; a `-c` option of any command, alone or anywhere in a short
+  option cluster (`bash -c`, `sh -c`, `zsh -c`, `su -c`, `script -c`, `flock f -c`, `xargs sh -c`, `bash -lc`,
+  `bash -ec`, `bash -exc`, `sh -exuc`, `bash -ce`, `bash -cx`, `xargs -I{} sh -ce`, `time bash -ce`,
+  `script -cq`, `bash -co pipefail`, `bash -befhkmc`), followed by a blank, a quote, a backslash-newline
+  (`bash -c\`+newline, coder round 15), a `$` that starts an unquoted expansion joined to the cluster
+  (`bash -c$x "..."`, `bash -c${x} "..."`, coder round 16: bash expands it to nothing or to more option
+  letters, and the next word is still the command string), a backtick or a backslash joined to the cluster
+  (``bash -c`true` "..."``, `bash -c\x "..."`, `bash -c\e "..."`, coder round 17: bash removes the backtick
+  substitution or the escape before it reads the options, so the next word is still the command string; the
+  backslash subsumes the backslash-newline of round 15, and the terminators are now ``[ \t'"$`\\]`` in the first
+  arm and ``[ \t$`\\]`` in the second), with a quote or a backslash in or before the cluster too, which quote
+  removal drops (`bash -'c'`, `bash -"c"`, `bash -\c`, `bash -e'c'`, `bash "-c"`, `bash '-c'`: a second arm,
+  `[ \t](["'\\]+-...|-[A-Za-z]{0,6}["'\\]...)c...`, which needs that quote or backslash, so `-exec` and `-cpu`
+  stay spared), and `--command`; an interpreter's call that
+  hands a string to `/bin/sh -c`, `system(`, `system "..."` (perl's form without parentheses, its quote escaped
+  inside a double-quoted program too: `system \"`), `popen(`, with up to eight blanks before the
+  parenthesis or quote, a blank here being any of perl's: a space, a tab, a newline, `\v`, `\f` or `\r`
+  (`[ \t\n\x0b\x0c\r]`, coder round 16; JavaScript and RE2 read those escapes alike) (awk's `system()`, perl's `system`, python's
+  `os.system(` and `os.popen(`, ruby's `system(`, C's `popen(`) and perl's `qx` with up to eight such blanks
+  before any delimiter (`qx{...}`, `qx(...)`, `qx {...}`); a here-doc or a here-string, `<<` (`bash <<X`, `source /dev/stdin <<X`, `. /dev/fd/0 <<X`,
+  `bash <<< "..."`), whose unquoted body or string bash expands and the shell it feeds parses again; and a process
+  substitution `<(`, which `source <(...)`, `. <(...)` and `bash <(...)` read as a script.
+  The `-c` arm (coder round 14, the reviewer's round-7 finding 2) reads a cluster as up to six letters (five
+  before coder round 15), the `c`, and up to five letters. The letters before the `c` may be any letter, as before. The letters after it are only
+  the single-letter options of bash and sh (`set`'s `a b e f h k m n p t u v x B C E H P T`, the invocation's
+  `i l r s`) and `script`'s `q`, with `o` and `O`, which take a value, allowed only as the last letter
+  (`bash -co pipefail "..."`). That spares go's flags whose name starts with `c`: `-count=1`, `-count 1`,
+  `-cover` and `-coverprofile=x` hold an `o` before their end, and `-cpu 4`, whose `p` and `u` are both bash
+  letters, is excluded by name (the arm with no letter before the `c` leaves out exactly the suffix `pu`), so
+  `bash -cpu` alone is not read, while `bash -xcpu` is. Find's `-exec`, which runs its arguments without a shell,
+  is excluded by name too (the letters `exe` before the `c` are read only with a letter after it, `-execx`), so
+  `find . -exec grep -n 'x$' {} +` stays allowed, as does `-execdir`, whose `d` is no bash letter, while
+  `find . -exec sh -c "..."` is read by its `-c`. Go has no regex lookahead (RE2), so both exclusions are written
+  as alternatives that leave out one string each. Accepted false refusals of the arm, each followed later in the
+  same command by a blank `$'` or `$"`: go's `-c` (compile the test binary), any other command's `-c` flag or
+  cluster (`grep -c 'x$' f`, `wc -c f`, `head -c 100 f`, `cut -c 1-5 f`, `sort -c f`, `ls -lc f`, `git log -c f`,
+  `git -c key=val`, `-cx`, and `cut -c$range f`, whose `$` the arm reads as an expansion joined to the cluster), a process substitution `<(` (`diff <(sort a) <(grep -n 'x$' b)`), a here-doc
+  (`cat <<'EOF' | grep 'x$' f`; without the `f`, `cat <<'EOF' | grep 'x$'` is allowed, since the `$'` ends
+  the command and no blank follows it), and a text search for `system(`, `system "`, `popen(` or `qx{` (`rg -n 'system\(' f`,
+  then a `$'`); write the search with pi's grep tool, which these patterns do not read. The cluster's bounds keep
+  it within the multiplied-runs rule beside the 512-character run, and the cost tests pass with no exception. The
+  run after the construct is bounded to 512 characters; beyond that the overflow, `[\s\S]{513}\$['"][ \t\n]`,
+  refuses any blank `$'` or `$"` that 513 or more characters precede, whatever they hold, so no `$'` escapes by
+  distance. An overflow anchored at the construct
+  (`<construct>[\s\S]{513}`) was tried and dropped: it refused the pinned 32 KiB commands of `find -exec` and
+  `"/bin/bash" -c` repeated (`TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes`), which hold no `$'`. Both
+  pass the shape check with no exception; node measures the pattern at most 7 ms and the overflow 26 ms over a 32 KiB
+  command (`eval `, `<<< `, `bash -c `, `$'` and a run of a's repeated, a scratch probe), linear, the overflow's
+  cost being its 513 characters per start. The issue's five commands hold no construct before a blank `$'` and
+  stay allowed. Pre-existing and out of this pattern's reach: text piped into a shell (`echo e""nv | bash`), since
+  the re-parse comes after the text; a script file written and then run (`bash file`); an interpreter's
+  shell call this pattern does not name (perl's `exec "..."` and backticks, python's `subprocess` with
+  `shell=True`), a call name split from its parenthesis, or `qx` from its delimiter, by more than eight
+  blanks, and a backslash-newline inside the name (`sys\`+newline+`tem(`); a line
+  continuation before the `-c` (`bash \`+newline+`-c "..."`), whose `-` the arm's leading blank does not reach,
+  allowed before this branch too; a bare `-c` cluster (no quote or backslash in it) longer than the first
+  arm's bounds, seven or more letters before the `c` or six or more after it (the shortest of each, checked in
+  node: `bash -abefhkmc "$' x"` and `bash -cbefhkm "$' x"`, while `bash -abefhkc "$' x"` and
+  `bash -cbefhk "$' x"` are read); a quoted or escaped cluster beyond the second arm's bounds. That arm,
+  `c[A-Za-z'"\\]{0,6}` after the `c`, reads up to six characters there, the closing quote among them, and
+  stops at seven (six letters and the quote): `bash '-cbefhk' "$' x"` is refused, `bash '-cbefhkm' "$' x"`
+  allowed (as acbabc79 allowed it; the bare `bash -cbefhkm "$' x"` is the one acbabc79 refused). Before the
+  `c` it reads up to twelve characters when the quote or backslash comes before the `-`
+  (`["'\\]+-[A-Za-z'"\\]{0,12}`: `bash '-abefhkmnoprsc' "$' x"` is refused, `bash '-abefhkmnoprstc' "$' x"`
+  allowed), and up to eighteen when it comes inside the cluster after up to six letters
+  (`-[A-Za-z]{0,6}['"\\][A-Za-z'"\\]{0,11}`: `bash -abcdef'ghijklmnopqc "$' x"` is refused,
+  `bash -abcdef'ghijklmnopqrc "$' x"` is not read by the arm), all checked in node; a backslash-newline inside
+  the cluster (`bash -\`+newline+`c "..."`), allowed by acbabc79 too; and `declare -a "x=(...)"`, which expands its quoted value again. Every one of
+  them was reachable without the `$'` prefix before this branch, as the quote-split
+  open form (a command word split by quotes, `e''nv`, the Open forms' accepted row above; acbabc79 allows its
+  `$'`-free equivalent, `q="'"; bash -c "e${q}${q}nv"`), so the pattern adds no
+  capability by leaving them out, and the reasons name the re-parsers they list as examples ("such as"), not as the
+  whole set.
+- **`reviewerPatterns[14]`, the splice in a make word** (the issue #815 third round's *A splice in a make word*,
+  above). After the `make` word a brace or a `$` refuses, as before; a quote now refuses unless a
+  space, a tab or the end of the command follows it. A quote that ends a word is safe, but one that does not can
+  close a string opened before `make` that `eval`, `bash -c`, `sh -c` or a pipe to `sh` parses again, joining the
+  target back together: `eval "make v"m-delete` and `eval "make vm\-delete"` run `make vm-delete` and stay
+  refused, with `make v''m-delete`, `make ""vm-delete`, `make {vm-,}delete`, `make ${x}vm-delete` and
+  `make $'vm'-delete`. A backslash refuses unless a `b` follows it (`\\([^b]|$)`): the one exception is `\b`.
+  Wherever plain bash or a re-parse (`eval`, `bash -c`, `sh -c`, a pipe to `sh`) removes the backslash, `\b`
+  becomes a plain `b`, which only inserts a `b` into a word; where `printf` or `echo -e` reads it before a pipe
+  to `sh` (`printf "make dec\bk" | sh`, `echo -e "make dec\bk" | sh`), it becomes a backspace byte (0x08)
+  instead, which also stays in the word. No target `reviewerPatterns[4]` guards (`vm-*`, `deck*`, `worktree`,
+  `agents-token`) holds a `b` or a backspace, and [4] anchors each at the start of a word, so inserting either
+  never builds a guarded target (`make \bdeck` runs `make bdeck`, which no Makefile defines). A doubled
+  backslash still refuses, since its first backslash is followed by a backslash, not a `b`: `make \\b` and
+  `eval "make dec\\k"` (two backslashes, which the re-parse reads as `deck`) stay refused, with
+  `eval "make dec\\\k"`, `eval "make dec\k"`, `eval "make d\eck"`, `eval "make v\m-delete"` and
+  `eval "make age\nts-token"`; and `\b` cannot end a quote trick, since the quote rule still reads the quote after
+  it: `eval "make dec\b"k` and `eval "make \b"deck` stay refused. **A guarded target that holds a `b` reopens
+  this:** whoever adds one to [4] drops the `\b` exception in the same change. `rg -n "make test-arch test"
+  .github/workflows/release.yml`, `grep -n "make check" Makefile` and the issue's fifth command,
+  `rg -n "make cover|make test\b" Makefile mk/`, are allowed now. `reviewerReason` says so: it names the quote
+  rule and the `\b` exception, and gives `rg -n "make test\."` as refused.
+- **Unchanged:** `patterns[48]`, the `op` CLI pattern, keeps the old `(` anchor (`(^|[\n;&|()`{])`): it was not
+  among the refusals, and a narrower anchor there would need rows of its own. Both changed patterns keep the shape
+  check's exceptions as they were (`reviewerPatterns[12]`'s `${` arm stays the recorded one), and the cost tests
+  (`pienvdenycost*_test.go`) and the answers of `TestPiEnvDenyListsAnswerTheCommandsAtThirtyTwoKilobytes` hold.
+
+Accepted false refusals, added to those above, text included: for the reviewer, a `make` word followed on its
+segment by a backslash that no `b` follows, a brace, a `$`, or a quote that a letter or anything but a blank or
+the end follows (`rg -n "make test\." f`, `make test GOFLAGS='-run x'`). The reviewer searches with pi's grep tool, which these patterns do not read. The accepted rows
+of the earlier rounds for the `$'` and brace arms stay: a closed ANSI-C or locale quote, or a brace expansion, in a
+command word is still refused (`x$'\t'y` as a command). For both roles, an unbroken `coproc` or `function` name
+of more than 512 characters is refused whatever follows it and wherever it stands, text included
+(`grep -n "function <520 a>" f`, `echo "coproc <520 a>"`, where `<520 a>` is placeholder notation for a name of
+520 `a` characters written out, not the literal text; `grep -n "function foo" f` and
+`rg -n "function handleClick" src/` stay allowed), a `(` within 512 characters after a backslash-newline on the
+same logical line is read as opening a command whatever word stands before it, and a backslash-newline followed by
+more than 512 characters with no newline, `;`, `&`, `|`, `(`, `)`, `<`, `>` or backtick is refused whatever
+follows, text included: all three are accepted false refusals. So, for both roles, is a `$'` or `$"` followed
+by a blank within 512 characters after a re-parse construct, text included (`rg -n "eval" f; echo x$' a`,
+`grep -c 'x$' f`, `ssh-keygen -lf k; grep -n 'x$' f`, `diff <(sort a) <(grep -n 'x$' b)`; a here-doc or a here-string, `<<`, followed within 512
+characters by a blank `$'` or `$"`, such as `cat <<X` with a body line `x$' a`), and one that 513 or more characters precede on any
+command (a `go test ... -run '^(...)$' -v` longer than 512 characters before its `$'`).
+
+Out of reach: zsh's glob qualifiers, which run code from a word with no `$` or command-position `(` that bash
+reads (`foo(e:...:)`, `*(e:'env':)`). The lists are bash-oriented: they read commands as bash parses them, and
+zsh is not installed in the VM (`which zsh` finds nothing on 2026-12-16), so pi's shell is bash and no qualifier
+runs. A VM that adds zsh reopens this.
+
+After the merge agents-host carries the two `.pi` files, `.pi/deny-env-printing.json` and
+`.pi/extensions/deny-env-printing.ts` (the extension is unchanged), into its copies and the maintainer runs
+`make vm-pi-tester`, as for issue #1021 (CLAUDE.md, Multi-agent workflow); agents do neither step.

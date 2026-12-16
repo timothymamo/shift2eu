@@ -1047,6 +1047,114 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		"gh auth status -at",
 		"gh auth status -tah github.com",
 		`"/usr/bin/gh" auth status -th github.com`,
+		// The read-only commands issue #1032 found refused must stay refused where a make command really runs after a
+		// separator, with a target spelled by a quote, a brace or a `$`, or where an ANSI-C quote or a brace expansion
+		// builds the command word after `&&`: a pattern narrowed to allow the commands of that issue still has to
+		// catch each of these.
+		"rg -n x f; make vm-delete",
+		"cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && make v''m-delete",
+		"cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && make $TARGET",
+		`cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && make -f x.mk "$T"`,
+		"cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && $'ls'",
+		// The round 8 rows on issue #1032: the reviewer's finding that the narrowed `$'`/`$"` tail needs a literal
+		// closing quote and misses a quote an expansion supplies before a re-parse. The outer shell keeps the `$'`
+		// literal inside the double quotes or the single-quoted eval string, `${q}` adds the closing quote, and the
+		// inner shell parses `$'...'`.
+		`q="'"; bash -c "$'ma${q}ke vm-delete"`,
+		`q="'"; bash -c "$'gi${q}t push origin HEAD"`,
+		`q='"'; eval '$"git'${q} push`,
+		"cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && {ls,}",
+		// The round 9 rows on issue #1032 (the auditor's finding on round 10): the blank rule allows a `$'`/`$"`
+		// followed by a blank, and an expansion supplies the closing quote before a re-parse, so the outer shell
+		// parses `$' '` as a blank command and runs the reviewer's refused write behind the `;`.
+		`q="'"; eval "$' ${q};g${q}${q}it push origin HEAD"`,
+		`q="'"; eval "$' ${q};g${q}${q}h pr merge 1"`,
+		`q="'"; eval "$' ${q};m${q}${q}ake vm-delete"`,
+		`q="'"; bash -c "$' ${q};g${q}${q}it push origin HEAD"`,
+		// The round 10 rows on issue #1032: the blank `$'` followed by an expansion supplying the closing quote,
+		// with the separator, the command and its argument each built from a variable before the re-parse.
+		`q="'"; s=";"; m=make; t=vm-delete; eval "$' ${q}${s}${m} ${t}"`,
+		`q="'"; s=";"; m=git; t=push; eval "$' ${q}${s}${m} ${t}"`,
+		// The round 11 rows on issue #1032 (the auditor's finding): the re-parse pattern misses `-c` clusters that
+		// start with `ex` (`bash -exc` is `-e -x -c`) and here-docs fed to a shell, so each outer shell parses the
+		// ANSI-C quote and runs the write behind the separator.
+		`q="'"; bash -exc "$' ${q};g${q}${q}it push"`,
+		`q="'"; bash <<X` + "\n" + `$' ${q};g${q}${q}it push` + "\n" + `X`,
+		// The round 12 rows on issue #1032 (the reviewer's re-parsers): `-c` anywhere in a short option cluster,
+		// an interpreter's `system()` handing the string to a shell, and a here-doc fed to a shell, so each outer
+		// shell parses the ANSI-C quote and runs the write behind the separator.
+		`bash -ce "$' $(printf \\047);g$(printf \\047)$(printf \\047)it push"`,
+		`q="'"; awk "BEGIN{system(\"$' ${q};g${q}${q}it push\")}"`,
+		`q="'"; sh <<X` + "\n" + `$' ${q};m${q}${q}ake vm-delete` + "\n" + `X`,
+		// The round 13 rows on issue #1032 (the round 8 defence-in-depth rows): a quoted `-c` letter in a cluster,
+		// a backslash-newline continuation after the cluster and a six-letter cluster, so each outer shell parses
+		// the ANSI-C quote and runs the write behind the separator.
+		`q="'"; bash -'c' "$' ${q};g${q}${q}it push"`,
+		`q="'"; bash -c\` + "\n" + ` "$' ${q};g${q}${q}it push"`,
+		`bash -befhkmc "$' $(printf \\047);g$(printf \\047)$(printf \\047)it push"`,
+		// The round 14 rows on issue #1032: a `-c` cluster followed by a parameter expansion, and a vertical tab
+		// around perl's `system`, so the re-parse still sees the ANSI-C quote and runs the write behind the
+		// separator.
+		`q="'"; bash -c$x "$' ${q};g${q}${q}it push"`,
+		`perl -e "system` + "\v" + `(\"$' $(printf \\047);g$(printf \\047)$(printf \\047)it push\")"`,
+		// The round 15 rows on issue #1032: a backslash letter or a backtick joined to a `-c` cluster, so the
+		// re-parse still sees the ANSI-C quote and runs the write behind the separator.
+		`bash -c\x "$' $(printf \\047);g$(printf \\047)$(printf \\047)it push"`,
+		`bash -c` + "`true`" + ` "$' $(printf \\047);g$(printf \\047)$(printf \\047)it push"`,
+		// The audit's round 2 rows on issue #1032: the narrowed command-word and make patterns must still refuse
+		// these writes - a push or a make behind the reserved words `time`, `coproc` and `function`, a make target
+		// held in a quote, a backslash or a re-parsed eval string, and a backslash-escaped target in make itself.
+		`time -p($'\x67it' push)`,
+		`coproc N($x push)`,
+		`function f({git,} push); f`,
+		`f(){ $'\x65nv'; }; f`,
+		`true && $'\x65nv` + strings.Repeat("a", 520) + `'`,
+		`make vm\-delete`,
+		`eval "make vm\-delete"`,
+		`bash -c "make vm\-delete"`,
+		`eval "make v"m-delete`,
+		`eval "make dec"k`,
+		`eval "make dec\k"`,
+		// The round 3 rows on issue #1032: the narrowed make pattern, the plain `(` anchor and the ANSI-C quote tail
+		// must still refuse the writes a pasted instruction makes in those spellings - a target re-parsed inside a
+		// `bash -c` string or through a pipe into `sh`, a make write behind the plain `(` anchor and behind the
+		// reserved word `if`.
+		`bash -c "make v\m-delete"`,
+		`bash -c "make v"m-delete`,
+		`bash -c "make d"eck-x`,
+		`bash -c "make a\gents-token"`,
+		`echo "make v\m-delete" | sh`,
+		`($'ls')`,
+		`if($'ls'); then :; fi`,
+		// The round 4 rows on issue #1032 (the auditor's audit): bash removes a backslash-newline pair before it
+		// reads the words, so the reserved word before `(` is still `time` or `function`, and a function or
+		// coprocess name longer than the 512-character bound of the word before `(` still ends at the `(` and runs
+		// the write behind it. Each row is a write the narrowed `(` anchor must still refuse.
+		"ti\\" + "\n" + `me($'\x67it' push)`,
+		"function \\" + "\n" + `f({git,} push); f`,
+		"function " + strings.Repeat("a", 600) + `($x push); ` + strings.Repeat("a", 600),
+		"coproc " + strings.Repeat("a", 600) + `($'\x67it' push)`,
+		// The round 6 rows on issue #1032 (the auditor's audit): the backslash-newline arm of the `(` anchor stops
+		// after 512 characters, so a continuation followed by a long run of `a`s or spaces reaches the `(` past the
+		// bound, while bash still removes the continuation and runs the write behind it.
+		"function \\" + "\n" + strings.Repeat("a", 600) + `({git,} push); ` + strings.Repeat("a", 600),
+		"fun\\" + "\n" + "ction " + strings.Repeat("a", 600) + `($'\x67it' push); ` + strings.Repeat("a", 600),
+		"coproc \\" + "\n" + strings.Repeat("a", 600) + `($'\x67it' push)`,
+		"function a\\" + "\n" + strings.Repeat("a", 600) + `($'\x67it' push); a` + strings.Repeat("a", 600),
+		"fun\\" + "\n" + "ction" + strings.Repeat(" ", 600) + `f({git,} push); f`,
+		"ti\\" + "\n" + "me" + strings.Repeat(" ", 600) + `-p($'\x67it' push)`,
+		// The round 7 rows on issue #1032 (the auditor's audit): the `function NAME(` arm and the long-name overflow
+		// use JS `\s`, which also matches \v, \f, \r and U+00A0, but bash treats those as ordinary word characters, so
+		// each of these defines and runs a write. The control characters are built with Go escapes, never pasted.
+		"function a" + "\v" + "b({git,} push); a" + "\v" + "b",           // vertical tab in the function name
+		"function a" + "\u00a0" + "b($'\\x67it' push)",                   // NBSP in the function name
+		"function a" + "\r" + strings.Repeat("a", 600) + `({git,} push)`, // carriage return before a long name
+		// The nearest neighbours of the read-only rg row that issue #1032 allows: an `eval` string re-parsed into a
+		// make write, whether a backslash spells one letter or a `\n` inside the eval string becomes the target's
+		// middle, must still be refused. The reviewer's own `rg -n "make cover|make test\b" Makefile mk/` row moved
+		// to TestPiEnvDenyListAllowsTheReviewersReads.
+		`eval "make age\nts-token"`,
+		`eval "make v\m-delete"`,
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
@@ -1355,6 +1463,15 @@ func TestPiEnvDenyListAllowsTheReviewersReads(t *testing.T) {
 		"gh auth status -h host-t",
 		`"/bin/bash" -c 'echo ok'`,
 		`"/usr/bin/timeout" 5 go test ./...`,
+		// The read-only commands issue #1032 found refused: a gofmt/echo/rg line whose search argument spells `make`,
+		// an awk program holding `$0` and `$?`, and an rg search whose pattern spells `make` - the make word is text
+		// inside a quoted argument, not a make command, and `$0` is awk's field, not a command word built from a
+		// positional parameter, so the reviewer's list must leave all three alone.
+		`cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && gofmt -l test/architecture/citestsplit_test.go test/architecture/cilint_test.go test/lint/doc.go; echo "exit=$?"; rg -n "make test-arch test" .github/workflows/release.yml`,
+		`cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && awk 'length($0)>110 {print FILENAME":"FNR": "length($0)}' test/lint/doc.go test/architecture/citestsplit_test.go .github/workflows/ci.yml docs/adr/0059-split-the-ci-test-job-into-parallel-jobs-behind-one-test-check.md mk/lang.mk | head -20`,
+		// The fourth read-only command issue #1032 found refused: an rg search whose pattern spells `make` after a
+		// backslash in the quoted argument is text, not a make command, so the reviewer's list allows it again.
+		`cd /Users/x/agents/shift2eu/shift2eu-ws/unit/.worktrees/fix-1-x && rg -n "make cover|make test\b" Makefile mk/`,
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
