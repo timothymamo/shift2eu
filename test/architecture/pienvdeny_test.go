@@ -1401,6 +1401,13 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		`q="'"; s="|"; eval "$' ${q}${s}env"`,
 		`q="'"; s="&"; eval "$' ${q}${s}env"`,
 		`q="'"; s=";"; c=env; eval "$' ${q}${s}${c}"`,
+		// The round 11 rows on issue #1032 (the auditor's finding): the re-parse pattern misses `-c` clusters that
+		// start with `ex` (`bash -exc` is `-e -x -c`) and here-docs fed to a shell, so each outer shell parses the
+		// ANSI-C quote and runs the printer behind the separator.
+		`q="'"; bash -exc "$' ${q};e${q}${q}nv"`,
+		`q="'"; sh -exuc "$' ${q};e${q}${q}nv"`,
+		`q="'"; bash <<X` + "\n" + `$' ${q};e${q}${q}nv` + "\n" + `X`,
+		`q="'"; source /dev/stdin <<X` + "\n" + `$' ${q};e${q}${q}nv` + "\n" + `X`,
 		// The audit's round 2 rows on issue #1032: the narrowed ANSI-C quote tail and the narrowed `(` anchor must
 		// still refuse a printer built out of an ANSI-C quote behind the reserved words `time`, `coproc` and
 		// `function`, and behind a function definition: bash removes the quote before it reads the command word.
@@ -1626,6 +1633,7 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		// remote command of `docker exec` and of `ssh`, and a program run through `exec` itself. None of
 		// them clears the environment or starts a login shell, so none of them may be refused.
 		"find . -exec grep -l foo {} +",
+		"find . -exec grep -n 'x$' {} +",
 		"find . -name '*.go' -exec gofumpt -l {} \\;",
 		"env -u X go test ./...",
 		"env -C sub make test",
