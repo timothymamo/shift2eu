@@ -1211,3 +1211,75 @@ func TestReportWritesCoverEveryWriteOfTheOrder(t *testing.T) {
 		t.Errorf("the report's writes (-want +got):\n%s", diff)
 	}
 }
+
+// TestPublishReportClearsTheBaseOnEveryReturn pins the base's lifetime: main's
+// head is bound only while PublishReport runs. Once it returns - on success or
+// on a refusal after the read - the scope's Base is cleared, so a later call on
+// the same client can neither parent a commit on it nor compare against it:
+// the endpoint table refuses both before gh runs.
+func TestPublishReportClearsTheBaseOnEveryReturn(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		// breakRoutes turns the happy path into a refusal after main's head was read and bound.
+		breakRoutes func([]Route) []Route
+	}{
+		{name: "after a published report"},
+		{
+			name: "after a refusal after the base is bound",
+			breakRoutes: func(routes []Route) []Route {
+				for i, r := range routes {
+					if r.Method == "POST" && r.Endpoint == fixtureBlobsEndpoint {
+						routes[i].Status = 500
+						routes[i].Body = map[string]string{"message": "the blob was refused"}
+					}
+				}
+
+				return routes
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			routes := reportRoutes()
+			if tc.breakRoutes != nil {
+				routes = tc.breakRoutes(routes)
+			}
+
+			fake := newFakeGH(t, routes...)
+			client := newFixtureClient(t, fake.Path)
+
+			err := github.PublishReport(t.Context(), client, fixturePlan(t))
+
+			switch {
+			case tc.breakRoutes == nil && err != nil:
+				t.Fatalf("PublishReport = %v, want no error", err)
+			case tc.breakRoutes != nil && !errors.Is(err, publish.ErrGitHub):
+				t.Fatalf("PublishReport = %v, want an error wrapping publish.ErrGitHub", err)
+			}
+
+			before := len(fake.Calls(t))
+
+			commitBody := map[string]any{
+				"message": "a commit after the report",
+				"tree":    fixtureAnswerTreeSHA,
+				"parents": []string{fixtureBaseCommitSHA},
+			}
+
+			if _, err := client.Call(t.Context(), github.Request{Method: "POST", Endpoint: fixtureCommitsEndpoint, Body: commitBody}); !errors.Is(err, github.ErrEndpointRefused) {
+				t.Errorf("Call(POST %s parented on the base after PublishReport returned) = %v, want an error wrapping ErrEndpointRefused: the base is bound only while PublishReport runs", fixtureCommitsEndpoint, err)
+			}
+
+			compareEndpoint := fixtureRepoPrefix + "/compare/" + fixtureBaseCommitSHA + "..." + fixtureReportCommitSHA
+			if _, err := client.Call(t.Context(), github.Request{Method: "GET", Endpoint: compareEndpoint}); !errors.Is(err, github.ErrEndpointRefused) {
+				t.Errorf("Call(GET %s naming the base after PublishReport returned) = %v, want an error wrapping ErrEndpointRefused: the base is bound only while PublishReport runs", compareEndpoint, err)
+			}
+
+			if after := len(fake.Calls(t)); after != before {
+				t.Errorf("the refused calls ran gh %d time(s), want 0: the base must be cleared before the endpoint table allows them", after-before)
+			}
+		})
+	}
+}

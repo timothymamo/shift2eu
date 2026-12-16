@@ -53,6 +53,17 @@ func TestNewClientRefusesAConfigItCannotRunGHWith(t *testing.T) {
 		{name: "a commit that is not 40 hex", refuse: func(c *github.ClientConfig) { c.Scope.Commit = "0123" }},
 		{name: "a 64-hex commit", refuse: func(c *github.ClientConfig) { c.Scope.Commit = strings.Repeat("0", 64) }},
 		{name: "an uppercase commit", refuse: func(c *github.ClientConfig) { c.Scope.Commit = strings.ToUpper(fixtureCommit) }},
+		{name: "a base the caller set", refuse: func(c *github.ClientConfig) { c.Scope.Base = fixtureBaseCommitSHA }},
+		{name: "a base that is not 40 hex", refuse: func(c *github.ClientConfig) { c.Scope.Base = "0123" }},
+		{name: "an uppercase base", refuse: func(c *github.ClientConfig) { c.Scope.Base = strings.ToUpper(fixtureBaseCommitSHA) }},
+		{name: "a 64-hex base", refuse: func(c *github.ClientConfig) { c.Scope.Base = strings.Repeat("a", 64) }},
+		{
+			name: "a base without a commit",
+			refuse: func(c *github.ClientConfig) {
+				c.Scope.Commit = ""
+				c.Scope.Base = fixtureBaseCommitSHA
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

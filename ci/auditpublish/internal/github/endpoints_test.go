@@ -105,7 +105,7 @@ func writeEndpoints() []endpointCase {
 
 // refusedEndpoints is a near miss of every row: another repository, another run
 // ID, another branch or date or ref, a tree of two entries or another path, a
-// commit whose parent is not the audited SHA, a pull request a maintainer may
+// commit whose parent is not main's head ({base}), a pull request a maintainer may
 // modify or that targets another base, an issue with another label or an extra
 // key, an advisory created with state, cve_id, credits or collaborators and one
 // updated to anything but draft, an unknown body key, a body on a read, PUT and
@@ -127,6 +127,7 @@ func refusedEndpoints() []endpointCase {
 		{name: "an uppercase commit", method: "GET", endpoint: fixtureRepoPrefix + "/git/commits/" + strings.ToUpper(fixtureCommit)},
 		{name: "another date's branch", method: "GET", endpoint: fixtureRepoPrefix + "/git/ref/heads/security-audit/2026-12-04-" + fixtureRunID},
 		{name: "another run's branch", method: "GET", endpoint: fixtureRepoPrefix + "/git/ref/heads/security-audit/" + fixtureDate + "-1234567891"},
+		{name: "a branch other than the report branch or main", method: "GET", endpoint: fixtureRepoPrefix + "/git/ref/heads/develop"},
 		{name: "a body on the read of main's head", method: "GET", endpoint: fixtureMainEndpoint, body: b["issue"]},
 		{name: "a compare of the audited commit with another sha", method: "GET", endpoint: fixtureRepoPrefix + "/compare/" + fixtureCommit + "..." + fixtureSHA},
 		{name: "a compare from another commit", method: "GET", endpoint: fixtureRepoPrefix + "/compare/" + fixtureOtherCommitSHA + "..." + fixtureBaseCommitSHA},
