@@ -129,8 +129,9 @@ lint: ## golangci-lint natively and for every release target (.golangci.yml, wit
 
 # The two architecture packages (issue #1010, docs/adr/0059): test packages that start no goroutine on shared
 # state, where the race detector cost most of the run. make test-arch runs them without the race detector and
-# without coverage; make test and make cover run every other package with it. make check runs both, CI runs them
-# as parallel jobs, so every package of ./... runs once and none is dropped.
+# without coverage; make test runs every other package with the race detector, and make cover runs those same
+# packages with coverage and without the race detector (issue #1030). make check runs test-arch and test, CI
+# runs all three as parallel jobs, so every package of ./... runs under one of the first two and none is dropped.
 GO_TEST_ARCH_PACKAGES := ./test/architecture/ ./test/architecture/internal/check/
 GO_TEST_ARCH := go test -count=1 -timeout 20m $(GO_TEST_ARCH_PACKAGES)
 # A shell command that prints every package of ./... but those two, one import path a line, and fails when either
@@ -176,13 +177,15 @@ test-e2e: ## Build and run the binary end to end against testdata fixtures (//go
 test-arch: ## The two architecture packages' tests, without the race detector and coverage (make test runs the rest)
 	$(GO_TEST_ARCH)
 
-# CI's test-race job runs make cover: make test's packages, with coverage. -timeout 20m: CI's Test job hit go's
-# default 10m test-binary timeout in test/architecture/internal/check (CI run 47516121302, issue #881).
+# CI's test-cover job runs make cover: make test's packages, with coverage and without the race detector, which
+# make test (CI's test-race job) runs. -race with -covermode=atomic took pdfreport's tests from about 2 s to 39 s
+# (issue #1030), so coverage runs alone with -covermode=set. -timeout 20m: CI's Test job hit go's default 10m
+# test-binary timeout in test/architecture/internal/check (CI run 47516121302, issue #881).
 .PHONY: cover
-cover: ## Unit tests with the race detector and a coverage report in coverage.out, every package but make test-arch's
-	@echo 'go test -race -count=1 -timeout 20m -covermode=atomic -coverprofile=coverage.out <every package of ./... but $(GO_TEST_ARCH_PACKAGES)>'
+cover: ## Unit tests without the race detector and a coverage report in coverage.out, every package but make test-arch's
+	@echo 'go test -count=1 -timeout 20m -covermode=set -coverprofile=coverage.out <every package of ./... but $(GO_TEST_ARCH_PACKAGES)>'
 	@pkgs=$$($(GO_TEST_UNIT_PACKAGES)) && \
-	go test -race -count=1 -timeout 20m -covermode=atomic -coverprofile=coverage.out $$pkgs
+	go test -count=1 -timeout 20m -covermode=set -coverprofile=coverage.out $$pkgs
 	go tool cover -func=coverage.out | tail -n 1
 
 .PHONY: vuln

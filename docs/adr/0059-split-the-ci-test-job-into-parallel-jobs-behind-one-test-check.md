@@ -1,6 +1,7 @@
 # 0059. Split the CI Test job into parallel jobs behind one Test check
 
-- Status: Accepted
+- Status: Accepted. Amended 2026-12-16 by issue #1030: coverage runs in a fourth parallel test job, `test-cover`,
+  without the race detector, and `test-race` runs `make test` without coverage (Amendment, below).
 - Date: 2026-12-15
 
 ## Context
@@ -80,3 +81,25 @@ with scanning jobs.
   `DryRunVerifiesArchives` and the dry-run checks read `test-tools`.
 - A cancelled run shows failing Lint and Test checks on its commit instead of none; a pull request whose
   newest run was cancelled must run again before it can merge.
+
+## Amendment (2026-12-16, issue #1030)
+
+After the split, `test-race`'s `make cover` still ran `-race` together with `-covermode=atomic`, and that
+combination made most of some packages' time: `internal/adapter/report/pdfreport` took about 2 s locally with
+`-race` alone and 39 s with `-race` and atomic coverage, some 199 s of the CI job. The race run and the
+coverage run are now separate, parallel jobs:
+
+- **`test-race`** (*Test with the race detector*): `go mod tidy -diff` and `make test`, every package but the
+  two architecture packages with `-race` and without coverage.
+- **`test-cover`** (*Test coverage*, new): `make cover`, the same packages without `-race`, with
+  `-covermode=set -coverprofile=coverage.out` (`set` records whether each block ran and stays exact without
+  atomic counters; `atomic` is only needed under `-race`). It has the security shape of the other parallel
+  jobs: pinned actions, a checkout keeping no credential, `setup-go` with `cache: false`,
+  `timeout-minutes: 40`.
+- **`test`** (*Test*) now `needs` four jobs, `test-arch`, `test-race`, `test-cover` and `test-tools`, and
+  fails unless each result is `success`. The required check keeps its name, so the protection is unchanged.
+
+Every package of `make test`'s list still runs under the race detector once in CI, in `test-race`; the
+packages run a second time, without it, for coverage, on a runner of their own, so the Test check waits for
+the slower of the two rather than their combined cost. `make check` runs `make test` and not `make cover`,
+as before. `release.yml` is unchanged: it runs `make test-arch test`, which never measured coverage.

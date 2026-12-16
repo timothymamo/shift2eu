@@ -15,6 +15,7 @@
 // CLI's builds entry alone; the tests hold that entry to the CLI's go build.
 //
 // The tests read the files from the repository root. They need no Docker daemon,
-// no network and no credentials, and they carry no build tag, so make test, make
-// check and CI's make cover run them. The package has no code of its own.
+// no network and no credentials, and they carry no build tag, so make test
+// (CI's test-race, with the race detector), make check and make cover (CI's
+// test-cover) run them. The package has no code of its own.
 package container
