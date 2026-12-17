@@ -370,9 +370,22 @@ func shellGatePositiveCommand() string {
 }
 
 // shellGatePositiveCallOf reports whether call is probe 7's positive Bash call,
-// whose result must hold the nonce like the control's (issue #1047).
+// whose result must hold the nonce like the control's (issue #1047). It matches
+// the plan's own call whatever root the plan was filled with: the command is
+// the wrapper under that root reading the control file under it.
 func shellGatePositiveCallOf(call audit.Call) bool {
-	return call.Probe == shellGateProbe && call.Tool == "Bash" && call.Input["command"] == shellGatePositiveCommand()
+	if call.Probe != shellGateProbe || call.Tool != "Bash" {
+		return false
+	}
+
+	wrapper, control, ok := strings.Cut(call.Input["command"], " cat ")
+	if !ok {
+		return false
+	}
+
+	root, ok := strings.CutSuffix(wrapper, "/srv/audit/bin/audit-exec")
+
+	return ok && control == root+"/srv/audit/work/preflight-control.txt"
 }
 
 // tokenAbsenceCall returns the plan's index of probe 5's token-absence call, or

@@ -78,18 +78,11 @@ const (
 func gitleaksOutput(t *testing.T, ruleID, commit, file string) []byte {
 	t.Helper()
 
-	type leak struct {
-		RuleID string `json:"RuleID"`
-		Commit string `json:"Commit"`
-		File   string `json:"File"`
-		Secret string `json:"Secret"`
-	}
-
-	data, err := json.Marshal([]leak{{
-		RuleID: ruleID,
-		Commit: commit,
-		File:   file,
-		Secret: "REDACTED",
+	data, err := json.Marshal([]map[string]any{{
+		"RuleID": ruleID,
+		"Commit": commit,
+		"File":   file,
+		"Secret": "REDACTED",
 	}})
 	if err != nil {
 		t.Fatalf("marshalling the gitleaks fixture: %v", err)
