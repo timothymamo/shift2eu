@@ -1,10 +1,14 @@
 package check_test
 
 import (
+	"maps"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/timothymamo/shift2eu/test/architecture/internal/check"
+	"github.com/timothymamo/shift2eu/test/internal/yamlread"
 )
 
 // The dry-run fixtures, built from the repository's workflows: the cases below
@@ -109,6 +113,22 @@ jobs:
           {
             echo "highest=$(decide v1.2.3 v1.1.0 v1.2.2 v1.2.3 v1.3.0-rc.1)"
           } >> "$GITHUB_OUTPUT"
+      - name: Whether each sample tag is a release, as release.yml decides it
+        id: release-flags
+        run: |
+          # A tag is a release, and gets X.Y, when it carries no '-', as
+          # release.yml's enable= decides it.
+          is_release() {
+            case "$1" in
+              *-*) echo false ;;
+              *) echo true ;;
+            esac
+          }
+          {
+            echo "release=$(is_release v1.2.3)"
+            echo "older=$(is_release v1.2.3)"
+            echo "prerelease=$(is_release v1.2.3-rc.1)"
+          } >> "$GITHUB_OUTPUT"
       - name: Image tags for a sample release tag, the highest
         uses: {{pin docker/metadata-action}}
         with:
@@ -116,7 +136,7 @@ jobs:
           flavor: latest=${{ steps.latest.outputs.highest }}
           tags: |
             type=semver,pattern={{raw}},value=v1.2.3
-            type=semver,pattern={{major}}.{{minor}},value=v1.2.3,enable=${{ !contains('v1.2.3', '-') }}
+            type=semver,pattern={{major}}.{{minor}},value=v1.2.3,enable=${{ steps.release-flags.outputs.release }}
       - name: Build linux/amd64 and linux/arm64
         uses: {{pin docker/build-push-action}}
         with:
@@ -393,7 +413,7 @@ func TestDryRunMirrorsRelease(t *testing.T) {
 		// github.ref_name rules to be compared at all.
 		{
 			name:    "a metadata step without a sample tag",
-			ci:      mutate(t, ciDryRun, "            type=semver,pattern={{raw}},value=v1.2.3\n            type=semver,pattern={{major}}.{{minor}},value=v1.2.3,enable=${{ !contains('v1.2.3', '-') }}\n", "            type=semver,pattern={{raw}}\n            type=semver,pattern={{major}}.{{minor}},enable=${{ !contains(github.ref_name, '-') }}\n"),
+			ci:      mutate(t, ciDryRun, "            type=semver,pattern={{raw}},value=v1.2.3\n            type=semver,pattern={{major}}.{{minor}},value=v1.2.3,enable=${{ steps.release-flags.outputs.release }}\n", "            type=semver,pattern={{raw}}\n            type=semver,pattern={{major}}.{{minor}},enable=${{ !contains(github.ref_name, '-') }}\n"),
 			release: releaseDryRun,
 			wantIn:  "holds no ,value=<sample>",
 		},
@@ -405,7 +425,7 @@ func TestDryRunMirrorsRelease(t *testing.T) {
 		},
 		{
 			name:    "a dry run without the metadata-action step",
-			ci:      mutate(t, ciDryRun, "      - name: Image tags for a sample release tag, the highest\n        uses: "+ciPins.expand("{{pin docker/metadata-action}}")+"\n        with:\n          images: ghcr.io/timothymamo/shift2eu\n          flavor: latest=${{ steps.latest.outputs.highest }}\n          tags: |\n            type=semver,pattern={{raw}},value=v1.2.3\n            type=semver,pattern={{major}}.{{minor}},value=v1.2.3,enable=${{ !contains('v1.2.3', '-') }}\n", ""),
+			ci:      mutate(t, ciDryRun, "      - name: Image tags for a sample release tag, the highest\n        uses: "+ciPins.expand("{{pin docker/metadata-action}}")+"\n        with:\n          images: ghcr.io/timothymamo/shift2eu\n          flavor: latest=${{ steps.latest.outputs.highest }}\n          tags: |\n            type=semver,pattern={{raw}},value=v1.2.3\n            type=semver,pattern={{major}}.{{minor}},value=v1.2.3,enable=${{ steps.release-flags.outputs.release }}\n", ""),
 			release: releaseDryRun,
 			wantIn:  "so the dry run checks none of the release's tags",
 		},
@@ -727,5 +747,196 @@ func TestDryRunMirrorsTheRepositoryWorkflows(t *testing.T) {
 
 	for _, message := range check.DryRunMirrorsRelease(repoCI, repoRelease) {
 		t.Error(message)
+	}
+}
+
+// literalContains matches a contains() call whose first argument is a quoted
+// string literal, the constant expression zizmor flags as obfuscation (audit
+// finding fp-275203094474).
+var literalContains = regexp.MustCompile(`contains\(\s*['"]`)
+
+// ciImageStep is one step of ci.yml's image job, as the sample tag test reads
+// it: its line number, id, the action it runs (without its commit), its run:
+// script and its with: entries as text.
+type ciImageStep struct {
+	num             int
+	id, action, run string
+	with            map[string]string
+}
+
+// readCIImageSteps returns the steps: of .github/workflows/ci.yml's image job.
+func readCIImageSteps(t *testing.T, ci []byte) []ciImageStep {
+	t.Helper()
+
+	lines, err := yamlread.SplitLines(ci)
+	if err != nil {
+		t.Fatalf("read .github/workflows/ci.yml: %v", err)
+	}
+
+	block, err := yamlread.Walk(lines, "jobs", "image", "steps")
+	if err != nil {
+		t.Fatalf("walk .github/workflows/ci.yml to jobs: image: steps: %v", err)
+	}
+
+	items, err := yamlread.Sequence(block)
+	if err != nil {
+		t.Fatalf("read .github/workflows/ci.yml's image job steps: %v", err)
+	}
+
+	raw := strings.Split(strings.ReplaceAll(string(ci), "\r\n", "\n"), "\n")
+	steps := make([]ciImageStep, 0, len(items))
+
+	for _, it := range items {
+		entries, err := yamlread.Mapping(it.Lines)
+		if err != nil {
+			t.Fatalf("read a step of .github/workflows/ci.yml's image job (line %d): %v", it.Num, err)
+		}
+
+		step := ciImageStep{num: it.Num, with: map[string]string{}}
+
+		for _, e := range entries {
+			switch e.Key {
+			case "id":
+				if step.id, err = yamlread.Single(e); err != nil {
+					t.Fatalf("read a step of .github/workflows/ci.yml's image job (line %d): %v", it.Num, err)
+				}
+			case "uses":
+				uses, err := yamlread.Single(e)
+				if err != nil {
+					t.Fatalf("read a step of .github/workflows/ci.yml's image job (line %d): %v", it.Num, err)
+				}
+
+				step.action, _, _ = strings.Cut(uses, "@")
+			case "run":
+				if e.Value == "|" {
+					if step.run, err = yamlread.LiteralBlockLeadingHashes(raw, e); err != nil {
+						t.Fatalf("read a step of .github/workflows/ci.yml's image job (line %d): %v", it.Num, err)
+					}
+				} else if step.run, err = yamlread.Single(e); err != nil {
+					t.Fatalf("read a step of .github/workflows/ci.yml's image job (line %d): %v", it.Num, err)
+				}
+			case "with":
+				withBlock, err := yamlread.BlockValue(e, "with")
+				if err != nil {
+					t.Fatalf("read a step of .github/workflows/ci.yml's image job (line %d): %v", it.Num, err)
+				}
+
+				ws, err := yamlread.Mapping(withBlock)
+				if err != nil {
+					t.Fatalf("read a step of .github/workflows/ci.yml's image job (line %d): %v", it.Num, err)
+				}
+
+				for _, w := range ws {
+					var value string
+					if w.Value == "|" {
+						value, err = yamlread.LiteralBlockLeadingHashes(raw, w)
+					} else {
+						value, err = yamlread.Single(w)
+					}
+
+					if err != nil {
+						t.Fatalf("read a step of .github/workflows/ci.yml's image job (line %d): %v", it.Num, err)
+					}
+
+					step.with[w.Key] = value
+				}
+			}
+		}
+
+		steps = append(steps, step)
+	}
+
+	return steps
+}
+
+// TestCISampleTagsTakeReleaseFromAScriptStep pins the fix of audit finding
+// fp-275203094474: ci.yml's three sample metadata-action steps test
+// release.yml's tag rule on sample tags, but must not call contains() on a
+// literal sample tag, which always gives the same answer and which zizmor
+// flags as obfuscation. A script step before them computes, with the same rule
+// release.yml uses, whether each sample tag is a release (it carries no '-'),
+// writes the three answers to its outputs, and each metadata step's
+// {{major}}.{{minor}} line reads its enable= from there.
+func TestCISampleTagsTakeReleaseFromAScriptStep(t *testing.T) {
+	t.Parallel()
+
+	const flagStepID = "release-flags"
+
+	tests := []struct {
+		name   string
+		stepID string
+		sample string
+		output string
+	}{
+		{name: "the highest release tag", stepID: "tags-release", sample: "v1.2.3", output: "release"},
+		{name: "a release tag on an older line", stepID: "tags-older", sample: "v1.2.3", output: "older"},
+		{name: "a pre-release tag", stepID: "tags-prerelease", sample: "v1.2.3-rc.1", output: "prerelease"},
+	}
+
+	steps := readCIImageSteps(t, repoCI)
+	indexOf := func(id string) int {
+		for i, s := range steps {
+			if s.id == id {
+				return i
+			}
+		}
+
+		return -1
+	}
+
+	flagIndex := indexOf(flagStepID)
+	if flagIndex < 0 {
+		t.Errorf("ci.yml's image job holds no step with id: %s, want a run: script before the sample metadata steps that computes whether each sample tag is a release, as release.yml's tag rule decides it (audit finding fp-275203094474)", flagStepID)
+	} else if steps[flagIndex].run == "" {
+		t.Errorf("ci.yml's image job step id: %s (line %d) is no run: script, want one that computes the sample tags' release answers", flagStepID, steps[flagIndex].num)
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			idx := indexOf(tc.stepID)
+			if idx < 0 {
+				t.Fatalf("ci.yml's image job holds no step with id: %s", tc.stepID)
+			}
+
+			step := steps[idx]
+
+			for _, key := range slices.Sorted(maps.Keys(step.with)) {
+				if got := literalContains.FindString(step.with[key]); got != "" {
+					t.Errorf("ci.yml's image job step id: %s (line %d) has with: %s calling %q on a literal string; want no contains() on a literal sample tag, its answer computed in the %s step's script instead (audit finding fp-275203094474)", tc.stepID, step.num, key, got, flagStepID)
+				}
+			}
+
+			tags, ok := step.with["tags"]
+			if !ok {
+				t.Fatalf("ci.yml's image job step id: %s (line %d) holds no with: tags", tc.stepID, step.num)
+			}
+
+			prefix := "type=semver,pattern={{major}}.{{minor}},value=" + tc.sample + ",enable="
+
+			var got []string
+
+			for line := range strings.SplitSeq(tags, "\n") {
+				if after, found := strings.CutPrefix(line, prefix); found {
+					got = append(got, after)
+				}
+			}
+
+			want := "${{ steps." + flagStepID + ".outputs." + tc.output + " }}"
+
+			switch {
+			case len(got) != 1:
+				t.Errorf("ci.yml's image job step id: %s (line %d) has %d lines %q in with: tags, want exactly 1", tc.stepID, step.num, len(got), prefix)
+			case got[0] != want:
+				t.Errorf("ci.yml's image job step id: %s (line %d) takes its enable= from %q, want %q: the answer is computed once in the %s step", tc.stepID, step.num, got[0], want, flagStepID)
+			}
+
+			if flagIndex < 0 {
+				t.Errorf("ci.yml's image job step id: %s (line %d) takes its enable= from step id: %s, which the job holds no step of: the step that computes the answers must exist and be a run: script before it", tc.stepID, step.num, flagStepID)
+			} else if idx < flagIndex {
+				t.Errorf("ci.yml's image job step id: %s (line %d) comes before step id: %s (line %d), want it after: the step that computes its enable= answer must come earlier in the job", tc.stepID, step.num, flagStepID, steps[flagIndex].num)
+			}
+		})
 	}
 }
