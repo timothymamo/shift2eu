@@ -1410,6 +1410,38 @@ func TestParseResultSchemaVersion2Only(t *testing.T) {
 	if summary := publish.OutcomeOf(err).Summary(); !strings.Contains(summary, "the result does not match the schema") {
 		t.Errorf("ParseResult of schema version 1: summary %q does not name CheckResultSchema's phrase", summary)
 	}
+
+	// A realistic schema 1 result: a finding as version 1 wrote it, with no
+	// anchor key at all and a version 1 rule. It must be refused for the
+	// schema version it names, before version 2's added field is looked for:
+	// "the field anchor is missing" would blame a field the document's own
+	// version never had.
+	v1Finding := oneFinding()
+	v1Finding.Rule = "G304"
+
+	oldV1 := minimalSpec().withFinding(v1Finding).with(func(s *docResult) { s.Schema = 1 }).json(t)
+	if n := strings.Count(string(oldV1), `,"anchor":"run"`); n != 1 {
+		t.Fatalf("the fixture holds the anchor key %d times, want exactly one: %s", n, oldV1)
+	}
+
+	oldV1 = []byte(strings.Replace(string(oldV1), `,"anchor":"run"`, "", 1))
+
+	resultV1, errV1 := publish.ParseResult(oldV1, testCommit)
+	if errV1 == nil {
+		t.Fatalf("ParseResult accepted the realistic schema version 1 result and returned %+v, want an error wrapping ErrResultInvalid", resultV1)
+	}
+
+	if !errors.Is(errV1, publish.ErrResultInvalid) {
+		t.Errorf("ParseResult of the realistic schema version 1 result: error %v does not wrap ErrResultInvalid", errV1)
+	}
+
+	if msg := errV1.Error(); !strings.Contains(msg, "schema: not schema version 2") {
+		t.Errorf("ParseResult of the realistic schema version 1 result: error %q does not name the schema path and not schema version 2", msg)
+	}
+
+	if summary := publish.OutcomeOf(errV1).Summary(); !strings.Contains(summary, "the result does not match the schema") {
+		t.Errorf("ParseResult of the realistic schema version 1 result: summary %q does not name CheckResultSchema's phrase", summary)
+	}
 }
 
 // TestParseResultAnchor pins the anchor field's shape: empty or the named
@@ -1459,32 +1491,37 @@ func TestParseResultAnchor(t *testing.T) {
 		doc   func(*testing.T) []byte
 		field string
 		text  string
+		// value is the refused anchor, which no error may echo.
+		value string
 	}{
 		{
 			name:  "a missing anchor",
 			doc:   edited(minimalSpec().withFinding(oneFinding()), `,"anchor":"run"`, ``),
 			field: "findings[0]",
 			text:  "the field anchor is missing",
+			value: "run",
 		},
 		{
 			name:  "a null anchor",
 			doc:   edited(minimalSpec().withFinding(oneFinding()), `"anchor":"run"`, `"anchor":null`),
 			field: "findings[0].anchor",
 			text:  "not a string",
+			value: "null",
 		},
 		{
 			name:  "a numeric anchor",
 			doc:   edited(minimalSpec().withFinding(oneFinding()), `"anchor":"run"`, `"anchor":1`),
 			field: "findings[0].anchor",
 			text:  "not a string",
+			value: "1",
 		},
-		{name: "an anchor starting with a dash", doc: setAnchor("-x"), field: "findings[0].anchor", text: "not an anchor"},
-		{name: "an anchor starting with a dot", doc: setAnchor(".x"), field: "findings[0].anchor", text: "not an anchor"},
-		{name: "an anchor with parentheses", doc: setAnchor("run()"), field: "findings[0].anchor", text: "not an anchor"},
-		{name: "an anchor with a space", doc: setAnchor("a b"), field: "findings[0].anchor", text: "not an anchor"},
-		{name: "an anchor with a colon", doc: setAnchor("jobs:x"), field: "findings[0].anchor", text: "not an anchor"},
-		{name: "an anchor of 121 bytes", doc: setAnchor(strings.Repeat("a", 121)), field: "findings[0].anchor"},
-		{name: "a non-ASCII anchor", doc: setAnchor("é"), field: "findings[0].anchor"},
+		{name: "an anchor starting with a dash", doc: setAnchor("-x"), field: "findings[0].anchor", text: "not an anchor", value: "-x"},
+		{name: "an anchor starting with a dot", doc: setAnchor(".x"), field: "findings[0].anchor", text: "not an anchor", value: ".x"},
+		{name: "an anchor with parentheses", doc: setAnchor("run()"), field: "findings[0].anchor", text: "not an anchor", value: "run()"},
+		{name: "an anchor with a space", doc: setAnchor("a b"), field: "findings[0].anchor", text: "not an anchor", value: "a b"},
+		{name: "an anchor with a colon", doc: setAnchor("jobs:x"), field: "findings[0].anchor", text: "not an anchor", value: "jobs:x"},
+		{name: "an anchor of 121 bytes", doc: setAnchor(strings.Repeat("a", 121)), field: "findings[0].anchor", value: strings.Repeat("a", 121)},
+		{name: "a non-ASCII anchor", doc: setAnchor("é"), field: "findings[0].anchor", value: "é"},
 	}
 
 	for _, tc := range refused {
@@ -1506,6 +1543,10 @@ func TestParseResultAnchor(t *testing.T) {
 
 			if tc.text != "" && !strings.Contains(err.Error(), tc.text) {
 				t.Errorf("ParseResult: error %q does not state %q", err.Error(), tc.text)
+			}
+
+			if tc.value != "" && strings.Contains(err.Error(), tc.value) {
+				t.Errorf("ParseResult: error %q echoes the refused anchor %q, want a field and a rule only", err.Error(), tc.value)
 			}
 
 			if summary := publish.OutcomeOf(err).Summary(); !strings.Contains(summary, "the result does not match the schema") {

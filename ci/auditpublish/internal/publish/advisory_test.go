@@ -546,6 +546,7 @@ const (
 	capRuleBytes     = 80
 	capFileBytes     = 200
 	capSinkBytes     = 120
+	capAnchorBytes   = 120
 	capScenarioBytes = 2000
 	capEvidenceBytes = 16000
 	capFixBytes      = 1000
@@ -562,9 +563,10 @@ const (
 // finding's private flag keeps in an advisory, since the severity alone does
 // not - and the category "dependency vulnerability". The finding is
 // unconfirmed, since "no: unconfirmed" is longer than "yes". The line is the
-// schema's maximum, and the check is the longest check id, which the
-// description writes as it is. Every value is one validateResult accepts, and
-// every free-text value one byte longer is one it refuses.
+// schema's maximum, and the check is workflows, whose tool rule reaches the
+// schema's 80-byte rule cap, which the description writes as it is and as its
+// rule: zizmor: padded with a's to the cap. Every value is one validateResult
+// accepts, and every free-text value one byte longer is one it refuses.
 func worstCaseFinding() publish.Finding {
 	return publish.Finding{
 		Check:     "workflows",
@@ -572,7 +574,7 @@ func worstCaseFinding() publish.Finding {
 		File:      strings.Repeat("a", capFileBytes),
 		Line:      9999999,
 		Sink:      strings.Repeat("a", capSinkBytes),
-		Anchor:    strings.Repeat("a", 120),
+		Anchor:    strings.Repeat("a", capAnchorBytes),
 		Severity:  sevInformational,
 		Confirmed: false,
 		Category:  catDependency,
@@ -621,9 +623,12 @@ func TestRenderAdvisoryFitsGitHubsLimits(t *testing.T) {
 		name string
 		over func(*publish.Finding)
 	}{
-		{name: "a rule over its cap", over: func(f *publish.Finding) { f.Rule = strings.Repeat("a", capRuleBytes+1) }},
+		// A valid rule of its check's shape, one byte over its cap: it must fail
+		// on the length alone, never on the shape a workflow rule needs.
+		{name: "a rule over its cap", over: func(f *publish.Finding) { f.Rule = "zizmor:" + strings.Repeat("a", capRuleBytes+1-len("zizmor:")) }},
 		{name: "a file over its cap", over: func(f *publish.Finding) { f.File = strings.Repeat("a", capFileBytes+1) }},
 		{name: "a sink over its cap", over: func(f *publish.Finding) { f.Sink = strings.Repeat("a", capSinkBytes+1) }},
+		{name: "an anchor over its cap", over: func(f *publish.Finding) { f.Anchor = strings.Repeat("a", capAnchorBytes+1) }},
 		{name: "a scenario over its cap", over: func(f *publish.Finding) { f.Scenario = strings.Repeat("`", capScenarioBytes+1) }},
 		{name: "evidence over its cap", over: func(f *publish.Finding) { f.Evidence = strings.Repeat("`", capEvidenceBytes+1) }},
 		{name: "a fix over its cap", over: func(f *publish.Finding) { f.Fix = strings.Repeat("`", capFixBytes+1) }},
@@ -1002,9 +1007,9 @@ func TestPrivateFindingsUsesKeyedV2Fingerprint(t *testing.T) {
 	}
 }
 
-// TestAnchorNotInAdvisorySummary pins behaviour 27: the anchor is never in the
-// advisory's public-facing summary.
-func TestAnchorNotInAdvisorySummary(t *testing.T) {
+// TestAnchorNotInAdvisory pins behaviour 27: the anchor is never in the
+// advisory's public-facing summary or in its description.
+func TestAnchorNotInAdvisory(t *testing.T) {
 	t.Parallel()
 
 	const marker = "jobs.zz-anchor-marker-1042"
@@ -1019,6 +1024,10 @@ func TestAnchorNotInAdvisorySummary(t *testing.T) {
 
 	if strings.Contains(text.Summary, "zz-anchor-marker-1042") {
 		t.Errorf("the advisory's summary %q holds the anchor marker, want it in the digest alone", text.Summary)
+	}
+
+	if strings.Contains(text.Description, "zz-anchor-marker-1042") {
+		t.Errorf("the advisory's description holds the anchor marker, want it in the digest alone:\n%s", text.Description)
 	}
 }
 

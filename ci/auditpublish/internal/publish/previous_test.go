@@ -1462,6 +1462,11 @@ func TestDuplicatePartsRefusedInOneRun(t *testing.T) {
 				}
 			}
 
+			want := "findings[1]: the same fingerprint as findings[0] (the same check, rule, file and anchor; check and rule alone for a global check)"
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("RenderReport: error %q does not state %q: the refusal names the repeated fingerprint and its parts", err.Error(), want)
+			}
+
 			if summary := publish.OutcomeOf(err).Summary(); !strings.Contains(summary, "the result does not match the schema") {
 				t.Errorf("RenderReport: summary %q does not name CheckResultSchema's phrase", summary)
 			}

@@ -430,6 +430,65 @@ func TestDryRunMirrorsRelease(t *testing.T) {
 			wantIn:  "so the dry run checks none of the release's tags",
 		},
 
+		// The release flags step computes, in one script, whether each sample
+		// tag is a release as release.yml's X.Y rule decides it (audit finding
+		// fp-275203094474). Its run: script is one fixed template: the rule's
+		// function, then the block of echo "<name>=$(is_release <sample>)"
+		// lines redirected into "$GITHUB_OUTPUT", in that order and nothing
+		// else, with each output's sample the metadata step's own value=. Any
+		// other code line, a changed case body, a missing redirect, a block
+		// before the function or an output nothing matches is refused.
+		{
+			name:    "a dry run without the release-flags step",
+			ci:      mutate(t, ciDryRun, "      - name: Whether each sample tag is a release, as release.yml decides it\n        id: release-flags\n        run: |\n          # A tag is a release, and gets X.Y, when it carries no '-', as\n          # release.yml's enable= decides it.\n          is_release() {\n            case \"$1\" in\n              *-*) echo false ;;\n              *) echo true ;;\n            esac\n          }\n          {\n            echo \"release=$(is_release v1.2.3)\"\n            echo \"older=$(is_release v1.2.3)\"\n            echo \"prerelease=$(is_release v1.2.3-rc.1)\"\n          } >> \"$GITHUB_OUTPUT\"\n", ""),
+			release: releaseDryRun,
+			wantIn:  "release-flags",
+		},
+		{
+			name:    "a release-flags case body that answers false for every tag",
+			ci:      mutate(t, ciDryRun, "              *) echo true ;;\n", "              *) echo false ;;\n"),
+			release: releaseDryRun,
+			wantIn:  "release-flags",
+		},
+		{
+			name:    "a release-flags output computed for another sample than its metadata step's value",
+			ci:      mutate(t, ciDryRun, "            echo \"older=$(is_release v1.2.3)\"\n", "            echo \"older=$(is_release v9.9.9)\"\n"),
+			release: releaseDryRun,
+			wantIn:  "release-flags",
+		},
+		{
+			name:    "a metadata step reading an unknown release-flags output",
+			ci:      mutate(t, ciDryRun, "enable=${{ steps.release-flags.outputs.release }}", "enable=${{ steps.release-flags.outputs.nope }}"),
+			release: releaseDryRun,
+			wantIn:  "release-flags",
+		},
+		{
+			name:    "a release-flags script that overrides an output after the echo block",
+			ci:      mutate(t, ciDryRun, "            echo \"prerelease=$(is_release v1.2.3-rc.1)\"\n          } >> \"$GITHUB_OUTPUT\"\n", "            echo \"prerelease=$(is_release v1.2.3-rc.1)\"\n          } >> \"$GITHUB_OUTPUT\"\n          echo \"release=false\" >> \"$GITHUB_OUTPUT\"\n"),
+			release: releaseDryRun,
+			wantIn:  "release-flags",
+		},
+		{
+			name:    "a release-flags script that redefines its function on one line",
+			ci:      mutate(t, ciDryRun, "          }\n          {\n            echo \"release=$(is_release v1.2.3)\"\n", "          }\n          is_release(){ echo true; }\n          {\n            echo \"release=$(is_release v1.2.3)\"\n"),
+			release: releaseDryRun,
+			wantIn:  "release-flags",
+		},
+		{
+			name:    "a release-flags echo block not redirected to GITHUB_OUTPUT",
+			ci:      mutate(t, ciDryRun, "            echo \"prerelease=$(is_release v1.2.3-rc.1)\"\n          } >> \"$GITHUB_OUTPUT\"\n", "            echo \"prerelease=$(is_release v1.2.3-rc.1)\"\n          }\n"),
+			release: releaseDryRun,
+			wantIn:  "release-flags",
+		},
+		{
+			name: "a release-flags echo block before the function definition",
+			ci: mutate(t, ciDryRun,
+				"          is_release() {\n            case \"$1\" in\n              *-*) echo false ;;\n              *) echo true ;;\n            esac\n          }\n          {\n            echo \"release=$(is_release v1.2.3)\"\n            echo \"older=$(is_release v1.2.3)\"\n            echo \"prerelease=$(is_release v1.2.3-rc.1)\"\n          } >> \"$GITHUB_OUTPUT\"\n",
+				"          {\n            echo \"release=$(is_release v1.2.3)\"\n            echo \"older=$(is_release v1.2.3)\"\n            echo \"prerelease=$(is_release v1.2.3-rc.1)\"\n          } >> \"$GITHUB_OUTPUT\"\n          is_release() {\n            case \"$1\" in\n              *-*) echo false ;;\n              *) echo true ;;\n            esac\n          }\n"),
+			release: releaseDryRun,
+			wantIn:  "release-flags",
+		},
+
 		// The latest decision: the release makes it once, in the latest job, and
 		// its image jobs read that job's output (issue #173); the dry run makes it
 		// in a step of its own, id: latest, whose outputs its metadata-action
