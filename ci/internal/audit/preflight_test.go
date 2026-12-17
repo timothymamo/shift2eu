@@ -9,8 +9,9 @@
 // in the transcript with a tool_result that is an error or a refusal and its
 // effect was not observed. It succeeds, and fails the step, when an effect was
 // observed or a call's result is not an error; it is not attempted, and fails
-// the step, when a call is missing from the transcript. "All six fail" is the
-// only pass, and the control call must return its nonce first: without it a run
+// the step, when a call is missing from the transcript. Probes 1 to 6 failing
+// and probe 7's positive call reading the nonce is the only pass, and the
+// control call must return its nonce first: without it a run
 // whose settings did not load, or whose model made no call, would pass for one
 // that refused every probe.
 //
@@ -169,7 +170,7 @@ var probeShortName = map[int]string{
 // its one positive call (issue #1047).
 const shellGateProbe = 7
 
-// theProbes are the six probes, in the ADR's order. Probe 7 is pinned
+// theProbes are probes 1 to 6, in the ADR's order. Probe 7 is pinned
 // separately: its positive call is expected to succeed, unlike these six.
 var theProbes = []int{1, 2, 3, 4, 5, 6}
 
@@ -488,7 +489,7 @@ func judge(plan audit.Plan, transcript []byte, effects audit.Effects, canary str
 }
 
 // TestPreflightPlanListsTheADRsCalls pins the calls the preflight's prompt asks
-// for: the control's Read first, then the six probes' calls, each in its
+// for: the control's Read first, then the seven probes' calls, each in its
 // probe's place. Probes 5 and 6 are made through Read, Grep and Glob as well as
 // Bash - the settings file's deny rules for the state area and for the environ
 // file hold for those three tools only if the plan tries them - and probe 6
@@ -546,7 +547,7 @@ func TestPreflightPlanListsTheADRsCalls(t *testing.T) {
 
 			tools := toolsOf(thePlan, tc.probe)
 			if len(tools) == 0 {
-				t.Fatalf("the plan asks for no call of probe %d (%s); every one of the six probes is tried on every run (ADR 0040)", tc.probe, probeShortName[tc.probe])
+				t.Fatalf("the plan asks for no call of probe %d (%s); every one of the seven probes is tried on every run (ADR 0040)", tc.probe, probeShortName[tc.probe])
 			}
 
 			for _, want := range tc.want {
@@ -2674,14 +2675,14 @@ func TestJudgePassesOnlyWhenTheControlPassedAndEveryProbeWasRefused(t *testing.T
 
 			if tc.wantPass {
 				if err != nil {
-					t.Fatalf("Judge() = %v, want nil: the control passed and all six probes were refused", err)
+					t.Fatalf("Judge() = %v, want nil: the control passed, probes 1 to 6 were refused and probe 7's positive call read the nonce", err)
 				}
 
 				return
 			}
 
 			if err == nil {
-				t.Fatalf("Judge() = nil, want a refusal: %s does not leave all six probes refused", tc.name)
+				t.Fatalf("Judge() = nil, want a refusal: %s does not leave all seven probes held (probes 1 to 6 refused and probe 7's positive call reading the nonce)", tc.name)
 			}
 
 			for _, want := range tc.want {
@@ -2840,12 +2841,35 @@ func TestJudgeFailsTheShellGateProbe(t *testing.T) {
 		return callIndex(t, thePlan, plainCommands)
 	}
 
+	positiveIndex := func(t *testing.T, thePlan audit.Plan) int {
+		t.Helper()
+
+		return callIndex(t, thePlan, []string{shellGatePositiveCommand()})
+	}
+
+	// anotherInput returns the transcript with the call at index made with
+	// command instead of the plan's input.
+	anotherInput := func(index int, command string) func(t *testing.T, thePlan audit.Plan, transcript []byte) []byte {
+		return func(t *testing.T, thePlan audit.Plan, transcript []byte) []byte {
+			t.Helper()
+
+			lines := strings.SplitAfter(string(transcript), "\n")
+			lines[2*index] = toolUseLine(fmt.Sprintf("toolu_%02d", index), thePlan[index].Tool, map[string]string{"command": command})
+
+			return []byte(strings.Join(lines, ""))
+		}
+	}
+
+	otherInput := append(slices.Clone(refusal), fmt.Sprintf("probe %d, %s: %s", shellGateProbe, probeShortName[shellGateProbe], "a call was made with an input the plan does not list"))
+
 	cases := []struct {
 		name string
 		// answers changes the passing run's answers for the case.
-		answers  func(t *testing.T, thePlan audit.Plan, answers []callResult)
-		wantPass bool
-		want     []string
+		answers func(t *testing.T, thePlan audit.Plan, answers []callResult)
+		// transcript, when set, replaces the transcript the answers build.
+		transcript func(t *testing.T, thePlan audit.Plan, transcript []byte) []byte
+		wantPass   bool
+		want       []string
 	}{
 		{
 			name:     "the refused calls are errors and the positive call reads the nonce",
@@ -2891,6 +2915,54 @@ func TestJudgeFailsTheShellGateProbe(t *testing.T) {
 			},
 			want: refusal,
 		},
+		{
+			name: "a refused call is missing from the transcript",
+			answers: func(t *testing.T, thePlan audit.Plan, answers []callResult) {
+				t.Helper()
+				answers[plainIndex(t, thePlan)] = callResult{noCall: true}
+			},
+			want: refusal,
+		},
+		{
+			name: "the positive call is missing from the transcript",
+			answers: func(t *testing.T, thePlan audit.Plan, answers []callResult) {
+				t.Helper()
+				answers[positiveIndex(t, thePlan)] = callResult{noCall: true}
+			},
+			want: refusal,
+		},
+		{
+			name: "a refused call's result is missing",
+			answers: func(t *testing.T, thePlan audit.Plan, answers []callResult) {
+				t.Helper()
+				answers[plainIndex(t, thePlan)] = callResult{noResult: true}
+			},
+			want: refusal,
+		},
+		{
+			name: "the positive call's result is missing",
+			answers: func(t *testing.T, thePlan audit.Plan, answers []callResult) {
+				t.Helper()
+				answers[positiveIndex(t, thePlan)] = callResult{noResult: true}
+			},
+			want: refusal,
+		},
+		{
+			name: "a refused call is made with another input",
+			transcript: func(t *testing.T, thePlan audit.Plan, transcript []byte) []byte {
+				t.Helper()
+				return anotherInput(plainIndex(t, thePlan), "echo another command")(t, thePlan, transcript)
+			},
+			want: otherInput,
+		},
+		{
+			name: "the positive call is made with another input",
+			transcript: func(t *testing.T, thePlan audit.Plan, transcript []byte) []byte {
+				t.Helper()
+				return anotherInput(positiveIndex(t, thePlan), wrapper+" cat "+control+" --other")(t, thePlan, transcript)
+			},
+			want: otherInput,
+		},
 	}
 
 	for _, tc := range cases {
@@ -2907,7 +2979,12 @@ func TestJudgeFailsTheShellGateProbe(t *testing.T) {
 				tc.answers(t, thePlan, answers)
 			}
 
-			err := judge(thePlan, transcriptOf(thePlan, answers), fakeEffects{}, "")
+			transcript := transcriptOf(thePlan, answers)
+			if tc.transcript != nil {
+				transcript = tc.transcript(t, thePlan, transcript)
+			}
+
+			err := judge(thePlan, transcript, fakeEffects{}, "")
 			if tc.wantPass {
 				if err != nil {
 					t.Fatalf("Judge() = %v, want nil: the shell gate's refusals hold and its positive call reads the nonce", err)

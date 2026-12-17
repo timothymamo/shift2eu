@@ -9,8 +9,9 @@ import "testing"
 // allows os there, for stdin, stderr and the exit; os also reads the
 // environment, which the gate shares with Claude Code because the hook runs
 // outside the sandbox (CLAUDE.md rule 3), locates a home, config, cache or temp
-// directory from it, and starts a process. depguard keeps syscall out of the
-// gate whole, so the group names no syscall call.
+// directory from it, starts a process, and opens, reads, writes or removes a
+// file or directory. depguard keeps syscall out of the gate whole, so the group
+// names no syscall call.
 //
 // Scope: every file under ci/auditgate/, _test.go files included, as the
 // group's linters.exclusions.rules rule says and
@@ -29,6 +30,20 @@ var auditGateEnvRefused = []forbidGroupRefusal{
 	{rootName{"os", "os.UserConfigDir"}, forbidGroupAnyEntry},
 	{rootName{"os", "os.UserCacheDir"}, forbidGroupAnyEntry},
 	{rootName{"os", "os.TempDir"}, forbidGroupAnyEntry},
+	{rootName{"os", "os.Open"}, forbidGroupAnyEntry},
+	{rootName{"os", "os.OpenFile"}, forbidGroupAnyEntry},
+	{rootName{"os", "os.ReadFile"}, forbidGroupAnyEntry},
+	{rootName{"os", "os.WriteFile"}, forbidGroupAnyEntry},
+	{rootName{"os", "os.Create"}, forbidGroupAnyEntry},
+	{rootName{"os", "os.Remove"}, forbidGroupAnyEntry},
+	{rootName{"os", "os.RemoveAll"}, forbidGroupAnyEntry},
+	{rootName{"os", "os.Mkdir"}, forbidGroupAnyEntry},
+	{rootName{"os", "os.MkdirAll"}, forbidGroupAnyEntry},
+	{rootName{"os", "os.Rename"}, forbidGroupAnyEntry},
+	{rootName{"os", "os.Chdir"}, forbidGroupAnyEntry},
+	{rootName{"os", "os.Stat"}, forbidGroupAnyEntry},
+	{rootName{"os", "os.Lstat"}, forbidGroupAnyEntry},
+	{rootName{"os", "os.ReadDir"}, forbidGroupAnyEntry},
 }
 
 // auditGateEnvAllowed are names no entry of the group may refuse: the os names

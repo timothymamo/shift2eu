@@ -1266,11 +1266,29 @@ func TestScheduledSecurityAuditWorkflowPublishJobDecryptsAndUsesTheToolOutputs(t
 	for _, want := range []string{
 		`${RUNNER_TEMP}/bin/age`,
 		`--decrypt --identity - --output "${RUNNER_TEMP}/tools.tar" "${RUNNER_TEMP}/checks-publish/checks-publish.age"`,
+		`tar -tvf "${RUNNER_TEMP}/tools.tar" > "${RUNNER_TEMP}/tools.types"`,
+		`tar -tf "${RUNNER_TEMP}/tools.tar" > "${RUNNER_TEMP}/tools.names"`,
+		`cut -c1 "${RUNNER_TEMP}/tools.types" | grep -v '^[-d]$'`,
+		`grep -Ev '^(workflows/(zizmor|actionlint)\.json|scorecard/scorecard\.json|govulncheck/module\.json|osv-scanner/scan\.json|binary-vulnerabilities/[^/]+\.json|image-scan/(image|sbom)\.json|gitleaks/history\.json)$' "${RUNNER_TEMP}/tools.names"`,
+		`echo "::error title=Audit publish::the tool outputs hold an entry outside the nine tool outputs or one that is no file or directory: see runbook step 11"`,
 		`mkdir "${RUNNER_TEMP}/tools"`,
 		`tar -C "${RUNNER_TEMP}/tools" --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/tools.tar"`,
+		`rm -f "${RUNNER_TEMP}/tools.tar" "${RUNNER_TEMP}/tools.types" "${RUNNER_TEMP}/tools.names"`,
 	} {
 		if !strings.Contains(decrypt, want) {
-			t.Errorf("%s's %q step holds no %q line: the tool outputs are decrypted under RUNNER_TEMP and unpacked into ${RUNNER_TEMP}/tools (issue #1044, decision B0a)", auditWorkflow, strings.TrimPrefix(decryptHead, "      - name: "), want)
+			t.Errorf("%s's %q step holds no %q line: the tool outputs are decrypted under RUNNER_TEMP, validated (regular files and directories only, one of the nine tool outputs or binary-vulnerabilities/<name>.json, no .., no absolute path) and unpacked into ${RUNNER_TEMP}/tools (issue #1044, decision B0a)", auditWorkflow, strings.TrimPrefix(decryptHead, "      - name: "), want)
+		}
+	}
+
+	for _, pair := range [][2]string{
+		{`tar -tvf "${RUNNER_TEMP}/tools.tar"`, `tar -C "${RUNNER_TEMP}/tools" --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/tools.tar"`},
+		{`tar -tf "${RUNNER_TEMP}/tools.tar"`, `tar -C "${RUNNER_TEMP}/tools" --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/tools.tar"`},
+		{`grep -Ev '`, `tar -C "${RUNNER_TEMP}/tools" --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/tools.tar"`},
+	} {
+		before := strings.Index(decrypt, pair[0])
+		after := strings.Index(decrypt, pair[1])
+		if before < 0 || after < 0 || before > after {
+			t.Errorf("%s's %q step has %q at %d and %q at %d: want the archive's members validated before it is unpacked (issue #1044, decision B0a)", auditWorkflow, strings.TrimPrefix(decryptHead, "      - name: "), pair[0], before, pair[1], after)
 		}
 	}
 

@@ -882,9 +882,16 @@ const (
 		"        run: |\n" +
 		"          set -euo pipefail\n" +
 		"          printf '%s\\n' \"${AUDIT_PUBLISH_PRIVATE_KEY}\" | \"${RUNNER_TEMP}/bin/age\" --decrypt --identity - --output \"${RUNNER_TEMP}/tools.tar\" \"${RUNNER_TEMP}/checks-publish/checks-publish.age\"\n" +
+		"          tar -tvf \"${RUNNER_TEMP}/tools.tar\" > \"${RUNNER_TEMP}/tools.types\"\n" +
+		"          tar -tf \"${RUNNER_TEMP}/tools.tar\" > \"${RUNNER_TEMP}/tools.names\"\n" +
+		"          if cut -c1 \"${RUNNER_TEMP}/tools.types\" | grep -v '^[-d]$' > /dev/null ||\n" +
+		"            grep -Ev '^(workflows/(zizmor|actionlint)\\.json|scorecard/scorecard\\.json|govulncheck/module\\.json|osv-scanner/scan\\.json|binary-vulnerabilities/[^/]+\\.json|image-scan/(image|sbom)\\.json|gitleaks/history\\.json)$' \"${RUNNER_TEMP}/tools.names\" > /dev/null; then\n" +
+		"            echo \"::error title=Audit publish::the tool outputs hold an entry outside the nine tool outputs or one that is no file or directory: see runbook step 11\"\n" +
+		"            exit 1\n" +
+		"          fi\n" +
 		"          mkdir \"${RUNNER_TEMP}/tools\"\n" +
 		"          tar -C \"${RUNNER_TEMP}/tools\" --no-same-owner --no-same-permissions -xf \"${RUNNER_TEMP}/tools.tar\"\n" +
-		"          rm -f \"${RUNNER_TEMP}/tools.tar\"\n"
+		"          rm -f \"${RUNNER_TEMP}/tools.tar\" \"${RUNNER_TEMP}/tools.types\" \"${RUNNER_TEMP}/tools.names\"\n"
 	// auditScorecardStep is the checks job's row 6 step, the shortest of the nine
 	// PR 5c adds and the one the cases that remove, rename and reorder a step
 	// anchor on.
@@ -3124,6 +3131,24 @@ func TestAuditWorkflow(t *testing.T) {
 			name:     "no decrypt of the tool outputs",
 			workflow: withoutStep(auditToolsDecryptStep),
 			wantIn:   "Decrypt the tool outputs",
+		},
+		{
+			name: "the tool outputs' decrypt without the tar type check",
+			workflow: mutate(t, acceptedWorkflow,
+				"          tar -tvf \"${RUNNER_TEMP}/tools.tar\" > \"${RUNNER_TEMP}/tools.types\"\n", ""),
+			wantIn: "tar -tvf",
+		},
+		{
+			name: "the tool outputs' decrypt without the member path check",
+			workflow: mutate(t, acceptedWorkflow,
+				"          tar -tf \"${RUNNER_TEMP}/tools.tar\" > \"${RUNNER_TEMP}/tools.names\"\n", ""),
+			wantIn: "tar -tf",
+		},
+		{
+			name: "the tool outputs' decrypt without its refusal line",
+			workflow: mutate(t, acceptedWorkflow,
+				"            echo \"::error title=Audit publish::the tool outputs hold an entry outside the nine tool outputs or one that is no file or directory: see runbook step 11\"\n", ""),
+			wantIn: "runbook step 11",
 		},
 		{
 			name:     "the publish download without the checks-publish artifact",

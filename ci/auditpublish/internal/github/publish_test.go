@@ -88,6 +88,7 @@ func publishConfig(t *testing.T, client *github.Client, g *github.Gitleaks, resu
 	return github.PublishConfig{
 		ResultPath: resultPath,
 		ReportsDir: reportsDir,
+		ToolsDir:   t.TempDir(),
 		Run:        fixtureRun(t),
 		Key:        fixtureKey(t),
 		Client:     client,
@@ -831,6 +832,28 @@ func TestPublishFilesNoIssueForItsOwnFindings(t *testing.T) {
 		if c.Method == "POST" && c.Endpoint == fixtureIssuesEndpoint {
 			t.Errorf("the run filed an issue for its own report's finding, want none: an issue is for a merged report")
 		}
+	}
+}
+
+// TestPublishRefusesAnEmptyToolsDir pins the tool rule binding's defence in
+// depth (issue #1044, decision B8, auditor N3, reviewer 5): Publish always
+// calls CheckToolRules, never only when ToolsDir is set, so an empty ToolsDir
+// is refused as LoadToolOutputs' CheckToolOutput (ErrResultInvalid) before any
+// GitHub call.
+func TestPublishRefusesAnEmptyToolsDir(t *testing.T) {
+	t.Parallel()
+
+	fake := newFakeGH(t, publishRoutes()...)
+	client := newFixtureClient(t, fake.Path)
+	cfg := publishConfig(t, client, newFixtureGitleaks(t, newFakeGitleaks(t)), fixtureResultFile(t), fixtureReportsDir(t))
+	cfg.ToolsDir = ""
+
+	if _, err := github.Publish(t.Context(), cfg); !errors.Is(err, publish.ErrResultInvalid) {
+		t.Fatalf("Publish with an empty ToolsDir = %v, want an error wrapping publish.ErrResultInvalid: the tool rule binding is mandatory in the library too (issue #1044)", err)
+	}
+
+	if calls := fake.Calls(t); len(calls) != 0 {
+		t.Errorf("Publish with an empty ToolsDir made %d GitHub call(s), want none: the tool outputs are checked before any GitHub call (issue #1044)", len(calls))
 	}
 }
 

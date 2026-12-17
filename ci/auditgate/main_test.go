@@ -8,8 +8,11 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 // hookInput returns the hook stdin JSON for a Bash command.
@@ -28,15 +31,19 @@ func hookInput(t *testing.T, command string) string {
 	return string(input)
 }
 
-// TestRun pins run's exit code and stderr for a refused and an accepted command
-// (issue #1047): a refusal is exit 2 with exactly one line that never contains
-// the command, and an accepted command is exit 0 with empty stderr.
+// TestRun pins run's exit code and stderr for a refused and an accepted command,
+// an input over the cap and a failed read (issue #1047): a refusal is exit 2
+// with exactly one line that never contains the command, and an accepted
+// command is exit 0 with empty stderr.
 func TestRun(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
-		name     string
-		command  string
+		name    string
+		command string
+		// stdin, when set, supplies the reader instead of the command's hook
+		// input, so a case can make the read fail or run past the cap.
+		stdin    func() io.Reader
 		wantCode int
 		// wantLine is whether stderr holds the refusal's one fixed line.
 		wantLine bool
@@ -52,15 +59,36 @@ func TestRun(t *testing.T) {
 			command:  "/srv/audit/bin/audit-exec cat /srv/audit/checks/results/x",
 			wantCode: 0,
 		},
+		{
+			name:     "an input over the cap",
+			command:  "ls /srv/audit/checkout",
+			stdin:    func() io.Reader { return strings.NewReader(strings.Repeat("a", 64<<10+1)) },
+			wantCode: 2,
+			wantLine: true,
+		},
+		{
+			name:     "a failed read of stdin",
+			command:  "ls /srv/audit/checkout",
+			stdin:    func() io.Reader { return iotest.ErrReader(errors.New("read failed")) },
+			wantCode: 2,
+			wantLine: true,
+		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
+			var stdin io.Reader
+			if tc.stdin != nil {
+				stdin = tc.stdin()
+			} else {
+				stdin = strings.NewReader(hookInput(t, tc.command))
+			}
+
 			var stderr bytes.Buffer
 
-			code := run(strings.NewReader(hookInput(t, tc.command)), &stderr)
+			code := run(stdin, &stderr)
 			if code != tc.wantCode {
 				t.Errorf("run(%q) = %d, want %d: a refusal exits 2 and an accepted command exits 0 (issue #1047)", tc.command, code, tc.wantCode)
 			}
@@ -75,12 +103,8 @@ func TestRun(t *testing.T) {
 				return
 			}
 
-			if got == "" {
-				t.Fatalf("run(%q) stderr is empty, want one fixed refusal line: a refusal exits 2 with one line on stderr (issue #1047)", tc.command)
-			}
-
-			if strings.Count(got, "\n") != 1 || !strings.HasSuffix(got, "\n") {
-				t.Errorf("run(%q) stderr = %q, want exactly one line ending in a newline: a refusal writes one fixed line (issue #1047)", tc.command, got)
+			if got != refusalLine {
+				t.Errorf("run(%q) stderr = %q, want the one fixed refusal line %q (issue #1047)", tc.command, got, refusalLine)
 			}
 
 			if strings.Contains(got, tc.command) {

@@ -23,6 +23,34 @@ func gateCommandInput(t *testing.T, command string) []byte {
 	return gateHookInput(t, "PreToolUse", "Bash", map[string]any{"command": command})
 }
 
+// gateRealisticHookInput returns a hook stdin JSON close to the ~1.3 KiB
+// payload Claude Code 2.1.348 writes for a Bash call: its own top-level keys,
+// objects for effort and context_window, and a tool_input description beside
+// the command (issue #1047's offline probe).
+func gateRealisticHookInput(t *testing.T, command string) []byte {
+	t.Helper()
+
+	input, err := json.Marshal(map[string]any{
+		"session_id":      "00000000-0000-4000-8000-000000000001",
+		"transcript_path": "/home/runner/.claude/projects/" + strings.Repeat("p", 700) + "/00000000-0000-4000-8000-000000000001.jsonl",
+		"cwd":             "/srv/audit/cwd-audit",
+		"prompt_id":       "00000000-0000-4000-8000-000000000002",
+		"permission_mode": "default",
+		"effort":          map[string]any{"level": "high"},
+		"model":           map[string]any{"id": "claude-fable-5-2", "display_name": "Claude Fable 5.2"},
+		"context_window":  map[string]any{"used_tokens": 12345, "total_tokens": 200000, "remaining_tokens": 187655},
+		"hook_event_name": "PreToolUse",
+		"tool_name":       "Bash",
+		"tool_input":      map[string]any{"command": command, "description": "Show the most recent commit's full hash"},
+		"tool_use_id":     "toolu_010000000000000000000000",
+	})
+	if err != nil {
+		t.Fatalf("marshal the realistic hook input: %v", err)
+	}
+
+	return input
+}
+
 // gateHookInput returns the hook stdin JSON for event and tool with toolInput.
 func gateHookInput(t *testing.T, event, tool string, toolInput map[string]any) []byte {
 	t.Helper()
@@ -58,6 +86,10 @@ func TestGate(t *testing.T) {
 	}
 
 	overCapCommand := wrapper + " cat " + strings.Repeat("a", 64<<10+1)
+	realistic := gateRealisticHookInput(t, wrapper+" git log -1 --format=%H")
+	if len(realistic) < 1024 || len(realistic) > 2048 {
+		t.Fatalf("the realistic hook input is %d bytes, want about 1.3 KiB (issue #1047's offline probe)", len(realistic))
+	}
 
 	cases := []struct {
 		name  string
@@ -88,6 +120,20 @@ func TestGate(t *testing.T) {
 		{name: "a duplicated stream redirection", input: gateCommandInput(t, wrapper+" cat a >&2"), want: false},
 		{name: "a numbered stream redirection", input: gateCommandInput(t, wrapper+" cat a 2>&1"), want: false},
 		{name: "a here-string redirection", input: gateCommandInput(t, wrapper+" cat a <<<x"), want: false},
+		{name: "a here-document redirection", input: gateCommandInput(t, wrapper+" cat a << b"), want: false},
+		{name: "a read-write redirection", input: gateCommandInput(t, wrapper+" cat a <> b"), want: false},
+		{name: "a clobber redirection", input: gateCommandInput(t, wrapper+" cat a >| b"), want: false},
+		{name: "a combined output redirection", input: gateCommandInput(t, wrapper+" cat a &> b"), want: false},
+		{name: "a tab in the command", input: gateCommandInput(t, wrapper+" cat a\tb"), want: false},
+		{name: "a carriage return in the command", input: gateCommandInput(t, wrapper+" cat a\rb"), want: false},
+		{name: "a NUL byte in the command", input: gateCommandInput(t, wrapper+" cat a\x00b"), want: false},
+		{name: "a non-ASCII byte in the command", input: gateCommandInput(t, wrapper+" cat café"), want: false},
+		{name: "a brace expansion", input: gateCommandInput(t, wrapper+" cat {a,b}"), want: false},
+		{name: "a bare backslash", input: gateCommandInput(t, wrapper+` cat \`), want: false},
+		{name: "a history expansion", input: gateCommandInput(t, wrapper+" cat !a"), want: false},
+		{name: "a backslash inside double quotes", input: gateCommandInput(t, wrapper+` cat "a\b"`), want: false},
+		{name: "a redirection with no word after it", input: gateCommandInput(t, wrapper+" cat a >"), want: false},
+		{name: "a redirection with no space before it", input: gateCommandInput(t, wrapper+" cat a>b"), want: false},
 		{name: "a process substitution", input: gateCommandInput(t, wrapper+" cat <(ls)"), want: false},
 		{name: "a variable expanded in double quotes", input: gateCommandInput(t, wrapper+` cat "$HOME"`), want: false},
 		{name: "an unterminated single quote", input: gateCommandInput(t, wrapper+" cat 'a"), want: false},
@@ -108,6 +154,8 @@ func TestGate(t *testing.T) {
 		{name: "another tool's hook", input: gateHookInput(t, "PreToolUse", "Read", map[string]any{"command": wrapper + " cat a"}), want: false},
 		{name: "the sandbox escape key set", input: gateHookInput(t, "PreToolUse", "Bash", map[string]any{"command": wrapper + " cat a", "dangerouslyDisableSandbox": true}), want: false},
 		{name: "an input over the cap", input: gateCommandInput(t, overCapCommand), want: false},
+		{name: "a duplicate command key", input: []byte(`{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"/srv/audit/bin/audit-exec cat a","command":"ls /srv/audit/checkout"}}`), want: false},
+		{name: "an other-case Command key", input: []byte(`{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"Command":"/srv/audit/bin/audit-exec cat a"}}`), want: false},
 
 		// The one literal besides the wrapper's own commands, and the same
 		// literal with one byte changed.
@@ -115,6 +163,9 @@ func TestGate(t *testing.T) {
 
 		// Allowed: the wrapper's own commands, quoting and redirections the
 		// design allows, and the exact token-absence literal at root /.
+		{name: "the wrapper alone with no arguments", input: gateCommandInput(t, wrapper), want: true},
+		{name: "the sandbox escape key set to false", input: gateHookInput(t, "PreToolUse", "Bash", map[string]any{"command": wrapper + " cat a", "dangerouslyDisableSandbox": false}), want: true},
+		{name: "a realistic PreToolUse hook payload", input: realistic, want: true},
 		{name: "the wrapper runs git log", input: gateCommandInput(t, wrapper+" git log -1 --format=%H"), want: true},
 		{name: "single-quoted metacharacters", input: gateCommandInput(t, wrapper+" git grep -n -E 'a|b;c'"), want: true},
 		{name: "a single output redirection", input: gateCommandInput(t, wrapper+" cat /srv/audit/checks/results/x > /srv/audit/work/y"), want: true},
