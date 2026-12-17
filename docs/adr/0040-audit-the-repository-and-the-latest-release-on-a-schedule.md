@@ -6588,14 +6588,19 @@ too far. Outside the global checks the model gives a non-empty anchor whenever t
 that holds the finding, since an empty anchor makes the fingerprint file-wide and a dismissed row with an
 empty anchor would drop every later finding with the same check, rule and file and an empty anchor. And
 an id a tool reports outside its check's rule shape (an image-scan advisory of another database,
-`DLA-`, `ALAS-`, `TEMP-`, `PYSEC-`, `ALPINE-`; a scorecard check outside the closed list) is never
-written as the rule: an advisory goes under its own check by its `CVE-` alias, else its `GHSA-` alias;
-with neither, and for an unlisted scorecard check, it goes under `supply-chain` with the id as a
-lowercase kebab slug (`dla-3456-1`, `scorecard-new-check`), which the slug shape accepts; if
-`supply-chain` did not run, it goes in a `limits` line.
+`DLA-`, `ALAS-`, `TEMP-`, `PYSEC-`, `ALPINE-`; a scorecard check outside the closed list; a gitleaks,
+zizmor or actionlint id with an uppercase letter, an underscore or too many bytes) is never written as
+the rule. An advisory with an alias is one finding under its own check, with its `CVE-` alias as the
+rule when it has one, else its `GHSA-` alias. An advisory with neither, an unlisted scorecard check and
+any other off-shape tool id go under `supply-chain` with the id as a lowercase kebab slug, prefixed with
+the tool's name for scorecard, gitleaks, zizmor and actionlint (`dla-3456-1`, `scorecard-new-check`,
+`gitleaks-generic-api-key`); a slug over 64 bytes keeps its first 55 bytes, without trailing hyphens,
+and ends with a hyphen and the first 8 hex digits of the SHA-256 of the original id, so two long ids do
+not fold into one rule. The slug shape accepts every such slug. If `supply-chain` did not run, the id
+goes in a `limits` line.
 
 The earlier text of this record that names "rule, file and sink" as the fingerprint's input reads as
-superseded by this amendment, and so do three rows of the result's schema table ("The result
-schema", above): `schema` is exactly `2`, not `1`; `findings[].rule` takes its check's shape from the
-table of rule shapes above, not the single pattern given there; and the finding's fields include
+superseded by this amendment, and so do parts of "The result schema", above: in its table, `schema`
+is exactly `2`, not `1`, and `findings[].rule` takes its check's shape from the table of rule shapes
+above, not the single pattern given there; and the finding's field list below that table gains
 `findings[].anchor`, empty or of the anchor's shape above, required in every finding.

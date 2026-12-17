@@ -169,15 +169,22 @@ anchor empty only when the finding concerns the file as a whole, or the file has
 
 **A tool id outside its check's shape.** When a tool reports an id the table does not accept for its
 check, never write it as the rule: it refuses the whole run. This covers image-scan's and osv-scanner's
-other databases (`DLA-`, `DSA-`, `ALAS-`, `TEMP-`, `PYSEC-`, `ALPINE-` and the like) and a scorecard check
-not in the list above.
-- An advisory with a `CVE-` alias, else a `GHSA-` alias, in the tool's output: report it under its own
-  check with that alias as the rule, as one finding per alias.
-- An advisory with neither alias, or a scorecard check outside the list: report it under check
-  `supply-chain` with a kebab slug as the rule: the tool's id in lowercase, every character other than a
-  letter or a digit written as a hyphen, runs of hyphens folded to one and none at either end
-  (`DLA-3456-1` gives `dla-3456-1`, `PYSEC-2024-12` gives `pysec-2024-12`), and for a scorecard check
-  `scorecard-` before its name the same way (`New-Check` gives `scorecard-new-check`), at most 64 bytes.
+other databases (`DLA-`, `DSA-`, `ALAS-`, `TEMP-`, `PYSEC-`, `ALPINE-` and the like), a scorecard check
+not in the list above, and any other tool id that does not fit its check's row: a gitleaks, zizmor or
+actionlint id with an uppercase letter, an underscore or another character the row refuses, or one too
+long for it.
+- An advisory that has a `CVE-` or a `GHSA-` alias in the tool's output: report it as one finding under
+  its own check, with its `CVE-` alias as the rule when it has one, else its `GHSA-` alias.
+- An advisory with neither alias, a scorecard check outside the list, or any other off-shape tool id:
+  report it under check `supply-chain` with a kebab slug as the rule. Build the slug from the tool's id:
+  write it in lowercase, every character other than a letter or a digit as a hyphen, fold runs of hyphens
+  to one and drop any at either end (`DLA-3456-1` gives `dla-3456-1`, `PYSEC-2024-12` gives
+  `pysec-2024-12`). For a scorecard check, a gitleaks id, a zizmor id or an actionlint id, put the tool's
+  name and a hyphen before it (`New-Check` gives `scorecard-new-check`, gitleaks' `Generic_API_Key` gives
+  `gitleaks-generic-api-key`). The slug is at most 64 bytes: when it is longer, keep its first 55 bytes,
+  drop any hyphens at the end of what is left, and add a hyphen and the first 8 hex digits of the
+  SHA-256 of the tool's original id (`printf '%s' '<id>' | sha256sum`), so two long ids that share a
+  start never fold into one rule. The result matches `^[a-z0-9]+(-[a-z0-9]+)*$`, the slug shape.
   The file and the anchor follow the "every other check" row; name the tool and its original id in the
   description. If `supply-chain` did not run, give the id, the tool and the severity in a `limits` line
   instead.
