@@ -40,14 +40,17 @@ const (
 	auditLibraryRule    = "audit-library"
 	auditMainRule       = "audit-main"
 	auditGateRule       = "audit-gate"
+	auditShellgateRule  = "audit-shellgate"
 	auditImportersRule  = "audit-library-importers"
 	auditLibraryPackage = "github.com/timothymamo/shift2eu/ci/internal/audit"
 	auditMainPackage    = "github.com/timothymamo/shift2eu/ci/auditrun"
 	auditGatePackage    = "github.com/timothymamo/shift2eu/ci/auditgate"
+	shellgatePackage    = "github.com/timothymamo/shift2eu/ci/internal/shellgate"
 	claudeCodeLauncher  = "github.com/timothymamo/shift2eu/ci/internal/claudecode"
 	auditLibraryScope   = "**/ci/internal/audit/**"
 	auditMainScope      = "**/ci/auditrun/**"
 	auditGateScope      = "**/ci/auditgate/**"
+	auditShellgateScope = "**/ci/internal/shellgate/**"
 	allFilesSelector    = "$all"
 	// gostdPackage is the allow entry that would admit every standard package.
 	gostdPackage = "$gostd"
@@ -122,8 +125,17 @@ func TestAuditPackagesAreHeldByStrictRules(t *testing.T) {
 			name:        auditGateRule,
 			scope:       auditGateScope,
 			held:        auditGatePackage,
-			why:         "the shell gate's decision lives in a pure leaf package, never the audit library or the launcher",
+			wantAllowed: shellgatePackage,
+			why:         "the shell gate's decision lives in a pure leaf package, which the gate calls",
 			extraDenied: []string{"os/exec", "net"},
+			forbidden:   []string{auditLibraryPackage, claudeCodeLauncher},
+		},
+		{
+			name:        auditShellgateRule,
+			scope:       auditShellgateScope,
+			held:        shellgatePackage,
+			why:         "the shell gate's decision is a pure leaf with no package of the module",
+			extraDenied: []string{"os", "syscall", "net"},
 			forbidden:   []string{auditLibraryPackage, claudeCodeLauncher},
 		},
 		{

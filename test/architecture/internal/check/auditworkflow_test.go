@@ -851,7 +851,7 @@ const (
 		"        run: |\n" +
 		"          set -euo pipefail\n" +
 		"          results=\"${RUNNER_TEMP}/results\"\n" +
-		"          tar --ignore-failed-read -C \"${results}\" -cf \"${RUNNER_TEMP}/checks-publish.tar\" \\\n" +
+		"          (cd \"${results}\" && tar --ignore-failed-read -cf \"${RUNNER_TEMP}/checks-publish.tar\" \\\n" +
 		"            workflows/zizmor.json \\\n" +
 		"            workflows/actionlint.json \\\n" +
 		"            scorecard/scorecard.json \\\n" +
@@ -860,7 +860,7 @@ const (
 		"            binary-vulnerabilities/*.json \\\n" +
 		"            image-scan/image.json \\\n" +
 		"            image-scan/sbom.json \\\n" +
-		"            gitleaks/history.json\n" +
+		"            gitleaks/history.json)\n" +
 		"          \"${RUNNER_TEMP}/bin/age\" --encrypt --recipient \"${AUDIT_PUBLISH_PUBLIC_KEY}\" --output \"${RUNNER_TEMP}/checks-publish.age\" \"${RUNNER_TEMP}/checks-publish.tar\"\n" +
 		"          rm -f \"${RUNNER_TEMP}/checks-publish.tar\"\n"
 	auditToolsUploadStep = "      - name: Upload the tool outputs' ciphertext\n" +
@@ -884,9 +884,14 @@ const (
 		"          printf '%s\\n' \"${AUDIT_PUBLISH_PRIVATE_KEY}\" | \"${RUNNER_TEMP}/bin/age\" --decrypt --identity - --output \"${RUNNER_TEMP}/tools.tar\" \"${RUNNER_TEMP}/checks-publish/checks-publish.age\"\n" +
 		"          tar -tvf \"${RUNNER_TEMP}/tools.tar\" > \"${RUNNER_TEMP}/tools.types\"\n" +
 		"          tar -tf \"${RUNNER_TEMP}/tools.tar\" > \"${RUNNER_TEMP}/tools.names\"\n" +
-		"          if cut -c1 \"${RUNNER_TEMP}/tools.types\" | grep -v '^[-d]$' > /dev/null ||\n" +
-		"            grep -Ev '^(workflows/(zizmor|actionlint)\\.json|scorecard/scorecard\\.json|govulncheck/module\\.json|osv-scanner/scan\\.json|binary-vulnerabilities/[^/]+\\.json|image-scan/(image|sbom)\\.json|gitleaks/history\\.json)$' \"${RUNNER_TEMP}/tools.names\" > /dev/null; then\n" +
-		"            echo \"::error title=Audit publish::the tool outputs hold an entry outside the nine tool outputs or one that is no file or directory: see runbook step 11\"\n" +
+		"          types=0\n" +
+		"          cut -c1 \"${RUNNER_TEMP}/tools.types\" | grep -v '^-$' > /dev/null || types=$?\n" +
+		"          [ \"${types}\" -le 1 ] || exit 1\n" +
+		"          names=0\n" +
+		"          grep -Ev '^(workflows/(zizmor|actionlint)\\.json|scorecard/scorecard\\.json|govulncheck/module\\.json|osv-scanner/scan\\.json|binary-vulnerabilities/[^/]+\\.json|image-scan/(image|sbom)\\.json|gitleaks/history\\.json)$' \"${RUNNER_TEMP}/tools.names\" > /dev/null || names=$?\n" +
+		"          [ \"${names}\" -le 1 ] || exit 1\n" +
+		"          if [ \"${types}\" -eq 0 ] || [ \"${names}\" -eq 0 ]; then\n" +
+		"            echo \"::error title=Audit publish::the tool outputs hold an entry outside the nine tool outputs or one that is no regular file: see runbook step 11\"\n" +
 		"            exit 1\n" +
 		"          fi\n" +
 		"          mkdir \"${RUNNER_TEMP}/tools\"\n" +
@@ -3113,14 +3118,23 @@ func TestAuditWorkflow(t *testing.T) {
 		{
 			name: "the tool outputs' archive without --ignore-failed-read",
 			workflow: mutate(t, acceptedWorkflow,
-				"          tar --ignore-failed-read -C \"${results}\" -cf \"${RUNNER_TEMP}/checks-publish.tar\" \\\n",
-				"          tar -C \"${results}\" -cf \"${RUNNER_TEMP}/checks-publish.tar\" \\\n"),
+				"          (cd \"${results}\" && tar --ignore-failed-read -cf \"${RUNNER_TEMP}/checks-publish.tar\" \\\n",
+				"          (cd \"${results}\" && tar -cf \"${RUNNER_TEMP}/checks-publish.tar\" \\\n"),
 			wantIn: "--ignore-failed-read",
 		},
 		{
-			name:     "the tool outputs' archive holding another result file",
-			workflow: mutate(t, acceptedWorkflow, "            gitleaks/history.json\n", "            gitleaks/history.json \\\n            limits.txt\n"),
-			wantIn:   "limits.txt",
+			name: "the tool outputs' archive tarring with -C and no cd",
+			workflow: mutate(t, acceptedWorkflow,
+				"          (cd \"${results}\" && tar --ignore-failed-read -cf \"${RUNNER_TEMP}/checks-publish.tar\" \\\n",
+				"          tar --ignore-failed-read -C \"${results}\" -cf \"${RUNNER_TEMP}/checks-publish.tar\" \\\n"),
+			wantIn: "(cd \"${results}\"",
+		},
+		{
+			name: "the tool outputs' archive holding another result file",
+			workflow: mutate(t, acceptedWorkflow,
+				"            gitleaks/history.json)\n",
+				"            gitleaks/history.json \\\n            limits.txt)\n"),
+			wantIn: "limits.txt",
 		},
 		{
 			name:     "no upload of the tool outputs' ciphertext",
@@ -3147,7 +3161,7 @@ func TestAuditWorkflow(t *testing.T) {
 		{
 			name: "the tool outputs' decrypt without its refusal line",
 			workflow: mutate(t, acceptedWorkflow,
-				"            echo \"::error title=Audit publish::the tool outputs hold an entry outside the nine tool outputs or one that is no file or directory: see runbook step 11\"\n", ""),
+				"            echo \"::error title=Audit publish::the tool outputs hold an entry outside the nine tool outputs or one that is no regular file: see runbook step 11\"\n", ""),
 			wantIn: "runbook step 11",
 		},
 		{

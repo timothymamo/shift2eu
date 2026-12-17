@@ -44,6 +44,17 @@ var auditGateEnvRefused = []forbidGroupRefusal{
 	{rootName{"os", "os.Stat"}, forbidGroupAnyEntry},
 	{rootName{"os", "os.Lstat"}, forbidGroupAnyEntry},
 	{rootName{"os", "os.ReadDir"}, forbidGroupAnyEntry},
+	{rootName{"os", "os.CreateTemp"}, forbidGroupAnyEntry},
+	{rootName{"os", "os.MkdirTemp"}, forbidGroupAnyEntry},
+	{rootName{"os", "os.Readlink"}, forbidGroupAnyEntry},
+	{rootName{"os", "os.Symlink"}, forbidGroupAnyEntry},
+	{rootName{"os", "os.Link"}, forbidGroupAnyEntry},
+	{rootName{"os", "os.Chmod"}, forbidGroupAnyEntry},
+	{rootName{"os", "os.Chown"}, forbidGroupAnyEntry},
+	{rootName{"os", "os.Lchown"}, forbidGroupAnyEntry},
+	{rootName{"os", "os.Chtimes"}, forbidGroupAnyEntry},
+	{rootName{"os", "os.Truncate"}, forbidGroupAnyEntry},
+	{rootName{"os", "os.CopyFS"}, forbidGroupAnyEntry},
 }
 
 // auditGateEnvAllowed are names no entry of the group may refuse: the os names

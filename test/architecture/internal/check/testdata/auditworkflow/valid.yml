@@ -1432,7 +1432,7 @@ jobs:
         run: |
           set -euo pipefail
           results="${RUNNER_TEMP}/results"
-          tar --ignore-failed-read -C "${results}" -cf "${RUNNER_TEMP}/checks-publish.tar" \
+          (cd "${results}" && tar --ignore-failed-read -cf "${RUNNER_TEMP}/checks-publish.tar" \
             workflows/zizmor.json \
             workflows/actionlint.json \
             scorecard/scorecard.json \
@@ -1441,7 +1441,7 @@ jobs:
             binary-vulnerabilities/*.json \
             image-scan/image.json \
             image-scan/sbom.json \
-            gitleaks/history.json
+            gitleaks/history.json)
           "${RUNNER_TEMP}/bin/age" --encrypt --recipient "${AUDIT_PUBLISH_PUBLIC_KEY}" --output "${RUNNER_TEMP}/checks-publish.age" "${RUNNER_TEMP}/checks-publish.tar"
           rm -f "${RUNNER_TEMP}/checks-publish.tar"
       - name: Upload the tool outputs' ciphertext
@@ -2350,9 +2350,14 @@ jobs:
           printf '%s\n' "${AUDIT_PUBLISH_PRIVATE_KEY}" | "${RUNNER_TEMP}/bin/age" --decrypt --identity - --output "${RUNNER_TEMP}/tools.tar" "${RUNNER_TEMP}/checks-publish/checks-publish.age"
           tar -tvf "${RUNNER_TEMP}/tools.tar" > "${RUNNER_TEMP}/tools.types"
           tar -tf "${RUNNER_TEMP}/tools.tar" > "${RUNNER_TEMP}/tools.names"
-          if cut -c1 "${RUNNER_TEMP}/tools.types" | grep -v '^[-d]$' > /dev/null ||
-            grep -Ev '^(workflows/(zizmor|actionlint)\.json|scorecard/scorecard\.json|govulncheck/module\.json|osv-scanner/scan\.json|binary-vulnerabilities/[^/]+\.json|image-scan/(image|sbom)\.json|gitleaks/history\.json)$' "${RUNNER_TEMP}/tools.names" > /dev/null; then
-            echo "::error title=Audit publish::the tool outputs hold an entry outside the nine tool outputs or one that is no file or directory: see runbook step 11"
+          types=0
+          cut -c1 "${RUNNER_TEMP}/tools.types" | grep -v '^-$' > /dev/null || types=$?
+          [ "${types}" -le 1 ] || exit 1
+          names=0
+          grep -Ev '^(workflows/(zizmor|actionlint)\.json|scorecard/scorecard\.json|govulncheck/module\.json|osv-scanner/scan\.json|binary-vulnerabilities/[^/]+\.json|image-scan/(image|sbom)\.json|gitleaks/history\.json)$' "${RUNNER_TEMP}/tools.names" > /dev/null || names=$?
+          [ "${names}" -le 1 ] || exit 1
+          if [ "${types}" -eq 0 ] || [ "${names}" -eq 0 ]; then
+            echo "::error title=Audit publish::the tool outputs hold an entry outside the nine tool outputs or one that is no regular file: see runbook step 11"
             exit 1
           fi
           mkdir "${RUNNER_TEMP}/tools"

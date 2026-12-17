@@ -1062,7 +1062,7 @@ func TestScheduledSecurityAuditWorkflowChecksPublishHoldsOnlyToolOutputs(t *test
 		t.Errorf("%s's %q step reads no AUDIT_PUBLISH_PUBLIC_KEY from vars: want the publish key's public half in its step-level env:, so only the publish job decrypts the tool outputs (issue #1044, decision B0a)", auditWorkflow, strings.TrimPrefix(encryptHead, "      - name: "))
 	}
 
-	const tarStart = `tar --ignore-failed-read -C "${results}" -cf "${RUNNER_TEMP}/checks-publish.tar" \`
+	const tarStart = `(cd "${results}" && tar --ignore-failed-read -cf "${RUNNER_TEMP}/checks-publish.tar" \`
 
 	var files []string
 
@@ -1085,9 +1085,19 @@ func TestScheduledSecurityAuditWorkflowChecksPublishHoldsOnlyToolOutputs(t *test
 			continue
 		}
 
-		files = append(files, trimmed)
+		if !strings.HasSuffix(trimmed, ")") {
+			t.Errorf("%s's checks-publish tar line ends %q, want its subshell closed with ): the tar runs inside ${results} so bash expands binary-vulnerabilities/*.json there (issue #1044)", auditWorkflow, trimmed)
+
+			break
+		}
+
+		files = append(files, strings.TrimSuffix(trimmed, ")"))
 
 		break
+	}
+
+	if !collecting {
+		t.Fatalf("%s's checks job's %q step holds no tar line %q: the tar runs in a subshell inside ${results} so the binary-vulnerabilities/*.json glob expands there (issue #1044)", auditWorkflow, strings.TrimPrefix(encryptHead, "      - name: "), tarStart)
 	}
 
 	if !slices.Equal(files, auditToolOutputPaths) {
@@ -1141,6 +1151,8 @@ func TestScheduledSecurityAuditWorkflowChecksPublishTarIgnoresMissingToolOutputs
 
 	step := lines[start+1 : auditStepEnd(lines, start)]
 
+	const tarStart = `(cd "${results}" && tar --ignore-failed-read -cf "${RUNNER_TEMP}/checks-publish.tar" \`
+
 	var tarLines []string
 
 	collecting := false
@@ -1149,7 +1161,7 @@ func TestScheduledSecurityAuditWorkflowChecksPublishTarIgnoresMissingToolOutputs
 		trimmed := strings.TrimSpace(line)
 
 		if !collecting {
-			if strings.HasPrefix(trimmed, "tar ") {
+			if trimmed == tarStart {
 				collecting = true
 				tarLines = append(tarLines, trimmed)
 
@@ -1169,53 +1181,86 @@ func TestScheduledSecurityAuditWorkflowChecksPublishTarIgnoresMissingToolOutputs
 	}
 
 	if len(tarLines) == 0 {
-		t.Fatalf("%s's %q step holds no tar line", auditWorkflow, strings.TrimPrefix(encryptHead, "      - name: "))
-	}
-
-	resultDir := t.TempDir()
-	results := filepath.Join(resultDir, "results")
-
-	present := []string{
-		"workflows/zizmor.json",
-		"workflows/actionlint.json",
-		"scorecard/scorecard.json",
-		"govulncheck/module.json",
-		"gitleaks/history.json",
-	}
-
-	for _, rel := range present {
-		path := filepath.Join(results, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-			t.Fatalf("create %s: %v", filepath.Dir(path), err)
-		}
-
-		if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
-			t.Fatalf("write %s: %v", path, err)
-		}
+		t.Fatalf("%s's %q step holds no tar line %q: the tar runs in a subshell inside ${results} so the binary-vulnerabilities/*.json glob expands there (issue #1044)", auditWorkflow, strings.TrimPrefix(encryptHead, "      - name: "), tarStart)
 	}
 
 	script := "set -euo pipefail\nresults=\"${RUNNER_TEMP}/results\"\n" + strings.Join(tarLines, "\n") + "\n"
-	cmd := exec.CommandContext(t.Context(), "bash", "-c", script)
-	cmd.Env = append(os.Environ(), "RUNNER_TEMP="+resultDir)
 
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("the checks-publish tar line failed with tool outputs missing: %v\n%s", err, out)
+	cases := []struct {
+		name        string
+		present     []string
+		binaryScans []string
+	}{
+		{
+			name: "the present tool outputs and two binary scans",
+			present: []string{
+				"workflows/zizmor.json",
+				"workflows/actionlint.json",
+				"scorecard/scorecard.json",
+				"govulncheck/module.json",
+				"binary-vulnerabilities/a.json",
+				"binary-vulnerabilities/b.json",
+				"gitleaks/history.json",
+			},
+			binaryScans: []string{"binary-vulnerabilities/a.json", "binary-vulnerabilities/b.json"},
+		},
+		{
+			name: "all tool outputs missing and no binary-vulnerabilities directory",
+		},
 	}
 
-	archive := filepath.Join(resultDir, "checks-publish.tar")
-	list, err := exec.CommandContext(t.Context(), "tar", "-tf", archive).Output()
-	if err != nil {
-		t.Fatalf("list %s: %v", archive, err)
-	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 
-	got := strings.Fields(string(list))
-	slices.Sort(got)
+			resultDir := t.TempDir()
+			results := filepath.Join(resultDir, "results")
 
-	want := slices.Clone(present)
-	slices.Sort(want)
+			if err := os.MkdirAll(results, 0o750); err != nil {
+				t.Fatalf("create %s: %v", results, err)
+			}
 
-	if !slices.Equal(got, want) {
-		t.Errorf("the checks-publish archive holds %q, want exactly the present tool outputs %q: a missing output is a warning only (issue #1044, decision B7)", got, want)
+			for _, rel := range tc.present {
+				path := filepath.Join(results, filepath.FromSlash(rel))
+				if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+					t.Fatalf("create %s: %v", filepath.Dir(path), err)
+				}
+
+				if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
+					t.Fatalf("write %s: %v", path, err)
+				}
+			}
+
+			cmd := exec.CommandContext(t.Context(), "bash", "-c", script)
+			cmd.Dir = t.TempDir()
+			cmd.Env = append(os.Environ(), "RUNNER_TEMP="+resultDir)
+
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("the checks-publish tar line failed: %v\n%s", err, out)
+			}
+
+			archive := filepath.Join(resultDir, "checks-publish.tar")
+			list, err := exec.CommandContext(t.Context(), "tar", "-tf", archive).Output()
+			if err != nil {
+				t.Fatalf("list %s: %v", archive, err)
+			}
+
+			got := strings.Fields(string(list))
+			slices.Sort(got)
+
+			want := slices.Clone(tc.present)
+			slices.Sort(want)
+
+			if !slices.Equal(got, want) {
+				t.Errorf("the checks-publish archive holds %q, want exactly the present tool outputs %q: a missing output is a warning only and the binary-vulnerabilities glob expands inside the results directory (issue #1044, decisions B0a and B7)", got, want)
+			}
+
+			for _, rel := range tc.binaryScans {
+				if !slices.Contains(got, rel) {
+					t.Errorf("the checks-publish archive lacks %q (%q): bash expands binary-vulnerabilities/*.json inside the results directory, so both binary scans reach the archive (issue #1044)", rel, got)
+				}
+			}
+		})
 	}
 }
 
@@ -1268,15 +1313,20 @@ func TestScheduledSecurityAuditWorkflowPublishJobDecryptsAndUsesTheToolOutputs(t
 		`--decrypt --identity - --output "${RUNNER_TEMP}/tools.tar" "${RUNNER_TEMP}/checks-publish/checks-publish.age"`,
 		`tar -tvf "${RUNNER_TEMP}/tools.tar" > "${RUNNER_TEMP}/tools.types"`,
 		`tar -tf "${RUNNER_TEMP}/tools.tar" > "${RUNNER_TEMP}/tools.names"`,
-		`cut -c1 "${RUNNER_TEMP}/tools.types" | grep -v '^[-d]$'`,
-		`grep -Ev '^(workflows/(zizmor|actionlint)\.json|scorecard/scorecard\.json|govulncheck/module\.json|osv-scanner/scan\.json|binary-vulnerabilities/[^/]+\.json|image-scan/(image|sbom)\.json|gitleaks/history\.json)$' "${RUNNER_TEMP}/tools.names"`,
-		`echo "::error title=Audit publish::the tool outputs hold an entry outside the nine tool outputs or one that is no file or directory: see runbook step 11"`,
+		`types=0`,
+		`cut -c1 "${RUNNER_TEMP}/tools.types" | grep -v '^-$' > /dev/null || types=$?`,
+		`[ "${types}" -le 1 ] || exit 1`,
+		`names=0`,
+		`grep -Ev '^(workflows/(zizmor|actionlint)\.json|scorecard/scorecard\.json|govulncheck/module\.json|osv-scanner/scan\.json|binary-vulnerabilities/[^/]+\.json|image-scan/(image|sbom)\.json|gitleaks/history\.json)$' "${RUNNER_TEMP}/tools.names" > /dev/null || names=$?`,
+		`[ "${names}" -le 1 ] || exit 1`,
+		`if [ "${types}" -eq 0 ] || [ "${names}" -eq 0 ]; then`,
+		`echo "::error title=Audit publish::the tool outputs hold an entry outside the nine tool outputs or one that is no regular file: see runbook step 11"`,
 		`mkdir "${RUNNER_TEMP}/tools"`,
 		`tar -C "${RUNNER_TEMP}/tools" --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/tools.tar"`,
 		`rm -f "${RUNNER_TEMP}/tools.tar" "${RUNNER_TEMP}/tools.types" "${RUNNER_TEMP}/tools.names"`,
 	} {
 		if !strings.Contains(decrypt, want) {
-			t.Errorf("%s's %q step holds no %q line: the tool outputs are decrypted under RUNNER_TEMP, validated (regular files and directories only, one of the nine tool outputs or binary-vulnerabilities/<name>.json, no .., no absolute path) and unpacked into ${RUNNER_TEMP}/tools (issue #1044, decision B0a)", auditWorkflow, strings.TrimPrefix(decryptHead, "      - name: "), want)
+			t.Errorf("%s's %q step holds no %q line: the tool outputs are decrypted under RUNNER_TEMP, validated (regular files only, one of the nine tool outputs or binary-vulnerabilities/<name>.json, no .., no absolute path) and unpacked into ${RUNNER_TEMP}/tools (issue #1044, decision B0a)", auditWorkflow, strings.TrimPrefix(decryptHead, "      - name: "), want)
 		}
 	}
 

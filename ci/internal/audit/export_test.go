@@ -17,3 +17,12 @@ var JudgeWith = judgeWith
 // value computed once from the package's own constants, so the gate test reads the exact literal production
 // renders and no variable of the package is replaced.
 var TokenAbsenceAtRoot = Targets{Root: "/"}.replace(tokenAbsenceCommand)
+
+// WorkDir is the layout's work area, for the test that holds the shell gate's
+// leaf to the path the layout and preflight name (issue #1047, reviewer 6). It
+// is the layout's own constant, so the test reads the path production uses.
+var WorkDir = workDir
+
+// WrapperPath is the layout's wrapper path, for the test that holds
+// shellgate.WrapperPath and the layout to one path (issue #1047, reviewer 6).
+var WrapperPath = wrapperPath

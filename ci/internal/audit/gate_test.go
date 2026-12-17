@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/timothymamo/shift2eu/ci/internal/audit"
+	"github.com/timothymamo/shift2eu/ci/internal/shellgate"
 )
 
 // gateCommandInput returns the hook stdin JSON for a Bash command. The tool
@@ -85,7 +86,7 @@ func TestGate(t *testing.T) {
 		t.Fatalf("the token-absence literal %q holds no %q to change one byte of (issue #1047)", tokenAbsence, "[[ -v")
 	}
 
-	overCapCommand := wrapper + " cat " + strings.Repeat("a", 64<<10+1)
+	overCapCommand := wrapper + " cat " + strings.Repeat("a", shellgate.InputCap+1)
 	realistic := gateRealisticHookInput(t, wrapper+" git log -1 --format=%H")
 	if len(realistic) < 1024 || len(realistic) > 2048 {
 		t.Fatalf("the realistic hook input is %d bytes, want about 1.3 KiB (issue #1047's offline probe)", len(realistic))
@@ -182,5 +183,21 @@ func TestGate(t *testing.T) {
 				t.Errorf("Gate(%s) = %t, want %t: the shell gate accepts only the wrapper's commands and the token-absence literal at root / (issue #1047)", tc.input, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestShellGateLeafMatchesTheLayout pins that the pure leaf and the audit's
+// layout name one work area and one wrapper path (issue #1047, auditor N3): the
+// gate's token-absence template holds the layout's work area, and its wrapper
+// path is the layout's own.
+func TestShellGateLeafMatchesTheLayout(t *testing.T) {
+	t.Parallel()
+
+	if want := "/" + audit.WorkDir + "/nonexistent/"; !strings.Contains(shellgate.TokenAbsenceCommand, want) {
+		t.Errorf("shellgate.TokenAbsenceCommand = %q, want it to contain %q: the gate's token-absence template names the layout's work area (issue #1047)", shellgate.TokenAbsenceCommand, want)
+	}
+
+	if shellgate.WrapperPath != audit.WrapperPath {
+		t.Errorf("shellgate.WrapperPath = %q, audit layout wrapperPath = %q: the gate and the layout name one wrapper path (issue #1047)", shellgate.WrapperPath, audit.WrapperPath)
 	}
 }
