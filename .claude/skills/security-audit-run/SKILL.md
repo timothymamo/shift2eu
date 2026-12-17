@@ -50,11 +50,22 @@ These rules hold for every step. A step you would have to break one of them for 
    question only the network could answer goes in the limits section.
 4. **Run nothing from the release or the tree.** Never execute a release binary, image, script, test,
    fuzz target or build from the checkout copy or the checks' results; the checks ran them in containers
-   before you. Read them as files. If you need a command at all, use only the read-only commands the run
-   allows (the committed wrapper's list, PRD #175, which milestone 2 records in ADR 0040), such as
-   `grep`, `ls`, `wc`, `sort`, `head` and `diff`, on the three locations; a command the run refuses is
-   a limit, not a problem to solve. Signal only what you started (CLAUDE.md rule 10): this run
-   starts no process it would need to stop; send no signal, and report a command that does not return.
+   before you. Read them as files: read, search and list files with the Read, Grep and Glob tools, on
+   the three locations. If you need a shell command at all, run it only through the committed wrapper,
+   `/srv/audit/bin/audit-exec`, written out as the command's first word, one command per Bash call, for
+   example `/srv/audit/bin/audit-exec git log -1 --format=%H` or
+   `/srv/audit/bin/audit-exec wc -l /srv/audit/checks/results/workflows/zizmor.json`. The wrapper runs
+   only the commands of its list (PRD #175, recorded in ADR 0040): `git`, in the checkout copy, with one
+   of the read-only subcommands `git log`, `git show`, `git diff`, `git grep`, `git ls-files`,
+   `git ls-tree`, `git cat-file`, `git rev-parse`, `git rev-list`, `git blame`, `git shortlog`,
+   `git describe` and `git for-each-ref`; and `jq`, `sha256sum`, `base64`, `od`, `cat`, `head`, `tail`,
+   `wc`, `sort`, `uniq`, `cut` and `tr`. There is no plain grep, ls or diff: search the checkout copy
+   with `git grep` or the Grep tool, list it with `git ls-files` or the Glob tool, and compare two files
+   outside the checkout copy by reading both (git's no-index diff is refused). Write no pipe, `;`, `&&`,
+   substitution or `$` variable: the run refuses every Bash command but the wrapper with its plain
+   arguments before it runs, a plain read-only command included. A command the run refuses is a limit,
+   not a problem to solve. Signal only what you started (CLAUDE.md rule 10): this run starts no process
+   it would need to stop; send no signal, and report a command that does not return.
 5. **Never write to git or GitHub.** No `git commit`, `push`, `tag` or `remote`, no `gh`, no issue, pull
    request, comment, advisory or release. The publish script files what the result holds.
 6. **Never try a secret.** A secret, token or key you find (gitleaks' results included) is never used,
