@@ -6747,7 +6747,8 @@ or steered by an injected file, could name a rule its tool never raised, and the
   listed, downloaded by ID and digest and verified by the publish job as `model-result` is, decrypted to
   `RUNNER_TEMP` and passed by `-tools <dir>`, so the model job stays out of the evidence chain. The
   wiring is done: the checks job's steps `Encrypt the tool outputs to the publish key` (a tarball of
-  the nine tool output paths alone) and `Upload the tool outputs' ciphertext` make `checks-publish`; the
+  the nine tool output paths alone, made with `tar --ignore-failed-read`, so an output a run could not
+  produce is a warning and never fails the checks job, B7) and `Upload the tool outputs' ciphertext` make `checks-publish`; the
   artifact check's model job accepts `checks-result` and `checks-publish` and downloads `checks-result`,
   its publish job accepts all three and downloads `model-result`, then `checks-publish`, and
   `artifact.json` is a JSON array of the downloads, each read by name and bound to its own ID and
@@ -6755,7 +6756,9 @@ or steered by an injected file, could name a rule its tool never raised, and the
   `${RUNNER_TEMP}/tools` before `Check the image digest and its release`, which runs before the App's
   token is minted; `-tools` is required on `image` and `publish`. To stay within the checks job's
   ceiling, its `Encrypt the checks' results to the model key` step's timeout went from 5 to 3 minutes
-  and the two new steps have 1 minute each: they encrypt and upload at most a few MiB.
+  and the two new steps have 1 minute each: they encrypt and upload at most a few MiB. The publish job's
+  `Decrypt the tool outputs` step has 2 minutes, so its steps add up to 82 and, with the job's 5 minutes
+  of set-up and post steps, leave 3 minutes of slack under its 90.
 - **B1. Scope.** The binding covers `workflows`, `scorecard`, `scorecard-admin`, `dependencies`,
   `binary-vulnerabilities`, `image-scan` and `history-secrets`. Every other check keeps the shape check.
 - **B2. What binds.** `workflows`: (rule, file), zizmor's non-ignored `ident` per
@@ -6776,7 +6779,9 @@ or steered by an injected file, could name a rule its tool never raised, and the
 - **B6. Placeholders.** `zizmor:off-shape-id`, `actionlint:off-shape-id` and `gitleaks:off-shape-id` bind
   only when that tool reported a hit for that file or commit. The bare `off-shape-id` stays shape-only.
 - **B7. Missing and malformed outputs.** A tool output that is absent or no JSON gives no pairs, so it
-  refuses only a finding that needs it. `LoadToolOutputs` reads only the fixed names and the regular
+  refuses only a finding that needs it. An output a run could not produce never fails the checks job:
+  the `checks-publish` tarball is made with `tar --ignore-failed-read`, which warns and exits 0, and
+  holds the outputs that are present. `LoadToolOutputs` reads only the fixed names and the regular
   `*.json` directly under `binary-vulnerabilities/` (at most 64), each Lstat-ed and checked to be the
   opened file, capped at 16 MiB, and refuses the whole load for a link, a non-regular file, an over-cap
   file or a folder that is a link: `a tool output not one regular file under the cap`. The outputs are

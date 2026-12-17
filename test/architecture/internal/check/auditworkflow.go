@@ -792,11 +792,13 @@ var (
 	// script, line by line (issue #1044, decision B0a): a tarball of exactly
 	// the nine tool outputs the publish program binds a tool rule to, never
 	// the rest of the results, encrypted to the publish key with the age the
-	// install step checked, and the plaintext tarball removed.
+	// install step checked, and the plaintext tarball removed. tar runs with
+	// --ignore-failed-read: an output a run could not produce is a warning and
+	// tar exits 0, so it refuses only the findings that need it (decision B7).
 	toolsEncryptScript = []string{
 		`set -euo pipefail`,
 		`results="${RUNNER_TEMP}/results"`,
-		`tar -C "${results}" -cf "${RUNNER_TEMP}/checks-publish.tar" \`,
+		`tar --ignore-failed-read -C "${results}" -cf "${RUNNER_TEMP}/checks-publish.tar" \`,
 		`  workflows/zizmor.json \`,
 		`  workflows/actionlint.json \`,
 		`  scorecard/scorecard.json \`,

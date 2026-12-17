@@ -1644,7 +1644,9 @@ jobs:
       # Issue #1044, decision B0a: the tool outputs alone, the nine files the publish program binds a tool
       # rule id to, encrypted to the publish key, so the publish job reads them from this job and the model
       # job stays out of that evidence chain. The two steps' minutes come from the model key's encrypt
-      # step, 5 to 3, so the job's steps still add up to 354.
+      # step, 5 to 3, so the job's steps still add up to 354. A tool output a run could not produce is a
+      # warning of tar's (--ignore-failed-read), never a failure of this job: the publish program refuses
+      # only the findings that need it (decision B7).
       - name: Encrypt the tool outputs to the publish key
         timeout-minutes: 1
         if: ${{ !cancelled() && (success() || steps.fuzz.outcome == 'failure') }}
@@ -1653,7 +1655,7 @@ jobs:
         run: |
           set -euo pipefail
           results="${RUNNER_TEMP}/results"
-          tar -C "${results}" -cf "${RUNNER_TEMP}/checks-publish.tar" \
+          tar --ignore-failed-read -C "${results}" -cf "${RUNNER_TEMP}/checks-publish.tar" \
             workflows/zizmor.json \
             workflows/actionlint.json \
             scorecard/scorecard.json \
@@ -2638,10 +2640,10 @@ jobs:
     name: Publish
     needs: model
     runs-on: ubuntu-24.04
-    # Held to the model job's rule (issue #847, item 6): its steps' timeout-minutes add up to 85 (the tool
-    # outputs' decrypt step's 5 included, issue #1044), and with the job's 5 minutes of set-up and post
-    # steps they stay within its 90 (test/architecture holds the sum), so a step's own timeout always
-    # fires before the job's.
+    # Held to the model job's rule (issue #847, item 6): its steps' timeout-minutes add up to 82 (the tool
+    # outputs' decrypt step's 2 included, issue #1044), and with the job's 5 minutes of set-up and post
+    # steps they leave 3 minutes of slack under its 90 (test/architecture holds the sum), so a step's own
+    # timeout always fires before the job's.
     timeout-minutes: 90
     if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == 1 && (github.event_name == 'schedule' || github.triggering_actor == github.repository_owner) }}
     environment: security-audit
@@ -2752,7 +2754,7 @@ jobs:
       # kept: the image check below binds the result's tool rules to them before the App's token is
       # minted (issue #1044, decisions B0a and B8).
       - name: Decrypt the tool outputs
-        timeout-minutes: 5
+        timeout-minutes: 2
         env:
           AUDIT_PUBLISH_PRIVATE_KEY: ${{ secrets.AUDIT_PUBLISH_PRIVATE_KEY }}
         run: |
