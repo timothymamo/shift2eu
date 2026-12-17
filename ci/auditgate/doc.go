@@ -26,34 +26,50 @@
 // a file or directory. Of os it may use os.Exit, only as the function of a
 // call, and os.Stdin and os.Stderr, only as an argument of a call to a
 // non-generic package function of this package, named bare, at a parameter
-// declared io.Reader or io.Writer: test/lint/auditgateos_test.go fails on any
-// other os selector or use in its non-test files, an aliased import included,
-// on any type assertion or type switch, any function literal, any generic
-// function or type, any declaration that reuses the name of a package-level
-// function (a local :=, var, const or type, a receiver, parameter or result, a
-// range variable; not a label, which is never a callee), any package-level
-// function name declared twice, and any import but io, os and shellgate; it
-// refuses a dot or blank import of os and a body-less function, and every
-// file under ci/auditgate that is not a .go file, so no assembly or linked
-// object reaches a system call past the list, or that sits in a
-// subdirectory, and every non-test file that is not package main, has a
-// build constraint (//go:build, // +build) or a GOOS or GOARCH suffix in its
-// name (main_linux.go, sys_amd64.go), so the go command excludes none of the
-// files checked. In ci/internal/shellgate's non-test files it refuses every
-// type switch and every type assertion but one to a predeclared concrete
-// type, every generic function or type, every type declaration (package-level
-// or local, alias or not) named after a predeclared type (the basic types,
-// any, comparable, error), so that name in an assertion can only be the
-// predeclared type, and every body-less function; it refuses every file under
-// ci/internal/shellgate that is not a .go file. So a shellgate function taking
-// any cannot turn the streams back into an *os.File (issue #1049). The check
-// is syntactic: it matches a callee by name, without scopes or types, and
-// holds because the files are one package the go command builds whole,
-// declaring each function name once; Go's typing keeps an io.Reader or
-// io.Writer from *os.File methods without an assertion, and io's own
-// assertions (io.ReaderFrom, io.WriterTo, io.StringWriter) only call methods
-// of the same two streams. It is no
-// part of the product: a main package,
-// which Go refuses to import, held by that allow list, the strict depguard
-// rule audit-gate and the forbidigo group audit-gate-env.
+// declared io.Reader or io.Writer.
+//
+// test/lint/auditgateos_test.go holds that allow list. In ci/auditgate it
+// fails on:
+//
+//   - any other os selector or use in its non-test files, an aliased import
+//     included;
+//   - any type assertion or type switch;
+//   - any function literal;
+//   - any generic function or type;
+//   - any declaration that reuses the name of a package-level function (a
+//     local :=, var, const or type, a receiver, parameter or result, a range
+//     variable; not a label, which is never a callee);
+//   - any package-level function name declared twice;
+//   - any import but io, os and shellgate;
+//   - a dot or blank import of os, and a body-less function;
+//   - every file that is not a .go file, so no assembly or linked object
+//     reaches a system call past the list, or that sits in a subdirectory;
+//   - every non-test file that is not package main, has a build constraint
+//     (//go:build, // +build) or a GOOS or GOARCH suffix in its name
+//     (main_linux.go, sys_amd64.go), so the go command excludes none of the
+//     files checked.
+//
+// In ci/internal/shellgate it fails on:
+//
+//   - every type switch, and every type assertion but one to a predeclared
+//     concrete type, in its non-test files;
+//   - every generic function or type in its non-test files;
+//   - every type declaration in its non-test files (package-level or local,
+//     alias or not) named after a predeclared type (the basic types, any,
+//     comparable, error), so that name in an assertion can only be the
+//     predeclared type;
+//   - every body-less function in its non-test files;
+//   - every file that is not a .go file.
+//
+// So a shellgate function taking any cannot turn the streams back into an
+// *os.File (issue #1049). The check is syntactic: it matches a callee by
+// name, without scopes or types, and holds because the files are one package
+// the go command builds whole, declaring each function name once; Go's typing
+// keeps an io.Reader or io.Writer from *os.File methods without an assertion,
+// and io's own assertions (io.ReaderFrom, io.WriterTo, io.StringWriter) only
+// call methods of the same two streams.
+//
+// It is no part of the product: a main package, which Go refuses to import,
+// held by that allow list, the strict depguard rule audit-gate and the
+// forbidigo group audit-gate-env.
 package main
