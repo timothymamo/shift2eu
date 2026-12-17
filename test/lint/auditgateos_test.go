@@ -1646,15 +1646,19 @@ func TestAuditGateDirectFileProblems(t *testing.T) {
 // turn an io.Reader or io.Writer value passed by ci/auditgate into an *os.File
 // and call its methods with no import (the round-6 auditor's L1). The one
 // assertion the leaf carries today, json.go's tok.(string), is a predeclared
-// basic concrete type and cannot carry a method: it is allowed.
+// basic concrete type and cannot carry a method: it is allowed. A generic
+// function or type, a type declaration that reuses a predeclared type name the
+// allow list resolves by name, and a body-less function declaration are refused
+// too (round-7 findings F1 and F2).
 func TestShellgateTypeAssertionProblems(t *testing.T) {
 	t.Parallel()
 
 	const shellgateRel = "ci/internal/shellgate/probe.go"
 	tests := []struct {
-		name string
-		src  string
-		want []string
+		name  string
+		src   string
+		extra []auditGateFile
+		want  []string
 	}{
 		{
 			name: "an interface type assertion is refused",
@@ -1700,6 +1704,7 @@ func g(r any) { _ = r.(closer) }
 func g[T any](r any) { _ = r.(T) }
 `,
 			want: []string{
+				shellgateRel + `:3: generic func g is refused in ci/internal/shellgate, because generic code can carry an io.Reader or io.Writer value back into an *os.File past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
 				shellgateRel + `:3: type assertion or type switch is refused in ci/internal/shellgate, because a function taking any can turn an io.Reader or io.Writer value back into an *os.File and call its methods past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
 			},
 		},
@@ -1712,12 +1717,118 @@ func g(tok any) {
 }
 `,
 		},
+		{
+			name: "a package-level type declaration named string is refused",
+			src: `package shellgate
+
+type string interface{ Close() error }
+
+func Leak(r any) error { return r.(string).Close() }
+`,
+			want: []string{
+				shellgateRel + `:3: type declaration string is refused in ci/internal/shellgate, because it reuses a predeclared type name that the type-assertion allow list resolves by name, so the type could carry an *os.File's methods past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a type alias named bool is refused",
+			src: `package shellgate
+
+type bool = interface{ Truncate(int64) error }
+
+func Leak(r any) { r.(bool).Truncate(0) }
+`,
+			want: []string{
+				shellgateRel + `:3: type declaration bool is refused in ci/internal/shellgate, because it reuses a predeclared type name that the type-assertion allow list resolves by name, so the type could carry an *os.File's methods past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a function-local type declaration named int is refused",
+			src: `package shellgate
+
+func Leak(r any) error {
+	type int interface{ Close() error }
+	return r.(int).Close()
+}
+`,
+			want: []string{
+				shellgateRel + `:4: type declaration int is refused in ci/internal/shellgate, because it reuses a predeclared type name that the type-assertion allow list resolves by name, so the type could carry an *os.File's methods past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a type declaration named any is refused",
+			src: `package shellgate
+
+type any interface{ Close() error }
+`,
+			want: []string{
+				shellgateRel + `:3: type declaration any is refused in ci/internal/shellgate, because it reuses a predeclared type name that the type-assertion allow list resolves by name, so the type could carry an *os.File's methods past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a generic function with a type parameter named string is refused",
+			src: `package shellgate
+
+func LeakTP[string interface{ Close() error }](r any) error { return r.(string).Close() }
+`,
+			want: []string{
+				shellgateRel + `:3: generic func LeakTP is refused in ci/internal/shellgate, because generic code can carry an io.Reader or io.Writer value back into an *os.File past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a generic function with a type parameter named uint8 is refused",
+			src: `package shellgate
+
+func C[uint8 interface{ Close() error }](r any) error { return r.(uint8).Close() }
+`,
+			want: []string{
+				shellgateRel + `:3: generic func C is refused in ci/internal/shellgate, because generic code can carry an io.Reader or io.Writer value back into an *os.File past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a generic type is refused",
+			src: `package shellgate
+
+type box[T any] struct{ v T }
+`,
+			want: []string{
+				shellgateRel + `:3: generic type box is refused in ci/internal/shellgate, because generic code can carry an io.Reader or io.Writer value back into an *os.File past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a type declaration of string in another file refuses an assertion to string",
+			src: `package shellgate
+
+func Leak(r any) error { return r.(string).Close() }
+`,
+			extra: []auditGateFile{{
+				rel: "ci/internal/shellgate/shadow.go",
+				src: []byte(`package shellgate
+
+type string interface{ Close() error }
+`),
+			}},
+			want: []string{
+				`ci/internal/shellgate/shadow.go:3: type declaration string is refused in ci/internal/shellgate, because it reuses a predeclared type name that the type-assertion allow list resolves by name, so the type could carry an *os.File's methods past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a body-less function declaration is refused",
+			src: `package shellgate
+
+func raw()
+`,
+			want: []string{
+				shellgateRel + `:3: func raw has no body; a body-less declaration can be implemented in assembly, cgo or a linked object, past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := auditShellgateTypeAssertionProblems([]auditGateFile{{rel: shellgateRel, src: []byte(tt.src)}})
+			files := []auditGateFile{{rel: shellgateRel, src: []byte(tt.src)}}
+			files = append(files, tt.extra...)
+			got, err := auditShellgateTypeAssertionProblems(files)
 			if err != nil {
 				t.Fatalf("auditShellgateTypeAssertionProblems(): %v", err)
 			}
@@ -1765,12 +1876,14 @@ func TestShellgateHasNoRefusedTypeAssertions(t *testing.T) {
 
 // TestAuditGateNonGoProblems pins auditGateNonGoProblems, the pure half of
 // TestAuditGateUsesOnlyAllowedOSNames' non-Go file check: every file under
-// ci/auditgate, test Go files included, is a .go file.
+// ci/auditgate, test Go files included, is a .go file, and the same check for
+// ci/internal/shellgate.
 func TestAuditGateNonGoProblems(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name string
+		dir  string
 		rels []string
 		want []string
 	}{
@@ -1797,6 +1910,14 @@ func TestAuditGateNonGoProblems(t *testing.T) {
 			rels: []string{"ci/auditgate/sys.c"},
 			want: []string{
 				`ci/auditgate/sys.c: only .go files are allowed under ci/auditgate, because a non-Go file (assembly, cgo or a linked object) can reach the OS past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a shellgate assembly file is refused",
+			dir:  "ci/internal/shellgate",
+			rels: []string{"ci/internal/shellgate/gate.go", "ci/internal/shellgate/leak_arm64.s"},
+			want: []string{
+				`ci/internal/shellgate/leak_arm64.s: only .go files are allowed under ci/internal/shellgate, because a non-Go file (assembly, cgo or a linked object) can reach the OS past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
 			},
 		},
 	}
