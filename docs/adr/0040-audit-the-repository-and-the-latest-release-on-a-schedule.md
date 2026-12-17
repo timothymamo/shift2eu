@@ -6707,7 +6707,9 @@ permission rules can say "every command but the wrapper".
   *Follow-up, proposed, not done here:* an AST allow list in `ci/auditgate` permitting only `os.Stdin`,
   `os.Stderr` and `os.Exit`. The forbidigo group is a deny list and still allows `os.Setenv`,
   `os.Unsetenv`, `os.Clearenv`, `os.Getwd`, `os.Pipe`, `os.Executable` and `os.Hostname`, none of which
-  opens a file or reads a credential.
+  opens a file the gate's input names or reads a credential (`os.Getwd` reads `PWD`, `os.Hostname` may
+  read `/proc/sys/kernel/hostname`, `os.Executable` the `/proc/self/exe` link); `ci/auditgate` calls only
+  `os.Stdin`, `os.Stderr` and `os.Exit`, and the follow-up closes these too.
   The "No hooks" item of "How Claude Code runs in the model job" and its "nothing of the file runs a
   program" read as superseded for this one hook, and so does "Decision (#614): accept the class".
 - **G7. `onFailure` `block` is required.** A hook that fails to start, exits with another code or times
