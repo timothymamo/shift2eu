@@ -13,7 +13,10 @@ import (
 )
 
 // The audit directory's paths, relative to the root that stands in for /
-// (ADR 0040, "The audit directory").
+// (ADR 0040, "The audit directory"). workDir must agree with the work area
+// shellgate.TokenAbsenceCommand writes out (/srv/audit/work/nonexistent/),
+// which the leaf cannot derive from here without importing the library:
+// TestShellGateLeafMatchesTheLayout holds the two equal.
 const (
 	auditDir    = "srv/audit"
 	checkoutDir = auditDir + "/checkout"

@@ -6698,8 +6698,12 @@ permission rules can say "every command but the wrapper".
   no-I/O rule is therefore what holds it: it reads stdin, writes one fixed line and exits; depguard
   `audit-gate` (strict: `io`, `os` and the leaf `ci/internal/shellgate`; `syscall`, `os/exec` and `net`
   denied), depguard `audit-shellgate` on the leaf (L1) and forbidigo `audit-gate-env` (no environment
-  read, no home, config, cache or temp lookup, no process start, and no call that opens, reads, writes,
-  lists, stats or removes a file or directory: `os.Open` to `os.ReadDir`) hold it.
+  read, no home, config, cache or temp lookup, no process start, and no call that creates, opens, reads,
+  writes, lists, stats, links, changes the mode, owner, times or size of, copies or removes a file or
+  directory: `os.Open` to `os.ReadDir`, and since the re-review `os.CreateTemp`, `os.MkdirTemp`,
+  `os.Readlink`, `os.Symlink`, `os.Link`, `os.Chmod`, `os.Chown`, `os.Lchown`, `os.Chtimes`,
+  `os.Truncate`, `os.CopyFS`, `os.OpenRoot`, `os.OpenInRoot`, `os.DirFS` and `os.NewFile`; `os.Stdin`,
+  `os.Stderr` and `os.Exit`, which it uses, stay allowed) hold it.
   The "No hooks" item of "How Claude Code runs in the model job" and its "nothing of the file runs a
   program" read as superseded for this one hook, and so does "Decision (#614): accept the class".
 - **G7. `onFailure` `block` is required.** A hook that fails to start, exits with another code or times
@@ -6772,7 +6776,16 @@ or steered by an injected file, could name a rule its tool never raised, and the
   `RUNNER_TEMP` and passed by `-tools <dir>`, so the model job stays out of the evidence chain. The
   wiring is done: the checks job's steps `Encrypt the tool outputs to the publish key` (a tarball of
   the nine tool output paths alone, made with `tar --ignore-failed-read`, so an output a run could not
-  produce is a warning and never fails the checks job, B7) and `Upload the tool outputs' ciphertext` make `checks-publish`; the
+  produce is a warning and never fails the checks job, B7) and `Upload the tool outputs' ciphertext` make `checks-publish`. The
+  tar runs in a subshell inside the results, `(cd "${results}" && tar --ignore-failed-read -cf ...)`,
+  never with `-C "${results}"`: bash expands `binary-vulnerabilities/*.json` in the step's own working
+  directory, the checkout, before tar's `-C` applies, so under `-C` the glob stayed literal, tar only
+  warned, and every binary scan was left out of the archive, which `CheckToolRules` would then have read
+  as a tool that reported nothing for every `binary-vulnerabilities` finding. The re-review caught it
+  (the auditor's B1, the reviewer's finding 1): it came in with the first wiring and both first-round
+  reports missed it, because the tar test ran from the results' parent with no binary scan present;
+  that test now runs from another directory with two binary scans, and `test/architecture` refuses the
+  `-C "${results}"` form. The
   artifact check's model job accepts `checks-result` and `checks-publish` and downloads `checks-result`,
   its publish job accepts all three and downloads `model-result`, then `checks-publish`, and
   `artifact.json` is a JSON array of the downloads, each read by name and bound to its own ID and
@@ -6792,10 +6805,16 @@ or steered by an injected file, could name a rule its tool never raised, and the
   unpacked in the job that later mints the write token. So the `Decrypt the tool outputs` step lists the
   archive twice, `tar -tvf` for each member's type and `tar -tf` for its name, and refuses it, with
   `::error title=Audit publish::the tool outputs hold an entry outside the nine tool outputs or one that
-  is no file or directory: see runbook step 11` and exit 1, when a member is anything but a regular file
-  or a directory, or names a path that is not one of the nine tool outputs or
-  `binary-vulnerabilities/<name>.json` (the pattern is anchored, so no `..` and no absolute path). Only
-  then does it unpack, as before, with `--no-same-owner --no-same-permissions`, and it removes the
+  is no regular file: see runbook step 11` and exit 1, when a member is anything but a regular file (the
+  type column is `-`), or names a path that is not one of the nine tool outputs or
+  `binary-vulnerabilities/<name>.json` (the pattern is anchored, so no `..` and no absolute path). The
+  first round also accepted a directory member; the re-review (auditor N1) found GNU tar lists one with
+  a trailing `/`, which the name pattern always refused, and the checks job's archive names only files,
+  so the type check now says what holds: regular files only. Each check's `grep` status is kept
+  (`types=0`, `... || types=$?`, likewise `names`), and a status above 1, a `grep` error, fails the step
+  with exit 1 before the verdict (auditor N2): under the first round's `if a || b`, an error read as "no
+  bad member" and let the archive through. Status 0 from either check, a bad line found, prints the
+  `::error` above. Only then does it unpack, as before, with `--no-same-owner --no-same-permissions`, and it removes the
   tarball and both listings. The safety no longer rests on GNU tar's defaults alone; `LoadToolOutputs`'
   Lstat checks (B7) stay as the second layer. `test/architecture` pins the script line by line.
 - **B1. Scope.** The binding covers `workflows`, `scorecard`, `scorecard-admin`, `dependencies`,

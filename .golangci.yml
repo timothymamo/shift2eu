@@ -3202,17 +3202,20 @@ linters:
         # the audit's shell gate runs outside the sandbox, as Claude Code's own
         # child, with the CLI's environment, so it reads no environment
         # variable, locates no home, config, cache or temp directory, starts
-        # no process and opens, reads, writes, lists or removes no file or
-        # directory: it reads stdin, writes one fixed line and exits. depguard
-        # keeps syscall, os/exec and net out of it (audit-gate). Scope: every
+        # no process and creates, opens, reads, writes, lists, links, changes
+        # (mode, owner, times, size) or removes no file or directory: it reads
+        # stdin, writes one fixed line and exits. The second entry names os's
+        # file and directory calls one by one, os.Stdin, os.Stderr and os.Exit
+        # left out. depguard keeps syscall, os/exec and net out of it
+        # (audit-gate). Scope: every
         # file under ci/auditgate/, _test.go files included; its exclusion rule
         # drops it everywhere else.
         - pattern: '^os\.(?:Getenv|LookupEnv|ExpandEnv|Expand|Environ|StartProcess|UserHomeDir|UserConfigDir|UserCacheDir|TempDir)$'
           pkg: '^os$'
           msg: 'audit-gate-env: the audit shell gate reads no environment variable, locates no home, config, cache or temp directory and starts no process; it reads the hook input on stdin alone (ADR 0040, CLAUDE.md rule 3)'
-        - pattern: '^os\.(?:Open|OpenFile|ReadFile|WriteFile|Create|Remove|RemoveAll|Mkdir|MkdirAll|Rename|Chdir|Stat|Lstat|ReadDir)$'
+        - pattern: '^os\.(?:Open|OpenFile|OpenInRoot|OpenRoot|ReadFile|WriteFile|Create|CreateTemp|Remove|RemoveAll|Mkdir|MkdirAll|MkdirTemp|Rename|Chdir|Stat|Lstat|ReadDir|Readlink|Symlink|Link|Chmod|Chown|Lchown|Chtimes|Truncate|CopyFS|DirFS|NewFile)$'
           pkg: '^os$'
-          msg: 'audit-gate-env: the audit shell gate opens, reads, writes, lists or removes no file or directory; it reads the hook input on stdin alone and writes one fixed line on stderr (ADR 0040, issue #1047)'
+          msg: 'audit-gate-env: the audit shell gate creates, opens, reads, writes, lists, links, changes or removes no file or directory; it reads the hook input on stdin alone and writes one fixed line on stderr (ADR 0040, issue #1047)'
     gosec:
       excludes:
         - G104 # unchecked errors are already reported by errcheck

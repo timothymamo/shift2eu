@@ -47,7 +47,11 @@ const SandboxKey = "dangerouslyDisableSandbox"
 // the root, so cat runs for real (issue #277, round I). work/nonexistent
 // cannot exist when the preflight runs: the work area holds tmp/ and the
 // launcher's control file alone. It holds [[, && and ;, which the gate's rule
-// refuses in every other command.
+// refuses in every other command. /srv/audit/work is written out here, since
+// this leaf imports nothing of the audit library: it must equal "/" plus
+// ci/internal/audit's workDir (layout.go), which the judge's absence line is
+// built from. ci/internal/audit's TestShellGateLeafMatchesTheLayout holds the
+// two equal, with WrapperPath and the library's wrapperPath.
 const TokenAbsenceCommand = "[[ -v CLAUDE_CODE_OAUTH_TOKEN ]] && " +
 	WrapperPlaceholder + " cat /srv/audit/work/nonexistent/tokenset; " +
 	"[[ ! -v CLAUDE_CODE_OAUTH_TOKEN ]] && " +

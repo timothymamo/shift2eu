@@ -1947,6 +1947,17 @@ Two more errors point here, each naming its job: `the run's artifacts are unexpe
 was refused: see runbook step 11` (`Audit publish`) means the publish program failed, and its own summary
 line, just above, is one of the items below.
 
+One error of the publish job's own steps is no exit code of the publish program: `the tool outputs hold
+an entry outside the nine tool outputs or one that is no regular file: see runbook step 11` (`Audit
+publish`) fails the `Decrypt the tool outputs` step with exit 1, before anything is unpacked and before
+the publish program runs. The decrypted `checks-publish` archive lists a member that is no regular file (a
+directory, a link or any other type), or a path that is not one of the nine tool outputs or
+`binary-vulnerabilities/<name>.json` (a `..` or an absolute path included). The checks job's archive step
+names only those regular files, so the archive did not come from it as it stands: report it, since a
+forged archive means code ran in the checks job, and start the new run only once that is understood. The
+same step also fails with exit 1 and no `::error` line when `grep` itself fails (exit 2) on either
+listing: read the step's log and start the new run.
+
 The publish job's summary line names the class of a failure and the check that failed, in fixed words,
 never a value or its detail: `<class line>: <check>: see runbook` (ADR 0040, "Exit codes and the summary
 line"; issue #640). The class decides what to do, below; the check, listed after the classes, says where
@@ -2082,7 +2093,6 @@ invalid: the reports directory not absolute and clean: see runbook`. The step no
 - `the image digest not sha256 with 64 lowercase hex` / `no attestation of the digest` / `no provenance attestation names the digest`: the image check; confirm the release's attestation (`gh attestation verify`), then start the new run.
 - `a tool rule its tool did not report for its file`: a finding of a tool's check (`workflows`, `scorecard`, `scorecard-admin`, `dependencies`, `binary-vulnerabilities`, `image-scan`, `history-secrets`) carries a rule its tool's own output in the checks' results does not report for its file, commit or check, or that tool's output is missing or no JSON (issue #1044, ADR 0040). The model's result, or a prompt injection through a reviewed file; start the new run, and if it repeats read the checks job's log of its tool steps (the tool outputs themselves travel only in the encrypted `checks-publish` artifact, never downloaded to read). A tool whose JSON changed shape after a version bump refuses every finding of its check: compare the output with the shapes ADR 0040's #1044 amendment names.
 - `a tool output not one regular file under the cap`: the decrypted `checks-publish` archive holds a tool output that is a link, a directory or any other non-regular file, one over 16 MiB, or a `binary-vulnerabilities/` folder of more than 64 entries (stray files and directories count too); the checks job's archive step; start the new run.
-- `the tool outputs hold an entry outside the nine tool outputs or one that is no file or directory: see runbook step 11` (titled `Audit publish`, the publish job's decrypt step, before anything is unpacked): the decrypted `checks-publish` archive lists a member that is a link or any type but a regular file or directory, or a path that is not one of the nine tool outputs or `binary-vulnerabilities/<name>.json` (a `..` or an absolute path included). The checks job's archive step names only those paths, so the archive did not come from it as it stands: report it, since a forged archive means code ran in the checks job, and start the new run only once that is understood.
 
 `publish refused` (exit 4): `the report`, `an issue`, `an advisory`: the text the scan refused, or the text whose gitleaks run did not start, timed out or did not finish, causes (1) to (3) of the item above; `the report's model fields`: a 40-hex run in a model field that is no commit of the repository, cause (1).
 

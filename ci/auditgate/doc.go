@@ -21,8 +21,9 @@
 // The hook runs outside the sandbox, as the CLI's own child with its uid and
 // network, so its no-I/O rule is what holds it: it reads stdin, writes one
 // fixed line and exits, reads no environment variable and opens no file or
-// connection, and the forbidigo group refuses the os calls that would open,
-// read, write, list or remove a file or directory. It is no part of the product: a main package, which Go refuses
-// to import, held by the strict depguard rule audit-gate and the forbidigo
-// group audit-gate-env.
+// connection, and the forbidigo group refuses the os calls that would create,
+// open, read, write, list, link, change (mode, owner, times, size) or remove
+// a file or directory. It is no part of the product: a main package, which Go
+// refuses to import, held by the strict depguard rule audit-gate and the
+// forbidigo group audit-gate-env.
 package main

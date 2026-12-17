@@ -220,7 +220,9 @@ Arrows are imports. They point inwards only:
   launcher (`audit-gate`: io, os and the leaf, no `syscall`, `os/exec` or `net`), and
   `test/architecture` holds its whole build to no process starter, network package, launcher or library.
   The forbidigo group `audit-gate-env` refuses every environment read, home, config, cache or temp lookup,
-  process start and file or directory call in it.
+  process start and file or directory call in it (create, open, read, write, list, stat, link, change of
+  mode, owner, times or size, copy, remove); `os.Stdin`, `os.Stderr` and `os.Exit`, which it uses, stay
+  allowed.
   `ci/auditpublish/internal/publish` is the scheduled audit's model-free publish core (PRD #175, ADR 0040,
   "The publish program's core"): it validates the model's result fail-closed, places each finding public
   or private, fingerprints it, escapes every model-written text, renders the report and the fixed

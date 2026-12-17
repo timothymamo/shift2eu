@@ -795,10 +795,15 @@ var (
 	// install step checked, and the plaintext tarball removed. tar runs with
 	// --ignore-failed-read: an output a run could not produce is a warning and
 	// tar exits 0, so it refuses only the findings that need it (decision B7).
+	// tar runs in a subshell inside ${results}, never with -C: bash expands
+	// binary-vulnerabilities/*.json in its own working directory, so only
+	// there does the glob name the binary scans (re-review B1).
+	// toolsEncryptStep names that step; toolsArchiveInResults reads it again.
+	toolsEncryptStep   = "Encrypt the tool outputs to the publish key"
 	toolsEncryptScript = []string{
 		`set -euo pipefail`,
 		`results="${RUNNER_TEMP}/results"`,
-		`tar --ignore-failed-read -C "${results}" -cf "${RUNNER_TEMP}/checks-publish.tar" \`,
+		`(cd "${results}" && tar --ignore-failed-read -cf "${RUNNER_TEMP}/checks-publish.tar" \`,
 		`  workflows/zizmor.json \`,
 		`  workflows/actionlint.json \`,
 		`  scorecard/scorecard.json \`,
@@ -807,17 +812,18 @@ var (
 		`  binary-vulnerabilities/*.json \`,
 		`  image-scan/image.json \`,
 		`  image-scan/sbom.json \`,
-		`  gitleaks/history.json`,
+		`  gitleaks/history.json)`,
 		`"${RUNNER_TEMP}/bin/age" --encrypt --recipient "${AUDIT_PUBLISH_PUBLIC_KEY}" --output "${RUNNER_TEMP}/checks-publish.age" "${RUNNER_TEMP}/checks-publish.tar"`,
 		`rm -f "${RUNNER_TEMP}/checks-publish.tar"`,
 	}
 	// toolsDecryptScript is the publish job's tool outputs' decrypt step's
 	// whole script, line by line (issue #1044, decision B0a): the private key
 	// on age's stdin; the archive's members listed and refused, before
-	// anything is unpacked, when one is no regular file or directory or names
-	// a path outside the nine tool outputs and binary-vulnerabilities/
-	// <name>.json (anchored, so no .. and no absolute path; auditor L2); the
-	// tarball unpacked into ${RUNNER_TEMP}/tools, the directory -tools names,
+	// anything is unpacked, when one is no regular file or names a path
+	// outside the nine tool outputs and binary-vulnerabilities/<name>.json
+	// (anchored, so no .. and no absolute path; auditor L2), each grep's
+	// status kept so a grep error (2 or more) fails the step instead of
+	// reading as no bad member (re-review N2); the tarball unpacked into ${RUNNER_TEMP}/tools, the directory -tools names,
 	// with no owner or mode of the archive's kept; and the plaintext tarball
 	// and both listings removed.
 	toolsDecryptScript = []string{
@@ -825,9 +831,14 @@ var (
 		`printf '%s\n' "${AUDIT_PUBLISH_PRIVATE_KEY}" | "${RUNNER_TEMP}/bin/age" --decrypt --identity - --output "${RUNNER_TEMP}/tools.tar" "${RUNNER_TEMP}/checks-publish/checks-publish.age"`,
 		`tar -tvf "${RUNNER_TEMP}/tools.tar" > "${RUNNER_TEMP}/tools.types"`,
 		`tar -tf "${RUNNER_TEMP}/tools.tar" > "${RUNNER_TEMP}/tools.names"`,
-		`if cut -c1 "${RUNNER_TEMP}/tools.types" | grep -v '^[-d]$' > /dev/null ||`,
-		`  grep -Ev '^(workflows/(zizmor|actionlint)\.json|scorecard/scorecard\.json|govulncheck/module\.json|osv-scanner/scan\.json|binary-vulnerabilities/[^/]+\.json|image-scan/(image|sbom)\.json|gitleaks/history\.json)$' "${RUNNER_TEMP}/tools.names" > /dev/null; then`,
-		`  echo "::error title=Audit publish::the tool outputs hold an entry outside the nine tool outputs or one that is no file or directory: see runbook step 11"`,
+		`types=0`,
+		`cut -c1 "${RUNNER_TEMP}/tools.types" | grep -v '^-$' > /dev/null || types=$?`,
+		`[ "${types}" -le 1 ] || exit 1`,
+		`names=0`,
+		`grep -Ev '^(workflows/(zizmor|actionlint)\.json|scorecard/scorecard\.json|govulncheck/module\.json|osv-scanner/scan\.json|binary-vulnerabilities/[^/]+\.json|image-scan/(image|sbom)\.json|gitleaks/history\.json)$' "${RUNNER_TEMP}/tools.names" > /dev/null || names=$?`,
+		`[ "${names}" -le 1 ] || exit 1`,
+		`if [ "${types}" -eq 0 ] || [ "${names}" -eq 0 ]; then`,
+		`  echo "::error title=Audit publish::the tool outputs hold an entry outside the nine tool outputs or one that is no regular file: see runbook step 11"`,
 		`  exit 1`,
 		`fi`,
 		`mkdir "${RUNNER_TEMP}/tools"`,
@@ -2428,7 +2439,7 @@ var auditJobs = []auditJob{
 			// whole, so the archive holds the nine tool outputs and nothing
 			// else of the results.
 			{
-				name:   "Encrypt the tool outputs to the publish key",
+				name:   toolsEncryptStep,
 				cond:   auditNotCancelled,
 				env:    []auditRead{{key: "AUDIT_PUBLISH_PUBLIC_KEY", value: varValue("AUDIT_PUBLISH_PUBLIC_KEY")}},
 				script: toolsEncryptScript,
@@ -4904,6 +4915,10 @@ func (a *auditReader) run(e yamlread.Entry, path string, want *auditStep, env []
 		a.pinnedScript(e.Num+1, path, lines, want.script)
 	}
 
+	if want.name == toolsEncryptStep {
+		a.toolsArchiveInResults(e.Num+1, path, lines)
+	}
+
 	if want.verbatim != "" {
 		a.verbatimScript(e.Num+1, path, lines, want.verbatim)
 	}
@@ -4994,6 +5009,20 @@ func (a *auditReader) closedCalls(code, path string, calls []string) {
 		t := strings.TrimSpace(l)
 		if (t == "read_names" || strings.HasPrefix(t, "read_names ")) && !slices.Contains(calls, t) {
 			a.r.fail("%s runs read_names as %q, want one of the pinned calls %q: the secrets reader's token reads those names alone (issue #1000)", path, t, calls)
+		}
+	}
+}
+
+// toolsArchiveInResults refuses the tool outputs' tar run with -C
+// "${results}" outside a subshell that changed into the results: bash
+// expands binary-vulnerabilities/*.json in its own working directory, never
+// in tar's -C, so the glob would stay literal and --ignore-failed-read would
+// drop every binary scan with a warning (re-review B1, issue #1044).
+func (a *auditReader) toolsArchiveInResults(first int, path string, lines []string) {
+	for i, line := range lines {
+		t := strings.TrimSpace(line)
+		if strings.Contains(t, `-C "${results}"`) && !strings.HasPrefix(t, `(cd "${results}" && `) {
+			a.r.fail(`line %d: %s tars the tool outputs with -C "${results}", want (cd "${results}" && tar ...): bash expands binary-vulnerabilities/*.json in the step's working directory, so only a subshell inside the results archives the binary scans (issue #1044)`, first+i, path)
 		}
 	}
 }
