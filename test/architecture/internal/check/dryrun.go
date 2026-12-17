@@ -2,6 +2,7 @@ package check
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -60,6 +61,8 @@ type workflowStep struct {
 	// run is the step's run: entry, read only when hasRun.
 	run    yamlread.Entry
 	hasRun bool
+	// keys are the step's keys, in the order it writes them.
+	keys []string
 }
 
 // workflowJob is one job, as the dry run check reads it.
@@ -97,7 +100,9 @@ type workflowJob struct {
 //     and syft-version;
 //   - every metadata-action step of the dry run has the release's image name,
 //     and its tags, once an enable= that reads an output of the step id:
-//     release-flags is written back as the rule that step's function applies
+//     release-flags (a step with only name, id and run, whose output names and
+//     sample tags are plain words) is written back as the rule that step's
+//     function applies
 //     (exactly case "$1" in *-*) echo false ;; *) echo true ;; esac, the
 //     shell form of !contains(<tag>, '-')) on the sample its echo line gives,
 //     the sample tag of their ,value=<sample> is dropped and the sample,
@@ -493,8 +498,8 @@ func (r *schemaReader) jobEnv(e yamlread.Entry, path string) (map[string]string,
 	return env, true
 }
 
-// workflowSteps reads e, a job's steps:, keeping each step's id:, uses:,
-// with: and run:.
+// workflowSteps reads e, a job's steps:, keeping each step's keys and its
+// id:, uses:, with: and run:.
 func (r *schemaReader) workflowSteps(e yamlread.Entry, path string) ([]workflowStep, bool) {
 	block := r.block(e, path)
 	if block == nil {
@@ -523,6 +528,8 @@ func (r *schemaReader) workflowSteps(e yamlread.Entry, path string) ([]workflowS
 		step := workflowStep{num: it.Num, with: map[string]yamlread.Entry{}}
 
 		for _, se := range entries {
+			step.keys = append(step.keys, se.Key)
+
 			switch se.Key {
 			case "id":
 				id, err := yamlread.Single(se)
@@ -887,17 +894,33 @@ var releaseFlagRule = []string{
 	`esac`,
 }
 
+// releaseFlagKeys are the only keys the release flags' step may have: no if:
+// to skip it, no env: to point GITHUB_OUTPUT elsewhere, no shell: to run its
+// script another way.
+var releaseFlagKeys = []string{"name", "id", "run"}
+
+// releaseFlagName is the shape of an output name of the release flags, and
+// releaseFlagSample of a sample tag: one plain word each, so no echo line can
+// hold a glob, a pipe, a substitution or a quote the shell would act on.
+var (
+	releaseFlagName   = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	releaseFlagSample = regexp.MustCompile(`^[A-Za-z0-9._+-]+$`)
+)
+
 // releaseFlags returns the outputs of the dry run's release flags step by
 // name, each with the sample tag it answers for, read from its lines
 // echo "<name>=$(is_release <sample>)". It returns none when the image job
 // holds no such step, so an enable= that reads one then matches no release
-// rule. It fails when the step is not one run: script, or when that script,
+// rule. It fails when the step is not one run: script, when it has a key
+// besides name, id and run, or when that script,
 // its lines trimmed and its blank and comment lines skipped, is not exactly
 // the one template: the function is_release() { with the body
 // releaseFlagRule, the one rule tags writes back in its place, and its }; then
 // {, one or more echo lines, each output once, and } >> "$GITHUB_OUTPUT". No
 // other line may stand anywhere, so no line can redefine the function or
 // override an output, and none of the block may come before the function.
+// Each <name> must match releaseFlagName and each <sample> releaseFlagSample,
+// so neither can hold shell syntax.
 func (d dryRun) releaseFlags(ci []workflowStep) map[string]string {
 	var found []workflowStep
 
@@ -918,6 +941,17 @@ func (d dryRun) releaseFlags(ci []workflowStep) map[string]string {
 	}
 
 	s := found[0]
+
+	// Any other key changes what the script does or where its outputs go
+	// (if: skips it, env: can point GITHUB_OUTPUT elsewhere), so the template
+	// below would no longer be the rule the metadata steps read.
+	for _, k := range s.keys {
+		if !slices.Contains(releaseFlagKeys, k) {
+			d.r.fail("ci.yml: step id: %s (line %d) has the key %s:, want only name, id and run: any other key can skip the step or redirect its outputs", ciReleaseFlagsID, s.num, k)
+
+			return nil
+		}
+	}
 
 	// The script's code lines, trimmed: blank and comment lines carry no code.
 	var lines []string
@@ -951,6 +985,18 @@ func (d dryRun) releaseFlags(ci []workflowStep) map[string]string {
 			return nil
 		}
 
+		if !releaseFlagName.MatchString(name) {
+			d.r.fail("ci.yml: step id: %s (line %d) holds %q in its echo block: %q is not an output name, want %s", ciReleaseFlagsID, s.num, l, name, releaseFlagName)
+
+			return nil
+		}
+
+		if !releaseFlagSample.MatchString(sample) {
+			d.r.fail("ci.yml: step id: %s (line %d) holds %q in its echo block: %q is not a sample tag, want %s, so the shell reads it as one plain word", ciReleaseFlagsID, s.num, l, sample, releaseFlagSample)
+
+			return nil
+		}
+
 		flags[name] = sample
 	}
 
@@ -958,7 +1004,8 @@ func (d dryRun) releaseFlags(ci []workflowStep) map[string]string {
 }
 
 // releaseFlagLine returns the output name and the sample tag of one line
-// echo "<name>=$(is_release <sample>)", and false for any other line.
+// echo "<name>=$(is_release <sample>)", and false for any other line; the
+// caller holds name and sample to their shapes.
 func releaseFlagLine(l string) (name, sample string, ok bool) {
 	rest, found := strings.CutPrefix(l, `echo "`)
 	if !found {
@@ -971,7 +1018,7 @@ func releaseFlagLine(l string) (name, sample string, ok bool) {
 	}
 
 	name, sample, found = strings.Cut(rest, "=$("+releaseFlagFunc+" ")
-	if !found || name == "" || sample == "" || strings.ContainsAny(name+sample, " '\"$()`;=\\") {
+	if !found {
 		return "", "", false
 	}
 
