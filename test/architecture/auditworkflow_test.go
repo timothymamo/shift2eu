@@ -2,6 +2,9 @@ package architecture_test
 
 import (
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -1059,7 +1062,7 @@ func TestScheduledSecurityAuditWorkflowChecksPublishHoldsOnlyToolOutputs(t *test
 		t.Errorf("%s's %q step reads no AUDIT_PUBLISH_PUBLIC_KEY from vars: want the publish key's public half in its step-level env:, so only the publish job decrypts the tool outputs (issue #1044, decision B0a)", auditWorkflow, strings.TrimPrefix(encryptHead, "      - name: "))
 	}
 
-	const tarStart = `tar -C "${results}" -cf "${RUNNER_TEMP}/checks-publish.tar" \`
+	const tarStart = `tar --ignore-failed-read -C "${results}" -cf "${RUNNER_TEMP}/checks-publish.tar" \`
 
 	var files []string
 
@@ -1116,6 +1119,106 @@ func TestScheduledSecurityAuditWorkflowChecksPublishHoldsOnlyToolOutputs(t *test
 	}
 }
 
+// TestScheduledSecurityAuditWorkflowChecksPublishTarIgnoresMissingToolOutputs
+// pins decision B7: a tool output a run could not produce is absent from the
+// results directory, and the checks-publish tar line still exits 0 and archives
+// the tool outputs that are present, so a missing output refuses only the
+// findings that need it and never the whole audit.
+func TestScheduledSecurityAuditWorkflowChecksPublishTarIgnoresMissingToolOutputs(t *testing.T) {
+	t.Parallel()
+
+	version, err := exec.CommandContext(t.Context(), "tar", "--version").CombinedOutput()
+	if err != nil || !strings.Contains(string(version), "GNU tar") {
+		t.Skipf("GNU tar is not available: tar --version = %q, %v", version, err)
+	}
+
+	lines := strings.Split(string(readRepositoryFile(t, auditWorkflow)), "\n")
+	encryptHead := "      - name: Encrypt the tool outputs to the publish key"
+	start := auditStepStart(lines, encryptHead)
+	if start < 0 {
+		t.Fatalf("%s's checks job holds no %q step", auditWorkflow, strings.TrimPrefix(encryptHead, "      - name: "))
+	}
+
+	step := lines[start+1 : auditStepEnd(lines, start)]
+
+	var tarLines []string
+
+	collecting := false
+
+	for _, line := range step {
+		trimmed := strings.TrimSpace(line)
+
+		if !collecting {
+			if strings.HasPrefix(trimmed, "tar ") {
+				collecting = true
+				tarLines = append(tarLines, trimmed)
+
+				if !strings.HasSuffix(trimmed, "\\") {
+					break
+				}
+			}
+
+			continue
+		}
+
+		tarLines = append(tarLines, trimmed)
+
+		if !strings.HasSuffix(trimmed, "\\") {
+			break
+		}
+	}
+
+	if len(tarLines) == 0 {
+		t.Fatalf("%s's %q step holds no tar line", auditWorkflow, strings.TrimPrefix(encryptHead, "      - name: "))
+	}
+
+	resultDir := t.TempDir()
+	results := filepath.Join(resultDir, "results")
+
+	present := []string{
+		"workflows/zizmor.json",
+		"workflows/actionlint.json",
+		"scorecard/scorecard.json",
+		"govulncheck/module.json",
+		"gitleaks/history.json",
+	}
+
+	for _, rel := range present {
+		path := filepath.Join(results, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatalf("create %s: %v", filepath.Dir(path), err)
+		}
+
+		if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
+	}
+
+	script := "set -euo pipefail\nresults=\"${RUNNER_TEMP}/results\"\n" + strings.Join(tarLines, "\n") + "\n"
+	cmd := exec.CommandContext(t.Context(), "bash", "-c", script)
+	cmd.Env = append(os.Environ(), "RUNNER_TEMP="+resultDir)
+
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("the checks-publish tar line failed with tool outputs missing: %v\n%s", err, out)
+	}
+
+	archive := filepath.Join(resultDir, "checks-publish.tar")
+	list, err := exec.CommandContext(t.Context(), "tar", "-tf", archive).Output()
+	if err != nil {
+		t.Fatalf("list %s: %v", archive, err)
+	}
+
+	got := strings.Fields(string(list))
+	slices.Sort(got)
+
+	want := slices.Clone(present)
+	slices.Sort(want)
+
+	if !slices.Equal(got, want) {
+		t.Errorf("the checks-publish archive holds %q, want exactly the present tool outputs %q: a missing output is a warning only (issue #1044, decision B7)", got, want)
+	}
+}
+
 // TestScheduledSecurityAuditWorkflowPublishJobDecryptsAndUsesTheToolOutputs
 // pins decision B0a's publish job side: the artifact listing's checks-publish
 // entry is downloaded bound to its ID and digest as model-result is, decrypted
@@ -1153,7 +1256,12 @@ func TestScheduledSecurityAuditWorkflowPublishJobDecryptsAndUsesTheToolOutputs(t
 		t.Fatalf("%s's publish job holds no %q step: the publish job decrypts the checks-publish archive under RUNNER_TEMP (issue #1044, decision B0a)", auditWorkflow, strings.TrimPrefix(decryptHead, "      - name: "))
 	}
 
-	decrypt := strings.Join(lines[decryptStart+1:auditStepEnd(lines, decryptStart)], "\n")
+	decryptLines := lines[decryptStart+1 : auditStepEnd(lines, decryptStart)]
+	decrypt := strings.Join(decryptLines, "\n")
+
+	if !slices.Contains(decryptLines, "        timeout-minutes: 2") {
+		t.Errorf("%s's %q step holds no \"timeout-minutes: 2\" line: want 2 minutes so the publish job's steps, with its 5 minutes of set-up and post steps, leave 3 minutes of slack under its 90 (issue #1044)", auditWorkflow, strings.TrimPrefix(decryptHead, "      - name: "))
+	}
 
 	for _, want := range []string{
 		`${RUNNER_TEMP}/bin/age`,

@@ -1432,7 +1432,7 @@ jobs:
         run: |
           set -euo pipefail
           results="${RUNNER_TEMP}/results"
-          tar -C "${results}" -cf "${RUNNER_TEMP}/checks-publish.tar" \
+          tar --ignore-failed-read -C "${results}" -cf "${RUNNER_TEMP}/checks-publish.tar" \
             workflows/zizmor.json \
             workflows/actionlint.json \
             scorecard/scorecard.json \
@@ -2340,7 +2340,7 @@ jobs:
           set -euo pipefail
           printf '%s\n' "${AUDIT_PUBLISH_PRIVATE_KEY}" | "${RUNNER_TEMP}/bin/age" --decrypt --identity - --output "${RUNNER_TEMP}/result.json" "${RUNNER_TEMP}/model-result/model-result.age"
       - name: Decrypt the tool outputs
-        timeout-minutes: 5
+        timeout-minutes: 2
         env:
           # The publish key's private half, in the step that decrypts the tool
           # outputs, and nowhere else: it reaches age on stdin, never a file.

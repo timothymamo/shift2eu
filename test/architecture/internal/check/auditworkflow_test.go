@@ -851,7 +851,7 @@ const (
 		"        run: |\n" +
 		"          set -euo pipefail\n" +
 		"          results=\"${RUNNER_TEMP}/results\"\n" +
-		"          tar -C \"${results}\" -cf \"${RUNNER_TEMP}/checks-publish.tar\" \\\n" +
+		"          tar --ignore-failed-read -C \"${results}\" -cf \"${RUNNER_TEMP}/checks-publish.tar\" \\\n" +
 		"            workflows/zizmor.json \\\n" +
 		"            workflows/actionlint.json \\\n" +
 		"            scorecard/scorecard.json \\\n" +
@@ -874,7 +874,7 @@ const (
 		"          retention-days: 1\n" +
 		"          if-no-files-found: error\n"
 	auditToolsDecryptStep = "      - name: Decrypt the tool outputs\n" +
-		"        timeout-minutes: 5\n" +
+		"        timeout-minutes: 2\n" +
 		"        env:\n" +
 		"          # The publish key's private half, in the step that decrypts the tool\n" +
 		"          # outputs, and nowhere else: it reaches age on stdin, never a file.\n" +
@@ -3102,6 +3102,13 @@ func TestAuditWorkflow(t *testing.T) {
 			name:     "the tool outputs' archive without one tool's output",
 			workflow: mutate(t, acceptedWorkflow, "            scorecard/scorecard.json \\\n", ""),
 			wantIn:   "scorecard/scorecard.json",
+		},
+		{
+			name: "the tool outputs' archive without --ignore-failed-read",
+			workflow: mutate(t, acceptedWorkflow,
+				"          tar --ignore-failed-read -C \"${results}\" -cf \"${RUNNER_TEMP}/checks-publish.tar\" \\\n",
+				"          tar -C \"${results}\" -cf \"${RUNNER_TEMP}/checks-publish.tar\" \\\n"),
+			wantIn: "--ignore-failed-read",
 		},
 		{
 			name:     "the tool outputs' archive holding another result file",
@@ -6556,9 +6563,11 @@ func TestAuditWorkflow(t *testing.T) {
 			wantIn:   "Mint the secrets reader's token",
 		},
 		{
-			name:     "the secrets reader step's timeout raised",
-			workflow: mutate(t, acceptedWorkflow, "        timeout-minutes: 2\n", "        timeout-minutes: 3\n"),
-			wantIn:   "timeout-minutes",
+			name: "the secrets reader step's timeout raised",
+			workflow: mutate(t, acceptedWorkflow,
+				"      - name: Mint the secrets reader's token\n        id: secrets-reader\n        timeout-minutes: 2\n",
+				"      - name: Mint the secrets reader's token\n        id: secrets-reader\n        timeout-minutes: 3\n"),
+			wantIn: "timeout-minutes",
 		},
 		{
 			name:     "the secrets reader step with another id",
