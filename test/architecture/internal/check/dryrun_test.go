@@ -333,6 +333,9 @@ func TestDryRunMirrorsRelease(t *testing.T) {
 		// wantIn is a part of the message the check must return; "" means
 		// none at all.
 		wantIn string
+		// wantAll are further parts of the message that must all appear
+		// beside wantIn.
+		wantAll []string
 	}{
 		{name: "the accepted pair", ci: ciDryRun, release: releaseDryRun},
 		{
@@ -442,43 +445,43 @@ func TestDryRunMirrorsRelease(t *testing.T) {
 			name:    "a dry run without the release-flags step",
 			ci:      mutate(t, ciDryRun, "      - name: Whether each sample tag is a release, as release.yml decides it\n        id: release-flags\n        run: |\n          # A tag is a release, and gets X.Y, when it carries no '-', as\n          # release.yml's enable= decides it.\n          is_release() {\n            case \"$1\" in\n              *-*) echo false ;;\n              *) echo true ;;\n            esac\n          }\n          {\n            echo \"release=$(is_release v1.2.3)\"\n            echo \"older=$(is_release v1.2.3)\"\n            echo \"prerelease=$(is_release v1.2.3-rc.1)\"\n          } >> \"$GITHUB_OUTPUT\"\n", ""),
 			release: releaseDryRun,
-			wantIn:  "release-flags",
+			wantIn:  "enable=${{ steps.release-flags.outputs.release }}",
 		},
 		{
 			name:    "a release-flags case body that answers false for every tag",
 			ci:      mutate(t, ciDryRun, "              *) echo true ;;\n", "              *) echo false ;;\n"),
 			release: releaseDryRun,
-			wantIn:  "release-flags",
+			wantIn:  "want exactly the template",
 		},
 		{
 			name:    "a release-flags output computed for another sample than its metadata step's value",
 			ci:      mutate(t, ciDryRun, "            echo \"release=$(is_release v1.2.3)\"\n", "            echo \"release=$(is_release v9.9.9)\"\n"),
 			release: releaseDryRun,
-			wantIn:  "release-flags",
+			wantIn:  "computed for the sample \"v9.9.9\", not for the step's own value=v1.2.3",
 		},
 		{
 			name:    "a metadata step reading an unknown release-flags output",
 			ci:      mutate(t, ciDryRun, "enable=${{ steps.release-flags.outputs.release }}", "enable=${{ steps.release-flags.outputs.nope }}"),
 			release: releaseDryRun,
-			wantIn:  "release-flags",
+			wantIn:  "enable=${{ steps.release-flags.outputs.nope }}",
 		},
 		{
 			name:    "a release-flags script that overrides an output after the echo block",
 			ci:      mutate(t, ciDryRun, "            echo \"prerelease=$(is_release v1.2.3-rc.1)\"\n          } >> \"$GITHUB_OUTPUT\"\n", "            echo \"prerelease=$(is_release v1.2.3-rc.1)\"\n          } >> \"$GITHUB_OUTPUT\"\n          echo \"release=false\" >> \"$GITHUB_OUTPUT\"\n"),
 			release: releaseDryRun,
-			wantIn:  "release-flags",
+			wantIn:  "want exactly the template",
 		},
 		{
 			name:    "a release-flags script that redefines its function on one line",
 			ci:      mutate(t, ciDryRun, "          }\n          {\n            echo \"release=$(is_release v1.2.3)\"\n", "          }\n          is_release(){ echo true; }\n          {\n            echo \"release=$(is_release v1.2.3)\"\n"),
 			release: releaseDryRun,
-			wantIn:  "release-flags",
+			wantIn:  "want exactly the template",
 		},
 		{
 			name:    "a release-flags echo block not redirected to GITHUB_OUTPUT",
 			ci:      mutate(t, ciDryRun, "            echo \"prerelease=$(is_release v1.2.3-rc.1)\"\n          } >> \"$GITHUB_OUTPUT\"\n", "            echo \"prerelease=$(is_release v1.2.3-rc.1)\"\n          }\n"),
 			release: releaseDryRun,
-			wantIn:  "release-flags",
+			wantIn:  "want exactly the template",
 		},
 		{
 			name: "a release-flags echo block before the function definition",
@@ -486,7 +489,49 @@ func TestDryRunMirrorsRelease(t *testing.T) {
 				"          is_release() {\n            case \"$1\" in\n              *-*) echo false ;;\n              *) echo true ;;\n            esac\n          }\n          {\n            echo \"release=$(is_release v1.2.3)\"\n            echo \"older=$(is_release v1.2.3)\"\n            echo \"prerelease=$(is_release v1.2.3-rc.1)\"\n          } >> \"$GITHUB_OUTPUT\"\n",
 				"          {\n            echo \"release=$(is_release v1.2.3)\"\n            echo \"older=$(is_release v1.2.3)\"\n            echo \"prerelease=$(is_release v1.2.3-rc.1)\"\n          } >> \"$GITHUB_OUTPUT\"\n          is_release() {\n            case \"$1\" in\n              *-*) echo false ;;\n              *) echo true ;;\n            esac\n          }\n"),
 			release: releaseDryRun,
-			wantIn:  "release-flags",
+			wantIn:  "want exactly the template",
+		},
+		{
+			name:    "a release-flags step with an if: key",
+			ci:      mutate(t, ciDryRun, "        id: release-flags\n", "        id: release-flags\n        if: false\n"),
+			release: releaseDryRun,
+			wantAll: []string{"release-flags", "if", "only name, id and run"},
+		},
+		{
+			name:    "a release-flags step with an env: key",
+			ci:      mutate(t, ciDryRun, "        id: release-flags\n", "        id: release-flags\n        env:\n          GITHUB_OUTPUT: /dev/null\n"),
+			release: releaseDryRun,
+			wantAll: []string{"release-flags", "env", "only name, id and run"},
+		},
+		{
+			name: "a release-flags sample holding shell syntax",
+			ci: mutate(t, mutate(t, ciDryRun,
+				"            echo \"release=$(is_release v1.2.3)\"\n",
+				"            echo \"release=$(is_release *)\"\n"),
+				"            type=semver,pattern={{raw}},value=v1.2.3\n            type=semver,pattern={{major}}.{{minor}},value=v1.2.3,enable=${{ steps.release-flags.outputs.release }}\n",
+				"            type=semver,pattern={{raw}},value=*\n            type=semver,pattern={{major}}.{{minor}},value=*,enable=${{ steps.release-flags.outputs.release }}\n"),
+			release: releaseDryRun,
+			wantAll: []string{"release-flags", "not a sample tag"},
+		},
+		{
+			name: "a release-flags sample holding a pipe",
+			ci: mutate(t, mutate(t, ciDryRun,
+				"            echo \"release=$(is_release v1.2.3)\"\n",
+				"            echo \"release=$(is_release v1.2.3|true)\"\n"),
+				"            type=semver,pattern={{raw}},value=v1.2.3\n            type=semver,pattern={{major}}.{{minor}},value=v1.2.3,enable=${{ steps.release-flags.outputs.release }}\n",
+				"            type=semver,pattern={{raw}},value=v1.2.3|true\n            type=semver,pattern={{major}}.{{minor}},value=v1.2.3|true,enable=${{ steps.release-flags.outputs.release }}\n"),
+			release: releaseDryRun,
+			wantAll: []string{"release-flags", "not a sample tag"},
+		},
+		{
+			name: "a release-flags output name that is not a name",
+			ci: mutate(t, mutate(t, ciDryRun,
+				"            echo \"release=$(is_release v1.2.3)\"\n",
+				"            echo \"re|lease=$(is_release v1.2.3)\"\n"),
+				"enable=${{ steps.release-flags.outputs.release }}",
+				"enable=${{ steps.release-flags.outputs.re|lease }}"),
+			release: releaseDryRun,
+			wantAll: []string{"release-flags", "not an output name"},
 		},
 
 		// The latest decision: the release makes it once, in the latest job, and
@@ -782,18 +827,26 @@ func TestDryRunMirrorsRelease(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			got := check.DryRunMirrorsRelease([]byte(tc.ci), []byte(tc.release))
+			messages := check.DryRunMirrorsRelease([]byte(tc.ci), []byte(tc.release))
 
-			if tc.wantIn == "" {
-				if len(got) != 0 {
-					t.Errorf("DryRunMirrorsRelease() = %q, want no message", got)
+			if tc.wantIn == "" && len(tc.wantAll) == 0 {
+				if len(messages) != 0 {
+					t.Errorf("DryRunMirrorsRelease() = %q, want no message", messages)
 				}
 
 				return
 			}
 
-			if !strings.Contains(strings.Join(got, "\n"), tc.wantIn) {
-				t.Errorf("DryRunMirrorsRelease() = %q, want a message containing %q", got, tc.wantIn)
+			got := strings.Join(messages, "\n")
+
+			for _, want := range slices.Concat([]string{tc.wantIn}, tc.wantAll) {
+				if want == "" {
+					continue
+				}
+
+				if !strings.Contains(got, want) {
+					t.Errorf("DryRunMirrorsRelease() = %q, want a message containing %q", messages, want)
+				}
 			}
 		})
 	}
