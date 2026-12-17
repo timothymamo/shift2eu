@@ -193,7 +193,8 @@ func keep(findings []Finding, previous *Previous) ([]keptFinding, map[Fingerprin
 
 		if j, seen := first[fp]; seen {
 			return nil, nil, nil, invalid("findings["+strconv.Itoa(i)+"]",
-				"the same check, rule, file and anchor as findings["+strconv.Itoa(j)+"]")
+				"the same fingerprint as findings["+strconv.Itoa(j)+"]"+
+					" (the same check, rule, file and anchor; check and rule alone for a global check)")
 		}
 
 		first[fp] = i

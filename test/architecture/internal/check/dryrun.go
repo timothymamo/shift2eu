@@ -829,6 +829,16 @@ func (d dryRun) tags(ci, release []workflowStep) {
 			continue
 		}
 
+		// A release flag the step reads must be computed for the step's own
+		// sample, its value=: a flag for another tag answers another rule.
+		stepSample := tagSample(got)
+
+		for name, sample := range flags {
+			if strings.Contains(got, releaseFlagPrefix+name+flavorSuffix) && sample != stepSample {
+				d.r.fail("ci.yml: %s (line %d): with: tags read the output %s of step id: %s, computed for the sample %q, not for the step's own value=%s: each output must answer for the sample of the step that reads it", metadataName, s.num, name, ciReleaseFlagsID, sample, stepSample)
+			}
+		}
+
 		// An enable= that reads a release flag stands for the rule its script
 		// applies to its sample: written back as that rule on that sample,
 		// it must then match the release's rule on github.ref_name, and a
@@ -862,6 +872,10 @@ const (
 	releaseFlagFunc   = "is_release"
 	releaseFlagOpen   = releaseFlagFunc + "() {"
 	releaseFlagClose  = "}"
+
+	// The block of echo lines, redirected as one into the step's outputs.
+	releaseFlagBlockOpen  = "{"
+	releaseFlagBlockClose = `} >> "$GITHUB_OUTPUT"`
 )
 
 // releaseFlagRule is the body of the release flags' function, its lines
@@ -877,8 +891,13 @@ var releaseFlagRule = []string{
 // name, each with the sample tag it answers for, read from its lines
 // echo "<name>=$(is_release <sample>)". It returns none when the image job
 // holds no such step, so an enable= that reads one then matches no release
-// rule; it fails when the step is not one run: script, or when its function
-// is not exactly releaseFlagRule, the one rule tags writes back in its place.
+// rule. It fails when the step is not one run: script, or when that script,
+// its lines trimmed and its blank and comment lines skipped, is not exactly
+// the one template: the function is_release() { with the body
+// releaseFlagRule, the one rule tags writes back in its place, and its }; then
+// {, one or more echo lines, each output once, and } >> "$GITHUB_OUTPUT". No
+// other line may stand anywhere, so no line can redefine the function or
+// override an output, and none of the block may come before the function.
 func (d dryRun) releaseFlags(ci []workflowStep) map[string]string {
 	var found []workflowStep
 
@@ -900,55 +919,34 @@ func (d dryRun) releaseFlags(ci []workflowStep) map[string]string {
 
 	s := found[0]
 
-	var (
-		lines []string
-		opens int
-		body  []string
-	)
+	// The script's code lines, trimmed: blank and comment lines carry no code.
+	var lines []string
 
 	for l := range strings.SplitSeq(d.script(d.ciRaw, s), "\n") {
-		lines = append(lines, strings.TrimSpace(l))
-	}
-
-	for i, l := range lines {
-		if l != releaseFlagOpen {
+		l = strings.TrimSpace(l)
+		if l == "" || strings.HasPrefix(l, "#") {
 			continue
 		}
 
-		opens++
-
-		end := slices.Index(lines[i+1:], releaseFlagClose)
-		if end >= 0 {
-			body = lines[i+1 : i+1+end]
-		}
+		lines = append(lines, l)
 	}
 
-	if opens != 1 || !slices.Equal(body, releaseFlagRule) {
-		d.r.fail("ci.yml: step id: %s (line %d) defines %s %d times, its body %q, want exactly once with the body %q: the shell form of release.yml's X.Y rule, a tag is a release when it carries no '-'", ciReleaseFlagsID, s.num, releaseFlagOpen, opens, body, releaseFlagRule)
+	head := slices.Concat([]string{releaseFlagOpen}, releaseFlagRule, []string{releaseFlagClose, releaseFlagBlockOpen})
+
+	if len(lines) < len(head)+1 || !slices.Equal(lines[:len(head)], head) || lines[len(lines)-1] != releaseFlagBlockClose {
+		d.r.fail("ci.yml: step id: %s (line %d): its run: script is %q, want exactly the template %q, then one or more lines echo \"<name>=$(%s <sample>)\", then %q, and no other line: the shell form of release.yml's X.Y rule, a tag is a release when it carries no '-', written for each sample tag",
+			ciReleaseFlagsID, s.num, lines, head, releaseFlagFunc, releaseFlagBlockClose)
 
 		return nil
 	}
 
 	flags := map[string]string{}
 
-	for _, l := range lines {
-		rest, found := strings.CutPrefix(l, `echo "`)
-		if !found {
-			continue
-		}
+	for _, l := range lines[len(head) : len(lines)-1] {
+		name, sample, ok := releaseFlagLine(l)
 
-		rest, found = strings.CutSuffix(rest, `)"`)
-		if !found {
-			continue
-		}
-
-		name, sample, found := strings.Cut(rest, "=$("+releaseFlagFunc+" ")
-		if !found {
-			continue
-		}
-
-		if _, seen := flags[name]; seen || name == "" || sample == "" || strings.ContainsAny(name+sample, " '\"$") {
-			d.r.fail("ci.yml: step id: %s (line %d) writes %q: want each output once, as echo \"<name>=$(%s <sample>)\" with one plain sample tag", ciReleaseFlagsID, s.num, l, releaseFlagFunc)
+		if _, seen := flags[name]; !ok || seen {
+			d.r.fail("ci.yml: step id: %s (line %d) holds %q in its echo block: want each output once, as echo \"<name>=$(%s <sample>)\" with one plain sample tag, and no other line", ciReleaseFlagsID, s.num, l, releaseFlagFunc)
 
 			return nil
 		}
@@ -959,18 +957,50 @@ func (d dryRun) releaseFlags(ci []workflowStep) map[string]string {
 	return flags
 }
 
-// generalTags returns tags, the tag rules of a dry run for one sample tag,
-// as the release writes them: ,value=<sample> dropped from every rule, then
-// the sample, quoted or not, replaced by github.ref_name.
-func generalTags(tags string) (string, error) {
+// releaseFlagLine returns the output name and the sample tag of one line
+// echo "<name>=$(is_release <sample>)", and false for any other line.
+func releaseFlagLine(l string) (name, sample string, ok bool) {
+	rest, found := strings.CutPrefix(l, `echo "`)
+	if !found {
+		return "", "", false
+	}
+
+	rest, found = strings.CutSuffix(rest, `)"`)
+	if !found {
+		return "", "", false
+	}
+
+	name, sample, found = strings.Cut(rest, "=$("+releaseFlagFunc+" ")
+	if !found || name == "" || sample == "" || strings.ContainsAny(name+sample, " '\"$()`;=\\") {
+		return "", "", false
+	}
+
+	return name, sample, true
+}
+
+// tagSample returns the sample tag of a dry run's tag rules, the first
+// ,value=<sample>, or "" when they hold none.
+func tagSample(tags string) string {
 	_, after, found := strings.Cut(tags, ",value=")
 	if !found {
-		return "", fmt.Errorf("%q holds no ,value=<sample>", tags)
+		return ""
 	}
 
 	sample, _, _ := strings.Cut(after, ",")
 	sample, _, _ = strings.Cut(sample, "\n")
 
+	return sample
+}
+
+// generalTags returns tags, the tag rules of a dry run for one sample tag,
+// as the release writes them: ,value=<sample> dropped from every rule, then
+// the sample, quoted or not, replaced by github.ref_name.
+func generalTags(tags string) (string, error) {
+	if !strings.Contains(tags, ",value=") {
+		return "", fmt.Errorf("%q holds no ,value=<sample>", tags)
+	}
+
+	sample := tagSample(tags)
 	if sample == "" {
 		return "", fmt.Errorf("%q holds an empty ,value=", tags)
 	}

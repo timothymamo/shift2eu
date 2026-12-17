@@ -265,6 +265,12 @@ func decodeResult(tree jsonValue) (Result, error) {
 		return Result{}, err
 	}
 
+	// The schema version comes first: a result of another version is refused
+	// for its version, not for the first field that version lacks or adds.
+	if r.Schema != SchemaVersion {
+		return Result{}, invalid("schema", "not schema version "+strconv.Itoa(SchemaVersion))
+	}
+
 	if r.Commit, err = jsonStr(top["commit"], "commit"); err != nil {
 		return Result{}, err
 	}
