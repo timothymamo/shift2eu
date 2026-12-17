@@ -491,6 +491,25 @@ jobs:
             echo "older=$(decide v1.2.3 v1.2.2 v1.2.3 v1.10.0)"
             echo "prerelease=$(decide v1.2.3-rc.1 v1.2.2 v1.2.3-rc.1)"
           } >> "$GITHUB_OUTPUT"
+      # release.yml's X.Y rule, enable=${{ !contains(github.ref_name, '-') }}, on each sample tag:
+      # computed here, not as contains() on a literal, a constant expression zizmor flags (audit
+      # finding fp-275203094474). test/architecture holds this rule to release.yml's.
+      - name: Whether each sample tag is a release, as release.yml decides it
+        id: release-flags
+        run: |
+          # A tag is a release, and gets X.Y, when it carries no '-', as
+          # release.yml's enable= decides it.
+          is_release() {
+            case "$1" in
+              *-*) echo false ;;
+              *) echo true ;;
+            esac
+          }
+          {
+            echo "release=$(is_release v1.2.3)"
+            echo "older=$(is_release v1.2.3)"
+            echo "prerelease=$(is_release v1.2.3-rc.1)"
+          } >> "$GITHUB_OUTPUT"
       # release.yml's tag rules, each given a sample tag in place of the pushed one: the highest
       # release gets vX.Y.Z, X.Y and latest, an older line's release no latest, a pre-release its
       # own tag only.
@@ -502,7 +521,7 @@ jobs:
           flavor: latest=${{ steps.latest.outputs.highest }}
           tags: |
             type=semver,pattern={{raw}},value=v1.2.3
-            type=semver,pattern={{major}}.{{minor}},value=v1.2.3,enable=${{ !contains('v1.2.3', '-') }}
+            type=semver,pattern={{major}}.{{minor}},value=v1.2.3,enable=${{ steps.release-flags.outputs.release }}
       - name: Image tags for a sample release tag on an older line
         id: tags-older
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
@@ -511,7 +530,7 @@ jobs:
           flavor: latest=${{ steps.latest.outputs.older }}
           tags: |
             type=semver,pattern={{raw}},value=v1.2.3
-            type=semver,pattern={{major}}.{{minor}},value=v1.2.3,enable=${{ !contains('v1.2.3', '-') }}
+            type=semver,pattern={{major}}.{{minor}},value=v1.2.3,enable=${{ steps.release-flags.outputs.older }}
       - name: Image tags for a sample pre-release tag
         id: tags-prerelease
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
@@ -520,7 +539,7 @@ jobs:
           flavor: latest=${{ steps.latest.outputs.prerelease }}
           tags: |
             type=semver,pattern={{raw}},value=v1.2.3-rc.1
-            type=semver,pattern={{major}}.{{minor}},value=v1.2.3-rc.1,enable=${{ !contains('v1.2.3-rc.1', '-') }}
+            type=semver,pattern={{major}}.{{minor}},value=v1.2.3-rc.1,enable=${{ steps.release-flags.outputs.prerelease }}
       - name: The tags each sample gets
         env:
           RELEASE: ${{ steps.tags-release.outputs.tags }}

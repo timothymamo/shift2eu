@@ -96,9 +96,13 @@ type workflowJob struct {
 //     reads that archive (image: oci-archive:<path>) has the release's format
 //     and syft-version;
 //   - every metadata-action step of the dry run has the release's image name,
-//     and its tags, once the sample tag of their ,value=<sample> is dropped and
-//     the sample, quoted or not, is replaced by github.ref_name, are exactly
-//     the release's tags;
+//     and its tags, once an enable= that reads an output of the step id:
+//     release-flags is written back as the rule that step's function applies
+//     (exactly case "$1" in *-*) echo false ;; *) echo true ;; esac, the
+//     shell form of !contains(<tag>, '-')) on the sample its echo line gives,
+//     the sample tag of their ,value=<sample> is dropped and the sample,
+//     quoted or not, is replaced by github.ref_name, are exactly the
+//     release's tags;
 //   - the release's metadata-action reads latest from its latest job's
 //     output alone (flavor: latest=${{ needs.latest.outputs.latest }}), and
 //     every one of the dry run's from an output of its own step id: latest;
@@ -815,12 +819,22 @@ func (d dryRun) tags(ci, release []workflowStep) {
 		d.r.fail("ci.yml's image job holds no %s step, so the dry run checks none of the release's tags", metadataName)
 	}
 
+	flags := d.releaseFlags(ci)
+
 	for _, s := range ciSteps {
 		d.same(s, releaseStep, metadataName, "images")
 
 		got, ok := d.withValue(d.ciRaw, s, "ci.yml: "+metadataName, "tags")
 		if !ok {
 			continue
+		}
+
+		// An enable= that reads a release flag stands for the rule its script
+		// applies to its sample: written back as that rule on that sample,
+		// it must then match the release's rule on github.ref_name, and a
+		// flag computed for another sample than the step's does not.
+		for name, sample := range flags {
+			got = strings.ReplaceAll(got, releaseFlagPrefix+name+flavorSuffix, "${{ !contains('"+sample+"', '-') }}")
 		}
 
 		general, err := generalTags(got)
@@ -834,6 +848,115 @@ func (d dryRun) tags(ci, release []workflowStep) {
 			d.r.fail("ci.yml: %s (line %d): with: tags are %q for github.ref_name, release.yml's (line %d) %q: the dry run must check the release's tag rules", metadataName, s.num, general, releaseStep.num, want)
 		}
 	}
+}
+
+// The release flags: the dry run's run: step that answers, for each sample
+// tag, release.yml's X.Y rule enable=${{ !contains(github.ref_name, '-') }}
+// (audit finding fp-275203094474: contains() on a literal sample is a
+// constant expression), the enable= through which a metadata step reads an
+// answer, the shell function that computes it and the function's body, which
+// is that rule: a tag is a release when it carries no '-'.
+const (
+	ciReleaseFlagsID  = "release-flags"
+	releaseFlagPrefix = "${{ steps." + ciReleaseFlagsID + ".outputs."
+	releaseFlagFunc   = "is_release"
+	releaseFlagOpen   = releaseFlagFunc + "() {"
+	releaseFlagClose  = "}"
+)
+
+// releaseFlagRule is the body of the release flags' function, its lines
+// trimmed: the shell form of release.yml's !contains(github.ref_name, '-').
+var releaseFlagRule = []string{
+	`case "$1" in`,
+	`*-*) echo false ;;`,
+	`*) echo true ;;`,
+	`esac`,
+}
+
+// releaseFlags returns the outputs of the dry run's release flags step by
+// name, each with the sample tag it answers for, read from its lines
+// echo "<name>=$(is_release <sample>)". It returns none when the image job
+// holds no such step, so an enable= that reads one then matches no release
+// rule; it fails when the step is not one run: script, or when its function
+// is not exactly releaseFlagRule, the one rule tags writes back in its place.
+func (d dryRun) releaseFlags(ci []workflowStep) map[string]string {
+	var found []workflowStep
+
+	for _, s := range ci {
+		if s.id == ciReleaseFlagsID {
+			found = append(found, s)
+		}
+	}
+
+	if len(found) == 0 {
+		return nil
+	}
+
+	if len(found) != 1 || !found[0].hasRun {
+		d.r.fail("ci.yml's image job holds %d steps with id: %s, want exactly 1 run: step: the step that answers release.yml's X.Y rule for each sample tag", len(found), ciReleaseFlagsID)
+
+		return nil
+	}
+
+	s := found[0]
+
+	var (
+		lines []string
+		opens int
+		body  []string
+	)
+
+	for l := range strings.SplitSeq(d.script(d.ciRaw, s), "\n") {
+		lines = append(lines, strings.TrimSpace(l))
+	}
+
+	for i, l := range lines {
+		if l != releaseFlagOpen {
+			continue
+		}
+
+		opens++
+
+		end := slices.Index(lines[i+1:], releaseFlagClose)
+		if end >= 0 {
+			body = lines[i+1 : i+1+end]
+		}
+	}
+
+	if opens != 1 || !slices.Equal(body, releaseFlagRule) {
+		d.r.fail("ci.yml: step id: %s (line %d) defines %s %d times, its body %q, want exactly once with the body %q: the shell form of release.yml's X.Y rule, a tag is a release when it carries no '-'", ciReleaseFlagsID, s.num, releaseFlagOpen, opens, body, releaseFlagRule)
+
+		return nil
+	}
+
+	flags := map[string]string{}
+
+	for _, l := range lines {
+		rest, found := strings.CutPrefix(l, `echo "`)
+		if !found {
+			continue
+		}
+
+		rest, found = strings.CutSuffix(rest, `)"`)
+		if !found {
+			continue
+		}
+
+		name, sample, found := strings.Cut(rest, "=$("+releaseFlagFunc+" ")
+		if !found {
+			continue
+		}
+
+		if _, seen := flags[name]; seen || name == "" || sample == "" || strings.ContainsAny(name+sample, " '\"$") {
+			d.r.fail("ci.yml: step id: %s (line %d) writes %q: want each output once, as echo \"<name>=$(%s <sample>)\" with one plain sample tag", ciReleaseFlagsID, s.num, l, releaseFlagFunc)
+
+			return nil
+		}
+
+		flags[name] = sample
+	}
+
+	return flags
 }
 
 // generalTags returns tags, the tag rules of a dry run for one sample tag,
