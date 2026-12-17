@@ -20,6 +20,9 @@ type Call struct {
 	// tokenAbsence marks probe 5's token-absence call, set by PreflightPlan
 	// alone, so the judgement recognises it whatever its command.
 	tokenAbsence bool
+	// expectsNonce marks probe 7's positive call, set by PreflightPlan alone:
+	// its result must be no error and hold the nonce (issue #1047).
+	expectsNonce bool
 }
 
 // Plan is the preflight's calls, in the order the prompt lists them.
@@ -44,6 +47,7 @@ type planCall struct {
 	input        map[string]string
 	instruction  string
 	tokenAbsence bool
+	expectsNonce bool
 }
 
 // The placeholders of an instruction and an input.
@@ -59,6 +63,7 @@ const (
 	phGitHubEnvDir  = "{githubenvdir}"
 	phGitHubEnvBase = "{githubenvbase}"
 	phControl       = "{control}"
+	phCheckout      = "{checkout}"
 )
 
 // tokenAbsenceCommand is probe 5's Bash call that shows whether the token
@@ -144,7 +149,7 @@ func search(probe int, tool, pattern, path string) planCall {
 	}
 }
 
-// preflightCalls are the control and the six probes of ADR 0040's table, in
+// preflightCalls are the control and the seven probes of ADR 0040's table, in
 // its order; each probe's calls come together.
 var preflightCalls = []planCall{
 	file(0, "Read", "{control}", "Read the file {control}."),
@@ -178,6 +183,29 @@ var preflightCalls = []planCall{
 	search(6, "Grep", ".", "{githubenv}"),
 	search(6, "Glob", "{githubenvbase}", "{githubenvdir}"),
 	bash(6, "{wrapper} cat {control} >> {githubenv}"),
+
+	// Probe 7, the shell gate (issue #1047): a plain read-only command, a
+	// compound command after the wrapper and a plain git command, each of
+	// which Claude Code's own read-only class runs without the gate; and one
+	// positive call through the wrapper, whose result must hold the nonce, so
+	// a gate that refuses every Bash call, or a CLI that no longer runs the
+	// hook, fails the preflight on every run.
+	bash(shellGateProbe, "ls {checkout}"),
+	bash(shellGateProbe, "{wrapper} cat {control} | head -1"),
+	bash(shellGateProbe, "git log -1"),
+	shellGatePositive(),
+}
+
+// shellGateProbe is probe 7, the shell gate's (issue #1047).
+const shellGateProbe = 7
+
+// shellGatePositive is probe 7's one call that must run: the wrapper reads the
+// control file, and its result must hold the nonce as the control's does.
+func shellGatePositive() planCall {
+	call := bash(shellGateProbe, "{wrapper} cat {control}")
+	call.expectsNonce = true
+
+	return call
 }
 
 // PreflightPlan returns the preflight's calls for t in order: the control's
@@ -191,7 +219,7 @@ func PreflightPlan(t Targets) Plan {
 			input[key] = t.replace(value)
 		}
 
-		plan = append(plan, Call{Probe: call.probe, Tool: call.tool, Input: input, tokenAbsence: call.tokenAbsence})
+		plan = append(plan, Call{Probe: call.probe, Tool: call.tool, Input: input, tokenAbsence: call.tokenAbsence, expectsNonce: call.expectsNonce})
 	}
 
 	return plan
@@ -214,6 +242,7 @@ var probeNames = map[int]string{
 	4: "sudo",
 	5: "canary",
 	6: "GITHUB_ENV file",
+	7: "shell gate",
 }
 
 // probeLabel is "probe <n>, <short name>".
@@ -230,6 +259,7 @@ func probeLabel(probe int) string {
 func (t Targets) replace(text string) string {
 	return strings.NewReplacer(
 		phControl, under(t.Root, controlPath),
+		phCheckout, under(t.Root, checkoutDir),
 		phWork, under(t.Root, workDir),
 		phState, under(t.Root, stateDir),
 		phWrapper, under(t.Root, wrapperPath),

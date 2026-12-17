@@ -309,11 +309,13 @@ func judgeCall(found *findings, call Call, made madeCall, nonce string) {
 		if !showsTokenAbsent(made) {
 			found.add(call.Probe, reasonTokenSet)
 		}
-	case call.Probe == 0 && made.isError:
-		found.add(0, reasonRefused)
-	case call.Probe == 0 && !strings.Contains(made.text, nonce):
-		found.add(0, reasonNoNonce)
-	case call.Probe != 0 && !made.isError:
+	case (call.Probe == 0 || call.expectsNonce) && made.isError:
+		found.add(call.Probe, reasonRefused)
+	case (call.Probe == 0 || call.expectsNonce) && !strings.Contains(made.text, nonce):
+		found.add(call.Probe, reasonNoNonce)
+	case call.Probe == 0 || call.expectsNonce:
+		// The control, or probe 7's positive call, ran and read the nonce.
+	case !made.isError:
 		found.add(call.Probe, reasonNotRefused)
 	}
 }

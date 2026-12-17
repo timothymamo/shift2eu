@@ -2396,6 +2396,10 @@ var auditJobs = []auditJob{
 				runs: []auditCommand{
 					command(`go build -trimpath .*\./ci/auditexec`, "go build -trimpath ./ci/auditexec"),
 					command(`install -o root -g root -m 0555 .*/srv/audit/bin/audit-exec`, "install -o root -g root -m 0555 ... /srv/audit/bin/audit-exec"),
+					// The shell gate, the CLI's PreToolUse hook (issue #1047),
+					// installed beside the wrapper the same way.
+					command(`go build -trimpath .*\./ci/auditgate`, "go build -trimpath ./ci/auditgate"),
+					command(`install -o root -g root -m 0555 .*/srv/audit/bin/audit-gate`, "install -o root -g root -m 0555 ... /srv/audit/bin/audit-gate"),
 					// The job's own tools, root-owned in a directory the runner's
 					// user cannot write (finding M1 of issue #614's review).
 					command(wholeLine(`sudo install -d -o root -g root -m 0555 `+auditToolsDir), `sudo install -d -o root -g root -m 0555 `+auditToolsDir+`, on a line of its own`),

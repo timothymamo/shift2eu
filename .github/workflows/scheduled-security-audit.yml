@@ -1775,8 +1775,8 @@ jobs:
                 ;;
             esac
           done
-      # main's programs, built offline from the checkout: the wrapper, installed root-owned with mode
-      # 0555 (rounds H and L), the launcher and the artifact check. The audit directory is made here,
+      # main's programs, built offline from the checkout: the wrapper and the shell gate, the CLI's
+      # PreToolUse hook (issue #1047), each installed root-owned with mode 0555 (rounds H and L), the launcher and the artifact check. The audit directory is made here,
       # outside /home, while sudo still works: /srv and /srv/audit and bin/ root-owned, the work and state
       # areas and cwd-preflight/ and cwd-audit/, each CLI session's own working directory (issues #615,
       # #614), the runner's, as the launcher and the CLI write them. The job's own tools, age, the
@@ -1790,11 +1790,13 @@ jobs:
         run: |
           set -euo pipefail
           GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-exec" ./ci/auditexec
+          GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate
           GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/auditrun" ./ci/auditrun
           GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/auditpublish" ./ci/auditpublish
           sudo install -d -o root -g root -m 0755 /srv /srv/audit
           sudo install -d -o root -g root -m 0755 /srv/audit/bin
           sudo install -o root -g root -m 0555 "${RUNNER_TEMP}/audit-exec" /srv/audit/bin/audit-exec
+          sudo install -o root -g root -m 0555 "${RUNNER_TEMP}/audit-gate" /srv/audit/bin/audit-gate
           sudo chmod 0555 /srv/audit/bin
           sudo install -d -o root -g root -m 0555 /srv/audit/tools
           sudo install -o root -g root -m 0555 "${RUNNER_TEMP}/downloads/age/age" /srv/audit/tools/age
@@ -2315,8 +2317,8 @@ jobs:
           sudo systemctl stop docker.service docker.socket || rc=$?
           sudo systemctl disable docker.service docker.socket || rc=$?
           sudo rm -f /var/run/docker.sock || rc=$?
-          owners="$(stat -c '%U:%G %a %n' /srv /srv/audit /srv/audit/bin /srv/audit/bin/audit-exec /srv/audit/checks /srv/audit/tools /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish)"
-          want="$(printf '%s\n' 'root:root 755 /srv' 'root:root 755 /srv/audit' 'root:root 555 /srv/audit/bin' 'root:root 555 /srv/audit/bin/audit-exec' 'root:root 555 /srv/audit/checks' 'root:root 555 /srv/audit/tools' 'root:root 555 /srv/audit/tools/age' 'root:root 555 /srv/audit/tools/auditrun' 'root:root 555 /srv/audit/tools/auditpublish')"
+          owners="$(stat -c '%U:%G %a %n' /srv /srv/audit /srv/audit/bin /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate /srv/audit/checks /srv/audit/tools /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish)"
+          want="$(printf '%s\n' 'root:root 755 /srv' 'root:root 755 /srv/audit' 'root:root 555 /srv/audit/bin' 'root:root 555 /srv/audit/bin/audit-exec' 'root:root 555 /srv/audit/bin/audit-gate' 'root:root 555 /srv/audit/checks' 'root:root 555 /srv/audit/tools' 'root:root 555 /srv/audit/tools/age' 'root:root 555 /srv/audit/tools/auditrun' 'root:root 555 /srv/audit/tools/auditpublish')"
           if [ "${owners}" != "${want}" ]; then
             echo "::error title=Audit model::the audit directory's owners or modes are not as laid out: see runbook step 10"
             exit 1

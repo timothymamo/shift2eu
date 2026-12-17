@@ -1294,8 +1294,8 @@ var pinnedDepguardRules = []check.DepguardRule{
 	},
 	{
 		// Who may import the audit's library (ADR 0040's model-job amendment): the
-		// launcher ci/auditrun, the wrapper ci/auditexec and the library's own
-		// tests.
+		// launcher ci/auditrun, the wrapper ci/auditexec, the shell gate
+		// ci/auditgate (issue #1047) and the library's own tests.
 		Name:     "audit-library-importers",
 		ListMode: "lax",
 		Files: []string{
@@ -1303,6 +1303,7 @@ var pinnedDepguardRules = []check.DepguardRule{
 			"!**/ci/internal/audit/**",
 			"!**/ci/auditrun/**",
 			"!**/ci/auditexec/**",
+			"!**/ci/auditgate/**",
 		},
 		Allow: nil,
 		Deny:  []string{"github.com/timothymamo/shift2eu/ci/internal/audit"},
@@ -1817,6 +1818,25 @@ var pinnedDepguardRules = []check.DepguardRule{
 			"syscall$",
 		},
 		Deny: []string{"os/exec", "net"},
+	},
+	{
+		// The scheduled audit's shell gate (issue #1047, ADR 0040's shell-gate
+		// amendment), /srv/audit/bin/audit-gate, Claude Code's PreToolUse hook:
+		// a main package no root can import, held to io, os and the audit's
+		// library. It makes no system call of its own, starts no process and
+		// opens no connection.
+		Name:     "audit-gate",
+		ListMode: "strict",
+		Files: []string{
+			"**/ci/auditgate/**",
+			"!$test",
+		},
+		Allow: []string{
+			"io$",
+			"os$",
+			"github.com/timothymamo/shift2eu/ci/internal/audit$",
+		},
+		Deny: []string{"syscall", "os/exec", "net"},
 	},
 }
 
