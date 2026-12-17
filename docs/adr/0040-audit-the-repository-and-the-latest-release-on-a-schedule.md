@@ -6712,9 +6712,18 @@ permission rules can say "every command but the wrapper".
   `os.Stdin`, `os.Stderr` and `os.Exit`, and the follow-up closes these too.
   *Done (issue #1049, 2026-12-17):* `test/lint/auditgateos_test.go` parses `ci/auditgate`'s non-test Go
   files and fails on any `os` identifier but the allow list `os.Exit`, `os.Stdin` and `os.Stderr`, what
-  `main.go` uses (`os.Exit(run(os.Stdin, os.Stderr))`); a new `os` function fails it too. It finds `os`
-  by its import, so an aliased import is checked and a dot import refused, and it sees a selector
-  anywhere, a package-level `var getwd = os.Getwd` included. It is the first layer; depguard
+  `main.go` uses (`os.Exit(run(os.Stdin, os.Stderr))`), and only in those places: `os.Exit` as the
+  function of a call, `os.Stdin` and `os.Stderr` as a direct argument of a call. That closes the audit's
+  M1, the `*os.File` methods (`Chmod`, `Chdir`, `SyscallConn`, `Fd`, ...) reached through `os.Stdin` or
+  `os.Stderr`, which depguard and forbidigo also miss: no method on them, no alias, no store. Any other
+  `os` selector fails it (a new function, a type such as `os.File`, a method expression, a composite
+  literal), wherever it stands, a package-level `var getwd = os.Getwd` included. It finds `os` by the
+  import's decoded path (a raw-string or escaped `"o\x73"` path included), holds an aliased import to
+  the same list and refuses a dot or blank import; it matches by the import's name without resolving
+  scope, so a local or parameter named like it is held too (over-refusal, chosen). It also refuses a
+  body-less function declaration and any file under `ci/auditgate` that is not a `.go` file (`.s`,
+  `.syso`, `.c`, ...), test files included, closing the assembly and linked-object path to raw system
+  calls. It is the first layer; depguard
   `audit-gate` and forbidigo `audit-gate-env` stay unchanged as the second. This resolves PR #1048's
   review skip (a), its follow-up 1.
   The "No hooks" item of "How Claude Code runs in the model job" and its "nothing of the file runs a

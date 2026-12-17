@@ -222,10 +222,15 @@ Arrows are imports. They point inwards only:
   The forbidigo group `audit-gate-env` refuses every environment read, home, config, cache or temp lookup,
   process start and file or directory call in it (create, open, read, write, list, stat, link, change of
   mode, owner, times or size, copy, remove); `os.Stdin`, `os.Stderr` and `os.Exit`, which it uses, stay
-  allowed. Those three are also its whole allow list of `os` (issue #1049): `test/lint/auditgateos_test.go`
-  fails on any other `os` identifier in its non-test files, a new `os` function, an aliased import or a
-  package-level value included, and refuses a dot import of `os`; depguard and forbidigo are the second
-  layer.
+  allowed. Those three are also its whole allow list of `os` (issue #1049), each only where `main.go` uses
+  it: `os.Exit` as the function of a call, `os.Stdin` and `os.Stderr` as a direct argument of a call, so no
+  `*os.File` method, alias or store of them. `test/lint/auditgateos_test.go` fails on any other `os`
+  selector in its non-test files (a function, a type such as `os.File`, a method expression, a composite
+  literal), matches the import by its decoded path (a raw-string or escaped path included) and holds an
+  aliased import to the same list, refuses a dot or blank import of `os` and a body-less function, and
+  refuses any file under `ci/auditgate` that is not a `.go` file (no assembly or linked object). It
+  matches by the import's name without resolving scope, so a local named like it is held too
+  (over-refusal, chosen). depguard and forbidigo are the second layer.
   `ci/auditpublish/internal/publish` is the scheduled audit's model-free publish core (PRD #175, ADR 0040,
   "The publish program's core"): it validates the model's result fail-closed, places each finding public
   or private, fingerprints it, escapes every model-written text, renders the report and the fixed
