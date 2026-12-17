@@ -633,7 +633,7 @@ func TestGitHubRefusalNamesTheFailedCheck(t *testing.T) {
 			drive: func(t *testing.T) error {
 				t.Helper()
 
-				return github.WriteArtifact("tmp/"+valueMarker, github.Artifact{Name: artifactChecksName})
+				return github.WriteArtifact("tmp/"+valueMarker, []github.Artifact{{Name: artifactChecksName}})
 			},
 		},
 		{
@@ -650,7 +650,7 @@ func TestGitHubRefusalNamesTheFailedCheck(t *testing.T) {
 					t.Fatalf("write %s: %v", filepath.Join(dir, github.ArtifactFile), err)
 				}
 
-				return github.WriteArtifact(dir, github.Artifact{Name: artifactChecksName})
+				return github.WriteArtifact(dir, []github.Artifact{{Name: artifactChecksName}})
 			},
 		},
 

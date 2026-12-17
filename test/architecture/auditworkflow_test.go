@@ -1,6 +1,7 @@
 package architecture_test
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -62,6 +63,12 @@ var auditEncryptSteps = []auditEncryptStep{
 		name:      "model-result",
 		job:       "model",
 		head:      `      - name: Encrypt the audit's result to the publish key`,
+		recipient: `${AUDIT_PUBLISH_PUBLIC_KEY}`,
+	},
+	{
+		name:      "checks-publish",
+		job:       "checks",
+		head:      `      - name: Encrypt the tool outputs to the publish key`,
 		recipient: `${AUDIT_PUBLISH_PUBLIC_KEY}`,
 	},
 }
@@ -753,39 +760,51 @@ func TestScheduledSecurityAuditWorkflowDecryptsTheModelResultWithTheInstalledAge
 
 	lines := strings.Split(string(readRepositoryFile(t, auditWorkflow)), "\n")
 
-	start := auditStepStart(lines, `      - name: Decrypt the model's result`)
-	if start < 0 {
-		t.Fatalf("%s holds no publish job decrypt step: the step is the one this case reads", auditWorkflow)
-	}
+	for _, tc := range []struct {
+		name string
+		head string
+	}{
+		{name: "the model's result", head: `      - name: Decrypt the model's result`},
+		{name: "the tool outputs", head: `      - name: Decrypt the tool outputs`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 
-	step := lines[start+1 : auditStepEnd(lines, start)]
+			start := auditStepStart(lines, tc.head)
+			if start < 0 {
+				t.Fatalf("%s holds no publish job decrypt step named %q: the step is the one this case reads", auditWorkflow, tc.name)
+			}
 
-	var decrypts []string
+			step := lines[start+1 : auditStepEnd(lines, start)]
 
-	for _, line := range step {
-		trimmed := strings.TrimSpace(line)
+			var decrypts []string
 
-		if strings.HasPrefix(trimmed, "#") || !strings.Contains(trimmed, "--decrypt") {
-			continue
-		}
+			for _, line := range step {
+				trimmed := strings.TrimSpace(line)
 
-		decrypts = append(decrypts, trimmed)
-	}
+				if strings.HasPrefix(trimmed, "#") || !strings.Contains(trimmed, "--decrypt") {
+					continue
+				}
 
-	if len(decrypts) != 1 {
-		t.Fatalf("%s's publish job holds %d lines that decrypt in its decrypt step (%q), want the one age command that decrypts the model's result", auditWorkflow, len(decrypts), decrypts)
-	}
+				decrypts = append(decrypts, trimmed)
+			}
 
-	// The command word: the first word after the last pipe, which is where the
-	// private key on stdin comes from. A bare name is resolved through PATH and
-	// is refused, as is a variable the step does not set.
-	command := decrypts[0]
-	piped := command[strings.LastIndex(command, "|")+1:]
-	word := strings.Trim(strings.Fields(piped)[0], `"'`)
+			if len(decrypts) != 1 {
+				t.Fatalf("%s's publish job holds %d lines that decrypt in its %s step (%q), want the one age command that decrypts %s", auditWorkflow, len(decrypts), tc.name, decrypts, tc.name)
+			}
 
-	if word != auditInstalledAge && !strings.HasPrefix(word, "/") {
-		t.Errorf("%s's publish job decrypts with %q, whose command word is %q: want age by its absolute path, %q, the binary the install step downloaded and checked against its pin, never a bare age the step's shell resolves through PATH (ADR 0040, issues #615, #614)",
-			auditWorkflow, command, word, auditInstalledAge)
+			// The command word: the first word after the last pipe, which is where the
+			// private key on stdin comes from. A bare name is resolved through PATH and
+			// is refused, as is a variable the step does not set.
+			command := decrypts[0]
+			piped := command[strings.LastIndex(command, "|")+1:]
+			word := strings.Trim(strings.Fields(piped)[0], `"'`)
+
+			if word != auditInstalledAge && !strings.HasPrefix(word, "/") {
+				t.Errorf("%s's publish job decrypts with %q, whose command word is %q: want age by its absolute path, %q, the binary the install step downloaded and checked against its pin, never a bare age the step's shell resolves through PATH (ADR 0040, issues #615, #614)",
+					auditWorkflow, command, word, auditInstalledAge)
+			}
+		})
 	}
 }
 
@@ -795,6 +814,7 @@ func TestScheduledSecurityAuditWorkflowDecryptsTheModelResultWithTheInstalledAge
 var auditPublishPathFlags = map[string]bool{
 	"-result":   true,
 	"-reports":  true,
+	"-tools":    true,
 	"-gh":       true,
 	"-gitleaks": true,
 	"-tmp":      true,
@@ -998,4 +1018,187 @@ func cleanPathTail(tail string) bool {
 	}
 
 	return true
+}
+
+// auditToolOutputPaths are the only files the checks-publish archive carries:
+// the tool outputs the publish program binds a tool rule id to (issue #1044,
+// decision B0a).
+var auditToolOutputPaths = []string{
+	"workflows/zizmor.json",
+	"workflows/actionlint.json",
+	"scorecard/scorecard.json",
+	"govulncheck/module.json",
+	"osv-scanner/scan.json",
+	"binary-vulnerabilities/*.json",
+	"image-scan/image.json",
+	"image-scan/sbom.json",
+	"gitleaks/history.json",
+}
+
+// TestScheduledSecurityAuditWorkflowChecksPublishHoldsOnlyToolOutputs pins
+// decision B0a's checks job side: a second archive, checks-publish.age,
+// encrypts to vars.AUDIT_PUBLISH_PUBLIC_KEY a tarball holding ONLY the tool
+// outputs, and uploads it as checks-publish. The model job stays out of the
+// evidence chain, so the publish job decrypts the tool outputs the checks job
+// produced.
+func TestScheduledSecurityAuditWorkflowChecksPublishHoldsOnlyToolOutputs(t *testing.T) {
+	t.Parallel()
+
+	lines := auditCodeLines(auditJobLines(t, "checks"))
+
+	encryptHead := "      - name: Encrypt the tool outputs to the publish key"
+	start := auditStepStart(lines, encryptHead)
+	if start < 0 {
+		t.Fatalf("%s's checks job holds no %q step: the checks job encrypts the tool outputs to the publish key (issue #1044, decision B0a)", auditWorkflow, strings.TrimPrefix(encryptHead, "      - name: "))
+	}
+
+	step := lines[start+1 : auditStepEnd(lines, start)]
+	joined := strings.Join(step, "\n")
+
+	if !strings.Contains(joined, "AUDIT_PUBLISH_PUBLIC_KEY: ${{ vars.AUDIT_PUBLISH_PUBLIC_KEY }}") {
+		t.Errorf("%s's %q step reads no AUDIT_PUBLISH_PUBLIC_KEY from vars: want the publish key's public half in its step-level env:, so only the publish job decrypts the tool outputs (issue #1044, decision B0a)", auditWorkflow, strings.TrimPrefix(encryptHead, "      - name: "))
+	}
+
+	const tarStart = `tar -C "${results}" -cf "${RUNNER_TEMP}/checks-publish.tar" \`
+
+	var files []string
+
+	collecting := false
+
+	for _, line := range step {
+		trimmed := strings.TrimSpace(line)
+
+		if !collecting {
+			if trimmed == tarStart {
+				collecting = true
+			}
+
+			continue
+		}
+
+		if strings.HasSuffix(trimmed, "\\") {
+			files = append(files, strings.TrimSpace(strings.TrimSuffix(trimmed, "\\")))
+
+			continue
+		}
+
+		files = append(files, trimmed)
+
+		break
+	}
+
+	if !slices.Equal(files, auditToolOutputPaths) {
+		t.Errorf("%s's checks-publish tarball holds %q, want exactly the tool outputs %q: the archive carries ONLY the tool outputs, never the rest of the checks' results (issue #1044, decision B0a)", auditWorkflow, files, auditToolOutputPaths)
+	}
+
+	ageLine := `"${RUNNER_TEMP}/bin/age" --encrypt --recipient "${AUDIT_PUBLISH_PUBLIC_KEY}" --output "${RUNNER_TEMP}/checks-publish.age" "${RUNNER_TEMP}/checks-publish.tar"`
+	if !strings.Contains(joined, ageLine) {
+		t.Errorf("%s's checks job holds no %q line: want the installed age encrypting the tool outputs' tarball to the publish key as checks-publish.age (issue #1044, decision B0a)", auditWorkflow, ageLine)
+	}
+
+	uploadHead := "      - name: Upload the tool outputs' ciphertext"
+	uploadStart := auditStepStart(lines, uploadHead)
+	if uploadStart < 0 {
+		t.Fatalf("%s's checks job holds no %q step: the checks job uploads the tool outputs' ciphertext as checks-publish (issue #1044, decision B0a)", auditWorkflow, strings.TrimPrefix(uploadHead, "      - name: "))
+	}
+
+	upload := strings.Join(lines[uploadStart+1:auditStepEnd(lines, uploadStart)], "\n")
+
+	for _, want := range []string{
+		"name: checks-publish",
+		"path: ${{ runner.temp }}/checks-publish.age",
+		"retention-days: 1",
+		"if-no-files-found: error",
+	} {
+		if !strings.Contains(upload, want) {
+			t.Errorf("%s's %q step holds no %q line: the checks-publish artifact is the ciphertext alone, kept one day (issue #1044, decision B0a)", auditWorkflow, strings.TrimPrefix(uploadHead, "      - name: "), want)
+		}
+	}
+}
+
+// TestScheduledSecurityAuditWorkflowPublishJobDecryptsAndUsesTheToolOutputs
+// pins decision B0a's publish job side: the artifact listing's checks-publish
+// entry is downloaded bound to its ID and digest as model-result is, decrypted
+// under RUNNER_TEMP, and passed as -tools to both the image and the publish
+// runs; and the image step's tool check runs before the App's write token is
+// minted.
+func TestScheduledSecurityAuditWorkflowPublishJobDecryptsAndUsesTheToolOutputs(t *testing.T) {
+	t.Parallel()
+
+	document := string(readRepositoryFile(t, auditWorkflow))
+	raw := strings.Split(document, "\n")
+	lines := auditCodeLines(auditJobLines(t, "publish"))
+	joined := strings.Join(lines, "\n")
+
+	for _, name := range []string{"model-result", "checks-publish"} {
+		for _, want := range []string{
+			fmt.Sprintf(`id="$(jq -er '.[] | select(.name == "%s") | .id' "${artifact}")"`, name),
+			fmt.Sprintf(`digest="$(jq -er '.[] | select(.name == "%s") | .digest' "${artifact}")"`, name),
+			fmt.Sprintf(`gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip" > "${RUNNER_TEMP}/%s.zip"`, name),
+			fmt.Sprintf(`echo "${digest#sha256:}  ${RUNNER_TEMP}/%s.zip" | sha256sum --check --strict -`, name),
+			fmt.Sprintf(`mkdir "${RUNNER_TEMP}/%s"`, name),
+			fmt.Sprintf(`unzip -q "${RUNNER_TEMP}/%s.zip" -d "${RUNNER_TEMP}/%s"`, name, name),
+			fmt.Sprintf(`if [ "$(ls -A "${RUNNER_TEMP}/%s")" != %s.age ]; then`, name, name),
+		} {
+			if !strings.Contains(joined, want) {
+				t.Errorf("%s's publish job holds no %q line: it downloads %s from the checked artifact.json's own ID and digest, checks its sha256, and unpacks its one ciphertext (issue #1044, decision B0a)", auditWorkflow, want, name)
+			}
+		}
+	}
+
+	decryptHead := "      - name: Decrypt the tool outputs"
+
+	decryptStart := auditStepStart(lines, decryptHead)
+	if decryptStart < 0 {
+		t.Fatalf("%s's publish job holds no %q step: the publish job decrypts the checks-publish archive under RUNNER_TEMP (issue #1044, decision B0a)", auditWorkflow, strings.TrimPrefix(decryptHead, "      - name: "))
+	}
+
+	decrypt := strings.Join(lines[decryptStart+1:auditStepEnd(lines, decryptStart)], "\n")
+
+	for _, want := range []string{
+		`${RUNNER_TEMP}/bin/age`,
+		`--decrypt --identity - --output "${RUNNER_TEMP}/tools.tar" "${RUNNER_TEMP}/checks-publish/checks-publish.age"`,
+		`mkdir "${RUNNER_TEMP}/tools"`,
+		`tar -C "${RUNNER_TEMP}/tools" --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/tools.tar"`,
+	} {
+		if !strings.Contains(decrypt, want) {
+			t.Errorf("%s's %q step holds no %q line: the tool outputs are decrypted under RUNNER_TEMP and unpacked into ${RUNNER_TEMP}/tools (issue #1044, decision B0a)", auditWorkflow, strings.TrimPrefix(decryptHead, "      - name: "), want)
+		}
+	}
+
+	for _, inv := range auditPublishInvocations(document) {
+		if inv.sub != "image" && inv.sub != "publish" {
+			continue
+		}
+
+		tools := ""
+
+		for i := 0; i+1 < len(inv.words); i += 2 {
+			if inv.words[i] == "-tools" {
+				tools = inv.words[i+1]
+			}
+		}
+
+		if tools != `"${RUNNER_TEMP}/tools"` {
+			t.Errorf("%s line %d: the %s subcommand's -tools is %q, want %q: both the image and the publish runs read the decrypted tool outputs (issue #1044, decision B0a)\n  %s",
+				auditWorkflow, inv.line, inv.sub, tools, `"${RUNNER_TEMP}/tools"`, inv.source)
+		}
+	}
+
+	decryptRawStart := auditStepStart(raw, decryptHead)
+	imageStart := auditStepStart(raw, "      - name: Check the image digest and its release")
+	appStart := auditStepStart(raw, "      - name: Mint the audit App's token")
+
+	if imageStart < 0 {
+		t.Fatalf("%s's publish job holds no image check step: it runs the image subcommand with -tools before the App's write token is minted (issue #1044, decision B8)", auditWorkflow)
+	}
+
+	if appStart < 0 {
+		t.Fatalf("%s's publish job holds no App token step: it mints the audit App's token after the tool check (issue #1044, decision B8)", auditWorkflow)
+	}
+
+	if decryptRawStart >= imageStart || imageStart >= appStart {
+		t.Errorf("%s's publish job orders its tool steps as Decrypt the tool outputs at line %d, the image check at line %d and the App token at line %d, want the decrypt before the image check and the image check before the App's token: a result the tool outputs refuse has no write token minted (issue #1044, decision B8)",
+			auditWorkflow, decryptRawStart+1, imageStart+1, appStart+1)
+	}
 }

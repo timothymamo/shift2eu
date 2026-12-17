@@ -118,11 +118,11 @@ type artifactCase struct {
 }
 
 // artifactCases is the check's answers for one job's expected names: the right
-// list, and each way a list is wrong. download is the artifact the job
-// downloads, the entry whose ID and digest the check binds: the cases below
-// answer it without an ID, with an ID that is no ID, and without a digest or
-// with one that is no sha256:<64 lower-case hex>.
-func artifactCases(t *testing.T, expected []artifactEntry, download string) []artifactCase {
+// list, and each way a list is wrong. downloads are the artifacts the job
+// downloads, the entries whose IDs and digests the check binds: the cases below
+// answer each of them without an ID, with an ID that is no ID, and without a
+// digest or with one that is no sha256:<64 lower-case hex>.
+func artifactCases(t *testing.T, expected []artifactEntry, downloads []string) []artifactCase {
 	t.Helper()
 
 	extra := append(append([]artifactEntry{}, expected...), artifactEntry{name: "unexpected-artifact"})
@@ -132,10 +132,10 @@ func artifactCases(t *testing.T, expected []artifactEntry, download string) []ar
 	missing := expected[1:]
 	listing := artifactListingJSON(t, len(expected), expected...)
 
-	// downloaded answers the job's download entry with override, and every other
+	// downloaded answers the named download entry with override, and every other
 	// entry as it is: the listing stays the one the check accepts but for the
 	// entry the download is bound to.
-	downloaded := func(override map[string]any) []artifactEntry {
+	downloaded := func(download string, override map[string]any) []artifactEntry {
 		entries := append([]artifactEntry{}, expected...)
 
 		for i := range entries {
@@ -149,8 +149,8 @@ func artifactCases(t *testing.T, expected []artifactEntry, download string) []ar
 
 	// withDownload is the case's listing, at the job's own size: the check counts
 	// the entries the answer lists.
-	withDownload := func(override map[string]any) Route {
-		entries := downloaded(override)
+	withDownload := func(download string, override map[string]any) Route {
+		entries := downloaded(download, override)
 
 		return artifactsRoute(len(entries), entries...)
 	}
@@ -167,24 +167,13 @@ func artifactCases(t *testing.T, expected []artifactEntry, download string) []ar
 		}
 	}
 
-	return []artifactCase{
+	cases := []artifactCase{
 		{name: "exactly the job's artifacts", route: artifactsRoute(len(expected), expected...), want: nil},
 		{name: "an extra artifact", route: artifactsRoute(len(extra), extra...), want: github.ErrArtifacts},
 		{name: "a name twice", route: artifactsRoute(len(duplicate), duplicate...), want: github.ErrArtifacts},
 		{name: "an expected artifact missing", route: artifactsRoute(len(missing), missing...), want: github.ErrArtifacts},
 		{name: "a second page", route: artifactsRoute(len(expected)+1, expected...), want: github.ErrArtifacts},
 		{name: "an expired artifact", route: artifactsRoute(len(expected), expired...), want: github.ErrArtifacts},
-		// The download is bound to the ID and the digest the listing carries for
-		// the artifact the job downloads (Artifact), so an entry without a
-		// positive ID or without a sha256:<64 lower-case hex> digest is an answer
-		// the check refuses, and not one a step downloads unbound.
-		{name: "the downloaded artifact without an ID", route: withDownload(map[string]any{"id": nil}), want: publish.ErrGitHub},
-		{name: "the downloaded artifact with ID 0", route: withDownload(map[string]any{"id": 0}), want: publish.ErrGitHub},
-		{name: "the downloaded artifact with an ID that is no number", route: withDownload(map[string]any{"id": "1000"}), want: publish.ErrGitHub},
-		{name: "the downloaded artifact without a digest", route: withDownload(map[string]any{"digest": nil}), want: publish.ErrGitHub},
-		{name: "the downloaded artifact with a truncated digest", route: withDownload(map[string]any{"digest": "sha256:0123456789abcdef"}), want: publish.ErrGitHub},
-		{name: "the downloaded artifact with an upper-case digest", route: withDownload(map[string]any{"digest": "sha256:" + strings.Repeat("A", 64)}), want: publish.ErrGitHub},
-		{name: "the downloaded artifact with a digest of another algorithm", route: withDownload(map[string]any{"digest": "sha512:" + strings.Repeat("a", 64)}), want: publish.ErrGitHub},
 		{
 			name:  "a non-2xx answer",
 			route: Route{Method: "GET", Endpoint: fixtureArtifactsEndpoint, Status: 403, Body: map[string]string{"message": artifactsResponseMarker}},
@@ -216,6 +205,24 @@ func artifactCases(t *testing.T, expected []artifactEntry, download string) []ar
 			want:  nil,
 		},
 	}
+
+	// Every downloaded artifact is bound to the ID and the digest the listing
+	// carries for it (Artifact), so an entry without a positive ID or without a
+	// sha256:<64 lower-case hex> digest is an answer the check refuses, and not
+	// one a step downloads unbound.
+	for _, download := range downloads {
+		cases = append(cases,
+			artifactCase{name: "the downloaded artifact " + download + " without an ID", route: withDownload(download, map[string]any{"id": nil}), want: publish.ErrGitHub},
+			artifactCase{name: "the downloaded artifact " + download + " with ID 0", route: withDownload(download, map[string]any{"id": 0}), want: publish.ErrGitHub},
+			artifactCase{name: "the downloaded artifact " + download + " with an ID that is no number", route: withDownload(download, map[string]any{"id": "1000"}), want: publish.ErrGitHub},
+			artifactCase{name: "the downloaded artifact " + download + " without a digest", route: withDownload(download, map[string]any{"digest": nil}), want: publish.ErrGitHub},
+			artifactCase{name: "the downloaded artifact " + download + " with a truncated digest", route: withDownload(download, map[string]any{"digest": "sha256:0123456789abcdef"}), want: publish.ErrGitHub},
+			artifactCase{name: "the downloaded artifact " + download + " with an upper-case digest", route: withDownload(download, map[string]any{"digest": "sha256:" + strings.Repeat("A", 64)}), want: publish.ErrGitHub},
+			artifactCase{name: "the downloaded artifact " + download + " with a digest of another algorithm", route: withDownload(download, map[string]any{"digest": "sha512:" + strings.Repeat("a", 64)}), want: publish.ErrGitHub},
+		)
+	}
+
+	return cases
 }
 
 // TestCheckArtifactsRefusesAnyListThatIsNotExactlyTheJobs pins the check for
@@ -226,33 +233,40 @@ func artifactCases(t *testing.T, expected []artifactEntry, download string) []ar
 func TestCheckArtifactsRefusesAnyListThatIsNotExactlyTheJobs(t *testing.T) {
 	t.Parallel()
 
+	if github.ArtifactChecksPublish != "checks-publish" {
+		t.Errorf("ArtifactChecksPublish = %q, want %q", github.ArtifactChecksPublish, "checks-publish")
+	}
+
 	for _, j := range []struct {
 		name string
 		job  github.Job
-		// download is the artifact the job downloads, the one the check returns.
-		download string
-		expected []artifactEntry
+		// downloads are the artifacts the job downloads, the ones the check
+		// returns in this order.
+		downloads []string
+		expected  []artifactEntry
 	}{
 		{
-			name: "the model job", job: github.JobModel, download: github.ArtifactChecksResult,
-			expected: []artifactEntry{{name: github.ArtifactChecksResult}},
+			name: "the model job", job: github.JobModel,
+			expected:  []artifactEntry{{name: github.ArtifactChecksResult}, {name: github.ArtifactChecksPublish}},
+			downloads: []string{github.ArtifactChecksResult},
 		},
 		{
-			name: "the publish job", job: github.JobPublish, download: github.ArtifactModelResult,
-			expected: []artifactEntry{{name: github.ArtifactChecksResult}, {name: github.ArtifactModelResult}},
+			name: "the publish job", job: github.JobPublish,
+			expected:  []artifactEntry{{name: github.ArtifactChecksResult}, {name: github.ArtifactModelResult}, {name: github.ArtifactChecksPublish}},
+			downloads: []string{github.ArtifactModelResult, github.ArtifactChecksPublish},
 		},
 	} {
 		t.Run(j.name, func(t *testing.T) {
 			t.Parallel()
 
-			for _, tc := range artifactCases(t, j.expected, j.download) {
+			for _, tc := range artifactCases(t, j.expected, j.downloads) {
 				t.Run(tc.name, func(t *testing.T) {
 					t.Parallel()
 
 					fake := newFakeGH(t, tc.route)
 					client := newArtifactClient(t, fake.Path)
 
-					artifact, err := github.CheckArtifacts(t.Context(), client, j.job)
+					artifacts, err := github.CheckArtifacts(t.Context(), client, j.job)
 
 					switch {
 					case tc.want == nil:
@@ -260,16 +274,38 @@ func TestCheckArtifactsRefusesAnyListThatIsNotExactlyTheJobs(t *testing.T) {
 							t.Errorf("CheckArtifacts(%s) = %v, want no error", j.name, err)
 						}
 
-						if artifact.Name != j.download {
-							t.Errorf("CheckArtifacts(%s) returned %q, want the artifact the job downloads, %q", j.name, artifact.Name, j.download)
+						if len(artifacts) != len(j.downloads) {
+							t.Errorf("CheckArtifacts(%s) returned %d artifacts, want %d: the job downloads %q", j.name, len(artifacts), len(j.downloads), j.downloads)
 						}
 
-						if artifact.ID <= 0 {
-							t.Errorf("CheckArtifacts(%s) returned the artifact's ID %d, want the listing's positive ID: the download is bound to it", j.name, artifact.ID)
-						}
+						for i, download := range j.downloads {
+							if i >= len(artifacts) {
+								break
+							}
 
-						if !strings.HasPrefix(artifact.Digest, "sha256:") || len(artifact.Digest) != len("sha256:")+64 {
-							t.Errorf("CheckArtifacts(%s) returned the artifact's digest %q, want the listing's sha256:<64 hex>", j.name, artifact.Digest)
+							artifact := artifacts[i]
+							if artifact.Name != download {
+								t.Errorf("CheckArtifacts(%s) returned artifact %d as %q, want the artifact the job downloads, %q", j.name, i, artifact.Name, download)
+							}
+
+							which := -1
+							for n, e := range j.expected {
+								if e.name == download {
+									which = n
+								}
+							}
+
+							if which < 0 {
+								t.Fatalf("the case lists no expected entry for %q", download)
+							}
+
+							if want := artifactEntryID(which); artifact.ID != want {
+								t.Errorf("CheckArtifacts(%s) returned %s's ID %d, want the listing's %d: each download is bound to its own ID", j.name, download, artifact.ID, want)
+							}
+
+							if want := artifactEntryDigest(which); artifact.Digest != want {
+								t.Errorf("CheckArtifacts(%s) returned %s's digest %q, want the listing's %q: each download is bound to its own digest", j.name, download, artifact.Digest, want)
+							}
 						}
 					case !errors.Is(err, tc.want):
 						t.Fatalf("CheckArtifacts(%s) = %v, want an error wrapping %v", j.name, err, tc.want)
@@ -281,6 +317,7 @@ func TestCheckArtifactsRefusesAnyListThatIsNotExactlyTheJobs(t *testing.T) {
 							"unexpected-artifact",
 							github.ArtifactChecksResult,
 							github.ArtifactModelResult,
+							github.ArtifactChecksPublish,
 							"https://",
 							"api.github.com",
 							fixtureRepository,

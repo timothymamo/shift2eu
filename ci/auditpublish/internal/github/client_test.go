@@ -390,7 +390,7 @@ func TestReadOnlyClientStillReadsAndItsWritesReachGHAgainWithoutTheFlag(t *testi
 	t.Run("the run's artifact listing still runs", func(t *testing.T) {
 		t.Parallel()
 
-		fake := newFakeGH(t, artifactsRoute(1, artifactEntry{name: github.ArtifactChecksResult}))
+		fake := newFakeGH(t, artifactsRoute(2, artifactEntry{name: github.ArtifactChecksResult}, artifactEntry{name: github.ArtifactChecksPublish}))
 		client := newReadOnlyClient(t, fake.Path, artifactScope())
 
 		if _, err := github.CheckArtifacts(t.Context(), client, github.JobModel); err != nil {
@@ -470,7 +470,7 @@ func TestNewArtifactsClientIsReadOnlyByConstruction(t *testing.T) {
 	t.Run("the run's artifact listing still runs", func(t *testing.T) {
 		t.Parallel()
 
-		fake := newFakeGH(t, artifactsRoute(1, artifactEntry{name: github.ArtifactChecksResult}))
+		fake := newFakeGH(t, artifactsRoute(2, artifactEntry{name: github.ArtifactChecksResult}, artifactEntry{name: github.ArtifactChecksPublish}))
 		client := newTestArtifactsClient(t, github.ClientConfig{
 			GHPath:   fake.Path,
 			Token:    github.NewToken(fixtureToken(t)),
