@@ -1506,6 +1506,18 @@ func main() {}
 			},
 		},
 		{
+			name: "a +build constraint alone is refused",
+			src: `// +build linux
+
+package main
+
+func main() {}
+`,
+			want: []string{
+				rel + `:1: build constraint // +build linux is refused in a non-test file under ci/auditgate, because a build could exclude the file and hide its declarations from the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
 			name: "a GOOS-suffixed file name is refused",
 			src:  `package main` + "\n",
 			extra: []auditGateFile{{
