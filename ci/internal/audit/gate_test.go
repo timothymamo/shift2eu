@@ -193,7 +193,8 @@ func TestGate(t *testing.T) {
 func TestShellGateLeafMatchesTheLayout(t *testing.T) {
 	t.Parallel()
 
-	if want := "/" + audit.WorkDir + "/nonexistent/"; !strings.Contains(shellgate.TokenAbsenceCommand, want) {
+	cmd := shellgate.TokenAbsenceCommand
+	if want := "/" + audit.WorkDir + "/nonexistent/"; !strings.Contains(cmd, want) {
 		t.Errorf("shellgate.TokenAbsenceCommand = %q, want it to contain %q: the gate's token-absence template names the layout's work area (issue #1047)", shellgate.TokenAbsenceCommand, want)
 	}
 
