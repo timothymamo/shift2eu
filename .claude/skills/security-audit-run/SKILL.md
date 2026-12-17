@@ -180,7 +180,7 @@ long for it.
   of hyphens to one and drop any at either end (`DLA-3456-1` gives `dla-3456-1`, `PYSEC-2024-12` gives
   `pysec-2024-12`, `Generic_API_Key` gives `generic-api-key`). A non-ASCII letter is a hyphen too, never
   kept: it would leave the slug off-shape and refuse the whole run. If nothing is left (the id has no
-  ASCII letter or digit), write no rule: give the id's tool and the severity in a `limits` line instead.
+  ASCII letter or digit), the placeholder fallback below applies.
 - A gitleaks id stays under check `history-secrets`, with `gitleaks:` and the slug as the rule
   (`Generic_API_Key` gives `gitleaks:generic-api-key`), so it keeps that check's commit-and-rule-only
   advisory. A zizmor or actionlint id stays under check `workflows`, with `zizmor:` or `actionlint:` and
@@ -188,7 +188,7 @@ long for it.
 - An advisory with neither alias, and a scorecard check outside the list: report it under check
   `supply-chain` with the slug as the rule; for a scorecard check, put `scorecard-` before the slug
   (`New-Check` gives `scorecard-new-check`). The file and the anchor follow the "every other check" row.
-  If `supply-chain` did not run, give the id, the tool and the severity in a `limits` line instead.
+  If `supply-chain` did not run, the placeholder fallback below applies.
 - The slug is at most 64 bytes: the part after `gitleaks:`, `zizmor:` or `actionlint:`, or the whole
   rule, `scorecard-` included, under `supply-chain`. When it is longer, keep its first 55 bytes, drop any
   hyphens at the end of what is left, and add a hyphen and the first 8 hex digits of the SHA-256 of the
@@ -197,11 +197,33 @@ long for it.
   long ids that share a start never fold into one rule. To get it, write the original id alone, with no
   newline at its end, to a file in your work area (`/srv/audit/work/rule-id.txt`) with your
   file-writing tool, then run `/srv/audit/bin/audit-exec sha256sum /srv/audit/work/rule-id.txt`; a bare
-  `sha256sum` or a pipe from `printf` is not a command the run allows. If the command is refused, give
-  the id, the tool and the severity in a `limits` line instead. The result matches its check's rule
-  shape (`^gitleaks:[a-z0-9]+(-[a-z0-9]+)*$`, `^(zizmor|actionlint):[a-z0-9]+(-[a-z0-9]+)*$`, both at
-  most 80 bytes, or the slug shape `^[a-z0-9]+(-[a-z0-9]+)*$`, at most 64). Name the tool and its
-  original id in the description.
+  `sha256sum` or a pipe from `printf` is not a command the run allows. If the command is refused, the
+  placeholder fallback below applies. The result matches its check's rule shape
+  (`^gitleaks:[a-z0-9]+(-[a-z0-9]+)*$`, `^(zizmor|actionlint):[a-z0-9]+(-[a-z0-9]+)*$`, both at most
+  80 bytes, or the slug shape `^[a-z0-9]+(-[a-z0-9]+)*$`, at most 64). Name the tool and its original
+  id in the description.
+- **The placeholder fallback**, for an id that gets no rule above (no ASCII letter or digit, a refused
+  hash command, or an alias-less advisory or unlisted scorecard check while `supply-chain` did not run).
+  When the finding is private by the disclosure split below (every `history-secrets` finding; any other
+  whose severity is medium or above, missing or unknown, or whose category is private or unknown, or
+  that you mark private), never put it in `limits`: report it as a finding with a fixed rule,
+  `gitleaks:off-shape-id` under `history-secrets`, `zizmor:off-shape-id` or `actionlint:off-shape-id`
+  under `workflows`, and `off-shape-id` under `supply-chain`, or under `tree-review` when
+  `supply-chain` did not run. The file and the anchor follow that check's row. Name the tool, the
+  original id and why it got no rule only in that finding's own private fields (its description and
+  evidence, which only its draft advisory carries; a `history-secrets` advisory shows the commit and
+  the rule alone, so the maintainer reads the original id from gitleaks on that commit). Placeholder
+  findings share a fingerprint whenever they share check, file and anchor, and two findings with one
+  fingerprint refuse the whole run, private ones included: merge every such finding with the same
+  check, file and anchor into one finding that names every original id in its description (taking the
+  highest severity among them), or give each its own anchor; never report the placeholder twice in one
+  check, file and anchor.
+- Only a finding that would be public (`low` or `informational`, in a category that is not private,
+  and not marked private) may fall back to a `limits` line instead, naming its tool and its own id and
+  severity, and nothing of any finding that would be private: no other rule id and no other severity.
+  If neither `supply-chain` nor `tree-review` ran, a private one gets the line
+  `an off-shape tool id could not be reported` in `limits`, with no tool, id, severity or count. A
+  `limits` line never names a gitleaks rule and never says that history secrets were found.
 
 **Signal over noise.**
 - A finding is **confirmed** only by a PoC or a precise trace. Anything else is **unconfirmed**, stated
