@@ -248,6 +248,22 @@ func TestPromptStatesThePublishCoresTextRules(t *testing.T) {
 		})
 	}
 
+	// The result schema's version moved to 2 and the finding gained the anchor
+	// field (issue #1042, ADR 0040's amendment): the prompt names both.
+	schemaLine := false
+	for _, line := range strings.Split(prompt.User, "\n") {
+		lower := strings.ToLower(line)
+		if strings.Contains(lower, "anchor") && strings.Contains(lower, "schema") && strings.Contains(lower, "2") {
+			schemaLine = true
+
+			break
+		}
+	}
+
+	if !schemaLine {
+		t.Errorf("the prompt's user text names no line with schema, 2 and anchor, want it to state the result schema version 2 and the anchor field (issue #1042)\nthe prompt: %s", prompt.User)
+	}
+
 	// The prompt describes the marker it must not carry: a prompt that wrote
 	// gitleaks' inline allow comment literally, in any case, would trip the
 	// refusal it states, and the whole run with it.

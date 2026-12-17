@@ -1106,7 +1106,7 @@ func resultDocument() map[string]any {
 	}
 
 	return map[string]any{
-		"schema":       1,
+		"schema":       2,
 		"commit":       fixtureCommit,
 		"release_tag":  fixtureTag,
 		"image_digest": fixtureDigest,
@@ -1137,17 +1137,18 @@ func resultDocumentWith(findings ...map[string]any) map[string]any {
 func publicFinding() map[string]any {
 	return map[string]any{
 		"check":     "tree-review",
-		"rule":      "G304",
+		"rule":      "g304",
 		"file":      "internal/cli/run.go",
 		"line":      12,
 		"sink":      "os.Open",
+		"anchor":    "",
 		"severity":  "low",
 		"confirmed": true,
 		"category":  "hardening",
 		"private":   false,
-		"scenario":  "the scenario of G304",
-		"evidence":  "the evidence of G304",
-		"fix":       "the fix of G304",
+		"scenario":  "the scenario of g304",
+		"evidence":  "the evidence of g304",
+		"fix":       "the fix of g304",
 		"dismissal": "",
 	}
 }
@@ -1156,7 +1157,7 @@ func publicFinding() map[string]any {
 // category, which a run files as a draft advisory.
 func privateFinding() map[string]any {
 	f := publicFinding()
-	f["rule"] = "G302"
+	f["rule"] = "g302"
 	f["severity"] = "high"
 	f["category"] = "injection"
 

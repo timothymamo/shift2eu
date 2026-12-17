@@ -174,7 +174,9 @@ func TestCoreRefusalNamesTheFailedCheck(t *testing.T) {
 			drive: func(t *testing.T) error {
 				t.Helper()
 
-				_, err := publish.KeyedFingerprint(zeroKey, "G309", "internal/cli/run.go", "os.Open")
+				_, err := publish.KeyedFingerprint(zeroKey, publish.Finding{
+					Check: "tree-review", Rule: "g309", File: "internal/cli/run.go", Sink: "os.Open", Anchor: "run",
+				})
 
 				return err
 			},

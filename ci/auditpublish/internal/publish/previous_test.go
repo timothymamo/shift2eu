@@ -11,14 +11,17 @@ import (
 )
 
 // finding builds a valid finding of the tree review, with a rule of its own so
-// every finding of a fixture has a fingerprint of its own.
+// every finding of a fixture has a fingerprint of its own. The tree-review
+// rule is a lowercase kebab slug (issue #1042), so the historical G304-style
+// fixture labels are written as their lowercase slugs.
 func finding(rule string, severity string, confirmed bool, category string) publish.Finding {
 	return publish.Finding{
 		Check:     "tree-review",
-		Rule:      rule,
+		Rule:      strings.ToLower(rule),
 		File:      "internal/cli/run.go",
 		Line:      12,
 		Sink:      "os.Open",
+		Anchor:    "run",
 		Severity:  severity,
 		Confirmed: confirmed,
 		Category:  category,
@@ -30,7 +33,7 @@ func finding(rule string, severity string, confirmed bool, category string) publ
 // fingerprintOf returns the plain fingerprint of f: the one every public and
 // needs-investigation finding carries.
 func fingerprintOf(f publish.Finding) string {
-	return string(publish.PlainFingerprint(f.Rule, f.File, f.Sink))
+	return string(publish.PlainFingerprint(f))
 }
 
 // renderAndParse renders one run's report and reads it back as the previous
@@ -996,4 +999,708 @@ func diffCells(want, got []string) string {
 	}
 
 	return b.String()
+}
+
+// falsePositivePreviousName is the name of the report
+// previousWithFalsePositiveOnly renders: the second run's report, which carries
+// the dismissed finding's False positives row and no findings row for it.
+const falsePositivePreviousName = "2026-10-04-18422000002.md"
+
+// previousWithFalsePositiveOnly renders a first report in which f is public and
+// dismissed, then the next run in which the dismissal drops f, and reads that
+// second report back: the False positives section holds f's fingerprint and
+// reason, and the findings table does not hold f.
+func previousWithFalsePositiveOnly(t *testing.T, f publish.Finding) (*publish.Previous, string) {
+	t.Helper()
+
+	first := previousReport(t, fixtureResult(f), publish.PrivateNone, "2026-10-03", "18422000001")
+
+	body, second := renderAndRead(t, publish.ReportInput{
+		Result:   fixtureResult(f),
+		Run:      testRun(t, "2026-10-04", "18422000002"),
+		Private:  publish.PrivateNone,
+		Previous: first,
+	})
+
+	return second, body
+}
+
+// tableDataLines returns the raw data lines of named section's table, the
+// header and delimiter rows left out.
+func tableDataLines(t *testing.T, body, name string) []string {
+	t.Helper()
+
+	var out []string
+
+	rows := 0
+	for _, line := range sectionOf(t, body, name).Lines {
+		if !strings.HasPrefix(line, "|") {
+			continue
+		}
+
+		rows++
+		if rows <= 2 {
+			continue
+		}
+
+		out = append(out, line)
+	}
+
+	return out
+}
+
+// withDismissal returns f with a dismissal reason of its own.
+func withDismissal(f publish.Finding, reason string) publish.Finding {
+	f.Dismissal = reason
+
+	return f
+}
+
+// flipFingerprintDigit returns a well-formed fingerprint differing from fp in
+// its last hex digit.
+func flipFingerprintDigit(fp string) string {
+	repl := "0"
+	if strings.HasSuffix(fp, "0") {
+		repl = "1"
+	}
+
+	return fp[:len(fp)-1] + repl
+}
+
+// TestDismissedFindingStaysDroppedAcrossRewording pins behaviour 13 and security
+// property 2: a merged False positives row drops the same finding after its
+// sink, line, scenario and fix are reworded, and the row is carried unchanged.
+func TestDismissedFindingStaysDroppedAcrossRewording(t *testing.T) {
+	t.Parallel()
+
+	a := vectorFinding("A")
+	previous, previousBody := previousWithFalsePositiveOnly(t, withDismissal(a, "the fixture is not a finding"))
+
+	reworded := a
+	reworded.Sink = "contains()"
+	reworded.Line = 514
+	reworded.Scenario = "the reworded scenario"
+	reworded.Fix = "the reworded fix"
+	reworded.Severity = sevLow
+	reworded.Category = catConfiguration
+	reworded.Confirmed = true
+
+	in := publish.ReportInput{
+		Result:   fixtureResult(reworded),
+		Run:      testRun(t, testDate, testRunID),
+		Private:  publish.PrivateNone,
+		Previous: previous,
+	}
+
+	rendered := renderReport(t, in)
+	body := rendered.Body
+
+	if holdsRow(findingsTableOf(t, body), fingerprintOf(a)) {
+		t.Errorf("the findings table holds the dismissed finding, want it dropped")
+	}
+
+	if holdsRow(investigationTableOf(t, body), fingerprintOf(a)) {
+		t.Errorf("the needs-investigation table holds the dismissed finding, want it dropped")
+	}
+
+	if rendered.PublicTotal != 0 {
+		t.Errorf("the report's public total is %d, want 0: the dismissed finding counts nowhere", rendered.PublicTotal)
+	}
+
+	if summary := sectionText(t, body, "Summary"); !strings.Contains(summary, "- Public findings: 0") || !strings.Contains(summary, "- Listed under needs investigation: 0") {
+		t.Errorf("the Summary does not count the dismissed finding nowhere:\n%s", summary)
+	}
+
+	if findings := sectionText(t, body, "Findings"); !strings.Contains(findings, "No public findings.") {
+		t.Errorf("the Findings section does not read No public findings.:\n%s", findings)
+	}
+
+	templates, err := publish.RenderTemplates(in)
+	if err != nil {
+		t.Fatalf("RenderTemplates: %v", err)
+	}
+
+	if !strings.Contains(templates.PRBody, "Public findings: 0") {
+		t.Errorf("the pull request body does not count the dismissed finding nowhere:\n%s", templates.PRBody)
+	}
+
+	prevLines := tableDataLines(t, previousBody, "False positives")
+	gotLines := tableDataLines(t, body, "False positives")
+
+	if len(prevLines) != 1 {
+		t.Fatalf("the previous report holds %d False positives row(s), want 1: %v", len(prevLines), prevLines)
+	}
+
+	if len(gotLines) != 1 || gotLines[0] != prevLines[0] {
+		t.Errorf("the False positives table holds %v, want the previous row %q carried unchanged", gotLines, prevLines[0])
+	}
+}
+
+// TestUnchangedOpenFindingStaysOpen pins behaviour 14: a previous new row and
+// this run's reworded finding get the open status and the still-open Changes
+// line, and no fixed row.
+func TestUnchangedOpenFindingStaysOpen(t *testing.T) {
+	t.Parallel()
+
+	a := vectorFinding("A")
+	previous := previousReport(t, fixtureResult(a), publish.PrivateNone, "2026-10-03", "18422000001")
+
+	reworded := a
+	reworded.Sink = "contains()"
+	reworded.Line = 514
+	reworded.Scenario = "a reworded scenario"
+
+	body := renderReport(t, publish.ReportInput{
+		Result:   fixtureResult(reworded),
+		Run:      testRun(t, testDate, testRunID),
+		Private:  publish.PrivateNone,
+		Previous: previous,
+	}).Body
+
+	rows := findingsTableOf(t, body)
+	if len(rows) != 2 {
+		t.Fatalf("the findings table holds %d row(s) besides its header, want the one finding: %v", len(rows)-1, rows)
+	}
+
+	row := rowHolding(t, rows, 0, fingerprintOf(a))
+	if row[3] != "open" {
+		t.Errorf("the finding's status is %q, want open", row[3])
+	}
+
+	changes := sectionText(t, body, "Changes since the last audit")
+	if !strings.Contains(changes, "- "+fingerprintOf(a)+": still open") {
+		t.Errorf("the Changes section holds no still-open line for %s:\n%s", fingerprintOf(a), changes)
+	}
+
+	for _, r := range rows[1:] {
+		if r[3] == "fixed" {
+			t.Errorf("the findings table holds a fixed row %v, want none", r)
+		}
+	}
+}
+
+// TestDismissalDropsNoOtherFinding pins behaviour 15 and property 1: a False
+// positives row drops only the finding with the same check, rule, file and
+// anchor.
+func TestDismissalDropsNoOtherFinding(t *testing.T) {
+	t.Parallel()
+
+	a := vectorFinding("A")
+	previous, _ := previousWithFalsePositiveOnly(t, withDismissal(a, "the fixture is not a finding"))
+
+	withAnchor := a
+	withAnchor.Anchor = "jobs.other"
+
+	withRule := a
+	withRule.Rule = "zizmor:template-injection"
+
+	withFile := a
+	withFile.File = ".github/workflows/release.yml"
+
+	withCheck := a
+	withCheck.Check = "supply-chain"
+	withCheck.Rule = "obfuscation"
+
+	for _, tc := range []struct {
+		name    string
+		finding publish.Finding
+	}{
+		{"another anchor", withAnchor},
+		{"another rule", withRule},
+		{"another file", withFile},
+		{"another check", withCheck},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if fingerprintOf(tc.finding) == fingerprintOf(a) {
+				t.Fatalf("%s has the same fingerprint %q as A: the fixture cannot show the dismissal keeps it", tc.name, fingerprintOf(a))
+			}
+
+			body := renderReport(t, publish.ReportInput{
+				Result:   fixtureResult(tc.finding),
+				Run:      testRun(t, testDate, testRunID),
+				Private:  publish.PrivateNone,
+				Previous: previous,
+			}).Body
+
+			row := rowHolding(t, findingsTableOf(t, body), 0, fingerprintOf(tc.finding))
+			if row[3] != "new" {
+				t.Errorf("%s is %q, want new: the dismissal drops no other finding", tc.name, row[3])
+			}
+
+			if !holdsRow(tableOf(t, body, "False positives"), fingerprintOf(a)) {
+				t.Errorf("%s: the False positives table does not carry A's row", tc.name)
+			}
+		})
+	}
+}
+
+// TestScorecardDismissalFollowsTheCheckName pins behaviour 16: a scorecard
+// dismissal drops the check whatever file the model cites, and no other
+// scorecard check.
+func TestScorecardDismissalFollowsTheCheckName(t *testing.T) {
+	t.Parallel()
+
+	c := vectorFinding("C")
+	previous, _ := previousWithFalsePositiveOnly(t, withDismissal(c, "the score is not a finding"))
+
+	t.Run("the same scorecard check citing another file is dropped", func(t *testing.T) {
+		t.Parallel()
+
+		f := c
+		f.Dismissal = ""
+		f.File = "SECURITY.md"
+		f.Anchor = "x"
+
+		if fingerprintOf(f) != fingerprintOf(c) {
+			t.Fatalf("the scorecard finding citing SECURITY.md has fingerprint %q, want %q", fingerprintOf(f), fingerprintOf(c))
+		}
+
+		body := renderReport(t, publish.ReportInput{
+			Result:   fixtureResult(f),
+			Run:      testRun(t, testDate, testRunID),
+			Private:  publish.PrivateNone,
+			Previous: previous,
+		}).Body
+
+		if holdsRow(findingsTableOf(t, body), fingerprintOf(c)) {
+			t.Errorf("the findings table holds the dismissed scorecard finding, want it dropped")
+		}
+
+		if !holdsRow(tableOf(t, body, "False positives"), fingerprintOf(c)) {
+			t.Errorf("the False positives table does not carry the scorecard row")
+		}
+	})
+
+	t.Run("another scorecard check is not dropped", func(t *testing.T) {
+		t.Parallel()
+
+		f := c
+		f.Dismissal = ""
+		f.Rule = "scorecard:Contributors"
+		f.File = "SECURITY.md"
+		f.Anchor = "x"
+
+		body := renderReport(t, publish.ReportInput{
+			Result:   fixtureResult(f),
+			Run:      testRun(t, testDate, testRunID),
+			Private:  publish.PrivateNone,
+			Previous: previous,
+		}).Body
+
+		row := rowHolding(t, findingsTableOf(t, body), 0, fingerprintOf(f))
+		if row[3] != "new" {
+			t.Errorf("the other scorecard check's status is %q, want new: the dismissal drops no other finding", row[3])
+		}
+	})
+}
+
+// TestDismissalFloorStillHolds pins behaviour 17 and security properties 2 and
+// 3: a merged row drops only low or informational findings in a public category
+// and a public placement. A medium, private-category or model-flagged private
+// finding is kept private, never dropped, and no text of it reaches the report.
+func TestDismissalFloorStillHolds(t *testing.T) {
+	t.Parallel()
+
+	a := vectorFinding("A")
+	previous, previousBody := previousWithFalsePositiveOnly(t, withDismissal(a, "the fixture is not a finding"))
+
+	prevLines := tableDataLines(t, previousBody, "False positives")
+
+	for _, tc := range []struct {
+		name   string
+		mutate func(*publish.Finding)
+	}{
+		{"a medium severity", func(f *publish.Finding) { f.Severity = sevMedium; f.Category = catConfiguration }},
+		{"a private category", func(f *publish.Finding) { f.Severity = sevLow; f.Category = catInjection }},
+		{"the model's private flag", func(f *publish.Finding) { f.Severity = sevLow; f.Category = catConfiguration; f.Private = true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := a
+			tc.mutate(&f)
+			f.Sink = "private-sink-marker"
+			f.Scenario = "the private scenario marker 1042"
+			f.Fix = "the private fix marker 1042"
+			f.Dismissal = "the private dismissal marker 1042"
+
+			if !publish.Place(f).Private() {
+				t.Fatalf("the variant is not private, so it cannot pin the floor")
+			}
+
+			body := renderReport(t, publish.ReportInput{
+				Result:   fixtureResult(f),
+				Run:      testRun(t, testDate, testRunID),
+				Private:  publish.PrivateHandled,
+				Previous: previous,
+			}).Body
+
+			if holdsRow(findingsTableOf(t, body), fingerprintOf(a)) || holdsRow(investigationTableOf(t, body), fingerprintOf(a)) {
+				t.Errorf("a public findings table holds the private finding, want it dropped nowhere")
+			}
+
+			if summary := sectionText(t, body, "Summary"); !strings.Contains(summary, "- Public findings: 0") {
+				t.Errorf("the Summary does not count the private finding nowhere:\n%s", summary)
+			}
+
+			if privateLine := sectionText(t, body, "Private findings"); !strings.Contains(privateLine, "private findings: handled privately") {
+				t.Errorf("the Private findings section reads %q, want the private state", privateLine)
+			}
+
+			gotLines := tableDataLines(t, body, "False positives")
+			if len(gotLines) != 1 || gotLines[0] != prevLines[0] {
+				t.Errorf("the False positives table holds %v, want only the previous row %q carried unchanged", gotLines, prevLines[0])
+			}
+
+			for _, marker := range []string{f.Sink, f.Scenario, f.Fix, f.Dismissal} {
+				if strings.Contains(body, marker) {
+					t.Errorf("the report holds %q, text of the private finding, want none", marker)
+				}
+			}
+		})
+	}
+}
+
+// TestDismissalMatchesExactly pins behaviour 18: a False positives row drops
+// nothing when its fingerprint differs from the finding's even in one hex
+// digit.
+func TestDismissalMatchesExactly(t *testing.T) {
+	t.Parallel()
+
+	a := vectorFinding("A")
+	fp := fingerprintOf(a)
+	_, previousBody := previousWithFalsePositiveOnly(t, withDismissal(a, "the fixture is not a finding"))
+
+	other := flipFingerprintDigit(fp)
+	if other == fp {
+		t.Fatalf("flipFingerprintDigit(%q) = %q, want another fingerprint", fp, other)
+	}
+
+	data := tampered(previousBody, "| "+fp+" |", "| "+other+" |")(t)
+
+	tamperedPrevious, err := publish.ParsePreviousReport(falsePositivePreviousName, data)
+	if err != nil {
+		t.Fatalf("ParsePreviousReport of the tampered previous report: %v", err)
+	}
+
+	body := renderReport(t, publish.ReportInput{
+		Result:   fixtureResult(a),
+		Run:      testRun(t, testDate, testRunID),
+		Private:  publish.PrivateNone,
+		Previous: &tamperedPrevious,
+	}).Body
+
+	row := rowHolding(t, findingsTableOf(t, body), 0, fp)
+	if row[3] != "new" {
+		t.Errorf("the finding's status is %q, want new: the row's fingerprint differs in one digit", row[3])
+	}
+
+	gotLines := tableDataLines(t, body, "False positives")
+	if len(gotLines) != 1 || gotLines[0] != tableDataLines(t, string(data), "False positives")[0] {
+		t.Errorf("the False positives table holds %v, want the tampered row carried unchanged", gotLines)
+	}
+}
+
+// TestDuplicatePartsRefusedInOneRun pins behaviour 19 and property 1: two
+// findings with the same check, rule, file and anchor (for the global checks,
+// the same check and rule) refuse the run through RenderReport, while the same
+// rule under two checks is two findings.
+func TestDuplicatePartsRefusedInOneRun(t *testing.T) {
+	t.Parallel()
+
+	workflowA := vectorFinding("A")
+	workflowB := workflowA
+	workflowB.Sink = "contains()"
+	workflowB.Line = 514
+
+	scorecardA := vectorFinding("C")
+	scorecardB := scorecardA
+	scorecardB.File = "SECURITY.md"
+	scorecardB.Sink = "another score"
+	scorecardB.Line = 5
+
+	depA := vectorFinding("D")
+	depB := depA
+	depB.File = "vendor/modules.txt"
+	depB.Sink = "other module"
+	depB.Line = 3
+
+	dep := vectorFinding("D")
+	binary := dep
+	binary.Check = "binary-vulnerabilities"
+	binary.Sink = "another sink"
+
+	for _, tc := range []struct {
+		name     string
+		findings []publish.Finding
+	}{
+		{"two workflow findings with the same parts", []publish.Finding{workflowA, workflowB}},
+		{"two scorecard findings of one check citing different files", []publish.Finding{scorecardA, scorecardB}},
+		{"two dependency findings of one advisory citing different files", []publish.Finding{depA, depB}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			rendered, err := publish.RenderReport(publish.ReportInput{
+				Result:  fixtureResult(tc.findings...),
+				Run:     testRun(t, testDate, testRunID),
+				Private: publish.PrivateNone,
+			})
+			if err == nil {
+				t.Fatalf("RenderReport returned %q, want the duplicate parts refused", rendered.Body)
+			}
+
+			if !errors.Is(err, publish.ErrResultInvalid) {
+				t.Errorf("RenderReport: error %v does not wrap ErrResultInvalid", err)
+			}
+
+			for _, index := range []string{"findings[0]", "findings[1]"} {
+				if !strings.Contains(err.Error(), index) {
+					t.Errorf("RenderReport: error %q does not name %s", err.Error(), index)
+				}
+			}
+
+			if summary := publish.OutcomeOf(err).Summary(); !strings.Contains(summary, "the result does not match the schema") {
+				t.Errorf("RenderReport: summary %q does not name CheckResultSchema's phrase", summary)
+			}
+		})
+	}
+
+	t.Run("the same rule under two checks is two findings", func(t *testing.T) {
+		t.Parallel()
+
+		if fingerprintOf(dep) == fingerprintOf(binary) {
+			t.Fatalf("the dependency and binary findings have the same fingerprint %q, want two", fingerprintOf(dep))
+		}
+
+		body := renderReport(t, publish.ReportInput{
+			Result:  fixtureResult(dep, binary),
+			Run:     testRun(t, testDate, testRunID),
+			Private: publish.PrivateNone,
+		}).Body
+
+		rows := findingsTableOf(t, body)
+		if len(rows) != 3 {
+			t.Errorf("the findings table holds %d row(s), want the header and the two findings", len(rows))
+		}
+
+		rowHolding(t, rows, 0, fingerprintOf(dep))
+		rowHolding(t, rows, 0, fingerprintOf(binary))
+	})
+}
+
+// TestLegacyV1FalsePositiveRowIsCarriedAndDropsNothing pins behaviour 20 and
+// property 5: a previous False positives row with a v1 fingerprint drops no v2
+// finding and is carried forward byte for byte before any new row.
+func TestLegacyV1FalsePositiveRowIsCarriedAndDropsNothing(t *testing.T) {
+	t.Parallel()
+
+	a := vectorFinding("A")
+	v1 := legacyV1Fingerprint("zizmor:obfuscation", ".github/workflows/ci.yml", "contains")
+
+	b := finding("g999", sevLow, true, catConfiguration)
+	b = withDismissal(b, "the old fixture is not a finding")
+
+	_, rawPrevious := previousWithFalsePositiveOnly(t, b)
+	tamperedPreviousBody := string(tampered(rawPrevious, "| "+fingerprintOf(b)+" |", "| "+string(v1)+" |")(t))
+
+	previous, err := publish.ParsePreviousReport(falsePositivePreviousName, []byte(tamperedPreviousBody))
+	if err != nil {
+		t.Fatalf("ParsePreviousReport of the previous report with a v1 row: %v", err)
+	}
+
+	runFinding := withDismissal(a, "by design, the fixture")
+
+	body := renderReport(t, publish.ReportInput{
+		Result:   fixtureResult(runFinding),
+		Run:      testRun(t, testDate, testRunID),
+		Private:  publish.PrivateNone,
+		Previous: &previous,
+	}).Body
+
+	row := rowHolding(t, findingsTableOf(t, body), 0, fingerprintOf(a))
+	if row[3] != "new" {
+		t.Errorf("the finding's status is %q, want new: a v1 row drops no v2 finding", row[3])
+	}
+
+	prevLines := tableDataLines(t, tamperedPreviousBody, "False positives")
+	gotLines := tableDataLines(t, body, "False positives")
+
+	if len(prevLines) != 1 {
+		t.Fatalf("the previous report holds %d False positives row(s), want 1: %v", len(prevLines), prevLines)
+	}
+
+	if len(gotLines) != 2 || gotLines[0] != prevLines[0] {
+		t.Errorf("the False positives table holds %v, want the v1 row %q carried first and the new row after it", gotLines, prevLines[0])
+	}
+
+	if len(gotLines) == 2 && !strings.Contains(gotLines[1], fingerprintOf(a)) {
+		t.Errorf("the second False positives row %q is not the finding's new v2 row %s", gotLines[1], fingerprintOf(a))
+	}
+}
+
+// TestFirstSwitchRunMarksLegacyRowsFixed pins behaviour 21: in the first v2
+// run, a previous new row with a v1 fingerprint becomes a fixed row and a
+// fixed Changes line, while the finding is new under its v2 fingerprint.
+func TestFirstSwitchRunMarksLegacyRowsFixed(t *testing.T) {
+	t.Parallel()
+
+	a := vectorFinding("A")
+	v1 := legacyV1Fingerprint("zizmor:obfuscation", ".github/workflows/ci.yml", "contains")
+
+	first := renderReport(t, publish.ReportInput{
+		Result:  fixtureResult(a),
+		Run:     testRun(t, "2026-10-03", "18422000001"),
+		Private: publish.PrivateNone,
+	}).Body
+
+	tamperedBody := tampered(first, "| "+fingerprintOf(a)+" |", "| "+string(v1)+" |")(t)
+
+	previous, err := publish.ParsePreviousReport("2026-10-03-18422000001.md", tamperedBody)
+	if err != nil {
+		t.Fatalf("ParsePreviousReport of the previous report with a v1 row: %v", err)
+	}
+
+	body := renderReport(t, publish.ReportInput{
+		Result:   fixtureResult(a),
+		Run:      testRun(t, testDate, testRunID),
+		Private:  publish.PrivateNone,
+		Previous: &previous,
+	}).Body
+
+	rows := findingsTableOf(t, body)
+
+	newRow := rowHolding(t, rows, 0, fingerprintOf(a))
+	if newRow[3] != "new" {
+		t.Errorf("the finding's v2 row status is %q, want new", newRow[3])
+	}
+
+	fixedRow := rowHolding(t, rows, 0, string(v1))
+	wantFixed := []string{string(v1), sevLow, catConfiguration, "fixed", "—", "—", "—"}
+	if diff := diffCells(wantFixed, fixedRow); diff != "" {
+		t.Errorf("the v1 row mismatch (-want +got):\n%s", diff)
+	}
+
+	changes := sectionText(t, body, "Changes since the last audit")
+	if !strings.Contains(changes, "- "+string(v1)+": fixed") {
+		t.Errorf("the Changes section holds no fixed line for the v1 row %s:\n%s", v1, changes)
+	}
+}
+
+// TestCarriedRowUsesV2 pins behaviour 22 and property 3: a previous open row
+// carried for a finding this run places private keeps its bytes, its still-open
+// Changes line, and shows nothing of this run's sink, scenario, fix or anchor.
+func TestCarriedRowUsesV2(t *testing.T) {
+	t.Parallel()
+
+	a := vectorFinding("A")
+	fp := fingerprintOf(a)
+
+	first := previousReport(t, fixtureResult(a), publish.PrivateNone, "2026-10-03", "18422000001")
+	previousBody, second := renderAndRead(t, publish.ReportInput{
+		Result:   fixtureResult(a),
+		Run:      testRun(t, "2026-10-04", "18422000002"),
+		Private:  publish.PrivateNone,
+		Previous: first,
+	})
+
+	private := a
+	private.Severity = sevMedium
+	private.Sink = "private-sink-marker"
+	private.Scenario = "the private scenario marker 1042"
+	private.Fix = "the private fix marker 1042"
+
+	body := renderReport(t, publish.ReportInput{
+		Result:   fixtureResult(private),
+		Run:      testRun(t, testDate, testRunID),
+		Private:  publish.PrivateHandled,
+		Previous: second,
+	}).Body
+
+	wantRow := rowHolding(t, findingsTableOf(t, previousBody), 0, fp)
+	gotRow := rowHolding(t, findingsTableOf(t, body), 0, fp)
+
+	if diff := diffCells(wantRow, gotRow); diff != "" {
+		t.Errorf("the carried row mismatch (-want +got):\n%s", diff)
+	}
+
+	changes := sectionText(t, body, "Changes since the last audit")
+	if !strings.Contains(changes, "- "+fp+": still open") {
+		t.Errorf("the Changes section holds no still-open line for %s:\n%s", fp, changes)
+	}
+
+	for _, marker := range []string{private.Sink, private.Scenario, private.Fix, a.Anchor} {
+		if strings.Contains(body, marker) {
+			t.Errorf("the report holds %q, text this run added for the private finding", marker)
+		}
+	}
+}
+
+// TestPrivateFindingIsNeverDroppedByAFalsePositive pins behaviour 26 and
+// property 3: a private finding is never dropped by a False positives row,
+// even one holding its plain v2 fingerprint; it stays in PrivateFindings, the
+// report's private line is not none, and no False positives row is added for
+// its dismissal.
+func TestPrivateFindingIsNeverDroppedByAFalsePositive(t *testing.T) {
+	t.Parallel()
+
+	public := vectorFinding("E")
+	public = withDismissal(public, "the public dismissal of the fixture")
+	previous, previousBody := previousWithFalsePositiveOnly(t, public)
+
+	private := vectorFinding("E")
+	private.Severity = sevMedium
+	private.Category = catInjection
+	private.Private = true
+	private.Confirmed = true
+	private.Sink = "private-sink-marker"
+	private.Scenario = "the private scenario marker 1042"
+	private.Fix = "the private fix marker 1042"
+	private.Dismissal = "the private dismissal marker 1042"
+
+	key := testKey(t)
+	result := fixtureResult(private)
+
+	got, err := publish.PrivateFindings(result, key)
+	if err != nil {
+		t.Fatalf("PrivateFindings: %v, want the private finding returned", err)
+	}
+
+	if len(got) != 1 || got[0].Finding != private {
+		t.Fatalf("PrivateFindings = %+v, want the one private finding", got)
+	}
+
+	if got[0].Fingerprint != keyedFingerprintOf(t, key, private) {
+		t.Errorf("PrivateFindings' fingerprint is %q, want the keyed v2 fingerprint %q", got[0].Fingerprint, keyedFingerprintOf(t, key, private))
+	}
+
+	body := renderReport(t, publish.ReportInput{
+		Result:   result,
+		Run:      testRun(t, testDate, testRunID),
+		Private:  publish.PrivateHandled,
+		Previous: previous,
+	}).Body
+
+	if privateLine := sectionText(t, body, "Private findings"); !strings.Contains(privateLine, "private findings: handled privately") {
+		t.Errorf("the Private findings section reads %q, want it not to be none", privateLine)
+	}
+
+	if holdsRow(findingsTableOf(t, body), fingerprintOf(private)) || holdsRow(investigationTableOf(t, body), fingerprintOf(private)) {
+		t.Errorf("a public findings table holds the private finding, want none")
+	}
+
+	prevLines := tableDataLines(t, previousBody, "False positives")
+	gotLines := tableDataLines(t, body, "False positives")
+
+	if len(gotLines) != 1 || gotLines[0] != prevLines[0] {
+		t.Errorf("the False positives table holds %v, want only the previous row %q carried unchanged: no row for the private dismissal", gotLines, prevLines[0])
+	}
+
+	for _, marker := range []string{private.Sink, private.Scenario, private.Fix, private.Dismissal} {
+		if strings.Contains(body, marker) {
+			t.Errorf("the report holds %q, text of the private finding, want none", marker)
+		}
+	}
 }

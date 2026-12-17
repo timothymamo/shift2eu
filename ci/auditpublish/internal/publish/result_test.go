@@ -38,6 +38,7 @@ type docFinding struct {
 	File      string `json:"file"`
 	Line      int    `json:"line"`
 	Sink      string `json:"sink"`
+	Anchor    string `json:"anchor"`
 	Severity  string `json:"severity"`
 	Confirmed bool   `json:"confirmed"`
 	Category  string `json:"category"`
@@ -75,7 +76,7 @@ func docRenderedChecks() []docCheck {
 // no tool, no finding, no dependency and no limit.
 func minimalSpec() docResult {
 	return docResult{
-		Schema:      1,
+		Schema:      2,
 		Commit:      testCommit,
 		ReleaseTag:  testTag,
 		ImageDigest: testDigest,
@@ -91,10 +92,11 @@ func minimalSpec() docResult {
 func oneFinding() docFinding {
 	return docFinding{
 		Check:     "tree-review",
-		Rule:      "G304",
+		Rule:      "g304",
 		File:      "internal/cli/run.go",
 		Line:      12,
 		Sink:      "os.Open",
+		Anchor:    "run",
 		Severity:  sevLow,
 		Confirmed: true,
 		Category:  catHardening,
@@ -177,6 +179,7 @@ func (s docResult) want() publish.Result {
 			File:      f.File,
 			Line:      f.Line,
 			Sink:      f.Sink,
+			Anchor:    f.Anchor,
 			Severity:  f.Severity,
 			Confirmed: f.Confirmed,
 			Category:  f.Category,
@@ -272,13 +275,13 @@ func TestParseResultRefuses(t *testing.T) {
 		},
 		{
 			name: "a second array after the result",
-			doc:  followed(minimalSpec(), `[{"schema":1}]`),
+			doc:  followed(minimalSpec(), `[{"schema":2}]`),
 		},
 
 		// Unknown and duplicate fields.
 		{
 			name: "an unknown top-level field",
-			doc:  edited(minimalSpec(), `"schema":1`, `"schema":1,"summary":"x"`),
+			doc:  edited(minimalSpec(), `"schema":2`, `"schema":2,"summary":"x"`),
 		},
 		{
 			name:  "an unknown field of a finding",
@@ -295,7 +298,7 @@ func TestParseResultRefuses(t *testing.T) {
 		},
 		{
 			name: "a duplicate top-level key",
-			doc:  edited(minimalSpec(), `"schema":1`, `"schema":1,"schema":1`),
+			doc:  edited(minimalSpec(), `"schema":2`, `"schema":2,"schema":2`),
 		},
 		{
 			name:  "a duplicate severity, hiding behind the first",
@@ -331,7 +334,7 @@ func TestParseResultRefuses(t *testing.T) {
 		},
 		{
 			name: "a null number",
-			doc:  edited(minimalSpec(), `"schema":1`, `"schema":null`),
+			doc:  edited(minimalSpec(), `"schema":2`, `"schema":null`),
 		},
 
 		// Invalid UTF-8, in a field a finding carries.
@@ -351,18 +354,23 @@ func TestParseResultRefuses(t *testing.T) {
 
 		// Shapes.
 		{
-			name:  "a schema other than 1",
-			doc:   edited(minimalSpec(), `"schema":1`, `"schema":2`),
+			name:  "the old schema version 1",
+			doc:   edited(minimalSpec(), `"schema":2`, `"schema":1`),
+			field: "schema",
+		},
+		{
+			name:  "a schema other than 2",
+			doc:   edited(minimalSpec(), `"schema":2`, `"schema":3`),
 			field: "schema",
 		},
 		{
 			name:  "a schema of the wrong type",
-			doc:   edited(minimalSpec(), `"schema":1`, `"schema":"1"`),
+			doc:   edited(minimalSpec(), `"schema":2`, `"schema":"2"`),
 			field: "schema",
 		},
 		{
 			name:  "a schema that is not an integer",
-			doc:   edited(minimalSpec(), `"schema":1`, `"schema":1.5`),
+			doc:   edited(minimalSpec(), `"schema":2`, `"schema":2.5`),
 			field: "schema",
 		},
 		{
@@ -495,18 +503,18 @@ func TestParseResultRefuses(t *testing.T) {
 			value: "too-slow",
 		},
 		{
-			name:  "a rule of 81 bytes",
-			doc:   edited(minimalSpec().withFinding(oneFinding()), `"rule":"G304"`, `"rule":"G`+strings.Repeat("a", 80)+`"`),
+			name:  "a tree-review rule of 65 bytes",
+			doc:   edited(minimalSpec().withFinding(oneFinding()), `"rule":"g304"`, `"rule":"`+strings.Repeat("a", 65)+`"`),
 			field: "findings[0].rule",
 		},
 		{
 			name:  "a rule that starts with a dash",
-			doc:   edited(minimalSpec().withFinding(oneFinding()), `"rule":"G304"`, `"rule":"-G304"`),
+			doc:   edited(minimalSpec().withFinding(oneFinding()), `"rule":"g304"`, `"rule":"-g304"`),
 			field: "findings[0].rule",
 		},
 		{
 			name:  "a rule with a space",
-			doc:   edited(minimalSpec().withFinding(oneFinding()), `"rule":"G304"`, `"rule":"G 304"`),
+			doc:   edited(minimalSpec().withFinding(oneFinding()), `"rule":"g304"`, `"rule":"g 304"`),
 			field: "findings[0].rule",
 		},
 		{
@@ -562,6 +570,11 @@ func TestParseResultRefuses(t *testing.T) {
 		{
 			name:  "a sink with a byte the schema does not allow",
 			doc:   edited(minimalSpec().withFinding(oneFinding()), `"sink":"os.Open"`, `"sink":"os.Open;rm"`),
+			field: "findings[0].sink",
+		},
+		{
+			name:  "an empty sink",
+			doc:   edited(minimalSpec().withFinding(oneFinding()), `"sink":"os.Open"`, `"sink":""`),
 			field: "findings[0].sink",
 		},
 		{
@@ -887,7 +900,7 @@ func TestParseResultRefuses(t *testing.T) {
 		},
 		resultCase{
 			name:  "a rule with TAB",
-			doc:   lfOutside(func(s *docResult) { s.Findings[0].Rule = "G304\tG305" }),
+			doc:   lfOutside(func(s *docResult) { s.Findings[0].Rule = "g304\tg305" }),
 			field: "findings[0].rule",
 		},
 		resultCase{
@@ -1036,7 +1049,7 @@ func TestParseResultJSONDepthBound(t *testing.T) {
 
 			nested := strings.Repeat("[", tc.arrays) + "1" + strings.Repeat("]", tc.arrays)
 
-			result, err := publish.ParseResult(edited(minimalSpec(), `"schema":1`, `"schema":`+nested)(t), testCommit)
+			result, err := publish.ParseResult(edited(minimalSpec(), `"schema":2`, `"schema":`+nested)(t), testCommit)
 			if err == nil {
 				t.Fatalf("ParseResult accepted a document nested %d levels deep and returned %+v, want it refused", tc.levels, result)
 			}
@@ -1117,6 +1130,12 @@ func TestParseResultAccepts(t *testing.T) {
 			}),
 		},
 		{
+			name: "a sink with its allowed punctuation",
+			spec: minimalSpec().withFinding(oneFinding()).with(func(s *docResult) {
+				s.Findings[0].Sink = "os.Open(path)"
+			}),
+		},
+		{
 			name: "every printable ASCII character, LF and TAB in a multi-line field",
 			spec: minimalSpec().withFinding(oneFinding()).with(func(s *docResult) {
 				s.Findings[0].Scenario = printableASCII() + "\n\t" + printableASCII()
@@ -1125,10 +1144,11 @@ func TestParseResultAccepts(t *testing.T) {
 		{
 			name: "the caps measured in bytes, at their limit",
 			spec: minimalSpec().withFinding(oneFinding()).with(func(s *docResult) {
-				s.Findings[0].Rule = "G" + strings.Repeat("a", 79)
+				s.Findings[0].Rule = strings.Repeat("a", 64)
 				s.Findings[0].File = strings.Repeat("f", 200)
 				s.Findings[0].Line = 9999999
 				s.Findings[0].Sink = strings.Repeat("s", 120)
+				s.Findings[0].Anchor = strings.Repeat("a", 120)
 				s.Findings[0].Severity = strings.Repeat("s", 16)
 				s.Findings[0].Category = strings.Repeat("c", 32)
 				// 2000 bytes at the cap: a field holds printable ASCII alone,
@@ -1363,6 +1383,328 @@ func TestParseResultAcceptsAtMaxResultBytes(t *testing.T) {
 	}
 }
 
+// TestParseResultSchemaVersion2Only pins that the core reads schema version 2
+// and refuses the old version 1 with the schema rule's own text.
+func TestParseResultSchemaVersion2Only(t *testing.T) {
+	t.Parallel()
+
+	if _, err := publish.ParseResult(minimalSpec().json(t), testCommit); err != nil {
+		t.Fatalf("ParseResult of a schema 2 result: %v, want it accepted", err)
+	}
+
+	old := edited(minimalSpec(), `"schema":2`, `"schema":1`)(t)
+
+	result, err := publish.ParseResult(old, testCommit)
+	if err == nil {
+		t.Fatalf("ParseResult accepted schema version 1 and returned %+v, want an error wrapping ErrResultInvalid", result)
+	}
+
+	if !errors.Is(err, publish.ErrResultInvalid) {
+		t.Errorf("ParseResult of schema version 1: error %v does not wrap ErrResultInvalid", err)
+	}
+
+	if msg := err.Error(); !strings.Contains(msg, "schema") || !strings.Contains(msg, "not schema version 2") {
+		t.Errorf("ParseResult of schema version 1: error %q does not hold schema and not schema version 2", msg)
+	}
+
+	if summary := publish.OutcomeOf(err).Summary(); !strings.Contains(summary, "the result does not match the schema") {
+		t.Errorf("ParseResult of schema version 1: summary %q does not name CheckResultSchema's phrase", summary)
+	}
+}
+
+// TestParseResultAnchor pins the anchor field's shape: empty or the named
+// unit's path, 1 to 120 bytes, refused with findings[0].anchor when absent,
+// null, another type, or outside the pattern.
+func TestParseResultAnchor(t *testing.T) {
+	t.Parallel()
+
+	for _, anchor := range []string{
+		"",
+		"jobs.release-tag-rule",
+		"Type.Method",
+		"internal/cli/run.go",
+		"_x",
+		strings.Repeat("a", 120),
+	} {
+		t.Run("accepted "+anchor, func(t *testing.T) {
+			t.Parallel()
+
+			spec := minimalSpec().withFinding(oneFinding())
+			spec.Findings[0].Anchor = anchor
+
+			got, err := publish.ParseResult(spec.json(t), testCommit)
+			if err != nil {
+				t.Fatalf("ParseResult refused the anchor %q: %v, want it accepted", anchor, err)
+			}
+
+			if got.Findings[0].Anchor != anchor {
+				t.Errorf("ParseResult read the anchor %q, want %q", got.Findings[0].Anchor, anchor)
+			}
+		})
+	}
+
+	setAnchor := func(anchor string) func(*testing.T) []byte {
+		return func(t *testing.T) []byte {
+			t.Helper()
+
+			spec := minimalSpec().withFinding(oneFinding())
+			spec.Findings[0].Anchor = anchor
+
+			return spec.json(t)
+		}
+	}
+
+	refused := []struct {
+		name  string
+		doc   func(*testing.T) []byte
+		field string
+		text  string
+	}{
+		{
+			name:  "a missing anchor",
+			doc:   edited(minimalSpec().withFinding(oneFinding()), `,"anchor":"run"`, ``),
+			field: "findings[0]",
+			text:  "the field anchor is missing",
+		},
+		{
+			name:  "a null anchor",
+			doc:   edited(minimalSpec().withFinding(oneFinding()), `"anchor":"run"`, `"anchor":null`),
+			field: "findings[0].anchor",
+			text:  "not a string",
+		},
+		{
+			name:  "a numeric anchor",
+			doc:   edited(minimalSpec().withFinding(oneFinding()), `"anchor":"run"`, `"anchor":1`),
+			field: "findings[0].anchor",
+			text:  "not a string",
+		},
+		{name: "an anchor starting with a dash", doc: setAnchor("-x"), field: "findings[0].anchor", text: "not an anchor"},
+		{name: "an anchor starting with a dot", doc: setAnchor(".x"), field: "findings[0].anchor", text: "not an anchor"},
+		{name: "an anchor with parentheses", doc: setAnchor("run()"), field: "findings[0].anchor", text: "not an anchor"},
+		{name: "an anchor with a space", doc: setAnchor("a b"), field: "findings[0].anchor", text: "not an anchor"},
+		{name: "an anchor with a colon", doc: setAnchor("jobs:x"), field: "findings[0].anchor", text: "not an anchor"},
+		{name: "an anchor of 121 bytes", doc: setAnchor(strings.Repeat("a", 121)), field: "findings[0].anchor"},
+		{name: "a non-ASCII anchor", doc: setAnchor("é"), field: "findings[0].anchor"},
+	}
+
+	for _, tc := range refused {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			result, err := publish.ParseResult(tc.doc(t), testCommit)
+			if err == nil {
+				t.Fatalf("ParseResult accepted the bad anchor and returned %+v, want an error wrapping ErrResultInvalid", result)
+			}
+
+			if !errors.Is(err, publish.ErrResultInvalid) {
+				t.Errorf("ParseResult: error %v does not wrap ErrResultInvalid", err)
+			}
+
+			if !strings.Contains(err.Error(), tc.field) {
+				t.Errorf("ParseResult: error %q does not name %q", err.Error(), tc.field)
+			}
+
+			if tc.text != "" && !strings.Contains(err.Error(), tc.text) {
+				t.Errorf("ParseResult: error %q does not state %q", err.Error(), tc.text)
+			}
+
+			if summary := publish.OutcomeOf(err).Summary(); !strings.Contains(summary, "the result does not match the schema") {
+				t.Errorf("ParseResult: summary %q does not name CheckResultSchema's phrase", summary)
+			}
+		})
+	}
+}
+
+// docWithCheckRule returns a valid result document whose one finding is of
+// check with rule.
+func docWithCheckRule(t *testing.T, check, rule string) []byte {
+	t.Helper()
+
+	spec := minimalSpec().withFinding(oneFinding())
+	spec.Findings[0].Check = check
+	spec.Findings[0].Rule = rule
+	spec.Findings[0].Anchor = ""
+
+	if check == "history-secrets" {
+		spec.Findings[0].File = testCommit
+	}
+
+	return spec.json(t)
+}
+
+// TestParseResultRuleShapesPerCheck pins the rule's accepted shape for every
+// check: a tool's own id under its tool's name for the tool checks, an
+// advisory id for the three advisory checks, and a lowercase kebab slug for
+// the checks the model judges. A rule outside its check's shape is refused with
+// findings[0].rule and names neither the offending value nor another check's
+// rule.
+func TestParseResultRuleShapesPerCheck(t *testing.T) {
+	t.Parallel()
+
+	type ruleRow struct {
+		name   string
+		check  string
+		rule   string
+		accept bool
+	}
+
+	var cases []ruleRow
+
+	add := func(check, rule string, accept bool) {
+		cases = append(cases, ruleRow{name: check + " " + rule, check: check, rule: rule, accept: accept})
+	}
+
+	tooLongWorkflow := "zizmor:" + strings.Repeat("a", 75)
+	for _, rule := range []string{"zizmor:obfuscation", "actionlint:syntax-check"} {
+		add("workflows", rule, true)
+	}
+
+	for _, rule := range []string{"obfuscation", "zizmor:Obfuscation", "zizmor:obfuscation hit", "zizmor:a--b", "zizmor:", "scorecard:Maintained", "gitleaks:x", tooLongWorkflow} {
+		add("workflows", rule, false)
+	}
+
+	for _, rule := range []string{"scorecard:Maintained", "scorecard:CII-Best-Practices"} {
+		add("scorecard", rule, true)
+	}
+
+	for _, rule := range []string{"scorecard:maintained", "scorecard:Made-Up", "Maintained", "zizmor:obfuscation"} {
+		add("scorecard", rule, false)
+	}
+
+	add("scorecard-admin", "scorecard:Branch-Protection", true)
+
+	for _, check := range []string{"dependencies", "binary-vulnerabilities", "image-scan"} {
+		for _, rule := range []string{"GO-2026-1234", "CVE-2025-12345", "GHSA-2c3m-4p5q-6r7v"} {
+			add(check, rule, true)
+		}
+
+		for _, rule := range []string{"GO-2026-123", "go-2026-1234", "GHSA-aaaa-bbbb-cccc", "G304"} {
+			add(check, rule, false)
+		}
+	}
+
+	add("history-secrets", "gitleaks:generic-api-key", true)
+	for _, rule := range []string{"generic-api-key", "gitleaks:Generic"} {
+		add("history-secrets", rule, false)
+	}
+
+	for _, check := range []string{
+		"release-integrity", "image-pull", "image-runtime", "hostile-inventories",
+		"fuzzing", "supply-chain", "tree-review", "agent-surface",
+	} {
+		for _, rule := range []string{"unbounded-read", "g304", strings.Repeat("a", 64)} {
+			add(check, rule, true)
+		}
+
+		for _, rule := range []string{"G304", "unbounded_read", "zizmor:obfuscation", "-x", "a--b", strings.Repeat("a", 65)} {
+			add(check, rule, false)
+		}
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			result, err := publish.ParseResult(docWithCheckRule(t, tc.check, tc.rule), testCommit)
+
+			if tc.accept {
+				if err != nil {
+					t.Fatalf("ParseResult refused %s's rule %q: %v, want it accepted", tc.check, tc.rule, err)
+				}
+
+				if got := result.Findings[0].Rule; got != tc.rule {
+					t.Errorf("ParseResult read the rule %q, want %q", got, tc.rule)
+				}
+
+				return
+			}
+
+			if err == nil {
+				t.Fatalf("ParseResult accepted %s's bad rule %q and returned %+v, want an error wrapping ErrResultInvalid", tc.check, tc.rule, result)
+			}
+
+			if !errors.Is(err, publish.ErrResultInvalid) {
+				t.Errorf("ParseResult of %s's bad rule: error %v does not wrap ErrResultInvalid", tc.check, err)
+			}
+
+			if !strings.Contains(err.Error(), "findings[0].rule") {
+				t.Errorf("ParseResult of %s's bad rule: error %q does not name findings[0].rule", tc.check, err.Error())
+			}
+
+			if !strings.Contains(err.Error(), "not a rule of its check") {
+				t.Errorf("ParseResult of %s's bad rule: error %q does not state not a rule of its check", tc.check, err.Error())
+			}
+
+			if strings.Contains(err.Error(), tc.rule) {
+				t.Errorf("ParseResult of %s's bad rule: error %q echoes the refused value %q", tc.check, err.Error(), tc.rule)
+			}
+
+			if summary := publish.OutcomeOf(err).Summary(); !strings.Contains(summary, "the result does not match the schema") {
+				t.Errorf("ParseResult of %s's bad rule: summary %q does not name CheckResultSchema's phrase", tc.check, summary)
+			}
+		})
+	}
+}
+
+// TestRenderReportValidatesRuleAndAnchor pins that RenderReport runs the same
+// rule and anchor validation ParseResult runs over a hand-built Result.
+func TestRenderReportValidatesRuleAndAnchor(t *testing.T) {
+	t.Parallel()
+
+	base := publish.Finding{
+		Check: "tree-review", Rule: "g304", File: "internal/cli/run.go", Line: 12,
+		Sink: "os.Open", Anchor: "run", Severity: sevLow, Confirmed: true,
+		Category: catHardening, Scenario: "a scenario", Fix: "a fix",
+	}
+
+	badRule := base
+	badRule.Rule = "G304"
+
+	badAnchor := base
+	badAnchor.Anchor = "-x"
+
+	globalBadAnchor := base
+	globalBadAnchor.Check = "scorecard"
+	globalBadAnchor.Rule = "scorecard:Maintained"
+	globalBadAnchor.Anchor = "-x"
+
+	for _, tc := range []struct {
+		name    string
+		finding publish.Finding
+		field   string
+		text    string
+	}{
+		{"a rule outside its check's shape", badRule, "findings[0].rule", "not a rule of its check"},
+		{"an anchor outside its shape", badAnchor, "findings[0].anchor", "not an anchor"},
+		{"a global check's anchor is still validated", globalBadAnchor, "findings[0].anchor", "not an anchor"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			rendered, err := publish.RenderReport(publish.ReportInput{
+				Result:  fixtureResult(tc.finding),
+				Run:     testRun(t, testDate, testRunID),
+				Private: publish.PrivateNone,
+			})
+			if err == nil {
+				t.Fatalf("RenderReport returned %q, want a refusal", rendered.Body)
+			}
+
+			if !errors.Is(err, publish.ErrResultInvalid) {
+				t.Errorf("RenderReport: error %v does not wrap ErrResultInvalid", err)
+			}
+
+			if !strings.Contains(err.Error(), tc.field) || !strings.Contains(err.Error(), tc.text) {
+				t.Errorf("RenderReport: error %q does not name %q and %q", err.Error(), tc.field, tc.text)
+			}
+
+			if summary := publish.OutcomeOf(err).Summary(); !strings.Contains(summary, "the result does not match the schema") {
+				t.Errorf("RenderReport: summary %q does not name CheckResultSchema's phrase", summary)
+			}
+		})
+	}
+}
+
 // TestSchemaConstants pins the values the schema and the scan are stated in:
 // a wrong cap or limit would pass every other test in this package.
 func TestSchemaConstants(t *testing.T) {
@@ -1373,7 +1715,7 @@ func TestSchemaConstants(t *testing.T) {
 		got  float64
 		want float64
 	}{
-		{"SchemaVersion", float64(publish.SchemaVersion), 1},
+		{"SchemaVersion", float64(publish.SchemaVersion), 2},
 		{"MaxResultBytes is 4 MiB", float64(publish.MaxResultBytes), 4 * 1024 * 1024},
 		{"FindingLimit", float64(publish.FindingLimit), 100},
 	}

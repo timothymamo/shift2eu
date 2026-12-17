@@ -15,13 +15,94 @@ import (
 // fingerprintPrefix is the versioned prefix of a fingerprint's digest input.
 // The ADR writes it once; the tests build the input from it rather than from an
 // implementation's output.
-const fingerprintPrefix = "shift2eu-audit-fingerprint/v1"
+const fingerprintPrefix = "shift2eu-audit-fingerprint/v2"
 
-// fingerprintInput is the ADR's digest input: the versioned prefix, then the
-// rule, the file and the sink, each after the NUL byte that ends the field
-// before it.
-func fingerprintInput(rule, file, sink string) []byte {
-	return []byte(fingerprintPrefix + "\x00" + rule + "\x00" + file + "\x00" + sink)
+// legacyFingerprintPrefix is the version-1 prefix: no v2 fingerprint may equal
+// a digest under it.
+const legacyFingerprintPrefix = "shift2eu-audit-fingerprint/v1"
+
+// globalFingerprintChecks are the five checks whose file and anchor leave the
+// v2 input (ADR 0040, amendment of issue #1042).
+var globalFingerprintChecks = map[string]bool{
+	"scorecard":              true,
+	"scorecard-admin":        true,
+	"dependencies":           true,
+	"binary-vulnerabilities": true,
+	"image-scan":             true,
+}
+
+// fingerprintInput is the ADR's v2 digest input: the versioned prefix, then the
+// check, the rule, the file and the anchor, each after a NUL byte. The five
+// global checks leave the file and anchor empty.
+func fingerprintInput(check, rule, file, anchor string) []byte {
+	if globalFingerprintChecks[check] {
+		file, anchor = "", ""
+	}
+
+	return []byte(fingerprintPrefix + "\x00" + check + "\x00" + rule + "\x00" + file + "\x00" + anchor)
+}
+
+// legacyFingerprintInput is the v1 digest input for a rule, file and sink.
+func legacyFingerprintInput(rule, file, sink string) []byte {
+	return []byte(legacyFingerprintPrefix + "\x00" + rule + "\x00" + file + "\x00" + sink)
+}
+
+// legacyV1Fingerprint returns the v1 plain fingerprint of a rule, file and
+// sink: the digest a False positives row of an earlier report holds.
+func legacyV1Fingerprint(rule, file, sink string) publish.Fingerprint {
+	sum := sha256.Sum256(legacyFingerprintInput(rule, file, sink))
+
+	return publish.Fingerprint("fp-" + hex.EncodeToString(sum[:6]))
+}
+
+// vectorFinding returns the finding of one of the spec's test vectors A-E.
+func vectorFinding(letter string) publish.Finding {
+	switch letter {
+	case "A":
+		return publish.Finding{
+			Check: "workflows", Rule: "zizmor:obfuscation",
+			File: ".github/workflows/ci.yml", Line: 505, Sink: "contains",
+			Anchor: "jobs.release-tag-rule", Severity: sevLow, Confirmed: true,
+			Category: catConfiguration, Scenario: "x", Fix: "a fix",
+		}
+	case "B":
+		return publish.Finding{
+			Check: "workflows", Rule: "zizmor:dangerous-triggers",
+			File: ".github/workflows/audit-paths.yml", Line: 12, Sink: "on",
+			Anchor: "", Severity: sevLow, Confirmed: true,
+			Category: catConfiguration, Scenario: "x", Fix: "a fix",
+		}
+	case "C":
+		return publish.Finding{
+			Check: "scorecard", Rule: "scorecard:Maintained",
+			File: "README.md", Line: 0, Sink: "score",
+			Anchor: "", Severity: sevInformational, Confirmed: true,
+			Category: catHardening, Scenario: "x", Fix: "a fix",
+		}
+	case "D":
+		return publish.Finding{
+			Check: "dependencies", Rule: "GO-2026-1234",
+			File: "go.mod", Line: 0, Sink: "module",
+			Anchor: "", Severity: sevLow, Confirmed: true,
+			Category: catDependency, Scenario: "x", Fix: "a fix",
+		}
+	default:
+		return publish.Finding{
+			Check: "tree-review", Rule: "unbounded-read",
+			File: "internal/cli/run.go", Line: 0, Sink: "os.Open",
+			Anchor: "run", Severity: sevLow, Confirmed: true,
+			Category: catHardening, Scenario: "x", Fix: "a fix",
+		}
+	}
+}
+
+// vectorFingerprints are the plain fingerprints of the spec's vectors A-E.
+var vectorFingerprints = map[string]publish.Fingerprint{
+	"A": "fp-1a8b7e66e087",
+	"B": "fp-f5514089aa6b",
+	"C": "fp-2fe0c5968ff1",
+	"D": "fp-5f552e10aa39",
+	"E": "fp-3b6cdc2ca9b2",
 }
 
 // testKeyBytes is an invented key of the runbook's minimum length: the bytes of
@@ -40,126 +121,228 @@ func testKey(t *testing.T) publish.FingerprintKey {
 	return key
 }
 
-// TestPlainFingerprintIsTheFirstSixBytesOfTheDigest pins the fingerprint's
-// shape and its input: fp- and the first six bytes of SHA-256 over the ADR's
-// versioned, NUL-separated input, computed here from that input and never
-// copied from an implementation.
+// TestPlainFingerprintIsTheFirstSixBytesOfTheDigest pins the v2 digest input and
+// the spec's test vectors A-E: fp- and the first six bytes of SHA-256 over
+// "shift2eu-audit-fingerprint/v2", NUL, check, NUL, rule, NUL, file, NUL,
+// anchor, with file and anchor empty for the five global checks.
 func TestPlainFingerprintIsTheFirstSixBytesOfTheDigest(t *testing.T) {
 	t.Parallel()
 
-	tests := []struct {
-		name       string
-		rule, file string
-		sink       string
-	}{
-		{
-			name: "a workflow rule",
-			rule: "zizmor:template-injection",
-			file: ".github/workflows/ci.yml",
-			sink: "run",
-		},
-		{
-			name: "a dependency rule",
-			rule: "GO-2026-1234",
-			file: "go.mod",
-			sink: "net/http.(*Client).Do",
-		},
-		{
-			name: "a release artifact",
-			rule: "checksums-mismatch",
-			file: "shift2eu_0.1.0_linux_amd64.tar.gz",
-			sink: "checksums.txt",
-		},
-		{
-			name: "a history secret names the commit",
-			rule: "gitleaks:generic-api-key",
-			file: testCommit,
-			sink: "history",
-		},
-		{
-			name: "a sink with a bracket and a star",
-			rule: "G304",
-			file: "internal/cli/run.go",
-			sink: "os.Open([*]string)",
-		},
-	}
-
 	shape := regexp.MustCompile(`^fp-[0-9a-f]{12}$`)
 
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, letter := range []string{"A", "B", "C", "D", "E"} {
+		t.Run("vector "+letter, func(t *testing.T) {
 			t.Parallel()
 
-			sum := sha256.Sum256(fingerprintInput(tc.rule, tc.file, tc.sink))
-			want := publish.Fingerprint("fp-" + hex.EncodeToString(sum[:6]))
+			f := vectorFinding(letter)
+			want := vectorFingerprints[letter]
 
-			got := publish.PlainFingerprint(tc.rule, tc.file, tc.sink)
+			sum := sha256.Sum256(fingerprintInput(f.Check, f.Rule, f.File, f.Anchor))
+			computed := publish.Fingerprint("fp-" + hex.EncodeToString(sum[:6]))
+
+			got := publish.PlainFingerprint(f)
 			if got != want {
-				t.Errorf("PlainFingerprint(%q, %q, %q) = %q, want %q: fp- and the first six bytes of SHA-256 over the ADR's input",
-					tc.rule, tc.file, tc.sink, got, want)
+				t.Errorf("PlainFingerprint(vector %s) = %q, want %q", letter, got, want)
+			}
+
+			if got != computed {
+				t.Errorf("PlainFingerprint(vector %s) = %q, want %q: fp- and the first six bytes of SHA-256 over the v2 input", letter, got, computed)
 			}
 
 			if !shape.MatchString(string(got)) {
-				t.Errorf("PlainFingerprint(%q, %q, %q) = %q, want fp- and 12 lowercase hex characters",
-					tc.rule, tc.file, tc.sink, got)
+				t.Errorf("PlainFingerprint(vector %s) = %q, want fp- and 12 lowercase hex characters", letter, got)
 			}
 		})
 	}
 }
 
-// TestFingerprintInputSeparatesItsFields pins the NUL separator: two findings
-// whose concatenated fields are one string keep two fingerprints, so nobody can
-// move a rule boundary and land on another finding's fingerprint.
-func TestFingerprintInputSeparatesItsFields(t *testing.T) {
+// TestFingerprintStableUnderRewording pins security property 1: no field but
+// the check, rule, file and anchor is an input of either digest, so a finding
+// keeps its fingerprint when the prose, sink, line, severity or placement
+// changes.
+func TestFingerprintStableUnderRewording(t *testing.T) {
 	t.Parallel()
 
-	if a, b := publish.PlainFingerprint("a", "b", "c"), publish.PlainFingerprint("ab", "", "c"); a == b {
-		t.Errorf("PlainFingerprint(\"a\", \"b\", \"c\") and PlainFingerprint(\"ab\", \"\", \"c\") are both %q, want different fingerprints: the fields are NUL-separated", a)
+	base := vectorFinding("A")
+	wantPlain := publish.PlainFingerprint(base)
+
+	key := testKey(t)
+	wantKeyed, err := publish.KeyedFingerprint(key, base)
+	if err != nil {
+		t.Fatalf("KeyedFingerprint: %v", err)
 	}
 
-	if a, b := publish.PlainFingerprint("ab", "c", "d"), publish.PlainFingerprint("a", "bc", "d"); a == b {
-		t.Errorf("PlainFingerprint(\"ab\", \"c\", \"d\") and PlainFingerprint(\"a\", \"bc\", \"d\") are both %q, want different fingerprints: the fields are NUL-separated", a)
+	reworded := base
+	reworded.Sink = "contains()"
+	reworded.Line = 514
+	reworded.Scenario = "y"
+	reworded.Severity = sevInformational
+	reworded.Dismissal = "a dismissal"
+	reworded.Private = !base.Private
+	reworded.Evidence = "other evidence"
+	reworded.Fix = "other fix"
+
+	if got := publish.PlainFingerprint(reworded); got != wantPlain {
+		t.Errorf("PlainFingerprint of the reworded finding = %q, want %q: only check, rule, file and anchor are inputs", got, wantPlain)
+	}
+
+	if got, err := publish.KeyedFingerprint(key, reworded); err != nil {
+		t.Fatalf("KeyedFingerprint of the reworded finding: %v", err)
+	} else if got != wantKeyed {
+		t.Errorf("KeyedFingerprint of the reworded finding = %q, want %q: the same four parts must keep the keyed digest", got, wantKeyed)
 	}
 }
 
-// TestKeyedFingerprintIsHMAC pins that a private finding's fingerprint is
-// HMAC-SHA-256 with the key's bytes over the same input, that it differs from
-// the plain one, and that the whole key is used: a longer key gives another
-// fingerprint, so truncating the secret cannot pass for it.
+// TestFingerprintEveryPartCounts pins security property 1: the check, the rule,
+// the file and the anchor each enter the digest, so changing any one of them
+// gives another fingerprint.
+func TestFingerprintEveryPartCounts(t *testing.T) {
+	t.Parallel()
+
+	base := vectorFinding("A")
+	baseFingerprint := publish.PlainFingerprint(base)
+
+	changed := map[string]publish.Finding{
+		"only the check":  func() publish.Finding { f := base; f.Check = "supply-chain"; return f }(),
+		"only the rule":   func() publish.Finding { f := base; f.Rule = "zizmor:template-injection"; return f }(),
+		"only the file":   func() publish.Finding { f := base; f.File = ".github/workflows/release.yml"; return f }(),
+		"only the anchor": func() publish.Finding { f := base; f.Anchor = "jobs.other"; return f }(),
+	}
+
+	seen := map[publish.Fingerprint]string{baseFingerprint: "the base finding"}
+
+	for name, f := range changed {
+		got := publish.PlainFingerprint(f)
+
+		if got == baseFingerprint {
+			t.Errorf("%s gives the same fingerprint %q as the base finding: every part is an input", name, got)
+		}
+
+		if other, dup := seen[got]; dup {
+			t.Errorf("%s and %s both give %q, want different fingerprints: every part is an input", name, other, got)
+		}
+
+		seen[got] = name
+	}
+}
+
+// TestFingerprintGlobalChecksIgnoreFileAndAnchor pins the five global checks:
+// their fingerprint is the check and rule alone, so the file the model cites
+// and its anchor make no difference. A non-global check keeps both in its
+// input.
+func TestFingerprintGlobalChecksIgnoreFileAndAnchor(t *testing.T) {
+	t.Parallel()
+
+	globals := []struct {
+		check, rule string
+	}{
+		{"scorecard", "scorecard:Maintained"},
+		{"scorecard-admin", "scorecard:Branch-Protection"},
+		{"dependencies", "GO-2026-1234"},
+		{"binary-vulnerabilities", "GO-2026-1234"},
+		{"image-scan", "CVE-2025-12345"},
+	}
+
+	for _, g := range globals {
+		t.Run(g.check, func(t *testing.T) {
+			t.Parallel()
+
+			first := publish.Finding{Check: g.check, Rule: g.rule, File: "README.md", Anchor: ""}
+			second := publish.Finding{Check: g.check, Rule: g.rule, File: "SECURITY.md", Anchor: "x"}
+
+			if a, b := publish.PlainFingerprint(first), publish.PlainFingerprint(second); a != b {
+				t.Errorf("PlainFingerprint of %s = %q with README.md and %q with SECURITY.md and anchor x, want one fingerprint: a global check ignores file and anchor", g.check, a, b)
+			}
+		})
+	}
+
+	if got := publish.PlainFingerprint(vectorFinding("C")); got != vectorFingerprints["C"] {
+		t.Errorf("PlainFingerprint(vector C) = %q, want %q", got, vectorFingerprints["C"])
+	}
+
+	first := vectorFinding("A")
+	second := first
+	second.File = "README.md"
+	second.Anchor = "x"
+
+	if a, b := publish.PlainFingerprint(first), publish.PlainFingerprint(second); a == b {
+		t.Errorf("workflows gives the same fingerprint %q with another file and anchor, want different: only the five global checks ignore them", a)
+	}
+}
+
+// TestFingerprintInputIsNULSeparated pins the NUL separators: concatenating
+// the parts differently cannot land on another finding's fingerprint.
+func TestFingerprintInputIsNULSeparated(t *testing.T) {
+	t.Parallel()
+
+	first := publish.Finding{Check: "tree-review", Rule: "ab", File: "c", Anchor: "d"}
+	second := publish.Finding{Check: "tree-review", Rule: "a", File: "bc", Anchor: "d"}
+	third := publish.Finding{Check: "tree-review", Rule: "a", File: "b", Anchor: "cd"}
+
+	if a, b := publish.PlainFingerprint(first), publish.PlainFingerprint(second); a == b {
+		t.Errorf("rule ab, file c, anchor d and rule a, file bc, anchor d are both %q, want different fingerprints: the parts are NUL-separated", a)
+	}
+
+	if a, b := publish.PlainFingerprint(second), publish.PlainFingerprint(third); a == b {
+		t.Errorf("rule a, file bc, anchor d and rule a, file b, anchor cd are both %q, want different fingerprints: the parts are NUL-separated", a)
+	}
+}
+
+// TestFingerprintV1IsNotV2 pins property 4: the version prefix moves to v2, so
+// a v1 digest never equals a v2 one.
+func TestFingerprintV1IsNotV2(t *testing.T) {
+	t.Parallel()
+
+	e := vectorFinding("E")
+	legacySum := sha256.Sum256(legacyFingerprintInput("unbounded-read", "internal/cli/run.go", "run"))
+	legacy := publish.Fingerprint("fp-" + hex.EncodeToString(legacySum[:6]))
+
+	if got := publish.PlainFingerprint(e); got == legacy {
+		t.Errorf("PlainFingerprint(vector E) = %q, the v1 digest: the input is versioned v2", got)
+	}
+
+	for _, letter := range []string{"A", "B", "C", "D", "E"} {
+		f := vectorFinding(letter)
+
+		legacyV1Sum := sha256.Sum256([]byte(legacyFingerprintPrefix + "\x00" + f.Check + "\x00" + f.Rule + "\x00" + f.File + "\x00" + f.Anchor))
+		legacyV1 := publish.Fingerprint("fp-" + hex.EncodeToString(legacyV1Sum[:6]))
+
+		if got := publish.PlainFingerprint(f); got == legacyV1 {
+			t.Errorf("PlainFingerprint(vector %s) = %q, a digest under the v1 prefix: the prefix is v2", letter, got)
+		}
+	}
+}
+
+// TestKeyedFingerprintIsHMAC pins property 3: a private finding's fingerprint is
+// HMAC-SHA-256 with the key's bytes over the same v2 input, differs from the
+// plain one, is stable, and ignores file and anchor for the global checks too.
 func TestKeyedFingerprintIsHMAC(t *testing.T) {
 	t.Parallel()
 
-	const (
-		rule = "gitleaks:generic-api-key"
-		file = testCommit
-		sink = "history"
-	)
-
 	key := testKey(t)
+	a := vectorFinding("A")
 
 	mac := hmac.New(sha256.New, []byte(testKeyBytes))
-	mac.Write(fingerprintInput(rule, file, sink))
+	mac.Write(fingerprintInput(a.Check, a.Rule, a.File, a.Anchor))
 
 	want := publish.Fingerprint("fp-" + hex.EncodeToString(mac.Sum(nil)[:6]))
 
-	got, err := publish.KeyedFingerprint(key, rule, file, sink)
+	got, err := publish.KeyedFingerprint(key, a)
 	if err != nil {
-		t.Fatalf("KeyedFingerprint(key, %q, %q, %q): %v", rule, file, sink, err)
+		t.Fatalf("KeyedFingerprint(key, vector A): %v", err)
 	}
 
 	if got != want {
-		t.Errorf("KeyedFingerprint(key, %q, %q, %q) = %q, want %q: fp- and the first six bytes of HMAC-SHA-256 with the key",
-			rule, file, sink, got, want)
+		t.Errorf("KeyedFingerprint(key, vector A) = %q, want %q: fp- and the first six bytes of HMAC-SHA-256 over the v2 input", got, want)
 	}
 
-	if got == publish.PlainFingerprint(rule, file, sink) {
-		t.Errorf("KeyedFingerprint(key, %q, %q, %q) = %q, the plain fingerprint: a private finding's fingerprint must not be testable without the key",
-			rule, file, sink, got)
+	if got == publish.PlainFingerprint(a) {
+		t.Errorf("KeyedFingerprint(key, vector A) = %q, the plain fingerprint: a private finding's fingerprint must not be testable without the key", got)
 	}
 
-	again, err := publish.KeyedFingerprint(key, rule, file, sink)
+	again, err := publish.KeyedFingerprint(key, a)
 	if err != nil {
-		t.Fatalf("KeyedFingerprint(key, %q, %q, %q) a second time: %v", rule, file, sink, err)
+		t.Fatalf("KeyedFingerprint(key, vector A) a second time: %v", err)
 	}
 
 	if again != got {
@@ -171,7 +354,7 @@ func TestKeyedFingerprintIsHMAC(t *testing.T) {
 		t.Fatalf("NewFingerprintKey over %d bytes: %v", len(testKeyBytes+"-and-more"), err)
 	}
 
-	extended, err := publish.KeyedFingerprint(longer, rule, file, sink)
+	extended, err := publish.KeyedFingerprint(longer, a)
 	if err != nil {
 		t.Fatalf("KeyedFingerprint with the longer key: %v", err)
 	}
@@ -179,16 +362,32 @@ func TestKeyedFingerprintIsHMAC(t *testing.T) {
 	if extended == got {
 		t.Errorf("a key with extra bytes on the end gives the same fingerprint %q, want another: the whole key is the HMAC's key", extended)
 	}
+
+	c := vectorFinding("C")
+	cReworded := c
+	cReworded.File = "SECURITY.md"
+	cReworded.Anchor = "x"
+
+	keyedC, err := publish.KeyedFingerprint(key, c)
+	if err != nil {
+		t.Fatalf("KeyedFingerprint(key, vector C): %v", err)
+	}
+
+	if keyedC2, err := publish.KeyedFingerprint(key, cReworded); err != nil {
+		t.Fatalf("KeyedFingerprint(key, reworded vector C): %v", err)
+	} else if keyedC2 != keyedC {
+		t.Errorf("KeyedFingerprint of scorecard = %q and with another file and anchor = %q, want one: a global check ignores them under the key too", keyedC, keyedC2)
+	}
 }
 
 // TestKeyedFingerprintRefusesAKeyThatWasNeverSet pins that the keyed
 // fingerprint fails closed: the zero FingerprintKey is an HMAC under an empty
-// key, a fingerprint anyone can compute for a guessed rule, file and sink, so it
-// is refused as a configuration error and no fingerprint comes back.
+// key, so it is refused as a configuration error and no fingerprint comes back.
 func TestKeyedFingerprintRefusesAKeyThatWasNeverSet(t *testing.T) {
 	t.Parallel()
 
-	got, err := publish.KeyedFingerprint(publish.FingerprintKey{}, "G304", "internal/cli/run.go", "os.Open")
+	f := vectorFinding("E")
+	got, err := publish.KeyedFingerprint(publish.FingerprintKey{}, f)
 	if err == nil {
 		t.Fatalf("KeyedFingerprint with a key that was never set returned %q, want an error wrapping ErrConfig", got)
 	}
@@ -210,6 +409,8 @@ func TestKeyedFingerprintRefusesAKeyThatWasNeverSet(t *testing.T) {
 // are, refused below 32 bytes as a configuration error.
 func TestNewFingerprintKey(t *testing.T) {
 	t.Parallel()
+
+	f := publish.Finding{Check: "tree-review", Rule: "r", File: "f", Anchor: "s"}
 
 	tests := []struct {
 		name    string
@@ -246,10 +447,10 @@ func TestNewFingerprintKey(t *testing.T) {
 				// The key holds the secret's bytes as they are: the fingerprint
 				// of a fixed input matches HMAC over those very bytes.
 				mac := hmac.New(sha256.New, secret)
-				mac.Write(fingerprintInput("r", "f", "s"))
+				mac.Write(fingerprintInput(f.Check, f.Rule, f.File, f.Anchor))
 				want := publish.Fingerprint("fp-" + hex.EncodeToString(mac.Sum(nil)[:6]))
 
-				if got, err := publish.KeyedFingerprint(key, "r", "f", "s"); err != nil {
+				if got, err := publish.KeyedFingerprint(key, f); err != nil {
 					t.Errorf("KeyedFingerprint over a %d-byte secret: %v", tc.length, err)
 				} else if got != want {
 					t.Errorf("KeyedFingerprint over a %d-byte secret = %q, want %q: the key is the secret's bytes unchanged", tc.length, got, want)
@@ -268,30 +469,5 @@ func TestNewFingerprintKey(t *testing.T) {
 				t.Errorf("NewFingerprintKey over %d bytes: error %q names the secret's bytes, want a field and a rule only", tc.length, msg)
 			}
 		})
-	}
-}
-
-// TestFingerprintIsStableForTheSameInput pins that the plain fingerprint is a
-// function of rule, file and sink alone: the same three values give the same
-// fingerprint in every call, and a change in any one of them gives another.
-func TestFingerprintIsStableForTheSameInput(t *testing.T) {
-	t.Parallel()
-
-	base := publish.PlainFingerprint("G304", "internal/cli/run.go", "os.Open")
-
-	if again := publish.PlainFingerprint("G304", "internal/cli/run.go", "os.Open"); again != base {
-		t.Errorf("PlainFingerprint gave %q and then %q for one input, want one fingerprint", base, again)
-	}
-
-	others := map[string]publish.Fingerprint{
-		"another rule": publish.PlainFingerprint("G305", "internal/cli/run.go", "os.Open"),
-		"another file": publish.PlainFingerprint("G304", "internal/cli/open.go", "os.Open"),
-		"another sink": publish.PlainFingerprint("G304", "internal/cli/run.go", "os.Create"),
-	}
-
-	for name, got := range others {
-		if got == base {
-			t.Errorf("%s gives the fingerprint %q, want another: all three fields are inputs", name, got)
-		}
 	}
 }

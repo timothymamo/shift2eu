@@ -42,7 +42,7 @@ func privateFindingOf() map[string]any {
 func fixtureFingerprint(t *testing.T, f map[string]any) publish.Fingerprint {
 	t.Helper()
 
-	fp, err := publish.KeyedFingerprint(fixtureKey(t), f["rule"].(string), f["file"].(string), f["sink"].(string))
+	fp, err := publish.KeyedFingerprint(fixtureKey(t), fixtureFingerprintFinding(f))
 	if err != nil {
 		t.Fatalf("KeyedFingerprint: %v", err)
 	}
