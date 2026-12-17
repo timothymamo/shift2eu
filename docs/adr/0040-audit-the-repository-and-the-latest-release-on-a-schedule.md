@@ -6710,6 +6710,13 @@ permission rules can say "every command but the wrapper".
   opens a file the gate's input names or reads a credential (`os.Getwd` reads `PWD`, `os.Hostname` may
   read `/proc/sys/kernel/hostname`, `os.Executable` the `/proc/self/exe` link); `ci/auditgate` calls only
   `os.Stdin`, `os.Stderr` and `os.Exit`, and the follow-up closes these too.
+  *Done (issue #1049, 2026-12-17):* `test/lint/auditgateos_test.go` parses `ci/auditgate`'s non-test Go
+  files and fails on any `os` identifier but the allow list `os.Exit`, `os.Stdin` and `os.Stderr`, what
+  `main.go` uses (`os.Exit(run(os.Stdin, os.Stderr))`); a new `os` function fails it too. It finds `os`
+  by its import, so an aliased import is checked and a dot import refused, and it sees a selector
+  anywhere, a package-level `var getwd = os.Getwd` included. It is the first layer; depguard
+  `audit-gate` and forbidigo `audit-gate-env` stay unchanged as the second. This resolves PR #1048's
+  review skip (a), its follow-up 1.
   The "No hooks" item of "How Claude Code runs in the model job" and its "nothing of the file runs a
   program" read as superseded for this one hook, and so does "Decision (#614): accept the class".
 - **G7. `onFailure` `block` is required.** A hook that fails to start, exits with another code or times

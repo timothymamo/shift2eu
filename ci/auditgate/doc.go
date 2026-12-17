@@ -23,7 +23,9 @@
 // fixed line and exits, reads no environment variable and opens no file or
 // connection, and the forbidigo group refuses the os calls that would create,
 // open, read, write, list, link, change (mode, owner, times, size) or remove
-// a file or directory. It is no part of the product: a main package, which Go
-// refuses to import, held by the strict depguard rule audit-gate and the
-// forbidigo group audit-gate-env.
+// a file or directory. Of os it may use os.Stdin, os.Stderr and os.Exit
+// alone: test/lint/auditgateos_test.go fails on any other os identifier in
+// the package (issue #1049). It is no part of the product: a main package,
+// which Go refuses to import, held by that allow list, the strict depguard
+// rule audit-gate and the forbidigo group audit-gate-env.
 package main
