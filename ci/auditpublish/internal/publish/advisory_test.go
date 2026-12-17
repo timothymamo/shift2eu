@@ -485,7 +485,7 @@ func TestRenderAdvisoryHoldsTheEvidenceOnly(t *testing.T) {
 	// (one fingerprint is one finding), and no advisory is rendered for the
 	// public one here, so its values never reach an advisory body.
 	public := advisoryFinding()
-	public.Rule = "G101"
+	public.Rule = "g101"
 	public.Severity, public.Category, public.Private = sevLow, catHardening, false
 	public.Evidence = publicMarker
 

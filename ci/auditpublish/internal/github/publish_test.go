@@ -715,6 +715,13 @@ func TestPublishFilesAnIssueOnlyForAFingerprintNoIssueCarries(t *testing.T) {
 
 	matchedTitle, unmatchedTitle := issueTitleOf(fp(matched)), issueTitleOf(fp(unmatched))
 
+	// Both findings are low severity, so the plan orders them by fingerprint
+	// (most severe first, then by fingerprint).
+	wantAll := []string{matchedTitle, unmatchedTitle}
+	if fp(matched) > fp(unmatched) {
+		wantAll[0], wantAll[1] = wantAll[1], wantAll[0]
+	}
+
 	dir := fixtureReportsDir(t)
 	writeFixtureReport(t, dir, renderFixtureReport(t,
 		fixtureResult(t, matched, unmatched), publish.PrivateNone, nil, "2026-12-01", "1"))
@@ -726,7 +733,7 @@ func TestPublishFilesAnIssueOnlyForAFingerprintNoIssueCarries(t *testing.T) {
 		// want are the titles of the issues the run files, in its plan's order.
 		want []string
 	}{
-		{name: "no issue at all", want: []string{matchedTitle, unmatchedTitle}},
+		{name: "no issue at all", want: wantAll},
 		{
 			name:   "the bot's open issue of the matched fingerprint",
 			issues: []map[string]any{botEntryInState(matchedTitle, "open")},

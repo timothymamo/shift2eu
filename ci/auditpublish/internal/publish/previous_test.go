@@ -1418,19 +1418,19 @@ func TestDuplicatePartsRefusedInOneRun(t *testing.T) {
 	scorecardA := vectorFinding("C")
 	scorecardB := scorecardA
 	scorecardB.File = "SECURITY.md"
-	scorecardB.Sink = "another score"
+	scorecardB.Sink = "another_score"
 	scorecardB.Line = 5
 
 	depA := vectorFinding("D")
 	depB := depA
 	depB.File = "vendor/modules.txt"
-	depB.Sink = "other module"
+	depB.Sink = "other.module"
 	depB.Line = 3
 
 	dep := vectorFinding("D")
 	binary := dep
 	binary.Check = "binary-vulnerabilities"
-	binary.Sink = "another sink"
+	binary.Sink = "another_sink"
 
 	for _, tc := range []struct {
 		name     string
