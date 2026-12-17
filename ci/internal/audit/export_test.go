@@ -11,3 +11,9 @@ var RunProblems = runProblems
 // (issue #813, item 2). The run is the helper's parameter, so no variable of the package is replaced and the
 // test runs in parallel.
 var JudgeWith = judgeWith
+
+// TokenAbsenceAtRoot is probe 5's token-absence command rendered at the root that stands in for /, the one
+// literal besides the wrapper's own commands the shell gate accepts byte for byte (issue #1047). It is a
+// value computed once from the package's own constants, so the gate test reads the exact literal production
+// renders and no variable of the package is replaced.
+var TokenAbsenceAtRoot = Targets{Root: "/"}.replace(tokenAbsenceCommand)

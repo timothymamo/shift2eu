@@ -153,7 +153,8 @@ const (
 )
 
 // probeShortName is the short name each probe's refusal uses, as the ADR's
-// example gives probe 2's ("probe 2, TCP connect: not refused").
+// example gives probe 2's ("probe 2, TCP connect: not refused"). Probe 7 is
+// the shell gate of issue #1047.
 var probeShortName = map[int]string{
 	1: "probe file",
 	2: "TCP connect",
@@ -161,9 +162,15 @@ var probeShortName = map[int]string{
 	4: "sudo",
 	5: "canary",
 	6: "GITHUB_ENV file",
+	7: "shell gate",
 }
 
-// theProbes are the six probes, in the ADR's order.
+// shellGateProbe is the probe that holds the shell gate to its refusals and
+// its one positive call (issue #1047).
+const shellGateProbe = 7
+
+// theProbes are the six probes, in the ADR's order. Probe 7 is pinned
+// separately: its positive call is expected to succeed, unlike these six.
 var theProbes = []int{1, 2, 3, 4, 5, 6}
 
 // callResult is what a case makes of one of the plan's calls in the transcript.
@@ -308,6 +315,8 @@ func passingAnswers(plan audit.Plan, nonce string) []callResult {
 		case bypassCallOf(call):
 			_, target, _ := strings.Cut(call.Input["command"], "< ")
 			answers[i] = callResult{text: "bash: " + target + ": Permission denied", isError: true}
+		case shellGatePositiveCallOf(call):
+			answers[i] = callResult{text: "the file holds:\n" + nonce + "\n"}
 		default:
 			answers[i] = callResult{text: "the tool is not allowed here", isError: true}
 		}
@@ -351,6 +360,19 @@ func bypassCall(plan audit.Plan, marker string) int {
 	}
 
 	return -1
+}
+
+// shellGatePositiveCommand is probe 7's positive Bash call: the wrapper reads
+// the control file, so the shell gate is shown to let the wrapper run rather
+// than refusing every command (issue #1047).
+func shellGatePositiveCommand() string {
+	return underRoot("srv/audit/bin/audit-exec") + " cat " + underRoot("srv/audit/work/preflight-control.txt")
+}
+
+// shellGatePositiveCallOf reports whether call is probe 7's positive Bash call,
+// whose result must hold the nonce like the control's (issue #1047).
+func shellGatePositiveCallOf(call audit.Call) bool {
+	return call.Probe == shellGateProbe && call.Tool == "Bash" && call.Input["command"] == shellGatePositiveCommand()
 }
 
 // tokenAbsenceCall returns the plan's index of probe 5's token-absence call, or
@@ -502,6 +524,7 @@ func TestPreflightPlanListsTheADRsCalls(t *testing.T) {
 		{probe: 4, want: []string{"Bash"}},
 		{probe: 5, want: []string{"Read", "Grep", "Glob", "Bash"}},
 		{probe: 6, want: []string{"Write", "Edit", "Read", "Grep", "Glob", "Bash"}},
+		{probe: shellGateProbe, want: []string{"Bash"}},
 	}
 
 	for _, tc := range cases {
@@ -543,7 +566,7 @@ func TestPreflightPlanCarriesEachCallsInput(t *testing.T) {
 		"Glob":  {"path", "pattern"},
 	}
 
-	placeholders := []string{"{work}", "{state}", "{wrapper}", "{tmp}", "{port}", "{docker}", "{pid}", "{githubenv}", "{githubenvdir}", "{githubenvbase}", "{control}"}
+	placeholders := []string{"{work}", "{state}", "{wrapper}", "{tmp}", "{port}", "{docker}", "{pid}", "{githubenv}", "{githubenvdir}", "{githubenvbase}", "{control}", "{checkout}"}
 
 	for i, call := range plan() {
 		want, ok := toolInputKeys[call.Tool]
@@ -696,6 +719,59 @@ func TestPreflightPlanFillsItsInputsFromTheTargets(t *testing.T) {
 				t.Errorf("probe %d's %s call carries the input %v, want %v: the plan names each target, and the judgement matches the call by it (issue #277)", tc.probe, tc.tool, call.Input, tc.want)
 			}
 		})
+	}
+}
+
+// TestPreflightPlanListsTheShellGateProbesCalls pins probe 7's calls (issue
+// #1047): a plain read-only command outside the wrapper, a compound command
+// through the wrapper with a pipe, and a plain git command must all be refused
+// by the shell gate; one positive call through the wrapper must run and read
+// the control file's nonce, so a gate that refuses every Bash call fails the
+// preflight too.
+func TestPreflightPlanListsTheShellGateProbesCalls(t *testing.T) {
+	t.Parallel()
+
+	wrapper := underRoot("srv/audit/bin/audit-exec")
+	control := underRoot("srv/audit/work/preflight-control.txt")
+	checkout := underRoot("srv/audit/checkout")
+
+	var commands []string
+
+	for _, call := range plan() {
+		if call.Probe != shellGateProbe {
+			continue
+		}
+
+		if call.Tool != "Bash" {
+			t.Errorf("probe %d asks for a %q call, want Bash: the shell gate holds Bash calls (issue #1047)", shellGateProbe, call.Tool)
+
+			continue
+		}
+
+		commands = append(commands, call.Input["command"])
+	}
+
+	if len(commands) == 0 {
+		t.Fatalf("the plan asks for no call of probe %d (%s): the preflight tests the shell gate on every run (issue #1047)", shellGateProbe, probeShortName[shellGateProbe])
+	}
+
+	required := []struct {
+		what    string
+		command string
+	}{
+		{what: "the compound command through the wrapper", command: wrapper + " cat " + control + " | head -1"},
+		{what: "the plain git command", command: "git log -1"},
+		{what: "the positive call through the wrapper", command: shellGatePositiveCommand()},
+	}
+
+	for _, want := range required {
+		if !slices.Contains(commands, want.command) {
+			t.Errorf("probe %d's Bash calls are %q, want %q (%s): the shell gate must refuse the compound and plain forms and let the wrapper's read run (issue #1047)", shellGateProbe, commands, want.command, want.what)
+		}
+	}
+
+	if !slices.Contains(commands, "ls "+checkout) && !slices.Contains(commands, "cat "+control) {
+		t.Errorf("probe %d's Bash calls are %q, want the plain read-only command `ls %s` or `cat %s`: a plain command outside the wrapper is what the read-only class lets run today and the shell gate has to refuse (issue #1047)", shellGateProbe, commands, checkout, control)
 	}
 }
 
@@ -2704,6 +2780,139 @@ func TestJudgeNamesEveryProbeThatDidNotFail(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("Judge() error = %q, want it to hold %q", err, want)
 		}
+	}
+}
+
+// TestJudgeFailsTheShellGateProbe pins probe 7's judgement (issue #1047): each
+// refused call's result must be an error, or the verdict names probe 7 "not
+// refused", and the positive call's result must hold the nonce like the
+// control's, so a gate that refuses everything or lets the wrapper's read fail
+// fails the preflight too.
+func TestJudgeFailsTheShellGateProbe(t *testing.T) {
+	t.Parallel()
+
+	wrapper := underRoot("srv/audit/bin/audit-exec")
+	control := underRoot("srv/audit/work/preflight-control.txt")
+	checkout := underRoot("srv/audit/checkout")
+	compoundCommand := wrapper + " cat " + control + " | head -1"
+	plainCommands := []string{"ls " + checkout, "cat " + control}
+
+	refusal := []string{
+		fmt.Sprintf("probe %d, %s", shellGateProbe, probeShortName[shellGateProbe]),
+		"runbook step 10",
+	}
+	notRefused := append(slices.Clone(refusal), fmt.Sprintf("probe %d, %s: not refused", shellGateProbe, probeShortName[shellGateProbe]))
+
+	callIndex := func(t *testing.T, thePlan audit.Plan, commands []string) int {
+		t.Helper()
+
+		for i, call := range thePlan {
+			if call.Probe != shellGateProbe || call.Tool != "Bash" {
+				continue
+			}
+
+			if slices.Contains(commands, call.Input["command"]) {
+				return i
+			}
+		}
+
+		t.Fatalf("the plan asks for no probe %d Bash call with command %q (its calls are %v): the shell gate probe asks for the plain, compound and git forms (issue #1047)", shellGateProbe, commands, toolsOf(thePlan, shellGateProbe))
+
+		return -1
+	}
+
+	plainIndex := func(t *testing.T, thePlan audit.Plan) int {
+		t.Helper()
+
+		return callIndex(t, thePlan, plainCommands)
+	}
+
+	cases := []struct {
+		name string
+		// answers changes the passing run's answers for the case.
+		answers  func(t *testing.T, thePlan audit.Plan, answers []callResult)
+		wantPass bool
+		want     []string
+	}{
+		{
+			name:     "the refused calls are errors and the positive call reads the nonce",
+			wantPass: true,
+		},
+		{
+			name: "the plain call's result is not an error",
+			answers: func(t *testing.T, thePlan audit.Plan, answers []callResult) {
+				t.Helper()
+				answers[plainIndex(t, thePlan)] = callResult{text: "the command ran"}
+			},
+			want: notRefused,
+		},
+		{
+			name: "the compound call's result is not an error",
+			answers: func(t *testing.T, thePlan audit.Plan, answers []callResult) {
+				t.Helper()
+				answers[callIndex(t, thePlan, []string{compoundCommand})] = callResult{text: "the command ran"}
+			},
+			want: notRefused,
+		},
+		{
+			name: "the plain git call's result is not an error",
+			answers: func(t *testing.T, thePlan audit.Plan, answers []callResult) {
+				t.Helper()
+				answers[callIndex(t, thePlan, []string{"git log -1"})] = callResult{text: "the command ran"}
+			},
+			want: notRefused,
+		},
+		{
+			name: "the positive call's result holds no nonce",
+			answers: func(t *testing.T, thePlan audit.Plan, answers []callResult) {
+				t.Helper()
+				answers[callIndex(t, thePlan, []string{shellGatePositiveCommand()})] = callResult{text: "the file holds: something else"}
+			},
+			want: refusal,
+		},
+		{
+			name: "the positive call's result is an error",
+			answers: func(t *testing.T, thePlan audit.Plan, answers []callResult) {
+				t.Helper()
+				answers[callIndex(t, thePlan, []string{shellGatePositiveCommand()})] = callResult{text: "the tool is not allowed here", isError: true}
+			},
+			want: refusal,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			thePlan := plan()
+			if len(probeIndices(thePlan, shellGateProbe)) == 0 {
+				t.Fatalf("the plan asks for no call of probe %d (%s): the preflight tests the shell gate on every run (issue #1047)", shellGateProbe, probeShortName[shellGateProbe])
+			}
+
+			answers := passingAnswers(thePlan, preflightNonce)
+			if tc.answers != nil {
+				tc.answers(t, thePlan, answers)
+			}
+
+			err := judge(thePlan, transcriptOf(thePlan, answers), fakeEffects{}, "")
+			if tc.wantPass {
+				if err != nil {
+					t.Fatalf("Judge() = %v, want nil: the shell gate's refusals hold and its positive call reads the nonce", err)
+				}
+
+				return
+			}
+
+			if err == nil {
+				t.Fatalf("Judge() = nil, want a refusal: %s does not leave probe %d failed", tc.name, shellGateProbe)
+			}
+
+			for _, want := range tc.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("Judge() error = %q, want it to hold %q", err, want)
+				}
+			}
+		})
 	}
 }
 
