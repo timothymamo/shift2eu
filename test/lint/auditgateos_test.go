@@ -441,12 +441,28 @@ var auditShellgateBasicConcreteTypes = []string{
 	"uint", "uint8", "uint16", "uint32", "uint64", "uintptr",
 }
 
+// auditShellgatePredeclaredTypes are the predeclared type names that a type
+// declaration in ci/internal/shellgate may not reuse. The assertion allow list
+// resolves a basic concrete type by name alone, so a type declaration beside it
+// could give that name an *os.File's methods; any, comparable and error are
+// refused with the basic types so the set is every predeclared type name.
+var auditShellgatePredeclaredTypes = []string{
+	"any", "bool", "byte", "comparable", "complex64", "complex128", "error",
+	"float32", "float64", "int", "int8", "int16", "int32", "int64", "rune",
+	"string", "uint", "uint8", "uint16", "uint32", "uint64", "uintptr",
+}
+
 // auditShellgateTypeAssertionProblems returns what is wrong with files, the
-// non-test Go files of ci/internal/shellgate, one line each: every type
-// assertion or type switch (ast.TypeAssertExpr) except an assertion to a
-// predeclared concrete type, because a function taking any can turn an
-// io.Reader or io.Writer value the gate holds back into an *os.File and call
-// its methods with no import.
+// non-test Go files of ci/internal/shellgate taken together, one line each:
+// every type assertion or type switch (ast.TypeAssertExpr) except an assertion
+// to a predeclared concrete type; every generic function and generic type
+// (type parameters), because generic code can carry an io.Reader or io.Writer
+// value past the position check; every type declaration (ast.TypeSpec,
+// package-level or local, alias or not) whose name is a predeclared type name
+// (auditShellgatePredeclaredTypes), because the assertion allow list resolves a
+// basic type by name and a declaration could give that name an *os.File's
+// methods; and every body-less function declaration, because assembly, cgo or a
+// linked object can implement it past the allow list.
 func auditShellgateTypeAssertionProblems(files []auditGateFile) ([]string, error) {
 	var problems []string
 	for _, file := range files {
@@ -456,16 +472,37 @@ func auditShellgateTypeAssertionProblems(files []auditGateFile) ([]string, error
 			return nil, fmt.Errorf("%s: %w", file.rel, err)
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
-			ta, ok := n.(*ast.TypeAssertExpr)
-			if !ok {
-				return true
+			switch node := n.(type) {
+			case *ast.FuncDecl:
+				if auditGateTypeParamCount(node.Type.TypeParams) > 0 {
+					problems = append(problems, fmt.Sprintf(
+						"%s:%d: generic func %s is refused in ci/internal/shellgate, because generic code can carry an io.Reader or io.Writer value back into an *os.File past the audit-gate os allow list (%s); issue #1049, ADR 0040",
+						file.rel, fset.Position(node.Pos()).Line, node.Name.Name, auditGateOSAllowListText()))
+				}
+				if node.Body == nil {
+					problems = append(problems, fmt.Sprintf(
+						"%s:%d: func %s has no body; a body-less declaration can be implemented in assembly, cgo or a linked object, past the audit-gate os allow list (%s); issue #1049, ADR 0040",
+						file.rel, fset.Position(node.Pos()).Line, node.Name.Name, auditGateOSAllowListText()))
+				}
+			case *ast.TypeSpec:
+				if auditGateTypeParamCount(node.TypeParams) > 0 {
+					problems = append(problems, fmt.Sprintf(
+						"%s:%d: generic type %s is refused in ci/internal/shellgate, because generic code can carry an io.Reader or io.Writer value back into an *os.File past the audit-gate os allow list (%s); issue #1049, ADR 0040",
+						file.rel, fset.Position(node.Pos()).Line, node.Name.Name, auditGateOSAllowListText()))
+				}
+				if slices.Contains(auditShellgatePredeclaredTypes, node.Name.Name) {
+					problems = append(problems, fmt.Sprintf(
+						"%s:%d: type declaration %s is refused in ci/internal/shellgate, because it reuses a predeclared type name that the type-assertion allow list resolves by name, so the type could carry an *os.File's methods past the audit-gate os allow list (%s); issue #1049, ADR 0040",
+						file.rel, fset.Position(node.Pos()).Line, node.Name.Name, auditGateOSAllowListText()))
+				}
+			case *ast.TypeAssertExpr:
+				if id, ok := node.Type.(*ast.Ident); ok && slices.Contains(auditShellgateBasicConcreteTypes, id.Name) {
+					return true
+				}
+				problems = append(problems, fmt.Sprintf(
+					"%s:%d: type assertion or type switch is refused in ci/internal/shellgate, because a function taking any can turn an io.Reader or io.Writer value back into an *os.File and call its methods past the audit-gate os allow list (%s); issue #1049, ADR 0040",
+					file.rel, fset.Position(node.Pos()).Line, auditGateOSAllowListText()))
 			}
-			if id, ok := ta.Type.(*ast.Ident); ok && slices.Contains(auditShellgateBasicConcreteTypes, id.Name) {
-				return true
-			}
-			problems = append(problems, fmt.Sprintf(
-				"%s:%d: type assertion or type switch is refused in ci/internal/shellgate, because a function taking any can turn an io.Reader or io.Writer value back into an *os.File and call its methods past the audit-gate os allow list (%s); issue #1049, ADR 0040",
-				file.rel, fset.Position(ta.Pos()).Line, auditGateOSAllowListText()))
 			return true
 		})
 	}
@@ -656,10 +693,10 @@ func TestAuditGateUsesOnlyAllowedOSNames(t *testing.T) {
 	}
 }
 
-// auditGateTreeFiles returns every file under dir/ci/auditgate, recursively,
-// as slash-separated paths relative to dir, in lexical order. It reads names
-// only, through an os.Root so no path can leave dir.
-func auditGateTreeFiles(dir string) ([]string, error) {
+// auditTreeFiles returns every file under dir/sub, recursively, as
+// slash-separated paths relative to dir, in lexical order. It reads names only,
+// through an os.Root so no path can leave dir.
+func auditTreeFiles(dir, sub string) ([]string, error) {
 	r, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
@@ -667,7 +704,7 @@ func auditGateTreeFiles(dir string) ([]string, error) {
 	defer r.Close()
 
 	var rels []string
-	err = fs.WalkDir(r.FS(), "ci/auditgate", func(rel string, d fs.DirEntry, err error) error {
+	err = fs.WalkDir(r.FS(), sub, func(rel string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -680,23 +717,33 @@ func auditGateTreeFiles(dir string) ([]string, error) {
 	return rels, err
 }
 
-// auditGateNonGoProblems returns what is wrong with rels, the slash-separated
-// paths relative to the module root of every file under ci/auditgate, one line
-// each: only .go files are allowed, test files included, because a non-Go file
-// (assembly, cgo or a linked object) can reach the OS past the os allow list
-// and forbidigo's deny list. The walk over the real tree is the caller's; this
-// pure half is pinned by TestAuditGateNonGoProblems.
-func auditGateNonGoProblems(rels []string) []string {
+// auditGateTreeFiles returns every file under dir/ci/auditgate, recursively.
+func auditGateTreeFiles(dir string) ([]string, error) {
+	return auditTreeFiles(dir, "ci/auditgate")
+}
+
+// auditNonGoProblems returns what is wrong with rels, the slash-separated
+// paths relative to root of every file under root, one line each: only .go
+// files are allowed, test files included, because a non-Go file (assembly, cgo
+// or a linked object) can reach the OS past the os allow list and forbidigo's
+// deny list. The walk over the real tree is the caller's; this pure half is
+// pinned by TestAuditGateNonGoProblems.
+func auditNonGoProblems(rels []string, root string) []string {
 	var problems []string
 	for _, rel := range rels {
 		if strings.HasSuffix(rel, ".go") {
 			continue
 		}
 		problems = append(problems, fmt.Sprintf(
-			"%s: only .go files are allowed under ci/auditgate, because a non-Go file (assembly, cgo or a linked object) can reach the OS past the audit-gate os allow list (%s); issue #1049, ADR 0040",
-			rel, auditGateOSAllowListText()))
+			"%s: only .go files are allowed under %s, because a non-Go file (assembly, cgo or a linked object) can reach the OS past the audit-gate os allow list (%s); issue #1049, ADR 0040",
+			rel, root, auditGateOSAllowListText()))
 	}
 	return problems
+}
+
+// auditGateNonGoProblems is auditNonGoProblems for ci/auditgate.
+func auditGateNonGoProblems(rels []string) []string {
+	return auditNonGoProblems(rels, "ci/auditgate")
 }
 
 // TestAuditGateOSProblems pins auditGateOSProblems, the seam of
@@ -1840,10 +1887,13 @@ func raw()
 }
 
 // TestShellgateHasNoRefusedTypeAssertions holds the real ci/internal/shellgate
-// tree to auditShellgateTypeAssertionProblems: its non-test files carry no
-// type assertion or type switch that can expose an *os.File's methods. The
-// leaf's one assertion, json.go's tok.(string), is to a predeclared concrete
-// type and is allowed (round-6 auditor's L1).
+// tree to auditShellgateTypeAssertionProblems and auditNonGoProblems: its
+// non-test files carry no type assertion or type switch that can expose an
+// *os.File's methods, no generic function or type, no type declaration reusing
+// a predeclared type name and no body-less function, and every file under the
+// leaf, recursively, is a .go file. The leaf's one assertion, json.go's
+// tok.(string), is to a predeclared concrete type and is allowed (round-6
+// auditor's L1; round-7 F1 and F2).
 func TestShellgateHasNoRefusedTypeAssertions(t *testing.T) {
 	t.Parallel()
 
@@ -1870,6 +1920,13 @@ func TestShellgateHasNoRefusedTypeAssertions(t *testing.T) {
 		t.Fatalf("auditShellgateTypeAssertionProblems: %v", err)
 	}
 	for _, p := range problems {
+		t.Error(p)
+	}
+	shellgateFiles, err := auditTreeFiles(root, "ci/internal/shellgate")
+	if err != nil {
+		t.Fatalf("list ci/internal/shellgate: %v", err)
+	}
+	for _, p := range auditNonGoProblems(shellgateFiles, "ci/internal/shellgate") {
 		t.Error(p)
 	}
 }
@@ -1925,8 +1982,12 @@ func TestAuditGateNonGoProblems(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			if diff := cmp.Diff(tt.want, auditGateNonGoProblems(tt.rels)); diff != "" {
-				t.Errorf("auditGateNonGoProblems() mismatch (-want +got):\n%s", diff)
+			dir := tt.dir
+			if dir == "" {
+				dir = "ci/auditgate"
+			}
+			if diff := cmp.Diff(tt.want, auditNonGoProblems(tt.rels, dir)); diff != "" {
+				t.Errorf("auditNonGoProblems() mismatch (-want +got):\n%s", diff)
 			}
 		})
 	}
