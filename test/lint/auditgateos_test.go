@@ -63,9 +63,16 @@ func auditGateImportAllowListText() string {
 // layer on top of depguard; every type assertion (ast.TypeAssertExpr, which
 // covers a type switch's x.(type)), because a type assertion can turn an
 // os.Stdin or os.Stderr value back into an *os.File and call its methods past
-// the allow list; every generic function, function literal and type, because
-// generic code can pass os.Stdin or os.Stderr past a positional check; a
-// body-less function declaration, which assembly, cgo or a linked object can
+// the allow list; every function literal, because it can be bound to a local
+// name or take the streams at another type than io.Reader or io.Writer; every
+// generic function and type, because generic code can pass os.Stdin or
+// os.Stderr past a positional check; every declaration other than a
+// package-level function declaration itself that declares an identifier with
+// the name of a package-level function of the checked files (a local := or
+// var/const/type declaration, parameter, result, receiver, range variable or
+// label), because a local name could stand in for the package function whose
+// parameters the callee check sees; a body-less function declaration, which
+// assembly, cgo or a linked object can
 // implement past the allow list; a dot import of os, which hides every os name
 // behind a bare one; a blank import of os, refused because the gate imports os
 // only to name Exit, Stdin and Stderr; and a selector on the imported package os
@@ -133,10 +140,15 @@ func auditGateOSProblems(files []auditGateFile) ([]string, error) {
 	// main. Only a non-generic package function can take the streams, and only
 	// through an io.Reader or io.Writer parameter.
 	callees := make(map[string][]bool)
+	funcNames := make(map[string]bool)
 	for _, pf := range parsed {
 		for _, decl := range pf.f.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Recv != nil || auditGateTypeParamCount(fn.Type.TypeParams) > 0 {
+			if !ok || fn.Recv != nil {
+				continue
+			}
+			funcNames[fn.Name.Name] = true
+			if auditGateTypeParamCount(fn.Type.TypeParams) > 0 {
 				continue
 			}
 			callees[fn.Name.Name] = auditGateParamKinds(fn.Type, pf.ioNames)
@@ -227,10 +239,38 @@ func auditGateOSProblems(files []auditGateFile) ([]string, error) {
 					"%s:%d: type assertion is refused in ci/auditgate, because it can turn an os.Stdin or os.Stderr value back into an *os.File and call its methods past the audit-gate os allow list (%s); issue #1049, ADR 0040",
 					rel, fset.Position(node.Pos()).Line, auditGateOSAllowListText()))
 			case *ast.FuncLit:
-				if auditGateTypeParamCount(node.Type.TypeParams) > 0 {
-					problems = append(problems, fmt.Sprintf(
-						"%s:%d: generic function literal is refused in ci/auditgate, because generic code can pass os.Stdin or os.Stderr past the audit-gate os allow list (%s); issue #1049, ADR 0040",
-						rel, fset.Position(node.Pos()).Line, auditGateOSAllowListText()))
+				problems = append(problems, fmt.Sprintf(
+					"%s:%d: function literal is refused in ci/auditgate, because a function literal can stand in for a package function or take os.Stdin or os.Stderr as another type, past the audit-gate os allow list (%s); issue #1049, ADR 0040",
+					rel, fset.Position(node.Pos()).Line, auditGateOSAllowListText()))
+			case *ast.AssignStmt:
+				if node.Tok != token.DEFINE {
+					break
+				}
+				for _, lhs := range node.Lhs {
+					if id, ok := lhs.(*ast.Ident); ok {
+						problems = auditGateShadowProblem(problems, rel, fset, id, funcNames)
+					}
+				}
+			case *ast.ValueSpec:
+				for _, id := range node.Names {
+					problems = auditGateShadowProblem(problems, rel, fset, id, funcNames)
+				}
+			case *ast.TypeSpec:
+				problems = auditGateShadowProblem(problems, rel, fset, node.Name, funcNames)
+			case *ast.RangeStmt:
+				if node.Tok != token.DEFINE {
+					break
+				}
+				for _, expr := range []ast.Expr{node.Key, node.Value} {
+					if id, ok := expr.(*ast.Ident); ok {
+						problems = auditGateShadowProblem(problems, rel, fset, id, funcNames)
+					}
+				}
+			case *ast.LabeledStmt:
+				problems = auditGateShadowProblem(problems, rel, fset, node.Label, funcNames)
+			case *ast.FuncDecl:
+				for _, fl := range []*ast.FieldList{node.Recv, node.Type.Params, node.Type.Results} {
+					problems = auditGateShadowFields(problems, rel, fset, fl, funcNames)
 				}
 			case *ast.SelectorExpr:
 				if pf.osDotted {
@@ -300,6 +340,33 @@ func auditGateTypeParamCount(fl *ast.FieldList) int {
 		n += len(field.Names)
 	}
 	return n
+}
+
+// auditGateShadowFields appends a problem for every identifier in fl, a
+// receiver, parameter or result list, named like a package-level function of
+// the checked files.
+func auditGateShadowFields(problems []string, rel string, fset *token.FileSet, fl *ast.FieldList, funcNames map[string]bool) []string {
+	if fl == nil {
+		return problems
+	}
+	for _, field := range fl.List {
+		for _, id := range field.Names {
+			problems = auditGateShadowProblem(problems, rel, fset, id, funcNames)
+		}
+	}
+	return problems
+}
+
+// auditGateShadowProblem appends a problem when id names a package-level
+// function of the checked files, so a local name could stand in for the
+// package function the callee check resolves by name.
+func auditGateShadowProblem(problems []string, rel string, fset *token.FileSet, id *ast.Ident, funcNames map[string]bool) []string {
+	if id == nil || !funcNames[id.Name] {
+		return problems
+	}
+	return append(problems, fmt.Sprintf(
+		"%s:%d: declaration of %s shadows a package-level function of ci/auditgate, so a local name could stand in for it in a call taking os.Stdin or os.Stderr past the audit-gate os allow list (%s); issue #1049, ADR 0040",
+		rel, fset.Position(id.Pos()).Line, id.Name, auditGateOSAllowListText()))
 }
 
 // auditGateParamKinds returns, for each parameter of fn in order, whether its
