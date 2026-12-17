@@ -24,12 +24,16 @@
 // connection, and the forbidigo group refuses the os calls that would create,
 // open, read, write, list, link, change (mode, owner, times, size) or remove
 // a file or directory. Of os it may use os.Exit, only as the function of a
-// call, and os.Stdin and os.Stderr, only as a direct argument of a call (no
-// method on them, no alias, no store): test/lint/auditgateos_test.go fails on
-// any other os selector in its non-test files, an aliased import included,
-// refuses a dot or blank import of os and a body-less function, and refuses
-// every file under ci/auditgate that is not a .go file, so no assembly or
-// linked object reaches a system call past the list (issue #1049). It is no
+// call, and os.Stdin and os.Stderr, only as an argument of a call to a
+// non-generic package function of this package, named bare, at a parameter
+// declared io.Reader or io.Writer: test/lint/auditgateos_test.go fails on any
+// other os selector or use in its non-test files, an aliased import included,
+// on any type assertion or type switch, any generic function or type, and any
+// import but io, os and shellgate; it refuses a dot or blank import of os and
+// a body-less function, and every file under ci/auditgate that is not a .go
+// file, so no assembly or linked object reaches a system call past the list
+// (issue #1049). The check is syntactic: it matches a callee by name, without
+// scopes or types. It is no
 // part of the product: a main package,
 // which Go refuses to import, held by that allow list, the strict depguard
 // rule audit-gate and the forbidigo group audit-gate-env.

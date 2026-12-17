@@ -223,14 +223,19 @@ Arrows are imports. They point inwards only:
   process start and file or directory call in it (create, open, read, write, list, stat, link, change of
   mode, owner, times or size, copy, remove); `os.Stdin`, `os.Stderr` and `os.Exit`, which it uses, stay
   allowed. Those three are also its whole allow list of `os` (issue #1049), each only where `main.go` uses
-  it: `os.Exit` as the function of a call, `os.Stdin` and `os.Stderr` as a direct argument of a call, so no
-  `*os.File` method, alias or store of them. `test/lint/auditgateos_test.go` fails on any other `os`
-  selector in its non-test files (a function, a type such as `os.File`, a method expression, a composite
-  literal), matches the import by its decoded path (a raw-string or escaped path included) and holds an
-  aliased import to the same list, refuses a dot or blank import of `os` and a body-less function, and
-  refuses any file under `ci/auditgate` that is not a `.go` file (no assembly or linked object). It
-  matches by the import's name without resolving scope, so a local named like it is held too
-  (over-refusal, chosen). depguard and forbidigo are the second layer.
+  it: `os.Exit` as the function of a call, `os.Stdin` and `os.Stderr` only as an argument of a call to a
+  bare-named, non-generic package function declared in `ci/auditgate`, at a parameter written `io.Reader` or
+  `io.Writer` (`io` found by its import, an alias included); a conversion, a builtin such as `any(...)`, a
+  method, a generic or undeclared callee is refused. `test/lint/auditgateos_test.go` fails on any other
+  `os` selector in its non-test files (a function, a type such as `os.File`, a method expression, a
+  composite literal), on any type assertion or type switch, any generic function, function literal or type,
+  and any import outside `io`, `os` and `ci/internal/shellgate` (so `C`, `unsafe`, `syscall` and `reflect`
+  too; it repeats depguard `audit-gate` on purpose). It matches imports by their decoded path (a raw-string
+  or escaped path included), holds an aliased import to the same list, refuses a dot or blank import of
+  `os` and a body-less function, and refuses any file under `ci/auditgate` that is not a `.go` file (no
+  assembly or linked object). It is syntactic, without type checking or scopes: a local named like `os`
+  is held too (over-refusal, chosen), and a callee is matched by name, so a local function value named
+  like a declared one is not told apart. depguard and forbidigo are the second layer.
   `ci/auditpublish/internal/publish` is the scheduled audit's model-free publish core (PRD #175, ADR 0040,
   "The publish program's core"): it validates the model's result fail-closed, places each finding public
   or private, fingerprints it, escapes every model-written text, renders the report and the fixed

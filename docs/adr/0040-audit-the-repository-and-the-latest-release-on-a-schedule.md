@@ -6726,6 +6726,19 @@ permission rules can say "every command but the wrapper".
   calls. It is the first layer; depguard
   `audit-gate` and forbidigo `audit-gate-env` stay unchanged as the second. This resolves PR #1048's
   review skip (a), its follow-up 1.
+  *Amended (issue #1049 review, 2026-12-17):* "a direct argument of a call" still let a `*os.File` out
+  through a generic helper (`id(os.Stdin).Chmod(0)`), an interface conversion, `any(os.Stdin)` with a type
+  assertion, or a function taking `io.Reader` that asserts it back, so "no method on them" did not hold.
+  The test now allows `os.Stdin` and `os.Stderr` only as an argument of a call to a bare-named,
+  non-generic function declared in the package without a receiver, at a parameter written `io.Reader` or
+  `io.Writer` (`io` found by its import's decoded path, aliases included); a conversion, a builtin, a
+  method, a generic or undeclared callee is refused. It also refuses every type assertion and type
+  switch, every generic function, function literal and type, and every import outside `io`, `os` and
+  `ci/internal/shellgate` by decoded path, so `C` (cgo in a `.go` file), `unsafe`, `syscall` and `reflect`
+  too, repeating depguard `audit-gate` on purpose as the first layer. Residual: the check is syntactic,
+  with no type checking and no scopes. It relies on Go's own typing to keep an `io.Reader` or `io.Writer`
+  value from reaching a `*os.File` method without an assertion, and it matches a callee by name, so a
+  local function value named like a declared function is not told apart from it.
   The "No hooks" item of "How Claude Code runs in the model job" and its "nothing of the file runs a
   program" read as superseded for this one hook, and so does "Decision (#614): accept the class".
 - **G7. `onFailure` `block` is required.** A hook that fails to start, exits with another code or times
