@@ -484,6 +484,9 @@ func TestAuditGateUsesOnlyAllowedOSNames(t *testing.T) {
 	for _, p := range auditGateNonGoProblems(treeFiles) {
 		t.Error(p)
 	}
+	for _, p := range auditGateDirectFileProblems(treeFiles) {
+		t.Error(p)
+	}
 	if files == 0 {
 		t.Fatal("no non-test Go file found under ci/auditgate")
 	}
@@ -1189,6 +1192,235 @@ func main() { _ = func() {} }
 				rel + `:3: function literal is refused in ci/auditgate, because a function literal can stand in for a package function or take os.Stdin or os.Stderr as another type, past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
 			},
 		},
+		{
+			// The round-6 review's finding B1: a safe run in a subpackage
+			// overwrote the dangerous run of package main in the callee
+			// map, so main's os.Stdin call was allowed.
+			name: "a safe run in a subpackage does not mask the vulnerable run in main",
+			src: `package main
+
+import (
+	"io"
+	"os"
+)
+
+func main() { os.Exit(run(os.Stdin, os.Stderr)) }
+
+func run(c interface{ Chown(int, int) error }, w io.Writer) int {
+	_ = c
+	_ = w
+	return 0
+}
+`,
+			extra: []auditGateFile{{
+				rel: "ci/auditgate/sub/run.go",
+				src: []byte(`package sub
+
+import "io"
+
+func run(stdin io.Reader, stderr io.Writer) int { return 0 }
+`),
+			}},
+			want: []string{
+				`ci/auditgate/sub/run.go: only files directly in ci/auditgate are allowed; a subdirectory is refused, because the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr) checks one package in one directory; issue #1049, ADR 0040`,
+				`ci/auditgate/sub/run.go:1: package sub is refused under ci/auditgate: every non-test Go file must be package main directly in ci/auditgate, so the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr) sees one package; issue #1049, ADR 0040`,
+				`ci/auditgate/sub/run.go:5: package-level func run is declared more than once under ci/auditgate (first at ci/auditgate/probe.go:10), so a later declaration could overwrite the callee the audit-gate os allow list resolves by name (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+				rel + `:8: os.Stdin is only allowed as an argument of a call to a package function whose parameter at that position is io.Reader or io.Writer; issue #1049, ADR 0040`,
+			},
+		},
+		{
+			// The round-6 review's finding B2: a safe run behind
+			// //go:build ignore overwrote the dangerous one, though the
+			// build excludes the file and the parser did not.
+			name: "a build-tagged safe run does not mask the vulnerable run",
+			src: `package main
+
+import (
+	"io"
+	"os"
+)
+
+func main() { os.Exit(run(os.Stdin, os.Stderr)) }
+
+func run(c interface{ Chown(int, int) error }, w io.Writer) int {
+	_ = c
+	_ = w
+	return 0
+}
+`,
+			extra: []auditGateFile{{
+				rel: "ci/auditgate/zz_safe.go",
+				src: []byte(`//go:build ignore
+
+package main
+
+import "io"
+
+func run(stdin io.Reader, stderr io.Writer) int { return 0 }
+`),
+			}},
+			want: []string{
+				`ci/auditgate/zz_safe.go:1: build constraint //go:build ignore is refused in a non-test file under ci/auditgate, because a build could exclude the file and hide its declarations from the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+				`ci/auditgate/zz_safe.go:7: package-level func run is declared more than once under ci/auditgate (first at ci/auditgate/probe.go:10), so a later declaration could overwrite the callee the audit-gate os allow list resolves by name (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+				rel + `:8: os.Stdin is only allowed as an argument of a call to a package function whose parameter at that position is io.Reader or io.Writer; issue #1049, ADR 0040`,
+			},
+		},
+		{
+			// The round-6 review's finding B: a package-level function
+			// name declared twice in one package is refused, naming the
+			// later declaration, never overwritten.
+			name: "a same-package duplicate function name is refused",
+			src: `package main
+
+func run() {}
+`,
+			extra: []auditGateFile{{
+				rel: "ci/auditgate/run.go",
+				src: []byte(`package main
+
+func run() {}
+`),
+			}},
+			want: []string{
+				`ci/auditgate/run.go:3: package-level func run is declared more than once under ci/auditgate (first at ci/auditgate/probe.go:3), so a later declaration could overwrite the callee the audit-gate os allow list resolves by name (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a build constraint alone is refused",
+			src: `//go:build linux
+
+package main
+
+func main() {}
+`,
+			want: []string{
+				rel + `:1: build constraint //go:build linux is refused in a non-test file under ci/auditgate, because a build could exclude the file and hide its declarations from the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a GOOS-suffixed file name is refused",
+			src:  `package main` + "\n",
+			extra: []auditGateFile{{
+				rel: "ci/auditgate/main_linux.go",
+				src: []byte("package main\n"),
+			}},
+			want: []string{
+				`ci/auditgate/main_linux.go: file name has the GOOS/GOARCH suffix _linux, so the go command could exclude it on another platform and hide its declarations from the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a GOARCH-suffixed file name is refused",
+			src:  `package main` + "\n",
+			extra: []auditGateFile{{
+				rel: "ci/auditgate/sys_amd64.go",
+				src: []byte("package main\n"),
+			}},
+			want: []string{
+				`ci/auditgate/sys_amd64.go: file name has the GOOS/GOARCH suffix _amd64, so the go command could exclude it on another platform and hide its declarations from the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a GOOS and GOARCH suffixed file name is refused",
+			src:  `package main` + "\n",
+			extra: []auditGateFile{{
+				rel: "ci/auditgate/sys_windows_arm64.go",
+				src: []byte("package main\n"),
+			}},
+			want: []string{
+				`ci/auditgate/sys_windows_arm64.go: file name has the GOOS/GOARCH suffix _windows_arm64, so the go command could exclude it on another platform and hide its declarations from the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a non-main package is refused",
+			src:  `package sub` + "\n",
+			want: []string{
+				rel + `:1: package sub is refused under ci/auditgate: every non-test Go file must be package main directly in ci/auditgate, so the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr) sees one package; issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a label named like a package function is allowed",
+			src: `package main
+
+import "io"
+
+func main() {
+run:
+	for {
+		break run
+	}
+}
+
+func run(stdin io.Reader, stderr io.Writer) int { return 0 }
+`,
+		},
+		{
+			// The round-6 review's nit N1: pin the const declaration.
+			name: "a const declaration shadowing a package function is refused",
+			src: `package main
+
+import "io"
+
+func main() {
+	const run = 1
+	_ = run
+}
+
+func run(stdin io.Reader, stderr io.Writer) int { return 0 }
+`,
+			want: []string{
+				rel + `:6: declaration of run shadows a package-level function of ci/auditgate, so a local name could stand in for it in a call taking os.Stdin or os.Stderr past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			// The round-6 review's nit N1: pin the type declaration.
+			name: "a type declaration shadowing a package function is refused",
+			src: `package main
+
+import "io"
+
+func main() {
+	type run int
+	var _ run
+}
+
+func run(stdin io.Reader, stderr io.Writer) int { return 0 }
+`,
+			want: []string{
+				rel + `:6: declaration of run shadows a package-level function of ci/auditgate, so a local name could stand in for it in a call taking os.Stdin or os.Stderr past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			// The round-6 review's nit N1: pin the receiver declaration.
+			name: "a receiver shadowing a package function is refused",
+			src: `package main
+
+import "io"
+
+type t struct{}
+
+func (run t) m() {}
+
+func run(stdin io.Reader, stderr io.Writer) int { return 0 }
+`,
+			want: []string{
+				rel + `:7: declaration of run shadows a package-level function of ci/auditgate, so a local name could stand in for it in a call taking os.Stdin or os.Stderr past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			// The round-6 review's nit N1: pin the named result declaration.
+			name: "a named result shadowing a package function is refused",
+			src: `package main
+
+import "io"
+
+func f() (run int) { return 0 }
+
+func run(stdin io.Reader, stderr io.Writer) int { return 0 }
+`,
+			want: []string{
+				rel + `:5: declaration of run shadows a package-level function of ci/auditgate, so a local name could stand in for it in a call taking os.Stdin or os.Stderr past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1204,6 +1436,169 @@ func main() { _ = func() {} }
 				t.Errorf("auditGateOSProblems() mismatch (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+// TestAuditGateDirectFileProblems pins auditGateDirectFileProblems, the pure
+// half of TestAuditGateUsesOnlyAllowedOSNames' direct-file check: every file
+// under ci/auditgate, test Go files included, sits directly in ci/auditgate.
+func TestAuditGateDirectFileProblems(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		rels []string
+		want []string
+	}{
+		{
+			name: "files directly in ci/auditgate are allowed",
+			rels: []string{"ci/auditgate/main.go", "ci/auditgate/main_test.go", "ci/auditgate/doc.go"},
+		},
+		{
+			name: "a file in a subdirectory is refused",
+			rels: []string{"ci/auditgate/main.go", "ci/auditgate/sub/run.go"},
+			want: []string{
+				`ci/auditgate/sub/run.go: only files directly in ci/auditgate are allowed; a subdirectory is refused, because the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr) checks one package in one directory; issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a file in a nested subdirectory is refused",
+			rels: []string{"ci/auditgate/a/b/c.go"},
+			want: []string{
+				`ci/auditgate/a/b/c.go: only files directly in ci/auditgate are allowed; a subdirectory is refused, because the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr) checks one package in one directory; issue #1049, ADR 0040`,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if diff := cmp.Diff(tt.want, auditGateDirectFileProblems(tt.rels)); diff != "" {
+				t.Errorf("auditGateDirectFileProblems() mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestShellgateTypeAssertionProblems pins auditShellgateTypeAssertionProblems:
+// a type assertion or type switch in ci/internal/shellgate's non-test files can
+// turn an io.Reader or io.Writer value passed by ci/auditgate into an *os.File
+// and call its methods with no import (the round-6 auditor's L1). The one
+// assertion the leaf carries today, json.go's tok.(string), is a predeclared
+// basic concrete type and cannot carry a method: it is allowed.
+func TestShellgateTypeAssertionProblems(t *testing.T) {
+	t.Parallel()
+
+	const shellgateRel = "ci/internal/shellgate/probe.go"
+	tests := []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{
+			name: "an interface type assertion is refused",
+			src: `package shellgate
+
+func g(r any) {
+	_ = r.(interface{ Truncate(int64) error; Close() error })
+}
+`,
+			want: []string{
+				shellgateRel + `:4: type assertion or type switch is refused in ci/internal/shellgate, because a function taking any can turn an io.Reader or io.Writer value back into an *os.File and call its methods past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a type switch is refused",
+			src: `package shellgate
+
+func g(r any) {
+	switch r.(type) {
+	}
+}
+`,
+			want: []string{
+				shellgateRel + `:4: type assertion or type switch is refused in ci/internal/shellgate, because a function taking any can turn an io.Reader or io.Writer value back into an *os.File and call its methods past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "an assertion to a local interface type is refused",
+			src: `package shellgate
+
+type closer interface{ Close() error }
+
+func g(r any) { _ = r.(closer) }
+`,
+			want: []string{
+				shellgateRel + `:5: type assertion or type switch is refused in ci/internal/shellgate, because a function taking any can turn an io.Reader or io.Writer value back into an *os.File and call its methods past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "an assertion to a type parameter is refused",
+			src: `package shellgate
+
+func g[T any](r any) { _ = r.(T) }
+`,
+			want: []string{
+				shellgateRel + `:3: type assertion or type switch is refused in ci/internal/shellgate, because a function taking any can turn an io.Reader or io.Writer value back into an *os.File and call its methods past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "an assertion to a predeclared concrete type is allowed",
+			src: `package shellgate
+
+func g(tok any) {
+	_, _ = tok.(string)
+}
+`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := auditShellgateTypeAssertionProblems([]auditGateFile{{rel: shellgateRel, src: []byte(tt.src)}})
+			if err != nil {
+				t.Fatalf("auditShellgateTypeAssertionProblems(): %v", err)
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("auditShellgateTypeAssertionProblems() mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestShellgateHasNoRefusedTypeAssertions holds the real ci/internal/shellgate
+// tree to auditShellgateTypeAssertionProblems: its non-test files carry no
+// type assertion or type switch that can expose an *os.File's methods. The
+// leaf's one assertion, json.go's tok.(string), is to a predeclared concrete
+// type and is allowed (round-6 auditor's L1).
+func TestShellgateHasNoRefusedTypeAssertions(t *testing.T) {
+	t.Parallel()
+
+	root := moduleRoot(t)
+	var checked []auditGateFile
+	refused, err := walkGoFiles(root, skipDir, func(rel string, src []byte) error {
+		if !strings.HasPrefix(rel, "ci/internal/shellgate/") || strings.HasSuffix(rel, "_test.go") {
+			return nil
+		}
+		checked = append(checked, auditGateFile{rel: rel, src: src})
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk %s: %v", root, err)
+	}
+	for _, p := range refused {
+		t.Error(p)
+	}
+	if len(checked) == 0 {
+		t.Fatal("no non-test Go file found under ci/internal/shellgate")
+	}
+	problems, err := auditShellgateTypeAssertionProblems(checked)
+	if err != nil {
+		t.Fatalf("auditShellgateTypeAssertionProblems: %v", err)
+	}
+	for _, p := range problems {
+		t.Error(p)
 	}
 }
 
