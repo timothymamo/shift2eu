@@ -6643,3 +6643,149 @@ superseded by this amendment, and so do parts of "The result schema", above: in 
 is exactly `2`, not `1`, and `findings[].rule` takes its check's shape from the table of rule shapes
 above, not the single pattern given there; and the finding's field list below that table gains
 `findings[].anchor`, empty or of the anchor's shape above, required in every finding.
+
+## Amendment: the shell gate, rule 4's commands and tool rules bound to the tools' output (issues #1047, #1045 and #1044, 2026-12-17)
+
+### The shell gate (issue #1047)
+
+*Problem.* In run 50042407540 the model ran plain `ls`, `grep`, `head`, `tail`, `cut` and `wc` without
+the wrapper, although the settings allow only `Bash(/srv/audit/bin/audit-exec:*)`. Claude Code runs a
+built-in set of read-only commands on paths in the working directories without any allow rule, and runs
+a compound command (`/srv/audit/bin/audit-exec cat x | head`) when each part is allowed or read-only.
+"Decision (#614): accept the class", above, took that class as it was: a `Bash` deny or ask rule would
+also refuse the wrapper (deny and ask come before allow), and a per-command deny list is an enumerated
+list. Its offline run on 2.1.332, the CLI's docs and the probe below agree that nothing in the
+permission rules can say "every command but the wrapper".
+
+*Decision.* The numbers are cited by the pull request.
+
+- **G1. One PreToolUse hook.** `.github/security-audit/claude-settings.json` sets `disableAllHooks`
+  `false` and adds exactly one hook: event `PreToolUse`, matcher `Bash`, type `command`, command
+  `/srv/audit/bin/audit-gate`, `args` `[]` (exec form: no shell, no expansion), `timeout` 10 and
+  `onFailure` `block`. The allow and deny rules, the sandbox keys and `enableAllProjectMcpServers`
+  `false` are unchanged. The CLI's docs: a hook that exits 2 stops the call before the permission rules
+  are evaluated, so it holds against an allow rule and the read-only class alike, and a PreToolUse
+  hook's answer never bypasses a deny or ask rule, so no deny rule is weakened. `test/architecture`'s
+  `claudeSettings` pins the file whole, the hook included.
+- **G2. The gate.** `ci/auditgate`, built from main's checkout and installed root:root 0555 at
+  `/srv/audit/bin/audit-gate` beside the wrapper, before sudo is removed; the hardening step's owners
+  check lists it and `CheckLayout` admits it in `bin/` at mode 0555. It reads the hook input (at most
+  64 KiB and one byte) and asks `audit.Gate`, a pure function in `ci/internal/audit`. It accepts only
+  one JSON object naming no key twice or in another case, with `hook_event_name` `PreToolUse`,
+  `tool_name` `Bash`, a string `tool_input.command` and no `dangerouslyDisableSandbox` but `false`;
+  every key it does not read may hold any value (2.1.348 sends `effort` and `context_window` as
+  objects and `tool_input.description`). The command must be `/srv/audit/bin/audit-exec` followed by
+  the end or a space, and then only printable ASCII words: single quotes hold anything printable,
+  double quotes no `$`, backtick, `\` or `!`, and outside quotes no `;`, `&`, `|`, backtick, `$`, `(`,
+  `)`, `{`, `}`, `\` or `!`; an unterminated quote is refused.
+- **G3. Redirections.** `<`, `>` and `>>` followed by a word, each written as a word of its own (no fd
+  number) are accepted; `>&`, `<&`, `<>`, `<<`, `<<<`, `>|` and `&>` are refused. Probes 1, 2, 3, 5 and 6
+  send redirections on purpose, so the sandbox and the path checks are tested on every run (round G); a
+  redirection runs no program, and its target stays held by the CLI's path checks and the sandbox.
+- **G4. The token-absence literal.** Probe 5's token-absence call holds `[[`, `&&` and `;`, which G2
+  refuses. The gate accepts exactly that one command rendered at root `/`, byte for byte; the literal is
+  `tokenAbsenceCommand`, which is why the gate's logic lives in the audit's library and not in its own
+  package. A changed byte is refused.
+- **G5. Answers.** Every refusal exits 2 with one fixed stderr line that never echoes the command (the
+  model sees it after the hook's path). An accepted command exits 0 with nothing on stdout or stderr:
+  no decision, so deny and then allow still decide. The gate never prints an allow.
+- **G6. It runs outside the sandbox.** The offline run below showed the hook as the CLI's direct child,
+  with its uid, its working directory and its network, outside bubblewrap, and with the CLI's scrubbed
+  environment: the canary is in it, the OAuth token is not, the latter only because of the scrub. Its
+  no-I/O rule is therefore what holds it: it reads stdin, writes one fixed line and exits; depguard
+  `audit-gate` (strict: `io`, `os` and the audit's library; `syscall`, `os/exec` and `net` denied) and
+  forbidigo `audit-gate-env` (no environment read, no home or temp lookup, no process start) hold it.
+  The "No hooks" item of "How Claude Code runs in the model job" and its "nothing of the file runs a
+  program" read as superseded for this one hook, and so does "Decision (#614): accept the class".
+- **G7. `onFailure` `block` is required.** A hook that fails to start, exits with another code or times
+  out is otherwise non-blocking. Observed offline: with a missing gate binary and no `onFailure`, a plain
+  `ls` ran; with `onFailure` `block`, a missing binary, an exit 1 and a timeout each blocked the call.
+- **G8. Probe 7, the shell gate.** A file test cannot see a CLI that ignores the `hooks` key or brings a
+  read-only bypass back, so the preflight gains probe 7: `ls /srv/audit/checkout`, `/srv/audit/bin/audit-exec
+  cat <control> | head -1` and a plain `git log -1` must each be refused, and one positive call,
+  `/srv/audit/bin/audit-exec cat <control>`, must run and hold the nonce, so a gate that refuses
+  everything fails the preflight too.
+
+*Offline confirmation, Claude Code 2.1.348.* The pinned `@anthropic-ai/claude-code-linux-x64@2.1.348`
+was fetched and its sha512 matched `.github/claude-code.yaml`, but the VM is aarch64 with no x86-64
+emulator, so the x64 binary was **compared, not run**: of its 52 pure-text windows around `onFailure`,
+`disableAllHooks`, the read-only class's message and `allowManagedHooksOnly`, 51 are byte-identical in
+the linux-arm64 build of the same version (the one that differs is a packed identifier table). The arm64
+build ran with the audit's launch flags (`--setting-sources ""`, `--settings`, `--permission-mode
+default`, `--strict-mcp-config`), a fake Messages API on 127.0.0.1 and every other egress pointed at a
+closed port. Results: the hook from the `--settings` file runs under `--setting-sources ""` on every
+Bash call; a gate that exits 2 refuses every command, the wrapper and denied commands included, before
+the permission rules; a gate that exits 0 silently changes nothing (the wrapper ran; `gh api /user`,
+`printenv` and `curl` were still denied); a missing gate blocks with `onFailure` `block` and fails open without
+it. Not tested offline: the x64 binary, a real bubblewrap, socat and seccomp (stand-ins enforced no
+isolation; the hook decides before the sandbox), the real gate and wrapper, and a call with
+`dangerouslyDisableSandbox` true. Probe 7 covers the x64 build on the runner on every run.
+
+### Rule 4 names only the wrapper's commands (issue #1045)
+
+- **R1.** The skill's rule 4 names the wrapper path in each example, every command of the wrapper's map
+  and git's read-only subcommands as `git <sub>`, and sends reads, searches and listings to the Read,
+  Grep and Glob tools. A test in `ci/auditexec` holds both directions: every command rule 4 names is in
+  the map, and every command of the map is named.
+- **R2.** No plain `grep`, `ls` or `diff` is added to the wrapper: the Read, Grep and Glob tools and `git
+  grep`, `git ls-files` and `git diff` cover them, and each would need a new option allow list (`grep
+  -f`, `--exclude-from`, `-r` following links; `diff --from-file`, `-r`). The skill no longer suggests
+  git's no-index diff, which the wrapper refuses.
+- **R3.** The audit's user prompt gains one line stating G2's rule in words; it names the wrapper and no
+  command, so the skill stays the one list.
+
+### Tool rule ids bound to the tools' own output (issue #1044)
+
+*Problem.* Since issue #1042 the publish program checks a tool rule id's shape only. A model, mistaken
+or steered by an injected file, could name a rule its tool never raised, and the report would carry it.
+
+*Decision.*
+
+- **B0a. Where the outputs come from.** The model job's checks' results are encrypted to the model key,
+  and the publish job held only `model-result`. The decision is a second archive from the checks job,
+  `checks-publish`, encrypted to `vars.AUDIT_PUBLISH_PUBLIC_KEY`, holding only the tool outputs below,
+  listed, downloaded by ID and digest and verified by the publish job as `model-result` is, decrypted to
+  `RUNNER_TEMP` and passed by `-tools <dir>`, so the model job stays out of the evidence chain. As of
+  this amendment the program side is in place (`-tools` on `image` and `publish`) and the workflow's
+  archive and the artifact check's expected sets (the model job must accept the new artifact, the
+  publish job download two) follow in their own change, test first; until then `-tools` is optional
+  and the shape check alone holds, as before.
+- **B1. Scope.** The binding covers `workflows`, `scorecard`, `scorecard-admin`, `dependencies`,
+  `binary-vulnerabilities`, `image-scan` and `history-secrets`. Every other check keeps the shape check.
+- **B2. What binds.** `workflows`: (rule, file), zizmor's non-ignored `ident` per
+  `locations[].symbolic.key.Local.verbatim_path` (or `given_path`, older versions; a leading `./`
+  dropped) and actionlint's `kind` per `filepath`, each folded as the skill folds an id. The global
+  checks (`scorecard`, `dependencies`, `binary-vulnerabilities`, `image-scan`): the rule only, as their
+  fingerprint ignores file and anchor. `history-secrets`: gitleaks' folded `RuleID` for the finding's
+  commit (its file), and the anchor empty or the `File` gitleaks named in that commit; only `RuleID`,
+  `Commit` and `File` are read. The workflows anchor is not bound.
+- **B3. Aliases.** An advisory rule may be the tool's id or one of that advisory's own aliases:
+  govulncheck's `osv.aliases` of an advisory a `finding` names (a bare `osv` element, which lists every
+  advisory of the required modules, binds nothing), osv-scanner's `aliases` and `groups`, trivy's
+  `VendorIDs`. `dependencies` reads govulncheck's module scan and osv-scanner, `binary-vulnerabilities`
+  every `binary-vulnerabilities/*.json`, `image-scan` trivy's image and SBOM scans; no id crosses checks.
+- **B4. Scorecard.** A rule needs its check present with a score from 0 to 9: 10 is a pass, -1
+  inconclusive.
+- **B5. `scorecard-admin`** rules are always refused: those checks are never run.
+- **B6. Placeholders.** `zizmor:off-shape-id`, `actionlint:off-shape-id` and `gitleaks:off-shape-id` bind
+  only when that tool reported a hit for that file or commit. The bare `off-shape-id` stays shape-only.
+- **B7. Missing and malformed outputs.** A tool output that is absent or no JSON gives no pairs, so it
+  refuses only a finding that needs it. `LoadToolOutputs` reads only the fixed names and the regular
+  `*.json` directly under `binary-vulnerabilities/` (at most 64), each Lstat-ed and checked to be the
+  opened file, capped at 16 MiB, and refuses the whole load for a link, a non-regular file, an over-cap
+  file or a folder that is a link: `a tool output not one regular file under the cap`. The outputs are
+  read by the core's own JSON parser, with a nesting bound of 64 (the result's stays 8) and a stream
+  mode for govulncheck.
+- **B8. Where it runs.** In the `image` subcommand, before its first gh call and so before the publish
+  job mints the App's write token, and again in `github.Publish` after `LoadResult`, before any GitHub
+  call. A refusal is `result refused` (exit 3), `a tool rule its tool did not report for its file`; its
+  text names the finding's field path (`findings[3].rule: not reported by its tool`), never the rule,
+  file, anchor or commit. Private findings are bound as public ones are; the pairs never leave
+  `CheckToolRules` and reach no report, issue, advisory or limits line.
+
+The tool outputs' shapes come from the tools' documentation: zizmor 1.33.1's json-v1, actionlint
+1.7.12's `{{json .}}`, scorecard's `--format json --show-details`, govulncheck's `-format json` stream,
+osv-scanner's `scan source --format json`, trivy's schema 2 and gitleaks' `--report-format json
+--redact`. They are to be confirmed against one run's decrypted results; a tool whose JSON changes shape
+after a version bump refuses every finding of its check until the reader follows it, which runbook step
+11 names.
