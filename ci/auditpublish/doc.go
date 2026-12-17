@@ -19,7 +19,13 @@
 //     every text scanned before the first write. A creation GitHub refuses
 //     as the run's first advisory write publishes the report as not filed
 //     and ends with outcome 5; one refused after an earlier advisory write
-//     ends with outcome 8, before the report.
+//     ends with outcome 8, before the report. image and publish also take an
+//     optional -tools <dir>, the decrypted checks-publish archive: given,
+//     every tool rule of the result must be one its tool's own output there
+//     reports for its file, commit or check (publish.CheckToolRules, issue
+//     #1044), checked by image before its first gh call and by publish again
+//     after reading the result, before any GitHub call; a refused rule is
+//     result refused (exit 3), named in fixed words.
 //   - staleness -workflow <path> -state <path> -runs <path> -added <path>
 //     -shallow <path>: the release-tag and dispatch skills' check that the
 //     audit's schedule still runs (PRD #175 milestone 3, ADR 0040). It reads

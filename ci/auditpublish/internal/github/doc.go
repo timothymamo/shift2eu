@@ -84,6 +84,12 @@
 // ErrStalenessInput, so the check fails closed. A shallow clone itself it
 // hands to the core, which decides it.
 //
+// It reads the checks' tool outputs (LoadToolOutputs, issue #1044) from the
+// decrypted checks-publish archive: fixed names only, and the regular *.json
+// of the binary scans' folder, each Lstat-ed, capped at 16 MiB and refused
+// whole when it is a link or no regular file; CheckToolRules hands them to
+// the core with the result.
+//
 // It reads no environment variable: what it needs of the step's environment,
 // gh's token included, reaches it in its Config from ci/auditpublish.
 package github

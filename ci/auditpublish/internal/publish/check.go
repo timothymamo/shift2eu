@@ -72,6 +72,8 @@ const (
 	CheckImageDigest
 	CheckNoAttestation
 	CheckNoProvenance
+	CheckToolRule
+	CheckToolOutput
 
 	// A scan (ErrScanRefused, exit 4).
 	CheckScanReport
@@ -186,6 +188,8 @@ var checkPhrases = [checkEnd]struct {
 	CheckImageDigest:          {ErrResultInvalid, "the image digest not sha256 with 64 lowercase hex"},
 	CheckNoAttestation:        {ErrResultInvalid, "no attestation of the digest"},
 	CheckNoProvenance:         {ErrResultInvalid, "no provenance attestation names the digest"},
+	CheckToolRule:             {ErrResultInvalid, "a tool rule its tool did not report for its file"},
+	CheckToolOutput:           {ErrResultInvalid, "a tool output not one regular file under the cap"},
 
 	CheckScanReport:      {ErrScanRefused, "the report"},
 	CheckScanIssue:       {ErrScanRefused, "an issue"},
