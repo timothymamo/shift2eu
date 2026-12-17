@@ -10,7 +10,7 @@
 
 # The builder runs on the build host's platform and cross-compiles for the target one: the binary is
 # pure Go, so no emulation is needed. Its tag is the Go version in go.mod; Renovate moves the two together.
-FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS build
 
 WORKDIR /src
 
