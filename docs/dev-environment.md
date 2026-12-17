@@ -1958,6 +1958,13 @@ forged archive means code ran in the checks job, and start the new run only once
 same step also fails with exit 1 and no `::error` line when `grep` itself fails (exit 2) on either
 listing: read the step's log and start the new run.
 
+The model job's `Decrypt the checks' results into the audit directory` step fails the same way: `the
+checks' results hold an entry outside results/ or one that is no file or directory: see runbook step 11`
+(`Audit model`), with exit 1 and before root unpacks anything, when the decrypted `checks-result` archive
+lists a member that is neither a regular file nor a directory, a path outside `results/`, or a `..`
+element. The checks job writes no such member: report it as above. Exit 1 with no `::error` line is a
+`grep` that could not read a listing (exit 2): read the step's log and start the new run.
+
 The publish job's summary line names the class of a failure and the check that failed, in fixed words,
 never a value or its detail: `<class line>: <check>: see runbook` (ADR 0040, "Exit codes and the summary
 line"; issue #640). The class decides what to do, below; the check, listed after the classes, says where

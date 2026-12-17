@@ -6813,10 +6813,30 @@ or steered by an injected file, could name a rule its tool never raised, and the
   so the type check now says what holds: regular files only. Each check's `grep` status is kept
   (`types=0`, `... || types=$?`, likewise `names`), and a status above 1, a `grep` error, fails the step
   with exit 1 before the verdict (auditor N2): under the first round's `if a || b`, an error read as "no
-  bad member" and let the archive through. Status 0 from either check, a bad line found, prints the
-  `::error` above. Only then does it unpack, as before, with `--no-same-owner --no-same-permissions`, and it removes the
+  bad member" and let the archive through. The type check greps the `tar -tvf` listing itself,
+  `grep -v '^-'`, never `cut -c1 ... | grep -v '^-$'` (final review): under `pipefail` a pipe's status
+  is its last failing command's, so a `cut` that could not read the listing (exit 1, say a directory in
+  its place) handed the `||` a 1, which reads as grep's "no bad member", and the archive went through;
+  with no pipe, the listing's read error is grep's own exit 2 and fails the step. Both forms refuse the
+  same lines: one whose first character is not `-`, the empty line included. Status 0 from either
+  check, a bad line found, prints the `::error` above. Only then does it unpack, as before, with `--no-same-owner --no-same-permissions`, and it removes the
   tarball and both listings. The safety no longer rests on GNU tar's defaults alone; `LoadToolOutputs`'
   Lstat checks (B7) stay as the second layer. `test/architecture` pins the script line by line.
+- **L3. The model job's checks' results get the same status handling** (final audit). The model job's
+  `Decrypt the checks' results into the audit directory` step, on `main` before this change, checked its
+  archive's members as `if cut -c1 checks.types | grep -v '^[-d]$' || grep -v '^results/' checks.names ||
+  grep -E '(^|/)\.\.(/|$)' checks.names; then` refuse: the same two flaws as L2's first round, a `grep`
+  error (2) and a failed `cut` (under `pipefail`) each read as "no bad member". The archive is unpacked
+  by root (`sudo tar -C /srv/audit/checks`), so this pull request fixes it with L2's form: three checks,
+  each with its own status kept (`types`, `paths`, `parents`), each failing the step with exit 1 when
+  above 1, the type check `grep -v '^[-d]'` on the listing with no `cut` and no pipe, and the unchanged
+  `::error title=Audit model::the checks' results hold an entry outside results/ or one that is no file
+  or directory: see runbook step 11` and exit 1 when any is 0. It refuses every archive the old block
+  refused, by the same three rules (first character `-` or `d`, a name under `results/`, no `..`
+  element), and also one whose listing cannot be read. `test/architecture` now pins this step's script
+  line by line, as it pins the publish job's, and runs both steps' checks over forged archives. Neither
+  step calls `cut` any more, which the coreutils tables of the 26.04 amendments above still list as `cut
+  -c1` (the tar type check).
 - **B1. Scope.** The binding covers `workflows`, `scorecard`, `scorecard-admin`, `dependencies`,
   `binary-vulnerabilities`, `image-scan` and `history-secrets`. Every other check keeps the shape check.
 - **B2. What binds.** `workflows`: (rule, file), zizmor's non-ignored `ident` per

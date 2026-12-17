@@ -823,7 +823,10 @@ var (
 	// outside the nine tool outputs and binary-vulnerabilities/<name>.json
 	// (anchored, so no .. and no absolute path; auditor L2), each grep's
 	// status kept so a grep error (2 or more) fails the step instead of
-	// reading as no bad member (re-review N2); the tarball unpacked into ${RUNNER_TEMP}/tools, the directory -tools names,
+	// reading as no bad member (re-review N2), and the type leg a grep on the
+	// listing itself, never piped through cut, whose error pipefail would
+	// otherwise hand to the || as grep's "no bad member" (final review); the
+	// tarball unpacked into ${RUNNER_TEMP}/tools, the directory -tools names,
 	// with no owner or mode of the archive's kept; and the plaintext tarball
 	// and both listings removed.
 	toolsDecryptScript = []string{
@@ -832,7 +835,7 @@ var (
 		`tar -tvf "${RUNNER_TEMP}/tools.tar" > "${RUNNER_TEMP}/tools.types"`,
 		`tar -tf "${RUNNER_TEMP}/tools.tar" > "${RUNNER_TEMP}/tools.names"`,
 		`types=0`,
-		`cut -c1 "${RUNNER_TEMP}/tools.types" | grep -v '^-$' > /dev/null || types=$?`,
+		`grep -v '^-' "${RUNNER_TEMP}/tools.types" > /dev/null || types=$?`,
 		`[ "${types}" -le 1 ] || exit 1`,
 		`names=0`,
 		`grep -Ev '^(workflows/(zizmor|actionlint)\.json|scorecard/scorecard\.json|govulncheck/module\.json|osv-scanner/scan\.json|binary-vulnerabilities/[^/]+\.json|image-scan/(image|sbom)\.json|gitleaks/history\.json)$' "${RUNNER_TEMP}/tools.names" > /dev/null || names=$?`,
@@ -844,6 +847,43 @@ var (
 		`mkdir "${RUNNER_TEMP}/tools"`,
 		`tar -C "${RUNNER_TEMP}/tools" --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/tools.tar"`,
 		`rm -f "${RUNNER_TEMP}/tools.tar" "${RUNNER_TEMP}/tools.types" "${RUNNER_TEMP}/tools.names"`,
+	}
+	// checksDecryptScript is the model job's checks' results decrypt step's
+	// whole script, line by line (issue #1044's final review, ADR 0040): the
+	// private key on age's stdin; the archive's members listed into files and
+	// refused, before root unpacks anything, when one is no regular file or
+	// directory, names a path outside results/ or holds a .. element, each
+	// grep's status kept in its own variable so a grep error (2 or more) fails
+	// the step instead of reading as no bad member, and no leg piped through
+	// cut; the archive unpacked by root into /srv/audit/checks with no owner
+	// or mode of its own and every write bit removed; and the plaintext
+	// tarball and both listings removed.
+	checksDecryptScript = []string{
+		`set -euo pipefail`,
+		`printf '%s\n' "${AUDIT_MODEL_PRIVATE_KEY}" | /srv/audit/tools/age --decrypt --identity - --output "${RUNNER_TEMP}/checks.tar" "${RUNNER_TEMP}/checks-result/checks-result.age"`,
+		`# Listed into files first: a grep -q that stops reading early would end tar with SIGPIPE, which`,
+		`# pipefail would read as no match.`,
+		`tar -tvf "${RUNNER_TEMP}/checks.tar" > "${RUNNER_TEMP}/checks.types"`,
+		`tar -tf "${RUNNER_TEMP}/checks.tar" > "${RUNNER_TEMP}/checks.names"`,
+		`types=0`,
+		`grep -v '^[-d]' "${RUNNER_TEMP}/checks.types" > /dev/null || types=$?`,
+		`[ "${types}" -le 1 ] || exit 1`,
+		`paths=0`,
+		`grep -v '^results/' "${RUNNER_TEMP}/checks.names" > /dev/null || paths=$?`,
+		`[ "${paths}" -le 1 ] || exit 1`,
+		`parents=0`,
+		`grep -E '(^|/)\.\.(/|$)' "${RUNNER_TEMP}/checks.names" > /dev/null || parents=$?`,
+		`[ "${parents}" -le 1 ] || exit 1`,
+		`if [ "${types}" -eq 0 ] || [ "${paths}" -eq 0 ] || [ "${parents}" -eq 0 ]; then`,
+		`  echo "::error title=Audit model::the checks' results hold an entry outside results/ or one that is no file or directory: see runbook step 11"`,
+		`  exit 1`,
+		`fi`,
+		`sudo install -d -o root -g root -m 0755 /srv/audit/checks`,
+		`sudo tar -C /srv/audit/checks --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/checks.tar"`,
+		`sudo chmod -R a-w,a+rX /srv/audit/checks`,
+		`# The decrypted archive and its listings live in the audit directory alone.`,
+		`rm -f "${RUNNER_TEMP}/checks.tar" "${RUNNER_TEMP}/checks.types" "${RUNNER_TEMP}/checks.names"`,
+		`echo "finished"`,
 	}
 	// supplyChainScript is row 15's whole script, line by line (review round
 	// 2, D'): the secrets reader's token is in the step's environment, so no
@@ -2528,6 +2568,10 @@ var auditJobs = []auditJob{
 					command(`rm -f "\$\{RUNNER_TEMP\}/checks\.tar" "\$\{RUNNER_TEMP\}/checks\.types" "\$\{RUNNER_TEMP\}/checks\.names"`,
 						`rm -f of the step's temporary files "${RUNNER_TEMP}/checks.tar", checks.types and checks.names`),
 				},
+				// The whole script, line by line: each member check's grep
+				// status kept, so a grep or listing error fails the step
+				// before root unpacks the archive (issue #1044's final review).
+				script: checksDecryptScript,
 			},
 			{name: "Copy the checkout into the audit directory", runs: []auditCommand{command(`/srv/audit/checkout`, "/srv/audit/checkout")}},
 			// Model-free, while sudo still works and before the record step
