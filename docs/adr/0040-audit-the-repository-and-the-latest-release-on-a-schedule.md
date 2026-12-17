@@ -6596,7 +6596,13 @@ any other off-shape tool id go under `supply-chain` with the id as a lowercase k
 the tool's name for scorecard, gitleaks, zizmor and actionlint (`dla-3456-1`, `scorecard-new-check`,
 `gitleaks-generic-api-key`); a slug over 64 bytes keeps its first 55 bytes, without trailing hyphens,
 and ends with a hyphen and the first 8 hex digits of the SHA-256 of the original id, so two long ids do
-not fold into one rule. The slug shape accepts every such slug. If `supply-chain` did not run, the id
+not fold into one rule. The model gets that digest within what its run allows: it writes the id alone,
+no newline at its end, to a file in the work area with its file-writing tool (the `Edit` rule on
+`/srv/audit/work/**`) and runs `/srv/audit/bin/audit-exec sha256sum` on that file. The settings file's
+one `Bash` allow rule is the wrapper's, so a bare `sha256sum` is refused before it runs, and a `printf`
+piped into the wrapper would pass only if the CLI's built-in read-only class takes `printf`, which no
+probe shows and nothing here may rest on; a refused command puts the id in a `limits` line. The slug shape accepts every
+such slug. If `supply-chain` did not run, the id
 goes in a `limits` line.
 
 The earlier text of this record that names "rule, file and sink" as the fingerprint's input reads as

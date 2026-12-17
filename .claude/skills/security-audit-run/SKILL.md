@@ -183,8 +183,12 @@ long for it.
   name and a hyphen before it (`New-Check` gives `scorecard-new-check`, gitleaks' `Generic_API_Key` gives
   `gitleaks-generic-api-key`). The slug is at most 64 bytes: when it is longer, keep its first 55 bytes,
   drop any hyphens at the end of what is left, and add a hyphen and the first 8 hex digits of the
-  SHA-256 of the tool's original id (`printf '%s' '<id>' | sha256sum`), so two long ids that share a
-  start never fold into one rule. The result matches `^[a-z0-9]+(-[a-z0-9]+)*$`, the slug shape.
+  SHA-256 of the tool's original id, so two long ids that share a start never fold into one rule. To
+  get it, write the original id alone, with no newline at its end, to a file in your work area
+  (`/srv/audit/work/rule-id.txt`) with your file-writing tool, then run
+  `/srv/audit/bin/audit-exec sha256sum /srv/audit/work/rule-id.txt`; a bare `sha256sum` or a pipe
+  from `printf` is not a command the run allows. If the command is refused, give the id, the tool and the severity in a
+  `limits` line instead. The result matches `^[a-z0-9]+(-[a-z0-9]+)*$`, the slug shape.
   The file and the anchor follow the "every other check" row; name the tool and its original id in the
   description. If `supply-chain` did not run, give the id, the tool and the severity in a `limits` line
   instead.
