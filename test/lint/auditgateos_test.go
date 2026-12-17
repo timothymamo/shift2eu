@@ -3,10 +3,12 @@ package lint_test
 import (
 	"fmt"
 	"go/ast"
+	"go/build/constraint"
 	"go/parser"
 	"go/token"
 	"io/fs"
 	"os"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -69,10 +71,17 @@ func auditGateImportAllowListText() string {
 // os.Stderr past a positional check; every declaration other than a
 // package-level function declaration itself that declares an identifier with
 // the name of a package-level function of the checked files (a local := or
-// var/const/type declaration, parameter, result, receiver, range variable or
-// label), because a local name could stand in for the package function whose
-// parameters the callee check sees; a body-less function declaration, which
-// assembly, cgo or a linked object can
+// var, const or type declaration, parameter, result, receiver or range
+// variable), because a local name could stand in for the package function
+// whose parameters the callee check sees; a package-level function name
+// declared more than once across the checked files, naming each later
+// file:line and the name and keeping the first declaration, because a later
+// declaration could overwrite the callee the check resolves by name; a file
+// not directly in ci/auditgate, because a subdirectory is its own package; a
+// file whose package clause is not main; a build constraint (//go:build or
+// // +build) in a non-test file, because the go command could exclude the
+// file; a file name with a GOOS or GOARCH suffix, for the same reason; a
+// body-less function declaration, which assembly, cgo or a linked object can
 // implement past the allow list; a dot import of os, which hides every os name
 // behind a bare one; a blank import of os, refused because the gate imports os
 // only to name Exit, Stdin and Stderr; and a selector on the imported package os
@@ -112,7 +121,7 @@ func auditGateOSProblems(files []auditGateFile) ([]string, error) {
 	parsed := make([]parsedFile, 0, len(files))
 	for _, file := range files {
 		fset := token.NewFileSet()
-		f, err := parser.ParseFile(fset, file.rel, file.src, parser.SkipObjectResolution)
+		f, err := parser.ParseFile(fset, file.rel, file.src, parser.ParseComments|parser.SkipObjectResolution)
 		if err != nil {
 			return nil, err
 		}
@@ -135,27 +144,66 @@ func auditGateOSProblems(files []auditGateFile) ([]string, error) {
 		})
 	}
 
+	var problems []string
+	for _, pf := range parsed {
+		rel, f, fset := pf.rel, pf.f, pf.fset
+		if problem := auditGateSubdirProblem(rel); problem != "" {
+			problems = append(problems, problem)
+		}
+		if suffix := auditGateFileSuffix(rel); suffix != "" {
+			problems = append(problems, fmt.Sprintf(
+				"%s: file name has the GOOS/GOARCH suffix _%s, so the go command could exclude it on another platform and hide its declarations from the audit-gate os allow list (%s); issue #1049, ADR 0040",
+				rel, suffix, auditGateOSAllowListText()))
+		}
+		if f.Name.Name != "main" {
+			problems = append(problems, fmt.Sprintf(
+				"%s:%d: package %s is refused under ci/auditgate: every non-test Go file must be package main directly in ci/auditgate, so the audit-gate os allow list (%s) sees one package; issue #1049, ADR 0040",
+				rel, fset.Position(f.Name.Pos()).Line, f.Name.Name, auditGateOSAllowListText()))
+		}
+		for _, group := range f.Comments {
+			for _, c := range group.List {
+				if c.Pos() >= f.Package || (!constraint.IsGoBuild(c.Text) && !constraint.IsPlusBuild(c.Text)) {
+					continue
+				}
+				problems = append(problems, fmt.Sprintf(
+					"%s:%d: build constraint %s is refused in a non-test file under ci/auditgate, because a build could exclude the file and hide its declarations from the audit-gate os allow list (%s); issue #1049, ADR 0040",
+					rel, fset.Position(c.Slash).Line, c.Text, auditGateOSAllowListText()))
+			}
+		}
+	}
+
 	// Collect the package-level functions of every checked file first: the
 	// gate's package spans files, so run may be declared in another file than
 	// main. Only a non-generic package function can take the streams, and only
-	// through an io.Reader or io.Writer parameter.
+	// through an io.Reader or io.Writer parameter. A duplicate name is refused
+	// and never overwrites the first declaration, so a later file cannot mask
+	// the callee.
 	callees := make(map[string][]bool)
 	funcNames := make(map[string]bool)
+	declared := make(map[string]string)
 	for _, pf := range parsed {
 		for _, decl := range pf.f.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Recv != nil {
 				continue
 			}
-			funcNames[fn.Name.Name] = true
+			name := fn.Name.Name
+			funcNames[name] = true
+			at := fmt.Sprintf("%s:%d", pf.rel, pf.fset.Position(fn.Pos()).Line)
+			if first, duplicate := declared[name]; duplicate {
+				problems = append(problems, fmt.Sprintf(
+					"%s: package-level func %s is declared more than once under ci/auditgate (first at %s), so a later declaration could overwrite the callee the audit-gate os allow list resolves by name (%s); issue #1049, ADR 0040",
+					at, name, first, auditGateOSAllowListText()))
+				continue
+			}
+			declared[name] = at
 			if auditGateTypeParamCount(fn.Type.TypeParams) > 0 {
 				continue
 			}
-			callees[fn.Name.Name] = auditGateParamKinds(fn.Type, pf.ioNames)
+			callees[name] = auditGateParamKinds(fn.Type, pf.ioNames)
 		}
 	}
 
-	var problems []string
 	for _, pf := range parsed {
 		rel, f, fset := pf.rel, pf.f, pf.fset
 
@@ -266,8 +314,6 @@ func auditGateOSProblems(files []auditGateFile) ([]string, error) {
 						problems = auditGateShadowProblem(problems, rel, fset, id, funcNames)
 					}
 				}
-			case *ast.LabeledStmt:
-				problems = auditGateShadowProblem(problems, rel, fset, node.Label, funcNames)
 			case *ast.FuncDecl:
 				for _, fl := range []*ast.FieldList{node.Recv, node.Type.Params, node.Type.Results} {
 					problems = auditGateShadowFields(problems, rel, fset, fl, funcNames)
@@ -308,6 +354,121 @@ func auditGateOSProblems(files []auditGateFile) ([]string, error) {
 		})
 	}
 
+	return problems, nil
+}
+
+// auditGateSubdirProblem returns the problem for rel, a file under
+// ci/auditgate, when it is not directly in ci/auditgate: a subdirectory is
+// its own package, which the audit-gate os allow list does not check.
+func auditGateSubdirProblem(rel string) string {
+	if path.Dir(rel) == "ci/auditgate" {
+		return ""
+	}
+	return fmt.Sprintf(
+		"%s: only files directly in ci/auditgate are allowed; a subdirectory is refused, because the audit-gate os allow list (%s) checks one package in one directory; issue #1049, ADR 0040",
+		rel, auditGateOSAllowListText())
+}
+
+// auditGateDirectFileProblems returns what is wrong with rels, the
+// slash-separated paths relative to the module root of every file under
+// ci/auditgate, test files included: each must sit directly in ci/auditgate.
+// The walk over the real tree is the caller's; this pure half is pinned by
+// TestAuditGateDirectFileProblems.
+func auditGateDirectFileProblems(rels []string) []string {
+	var problems []string
+	for _, rel := range rels {
+		if problem := auditGateSubdirProblem(rel); problem != "" {
+			problems = append(problems, problem)
+		}
+	}
+	return problems
+}
+
+// auditGateKnownGOOS and auditGateKnownGOARCH are the GOOS and GOARCH values
+// the go command matches as file name suffixes, mirroring go/build's
+// internal/syslist tables (past, present and future values). They are listed
+// explicitly rather than checked with go/build's build.Default.MatchFile:
+// MatchFile reads a real file and matches against the host build context,
+// not a passed-in name and source, while this check is pure and must refuse
+// a suffix on any host.
+var (
+	auditGateKnownGOOS = []string{
+		"aix", "android", "darwin", "dragonfly", "freebsd", "hurd", "illumos", "ios",
+		"js", "linux", "nacl", "netbsd", "openbsd", "plan9", "solaris", "wasip1",
+		"windows", "zos",
+	}
+	auditGateKnownGOARCH = []string{
+		"386", "amd64", "amd64p32", "arm", "armbe", "arm64", "arm64be", "loong64",
+		"mips", "mipsle", "mips64", "mips64le", "mips64p32", "mips64p32le", "ppc",
+		"ppc64", "ppc64le", "riscv", "riscv64", "s390", "s390x", "sparc", "sparc64",
+		"wasm",
+	}
+)
+
+// auditGateFileSuffix returns the GOOS or GOARCH suffix of rel's file name
+// ("linux", "amd64" or "windows_arm64"), or "" when its name has none. It
+// follows go/build's name matching: everything before the first underscore is
+// ignored, so linux.go carries no suffix and main_linux.go does.
+func auditGateFileSuffix(rel string) string {
+	name, _, _ := strings.Cut(path.Base(rel), ".")
+	i := strings.Index(name, "_")
+	if i < 0 {
+		return ""
+	}
+	parts := strings.Split(name[i:], "_")
+	if n := len(parts); n > 0 && parts[n-1] == "test" {
+		parts = parts[:n-1]
+	}
+	n := len(parts)
+	if n >= 2 && slices.Contains(auditGateKnownGOOS, parts[n-2]) && slices.Contains(auditGateKnownGOARCH, parts[n-1]) {
+		return parts[n-2] + "_" + parts[n-1]
+	}
+	if n >= 1 && (slices.Contains(auditGateKnownGOOS, parts[n-1]) || slices.Contains(auditGateKnownGOARCH, parts[n-1])) {
+		return parts[n-1]
+	}
+	return ""
+}
+
+// auditShellgateBasicConcreteTypes are the predeclared concrete types a type
+// assertion in ci/internal/shellgate may name: an assertion to one of them
+// cannot carry an *os.File's methods. Every other assertion, and every type
+// switch, is refused. The leaf's one assertion today,
+// ci/internal/shellgate/json.go's tok.(string), is why this exception exists;
+// it cannot expose Close, Truncate, Fd, Seek or Name.
+var auditShellgateBasicConcreteTypes = []string{
+	"bool", "byte", "complex64", "complex128", "float32", "float64",
+	"int", "int8", "int16", "int32", "int64", "rune", "string",
+	"uint", "uint8", "uint16", "uint32", "uint64", "uintptr",
+}
+
+// auditShellgateTypeAssertionProblems returns what is wrong with files, the
+// non-test Go files of ci/internal/shellgate, one line each: every type
+// assertion or type switch (ast.TypeAssertExpr) except an assertion to a
+// predeclared concrete type, because a function taking any can turn an
+// io.Reader or io.Writer value the gate holds back into an *os.File and call
+// its methods with no import.
+func auditShellgateTypeAssertionProblems(files []auditGateFile) ([]string, error) {
+	var problems []string
+	for _, file := range files {
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, file.rel, file.src, parser.SkipObjectResolution)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", file.rel, err)
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			ta, ok := n.(*ast.TypeAssertExpr)
+			if !ok {
+				return true
+			}
+			if id, ok := ta.Type.(*ast.Ident); ok && slices.Contains(auditShellgateBasicConcreteTypes, id.Name) {
+				return true
+			}
+			problems = append(problems, fmt.Sprintf(
+				"%s:%d: type assertion or type switch is refused in ci/internal/shellgate, because a function taking any can turn an io.Reader or io.Writer value back into an *os.File and call its methods past the audit-gate os allow list (%s); issue #1049, ADR 0040",
+				file.rel, fset.Position(ta.Pos()).Line, auditGateOSAllowListText()))
+			return true
+		})
+	}
 	return problems, nil
 }
 
