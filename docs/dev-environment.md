@@ -1102,8 +1102,8 @@ Renovate's branches and release-please's release branch. The App's Contents writ
 branch; this ruleset leaves it only `security-audit/**`, and without it the check's sender key is only a
 one-shot signal (ADR 0040). The default branch stays out of its target: `Protect main` already guards
 `main`, and with `main` included the `update` rule blocked every merge into it (2026-11-22, PRs #460 and
-#461). If you adopt Decision 1's optional tag ruleset, create the `**` tag ruleset too, with only the
-release App as bypass actor.
+#461). If you adopt Decision 1's optional tag ruleset, create the `**` tag ruleset too, with exactly two
+bypass actors: the Repository admin role and the release-tag App (`shift2eu-release-tag`).
 
 ```bash
 # Mac (admin), as yourself: the ids of the four Apps, for the bypass check below
@@ -2075,6 +2075,8 @@ invalid: the reports directory not absolute and clean: see runbook`. The step no
 - `a private finding could not be filed as a draft`: the one phrase of six checks, so the public log never says which one or how many private findings there are. Its causes: two private findings of the result with one fingerprint (start the new run: the model writes the result afresh); and five internal invariants a valid result should never trip, report any of them: the draft rendered for a finding that is not private, with a fingerprint that is none or a status not new, open or regressed (`RenderAdvisory`), and the not-reproduced status set on an existing draft with a status none of the four or a description without a status line (`SetAdvisoryStatus`, called only after the draft's status line was read and with the constant not-reproduced status, so it cannot fire as the program stands).
 - `the release tag not vX.Y.Z` / `no release of the tag` / `no latest release` / `the tag not the latest release's`: the release the result names; see the item above on a release published while the run was under way.
 - `the image digest not sha256 with 64 lowercase hex` / `no attestation of the digest` / `no provenance attestation names the digest`: the image check; confirm the release's attestation (`gh attestation verify`), then start the new run.
+- `a tool rule its tool did not report for its file`: a finding of a tool's check (`workflows`, `scorecard`, `scorecard-admin`, `dependencies`, `binary-vulnerabilities`, `image-scan`, `history-secrets`) carries a rule its tool's own output in the checks' results does not report for its file, commit or check, or that tool's output is missing or no JSON (issue #1044, ADR 0040). The model's result, or a prompt injection through a reviewed file; start the new run, and if it repeats read the checks job's tool outputs and the model job's preflight line. A tool whose JSON changed shape after a version bump refuses every finding of its check: compare the output with the shapes ADR 0040's #1044 amendment names.
+- `a tool output not one regular file under the cap`: the decrypted `checks-publish` archive holds a tool output that is a link, a directory or any other non-regular file, one over 16 MiB, or more than 64 binary scans; the checks job's archive step; start the new run.
 
 `publish refused` (exit 4): `the report`, `an issue`, `an advisory`: the text the scan refused, or the text whose gitleaks run did not start, timed out or did not finish, causes (1) to (3) of the item above; `the report's model fields`: a 40-hex run in a model field that is no commit of the repository, cause (1).
 
