@@ -1140,7 +1140,10 @@ func TestScheduledSecurityAuditWorkflowChecksPublishHoldsOnlyToolOutputs(t *test
 func TestScheduledSecurityAuditWorkflowChecksPublishTarIgnoresMissingToolOutputs(t *testing.T) {
 	t.Parallel()
 
-	version, err := exec.CommandContext(t.Context(), "tar", "--version").CombinedOutput()
+	tarVersion := exec.CommandContext(t.Context(), "tar", "--version")
+	tarVersion.Env = auditMinimalEnv("")
+
+	version, err := tarVersion.CombinedOutput()
 	if err != nil || !strings.Contains(string(version), "GNU tar") {
 		t.Skipf("GNU tar is not available: tar --version = %q, %v", version, err)
 	}
@@ -1236,14 +1239,17 @@ func TestScheduledSecurityAuditWorkflowChecksPublishTarIgnoresMissingToolOutputs
 
 			cmd := exec.CommandContext(t.Context(), "bash", "-c", script)
 			cmd.Dir = t.TempDir()
-			cmd.Env = append(os.Environ(), "RUNNER_TEMP="+resultDir)
+			cmd.Env = auditMinimalEnv(resultDir)
 
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("the checks-publish tar line failed: %v\n%s", err, out)
 			}
 
 			archive := filepath.Join(resultDir, "checks-publish.tar")
-			list, err := exec.CommandContext(t.Context(), "tar", "-tf", archive).Output()
+			listCmd := exec.CommandContext(t.Context(), "tar", "-tf", archive)
+			listCmd.Env = auditMinimalEnv("")
+
+			list, err := listCmd.Output()
 			if err != nil {
 				t.Fatalf("list %s: %v", archive, err)
 			}
@@ -1382,15 +1388,45 @@ func TestScheduledSecurityAuditWorkflowPublishJobDecryptsAndUsesTheToolOutputs(t
 	}
 }
 
-// auditSkipWithoutGNUTar skips the calling test when the tar on PATH is not GNU
-// tar: the decrypt steps' member checks depend on GNU tar's -tvf type column,
-// so a tar that lists another shape proves nothing about them.
-func auditSkipWithoutGNUTar(t *testing.T) {
+// auditMinimalEnv returns the environment the bash and tar commands of the
+// decrypt checks run with: PATH to find the tools, a C locale for their output
+// and RUNNER_TEMP when the script reads it. Nothing else from the test process
+// reaches a script whose lines come from the workflow and whose output is
+// printed on failure.
+func auditMinimalEnv(runnerTemp string) []string {
+	env := []string{
+		"PATH=" + os.Getenv("PATH"),
+		"LC_ALL=C",
+	}
+
+	if runnerTemp != "" {
+		env = append(env, "RUNNER_TEMP="+runnerTemp)
+	}
+
+	return env
+}
+
+// auditSkipWithoutGNUTarAndGNUGrep skips the calling test when the tar or grep
+// on PATH is not GNU: the decrypt steps' member checks depend on GNU tar's
+// -tvf type column and on GNU grep's exit 2 for an unreadable operand, so
+// another implementation proves nothing about them.
+func auditSkipWithoutGNUTarAndGNUGrep(t *testing.T) {
 	t.Helper()
 
-	version, err := exec.CommandContext(t.Context(), "tar", "--version").CombinedOutput()
+	tarVersion := exec.CommandContext(t.Context(), "tar", "--version")
+	tarVersion.Env = auditMinimalEnv("")
+
+	version, err := tarVersion.CombinedOutput()
 	if err != nil || !strings.Contains(string(version), "GNU tar") {
 		t.Skipf("GNU tar is not available: tar --version = %q, %v", version, err)
+	}
+
+	grepVersion := exec.CommandContext(t.Context(), "grep", "--version")
+	grepVersion.Env = auditMinimalEnv("")
+
+	version, err = grepVersion.CombinedOutput()
+	if err != nil || !strings.Contains(string(version), "GNU grep") {
+		t.Skipf("GNU grep is not available: grep --version = %q, %v", version, err)
 	}
 }
 
@@ -1518,7 +1554,7 @@ func auditRunCheckScript(t *testing.T, script, runnerTemp string) (int, string) 
 
 	cmd := exec.CommandContext(t.Context(), "bash", "-c", script)
 	cmd.Dir = t.TempDir()
-	cmd.Env = append(os.Environ(), "RUNNER_TEMP="+runnerTemp)
+	cmd.Env = auditMinimalEnv(runnerTemp)
 
 	out, err := cmd.CombinedOutput()
 	if err == nil {
@@ -1542,7 +1578,7 @@ func auditRunCheckScript(t *testing.T, script, runnerTemp string) (int, string) 
 func TestScheduledSecurityAuditWorkflowChecksTheToolOutputsMembers(t *testing.T) {
 	t.Parallel()
 
-	auditSkipWithoutGNUTar(t)
+	auditSkipWithoutGNUTarAndGNUGrep(t)
 
 	const (
 		heading     = "      - name: Decrypt the tool outputs"
@@ -1682,7 +1718,7 @@ func TestScheduledSecurityAuditWorkflowPinsTheChecksResultsDecryptCheck(t *testi
 func TestScheduledSecurityAuditWorkflowChecksTheChecksResultsMembers(t *testing.T) {
 	t.Parallel()
 
-	auditSkipWithoutGNUTar(t)
+	auditSkipWithoutGNUTarAndGNUGrep(t)
 
 	const (
 		heading     = "      - name: Decrypt the checks' results into the audit directory"
