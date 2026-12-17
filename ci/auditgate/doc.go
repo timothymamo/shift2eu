@@ -5,8 +5,11 @@
 // in exec form with onFailure "block", before every Bash call the model
 // makes.
 //
-// It reads the hook's input from stdin, at most audit.GateInputCap bytes and
-// one more, and hands it to audit.Gate. A command the gate accepts - the
+// It reads the hook's input from stdin, at most shellgate.InputCap bytes and
+// one more, and hands it to shellgate.Allows, the decision's pure leaf
+// package ci/internal/shellgate: the gate imports neither the audit's library
+// nor the Claude Code launcher, so its build links no process starter and no
+// network package (auditor L1). A command the gate accepts - the
 // wrapper /srv/audit/bin/audit-exec with plain words and <, > or >>
 // redirections, or probe 5's token-absence literal - exits 0 with nothing on
 // stdout or stderr, so the call goes on to the CLI's own deny and allow
@@ -18,7 +21,8 @@
 // The hook runs outside the sandbox, as the CLI's own child with its uid and
 // network, so its no-I/O rule is what holds it: it reads stdin, writes one
 // fixed line and exits, reads no environment variable and opens no file or
-// connection. It is no part of the product: a main package, which Go refuses
+// connection, and the forbidigo group refuses the os calls that would open,
+// read, write, list or remove a file or directory. It is no part of the product: a main package, which Go refuses
 // to import, held by the strict depguard rule audit-gate and the forbidigo
 // group audit-gate-env.
 package main

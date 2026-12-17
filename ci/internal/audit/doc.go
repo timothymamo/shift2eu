@@ -132,14 +132,19 @@
 // Gate is the shell gate's decision (issue #1047): a pure function of the
 // PreToolUse hook input that accepts only the wrapper /srv/audit/bin/audit-exec
 // with plain words and <, > or >> redirections, or probe 5's token-absence
-// literal at root / byte for byte. ci/auditgate, the hook Claude Code runs
-// before every Bash call, turns it into an exit code; it lives here so the
-// literal it accepts is the one the preflight renders.
+// literal at root / byte for byte. It is shellgate.Allows, from the pure leaf
+// ci/internal/shellgate, which ci/auditgate, the hook Claude Code runs before
+// every Bash call, imports instead of this library, so the hook links no
+// process starter or network package (auditor L1). The leaf also holds the
+// wrapper's path, the token-absence command the preflight renders and the
+// strict JSON object reader the judgement uses, so the gate and the library
+// agree on them by construction.
 //
 // It is no part of the product: it sits under ci/internal, so Go's internal
 // rule lets only packages under ci/ import it, and the depguard rule
 // audit-library-importers names the ones that may. The strict depguard rule
-// audit-library holds it to named standard packages and the launcher, and the
+// audit-library holds it to named standard packages, the launcher and the
+// shell gate's leaf, and the
 // forbidigo group audit-library-env keeps it from reading the environment or
 // locating a home, config or cache directory (issue #277 round F); it names no
 // process start, since the library starts bwrap and sudo.

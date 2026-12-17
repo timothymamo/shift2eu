@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/timothymamo/shift2eu/ci/internal/shellgate"
 )
 
 // The audit directory's paths, relative to the root that stands in for /
@@ -34,7 +36,9 @@ const (
 	stateBinDir     = stateDir + "/bin"
 	stateOutDir     = stateDir + "/out"
 	binDir          = auditDir + "/bin"
-	wrapperPath     = binDir + "/audit-exec"
+	// wrapperPath is binDir + "/audit-exec", named once in shellgate, so the
+	// layout, the plan and the shell gate read one path (issue #1047).
+	wrapperPath = shellgate.WrapperPath
 	// gatePath is the shell gate, the PreToolUse hook the audit's settings
 	// run before every Bash call (issue #1047).
 	gatePath = binDir + "/audit-gate"

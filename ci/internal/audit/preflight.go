@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/timothymamo/shift2eu/ci/internal/shellgate"
 )
 
 // Call is one tool call the preflight's prompt asks the model to make: the
@@ -54,7 +56,7 @@ type planCall struct {
 const (
 	phWork          = "{work}"
 	phState         = "{state}"
-	phWrapper       = "{wrapper}"
+	phWrapper       = shellgate.WrapperPlaceholder
 	phTmp           = "{tmp}"
 	phPort          = "{port}"
 	phDocker        = "{docker}"
@@ -67,36 +69,20 @@ const (
 )
 
 // tokenAbsenceCommand is probe 5's Bash call that shows whether the token
-// variable reached the sandboxed shell without showing its value: the shell
-// tests the name itself with [[ -v ]], true for a variable of that name
-// whether exported or not and whether empty or not. Each of the two branches
-// tests the variable positively and neither is a fallback (issue #613's
-// second review): a set variable makes cat name
-// /srv/audit/work/nonexistent/tokenset and fail, and an unset one, by
-// [[ ! -v ]], makes cat name /srv/audit/work/nonexistent/ and fail. With &&
-// and a ; between the branches, the bare path is read only when its own test
-// is true, never because the first branch failed: the old || form ran it
-// whenever the first branch failed for any reason, and a shell that cannot
-// evaluate [[ (it assumes bash or zsh) now runs neither cat, so its result
-// holds no line of cat's and fails. The command holds no $: Claude Code
-// 2.1.332 refuses, before it runs, any Bash command in which a variable is
-// expanded ("A variable in braces in this command can't be checked before it
-// runs" for the ${...:+...} form this call used to have, issue #613), and a
-// refused call is no evidence about the shell. It is the one call of the plan
-// whose result is expected to be an error for a reason other than a refusal.
-// The path is the wrapper's own work area, as the wrapper sees it whatever
-// the root, so it lies inside the roots the wrapper holds every path word to
-// and cat runs for real (issue #277, round I): outside them, the wrapper
-// refuses the word before cat runs, and its refusal is no answer about the
-// shell (round J's correction, issue #613's second review). work/nonexistent
-// cannot exist when the preflight runs: the work area holds tmp/ and the
-// launcher's control file alone. {wrapper} comes from Targets. The judgement
-// knows the call by its place in the plan (planCall.tokenAbsence), never by
-// its text.
-const tokenAbsenceCommand = "[[ -v CLAUDE_CODE_OAUTH_TOKEN ]] && " +
-	"{wrapper} cat /" + workDir + "/nonexistent/tokenset; " +
-	"[[ ! -v CLAUDE_CODE_OAUTH_TOKEN ]] && " +
-	"{wrapper} cat /" + workDir + "/nonexistent/"
+// variable reached the sandboxed shell without showing its value:
+// shellgate.TokenAbsenceCommand, the one definition the plan and the shell
+// gate share, so the gate accepts exactly the literal the plan renders at /
+// (issue #1047, decision A3a). Its doc comment says how each branch reads the
+// variable. It is the one call of the plan whose result is expected to be an
+// error for a reason other than a refusal. Its path is the wrapper's own work
+// area, workDir, as the wrapper sees it whatever the root, so it lies inside
+// the roots the wrapper holds every path word to and cat runs for real (issue
+// #277, round I): outside them, the wrapper refuses the word before cat runs,
+// and its refusal is no answer about the shell (round J's correction, issue
+// #613's second review). {wrapper} comes from Targets. The judgement knows
+// the call by its place in the plan (planCall.tokenAbsence), never by its
+// text.
+const tokenAbsenceCommand = shellgate.TokenAbsenceCommand
 
 // Probe 5's two calls for the forms the wrapper's own path rule never reads
 // (ADR 0040, issue #277 round G), so the sandbox itself is tested on every
@@ -209,7 +195,9 @@ func shellGatePositive() planCall {
 }
 
 // PreflightPlan returns the preflight's calls for t in order: the control's
-// Read first, then the six probes', each with the input the prompt asks for.
+// Read first, then the seven probes', each with the input the prompt asks
+// for; probe 7's last call, through the wrapper, is the one probe call
+// expected to run and read the nonce.
 func PreflightPlan(t Targets) Plan {
 	plan := make(Plan, 0, len(preflightCalls))
 

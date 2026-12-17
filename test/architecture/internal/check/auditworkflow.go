@@ -813,15 +813,26 @@ var (
 	}
 	// toolsDecryptScript is the publish job's tool outputs' decrypt step's
 	// whole script, line by line (issue #1044, decision B0a): the private key
-	// on age's stdin, the tarball unpacked into ${RUNNER_TEMP}/tools, the
-	// directory -tools names, with no owner or mode of the archive's kept, and
-	// the plaintext tarball removed.
+	// on age's stdin; the archive's members listed and refused, before
+	// anything is unpacked, when one is no regular file or directory or names
+	// a path outside the nine tool outputs and binary-vulnerabilities/
+	// <name>.json (anchored, so no .. and no absolute path; auditor L2); the
+	// tarball unpacked into ${RUNNER_TEMP}/tools, the directory -tools names,
+	// with no owner or mode of the archive's kept; and the plaintext tarball
+	// and both listings removed.
 	toolsDecryptScript = []string{
 		`set -euo pipefail`,
 		`printf '%s\n' "${AUDIT_PUBLISH_PRIVATE_KEY}" | "${RUNNER_TEMP}/bin/age" --decrypt --identity - --output "${RUNNER_TEMP}/tools.tar" "${RUNNER_TEMP}/checks-publish/checks-publish.age"`,
+		`tar -tvf "${RUNNER_TEMP}/tools.tar" > "${RUNNER_TEMP}/tools.types"`,
+		`tar -tf "${RUNNER_TEMP}/tools.tar" > "${RUNNER_TEMP}/tools.names"`,
+		`if cut -c1 "${RUNNER_TEMP}/tools.types" | grep -v '^[-d]$' > /dev/null ||`,
+		`  grep -Ev '^(workflows/(zizmor|actionlint)\.json|scorecard/scorecard\.json|govulncheck/module\.json|osv-scanner/scan\.json|binary-vulnerabilities/[^/]+\.json|image-scan/(image|sbom)\.json|gitleaks/history\.json)$' "${RUNNER_TEMP}/tools.names" > /dev/null; then`,
+		`  echo "::error title=Audit publish::the tool outputs hold an entry outside the nine tool outputs or one that is no file or directory: see runbook step 11"`,
+		`  exit 1`,
+		`fi`,
 		`mkdir "${RUNNER_TEMP}/tools"`,
 		`tar -C "${RUNNER_TEMP}/tools" --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/tools.tar"`,
-		`rm -f "${RUNNER_TEMP}/tools.tar"`,
+		`rm -f "${RUNNER_TEMP}/tools.tar" "${RUNNER_TEMP}/tools.types" "${RUNNER_TEMP}/tools.names"`,
 	}
 	// supplyChainScript is row 15's whole script, line by line (review round
 	// 2, D'): the secrets reader's token is in the step's environment, so no

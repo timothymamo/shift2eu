@@ -4,7 +4,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/timothymamo/shift2eu/ci/internal/audit"
+	"github.com/timothymamo/shift2eu/ci/internal/shellgate"
 )
 
 // exitRefused is the exit code with which Claude Code's PreToolUse hook
@@ -20,12 +20,12 @@ func main() {
 	os.Exit(run(os.Stdin, os.Stderr))
 }
 
-// run reads at most one byte over audit.GateInputCap from stdin and returns 0,
-// writing nothing, when audit.Gate accepts it, and exitRefused with
+// run reads at most one byte over shellgate.InputCap from stdin and returns
+// 0, writing nothing, when shellgate.Allows accepts it, and exitRefused with
 // refusalLine on stderr otherwise, a failed read included.
 func run(stdin io.Reader, stderr io.Writer) int {
-	input, err := io.ReadAll(io.LimitReader(stdin, audit.GateInputCap+1))
-	if err == nil && audit.Gate(input) {
+	input, err := io.ReadAll(io.LimitReader(stdin, shellgate.InputCap+1))
+	if err == nil && shellgate.Allows(input) {
 		return 0
 	}
 
