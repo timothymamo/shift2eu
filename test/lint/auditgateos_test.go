@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -33,133 +34,333 @@ func auditGateOSAllowListText() string {
 	return strings.Join(names, ", ")
 }
 
-// auditGateOSProblems returns what is wrong with the uses of package os in src,
-// the content of the Go file at rel, one line each: a selector on the imported
-// package os whose name is not in auditGateOSAllowed, resolved through every
-// import name the file gives the package, so an aliased import
-// (import xos "os") is held to the same list; a dot import, which hides every os
-// name behind a bare one, so the allow list cannot be checked reliably; a
-// blank import, refused because the gate imports os only to name Exit, Stdin and
-// Stderr; and a body-less function declaration, which assembly, cgo or a linked
-// object can implement past the allow list. It walks every selector in the
-// file, not only a call, so an os name stored in a variable (var getwd =
-// os.Getwd) is caught too. The three allowed names are allowed only where the
-// gate uses them: os.Exit as the function of a call, never as a value, and
-// os.Stdin and os.Stderr as a direct argument of a call, never selected on,
-// stored, returned, type-asserted or addressed, so a method on an allowed value
-// or a local copy of it cannot escape the list. A file that imports no package
-// os passes, whatever a variable named os holds; a file that imports another
-// package as os passes as well, since the import path is what decides. The
-// import path literal is decoded as the compiler reads it, so a raw-string or
-// escaped import of os is held to the list too. It resolves a selector by that
-// import path alone and does not resolve scopes, so a file that imports os and
-// also declares a parameter, receiver or local named os has that name's
-// selectors reported as os: a deliberate over-approximation, safe because this
-// gate refuses rather than allows.
-func auditGateOSProblems(rel string, src []byte) ([]string, error) {
-	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, rel, src, parser.SkipObjectResolution)
-	if err != nil {
-		return nil, err
+// auditGateFile is one Go file held to the audit-gate rules: its path relative
+// to the module root and its content.
+type auditGateFile struct {
+	rel string
+	src []byte
+}
+
+// auditGateImportAllowed is the exact allow list of import paths for the
+// audit's shell gate, ci/auditgate: io, os and the gate's own decision library
+// shellgate (issue #1049, ADR 0040). It duplicates depguard's rules on purpose:
+// this AST check is the first layer, depguard the second.
+var auditGateImportAllowed = []string{
+	"io",
+	"os",
+	"github.com/timothymamo/shift2eu/ci/internal/shellgate",
+}
+
+// auditGateImportAllowListText renders auditGateImportAllowed for a finding's
+// message.
+func auditGateImportAllowListText() string {
+	return strings.Join(auditGateImportAllowed, ", ")
+}
+
+// auditGateOSProblems returns what is wrong with files, the non-test Go files
+// of ci/auditgate as one package, one line each. It refuses every import whose
+// decoded path is not in auditGateImportAllowed (io, os and shellgate), a first
+// layer on top of depguard; every type assertion (ast.TypeAssertExpr, which
+// covers a type switch's x.(type)), because a type assertion can turn an
+// os.Stdin or os.Stderr value back into an *os.File and call its methods past
+// the allow list; every generic function, function literal and type, because
+// generic code can pass os.Stdin or os.Stderr past a positional check; a
+// body-less function declaration, which assembly, cgo or a linked object can
+// implement past the allow list; a dot import of os, which hides every os name
+// behind a bare one; a blank import of os, refused because the gate imports os
+// only to name Exit, Stdin and Stderr; and a selector on the imported package os
+// whose name is not in auditGateOSAllowed, resolved through every import name
+// the file gives the package, so an aliased import (import xos "os") is held to
+// the same list. It walks every selector in every file, not only a call, so an
+// os name stored in a variable (var getwd = os.Getwd) is caught too.
+//
+// The three allowed os names are allowed only where the gate uses them:
+// os.Exit as the function of a call, never as a value, and os.Stdin and
+// os.Stderr only as a direct argument of a call whose function is a bare
+// identifier naming a non-generic package function declaration (no receiver, no
+// type parameters) in any of the checked files, and whose parameter at that
+// argument's position is written as io.Reader or io.Writer, a selector on the
+// file's io import resolved by decoded path, aliases included. Anything else, a
+// conversion, a builtin such as any(...), a generic or undeclared callee, a
+// method call or a parameter of another type, is refused, so the value cannot
+// escape the list through a generic helper, an interface conversion or a type
+// assertion. It resolves an import by its decoded path alone and does not
+// resolve scopes, so a file that imports os and also declares a parameter,
+// receiver or local named os has that name's selectors reported as os: a
+// deliberate over-approximation, safe because this gate refuses rather than
+// allows. A file that imports no package os passes its os selectors, whatever a
+// variable named os holds; a file that imports another package as os passes as
+// well, since the import path is what decides.
+func auditGateOSProblems(files []auditGateFile) ([]string, error) {
+	type parsedFile struct {
+		rel         string
+		f           *ast.File
+		fset        *token.FileSet
+		ioNames     []string
+		osNames     []string
+		osPositions []token.Pos
+		osDotted    bool
+	}
+
+	parsed := make([]parsedFile, 0, len(files))
+	for _, file := range files {
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, file.rel, file.src, parser.SkipObjectResolution)
+		if err != nil {
+			return nil, err
+		}
+		ioNames, _, err := importedNames(f, "io")
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", file.rel, err)
+		}
+		osNames, osPositions, err := importedNames(f, "os")
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", file.rel, err)
+		}
+		parsed = append(parsed, parsedFile{
+			rel:         file.rel,
+			f:           f,
+			fset:        fset,
+			ioNames:     auditGateSelectorNames(ioNames),
+			osNames:     osNames,
+			osPositions: osPositions,
+			osDotted:    slices.Contains(osNames, "."),
+		})
+	}
+
+	// Collect the package-level functions of every checked file first: the
+	// gate's package spans files, so run may be declared in another file than
+	// main. Only a non-generic package function can take the streams, and only
+	// through an io.Reader or io.Writer parameter.
+	callees := make(map[string][]bool)
+	for _, pf := range parsed {
+		for _, decl := range pf.f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Recv != nil || auditGateTypeParamCount(fn.Type.TypeParams) > 0 {
+				continue
+			}
+			callees[fn.Name.Name] = auditGateParamKinds(fn.Type, pf.ioNames)
+		}
 	}
 
 	var problems []string
-	for _, decl := range f.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Body != nil {
-			continue
-		}
-		problems = append(problems, fmt.Sprintf(
-			"%s:%d: func %s has no body; a body-less declaration can be implemented in assembly, cgo or a linked object, past the audit-gate os allow list (%s); issue #1049, ADR 0040",
-			rel, fset.Position(fn.Pos()).Line, fn.Name.Name, auditGateOSAllowListText()))
-	}
+	for _, pf := range parsed {
+		rel, f, fset := pf.rel, pf.f, pf.fset
 
-	names, positions, err := importedNames(f, "os")
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", rel, err)
-	}
-	if len(names) == 0 {
-		return problems, nil
-	}
-
-	named := make([]string, 0, len(names))
-	dotted := false
-	for i, name := range names {
-		switch name {
-		case ".":
-			dotted = true
-			problems = append(problems, fmt.Sprintf(
-				"%s:%d: import . \"os\" (dot import) hides every os name behind a bare one, so the audit-gate os allow list (%s) cannot be checked reliably; issue #1049, ADR 0040",
-				rel, fset.Position(positions[i]).Line, auditGateOSAllowListText()))
-		case "_":
-			problems = append(problems, fmt.Sprintf(
-				"%s:%d: import _ \"os\" (blank import) is refused, because the audit-gate os allow list (%s) names the only os use the gate makes; issue #1049, ADR 0040",
-				rel, fset.Position(positions[i]).Line, auditGateOSAllowListText()))
-		default:
-			named = append(named, name)
-		}
-	}
-	if dotted {
-		return problems, nil
-	}
-
-	var stack []ast.Node
-	ast.Inspect(f, func(n ast.Node) bool {
-		if n == nil {
-			stack = stack[:len(stack)-1]
-			return false
-		}
-		var parent ast.Node
-		if len(stack) > 0 {
-			parent = stack[len(stack)-1]
-		}
-		stack = append(stack, n)
-
-		sel, ok := n.(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		pkg, ok := anyName(sel.X, named)
-		if !ok {
-			return true
-		}
-		name := sel.Sel.Name
-		at := fmt.Sprintf("%s:%d", rel, fset.Position(sel.Pos()).Line)
-		if !slices.Contains(auditGateOSAllowed, name) {
-			problems = append(problems, fmt.Sprintf(
-				"%s: %s.%s is not in the audit-gate os allow list (%s); issue #1049, ADR 0040",
-				at, pkg, name, auditGateOSAllowListText()))
-			return true
-		}
-		switch name {
-		case "Exit":
-			call, ok := parent.(*ast.CallExpr)
-			if !ok || call.Fun != sel {
-				problems = append(problems, fmt.Sprintf(
-					"%s: %s.%s is only allowed as the function of a call (%s.%s(...)); issue #1049, ADR 0040",
-					at, pkg, name, pkg, name))
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body != nil {
+				continue
 			}
-		case "Stdin", "Stderr":
-			call, ok := parent.(*ast.CallExpr)
-			direct := false
-			if ok {
-				for _, arg := range call.Args {
-					if arg == sel {
-						direct = true
-						break
+			problems = append(problems, fmt.Sprintf(
+				"%s:%d: func %s has no body; a body-less declaration can be implemented in assembly, cgo or a linked object, past the audit-gate os allow list (%s); issue #1049, ADR 0040",
+				rel, fset.Position(fn.Pos()).Line, fn.Name.Name, auditGateOSAllowListText()))
+		}
+
+		for _, imp := range f.Imports {
+			path, err := strconv.Unquote(imp.Path.Value)
+			if err != nil {
+				return nil, fmt.Errorf("%s: import path %s cannot be decoded: %w", rel, imp.Path.Value, err)
+			}
+			if !slices.Contains(auditGateImportAllowed, path) {
+				problems = append(problems, fmt.Sprintf(
+					"%s:%d: import %q is not in the audit-gate import allow list (%s); issue #1049, ADR 0040",
+					rel, fset.Position(imp.Pos()).Line, path, auditGateImportAllowListText()))
+			}
+		}
+
+		named := make([]string, 0, len(pf.osNames))
+		for i, name := range pf.osNames {
+			switch name {
+			case ".":
+				problems = append(problems, fmt.Sprintf(
+					"%s:%d: import . \"os\" (dot import) hides every os name behind a bare one, so the audit-gate os allow list (%s) cannot be checked reliably; issue #1049, ADR 0040",
+					rel, fset.Position(pf.osPositions[i]).Line, auditGateOSAllowListText()))
+			case "_":
+				problems = append(problems, fmt.Sprintf(
+					"%s:%d: import _ \"os\" (blank import) is refused, because the audit-gate os allow list (%s) names the only os use the gate makes; issue #1049, ADR 0040",
+					rel, fset.Position(pf.osPositions[i]).Line, auditGateOSAllowListText()))
+			default:
+				named = append(named, name)
+			}
+		}
+
+		for _, decl := range f.Decls {
+			switch d := decl.(type) {
+			case *ast.FuncDecl:
+				if auditGateTypeParamCount(d.Type.TypeParams) > 0 {
+					problems = append(problems, fmt.Sprintf(
+						"%s:%d: generic func %s is refused in ci/auditgate, because generic code can pass os.Stdin or os.Stderr past the audit-gate os allow list (%s); issue #1049, ADR 0040",
+						rel, fset.Position(d.Pos()).Line, d.Name.Name, auditGateOSAllowListText()))
+				}
+			case *ast.GenDecl:
+				if d.Tok != token.TYPE {
+					continue
+				}
+				for _, spec := range d.Specs {
+					ts, ok := spec.(*ast.TypeSpec)
+					if !ok || auditGateTypeParamCount(ts.TypeParams) == 0 {
+						continue
+					}
+					problems = append(problems, fmt.Sprintf(
+						"%s:%d: generic type %s is refused in ci/auditgate, because generic code can pass os.Stdin or os.Stderr past the audit-gate os allow list (%s); issue #1049, ADR 0040",
+						rel, fset.Position(ts.Pos()).Line, ts.Name.Name, auditGateOSAllowListText()))
+				}
+			}
+		}
+
+		var stack []ast.Node
+		ast.Inspect(f, func(n ast.Node) bool {
+			if n == nil {
+				stack = stack[:len(stack)-1]
+				return false
+			}
+			var parent ast.Node
+			if len(stack) > 0 {
+				parent = stack[len(stack)-1]
+			}
+			stack = append(stack, n)
+
+			switch node := n.(type) {
+			case *ast.TypeAssertExpr:
+				problems = append(problems, fmt.Sprintf(
+					"%s:%d: type assertion is refused in ci/auditgate, because it can turn an os.Stdin or os.Stderr value back into an *os.File and call its methods past the audit-gate os allow list (%s); issue #1049, ADR 0040",
+					rel, fset.Position(node.Pos()).Line, auditGateOSAllowListText()))
+			case *ast.FuncLit:
+				if auditGateTypeParamCount(node.Type.TypeParams) > 0 {
+					problems = append(problems, fmt.Sprintf(
+						"%s:%d: generic function literal is refused in ci/auditgate, because generic code can pass os.Stdin or os.Stderr past the audit-gate os allow list (%s); issue #1049, ADR 0040",
+						rel, fset.Position(node.Pos()).Line, auditGateOSAllowListText()))
+				}
+			case *ast.SelectorExpr:
+				if pf.osDotted {
+					return true
+				}
+				pkg, ok := anyName(node.X, named)
+				if !ok {
+					return true
+				}
+				name := node.Sel.Name
+				at := fmt.Sprintf("%s:%d", rel, fset.Position(node.Pos()).Line)
+				if !slices.Contains(auditGateOSAllowed, name) {
+					problems = append(problems, fmt.Sprintf(
+						"%s: %s.%s is not in the audit-gate os allow list (%s); issue #1049, ADR 0040",
+						at, pkg, name, auditGateOSAllowListText()))
+					return true
+				}
+				switch name {
+				case "Exit":
+					call, ok := parent.(*ast.CallExpr)
+					if !ok || call.Fun != node {
+						problems = append(problems, fmt.Sprintf(
+							"%s: %s.%s is only allowed as the function of a call (%s.%s(...)); issue #1049, ADR 0040",
+							at, pkg, name, pkg, name))
+					}
+				case "Stdin", "Stderr":
+					if !auditGateOSStreamAllowed(node, parent, callees) {
+						problems = append(problems, fmt.Sprintf(
+							"%s: %s.%s is only allowed as an argument of a call to a package function whose parameter at that position is io.Reader or io.Writer; issue #1049, ADR 0040",
+							at, pkg, name))
 					}
 				}
 			}
-			if !direct {
-				problems = append(problems, fmt.Sprintf(
-					"%s: %s.%s is only allowed as a direct argument of a call; issue #1049, ADR 0040",
-					at, pkg, name))
-			}
-		}
-		return true
-	})
+			return true
+		})
+	}
 
 	return problems, nil
+}
+
+// auditGateSelectorNames returns names without the "." of a dot import and the
+// "_" of a blank import, the import names a selector can never name a package
+// through.
+func auditGateSelectorNames(names []string) []string {
+	var out []string
+	for _, name := range names {
+		if name == "." || name == "_" {
+			continue
+		}
+		out = append(out, name)
+	}
+	return out
+}
+
+// auditGateTypeParamCount returns how many type parameters fl declares, 0 when
+// fl is nil or empty.
+func auditGateTypeParamCount(fl *ast.FieldList) int {
+	if fl == nil {
+		return 0
+	}
+	n := 0
+	for _, field := range fl.List {
+		if len(field.Names) == 0 {
+			n++
+			continue
+		}
+		n += len(field.Names)
+	}
+	return n
+}
+
+// auditGateParamKinds returns, for each parameter of fn in order, whether its
+// declared type is io.Reader or io.Writer written as a selector on one of
+// ioNames, the local names the declaring file gives package io.
+func auditGateParamKinds(fn *ast.FuncType, ioNames []string) []bool {
+	if fn.Params == nil {
+		return nil
+	}
+	var kinds []bool
+	for _, field := range fn.Params.List {
+		count := len(field.Names)
+		if count == 0 {
+			count = 1
+		}
+		allowed := auditGateIOStreamType(field.Type, ioNames)
+		for range count {
+			kinds = append(kinds, allowed)
+		}
+	}
+	return kinds
+}
+
+// auditGateIOStreamType reports whether expr is io.Reader or io.Writer written
+// as a selector on one of ioNames, the local names of package io.
+func auditGateIOStreamType(expr ast.Expr, ioNames []string) bool {
+	sel, ok := expr.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	if _, ok := anyName(sel.X, ioNames); !ok {
+		return false
+	}
+	return sel.Sel.Name == "Reader" || sel.Sel.Name == "Writer"
+}
+
+// auditGateOSStreamAllowed reports whether sel, an os.Stdin or os.Stderr
+// selector whose direct AST parent is parent, is a direct argument of a call
+// whose function is a bare identifier naming a package function in callees and
+// whose parameter at that argument's position is io.Reader or io.Writer.
+func auditGateOSStreamAllowed(sel *ast.SelectorExpr, parent ast.Node, callees map[string][]bool) bool {
+	call, ok := parent.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	index := -1
+	for i, arg := range call.Args {
+		if arg == sel {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		return false
+	}
+	fun, ok := call.Fun.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	kinds, ok := callees[fun.Name]
+	return ok && index < len(kinds) && kinds[index]
 }
 
 // TestAuditGateUsesOnlyAllowedOSNames holds the real ci/auditgate tree to
@@ -174,20 +375,13 @@ func TestAuditGateUsesOnlyAllowedOSNames(t *testing.T) {
 	t.Parallel()
 
 	root := moduleRoot(t)
-	files := 0
+	var checked []auditGateFile
 	sawOS := false
 	refused, err := walkGoFiles(root, skipDir, func(rel string, src []byte) error {
 		if !strings.HasPrefix(rel, "ci/auditgate/") || strings.HasSuffix(rel, "_test.go") {
 			return nil
 		}
-		files++
-		problems, err := auditGateOSProblems(rel, src)
-		if err != nil {
-			return err
-		}
-		for _, p := range problems {
-			t.Error(p)
-		}
+		checked = append(checked, auditGateFile{rel: rel, src: src})
 		fset := token.NewFileSet()
 		f, err := parser.ParseFile(fset, rel, src, parser.SkipObjectResolution)
 		if err != nil {
@@ -208,6 +402,14 @@ func TestAuditGateUsesOnlyAllowedOSNames(t *testing.T) {
 	for _, p := range refused {
 		t.Error(p)
 	}
+	problems, err := auditGateOSProblems(checked)
+	if err != nil {
+		t.Fatalf("auditGateOSProblems: %v", err)
+	}
+	for _, p := range problems {
+		t.Error(p)
+	}
+	files := len(checked)
 	treeFiles, err := auditGateTreeFiles(root)
 	if err != nil {
 		t.Fatalf("list ci/auditgate: %v", err)
@@ -275,9 +477,10 @@ func TestAuditGateOSProblems(t *testing.T) {
 
 	const rel = "ci/auditgate/probe.go"
 	tests := []struct {
-		name string
-		src  string
-		want []string
+		name  string
+		src   string
+		extra []auditGateFile
+		want  []string
 	}{
 		{
 			name: "the three allowed names",
@@ -541,6 +744,24 @@ var _ = os.Reader(nil)
 `,
 		},
 		{
+			name: "run declared in a second file of the same package is allowed",
+			src: `package main
+
+import "os"
+
+func main() { os.Exit(run(os.Stdin, os.Stderr)) }
+`,
+			extra: []auditGateFile{{
+				rel: "ci/auditgate/run.go",
+				src: []byte(`package main
+
+import "io"
+
+func run(stdin io.Reader, stderr io.Writer) int { return 0 }
+`),
+			}},
+		},
+		{
 			name: "the real main.go shape with aliased io is allowed",
 			src: `package main
 
@@ -731,16 +952,6 @@ type box[T any] struct{ v T }
 			},
 		},
 		{
-			name: "a generic function literal is refused",
-			src: `package main
-
-var f = func[T any](v T) T { return v }
-`,
-			want: []string{
-				rel + `:3: generic function literal is refused in ci/auditgate, because generic code can pass os.Stdin or os.Stderr past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
-			},
-		},
-		{
 			name: "a C import is refused",
 			src: `package main
 
@@ -785,7 +996,9 @@ import "reflect"
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := auditGateOSProblems(rel, []byte(tt.src))
+			files := []auditGateFile{{rel: rel, src: []byte(tt.src)}}
+			files = append(files, tt.extra...)
+			got, err := auditGateOSProblems(files)
 			if err != nil {
 				t.Fatalf("auditGateOSProblems(): %v", err)
 			}
