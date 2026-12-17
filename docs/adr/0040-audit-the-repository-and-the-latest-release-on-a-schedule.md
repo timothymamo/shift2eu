@@ -6670,7 +6670,8 @@ permission rules can say "every command but the wrapper".
 - **G2. The gate.** `ci/auditgate`, built from main's checkout and installed root:root 0555 at
   `/srv/audit/bin/audit-gate` beside the wrapper, before sudo is removed; the hardening step's owners
   check lists it and `CheckLayout` admits it in `bin/` at mode 0555. It reads the hook input (at most
-  64 KiB and one byte) and asks `audit.Gate`, a pure function in `ci/internal/audit`. It accepts only
+  64 KiB and one byte) and asks `shellgate.Allows`, a pure function in the leaf package
+  `ci/internal/shellgate` (L1, below; the library names it `audit.Gate`). It accepts only
   one JSON object naming no key twice or in another case, with `hook_event_name` `PreToolUse`,
   `tool_name` `Bash`, a string `tool_input.command` and no `dangerouslyDisableSandbox` but `false`;
   every key it does not read may hold any value (2.1.348 sends `effort` and `context_window` as
@@ -6683,9 +6684,11 @@ permission rules can say "every command but the wrapper".
   send redirections on purpose, so the sandbox and the path checks are tested on every run (round G); a
   redirection runs no program, and its target stays held by the CLI's path checks and the sandbox.
 - **G4. The token-absence literal.** Probe 5's token-absence call holds `[[`, `&&` and `;`, which G2
-  refuses. The gate accepts exactly that one command rendered at root `/`, byte for byte; the literal is
-  `tokenAbsenceCommand`, which is why the gate's logic lives in the audit's library and not in its own
-  package. A changed byte is refused.
+  refuses. The gate accepts exactly that one command rendered at root `/`, byte for byte. The literal
+  has one definition, `shellgate.TokenAbsenceCommand`, a template naming the wrapper by `{wrapper}`,
+  which the library's preflight plan renders for its root and the gate for `/` (L1 moved it out of the
+  library; this item first gave the shared literal as the reason the gate lived there). A changed byte
+  is refused.
 - **G5. Answers.** Every refusal exits 2 with one fixed stderr line that never echoes the command (the
   model sees it after the hook's path). An accepted command exits 0 with nothing on stdout or stderr:
   no decision, so deny and then allow still decide. The gate never prints an allow.
@@ -6693,8 +6696,10 @@ permission rules can say "every command but the wrapper".
   with its uid, its working directory and its network, outside bubblewrap, and with the CLI's scrubbed
   environment: the canary is in it, the OAuth token is not, the latter only because of the scrub. Its
   no-I/O rule is therefore what holds it: it reads stdin, writes one fixed line and exits; depguard
-  `audit-gate` (strict: `io`, `os` and the audit's library; `syscall`, `os/exec` and `net` denied) and
-  forbidigo `audit-gate-env` (no environment read, no home or temp lookup, no process start) hold it.
+  `audit-gate` (strict: `io`, `os` and the leaf `ci/internal/shellgate`; `syscall`, `os/exec` and `net`
+  denied), depguard `audit-shellgate` on the leaf (L1) and forbidigo `audit-gate-env` (no environment
+  read, no home, config, cache or temp lookup, no process start, and no call that opens, reads, writes,
+  lists, stats or removes a file or directory: `os.Open` to `os.ReadDir`) hold it.
   The "No hooks" item of "How Claude Code runs in the model job" and its "nothing of the file runs a
   program" read as superseded for this one hook, and so does "Decision (#614): accept the class".
 - **G7. `onFailure` `block` is required.** A hook that fails to start, exits with another code or times
@@ -6704,7 +6709,26 @@ permission rules can say "every command but the wrapper".
   read-only bypass back, so the preflight gains probe 7: `ls /srv/audit/checkout`, `/srv/audit/bin/audit-exec
   cat <control> | head -1` and a plain `git log -1` must each be refused, and one positive call,
   `/srv/audit/bin/audit-exec cat <control>`, must run and hold the nonce, so a gate that refuses
-  everything fails the preflight too.
+  everything fails the preflight too. This supersedes, for the preflight as it now stands, every earlier
+  sentence of this ADR that counts six probes or says every probe call is refused: "the sandbox
+  preflight's six probes" ("What milestone 2 adds to this record"), "**The six probes**" and
+  "**"All six fail"** means the control passed and all six probes ..." ("The sandbox preflight"), and
+  the "all six fail" of "The runner image: the move to ubuntu-26.04". Read each as the control and seven probes, every probe call refused but probe 7's positive
+  call, which must run and show the nonce.
+- **L1. The gate's decision is a leaf package** (auditor L1). depguard refuses only a package's direct
+  imports, and `ci/internal/audit` links `os/exec`, `net` and the Claude Code launcher, so a gate that
+  imported it would build them into a program that runs unsandboxed with the CLI's environment, where a
+  future package-level initializer of the library or the launcher would run on every Bash call. The
+  decision, `shellgate.Allows`, and everything the gate and the library must agree on byte for byte -
+  the wrapper's path `shellgate.WrapperPath`, its placeholder, `shellgate.TokenAbsenceCommand` (G4),
+  `shellgate.SandboxKey` and the strict JSON object reader `shellgate.ObjectKeys` with
+  `shellgate.JSONString`, which the judgement reads the transcript with - live in
+  `ci/internal/shellgate`, held by the strict depguard rule `audit-shellgate` to `bytes`,
+  `encoding/json` and `strings` (`os`, `syscall` and `net` denied). `ci/auditgate` imports the leaf and
+  neither the library nor the launcher (`audit-gate`), the library imports the leaf (`audit-library`),
+  and `audit-library-importers` no longer excepts `ci/auditgate`. `test/architecture`'s
+  `TestAuditGateLinksNoProcessNetworkOrAuditLibrary` holds the gate's whole build (`go list -deps`) to
+  no `os/exec`, no `net` or `net/...`, no launcher and no library.
 
 *Offline confirmation, Claude Code 2.1.348.* The pinned `@anthropic-ai/claude-code-linux-x64@2.1.348`
 was fetched and its sha512 matched `.github/claude-code.yaml`, but the VM is aarch64 with no x86-64
@@ -6758,7 +6782,22 @@ or steered by an injected file, could name a rule its tool never raised, and the
   ceiling, its `Encrypt the checks' results to the model key` step's timeout went from 5 to 3 minutes
   and the two new steps have 1 minute each: they encrypt and upload at most a few MiB. The publish job's
   `Decrypt the tool outputs` step has 2 minutes, so its steps add up to 82 and, with the job's 5 minutes
-  of set-up and post steps, leave 3 minutes of slack under its 90.
+  of set-up and post steps, leave 3 minutes of slack under its 90. This supersedes the earlier artifact
+  lists of this ADR: "Nothing crosses between the jobs but **two ciphertexts**" (the jobs section) and
+  the artifact check's "exactly `checks-result` (the model job) or exactly `checks-result` and
+  `model-result` (the publish job)" (the subcommands). Three ciphertexts now cross, `checks-result`,
+  `model-result` and `checks-publish`, and the run's artifacts are exactly those three.
+- **L2. The archive's members are checked before it is unpacked** (auditor L2). The checks job's code
+  could forge a `checks-publish` (the publish key's public half is a repository variable), and it is
+  unpacked in the job that later mints the write token. So the `Decrypt the tool outputs` step lists the
+  archive twice, `tar -tvf` for each member's type and `tar -tf` for its name, and refuses it, with
+  `::error title=Audit publish::the tool outputs hold an entry outside the nine tool outputs or one that
+  is no file or directory: see runbook step 11` and exit 1, when a member is anything but a regular file
+  or a directory, or names a path that is not one of the nine tool outputs or
+  `binary-vulnerabilities/<name>.json` (the pattern is anchored, so no `..` and no absolute path). Only
+  then does it unpack, as before, with `--no-same-owner --no-same-permissions`, and it removes the
+  tarball and both listings. The safety no longer rests on GNU tar's defaults alone; `LoadToolOutputs`'
+  Lstat checks (B7) stay as the second layer. `test/architecture` pins the script line by line.
 - **B1. Scope.** The binding covers `workflows`, `scorecard`, `scorecard-admin`, `dependencies`,
   `binary-vulnerabilities`, `image-scan` and `history-secrets`. Every other check keeps the shape check.
 - **B2. What binds.** `workflows`: (rule, file), zizmor's non-ignored `ident` per
