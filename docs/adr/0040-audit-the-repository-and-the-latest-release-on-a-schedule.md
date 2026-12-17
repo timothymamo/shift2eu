@@ -5126,7 +5126,7 @@ notice (read 2026-11-25), and the workflow does not merge its schedule before mi
 | `ci/auditexec`, jq | jq 1.7's module system (`import`, `include`, `-L`, `--library-path`, `-f`, `--from-file`, `modulemeta`, `get_search_list`) is the whole of what reads a file the line does not name | jq 1.8.1. **Re-verify** jq 1.8's changelog for any new option or builtin that reads a file or the environment; add each to the refusals |
 | `ci/auditexec`, git | `/usr/bin/git` 2.56.1 | Same version on both images; nothing to re-verify beyond the path |
 | The GNU check (model job, round J) | `(GNU coreutils)` on the first line of `/usr/bin/<tool> --version`, for the wrapper's 11 tools | Stays, and fails closed on uutils. Runs **after** the switch, in **all three jobs**, and is **broadened** (below, "The switch to GNU coreutils"): the packages' exact state, and every coreutil the job's own scripts call or a Go program it runs execs by path, not only the wrapper's 11, with `/usr/bin/gnureadlink` and bash's parameter expansion, never a coreutil it checks |
-| The workflow's own steps | GNU `sha256sum --check --strict -`, `stat -c '%U:%G %a %n'`, `od -An -N32 -tx1`, `tr -d`, `ls -A`, `install`, `cut -c1` (the tar type check), `cp`, `mkdir`, `chmod`, `id`, `base64 -w0` (the installer), `/usr/bin/test`; bash's builtins (`test`/`[`, `printf`, `echo`, `true`, `false`) are not coreutils and do not change | The switch makes them GNU again; without it they would run uutils, whose option parsing differs and whose `test -w` misreports ACLs on this image (#15004) |
+| The workflow's own steps | GNU `sha256sum --check --strict -`, `stat -c '%U:%G %a %n'`, `od -An -N32 -tx1`, `tr -d`, `ls -A`, `install`, `cut -c1` (the tar type check; removed by the #1044 amendment's L3), `cp`, `mkdir`, `chmod`, `id`, `base64 -w0` (the installer), `/usr/bin/test`; bash's builtins (`test`/`[`, `printf`, `echo`, `true`, `false`) are not coreutils and do not change | The switch makes them GNU again; without it they would run uutils, whose option parsing differs and whose `test -w` misreports ACLs on this image (#15004) |
 | The checks job as PR #565 leaves it: `timeout` | GNU `timeout`'s exit **124** on expiry decides "not run" in every row that runs a tool under a timeout | **Re-verify** 124 on GNU 9.7 after the switch (unchanged in GNU's NEWS is expected); the GNU check covers `timeout` |
 | The checks job: `head -c` caps | GNU `head -c <n>` and the pipeline's SIGPIPE exit **141** ("141: the 128 MiB cap") on the unpack of each release archive; `head -c` of `/dev/zero` building the oversized hostile inputs | **Re-verify** after the switch; the GNU check covers `head` |
 | The checks job: the release's `checksums.txt` | GNU `sha256sum --check --strict` on well-formed lines of a **hostile** file (only those lines reach it, under the check's own timeout) | GNU after the switch; the parsing of a hostile line is GNU's, as reviewed |
@@ -5430,7 +5430,7 @@ Options considered and not taken:
    | Model job, `Check the GNU coreutils` | the wrapper's 11 (`--version`), replaced by the check below |
    | Model job, `Build and install the audit's command wrapper` | `sudo install`, `sudo chmod`, `id -u`/`id -g` |
    | Model job, `List the run's artifacts and download the checks' ciphertext` | `sha256sum --check --strict -`, `mkdir`, `ls -A` |
-   | Model job, `Decrypt the checks' results into the audit directory` | `cut -c1`, `sudo install -d`, `sudo chmod -R`, `rm -f` |
+   | Model job, `Decrypt the checks' results into the audit directory` | `cut -c1` (the tar type check; removed by the #1044 amendment's L3), `sudo install -d`, `sudo chmod -R`, `rm -f` |
    | Model job, `Copy the checkout into the audit directory` | `sudo install -d`, `id`, `cp -a`, `chmod -R` |
    | Model job, `Stop Docker and remove the runner user's sudo rule` | `sudo rm -f` (twice), `stat -c` (and `sudo -n true`, as above) |
    | Model job, `Run the audit in Claude Code's sandbox` | `od -An -N32 -tx1`, `tr -d` |
@@ -6704,6 +6704,10 @@ permission rules can say "every command but the wrapper".
   `os.Readlink`, `os.Symlink`, `os.Link`, `os.Chmod`, `os.Chown`, `os.Lchown`, `os.Chtimes`,
   `os.Truncate`, `os.CopyFS`, `os.OpenRoot`, `os.OpenInRoot`, `os.DirFS` and `os.NewFile`; `os.Stdin`,
   `os.Stderr` and `os.Exit`, which it uses, stay allowed) hold it.
+  *Follow-up, proposed, not done here:* an AST allow list in `ci/auditgate` permitting only `os.Stdin`,
+  `os.Stderr` and `os.Exit`. The forbidigo group is a deny list and still allows `os.Setenv`,
+  `os.Unsetenv`, `os.Clearenv`, `os.Getwd`, `os.Pipe`, `os.Executable` and `os.Hostname`, none of which
+  opens a file or reads a credential.
   The "No hooks" item of "How Claude Code runs in the model job" and its "nothing of the file runs a
   program" read as superseded for this one hook, and so does "Decision (#614): accept the class".
 - **G7. `onFailure` `block` is required.** A hook that fails to start, exits with another code or times
