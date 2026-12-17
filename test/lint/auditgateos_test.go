@@ -283,9 +283,14 @@ func TestAuditGateOSProblems(t *testing.T) {
 			name: "the three allowed names",
 			src: `package main
 
-import "os"
+import (
+	"io"
+	"os"
+)
 
 func main() { os.Exit(run(os.Stdin, os.Stderr)) }
+
+func run(stdin io.Reader, stderr io.Writer) int { return 0 }
 `,
 		},
 		{
@@ -402,7 +407,7 @@ import "os"
 func main() { os.Stdin.Chmod(0) }
 `,
 			want: []string{
-				rel + `:5: os.Stdin is only allowed as a direct argument of a call; issue #1049, ADR 0040`,
+				rel + `:5: os.Stdin is only allowed as an argument of a call to a package function whose parameter at that position is io.Reader or io.Writer; issue #1049, ADR 0040`,
 			},
 		},
 		{
@@ -414,7 +419,7 @@ import "os"
 func main() { _ = os.Stderr.Fd() }
 `,
 			want: []string{
-				rel + `:5: os.Stderr is only allowed as a direct argument of a call; issue #1049, ADR 0040`,
+				rel + `:5: os.Stderr is only allowed as an argument of a call to a package function whose parameter at that position is io.Reader or io.Writer; issue #1049, ADR 0040`,
 			},
 		},
 		{
@@ -426,7 +431,7 @@ import "os"
 func main() { f := os.Stdin; _ = f }
 `,
 			want: []string{
-				rel + `:5: os.Stdin is only allowed as a direct argument of a call; issue #1049, ADR 0040`,
+				rel + `:5: os.Stdin is only allowed as an argument of a call to a package function whose parameter at that position is io.Reader or io.Writer; issue #1049, ADR 0040`,
 			},
 		},
 		{
@@ -445,9 +450,14 @@ var e = os.Exit
 			name: "aliased os.Exit called with the allowed streams",
 			src: `package main
 
-import xos "os"
+import (
+	"io"
+	xos "os"
+)
 
 func main() { xos.Exit(run(xos.Stdin, xos.Stderr)) }
+
+func run(stdin io.Reader, stderr io.Writer) int { return 0 }
 `,
 		},
 		{
@@ -522,13 +532,253 @@ func helper(os struct{ Getwd int }) { _ = os.Getwd }
 			},
 		},
 		{
-			name: "another package imported as os",
+			name: "another allowed package imported as os",
 			src: `package main
 
-import os "example.com/other"
+import os "io"
 
-var _ = os.Getwd
+var _ = os.Reader(nil)
 `,
+		},
+		{
+			name: "the real main.go shape with aliased io is allowed",
+			src: `package main
+
+import (
+	xio "io"
+	xos "os"
+)
+
+func main() { xos.Exit(run(xos.Stdin, xos.Stderr)) }
+
+func run(stdin xio.Reader, stderr xio.Writer) int { return 0 }
+`,
+		},
+		{
+			// The round-4 reviewer's finding: a generic helper lets os.Stdin
+			// escape with no os selector and past depguard and forbidigo.
+			name: "a generic helper hiding os.Stdin is refused",
+			src: `package main
+
+import "os"
+
+func id[T any](v T) T { return v }
+
+func main() {
+	f := id(os.Stdin)
+	_ = f.Chmod(0)
+}
+`,
+			want: []string{
+				rel + `:5: generic func id is refused in ci/auditgate, because generic code can pass os.Stdin or os.Stderr past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+				rel + `:8: os.Stdin is only allowed as an argument of a call to a package function whose parameter at that position is io.Reader or io.Writer; issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a generic helper's result selected on is refused",
+			src: `package main
+
+import "os"
+
+func id[T any](v T) T { return v }
+
+func main() {
+	_ = id(os.Stdin).Chmod(0)
+}
+`,
+			want: []string{
+				rel + `:5: generic func id is refused in ci/auditgate, because generic code can pass os.Stdin or os.Stderr past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+				rel + `:8: os.Stdin is only allowed as an argument of a call to a package function whose parameter at that position is io.Reader or io.Writer; issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a generic leak helper is refused",
+			src: `package main
+
+import "os"
+
+func leak[T interface{ Chmod(int) error }, M any](v T, m M) { _ = v.Chmod(m) }
+
+func main() {
+	leak(os.Stdin, 0)
+}
+`,
+			want: []string{
+				rel + `:5: generic func leak is refused in ci/auditgate, because generic code can pass os.Stdin or os.Stderr past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+				rel + `:8: os.Stdin is only allowed as an argument of a call to a package function whose parameter at that position is io.Reader or io.Writer; issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a conversion to an interface type is refused",
+			src: `package main
+
+import "os"
+
+func main() {
+	_ = interface{ Truncate(int64) error }(os.Stderr).Truncate(0)
+}
+`,
+			want: []string{
+				rel + `:6: os.Stderr is only allowed as an argument of a call to a package function whose parameter at that position is io.Reader or io.Writer; issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "an any conversion then type assertion is refused",
+			src: `package main
+
+import "os"
+
+func main() {
+	_ = any(os.Stdin).(interface{ Chown(int, int) error }).Chown(0, 0)
+}
+`,
+			want: []string{
+				rel + `:6: type assertion is refused in ci/auditgate, because it can turn an os.Stdin or os.Stderr value back into an *os.File and call its methods past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+				rel + `:6: os.Stdin is only allowed as an argument of a call to a package function whose parameter at that position is io.Reader or io.Writer; issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a package function that type-asserts an io.Reader is refused",
+			src: `package main
+
+import (
+	"io"
+	"os"
+)
+
+func g(r io.Reader) {
+	_, _ = r.(interface{ Readdirnames(int) ([]string, error) }).Readdirnames(-1)
+}
+
+func main() {
+	g(os.Stdin)
+}
+`,
+			want: []string{
+				rel + `:9: type assertion is refused in ci/auditgate, because it can turn an os.Stdin or os.Stderr value back into an *os.File and call its methods past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a call to a function taking any is refused",
+			src: `package main
+
+import "os"
+
+func g(r any) { _ = r }
+
+func main() {
+	g(os.Stdin)
+}
+`,
+			want: []string{
+				rel + `:8: os.Stdin is only allowed as an argument of a call to a package function whose parameter at that position is io.Reader or io.Writer; issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a call to an undeclared function is refused",
+			src: `package main
+
+import "os"
+
+func main() {
+	undeclared(os.Stdin)
+}
+`,
+			want: []string{
+				rel + `:6: os.Stdin is only allowed as an argument of a call to a package function whose parameter at that position is io.Reader or io.Writer; issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a method call is refused",
+			src: `package main
+
+import "os"
+
+type t struct{}
+
+func (t) m(any) {}
+
+func main() {
+	var v t
+	v.m(os.Stdin)
+}
+`,
+			want: []string{
+				rel + `:11: os.Stdin is only allowed as an argument of a call to a package function whose parameter at that position is io.Reader or io.Writer; issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a type switch is refused",
+			src: `package main
+
+func f(r any) {
+	switch r.(type) {
+	}
+}
+`,
+			want: []string{
+				rel + `:4: type assertion is refused in ci/auditgate, because it can turn an os.Stdin or os.Stderr value back into an *os.File and call its methods past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a generic type is refused",
+			src: `package main
+
+type box[T any] struct{ v T }
+`,
+			want: []string{
+				rel + `:3: generic type box is refused in ci/auditgate, because generic code can pass os.Stdin or os.Stderr past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a generic function literal is refused",
+			src: `package main
+
+var f = func[T any](v T) T { return v }
+`,
+			want: []string{
+				rel + `:3: generic function literal is refused in ci/auditgate, because generic code can pass os.Stdin or os.Stderr past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a C import is refused",
+			src: `package main
+
+import "C"
+`,
+			want: []string{
+				rel + `:3: import "C" is not in the audit-gate import allow list (io, os, github.com/timothymamo/shift2eu/ci/internal/shellgate); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "an unsafe import is refused",
+			src: `package main
+
+import "unsafe"
+`,
+			want: []string{
+				rel + `:3: import "unsafe" is not in the audit-gate import allow list (io, os, github.com/timothymamo/shift2eu/ci/internal/shellgate); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a syscall import is refused",
+			src: `package main
+
+import "syscall"
+`,
+			want: []string{
+				rel + `:3: import "syscall" is not in the audit-gate import allow list (io, os, github.com/timothymamo/shift2eu/ci/internal/shellgate); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a reflect import is refused",
+			src: `package main
+
+import "reflect"
+`,
+			want: []string{
+				rel + `:3: import "reflect" is not in the audit-gate import allow list (io, os, github.com/timothymamo/shift2eu/ci/internal/shellgate); issue #1049, ADR 0040`,
+			},
 		},
 	}
 	for _, tt := range tests {
