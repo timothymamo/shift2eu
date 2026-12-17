@@ -991,6 +991,137 @@ import "reflect"
 				rel + `:3: import "reflect" is not in the audit-gate import allow list (io, os, github.com/timothymamo/shift2eu/ci/internal/shellgate); issue #1049, ADR 0040`,
 			},
 		},
+		{
+			// The round-5 review's finding: the callee is matched by name
+			// only, so a local function literal named like a package function
+			// with io.Reader and io.Writer parameters lets os.Stdin through.
+			name: "a function literal shadowing a package function is refused",
+			src: `package main
+
+import (
+	"io"
+	"os"
+)
+
+func main() {
+	run := func(c interface{ Close() error }, w io.Writer) int {
+		_ = c.Close()
+		return 0
+	}
+	os.Exit(run(os.Stdin, os.Stderr))
+}
+
+func run(stdin io.Reader, stderr io.Writer) int { return 0 }
+`,
+			want: []string{
+				rel + `:9: declaration of run shadows a package-level function of ci/auditgate, so a local name could stand in for it in a call taking os.Stdin or os.Stderr past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+				rel + `:9: function literal is refused in ci/auditgate, because a function literal can stand in for a package function or take os.Stdin or os.Stderr as another type, past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			// The round-5 review's finding, without a function literal: a
+			// local variable holding another package function shadows a
+			// package function's allowed parameter types.
+			name: "a local variable assigned a package function is refused",
+			src: `package main
+
+import (
+	"io"
+	"os"
+)
+
+func main() {
+	run := other
+	os.Exit(run(os.Stdin, os.Stderr))
+}
+
+func run(stdin io.Reader, stderr io.Writer) int { return 0 }
+
+func other(c interface{ Close() error }, w io.Writer) int {
+	_ = c.Close()
+	return 0
+}
+`,
+			want: []string{
+				rel + `:9: declaration of run shadows a package-level function of ci/auditgate, so a local name could stand in for it in a call taking os.Stdin or os.Stderr past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			// The round-5 review's finding: a parameter named like a package
+			// function shadows it for the whole function body.
+			name: "a parameter shadowing a package function is refused",
+			src: `package main
+
+import (
+	"io"
+	"os"
+)
+
+func main() { os.Exit(run(os.Stdin, os.Stderr)) }
+
+func f(run func(interface{ Close() error }, io.Writer) int) {
+	os.Exit(run(os.Stdin, os.Stderr))
+}
+
+func run(stdin io.Reader, stderr io.Writer) int { return 0 }
+`,
+			want: []string{
+				rel + `:10: declaration of run shadows a package-level function of ci/auditgate, so a local name could stand in for it in a call taking os.Stdin or os.Stderr past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a local var declaration shadowing a package function is refused",
+			src: `package main
+
+import (
+	"io"
+	"os"
+)
+
+func main() {
+	var run = other
+	os.Exit(run(os.Stdin, os.Stderr))
+}
+
+func run(stdin io.Reader, stderr io.Writer) int { return 0 }
+
+func other(c interface{ Close() error }, w io.Writer) int {
+	_ = c.Close()
+	return 0
+}
+`,
+			want: []string{
+				rel + `:9: declaration of run shadows a package-level function of ci/auditgate, so a local name could stand in for it in a call taking os.Stdin or os.Stderr past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a range variable shadowing a package function is refused",
+			src: `package main
+
+import "io"
+
+func main() {
+	for run := range []int{1} {
+		_ = run
+	}
+}
+
+func run(stdin io.Reader, stderr io.Writer) int { return 0 }
+`,
+			want: []string{
+				rel + `:6: declaration of run shadows a package-level function of ci/auditgate, so a local name could stand in for it in a call taking os.Stdin or os.Stderr past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a function literal anywhere is refused",
+			src: `package main
+
+func main() { _ = func() {} }
+`,
+			want: []string{
+				rel + `:3: function literal is refused in ci/auditgate, because a function literal can stand in for a package function or take os.Stdin or os.Stderr as another type, past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
