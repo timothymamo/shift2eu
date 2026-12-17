@@ -6733,12 +6733,14 @@ permission rules can say "every command but the wrapper".
   non-generic function declared in the package without a receiver, at a parameter written `io.Reader` or
   `io.Writer` (`io` found by its import's decoded path, aliases included); a conversion, a builtin, a
   method, a generic or undeclared callee is refused. It also refuses every type assertion and type
-  switch, every generic function, function literal and type, and every import outside `io`, `os` and
+  switch, every function literal, every generic function and type, every declaration that reuses the
+  name of a package-level function (a local `:=`, a `var`, `const` or `type` declaration, a receiver,
+  parameter or result, a range variable, a label), so no local name can stand in for the callee the check
+  resolves by name, and every import outside `io`, `os` and
   `ci/internal/shellgate` by decoded path, so `C` (cgo in a `.go` file), `unsafe`, `syscall` and `reflect`
   too, repeating depguard `audit-gate` on purpose as the first layer. Residual: the check is syntactic,
-  with no type checking and no scopes. It relies on Go's own typing to keep an `io.Reader` or `io.Writer`
-  value from reaching a `*os.File` method without an assertion, and it matches a callee by name, so a
-  local function value named like a declared function is not told apart from it.
+  with no type checking and no scopes; it relies on Go's own typing to keep an `io.Reader` or `io.Writer`
+  value from reaching a `*os.File` method without an assertion.
   The "No hooks" item of "How Claude Code runs in the model job" and its "nothing of the file runs a
   program" read as superseded for this one hook, and so does "Decision (#614): accept the class".
 - **G7. `onFailure` `block` is required.** A hook that fails to start, exits with another code or times

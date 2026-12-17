@@ -228,14 +228,15 @@ Arrows are imports. They point inwards only:
   `io.Writer` (`io` found by its import, an alias included); a conversion, a builtin such as `any(...)`, a
   method, a generic or undeclared callee is refused. `test/lint/auditgateos_test.go` fails on any other
   `os` selector in its non-test files (a function, a type such as `os.File`, a method expression, a
-  composite literal), on any type assertion or type switch, any generic function, function literal or type,
-  and any import outside `io`, `os` and `ci/internal/shellgate` (so `C`, `unsafe`, `syscall` and `reflect`
+  composite literal), on any type assertion or type switch, any function literal, any generic function or
+  type, any declaration that reuses a package-level function's name (a local `:=`, `var`, `const` or
+  `type`, a receiver, parameter or result, a range variable, a label), and any import outside `io`, `os` and `ci/internal/shellgate` (so `C`, `unsafe`, `syscall` and `reflect`
   too; it repeats depguard `audit-gate` on purpose). It matches imports by their decoded path (a raw-string
   or escaped path included), holds an aliased import to the same list, refuses a dot or blank import of
   `os` and a body-less function, and refuses any file under `ci/auditgate` that is not a `.go` file (no
   assembly or linked object). It is syntactic, without type checking or scopes: a local named like `os`
-  is held too (over-refusal, chosen), and a callee is matched by name, so a local function value named
-  like a declared one is not told apart. depguard and forbidigo are the second layer.
+  is held too (over-refusal, chosen), and a callee is matched by name, which the shadowing rule keeps
+  unambiguous. depguard and forbidigo are the second layer.
   `ci/auditpublish/internal/publish` is the scheduled audit's model-free publish core (PRD #175, ADR 0040,
   "The publish program's core"): it validates the model's result fail-closed, places each finding public
   or private, fingerprints it, escapes every model-written text, renders the report and the fixed

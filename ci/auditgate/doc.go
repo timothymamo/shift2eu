@@ -28,13 +28,16 @@
 // non-generic package function of this package, named bare, at a parameter
 // declared io.Reader or io.Writer: test/lint/auditgateos_test.go fails on any
 // other os selector or use in its non-test files, an aliased import included,
-// on any type assertion or type switch, any generic function or type, and any
-// import but io, os and shellgate; it refuses a dot or blank import of os and
-// a body-less function, and every file under ci/auditgate that is not a .go
-// file, so no assembly or linked object reaches a system call past the list
-// (issue #1049). The check is syntactic: it matches a callee by name, without
-// scopes or types. It is no
-// part of the product: a main package,
+// on any type assertion or type switch, any function literal, any generic
+// function or type, any declaration that reuses the name of a package-level
+// function (a local :=, var, const or type, a receiver, parameter or result, a
+// range variable, a label), and any import but io, os and shellgate; it
+// refuses a dot or blank import of os and a body-less function, and every
+// file under ci/auditgate that is not a .go file, so no assembly or linked
+// object reaches a system call past the list (issue #1049). The check is
+// syntactic: it matches a callee by name, without scopes or types, and the
+// shadowing rule keeps that name the package function's. It is no part of
+// the product: a main package,
 // which Go refuses to import, held by that allow list, the strict depguard
 // rule audit-gate and the forbidigo group audit-gate-env.
 package main
