@@ -1290,12 +1290,14 @@ var pinnedDepguardRules = []check.DepguardRule{
 			"sync/atomic$",
 			"time$",
 			"github.com/timothymamo/shift2eu/ci/internal/claudecode$",
+			"github.com/timothymamo/shift2eu/ci/internal/shellgate$",
 		},
 	},
 	{
 		// Who may import the audit's library (ADR 0040's model-job amendment): the
 		// launcher ci/auditrun, the wrapper ci/auditexec and the library's own
-		// tests.
+		// tests; the shell gate imports its leaf ci/internal/shellgate instead
+		// (issue #1047).
 		Name:     "audit-library-importers",
 		ListMode: "lax",
 		Files: []string{
@@ -1817,6 +1819,43 @@ var pinnedDepguardRules = []check.DepguardRule{
 			"syscall$",
 		},
 		Deny: []string{"os/exec", "net"},
+	},
+	{
+		// The scheduled audit's shell gate (issue #1047, ADR 0040's shell-gate
+		// amendment), /srv/audit/bin/audit-gate, Claude Code's PreToolUse hook:
+		// a main package no root can import, held to io, os and its pure leaf
+		// ci/internal/shellgate, never the audit's library (auditor L1). It
+		// makes no system call of its own, starts no process and opens no
+		// connection.
+		Name:     "audit-gate",
+		ListMode: "strict",
+		Files: []string{
+			"**/ci/auditgate/**",
+			"!$test",
+		},
+		Allow: []string{
+			"io$",
+			"os$",
+			"github.com/timothymamo/shift2eu/ci/internal/shellgate$",
+		},
+		Deny: []string{"syscall", "os/exec", "net"},
+	},
+	{
+		// The shell gate's decision, ci/internal/shellgate (issue #1047, auditor
+		// L1): a pure leaf held to bytes, encoding/json and strings; no os, no
+		// system call, no connection and no package of the module.
+		Name:     "audit-shellgate",
+		ListMode: "strict",
+		Files: []string{
+			"**/ci/internal/shellgate/**",
+			"!$test",
+		},
+		Allow: []string{
+			"bytes$",
+			"encoding/json$",
+			"strings$",
+		},
+		Deny: []string{"os", "syscall", "net"},
 	},
 }
 

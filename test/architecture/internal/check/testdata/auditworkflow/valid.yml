@@ -1402,7 +1402,7 @@ jobs:
           fi
           echo "finished"
       - name: Encrypt the checks' results to the model key
-        timeout-minutes: 5
+        timeout-minutes: 3
         if: ${{ !cancelled() && (success() || steps.fuzz.outcome == 'failure') }}
         env:
           # The model key's public half: anything in this job could forge a
@@ -1420,6 +1420,38 @@ jobs:
           # Ciphertext alone crosses: the checks' raw output stays on the runner.
           name: checks-result
           path: ${{ runner.temp }}/checks-result.age
+          retention-days: 1
+          if-no-files-found: error
+      - name: Encrypt the tool outputs to the publish key
+        timeout-minutes: 1
+        if: ${{ !cancelled() && (success() || steps.fuzz.outcome == 'failure') }}
+        env:
+          # The publish key's public half: only the publish job decrypts these
+          # tool outputs.
+          AUDIT_PUBLISH_PUBLIC_KEY: ${{ vars.AUDIT_PUBLISH_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          results="${RUNNER_TEMP}/results"
+          (cd "${results}" && tar --ignore-failed-read -cf "${RUNNER_TEMP}/checks-publish.tar" \
+            workflows/zizmor.json \
+            workflows/actionlint.json \
+            scorecard/scorecard.json \
+            govulncheck/module.json \
+            osv-scanner/scan.json \
+            binary-vulnerabilities/*.json \
+            image-scan/image.json \
+            image-scan/sbom.json \
+            gitleaks/history.json)
+          "${RUNNER_TEMP}/bin/age" --encrypt --recipient "${AUDIT_PUBLISH_PUBLIC_KEY}" --output "${RUNNER_TEMP}/checks-publish.age" "${RUNNER_TEMP}/checks-publish.tar"
+          rm -f "${RUNNER_TEMP}/checks-publish.tar"
+      - name: Upload the tool outputs' ciphertext
+        timeout-minutes: 1
+        if: ${{ !cancelled() && (success() || steps.fuzz.outcome == 'failure') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # Ciphertext alone crosses: the tool outputs stay on the runner.
+          name: checks-publish
+          path: ${{ runner.temp }}/checks-publish.age
           retention-days: 1
           if-no-files-found: error
 
@@ -1538,9 +1570,11 @@ jobs:
         run: |
           set -euo pipefail
           GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-exec" ./ci/auditexec
+          GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate
           GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/auditrun" ./ci/auditrun
           GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/auditpublish" ./ci/auditpublish
           sudo install -o root -g root -m 0555 "${RUNNER_TEMP}/audit-exec" /srv/audit/bin/audit-exec
+          sudo install -o root -g root -m 0555 "${RUNNER_TEMP}/audit-gate" /srv/audit/bin/audit-gate
           sudo install -d -o root -g root -m 0555 /srv/audit/tools
           sudo install -o root -g root -m 0555 "${RUNNER_TEMP}/downloads/age/age" /srv/audit/tools/age
           sudo install -o root -g root -m 0555 "${RUNNER_TEMP}/auditrun" /srv/audit/tools/auditrun
@@ -1558,8 +1592,8 @@ jobs:
             exit 1
           fi
           artifact="${RUNNER_TEMP}/artifact.json"
-          id="$(jq -er '.id' "${artifact}")"
-          digest="$(jq -er '.digest' "${artifact}")"
+          id="$(jq -er '.[] | select(.name == "checks-result") | .id' "${artifact}")"
+          digest="$(jq -er '.[] | select(.name == "checks-result") | .digest' "${artifact}")"
           if [[ ! "${id}" =~ ^[0-9]+$ ]] || [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
             echo "::error title=Audit model::checks-result has no artifact ID and SHA-256 digest: see runbook step 11"
             exit 1
@@ -1581,19 +1615,30 @@ jobs:
           AUDIT_MODEL_PRIVATE_KEY: ${{ secrets.AUDIT_MODEL_PRIVATE_KEY }}
         run: |
           set -euo pipefail
-          sudo install -d -o root -g root -m 0755 /srv/audit/checks
           printf '%s\n' "${AUDIT_MODEL_PRIVATE_KEY}" | /srv/audit/tools/age --decrypt --identity - --output "${RUNNER_TEMP}/checks.tar" "${RUNNER_TEMP}/checks-result/checks-result.age"
+          # Listed into files first: a grep -q that stops reading early would end tar with SIGPIPE, which
+          # pipefail would read as no match.
           tar -tvf "${RUNNER_TEMP}/checks.tar" > "${RUNNER_TEMP}/checks.types"
           tar -tf "${RUNNER_TEMP}/checks.tar" > "${RUNNER_TEMP}/checks.names"
-          if cut -c1 "${RUNNER_TEMP}/checks.types" | grep -v '^[-d]$' > /dev/null ||
-            grep -v '^results/' "${RUNNER_TEMP}/checks.names" > /dev/null ||
-            grep -E '(^|/)\.\.(/|$)' "${RUNNER_TEMP}/checks.names" > /dev/null; then
+          types=0
+          grep -v '^[-d]' "${RUNNER_TEMP}/checks.types" > /dev/null || types=$?
+          [ "${types}" -le 1 ] || exit 1
+          paths=0
+          grep -v '^results/' "${RUNNER_TEMP}/checks.names" > /dev/null || paths=$?
+          [ "${paths}" -le 1 ] || exit 1
+          parents=0
+          grep -E '(^|/)\.\.(/|$)' "${RUNNER_TEMP}/checks.names" > /dev/null || parents=$?
+          [ "${parents}" -le 1 ] || exit 1
+          if [ "${types}" -eq 0 ] || [ "${paths}" -eq 0 ] || [ "${parents}" -eq 0 ]; then
             echo "::error title=Audit model::the checks' results hold an entry outside results/ or one that is no file or directory: see runbook step 11"
             exit 1
           fi
+          sudo install -d -o root -g root -m 0755 /srv/audit/checks
           sudo tar -C /srv/audit/checks --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/checks.tar"
-          sudo chmod -R a-w /srv/audit/checks
+          sudo chmod -R a-w,a+rX /srv/audit/checks
+          # The decrypted archive and its listings live in the audit directory alone.
           rm -f "${RUNNER_TEMP}/checks.tar" "${RUNNER_TEMP}/checks.types" "${RUNNER_TEMP}/checks.names"
+          echo "finished"
       - name: Copy the checkout into the audit directory
         timeout-minutes: 10
         run: |
@@ -2268,8 +2313,8 @@ jobs:
             exit 1
           fi
           artifact="${RUNNER_TEMP}/artifact.json"
-          id="$(jq -er '.id' "${artifact}")"
-          digest="$(jq -er '.digest' "${artifact}")"
+          id="$(jq -er '.[] | select(.name == "model-result") | .id' "${artifact}")"
+          digest="$(jq -er '.[] | select(.name == "model-result") | .digest' "${artifact}")"
           if [[ ! "${id}" =~ ^[0-9]+$ ]] || [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
             echo "::error title=Audit publish::model-result has no artifact ID and SHA-256 digest: see runbook step 11"
             exit 1
@@ -2282,6 +2327,20 @@ jobs:
             echo "::error title=Audit publish::model-result holds more than its ciphertext: see runbook step 11"
             exit 1
           fi
+          id="$(jq -er '.[] | select(.name == "checks-publish") | .id' "${artifact}")"
+          digest="$(jq -er '.[] | select(.name == "checks-publish") | .digest' "${artifact}")"
+          if [[ ! "${id}" =~ ^[0-9]+$ ]] || [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error title=Audit publish::checks-publish has no artifact ID and SHA-256 digest: see runbook step 11"
+            exit 1
+          fi
+          gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip" > "${RUNNER_TEMP}/checks-publish.zip"
+          echo "${digest#sha256:}  ${RUNNER_TEMP}/checks-publish.zip" | sha256sum --check --strict -
+          mkdir "${RUNNER_TEMP}/checks-publish"
+          unzip -q "${RUNNER_TEMP}/checks-publish.zip" -d "${RUNNER_TEMP}/checks-publish"
+          if [ "$(ls -A "${RUNNER_TEMP}/checks-publish")" != checks-publish.age ]; then
+            echo "::error title=Audit publish::checks-publish holds more than its ciphertext: see runbook step 11"
+            exit 1
+          fi
       - name: Decrypt the model's result
         timeout-minutes: 5
         env:
@@ -2291,13 +2350,37 @@ jobs:
         run: |
           set -euo pipefail
           printf '%s\n' "${AUDIT_PUBLISH_PRIVATE_KEY}" | "${RUNNER_TEMP}/bin/age" --decrypt --identity - --output "${RUNNER_TEMP}/result.json" "${RUNNER_TEMP}/model-result/model-result.age"
+      - name: Decrypt the tool outputs
+        timeout-minutes: 2
+        env:
+          # The publish key's private half, in the step that decrypts the tool
+          # outputs, and nowhere else: it reaches age on stdin, never a file.
+          AUDIT_PUBLISH_PRIVATE_KEY: ${{ secrets.AUDIT_PUBLISH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "${AUDIT_PUBLISH_PRIVATE_KEY}" | "${RUNNER_TEMP}/bin/age" --decrypt --identity - --output "${RUNNER_TEMP}/tools.tar" "${RUNNER_TEMP}/checks-publish/checks-publish.age"
+          tar -tvf "${RUNNER_TEMP}/tools.tar" > "${RUNNER_TEMP}/tools.types"
+          tar -tf "${RUNNER_TEMP}/tools.tar" > "${RUNNER_TEMP}/tools.names"
+          types=0
+          grep -v '^-' "${RUNNER_TEMP}/tools.types" > /dev/null || types=$?
+          [ "${types}" -le 1 ] || exit 1
+          names=0
+          grep -Ev '^(workflows/(zizmor|actionlint)\.json|scorecard/scorecard\.json|govulncheck/module\.json|osv-scanner/scan\.json|binary-vulnerabilities/[^/]+\.json|image-scan/(image|sbom)\.json|gitleaks/history\.json)$' "${RUNNER_TEMP}/tools.names" > /dev/null || names=$?
+          [ "${names}" -le 1 ] || exit 1
+          if [ "${types}" -eq 0 ] || [ "${names}" -eq 0 ]; then
+            echo "::error title=Audit publish::the tool outputs hold an entry outside the nine tool outputs or one that is no regular file: see runbook step 11"
+            exit 1
+          fi
+          mkdir "${RUNNER_TEMP}/tools"
+          tar -C "${RUNNER_TEMP}/tools" --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/tools.tar"
+          rm -f "${RUNNER_TEMP}/tools.tar" "${RUNNER_TEMP}/tools.types" "${RUNNER_TEMP}/tools.names"
       - name: Check the image digest and its release
         timeout-minutes: 10
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          ci/auditpublish image -result "${RUNNER_TEMP}/result.json" -gh "$(command -v gh)" -tmp "${RUNNER_TEMP}"
+          ci/auditpublish image -result "${RUNNER_TEMP}/result.json" -tools "${RUNNER_TEMP}/tools" -gh "$(command -v gh)" -tmp "${RUNNER_TEMP}"
       - name: Verify the image's provenance attestation
         timeout-minutes: 10
         env:
@@ -2366,7 +2449,7 @@ jobs:
           set -euo pipefail
           # A refused publish names the class the runbook lists and no finding's detail: the report's
           # public and private finds are the report's own, not the annotation's.
-          if ! ci/auditpublish publish -result "${RUNNER_TEMP}/result.json" -reports "${GITHUB_WORKSPACE}/docs/security/audits" -gh "$(command -v gh)" -gitleaks "$(command -v gitleaks)" -tmp "${RUNNER_TEMP}"; then
+          if ! ci/auditpublish publish -result "${RUNNER_TEMP}/result.json" -reports "${GITHUB_WORKSPACE}/docs/security/audits" -tools "${RUNNER_TEMP}/tools" -gh "$(command -v gh)" -gitleaks "$(command -v gitleaks)" -tmp "${RUNNER_TEMP}"; then
             echo "::error title=Audit publish::the publish was refused: see runbook step 11"
             exit 1
           fi

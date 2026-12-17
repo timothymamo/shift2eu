@@ -16,6 +16,12 @@ type PublishConfig struct {
 	// ReportsDir is the checkout's docs/security/audits, absolute
 	// (LoadPrevious).
 	ReportsDir string
+	// ToolsDir is the decrypted checks-publish archive's directory, absolute
+	// (LoadToolOutputs): every tool rule of the result must be one its tool's
+	// output reports (publish.CheckToolRules, issue #1044). It is required:
+	// an empty one is refused as LoadToolOutputs' CheckToolOutput, before any
+	// GitHub call.
+	ToolsDir string
 	// Run is the run; its repository, ID and date must be the client's
 	// scope's, or Publish refuses it (publish.ErrConfig).
 	Run publish.Run
@@ -103,6 +109,13 @@ func Publish(ctx context.Context, cfg PublishConfig) (Published, error) {
 
 	result, err := LoadResult(cfg.ResultPath, c.scope.Commit)
 	if err != nil {
+		return Published{}, err
+	}
+
+	// The tool rule binding again, after the image subcommand's (issue
+	// #1044, decision B8): defence in depth, before any GitHub call, and
+	// never skipped, so a caller that leaves ToolsDir empty is refused.
+	if err := CheckToolRules(cfg.ToolsDir, result); err != nil {
 		return Published{}, err
 	}
 

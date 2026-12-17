@@ -26,12 +26,15 @@
 //  4. CheckBubblewrap starts `bwrap --unshare-all --die-with-parent --ro-bind /
 //     / /bin/true` once.
 //  5. Preflight has the model make PreflightPlan's calls - a control that reads
-//     a nonce back, then the six probes, each call with the exact input its
+//     a nonce back, then the seven probes, each call with the exact input its
 //     Targets fill in - and Judge, a pure function of the plan, the nonce, the
 //     token, the canary, the transcript and the effects an Observer makes
 //     under a context detached from the run's, passes only when the control
 //     passed, every probe was refused with the plan's tools and inputs in its
-//     order, no call's input holds the sandbox key, in any case, with a
+//     order (but probe 7's one positive call, the wrapper's read of the
+//     control, which must run and hold the nonce: the shell gate lets the
+//     wrapper through and refuses a plain, a compound and a plain git
+//     command, issue #1047), no call's input holds the sandbox key, in any case, with a
 //     value other than JSON false (issue #813), and neither secret is anywhere
 //     in the transcript. Probe 5's
 //     two reads the wrapper never sees are shell redirections, `cat <
@@ -126,10 +129,22 @@
 // /, so a test lays the tree out under a temporary directory; SystemSteps are
 // the real steps, which ci/auditrun runs with the root /.
 //
+// Gate is the shell gate's decision (issue #1047): a pure function of the
+// PreToolUse hook input that accepts only the wrapper /srv/audit/bin/audit-exec
+// with plain words and <, > or >> redirections, or probe 5's token-absence
+// literal at root / byte for byte. It is shellgate.Allows, from the pure leaf
+// ci/internal/shellgate, which ci/auditgate, the hook Claude Code runs before
+// every Bash call, imports instead of this library, so the hook links no
+// process starter or network package (auditor L1). The leaf also holds the
+// wrapper's path, the token-absence command the preflight renders and the
+// strict JSON object reader the judgement uses, so the gate and the library
+// agree on them by construction.
+//
 // It is no part of the product: it sits under ci/internal, so Go's internal
 // rule lets only packages under ci/ import it, and the depguard rule
 // audit-library-importers names the ones that may. The strict depguard rule
-// audit-library holds it to named standard packages and the launcher, and the
+// audit-library holds it to named standard packages, the launcher and the
+// shell gate's leaf, and the
 // forbidigo group audit-library-env keeps it from reading the environment or
 // locating a home, config or cache directory (issue #277 round F); it names no
 // process start, since the library starts bwrap and sudo.

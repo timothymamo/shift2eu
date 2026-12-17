@@ -40,6 +40,10 @@ const (
 
 	auditChecksArtifact = "checks-result"
 	auditModelArtifact  = "model-result"
+	// auditToolsArtifact is the checks job's tool outputs, encrypted to the
+	// publish key, which only the publish job downloads (issue #1044,
+	// decision B0a).
+	auditToolsArtifact = "checks-publish"
 
 	// auditGitHubToken is the job's own token, which a step reads only in its
 	// step-level env:, and only where its spec says it reads GitHub's API.
@@ -286,21 +290,12 @@ var (
 	// 5b, findings A4 and R3): the ID and digest the artifacts subcommand
 	// wrote to artifact.json, the zip of exactly that ID, its digest checked
 	// before unzip reads it, and one file in it.
-	artifactFile   = command(`artifact="\$\{RUNNER_TEMP\}/artifact\.json"`, `artifact="${RUNNER_TEMP}/artifact.json", the file the artifacts subcommand wrote`)
-	artifactID     = command(`id="\$\(jq -er '\.id' "\$\{artifact\}"\)"`, `id="$(jq -er '.id' "${artifact}")", the ID from artifact.json`)
-	artifactDigest = command(`digest="\$\(jq -er '\.digest' "\$\{artifact\}"\)"`, `digest="$(jq -er '.digest' "${artifact}")", the digest from artifact.json`)
-	artifactZip    = command(`gh api "repos/\$\{GITHUB_REPOSITORY\}/actions/artifacts/\$\{id\}/zip" > `, `gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip", the checked artifact's zip`)
-	// zipDigest is a whole line of its own (review round 4, M1): at the end of
-	// another command's line it would be part of that command's conditions.
-	zipDigest = command(`(?m)^[ \t]*echo "\$\{digest#sha256:\}  \$\{RUNNER_TEMP\}/[a-z-]+\.zip" \| sha256sum --check --strict -$`,
-		`sha256sum --check --strict of the zip against the checked digest, on a line of its own`)
-	zipUnpack = command(`unzip -q "\$\{RUNNER_TEMP\}/[a-z-]+\.zip" -d `, "unzip -q of the checked zip")
-	// artifactShape refuses an ID or a digest of the wrong shape before either
-	// reaches a URL or sha256sum (review round 6): its branch is held whole.
-	artifactShape = command(`(?m)^[ \t]*if \[\[ ! "\$\{id\}" =~ \^\[0-9\]\+\$ \]\] \|\| \[\[ ! "\$\{digest\}" =~ \^sha256:\[0-9a-f\]\{64\}\$ \]\]`+refusalBranch,
-		`the shape guard of the artifact's ID and digest: if [[ ! "${id}" =~ ^[0-9]+$ ]] || [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then, echo "::error ...", exit 1 and fi, each on a line of its own`)
-	zipOneFile = command(`(?m)^[ \t]*if \[ "\$\(ls -A "\$\{RUNNER_TEMP\}/[a-z-]+"\)" != [a-z-]+\.age \]`+refusalBranch,
-		`the single-file check (ls -A) of the unzipped ciphertext: if [ "$(ls -A ...)" != <name>.age ]; then, echo "::error ...", exit 1 and fi, each on a line of its own`)
+	artifactFile = command(`artifact="\$\{RUNNER_TEMP\}/artifact\.json"`, `artifact="${RUNNER_TEMP}/artifact.json", the file the artifacts subcommand wrote`)
+	// The model job downloads checks-result; the publish job model-result,
+	// then checks-publish (issue #1044, decision B0a), each bound to its own
+	// entry of artifact.json.
+	modelDownload   = artifactDownload(auditChecksArtifact)
+	publishDownload = slices.Concat(artifactDownload(auditModelArtifact), artifactDownload(auditToolsArtifact))
 	// secondListing is a download step that lists the run's artifacts again,
 	// so that what it downloads is no longer what the check accepted.
 	secondListing = command(`actions/runs/`, "a second listing of the run's artifacts (actions/runs/...), want the ID and digest from ${RUNNER_TEMP}/artifact.json, the checked listing's")
@@ -359,6 +354,44 @@ func verifyPattern() string {
 // cond, verbatim, and its refusalBranch.
 func guard(cond string) string {
 	return `(?m)^[ \t]*` + regexp.QuoteMeta("if "+cond) + refusalBranch
+}
+
+// artifactDownload returns the commands of one artifact's download, in the
+// order its step runs them (review round 1 of PR 5b, findings A4 and R3; issue
+// #1044, decision B0a): the artifact's own ID and digest read by its name from
+// the array the artifacts subcommand wrote to artifact.json, both before the
+// shape guard (review round 6), so no value of another shape reaches gh api,
+// sha256sum or unzip; the zip of exactly that ID; its digest checked on a
+// line of its own (review round 4, M1: at the end of another command's line
+// it would be part of that command's conditions) before unzip reads it; and
+// one file in it. Each names the artifact, so a job that downloads two holds
+// each download whole.
+func artifactDownload(name string) []auditCommand {
+	read := func(field, what string) auditCommand {
+		text := `jq -er '.[] | select(.name == "` + name + `") | .` + field + `' "${artifact}"`
+
+		return command(regexp.QuoteMeta(field+`="$(`+text+`)"`), field+`="$(`+text+`)", the `+what+` from artifact.json`)
+	}
+
+	zip := `${RUNNER_TEMP}/` + name + `.zip`
+	dir := `${RUNNER_TEMP}/` + name
+
+	return []auditCommand{
+		read("id", "ID"),
+		read("digest", "digest"),
+		command(`(?m)^[ \t]*if \[\[ ! "\$\{id\}" =~ \^\[0-9\]\+\$ \]\] \|\| \[\[ ! "\$\{digest\}" =~ \^sha256:\[0-9a-f\]\{64\}\$ \]\]; then\n`+
+			`[ \t]+echo "::error [^"\n]*::`+regexp.QuoteMeta(name)+` has no artifact ID and SHA-256 digest[^"\n]*"\n[ \t]+exit 1\n[ \t]*fi$`,
+			`the shape guard of the artifact's ID and digest, `+name+`'s: if [[ ! "${id}" =~ ^[0-9]+$ ]] || [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then, `+
+				`echo "::error ...::`+name+` has no artifact ID and SHA-256 digest...", exit 1 and fi, each on a line of its own`),
+		command(regexp.QuoteMeta(`gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip" > "`+zip+`"`),
+			`gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip" > "`+zip+`", the checked artifact's zip`),
+		command(wholeLine(`echo "${digest#sha256:}  `+zip+`" | sha256sum --check --strict -`),
+			`sha256sum --check --strict of the zip against the checked digest (`+zip+`), on a line of its own`),
+		command(wholeLine(`mkdir "`+dir+`"`), `mkdir "`+dir+`", on a line of its own`),
+		command(regexp.QuoteMeta(`unzip -q "`+zip+`" -d "`+dir+`"`), `unzip -q of the checked zip into "`+dir+`"`),
+		command(`(?m)^[ \t]*`+regexp.QuoteMeta(`if [ "$(ls -A "`+dir+`")" != `+name+`.age ]`)+refusalBranch,
+			`the single-file check (ls -A) of the unzipped ciphertext: if [ "$(ls -A "`+dir+`")" != `+name+`.age ]; then, echo "::error ...", exit 1 and fi, each on a line of its own`),
+	}
 }
 
 // wholeLine returns the pattern of text, verbatim, as a line of its own.
@@ -753,6 +786,103 @@ var (
 		`fi`,
 		`echo "fuzzing tool-failed" >> "${results}/not-run.txt"`,
 		`echo "fuzzing: the fuzz step did not finish (it failed, ran past its 45 minutes or was skipped after an earlier step failed); a target with an .exit file under fuzzing/targets ran, and its crash inputs count" >> "${results}/limits.txt"`,
+		`echo "finished"`,
+	}
+	// toolsEncryptScript is the checks job's tool outputs' encrypt step's whole
+	// script, line by line (issue #1044, decision B0a): a tarball of exactly
+	// the nine tool outputs the publish program binds a tool rule to, never
+	// the rest of the results, encrypted to the publish key with the age the
+	// install step checked, and the plaintext tarball removed. tar runs with
+	// --ignore-failed-read: an output a run could not produce is a warning and
+	// tar exits 0, so it refuses only the findings that need it (decision B7).
+	// tar runs in a subshell inside ${results}, never with -C: bash expands
+	// binary-vulnerabilities/*.json in its own working directory, so only
+	// there does the glob name the binary scans (re-review B1).
+	// toolsEncryptStep names that step; toolsArchiveInResults reads it again.
+	toolsEncryptStep   = "Encrypt the tool outputs to the publish key"
+	toolsEncryptScript = []string{
+		`set -euo pipefail`,
+		`results="${RUNNER_TEMP}/results"`,
+		`(cd "${results}" && tar --ignore-failed-read -cf "${RUNNER_TEMP}/checks-publish.tar" \`,
+		`  workflows/zizmor.json \`,
+		`  workflows/actionlint.json \`,
+		`  scorecard/scorecard.json \`,
+		`  govulncheck/module.json \`,
+		`  osv-scanner/scan.json \`,
+		`  binary-vulnerabilities/*.json \`,
+		`  image-scan/image.json \`,
+		`  image-scan/sbom.json \`,
+		`  gitleaks/history.json)`,
+		`"${RUNNER_TEMP}/bin/age" --encrypt --recipient "${AUDIT_PUBLISH_PUBLIC_KEY}" --output "${RUNNER_TEMP}/checks-publish.age" "${RUNNER_TEMP}/checks-publish.tar"`,
+		`rm -f "${RUNNER_TEMP}/checks-publish.tar"`,
+	}
+	// toolsDecryptScript is the publish job's tool outputs' decrypt step's
+	// whole script, line by line (issue #1044, decision B0a): the private key
+	// on age's stdin; the archive's members listed and refused, before
+	// anything is unpacked, when one is no regular file or names a path
+	// outside the nine tool outputs and binary-vulnerabilities/<name>.json
+	// (anchored, so no .. and no absolute path; auditor L2), each grep's
+	// status kept so a grep error (2 or more) fails the step instead of
+	// reading as no bad member (re-review N2), and the type leg a grep on the
+	// listing itself, never piped through cut, whose error pipefail would
+	// otherwise hand to the || as grep's "no bad member" (final review); the
+	// tarball unpacked into ${RUNNER_TEMP}/tools, the directory -tools names,
+	// with no owner or mode of the archive's kept; and the plaintext tarball
+	// and both listings removed.
+	toolsDecryptScript = []string{
+		`set -euo pipefail`,
+		`printf '%s\n' "${AUDIT_PUBLISH_PRIVATE_KEY}" | "${RUNNER_TEMP}/bin/age" --decrypt --identity - --output "${RUNNER_TEMP}/tools.tar" "${RUNNER_TEMP}/checks-publish/checks-publish.age"`,
+		`tar -tvf "${RUNNER_TEMP}/tools.tar" > "${RUNNER_TEMP}/tools.types"`,
+		`tar -tf "${RUNNER_TEMP}/tools.tar" > "${RUNNER_TEMP}/tools.names"`,
+		`types=0`,
+		`grep -v '^-' "${RUNNER_TEMP}/tools.types" > /dev/null || types=$?`,
+		`[ "${types}" -le 1 ] || exit 1`,
+		`names=0`,
+		`grep -Ev '^(workflows/(zizmor|actionlint)\.json|scorecard/scorecard\.json|govulncheck/module\.json|osv-scanner/scan\.json|binary-vulnerabilities/[^/]+\.json|image-scan/(image|sbom)\.json|gitleaks/history\.json)$' "${RUNNER_TEMP}/tools.names" > /dev/null || names=$?`,
+		`[ "${names}" -le 1 ] || exit 1`,
+		`if [ "${types}" -eq 0 ] || [ "${names}" -eq 0 ]; then`,
+		`  echo "::error title=Audit publish::the tool outputs hold an entry outside the nine tool outputs or one that is no regular file: see runbook step 11"`,
+		`  exit 1`,
+		`fi`,
+		`mkdir "${RUNNER_TEMP}/tools"`,
+		`tar -C "${RUNNER_TEMP}/tools" --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/tools.tar"`,
+		`rm -f "${RUNNER_TEMP}/tools.tar" "${RUNNER_TEMP}/tools.types" "${RUNNER_TEMP}/tools.names"`,
+	}
+	// checksDecryptScript is the model job's checks' results decrypt step's
+	// whole script, line by line (issue #1044's final review, ADR 0040): the
+	// private key on age's stdin; the archive's members listed into files and
+	// refused, before root unpacks anything, when one is no regular file or
+	// directory, names a path outside results/ or holds a .. element, each
+	// grep's status kept in its own variable so a grep error (2 or more) fails
+	// the step instead of reading as no bad member, and no leg piped through
+	// cut; the archive unpacked by root into /srv/audit/checks with no owner
+	// or mode of its own and every write bit removed; and the plaintext
+	// tarball and both listings removed.
+	checksDecryptScript = []string{
+		`set -euo pipefail`,
+		`printf '%s\n' "${AUDIT_MODEL_PRIVATE_KEY}" | /srv/audit/tools/age --decrypt --identity - --output "${RUNNER_TEMP}/checks.tar" "${RUNNER_TEMP}/checks-result/checks-result.age"`,
+		`# Listed into files first: a grep -q that stops reading early would end tar with SIGPIPE, which`,
+		`# pipefail would read as no match.`,
+		`tar -tvf "${RUNNER_TEMP}/checks.tar" > "${RUNNER_TEMP}/checks.types"`,
+		`tar -tf "${RUNNER_TEMP}/checks.tar" > "${RUNNER_TEMP}/checks.names"`,
+		`types=0`,
+		`grep -v '^[-d]' "${RUNNER_TEMP}/checks.types" > /dev/null || types=$?`,
+		`[ "${types}" -le 1 ] || exit 1`,
+		`paths=0`,
+		`grep -v '^results/' "${RUNNER_TEMP}/checks.names" > /dev/null || paths=$?`,
+		`[ "${paths}" -le 1 ] || exit 1`,
+		`parents=0`,
+		`grep -E '(^|/)\.\.(/|$)' "${RUNNER_TEMP}/checks.names" > /dev/null || parents=$?`,
+		`[ "${parents}" -le 1 ] || exit 1`,
+		`if [ "${types}" -eq 0 ] || [ "${paths}" -eq 0 ] || [ "${parents}" -eq 0 ]; then`,
+		`  echo "::error title=Audit model::the checks' results hold an entry outside results/ or one that is no file or directory: see runbook step 11"`,
+		`  exit 1`,
+		`fi`,
+		`sudo install -d -o root -g root -m 0755 /srv/audit/checks`,
+		`sudo tar -C /srv/audit/checks --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/checks.tar"`,
+		`sudo chmod -R a-w,a+rX /srv/audit/checks`,
+		`# The decrypted archive and its listings live in the audit directory alone.`,
+		`rm -f "${RUNNER_TEMP}/checks.tar" "${RUNNER_TEMP}/checks.types" "${RUNNER_TEMP}/checks.names"`,
 		`echo "finished"`,
 	}
 	// supplyChainScript is row 15's whole script, line by line (review round
@@ -2343,6 +2473,18 @@ var auditJobs = []auditJob{
 					`"${RUNNER_TEMP}/bin/age" --encrypt --recipient "${AUDIT_MODEL_PUBLIC_KEY}", the age the install step checked, never one PATH resolves (issues #615, #614)`)},
 			},
 			{name: "Upload the checks' ciphertext", uses: auditUpload, artifact: auditChecksArtifact, cond: auditNotCancelled},
+			// The tool outputs alone, encrypted to the publish key, for the
+			// publish job's tool rule binding: the model job stays out of that
+			// evidence chain (issue #1044, decision B0a). Its script is pinned
+			// whole, so the archive holds the nine tool outputs and nothing
+			// else of the results.
+			{
+				name:   toolsEncryptStep,
+				cond:   auditNotCancelled,
+				env:    []auditRead{{key: "AUDIT_PUBLISH_PUBLIC_KEY", value: varValue("AUDIT_PUBLISH_PUBLIC_KEY")}},
+				script: toolsEncryptScript,
+			},
+			{name: "Upload the tool outputs' ciphertext", uses: auditUpload, artifact: auditToolsArtifact, cond: auditNotCancelled},
 		},
 	},
 	{
@@ -2396,6 +2538,10 @@ var auditJobs = []auditJob{
 				runs: []auditCommand{
 					command(`go build -trimpath .*\./ci/auditexec`, "go build -trimpath ./ci/auditexec"),
 					command(`install -o root -g root -m 0555 .*/srv/audit/bin/audit-exec`, "install -o root -g root -m 0555 ... /srv/audit/bin/audit-exec"),
+					// The shell gate, the CLI's PreToolUse hook (issue #1047),
+					// installed beside the wrapper the same way.
+					command(`go build -trimpath .*\./ci/auditgate`, "go build -trimpath ./ci/auditgate"),
+					command(`install -o root -g root -m 0555 .*/srv/audit/bin/audit-gate`, "install -o root -g root -m 0555 ... /srv/audit/bin/audit-gate"),
 					// The job's own tools, root-owned in a directory the runner's
 					// user cannot write (finding M1 of issue #614's review).
 					command(wholeLine(`sudo install -d -o root -g root -m 0555 `+auditToolsDir), `sudo install -d -o root -g root -m 0555 `+auditToolsDir+`, on a line of its own`),
@@ -2404,9 +2550,13 @@ var auditJobs = []auditJob{
 			},
 			{
 				name: "List the run's artifacts and download the checks' ciphertext", githubToken: true,
-				runs:    []auditCommand{artifactsModel, modelArtifactError, artifactFile, artifactID, artifactDigest, artifactShape, artifactZip, zipDigest, zipUnpack, zipOneFile},
-				refuses: []auditCommand{secondListing},
-				order:   []auditCommand{artifactsModel, artifactFile, artifactID, artifactDigest, artifactShape, artifactZip, zipDigest, zipUnpack, zipOneFile},
+				runs: slices.Concat([]auditCommand{artifactsModel, modelArtifactError, artifactFile}, modelDownload),
+				// The model job accepts checks-publish in the listing but never
+				// downloads it: the tool outputs reach the publish job from the
+				// checks job alone (issue #1044, decision B0a).
+				refuses: []auditCommand{secondListing, command(auditToolsArtifact,
+					auditToolsArtifact+", the tool outputs' artifact, which only the publish job downloads (issue #1044, decision B0a)")},
+				order: slices.Concat([]auditCommand{artifactsModel, artifactFile}, modelDownload),
 			},
 			{
 				name: "Decrypt the checks' results into the audit directory",
@@ -2418,6 +2568,10 @@ var auditJobs = []auditJob{
 					command(`rm -f "\$\{RUNNER_TEMP\}/checks\.tar" "\$\{RUNNER_TEMP\}/checks\.types" "\$\{RUNNER_TEMP\}/checks\.names"`,
 						`rm -f of the step's temporary files "${RUNNER_TEMP}/checks.tar", checks.types and checks.names`),
 				},
+				// The whole script, line by line: each member check's grep
+				// status kept, so a grep or listing error fails the step
+				// before root unpacks the archive (issue #1044's final review).
+				script: checksDecryptScript,
 			},
 			{name: "Copy the checkout into the audit directory", runs: []auditCommand{command(`/srv/audit/checkout`, "/srv/audit/checkout")}},
 			// Model-free, while sudo still works and before the record step
@@ -2527,16 +2681,29 @@ var auditJobs = []auditJob{
 			{name: "Download the pinned tools and verify their checksums", runs: []auditCommand{checksumCheck}, guardsChecksums: true},
 			{
 				name: "List the run's artifacts and download the model's ciphertext", githubToken: true,
-				runs:    []auditCommand{artifactsPublic, publishArtifactError, artifactFile, artifactID, artifactDigest, artifactShape, artifactZip, zipDigest, zipUnpack, zipOneFile},
+				runs:    slices.Concat([]auditCommand{artifactsPublic, publishArtifactError, artifactFile}, publishDownload),
 				refuses: []auditCommand{secondListing},
-				order:   []auditCommand{artifactsPublic, artifactFile, artifactID, artifactDigest, artifactShape, artifactZip, zipDigest, zipUnpack, zipOneFile},
+				order:   slices.Concat([]auditCommand{artifactsPublic, artifactFile}, publishDownload),
 			},
 			{
 				name: "Decrypt the model's result",
 				env:  []auditRead{{key: "AUDIT_PUBLISH_PRIVATE_KEY", value: secretValue("AUDIT_PUBLISH_PRIVATE_KEY")}},
 				runs: []auditCommand{publishIdentity},
 			},
-			{name: "Check the image digest and its release", githubToken: true, runs: []auditCommand{command(`auditpublish"? image `, "auditpublish image")}},
+			// The tool outputs, decrypted and unpacked under RUNNER_TEMP for
+			// -tools, before the image check, which runs before the App's
+			// token is minted (issue #1044, decisions B0a and B8).
+			{
+				name:   "Decrypt the tool outputs",
+				env:    []auditRead{{key: "AUDIT_PUBLISH_PRIVATE_KEY", value: secretValue("AUDIT_PUBLISH_PRIVATE_KEY")}},
+				runs:   []auditCommand{publishIdentity},
+				script: toolsDecryptScript,
+			},
+			{
+				name: "Check the image digest and its release", githubToken: true,
+				runs: []auditCommand{command(`auditpublish"? image -result "\$\{RUNNER_TEMP\}/result\.json" -tools "\$\{RUNNER_TEMP\}/tools" `,
+					`auditpublish image -result "${RUNNER_TEMP}/result.json" -tools "${RUNNER_TEMP}/tools" ..., the decrypted tool outputs (issue #1044, decision B0a)`)},
+			},
 			{
 				name: "Verify the image's provenance attestation", githubToken: true,
 				runs: []auditCommand{
@@ -2586,7 +2753,11 @@ var auditJobs = []auditJob{
 					{key: "GH_TOKEN", value: "${{ " + auditAppTokenOutput + " }}"},
 					{key: "AUDIT_FINGERPRINT_KEY", value: secretValue("AUDIT_FINGERPRINT_KEY")},
 				},
-				runs: []auditCommand{command(`auditpublish"? publish `, "auditpublish publish"), publishError},
+				runs: []auditCommand{
+					command(`auditpublish"? publish -result "\$\{RUNNER_TEMP\}/result\.json" -reports "[^"\n]+" -tools "\$\{RUNNER_TEMP\}/tools" `,
+						`auditpublish publish -result "${RUNNER_TEMP}/result.json" -reports <dir> -tools "${RUNNER_TEMP}/tools" ..., the decrypted tool outputs (issue #1044, decision B0a)`),
+					publishError,
+				},
 			},
 		},
 	},
@@ -2617,11 +2788,11 @@ const auditScheduleCron = "17 4 3 * *"
 var auditReadWhere = map[string]string{ //nolint:gosec // the names of secrets and where they are read, no credential
 	"secrets.CLAUDE_CODE_OAUTH_TOKEN":          "in the model step's step-level env: alone",
 	"secrets.AUDIT_MODEL_PRIVATE_KEY":          "in the model job's decrypt step's step-level env: alone",
-	"secrets.AUDIT_PUBLISH_PRIVATE_KEY":        "in the publish job's decrypt step's step-level env: alone",
+	"secrets.AUDIT_PUBLISH_PRIVATE_KEY":        "in the step-level env: of the publish job's two decrypt steps alone",
 	"secrets.AUDIT_APP_PRIVATE_KEY":            "in the publish job's App token step's with: alone",
 	"secrets.AUDIT_FINGERPRINT_KEY":            "in the publish step's step-level env: alone",
 	"vars.AUDIT_MODEL_PUBLIC_KEY":              "in the checks job's encryption step's step-level env: alone",
-	"vars.AUDIT_PUBLISH_PUBLIC_KEY":            "in the model job's encryption step's step-level env: alone",
+	"vars.AUDIT_PUBLISH_PUBLIC_KEY":            "in the step-level env: of the model job's encryption step and the checks job's tool outputs' encryption step alone",
 	"vars.AUDIT_APP_CLIENT_ID":                 "in the publish job's App token step's with: alone",
 	auditGitHubToken:                           "as GH_TOKEN in the step-level env: of the steps that read GitHub's API with it",
 	auditAppTokenOutput:                        "as GH_TOKEN in the publish step's step-level env: alone",
@@ -2877,6 +3048,7 @@ var auditChecksBinLines = []string{
 	`timeout 10m "${bin}/trivy" image --download-db-only --cache-dir "${RUNNER_TEMP}/trivy-cache" --skip-version-check --disable-telemetry --no-progress > "${RUNNER_TEMP}/results/trivy-db.stdout" 2> "${RUNNER_TEMP}/results/trivy-db.stderr" || rc=$?`,
 	`built="$(go version "${RUNNER_TEMP}/bin/govulncheck")"`,
 	`"${RUNNER_TEMP}/bin/age" --encrypt --recipient "${AUDIT_MODEL_PUBLIC_KEY}" --output "${RUNNER_TEMP}/checks-result.age" "${RUNNER_TEMP}/checks.tar"`,
+	`"${RUNNER_TEMP}/bin/age" --encrypt --recipient "${AUDIT_PUBLISH_PUBLIC_KEY}" --output "${RUNNER_TEMP}/checks-publish.age" "${RUNNER_TEMP}/checks-publish.tar"`,
 	// The binary scan's local bin: a release binary found in its archive.
 	`bin="$(find "${dir}" -maxdepth 1 -type f -size +0 \( -name shift2eu -o -name shift2eu.exe \) -print -quit)"`,
 	`if [ -z "${bin}" ]; then`,
@@ -4577,7 +4749,7 @@ func (a *auditReader) upload(with yamlread.Entry, path, artifact string) {
 		[]string{"name", "path", "retention-days", "if-no-files-found"})
 
 	if artifact == "" {
-		a.r.fail("%s uploads an artifact, want only %s and %s", path, auditChecksArtifact, auditModelArtifact)
+		a.r.fail("%s uploads an artifact, want only %s, %s and %s", path, auditChecksArtifact, auditToolsArtifact, auditModelArtifact)
 
 		return
 	}
@@ -4787,6 +4959,10 @@ func (a *auditReader) run(e yamlread.Entry, path string, want *auditStep, env []
 		a.pinnedScript(e.Num+1, path, lines, want.script)
 	}
 
+	if want.name == toolsEncryptStep {
+		a.toolsArchiveInResults(e.Num+1, path, lines)
+	}
+
 	if want.verbatim != "" {
 		a.verbatimScript(e.Num+1, path, lines, want.verbatim)
 	}
@@ -4877,6 +5053,20 @@ func (a *auditReader) closedCalls(code, path string, calls []string) {
 		t := strings.TrimSpace(l)
 		if (t == "read_names" || strings.HasPrefix(t, "read_names ")) && !slices.Contains(calls, t) {
 			a.r.fail("%s runs read_names as %q, want one of the pinned calls %q: the secrets reader's token reads those names alone (issue #1000)", path, t, calls)
+		}
+	}
+}
+
+// toolsArchiveInResults refuses the tool outputs' tar run with -C
+// "${results}" outside a subshell that changed into the results: bash
+// expands binary-vulnerabilities/*.json in its own working directory, never
+// in tar's -C, so the glob would stay literal and --ignore-failed-read would
+// drop every binary scan with a warning (re-review B1, issue #1044).
+func (a *auditReader) toolsArchiveInResults(first int, path string, lines []string) {
+	for i, line := range lines {
+		t := strings.TrimSpace(line)
+		if strings.Contains(t, `-C "${results}"`) && !strings.HasPrefix(t, `(cd "${results}" && `) {
+			a.r.fail(`line %d: %s tars the tool outputs with -C "${results}", want (cd "${results}" && tar ...): bash expands binary-vulnerabilities/*.json in the step's working directory, so only a subshell inside the results archives the binary scans (issue #1044)`, first+i, path)
 		}
 	}
 }

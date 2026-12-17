@@ -57,7 +57,7 @@ var errJSONSyntax = errors.New("not one JSON value")
 // parseJSON parses data as exactly one JSON value, with only whitespace around
 // it.
 func parseJSON(data []byte) (jsonValue, error) {
-	p := jsonParser{data: data}
+	p := jsonParser{data: data, maxDepth: maxJSONDepth}
 
 	p.skipSpace()
 
@@ -75,10 +75,37 @@ func parseJSON(data []byte) (jsonValue, error) {
 	return v, nil
 }
 
-// jsonParser is the parser's state: the document and the offset it reads.
+// parseJSONStream parses data as a sequence of JSON values separated by
+// whitespace alone, each nested at most maxDepth levels, as a tool's output
+// is: one value for most tools, a stream of objects for govulncheck (issue
+// #1044). An empty document is no value and an error.
+func parseJSONStream(data []byte, maxDepth int) ([]jsonValue, error) {
+	p := jsonParser{data: data, maxDepth: maxDepth}
+
+	var values []jsonValue
+
+	for p.skipSpace(); p.pos < len(p.data); p.skipSpace() {
+		v, err := p.value(0)
+		if err != nil {
+			return nil, err
+		}
+
+		values = append(values, v)
+	}
+
+	if len(values) == 0 {
+		return nil, errJSONSyntax
+	}
+
+	return values, nil
+}
+
+// jsonParser is the parser's state: the document, the offset it reads and
+// the most levels it follows.
 type jsonParser struct {
-	data []byte
-	pos  int
+	data     []byte
+	pos      int
+	maxDepth int
 }
 
 func (p *jsonParser) skipSpace() {
@@ -93,7 +120,7 @@ func (p *jsonParser) skipSpace() {
 }
 
 func (p *jsonParser) value(depth int) (jsonValue, error) {
-	if depth >= maxJSONDepth || p.pos >= len(p.data) {
+	if depth >= p.maxDepth || p.pos >= len(p.data) {
 		return jsonValue{}, errJSONSyntax
 	}
 

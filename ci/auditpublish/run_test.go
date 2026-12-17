@@ -46,17 +46,18 @@ const (
 	// the artifact check's line and code come from ArtifactsOutcome). The
 	// configuration's line names the check that refused the run: checkphrase_test.go
 	// holds that fixed list.
-	lineAsExpected     = "artifacts: as expected"
-	lineUnexpected     = "artifacts: unexpected: see runbook step 11"
-	lineGitHubFailed   = "GitHub call failed: listing the run's artifacts: see runbook"
-	codeAsExpected     = 0
-	codeUnexpected     = 3
-	codeGitHubFailed   = 8
-	codeConfigInvalid  = 9
-	jobModel           = "model"
-	jobPublish         = "publish"
-	artifactChecksName = "checks-result"
-	artifactModelName  = "model-result"
+	lineAsExpected            = "artifacts: as expected"
+	lineUnexpected            = "artifacts: unexpected: see runbook step 11"
+	lineGitHubFailed          = "GitHub call failed: listing the run's artifacts: see runbook"
+	codeAsExpected            = 0
+	codeUnexpected            = 3
+	codeGitHubFailed          = 8
+	codeConfigInvalid         = 9
+	jobModel                  = "model"
+	jobPublish                = "publish"
+	artifactChecksName        = "checks-result"
+	artifactModelName         = "model-result"
+	artifactChecksPublishName = "checks-publish"
 
 	// valueMarker is text only an invented value of a test holds, so a test can
 	// show that no argument value reaches the output.
@@ -242,6 +243,13 @@ func artifactListingID(i int) int64 { return int64(1000 + i) }
 
 func artifactListingDigest(i int) string { return fmt.Sprintf("sha256:%064x", 1000+i) }
 
+// artifactDownload is one artifact a job downloads: its name and its index in
+// the listing, whose ID and digest the check binds to it.
+type artifactDownload struct {
+	name  string
+	index int
+}
+
 // TestRunArtifactsReadsTheListedVariablesAndNoOther pins the variables the
 // artifacts subcommand reads: GH_TOKEN, GITHUB_SERVER_URL, GITHUB_REPOSITORY,
 // GITHUB_RUN_ID and GITHUB_STEP_SUMMARY, and no other but the four names it
@@ -256,8 +264,8 @@ func TestRunArtifactsReadsTheListedVariablesAndNoOther(t *testing.T) {
 		job   string
 		names []string
 	}{
-		{name: "the model job", job: jobModel, names: []string{artifactChecksName}},
-		{name: "the publish job", job: jobPublish, names: []string{artifactChecksName, artifactModelName}},
+		{name: "the model job", job: jobModel, names: []string{artifactChecksName, artifactChecksPublishName}},
+		{name: "the publish job", job: jobPublish, names: []string{artifactChecksName, artifactModelName, artifactChecksPublishName}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -301,7 +309,7 @@ func TestRunRefusesASecretInItsEnvironment(t *testing.T) {
 			t.Run(name+" set to "+set.name, func(t *testing.T) {
 				t.Parallel()
 
-				fake := newFakeGH(t, fakeAnswer{Status: 200, Body: artifactListing(1, artifactChecksName)})
+				fake := newFakeGH(t, fakeAnswer{Status: 200, Body: artifactListing(2, artifactChecksName, artifactChecksPublishName)})
 				env := stepEnvironment(t, writeSummary(t))
 				env[name] = set.value
 
@@ -447,7 +455,7 @@ func TestRunRefusesAConfigurationItCannotUse(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			fake := newFakeGH(t, fakeAnswer{Status: 200, Body: artifactListing(1, artifactChecksName)})
+			fake := newFakeGH(t, fakeAnswer{Status: 200, Body: artifactListing(2, artifactChecksName, artifactChecksPublishName)})
 			tempDir := t.TempDir()
 			env := stepEnvironment(t, writeSummary(t))
 
@@ -496,7 +504,7 @@ func TestRunRefusesAConfigurationItCannotUse(t *testing.T) {
 func TestRunRefusesWithAConstantText(t *testing.T) {
 	t.Parallel()
 
-	fake := newFakeGH(t, fakeAnswer{Status: 200, Body: artifactListing(1, artifactChecksName)})
+	fake := newFakeGH(t, fakeAnswer{Status: 200, Body: artifactListing(2, artifactChecksName, artifactChecksPublishName)})
 	tempDir := t.TempDir()
 
 	for _, tc := range []struct {
@@ -565,23 +573,32 @@ func TestRunRefusesWithAConstantText(t *testing.T) {
 }
 
 // TestRunArtifactsWritesTheCheckedArtifact pins the hand-off review round 1's
-// finding A4 accepted: the artifacts subcommand writes the artifact the check
-// accepted, with its ID and digest, to the fixed artifact.json under -tmp, and
-// the workflow's download step reads them from there instead of listing the
-// run's artifacts again. A refusal writes nothing. The file is opened O_EXCL:
-// a path that already exists is refused rather than overwritten.
+// finding A4 accepted: the artifacts subcommand writes the artifacts the check
+// accepted, each with its ID and digest, to the fixed artifact.json under -tmp,
+// and the workflow's download step reads them from there instead of listing the
+// run's artifacts again. The file is one JSON line holding an array of the same
+// objects in the job's download order: one for the model job and two for the
+// publish job. A refusal writes nothing. The file is opened O_EXCL: a path that
+// already exists is refused rather than overwritten.
 func TestRunArtifactsWritesTheCheckedArtifact(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
-		name     string
-		job      string
-		names    []string
-		download string
-		index    int
+		name  string
+		job   string
+		names []string
+		// downloads are the artifact names in the order the job downloads them,
+		// with the index of each in the listing, whose ID and digest it binds.
+		downloads []artifactDownload
 	}{
-		{name: "the model job", job: jobModel, names: []string{artifactChecksName}, download: artifactChecksName, index: 0},
-		{name: "the publish job", job: jobPublish, names: []string{artifactChecksName, artifactModelName}, download: artifactModelName, index: 1},
+		{
+			name: "the model job", job: jobModel, names: []string{artifactChecksName, artifactChecksPublishName},
+			downloads: []artifactDownload{{name: artifactChecksName, index: 0}},
+		},
+		{
+			name: "the publish job", job: jobPublish, names: []string{artifactChecksName, artifactModelName, artifactChecksPublishName},
+			downloads: []artifactDownload{{name: artifactModelName, index: 1}, {name: artifactChecksPublishName, index: 2}},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -611,9 +628,18 @@ func TestRunArtifactsWritesTheCheckedArtifact(t *testing.T) {
 				t.Fatalf("read the artifact file %s: %v", path, err)
 			}
 
-			want := fmt.Sprintf("{\"name\":%q,\"id\":%d,\"digest\":%q}\n", tc.download, artifactListingID(tc.index), artifactListingDigest(tc.index))
+			want := "["
+			for i, download := range tc.downloads {
+				if i > 0 {
+					want += ","
+				}
+
+				want += fmt.Sprintf("{\"name\":%q,\"id\":%d,\"digest\":%q}", download.name, artifactListingID(download.index), artifactListingDigest(download.index))
+			}
+			want += "]\n"
+
 			if string(body) != want {
-				t.Errorf("the artifact file holds %q, want exactly %q: the checked artifact's name, ID and digest", body, want)
+				t.Errorf("the artifact file holds %q, want exactly %q: one JSON line array of the checked artifacts in the job's download order", body, want)
 			}
 		})
 	}
@@ -645,7 +671,7 @@ func TestRunArtifactsWritesNothingWhenTheCheckRefusesOrThePathExists(t *testing.
 	t.Run("a path that already exists", func(t *testing.T) {
 		t.Parallel()
 
-		fake := newFakeGH(t, fakeAnswer{Status: 200, Body: artifactListing(1, artifactChecksName)})
+		fake := newFakeGH(t, fakeAnswer{Status: 200, Body: artifactListing(2, artifactChecksName, artifactChecksPublishName)})
 		tempDir := t.TempDir()
 		path := filepath.Join(tempDir, "artifact.json")
 
@@ -682,8 +708,8 @@ func TestRunArtifactsPrintsOneLineAndTheSummary(t *testing.T) {
 		job   string
 		names []string
 	}{
-		{name: "the model job", job: jobModel, names: []string{artifactChecksName}},
-		{name: "the publish job", job: jobPublish, names: []string{artifactChecksName, artifactModelName}},
+		{name: "the model job", job: jobModel, names: []string{artifactChecksName, artifactChecksPublishName}},
+		{name: "the publish job", job: jobPublish, names: []string{artifactChecksName, artifactModelName, artifactChecksPublishName}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -789,7 +815,7 @@ func TestRunKeepsTheRunsValuesOutOfItsOutput(t *testing.T) {
 		name   string
 		answer fakeAnswer
 	}{
-		{name: "an accepted listing", answer: fakeAnswer{Status: 200, Body: artifactListing(1, artifactChecksName)}},
+		{name: "an accepted listing", answer: fakeAnswer{Status: 200, Body: artifactListing(2, artifactChecksName, artifactChecksPublishName)}},
 		{
 			name:   "a failed GitHub call",
 			answer: fakeAnswer{Status: 500, Body: map[string]string{"message": valueMarker + " " + fakeOutputMarker}},
@@ -883,7 +909,7 @@ func TestRunFailsClosedOnASummaryItCannotUse(t *testing.T) {
 		}{
 			{
 				name:   "a passing listing",
-				answer: fakeAnswer{Status: 200, Body: artifactListing(1, artifactChecksName)},
+				answer: fakeAnswer{Status: 200, Body: artifactListing(2, artifactChecksName, artifactChecksPublishName)},
 				want:   lineConfigSummary,
 				code:   codeConfigInvalid,
 			},
@@ -1006,7 +1032,7 @@ func TestRunPublishAndImageFailClosedOnASummaryTheyCannotUse(t *testing.T) {
 func TestFakeGHServesTheIncludeOutput(t *testing.T) {
 	t.Parallel()
 
-	fake := newFakeGH(t, fakeAnswer{Status: 200, Body: artifactListing(1, artifactChecksName)})
+	fake := newFakeGH(t, fakeAnswer{Status: 200, Body: artifactListing(2, artifactChecksName, artifactChecksPublishName)})
 	result := runProgram(t, artifactArgs(jobModel, fake.Path, t.TempDir()), stepEnvironment(t, writeSummary(t)))
 
 	if result.code != codeAsExpected {
@@ -1084,8 +1110,8 @@ const (
 // usageTextOfEverySubcommand is what a command line the run cannot parse
 // writes to stderr: one line per subcommand, its flags, and no value.
 const usageTextOfEverySubcommand = "usage: auditpublish artifacts -job model|publish -gh <path> -tmp <dir>\n" +
-	"       auditpublish image -result <path> -gh <path> -tmp <dir>\n" +
-	"       auditpublish publish -result <path> -reports <dir> -gh <path> -gitleaks <path> -tmp <dir>\n"
+	"       auditpublish image -result <path> -tools <dir> -gh <path> -tmp <dir>\n" +
+	"       auditpublish publish -result <path> -reports <dir> -tools <dir> -gh <path> -gitleaks <path> -tmp <dir>\n"
 
 // resultCheckIDs are the fifteen check ids of the result schema, in the
 // coverage table's order.
@@ -1190,26 +1216,29 @@ func writeResult(t *testing.T) string {
 	return writeResultOf(t, resultDocument())
 }
 
-// imageArgs returns the image subcommand's command line.
+// imageArgs returns the image subcommand's command line, its tools directory
+// and temporary directory the placeholders TOOLS and TMP.
 func imageArgs(ghPath, resultPath string) []string {
-	return []string{"image", "-result", resultPath, "-gh", ghPath, "-tmp", "TMP"}
+	return []string{"image", "-result", resultPath, "-tools", "TOOLS", "-gh", ghPath, "-tmp", "TMP"}
 }
 
-// publishArgs returns the publish subcommand's command line.
+// publishArgs returns the publish subcommand's command line, its tools directory
+// and temporary directory the placeholders TOOLS and TMP.
 func publishArgs(ghPath, gitleaksPath, resultPath, reportsDir string) []string {
 	return []string{
-		"publish", "-result", resultPath, "-reports", reportsDir,
+		"publish", "-result", resultPath, "-reports", reportsDir, "-tools", "TOOLS",
 		"-gh", ghPath, "-gitleaks", gitleaksPath, "-tmp", "TMP",
 	}
 }
 
-// withTempDir returns args whose placeholder TMP is tempDir: the tests build
-// the command line before they have the run's temporary directory.
+// withTempDir returns args whose placeholders TMP and TOOLS are tempDir: the
+// tests build the command line before they have the run's temporary directory,
+// and an empty, existing directory serves as the decrypted tool outputs' one.
 func withTempDir(args []string, tempDir string) []string {
 	out := slices.Clone(args)
 
 	for i, arg := range out {
-		if arg == "TMP" {
+		if arg == "TMP" || arg == "TOOLS" {
 			out[i] = tempDir
 		}
 	}
@@ -1341,7 +1370,7 @@ func TestUsageTextNamesEverySubcommand(t *testing.T) {
 		t.Errorf("the usage text (-want +got):\n%s", diff)
 	}
 
-	fake := newFakeGH(t, fakeAnswer{Status: 200, Body: artifactListing(1, artifactChecksName)})
+	fake := newFakeGH(t, fakeAnswer{Status: 200, Body: artifactListing(2, artifactChecksName, artifactChecksPublishName)})
 	result := runProgram(t, nil, stepEnvironment(t, writeSummary(t)))
 
 	if result.code != codeConfigInvalid {
@@ -1630,14 +1659,24 @@ func TestRunPublishAndImageRefuseAConfigurationTheyCannotUse(t *testing.T) {
 			name: "an image without its result flag",
 			want: lineConfigUsage,
 			sub:  "image",
-			args: func(ghPath, _, _, _ string) []string { return []string{"image", "-gh", ghPath, "-tmp", "TMP"} },
+			args: func(ghPath, _, _, _ string) []string {
+				return []string{"image", "-tools", "TOOLS", "-gh", ghPath, "-tmp", "TMP"}
+			},
+		},
+		{
+			name: "an image without its tools flag",
+			want: lineConfigUsage,
+			sub:  "image",
+			args: func(ghPath, _, resultPath, _ string) []string {
+				return []string{"image", "-result", resultPath, "-gh", ghPath, "-tmp", "TMP"}
+			},
 		},
 		{
 			name: "a publish without its reports flag",
 			want: lineConfigUsage,
 			sub:  "publish",
 			args: func(ghPath, gitleaksPath, resultPath, _ string) []string {
-				return []string{"publish", "-result", resultPath, "-gh", ghPath, "-gitleaks", gitleaksPath, "-tmp", "TMP"}
+				return []string{"publish", "-result", resultPath, "-tools", "TOOLS", "-gh", ghPath, "-gitleaks", gitleaksPath, "-tmp", "TMP"}
 			},
 		},
 		{
@@ -1645,7 +1684,18 @@ func TestRunPublishAndImageRefuseAConfigurationTheyCannotUse(t *testing.T) {
 			want: lineConfigUsage,
 			sub:  "publish",
 			args: func(ghPath, _, resultPath, reportsDir string) []string {
-				return []string{"publish", "-result", resultPath, "-reports", reportsDir, "-gh", ghPath, "-tmp", "TMP"}
+				return []string{"publish", "-result", resultPath, "-reports", reportsDir, "-tools", "TOOLS", "-gh", ghPath, "-tmp", "TMP"}
+			},
+		},
+		{
+			name: "a publish without its tools flag",
+			want: lineConfigUsage,
+			sub:  "publish",
+			args: func(ghPath, gitleaksPath, resultPath, reportsDir string) []string {
+				return []string{
+					"publish", "-result", resultPath, "-reports", reportsDir,
+					"-gh", ghPath, "-gitleaks", gitleaksPath, "-tmp", "TMP",
+				}
 			},
 		},
 	} {

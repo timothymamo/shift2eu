@@ -100,16 +100,33 @@ var claudeSettings = map[string]any{
 			"allowLocalBinding": false,
 		},
 	},
-	"disableAllHooks":            true,
+	"disableAllHooks": false,
+	"hooks": map[string]any{
+		"PreToolUse": []any{
+			map[string]any{
+				"matcher": "Bash",
+				"hooks": []any{
+					map[string]any{
+						"type":      "command",
+						"command":   "/srv/audit/bin/audit-gate",
+						"args":      []any{},
+						"timeout":   json.Number("10"),
+						"onFailure": "block",
+					},
+				},
+			},
+		},
+	},
 	"enableAllProjectMcpServers": false,
 }
 
 // TestClaudeSettingsFileIsTheADRsOnly pins the audit's settings file whole: it
 // is JSON, it holds no key twice, and its document is exactly the one the ADR
-// fixes. A key the ADR does not list (hooks, mcpServers, env, apiKeyHelper,
+// fixes. A key the ADR does not list (mcpServers, env, apiKeyHelper,
 // awsCredentialExport, otelHeadersHelper, sandbox.filesystem,
-// sandbox.excludedCommands, a second permission mode) is a widening this test
-// exists to refuse, as is a key of the ADR's that went missing.
+// sandbox.excludedCommands, a second permission mode, or any other hook than
+// the one PreToolUse Bash command hook the shell gate fixes) is a widening
+// this test exists to refuse, as is a key of the ADR's that went missing.
 func TestClaudeSettingsFileIsTheADRsOnly(t *testing.T) {
 	t.Parallel()
 

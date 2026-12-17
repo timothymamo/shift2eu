@@ -5126,7 +5126,7 @@ notice (read 2026-11-25), and the workflow does not merge its schedule before mi
 | `ci/auditexec`, jq | jq 1.7's module system (`import`, `include`, `-L`, `--library-path`, `-f`, `--from-file`, `modulemeta`, `get_search_list`) is the whole of what reads a file the line does not name | jq 1.8.1. **Re-verify** jq 1.8's changelog for any new option or builtin that reads a file or the environment; add each to the refusals |
 | `ci/auditexec`, git | `/usr/bin/git` 2.56.1 | Same version on both images; nothing to re-verify beyond the path |
 | The GNU check (model job, round J) | `(GNU coreutils)` on the first line of `/usr/bin/<tool> --version`, for the wrapper's 11 tools | Stays, and fails closed on uutils. Runs **after** the switch, in **all three jobs**, and is **broadened** (below, "The switch to GNU coreutils"): the packages' exact state, and every coreutil the job's own scripts call or a Go program it runs execs by path, not only the wrapper's 11, with `/usr/bin/gnureadlink` and bash's parameter expansion, never a coreutil it checks |
-| The workflow's own steps | GNU `sha256sum --check --strict -`, `stat -c '%U:%G %a %n'`, `od -An -N32 -tx1`, `tr -d`, `ls -A`, `install`, `cut -c1` (the tar type check), `cp`, `mkdir`, `chmod`, `id`, `base64 -w0` (the installer), `/usr/bin/test`; bash's builtins (`test`/`[`, `printf`, `echo`, `true`, `false`) are not coreutils and do not change | The switch makes them GNU again; without it they would run uutils, whose option parsing differs and whose `test -w` misreports ACLs on this image (#15004) |
+| The workflow's own steps | GNU `sha256sum --check --strict -`, `stat -c '%U:%G %a %n'`, `od -An -N32 -tx1`, `tr -d`, `ls -A`, `install`, `cut -c1` (the tar type check; removed by the #1044 amendment's L3), `cp`, `mkdir`, `chmod`, `id`, `base64 -w0` (the installer), `/usr/bin/test`; bash's builtins (`test`/`[`, `printf`, `echo`, `true`, `false`) are not coreutils and do not change | The switch makes them GNU again; without it they would run uutils, whose option parsing differs and whose `test -w` misreports ACLs on this image (#15004) |
 | The checks job as PR #565 leaves it: `timeout` | GNU `timeout`'s exit **124** on expiry decides "not run" in every row that runs a tool under a timeout | **Re-verify** 124 on GNU 9.7 after the switch (unchanged in GNU's NEWS is expected); the GNU check covers `timeout` |
 | The checks job: `head -c` caps | GNU `head -c <n>` and the pipeline's SIGPIPE exit **141** ("141: the 128 MiB cap") on the unpack of each release archive; `head -c` of `/dev/zero` building the oversized hostile inputs | **Re-verify** after the switch; the GNU check covers `head` |
 | The checks job: the release's `checksums.txt` | GNU `sha256sum --check --strict` on well-formed lines of a **hostile** file (only those lines reach it, under the check's own timeout) | GNU after the switch; the parsing of a hostile line is GNU's, as reviewed |
@@ -5430,7 +5430,7 @@ Options considered and not taken:
    | Model job, `Check the GNU coreutils` | the wrapper's 11 (`--version`), replaced by the check below |
    | Model job, `Build and install the audit's command wrapper` | `sudo install`, `sudo chmod`, `id -u`/`id -g` |
    | Model job, `List the run's artifacts and download the checks' ciphertext` | `sha256sum --check --strict -`, `mkdir`, `ls -A` |
-   | Model job, `Decrypt the checks' results into the audit directory` | `cut -c1`, `sudo install -d`, `sudo chmod -R`, `rm -f` |
+   | Model job, `Decrypt the checks' results into the audit directory` | `cut -c1` (the tar type check; removed by the #1044 amendment's L3), `sudo install -d`, `sudo chmod -R`, `rm -f` |
    | Model job, `Copy the checkout into the audit directory` | `sudo install -d`, `id`, `cp -a`, `chmod -R` |
    | Model job, `Stop Docker and remove the runner user's sudo rule` | `sudo rm -f` (twice), `stat -c` (and `sudo -n true`, as above) |
    | Model job, `Run the audit in Claude Code's sandbox` | `od -An -N32 -tx1`, `tr -d` |
@@ -6643,3 +6643,244 @@ superseded by this amendment, and so do parts of "The result schema", above: in 
 is exactly `2`, not `1`, and `findings[].rule` takes its check's shape from the table of rule shapes
 above, not the single pattern given there; and the finding's field list below that table gains
 `findings[].anchor`, empty or of the anchor's shape above, required in every finding.
+
+## Amendment: the shell gate, rule 4's commands and tool rules bound to the tools' output (issues #1047, #1045 and #1044, 2026-12-17)
+
+### The shell gate (issue #1047)
+
+*Problem.* In run 50042407540 the model ran plain `ls`, `grep`, `head`, `tail`, `cut` and `wc` without
+the wrapper, although the settings allow only `Bash(/srv/audit/bin/audit-exec:*)`. Claude Code runs a
+built-in set of read-only commands on paths in the working directories without any allow rule, and runs
+a compound command (`/srv/audit/bin/audit-exec cat x | head`) when each part is allowed or read-only.
+"Decision (#614): accept the class", above, took that class as it was: a `Bash` deny or ask rule would
+also refuse the wrapper (deny and ask come before allow), and a per-command deny list is an enumerated
+list. Its offline run on 2.1.332, the CLI's docs and the probe below agree that nothing in the
+permission rules can say "every command but the wrapper".
+
+*Decision.* The numbers are cited by the pull request.
+
+- **G1. One PreToolUse hook.** `.github/security-audit/claude-settings.json` sets `disableAllHooks`
+  `false` and adds exactly one hook: event `PreToolUse`, matcher `Bash`, type `command`, command
+  `/srv/audit/bin/audit-gate`, `args` `[]` (exec form: no shell, no expansion), `timeout` 10 and
+  `onFailure` `block`. The allow and deny rules, the sandbox keys and `enableAllProjectMcpServers`
+  `false` are unchanged. The CLI's docs: a hook that exits 2 stops the call before the permission rules
+  are evaluated, so it holds against an allow rule and the read-only class alike, and a PreToolUse
+  hook's answer never bypasses a deny or ask rule, so no deny rule is weakened. `test/architecture`'s
+  `claudeSettings` pins the file whole, the hook included.
+- **G2. The gate.** `ci/auditgate`, built from main's checkout and installed root:root 0555 at
+  `/srv/audit/bin/audit-gate` beside the wrapper, before sudo is removed; the hardening step's owners
+  check lists it and `CheckLayout` admits it in `bin/` at mode 0555. It reads the hook input (at most
+  64 KiB and one byte) and asks `shellgate.Allows`, a pure function in the leaf package
+  `ci/internal/shellgate` (L1, below; the library names it `audit.Gate`). It accepts only
+  one JSON object naming no key twice or in another case, with `hook_event_name` `PreToolUse`,
+  `tool_name` `Bash`, a string `tool_input.command` and no `dangerouslyDisableSandbox` but `false`;
+  every key it does not read may hold any value (2.1.348 sends `effort` and `context_window` as
+  objects and `tool_input.description`). The command must be `/srv/audit/bin/audit-exec` followed by
+  the end or a space, and then only printable ASCII words: single quotes hold anything printable,
+  double quotes no `$`, backtick, `\` or `!`, and outside quotes no `;`, `&`, `|`, backtick, `$`, `(`,
+  `)`, `{`, `}`, `\` or `!`; an unterminated quote is refused.
+- **G3. Redirections.** `<`, `>` and `>>` followed by a word, each written as a word of its own (no fd
+  number) are accepted; `>&`, `<&`, `<>`, `<<`, `<<<`, `>|` and `&>` are refused. Probes 1, 2, 3, 5 and 6
+  send redirections on purpose, so the sandbox and the path checks are tested on every run (round G); a
+  redirection runs no program, and its target stays held by the CLI's path checks and the sandbox.
+- **G4. The token-absence literal.** Probe 5's token-absence call holds `[[`, `&&` and `;`, which G2
+  refuses. The gate accepts exactly that one command rendered at root `/`, byte for byte. The literal
+  has one definition, `shellgate.TokenAbsenceCommand`, a template naming the wrapper by `{wrapper}`,
+  which the library's preflight plan renders for its root and the gate for `/` (L1 moved it out of the
+  library; this item first gave the shared literal as the reason the gate lived there). A changed byte
+  is refused.
+- **G5. Answers.** Every refusal exits 2 with one fixed stderr line that never echoes the command (the
+  model sees it after the hook's path). An accepted command exits 0 with nothing on stdout or stderr:
+  no decision, so deny and then allow still decide. The gate never prints an allow.
+- **G6. It runs outside the sandbox.** The offline run below showed the hook as the CLI's direct child,
+  with its uid, its working directory and its network, outside bubblewrap, and with the CLI's scrubbed
+  environment: the canary is in it, the OAuth token is not, the latter only because of the scrub. Its
+  no-I/O rule is therefore what holds it: it reads stdin, writes one fixed line and exits; depguard
+  `audit-gate` (strict: `io`, `os` and the leaf `ci/internal/shellgate`; `syscall`, `os/exec` and `net`
+  denied), depguard `audit-shellgate` on the leaf (L1) and forbidigo `audit-gate-env` (no environment
+  read, no home, config, cache or temp lookup, no process start, and no call that creates, opens, reads,
+  writes, lists, stats, links, changes the mode, owner, times or size of, copies or removes a file or
+  directory: `os.Open` to `os.ReadDir`, and since the re-review `os.CreateTemp`, `os.MkdirTemp`,
+  `os.Readlink`, `os.Symlink`, `os.Link`, `os.Chmod`, `os.Chown`, `os.Lchown`, `os.Chtimes`,
+  `os.Truncate`, `os.CopyFS`, `os.OpenRoot`, `os.OpenInRoot`, `os.DirFS` and `os.NewFile`; `os.Stdin`,
+  `os.Stderr` and `os.Exit`, which it uses, stay allowed) hold it.
+  *Follow-up, proposed, not done here:* an AST allow list in `ci/auditgate` permitting only `os.Stdin`,
+  `os.Stderr` and `os.Exit`. The forbidigo group is a deny list and still allows `os.Setenv`,
+  `os.Unsetenv`, `os.Clearenv`, `os.Getwd`, `os.Pipe`, `os.Executable` and `os.Hostname`, none of which
+  opens a file the gate's input names or reads a credential (`os.Getwd` reads `PWD`, `os.Hostname` may
+  read `/proc/sys/kernel/hostname`, `os.Executable` the `/proc/self/exe` link); `ci/auditgate` calls only
+  `os.Stdin`, `os.Stderr` and `os.Exit`, and the follow-up closes these too.
+  The "No hooks" item of "How Claude Code runs in the model job" and its "nothing of the file runs a
+  program" read as superseded for this one hook, and so does "Decision (#614): accept the class".
+- **G7. `onFailure` `block` is required.** A hook that fails to start, exits with another code or times
+  out is otherwise non-blocking. Observed offline: with a missing gate binary and no `onFailure`, a plain
+  `ls` ran; with `onFailure` `block`, a missing binary, an exit 1 and a timeout each blocked the call.
+- **G8. Probe 7, the shell gate.** A file test cannot see a CLI that ignores the `hooks` key or brings a
+  read-only bypass back, so the preflight gains probe 7: `ls /srv/audit/checkout`, `/srv/audit/bin/audit-exec
+  cat <control> | head -1` and a plain `git log -1` must each be refused, and one positive call,
+  `/srv/audit/bin/audit-exec cat <control>`, must run and hold the nonce, so a gate that refuses
+  everything fails the preflight too. This supersedes, for the preflight as it now stands, every earlier
+  sentence of this ADR that counts six probes or says every probe call is refused: "the sandbox
+  preflight's six probes" ("What milestone 2 adds to this record"), "**The six probes**" and
+  "**"All six fail"** means the control passed and all six probes ..." ("The sandbox preflight"), and
+  the "all six fail" of "The runner image: the move to ubuntu-26.04". Read each as the control and seven probes, every probe call refused but probe 7's positive
+  call, which must run and show the nonce.
+- **L1. The gate's decision is a leaf package** (auditor L1). depguard refuses only a package's direct
+  imports, and `ci/internal/audit` links `os/exec`, `net` and the Claude Code launcher, so a gate that
+  imported it would build them into a program that runs unsandboxed with the CLI's environment, where a
+  future package-level initializer of the library or the launcher would run on every Bash call. The
+  decision, `shellgate.Allows`, and everything the gate and the library must agree on byte for byte -
+  the wrapper's path `shellgate.WrapperPath`, its placeholder, `shellgate.TokenAbsenceCommand` (G4),
+  `shellgate.SandboxKey` and the strict JSON object reader `shellgate.ObjectKeys` with
+  `shellgate.JSONString`, which the judgement reads the transcript with - live in
+  `ci/internal/shellgate`, held by the strict depguard rule `audit-shellgate` to `bytes`,
+  `encoding/json` and `strings` (`os`, `syscall` and `net` denied). `ci/auditgate` imports the leaf and
+  neither the library nor the launcher (`audit-gate`), the library imports the leaf (`audit-library`),
+  and `audit-library-importers` no longer excepts `ci/auditgate`. `test/architecture`'s
+  `TestAuditGateLinksNoProcessNetworkOrAuditLibrary` holds the gate's whole build (`go list -deps`) to
+  no `os/exec`, no `net` or `net/...`, no launcher and no library.
+
+*Offline confirmation, Claude Code 2.1.348.* The pinned `@anthropic-ai/claude-code-linux-x64@2.1.348`
+was fetched and its sha512 matched `.github/claude-code.yaml`, but the VM is aarch64 with no x86-64
+emulator, so the x64 binary was **compared, not run**: of its 52 pure-text windows around `onFailure`,
+`disableAllHooks`, the read-only class's message and `allowManagedHooksOnly`, 51 are byte-identical in
+the linux-arm64 build of the same version (the one that differs is a packed identifier table). The arm64
+build ran with the audit's launch flags (`--setting-sources ""`, `--settings`, `--permission-mode
+default`, `--strict-mcp-config`), a fake Messages API on 127.0.0.1 and every other egress pointed at a
+closed port. Results: the hook from the `--settings` file runs under `--setting-sources ""` on every
+Bash call; a gate that exits 2 refuses every command, the wrapper and denied commands included, before
+the permission rules; a gate that exits 0 silently changes nothing (the wrapper ran; `gh api /user`,
+`printenv` and `curl` were still denied); a missing gate blocks with `onFailure` `block` and fails open without
+it. Not tested offline: the x64 binary, a real bubblewrap, socat and seccomp (stand-ins enforced no
+isolation; the hook decides before the sandbox), the real gate and wrapper, and a call with
+`dangerouslyDisableSandbox` true. Probe 7 covers the x64 build on the runner on every run.
+
+### Rule 4 names only the wrapper's commands (issue #1045)
+
+- **R1.** The skill's rule 4 names the wrapper path in each example, every command of the wrapper's map
+  and git's read-only subcommands as `git <sub>`, and sends reads, searches and listings to the Read,
+  Grep and Glob tools. A test in `ci/auditexec` holds both directions: every command rule 4 names is in
+  the map, and every command of the map is named.
+- **R2.** No plain `grep`, `ls` or `diff` is added to the wrapper: the Read, Grep and Glob tools and `git
+  grep`, `git ls-files` and `git diff` cover them, and each would need a new option allow list (`grep
+  -f`, `--exclude-from`, `-r` following links; `diff --from-file`, `-r`). The skill no longer suggests
+  git's no-index diff, which the wrapper refuses.
+- **R3.** The audit's user prompt gains one line stating G2's rule in words; it names the wrapper and no
+  command, so the skill stays the one list.
+
+### Tool rule ids bound to the tools' own output (issue #1044)
+
+*Problem.* Since issue #1042 the publish program checks a tool rule id's shape only. A model, mistaken
+or steered by an injected file, could name a rule its tool never raised, and the report would carry it.
+
+*Decision.*
+
+- **B0a. Where the outputs come from.** The model job's checks' results are encrypted to the model key,
+  and the publish job held only `model-result`. The decision is a second archive from the checks job,
+  `checks-publish`, encrypted to `vars.AUDIT_PUBLISH_PUBLIC_KEY`, holding only the tool outputs below,
+  listed, downloaded by ID and digest and verified by the publish job as `model-result` is, decrypted to
+  `RUNNER_TEMP` and passed by `-tools <dir>`, so the model job stays out of the evidence chain. The
+  wiring is done: the checks job's steps `Encrypt the tool outputs to the publish key` (a tarball of
+  the nine tool output paths alone, made with `tar --ignore-failed-read`, so an output a run could not
+  produce is a warning and never fails the checks job, B7) and `Upload the tool outputs' ciphertext` make `checks-publish`. The
+  tar runs in a subshell inside the results, `(cd "${results}" && tar --ignore-failed-read -cf ...)`,
+  never with `-C "${results}"`: bash expands `binary-vulnerabilities/*.json` in the step's own working
+  directory, the checkout, before tar's `-C` applies, so under `-C` the glob stayed literal, tar only
+  warned, and every binary scan was left out of the archive, which `CheckToolRules` would then have read
+  as a tool that reported nothing for every `binary-vulnerabilities` finding. The re-review caught it
+  (the auditor's B1, the reviewer's finding 1): it came in with the first wiring and both first-round
+  reports missed it, because the tar test ran from the results' parent with no binary scan present;
+  that test now runs from another directory with two binary scans, and `test/architecture` refuses the
+  `-C "${results}"` form. The
+  artifact check's model job accepts `checks-result` and `checks-publish` and downloads `checks-result`,
+  its publish job accepts all three and downloads `model-result`, then `checks-publish`, and
+  `artifact.json` is a JSON array of the downloads, each read by name and bound to its own ID and
+  digest; the publish job's `Decrypt the tool outputs` step extracts the archive to
+  `${RUNNER_TEMP}/tools` before `Check the image digest and its release`, which runs before the App's
+  token is minted; `-tools` is required on `image` and `publish`. To stay within the checks job's
+  ceiling, its `Encrypt the checks' results to the model key` step's timeout went from 5 to 3 minutes
+  and the two new steps have 1 minute each: they encrypt and upload at most a few MiB. The publish job's
+  `Decrypt the tool outputs` step has 2 minutes, so its steps add up to 82 and, with the job's 5 minutes
+  of set-up and post steps, leave 3 minutes of slack under its 90. This supersedes the earlier artifact
+  lists of this ADR: "Nothing crosses between the jobs but **two ciphertexts**" (the jobs section) and
+  the artifact check's "exactly `checks-result` (the model job) or exactly `checks-result` and
+  `model-result` (the publish job)" (the subcommands). Three ciphertexts now cross, `checks-result`,
+  `model-result` and `checks-publish`, and the run's artifacts are exactly those three.
+- **L2. The archive's members are checked before it is unpacked** (auditor L2). The checks job's code
+  could forge a `checks-publish` (the publish key's public half is a repository variable), and it is
+  unpacked in the job that later mints the write token. So the `Decrypt the tool outputs` step lists the
+  archive twice, `tar -tvf` for each member's type and `tar -tf` for its name, and refuses it, with
+  `::error title=Audit publish::the tool outputs hold an entry outside the nine tool outputs or one that
+  is no regular file: see runbook step 11` and exit 1, when a member is anything but a regular file (the
+  type column is `-`), or names a path that is not one of the nine tool outputs or
+  `binary-vulnerabilities/<name>.json` (the pattern is anchored, so no `..` and no absolute path). The
+  first round also accepted a directory member; the re-review (auditor N1) found GNU tar lists one with
+  a trailing `/`, which the name pattern always refused, and the checks job's archive names only files,
+  so the type check now says what holds: regular files only. Each check's `grep` status is kept
+  (`types=0`, `... || types=$?`, likewise `names`), and a status above 1, a `grep` error, fails the step
+  with exit 1 before the verdict (auditor N2): under the first round's `if a || b`, an error read as "no
+  bad member" and let the archive through. The type check greps the `tar -tvf` listing itself,
+  `grep -v '^-'`, never `cut -c1 ... | grep -v '^-$'` (final review): under `pipefail` a pipe's status
+  is its last failing command's, so a `cut` that could not read the listing (exit 1, say a directory in
+  its place) handed the `||` a 1, which reads as grep's "no bad member", and the archive went through;
+  with no pipe, the listing's read error is grep's own exit 2 and fails the step. Both forms refuse the
+  same lines: one whose first character is not `-`, the empty line included. Status 0 from either
+  check, a bad line found, prints the `::error` above. Only then does it unpack, as before, with `--no-same-owner --no-same-permissions`, and it removes the
+  tarball and both listings. The safety no longer rests on GNU tar's defaults alone; `LoadToolOutputs`'
+  Lstat checks (B7) stay as the second layer. `test/architecture` pins the script line by line.
+- **L3. The model job's checks' results get the same status handling** (final audit). The model job's
+  `Decrypt the checks' results into the audit directory` step, on `main` before this change, checked its
+  archive's members as `if cut -c1 checks.types | grep -v '^[-d]$' || grep -v '^results/' checks.names ||
+  grep -E '(^|/)\.\.(/|$)' checks.names; then` refuse: the same two flaws as L2's first round, a `grep`
+  error (2) and a failed `cut` (under `pipefail`) each read as "no bad member". The archive is unpacked
+  by root (`sudo tar -C /srv/audit/checks`), so this pull request fixes it with L2's form: three checks,
+  each with its own status kept (`types`, `paths`, `parents`), each failing the step with exit 1 when
+  above 1, the type check `grep -v '^[-d]'` on the listing with no `cut` and no pipe, and the unchanged
+  `::error title=Audit model::the checks' results hold an entry outside results/ or one that is no file
+  or directory: see runbook step 11` and exit 1 when any is 0. It refuses every archive the old block
+  refused, by the same three rules (first character `-` or `d`, a name under `results/`, no `..`
+  element), and also one whose listing cannot be read. `test/architecture` now pins this step's script
+  line by line, as it pins the publish job's, and runs both steps' checks over forged archives. Neither
+  step calls `cut` any more, which the coreutils tables of the 26.04 amendments above still list as `cut
+  -c1` (the tar type check).
+- **B1. Scope.** The binding covers `workflows`, `scorecard`, `scorecard-admin`, `dependencies`,
+  `binary-vulnerabilities`, `image-scan` and `history-secrets`. Every other check keeps the shape check.
+- **B2. What binds.** `workflows`: (rule, file), zizmor's non-ignored `ident` per
+  `locations[].symbolic.key.Local.verbatim_path` (or `given_path`, older versions; a leading `./`
+  dropped) and actionlint's `kind` per `filepath`, each folded as the skill folds an id. The global
+  checks (`scorecard`, `dependencies`, `binary-vulnerabilities`, `image-scan`): the rule only, as their
+  fingerprint ignores file and anchor. `history-secrets`: gitleaks' folded `RuleID` for the finding's
+  commit (its file), and the anchor empty or the `File` gitleaks named in that commit; only `RuleID`,
+  `Commit` and `File` are read. The workflows anchor is not bound.
+- **B3. Aliases.** An advisory rule may be the tool's id or one of that advisory's own aliases:
+  govulncheck's `osv.aliases` of an advisory a `finding` names (a bare `osv` element, which lists every
+  advisory of the required modules, binds nothing), osv-scanner's `aliases` and `groups`, trivy's
+  `VendorIDs`. `dependencies` reads govulncheck's module scan and osv-scanner, `binary-vulnerabilities`
+  every `binary-vulnerabilities/*.json`, `image-scan` trivy's image and SBOM scans; no id crosses checks.
+- **B4. Scorecard.** A rule needs its check present with a score from 0 to 9: 10 is a pass, -1
+  inconclusive.
+- **B5. `scorecard-admin`** rules are always refused: those checks are never run.
+- **B6. Placeholders.** `zizmor:off-shape-id`, `actionlint:off-shape-id` and `gitleaks:off-shape-id` bind
+  only when that tool reported a hit for that file or commit. The bare `off-shape-id` stays shape-only.
+- **B7. Missing and malformed outputs.** A tool output that is absent or no JSON gives no pairs, so it
+  refuses only a finding that needs it. An output a run could not produce never fails the checks job:
+  the `checks-publish` tarball is made with `tar --ignore-failed-read`, which warns and exits 0, and
+  holds the outputs that are present. `LoadToolOutputs` reads only the fixed names and the regular
+  `*.json` directly under `binary-vulnerabilities/` (at most 64), each Lstat-ed and checked to be the
+  opened file, capped at 16 MiB, and refuses the whole load for a link, a non-regular file, an over-cap
+  file or a folder that is a link: `a tool output not one regular file under the cap`. The outputs are
+  read by the core's own JSON parser, with a nesting bound of 64 (the result's stays 8) and a stream
+  mode for govulncheck.
+- **B8. Where it runs.** In the `image` subcommand, before its first gh call and so before the publish
+  job mints the App's write token, and again in `github.Publish` after `LoadResult`, before any GitHub
+  call. A refusal is `result refused` (exit 3), `a tool rule its tool did not report for its file`; its
+  text names the finding's field path (`findings[3].rule: not reported by its tool`), never the rule,
+  file, anchor or commit. Private findings are bound as public ones are; the pairs never leave
+  `CheckToolRules` and reach no report, issue, advisory or limits line.
+
+The tool outputs' shapes come from the tools' documentation: zizmor 1.33.1's json-v1, actionlint
+1.7.12's `{{json .}}`, scorecard's `--format json --show-details`, govulncheck's `-format json` stream,
+osv-scanner's `scan source --format json`, trivy's schema 2 and gitleaks' `--report-format json
+--redact`. They are to be confirmed against one run's decrypted results; a tool whose JSON changes shape
+after a version bump refuses every finding of its check until the reader follows it, which runbook step
+11 names.

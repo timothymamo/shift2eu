@@ -11,3 +11,18 @@ var RunProblems = runProblems
 // (issue #813, item 2). The run is the helper's parameter, so no variable of the package is replaced and the
 // test runs in parallel.
 var JudgeWith = judgeWith
+
+// TokenAbsenceAtRoot is probe 5's token-absence command rendered at the root that stands in for /, the one
+// literal besides the wrapper's own commands the shell gate accepts byte for byte (issue #1047). It is a
+// value computed once from the package's own constants, so the gate test reads the exact literal production
+// renders and no variable of the package is replaced.
+var TokenAbsenceAtRoot = Targets{Root: "/"}.replace(tokenAbsenceCommand)
+
+// WorkDir is the layout's work area, for the test that holds the shell gate's
+// leaf to the path the layout and preflight name (issue #1047, reviewer 6). It
+// is the layout's own constant, so the test reads the path production uses.
+var WorkDir = workDir
+
+// WrapperPath is the layout's wrapper path, for the test that holds
+// shellgate.WrapperPath and the layout to one path (issue #1047, reviewer 6).
+var WrapperPath = wrapperPath

@@ -92,7 +92,8 @@ func LaunchConfig(root string, in Inputs) claudecode.Config {
 
 // Prompt returns what the audit asks the model: the skill, read from the
 // checkout copy under root, as the system prompt, and a fixed user prompt that
-// names the audit directory's areas and the result file, and states the
+// names the audit directory's areas and the result file, the shell gate's rule
+// that every Bash command goes through the wrapper (issue #1047), and states the
 // publish core's text and hex rules and its refusal of gitleaks' inline allow
 // comment (resultTextRules). A missing or empty
 // skill is an error: the audit never runs with the CLI's prompt alone.
@@ -112,6 +113,11 @@ func Prompt(root string) (claudecode.Prompt, error) {
 		"The checks' results, read-only: " + under(root, checksDir),
 		"Your work area, the one place you may write: " + under(root, workDir),
 		"Write the result file to: " + under(root, resultPath),
+		// The shell gate's rule in words (issue #1047, #1045): the line names
+		// the wrapper alone, never a command, so the skill's rule 4 stays the
+		// one list of the commands the wrapper runs.
+		"Read, search and list files with the Read, Grep and Glob tools. Every Bash command must be " + under(root, wrapperPath) +
+			" followed by one of the commands the system prompt's rule 4 names and its plain arguments: one command per call, with no pipe, command list, substitution or variable; any other command is refused before it runs, and a refused command is a limit.",
 	}, resultTextRules...), "\n") + "\n"
 
 	return claudecode.Prompt{System: string(skill), User: user}, nil

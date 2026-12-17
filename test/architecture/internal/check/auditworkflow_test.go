@@ -564,13 +564,20 @@ const (
 		"            echo \"::error title=Audit publish::model-result has no artifact ID and SHA-256 digest: see runbook step 11\"\n" +
 		"            exit 1\n" +
 		"          fi\n"
-	// auditArtifactIDRead and auditArtifactDigestRead are the two download
-	// steps' reads of the artifact's ID and digest from the file the artifact
-	// check wrote, in the order the step runs them: both before the shape guard,
-	// so that no value of another shape reaches gh api, sha256sum or unzip. The
+	auditPublishToolsArtifactShapeGuard = "          if [[ ! \"${id}\" =~ ^[0-9]+$ ]] || [[ ! \"${digest}\" =~ ^sha256:[0-9a-f]{64}$ ]]; then\n" +
+		"            echo \"::error title=Audit publish::checks-publish has no artifact ID and SHA-256 digest: see runbook step 11\"\n" +
+		"            exit 1\n" +
+		"          fi\n"
+	// auditArtifactIDRead and auditArtifactDigestRead are the model job's reads
+	// of checks-result's ID and digest from the file the artifact check wrote,
+	// in the order the step runs them: both before the shape guard, so that no
+	// value of another shape reaches gh api, sha256sum or unzip. The publish
+	// job reads model-result's the same way, and checks-publish's after it. The
 	// message a guard moved above the ID read draws names the ID read.
-	auditArtifactIDRead     = "          id=\"$(jq -er '.id' \"${artifact}\")\"\n"
-	auditArtifactDigestRead = "          digest=\"$(jq -er '.digest' \"${artifact}\")\"\n"
+	auditArtifactIDRead            = "          id=\"$(jq -er '.[] | select(.name == \"checks-result\") | .id' \"${artifact}\")\"\n"
+	auditArtifactDigestRead        = "          digest=\"$(jq -er '.[] | select(.name == \"checks-result\") | .digest' \"${artifact}\")\"\n"
+	auditPublishArtifactIDRead     = "          id=\"$(jq -er '.[] | select(.name == \"model-result\") | .id' \"${artifact}\")\"\n"
+	auditPublishArtifactDigestRead = "          digest=\"$(jq -er '.[] | select(.name == \"model-result\") | .digest' \"${artifact}\")\"\n"
 	// auditChecksTagShapeCheck is the checks job's own tag-shape check, in the
 	// step that records the latest release tag: the guard the publish job's
 	// attestation step holds too, with the checks job's own echo, because the
@@ -819,7 +826,77 @@ const (
 	// flag is absolute, the reports directory included: the core refuses a
 	// relative one on every run (issue #640), so the checkout's own docs
 	// directory is named through $GITHUB_WORKSPACE.
-	auditPublishCommand = "          if ! ci/auditpublish publish -result \"${RUNNER_TEMP}/result.json\" -reports \"${GITHUB_WORKSPACE}/docs/security/audits\" -gh \"$(command -v gh)\" -gitleaks \"$(command -v gitleaks)\" -tmp \"${RUNNER_TEMP}\"; then\n"
+	auditPublishCommand = "          if ! ci/auditpublish publish -result \"${RUNNER_TEMP}/result.json\" -reports \"${GITHUB_WORKSPACE}/docs/security/audits\" -tools \"${RUNNER_TEMP}/tools\" -gh \"$(command -v gh)\" -gitleaks \"$(command -v gitleaks)\" -tmp \"${RUNNER_TEMP}\"; then\n"
+	// auditImageCommand is the image step's own command line, with the decrypted
+	// tool outputs' directory (issue #1044, decision B0a).
+	auditImageCommand = "          ci/auditpublish image -result \"${RUNNER_TEMP}/result.json\" -tools \"${RUNNER_TEMP}/tools\" -gh \"$(command -v gh)\" -tmp \"${RUNNER_TEMP}\"\n"
+	// auditImageCheckStep is the publish job's image check step, whole.
+	auditImageCheckStep = "      - name: Check the image digest and its release\n" +
+		"        timeout-minutes: 10\n" +
+		"        env:\n" +
+		"          GH_TOKEN: ${{ github.token }}\n" +
+		"        run: |\n" +
+		"          set -euo pipefail\n" +
+		auditImageCommand
+	// auditToolsEncryptStep, auditToolsUploadStep and auditToolsDecryptStep are
+	// the checks job's tool-output encrypt and upload steps and the publish
+	// job's decrypt step (issue #1044, decision B0a).
+	auditToolsEncryptStep = "      - name: Encrypt the tool outputs to the publish key\n" +
+		"        timeout-minutes: 1\n" +
+		"        if: ${{ !cancelled() && (success() || steps.fuzz.outcome == 'failure') }}\n" +
+		"        env:\n" +
+		"          # The publish key's public half: only the publish job decrypts these\n" +
+		"          # tool outputs.\n" +
+		"          AUDIT_PUBLISH_PUBLIC_KEY: ${{ vars.AUDIT_PUBLISH_PUBLIC_KEY }}\n" +
+		"        run: |\n" +
+		"          set -euo pipefail\n" +
+		"          results=\"${RUNNER_TEMP}/results\"\n" +
+		"          (cd \"${results}\" && tar --ignore-failed-read -cf \"${RUNNER_TEMP}/checks-publish.tar\" \\\n" +
+		"            workflows/zizmor.json \\\n" +
+		"            workflows/actionlint.json \\\n" +
+		"            scorecard/scorecard.json \\\n" +
+		"            govulncheck/module.json \\\n" +
+		"            osv-scanner/scan.json \\\n" +
+		"            binary-vulnerabilities/*.json \\\n" +
+		"            image-scan/image.json \\\n" +
+		"            image-scan/sbom.json \\\n" +
+		"            gitleaks/history.json)\n" +
+		"          \"${RUNNER_TEMP}/bin/age\" --encrypt --recipient \"${AUDIT_PUBLISH_PUBLIC_KEY}\" --output \"${RUNNER_TEMP}/checks-publish.age\" \"${RUNNER_TEMP}/checks-publish.tar\"\n" +
+		"          rm -f \"${RUNNER_TEMP}/checks-publish.tar\"\n"
+	auditToolsUploadStep = "      - name: Upload the tool outputs' ciphertext\n" +
+		"        timeout-minutes: 1\n" +
+		"        if: ${{ !cancelled() && (success() || steps.fuzz.outcome == 'failure') }}\n" +
+		"        uses: " + auditArtifactUpload + "\n" +
+		"        with:\n" +
+		"          # Ciphertext alone crosses: the tool outputs stay on the runner.\n" +
+		"          name: checks-publish\n" +
+		"          path: ${{ runner.temp }}/checks-publish.age\n" +
+		"          retention-days: 1\n" +
+		"          if-no-files-found: error\n"
+	auditToolsDecryptStep = "      - name: Decrypt the tool outputs\n" +
+		"        timeout-minutes: 2\n" +
+		"        env:\n" +
+		"          # The publish key's private half, in the step that decrypts the tool\n" +
+		"          # outputs, and nowhere else: it reaches age on stdin, never a file.\n" +
+		"          AUDIT_PUBLISH_PRIVATE_KEY: ${{ secrets.AUDIT_PUBLISH_PRIVATE_KEY }}\n" +
+		"        run: |\n" +
+		"          set -euo pipefail\n" +
+		"          printf '%s\\n' \"${AUDIT_PUBLISH_PRIVATE_KEY}\" | \"${RUNNER_TEMP}/bin/age\" --decrypt --identity - --output \"${RUNNER_TEMP}/tools.tar\" \"${RUNNER_TEMP}/checks-publish/checks-publish.age\"\n" +
+		"          tar -tvf \"${RUNNER_TEMP}/tools.tar\" > \"${RUNNER_TEMP}/tools.types\"\n" +
+		"          tar -tf \"${RUNNER_TEMP}/tools.tar\" > \"${RUNNER_TEMP}/tools.names\"\n" +
+		"          types=0\n" +
+		"          grep -v '^-' \"${RUNNER_TEMP}/tools.types\" > /dev/null || types=$?\n" +
+		"          [ \"${types}\" -le 1 ] || exit 1\n" +
+		"          names=0\n" +
+		"          grep -Ev '^(workflows/(zizmor|actionlint)\\.json|scorecard/scorecard\\.json|govulncheck/module\\.json|osv-scanner/scan\\.json|binary-vulnerabilities/[^/]+\\.json|image-scan/(image|sbom)\\.json|gitleaks/history\\.json)$' \"${RUNNER_TEMP}/tools.names\" > /dev/null || names=$?\n" +
+		"          [ \"${names}\" -le 1 ] || exit 1\n" +
+		"          if [ \"${types}\" -eq 0 ] || [ \"${names}\" -eq 0 ]; then\n" +
+		"            echo \"::error title=Audit publish::the tool outputs hold an entry outside the nine tool outputs or one that is no regular file: see runbook step 11\"\n" +
+		"            exit 1\n" +
+		"          fi\n" +
+		"          mkdir \"${RUNNER_TEMP}/tools\"\n" +
+		"          tar -C \"${RUNNER_TEMP}/tools\" --no-same-owner --no-same-permissions -xf \"${RUNNER_TEMP}/tools.tar\"\n" +
+		"          rm -f \"${RUNNER_TEMP}/tools.tar\" \"${RUNNER_TEMP}/tools.types\" \"${RUNNER_TEMP}/tools.names\"\n"
 	// auditScorecardStep is the checks job's row 6 step, the shortest of the nine
 	// PR 5c adds and the one the cases that remove, rename and reorder a step
 	// anchor on.
@@ -2878,7 +2955,7 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "the publish key's private half outside the publish job",
-			workflow: mutate(t, acceptedWorkflow, "          AUDIT_PUBLISH_PUBLIC_KEY: ${{ vars.AUDIT_PUBLISH_PUBLIC_KEY }}\n", "          AUDIT_PUBLISH_PUBLIC_KEY: ${{ vars.AUDIT_PUBLISH_PUBLIC_KEY }}\n          AUDIT_PUBLISH_PRIVATE_KEY: ${{ secrets.AUDIT_PUBLISH_PRIVATE_KEY }}\n"),
+			workflow: mutate(t, acceptedWorkflow, "          PATH: /usr/sbin:/usr/bin:/sbin:/bin\n          AUDIT_PUBLISH_PUBLIC_KEY: ${{ vars.AUDIT_PUBLISH_PUBLIC_KEY }}\n", "          PATH: /usr/sbin:/usr/bin:/sbin:/bin\n          AUDIT_PUBLISH_PUBLIC_KEY: ${{ vars.AUDIT_PUBLISH_PUBLIC_KEY }}\n          AUDIT_PUBLISH_PRIVATE_KEY: ${{ secrets.AUDIT_PUBLISH_PRIVATE_KEY }}\n"),
 			wantIn:   "AUDIT_PUBLISH_PRIVATE_KEY",
 		},
 		{
@@ -3015,6 +3092,109 @@ func TestAuditWorkflow(t *testing.T) {
 			name:     "another name on the model's artifact",
 			workflow: mutate(t, acceptedWorkflow, "          name: model-result\n", "          name: audit-result\n"),
 			wantIn:   "model-result",
+		},
+		{
+			name:     "another name on the tool outputs' artifact",
+			workflow: mutate(t, acceptedWorkflow, "          name: checks-publish\n", "          name: tools\n"),
+			wantIn:   "checks-publish",
+		},
+		{
+			name:     "no encrypt of the tool outputs",
+			workflow: withoutStep(auditToolsEncryptStep),
+			wantIn:   "Encrypt the tool outputs to the publish key",
+		},
+		{
+			name: "the tool outputs' encrypt step to another key",
+			workflow: mutate(t, acceptedWorkflow,
+				"          # tool outputs.\n          AUDIT_PUBLISH_PUBLIC_KEY: ${{ vars.AUDIT_PUBLISH_PUBLIC_KEY }}\n",
+				"          # tool outputs.\n          AUDIT_PUBLISH_PUBLIC_KEY: ${{ vars.AUDIT_MODEL_PUBLIC_KEY }}\n"),
+			wantIn: "AUDIT_PUBLISH_PUBLIC_KEY",
+		},
+		{
+			name:     "the tool outputs' archive without one tool's output",
+			workflow: mutate(t, acceptedWorkflow, "            scorecard/scorecard.json \\\n", ""),
+			wantIn:   "scorecard/scorecard.json",
+		},
+		{
+			name: "the tool outputs' archive without --ignore-failed-read",
+			workflow: mutate(t, acceptedWorkflow,
+				"          (cd \"${results}\" && tar --ignore-failed-read -cf \"${RUNNER_TEMP}/checks-publish.tar\" \\\n",
+				"          (cd \"${results}\" && tar -cf \"${RUNNER_TEMP}/checks-publish.tar\" \\\n"),
+			wantIn: "--ignore-failed-read",
+		},
+		{
+			name: "the tool outputs' archive tarring with -C and no cd",
+			workflow: mutate(t, acceptedWorkflow,
+				"          (cd \"${results}\" && tar --ignore-failed-read -cf \"${RUNNER_TEMP}/checks-publish.tar\" \\\n",
+				"          tar --ignore-failed-read -C \"${results}\" -cf \"${RUNNER_TEMP}/checks-publish.tar\" \\\n"),
+			wantIn: "(cd \"${results}\"",
+		},
+		{
+			name: "the tool outputs' archive holding another result file",
+			workflow: mutate(t, acceptedWorkflow,
+				"            gitleaks/history.json)\n",
+				"            gitleaks/history.json \\\n            limits.txt)\n"),
+			wantIn: "limits.txt",
+		},
+		{
+			name:     "no upload of the tool outputs' ciphertext",
+			workflow: withoutStep(auditToolsUploadStep),
+			wantIn:   "Upload the tool outputs' ciphertext",
+		},
+		{
+			name:     "no decrypt of the tool outputs",
+			workflow: withoutStep(auditToolsDecryptStep),
+			wantIn:   "Decrypt the tool outputs",
+		},
+		{
+			name: "the tool outputs' decrypt without the tar type check",
+			workflow: mutate(t, acceptedWorkflow,
+				"          tar -tvf \"${RUNNER_TEMP}/tools.tar\" > \"${RUNNER_TEMP}/tools.types\"\n", ""),
+			wantIn: "tar -tvf",
+		},
+		{
+			name: "the tool outputs' decrypt without the member path check",
+			workflow: mutate(t, acceptedWorkflow,
+				"          tar -tf \"${RUNNER_TEMP}/tools.tar\" > \"${RUNNER_TEMP}/tools.names\"\n", ""),
+			wantIn: "tar -tf",
+		},
+		{
+			name: "the tool outputs' decrypt with the type leg piped through cut",
+			workflow: mutate(t, acceptedWorkflow,
+				"          types=0\n          grep -v '^-' \"${RUNNER_TEMP}/tools.types\" > /dev/null || types=$?\n",
+				"          types=0\n          cut -c1 \"${RUNNER_TEMP}/tools.types\" | grep -v '^-$' > /dev/null || types=$?\n"),
+			wantIn: "grep -v '^-'",
+		},
+		{
+			name: "the tool outputs' decrypt without its refusal line",
+			workflow: mutate(t, acceptedWorkflow,
+				"            echo \"::error title=Audit publish::the tool outputs hold an entry outside the nine tool outputs or one that is no regular file: see runbook step 11\"\n", ""),
+			wantIn: "runbook step 11",
+		},
+		{
+			name:     "the publish download without the checks-publish artifact",
+			workflow: mutate(t, acceptedWorkflow, "          mkdir \"${RUNNER_TEMP}/checks-publish\"\n", ""),
+			wantIn:   "checks-publish",
+		},
+		{
+			name:     "the publish download of checks-publish without its shape guard",
+			workflow: mutate(t, acceptedWorkflow, auditPublishToolsArtifactShapeGuard, ""),
+			wantIn:   "artifact's ID",
+		},
+		{
+			name:     "the image command without -tools",
+			workflow: mutate(t, acceptedWorkflow, auditImageCommand, strings.Replace(auditImageCommand, " -tools \"${RUNNER_TEMP}/tools\"", "", 1)),
+			wantIn:   "-tools",
+		},
+		{
+			name:     "the publish command without -tools",
+			workflow: mutate(t, acceptedWorkflow, auditPublishCommand, strings.Replace(auditPublishCommand, " -tools \"${RUNNER_TEMP}/tools\"", "", 1)),
+			wantIn:   "-tools",
+		},
+		{
+			name:     "the image check after the App's token",
+			workflow: moveStep("      - name: Publish the report\n", auditImageCheckStep),
+			wantIn:   "Check the image digest and its release",
 		},
 		{
 			name:     "another retention",
@@ -3606,8 +3786,8 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name: "the publish key under /run",
-			workflow: mutate(t, acceptedWorkflow, "          printf '%s\\n' \"${AUDIT_PUBLISH_PRIVATE_KEY}\" | \"${RUNNER_TEMP}/bin/age\" --decrypt",
-				"          printf '%s\\n' \"${AUDIT_PUBLISH_PRIVATE_KEY}\" > /run/age.key\n          printf '%s\\n' \"${AUDIT_PUBLISH_PRIVATE_KEY}\" | \"${RUNNER_TEMP}/bin/age\" --decrypt"),
+			workflow: mutate(t, acceptedWorkflow, "          printf '%s\\n' \"${AUDIT_PUBLISH_PRIVATE_KEY}\" | \"${RUNNER_TEMP}/bin/age\" --decrypt --identity - --output \"${RUNNER_TEMP}/result.json\"",
+				"          printf '%s\\n' \"${AUDIT_PUBLISH_PRIVATE_KEY}\" > /run/age.key\n          printf '%s\\n' \"${AUDIT_PUBLISH_PRIVATE_KEY}\" | \"${RUNNER_TEMP}/bin/age\" --decrypt --identity - --output \"${RUNNER_TEMP}/result.json\""),
 			wantIn: "/run",
 		},
 
@@ -3797,6 +3977,49 @@ func TestAuditWorkflow(t *testing.T) {
 			wantIn:   "tar -tvf",
 		},
 		{
+			name: "the checks decrypt with the type leg piped through cut",
+			workflow: mutate(t, acceptedWorkflow,
+				"          types=0\n          grep -v '^[-d]' \"${RUNNER_TEMP}/checks.types\" > /dev/null || types=$?\n"+
+					"          [ \"${types}\" -le 1 ] || exit 1\n"+
+					"          paths=0\n"+
+					"          grep -v '^results/' \"${RUNNER_TEMP}/checks.names\" > /dev/null || paths=$?\n"+
+					"          [ \"${paths}\" -le 1 ] || exit 1\n"+
+					"          parents=0\n"+
+					"          grep -E '(^|/)\\.\\.(/|$)' \"${RUNNER_TEMP}/checks.names\" > /dev/null || parents=$?\n"+
+					"          [ \"${parents}\" -le 1 ] || exit 1\n"+
+					"          if [ \"${types}\" -eq 0 ] || [ \"${paths}\" -eq 0 ] || [ \"${parents}\" -eq 0 ]; then\n"+
+					"            echo \"::error title=Audit model::the checks' results hold an entry outside results/ or one that is no file or directory: see runbook step 11\"\n"+
+					"            exit 1\n"+
+					"          fi\n",
+				"          if cut -c1 \"${RUNNER_TEMP}/checks.types\" | grep -v '^[-d]$' > /dev/null ||\n"+
+					"            grep -v '^results/' \"${RUNNER_TEMP}/checks.names\" > /dev/null ||\n"+
+					"            grep -E '(^|/)\\.\\.(/|$)' \"${RUNNER_TEMP}/checks.names\" > /dev/null; then\n"+
+					"            echo \"::error title=Audit model::the checks' results hold an entry outside results/ or one that is no file or directory: see runbook step 11\"\n"+
+					"            exit 1\n"+
+					"          fi\n"),
+			wantIn: "grep -v '^[-d]'",
+		},
+		{
+			name: "the checks decrypt without the type status check",
+			workflow: mutate(t, acceptedWorkflow,
+				"          grep -v '^[-d]' \"${RUNNER_TEMP}/checks.types\" > /dev/null || types=$?\n"+
+					"          [ \"${types}\" -le 1 ] || exit 1\n",
+				"          grep -v '^[-d]' \"${RUNNER_TEMP}/checks.types\" > /dev/null || types=$?\n"),
+			wantIn: "[ \"${types}\" -le 1 ] || exit 1",
+		},
+		{
+			name: "the checks decrypt without the paths status check",
+			workflow: mutate(t, acceptedWorkflow,
+				"          [ \"${paths}\" -le 1 ] || exit 1\n", ""),
+			wantIn: "[ \"${paths}\" -le 1 ] || exit 1",
+		},
+		{
+			name: "the checks decrypt without the parents status check",
+			workflow: mutate(t, acceptedWorkflow,
+				"          [ \"${parents}\" -le 1 ] || exit 1\n", ""),
+			wantIn: "[ \"${parents}\" -le 1 ] || exit 1",
+		},
+		{
 			// F10: the archive is unpacked as root, so owners and modes are
 			// never the archive's.
 			name: "the extract without --no-same-owner",
@@ -3808,8 +4031,7 @@ func TestAuditWorkflow(t *testing.T) {
 			// F4: the download is bound to the artifact the check accepted,
 			// through the file it wrote, never a second listing.
 			name: "a second listing in the download step",
-			workflow: mutate(t, acceptedWorkflow, "          id=\"$(jq -er '.id' \"${artifact}\")\"\n"+
-				"          digest=\"$(jq -er '.digest' \"${artifact}\")\"\n"+
+			workflow: mutate(t, acceptedWorkflow, auditArtifactIDRead+auditArtifactDigestRead+
 				auditChecksArtifactShapeGuard+
 				"          gh api \"repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip\" > \"${RUNNER_TEMP}/checks-result.zip\"\n",
 				"          id=\"$(gh api \"repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts\" --jq '.artifacts[] | select(.name == \"checks-result\") | .id')\"\n"+
@@ -4162,8 +4384,8 @@ func TestAuditWorkflow(t *testing.T) {
 		{
 			name: "the publish download's shape guard before the ID read",
 			workflow: mutate(t, acceptedWorkflow,
-				auditArtifactIDRead+auditArtifactDigestRead+auditPublishArtifactShapeGuard,
-				auditArtifactDigestRead+auditPublishArtifactShapeGuard+auditArtifactIDRead),
+				auditPublishArtifactIDRead+auditPublishArtifactDigestRead+auditPublishArtifactShapeGuard,
+				auditPublishArtifactDigestRead+auditPublishArtifactShapeGuard+auditPublishArtifactIDRead),
 			wantIn: "the ID from artifact.json",
 		},
 		{
@@ -6430,9 +6652,11 @@ func TestAuditWorkflow(t *testing.T) {
 			wantIn:   "Mint the secrets reader's token",
 		},
 		{
-			name:     "the secrets reader step's timeout raised",
-			workflow: mutate(t, acceptedWorkflow, "        timeout-minutes: 2\n", "        timeout-minutes: 3\n"),
-			wantIn:   "timeout-minutes",
+			name: "the secrets reader step's timeout raised",
+			workflow: mutate(t, acceptedWorkflow,
+				"      - name: Mint the secrets reader's token\n        id: secrets-reader\n        timeout-minutes: 2\n",
+				"      - name: Mint the secrets reader's token\n        id: secrets-reader\n        timeout-minutes: 3\n"),
+			wantIn: "timeout-minutes",
 		},
 		{
 			name:     "the secrets reader step with another id",

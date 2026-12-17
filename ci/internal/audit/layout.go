@@ -8,10 +8,15 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/timothymamo/shift2eu/ci/internal/shellgate"
 )
 
 // The audit directory's paths, relative to the root that stands in for /
-// (ADR 0040, "The audit directory").
+// (ADR 0040, "The audit directory"). workDir must agree with the work area
+// shellgate.TokenAbsenceCommand writes out (/srv/audit/work/nonexistent/),
+// which the leaf cannot derive from here without importing the library:
+// TestShellGateLeafMatchesTheLayout holds the two equal.
 const (
 	auditDir    = "srv/audit"
 	checkoutDir = auditDir + "/checkout"
@@ -34,7 +39,12 @@ const (
 	stateBinDir     = stateDir + "/bin"
 	stateOutDir     = stateDir + "/out"
 	binDir          = auditDir + "/bin"
-	wrapperPath     = binDir + "/audit-exec"
+	// wrapperPath is binDir + "/audit-exec", named once in shellgate, so the
+	// layout, the plan and the shell gate read one path (issue #1047).
+	wrapperPath = shellgate.WrapperPath
+	// gatePath is the shell gate, the PreToolUse hook the audit's settings
+	// run before every Bash call (issue #1047).
+	gatePath = binDir + "/audit-gate"
 	// toolsDir holds the model job's own programs, installed by the
 	// model-free step root-owned with mode 0555 and run by their paths there
 	// (ADR 0040, issues #614 and #627).
@@ -84,7 +94,7 @@ var layoutDirs = []dirRule{
 	{path: stateTmpDir, entries: []string{}},
 	{path: stateBinDir},
 	{path: stateOutDir},
-	{path: binDir, readOnly: true, entries: []string{"audit-exec"}},
+	{path: binDir, readOnly: true, entries: []string{"audit-exec", "audit-gate"}},
 	{path: toolsDir, readOnly: true, entries: []string{"age", "auditrun", "auditpublish"}, complete: true},
 }
 
@@ -99,8 +109,8 @@ var layoutDirs = []dirRule{
 // holding only its empty tmp/, the sessions' working directories
 // cwd-preflight/ and cwd-audit/ empty, the state area's home/ and tmp/ empty,
 // bin/
-// without a write bit and holding the wrapper alone, the wrapper a
-// regular file of mode 0555, and tools/ without a write bit and holding
+// without a write bit and holding the wrapper and the shell gate alone, each a
+// regular file of mode 0555 (the gate when it is there), and tools/ without a write bit and holding
 // exactly age, auditrun and auditpublish, each a regular file without a
 // write bit (issue #627). It creates nothing: a missing path is
 // the model-free step that did not run. The wrapper's owner (root) is the
@@ -119,6 +129,18 @@ func CheckLayout(root string) error {
 
 	if !info.Mode().IsRegular() || info.Mode().Perm() != wrapperMode {
 		return fmt.Errorf("the audit directory: the wrapper %s is %s, want a regular file of mode %s", wrapperPath, info.Mode(), wrapperMode)
+	}
+
+	// The shell gate (issue #1047) is held to the wrapper's mode when it is
+	// there. Its absence is not this check's: the hook's onFailure "block"
+	// refuses every Bash call then, and the preflight's probe 7 fails on its
+	// positive call.
+	if info, err := os.Lstat(under(root, gatePath)); err == nil {
+		if !info.Mode().IsRegular() || info.Mode().Perm() != wrapperMode {
+			return fmt.Errorf("the audit directory: the shell gate %s is %s, want a regular file of mode %s", gatePath, info.Mode(), wrapperMode)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("the audit directory: the shell gate %s: %w", gatePath, err)
 	}
 
 	for _, tree := range []string{checkoutDir, checksDir} {

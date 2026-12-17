@@ -210,6 +210,24 @@ func TestCoreRefusalNamesTheFailedCheck(t *testing.T) {
 			},
 		},
 		{
+			name:   "a tool rule its tool did not report for its file",
+			source: "toolrules.go: CheckToolRules",
+			class:  publish.ErrResultInvalid,
+			want:   "result refused: a tool rule its tool did not report for its file: see runbook",
+			code:   3,
+			leaks:  []string{"zizmor:template-injection", ".github/workflows/ci.yml"},
+			drive: func(t *testing.T) error {
+				t.Helper()
+
+				result, err := publish.ParseResult(docWithCheckRule(t, "workflows", "zizmor:template-injection"), testCommit)
+				if err != nil {
+					t.Fatalf("ParseResult: %v", err)
+				}
+
+				return publish.CheckToolRules(result, publish.ToolOutputs{})
+			},
+		},
+		{
 			name:   "the private state is none of the three",
 			source: "plan.go: RenderReport",
 			class:  publish.ErrResultInvalid,

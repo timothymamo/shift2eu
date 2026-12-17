@@ -16,11 +16,12 @@ import (
 	"github.com/timothymamo/shift2eu/ci/auditpublish/internal/publish"
 )
 
-// artifactBody is the one JSON line WriteArtifact writes for a checked
-// artifact, the bytes writeArtifact is handed here.
-const artifactBody = `{"name":"checks-result","id":7,"digest":"sha256:` +
+// artifactBody is the one JSON line WriteArtifact writes for a checked job's
+// artifacts, an array of the same objects in the job's download order, the
+// bytes writeArtifact is handed here.
+const artifactBody = `[{"name":"checks-result","id":7,"digest":"sha256:` +
 	"0000000000000000000000000000000000000000000000000000000000000000" +
-	`"}` + "\n"
+	`"}]` + "\n"
 
 // TestArtifactWriteLeavesNoFileWhenTheWriteOrCloseFails pins artifacts.go's "a
 // write or close that fails, which also removes the file, so a failed run

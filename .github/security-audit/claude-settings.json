@@ -51,6 +51,22 @@
       "allowLocalBinding": false
     }
   },
-  "disableAllHooks": true,
+  "disableAllHooks": false,
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/srv/audit/bin/audit-gate",
+            "args": [],
+            "timeout": 10,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ]
+  },
   "enableAllProjectMcpServers": false
 }

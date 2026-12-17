@@ -16,6 +16,7 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -2070,6 +2071,134 @@ func TestRunReportsAFailedExec(t *testing.T) {
 	if stderr.Len() == 0 {
 		t.Error("run([cat]) wrote nothing to stderr, want a line saying the command could not run")
 	}
+}
+
+// TestSkillRuleFourNamesOnlyTheWrappersCommands pins issue #1045: the skill's
+// rule 4 names only the wrapper's own commands, its wrapper path and git
+// subcommand forms, in both directions. Every backticked token that names a
+// command must be a key of commands, the wrapper path or `git <subcommand>` with
+// the subcommand in gitSubcommands; and every key of commands must be named.
+//
+// The classification is deliberately simple: a backticked token names a command
+// when it is a path or a bare lower-case word or hyphenated name (letters,
+// digits, '-' and '/'); `git <subcommand>` is recognised first; backticked
+// punctuation (`;`, `&&`, `$`), placeholders (`<command>`) and ellipses are not
+// command names and are skipped.
+func TestSkillRuleFourNamesOnlyTheWrappersCommands(t *testing.T) {
+	t.Parallel()
+
+	data, err := os.ReadFile("../../.claude/skills/security-audit-run/SKILL.md")
+	if err != nil {
+		t.Fatalf("read the audit's skill: %v", err)
+	}
+
+	const wrapperPath = "/srv/audit/bin/audit-exec"
+
+	rule := skillRuleFour(t, string(data))
+	tokens := backtickedTokens(rule)
+	if len(tokens) == 0 {
+		t.Fatalf("rule 4 holds no backticked token: it names the wrapper path and the commands the audit may run (issue #1045)")
+	}
+
+	named := make(map[string]bool, len(commands))
+
+	for _, token := range tokens {
+		switch {
+		case token == wrapperPath:
+		case strings.HasPrefix(token, "git "):
+			sub := strings.TrimPrefix(token, "git ")
+			if !gitSubcommands[sub] {
+				t.Errorf("rule 4 names the git command %q, whose subcommand %q is not in gitSubcommands: the skill names only the wrapper's read-only subcommands (issue #1045)", token, sub)
+			}
+
+			named["git"] = true
+		case skillCommandToken(token):
+			if _, ok := commands[token]; !ok {
+				t.Errorf("rule 4 names the command %q, which is not a key of commands: the wrapper runs only the commands of its map, so the skill must not name one it refuses (issue #1045)", token)
+
+				continue
+			}
+
+			named[token] = true
+		}
+	}
+
+	var missing []string
+
+	for command := range commands {
+		if !named[command] {
+			missing = append(missing, command)
+		}
+	}
+
+	slices.Sort(missing)
+
+	if len(missing) > 0 {
+		t.Errorf("rule 4 names no command for %v, which the wrapper runs: every key of commands must be named in the skill's rule 4, both directions keeping the skill and the map exact (issue #1045)", missing)
+	}
+}
+
+// skillRuleFour returns rule 4's paragraph of the audit's skill, from its
+// `4. **Run nothing` heading up to the next rule's `5. **` heading.
+func skillRuleFour(t *testing.T, skill string) string {
+	t.Helper()
+
+	start := strings.Index(skill, "4. **Run nothing")
+	if start < 0 {
+		t.Fatalf("the audit's skill holds no rule 4 beginning %q (issue #1045)", "4. **Run nothing")
+	}
+
+	rest := skill[start:]
+
+	end := strings.Index(rest, "\n5. **")
+	if end < 0 {
+		t.Fatalf("the audit's rule 4 has no following rule beginning %q (issue #1045)", "5. **")
+	}
+
+	return rest[:end]
+}
+
+// backtickedTokens returns every token written between pairs of backticks in s,
+// in order.
+func backtickedTokens(s string) []string {
+	var tokens []string
+
+	for {
+		open := strings.IndexByte(s, '`')
+		if open < 0 {
+			return tokens
+		}
+
+		s = s[open+1:]
+
+		close := strings.IndexByte(s, '`')
+		if close < 0 {
+			return tokens
+		}
+
+		tokens = append(tokens, s[:close])
+		s = s[close+1:]
+	}
+}
+
+// skillCommandToken reports whether a backticked token names a command rather
+// than being punctuation, a placeholder or an ellipsis (issue #1045): a path or
+// a bare lower-case word or hyphenated name, made only of letters, digits, '-'
+// and '/'.
+func skillCommandToken(token string) bool {
+	if token == "" {
+		return false
+	}
+
+	for _, r := range token {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '/' {
+			continue
+		}
+
+		return false
+	}
+
+	return true
 }
 
 // errExecFailed is the failure a seam answers with when the path cannot be run.

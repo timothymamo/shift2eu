@@ -197,14 +197,32 @@ Arrows are imports. They point inwards only:
   logic in the library `ci/internal/audit`: it reads its inputs through one `os.LookupEnv`, refuses an
   `ANTHROPIC_API_KEY`, and takes six steps in order, each failing the run before the next: the
   managed-settings refusal, the tarball's checksum and the extraction of the CLI, the audit directory's
-  layout, the bubblewrap start check, the sandbox preflight (a control and six probes, judged from the
-  transcript and the effects the launcher observes itself) and the audit, one run through
+  layout, the bubblewrap start check, the sandbox preflight (a control and seven probes, judged from the
+  transcript and the effects the launcher observes itself: every probe call refused, but probe 7's one
+  positive call through the wrapper, which must run and read the control's nonce) and the audit, one run through
   `ci/internal/claudecode`. It prints one line, never a step's error text. The entry point is held to named
   standard packages (`audit-main`, no `os/exec` or `net`) and the forbidigo group `audit-run-env`, with
-  `os.LookupEnv` named in its `main.go` alone; the library to named standard packages and the launcher
-  (`audit-library`, no `syscall`, `unsafe`, `plugin` or cgo) and the forbidigo group `audit-library-env`
-  (no environment read, no home, config or cache lookup; its process starts stay allowed), and only `ci/auditrun` and `ci/auditexec` may
-  import it (`audit-library-importers`).
+  `os.LookupEnv` named in its `main.go` alone; the library to named standard packages, the launcher and
+  the shell gate's leaf `ci/internal/shellgate` (`audit-library`, no `syscall`, `unsafe`, `plugin` or cgo)
+  and the forbidigo group `audit-library-env` (no environment read, no home, config or cache lookup; its
+  process starts stay allowed), and only `ci/auditrun` and `ci/auditexec` may import it
+  (`audit-library-importers`).
+  `ci/auditgate` is the scheduled audit's shell gate (issue #1047, ADR 0040's shell-gate amendment),
+  installed root-owned with mode 0555 as `/srv/audit/bin/audit-gate` and run by the audit's settings as
+  Claude Code's one PreToolUse hook, matcher Bash, exec form, `onFailure: "block"`. It reads the hook's
+  input from stdin, at most 64 KiB, and lets a Bash call go on to the CLI's own rules only when its command
+  is the wrapper `/srv/audit/bin/audit-exec` with plain words and `<`, `>` or `>>` redirections, or probe
+  5's token-absence literal; anything else exits 2 with one fixed line that never echoes the command. It
+  allows nothing by itself. The hook runs outside the sandbox with the CLI's environment, so the
+  decision lives in the pure leaf `ci/internal/shellgate` (bytes, encoding/json and strings alone,
+  `audit-shellgate`), which also holds the wrapper's path, the token-absence command and the strict JSON
+  object reader the library's preflight and judgement share; the gate imports neither the library nor the
+  launcher (`audit-gate`: io, os and the leaf, no `syscall`, `os/exec` or `net`), and
+  `test/architecture` holds its whole build to no process starter, network package, launcher or library.
+  The forbidigo group `audit-gate-env` refuses every environment read, home, config, cache or temp lookup,
+  process start and file or directory call in it (create, open, read, write, list, stat, link, change of
+  mode, owner, times or size, copy, remove); `os.Stdin`, `os.Stderr` and `os.Exit`, which it uses, stay
+  allowed.
   `ci/auditpublish/internal/publish` is the scheduled audit's model-free publish core (PRD #175, ADR 0040,
   "The publish program's core"): it validates the model's result fail-closed, places each finding public
   or private, fingerprints it, escapes every model-written text, renders the report and the fixed

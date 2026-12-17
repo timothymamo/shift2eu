@@ -36,6 +36,13 @@
 // Refuse) the core, the GitHub side and the entry point mark their refusals
 // with (issue #640).
 //
+// CheckToolRules binds a finding's tool rule to the tool's own output the
+// checks job kept (ToolOutputs, issue #1044): zizmor's and actionlint's hits
+// per file, scorecard's scored checks, the advisories govulncheck, osv-scanner
+// and trivy reported and their own aliases, and gitleaks' rules per commit and
+// file, each tool's id folded as the skill folds it. Its pairs stay inside it,
+// and its refusal names the finding's field path alone.
+//
 // The package opens no file and no connection, reads no environment variable
 // and no clock, and starts no process: ci/auditpublish, its entry point, reads
 // the result, the merged reports, the run's variables and the fingerprint key,

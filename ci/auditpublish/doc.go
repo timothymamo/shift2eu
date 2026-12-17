@@ -5,21 +5,27 @@
 //
 //   - artifacts -job model|publish -gh <path> -tmp <dir>: lists the run's
 //     artifacts and fails unless they are exactly the ones the job expects;
-//     then writes the artifact the job downloads, its name, ID and digest, to
-//     <dir>/artifact.json (O_EXCL, mode 0600; a path that exists is outcome
-//     9), which the workflow's download step binds to. A refusal writes
-//     nothing.
-//   - image -result <path> -gh <path> -tmp <dir>: on a read-only client with
+//     then writes the artifacts the job downloads, in its download order, as
+//     a JSON array of their names, IDs and digests, to <dir>/artifact.json
+//     (O_EXCL, mode 0600; a path that exists is outcome 9), which the
+//     workflow's download step binds to. A refusal writes nothing.
+//   - image -result <path> -tools <dir> -gh <path> -tmp <dir>: on a read-only client with
 //     the job's token, checks that the result's tag is the repository's latest
 //     release and that its image digest has the release workflow's provenance
 //     attestation.
-//   - publish -result <path> -reports <dir> -gh <path> -gitleaks <path> -tmp
-//     <dir>: files each private finding's draft advisory, the report's pull
+//   - publish -result <path> -reports <dir> -tools <dir> -gh <path> -gitleaks
+//     <path> -tmp <dir>: files each private finding's draft advisory, the report's pull
 //     request and the issues of the previous report's open public findings,
 //     every text scanned before the first write. A creation GitHub refuses
 //     as the run's first advisory write publishes the report as not filed
 //     and ends with outcome 5; one refused after an earlier advisory write
-//     ends with outcome 8, before the report.
+//     ends with outcome 8, before the report. image and publish also require
+//     -tools <dir>, the decrypted checks-publish archive (decision B0a):
+//     every tool rule of the result must be one its tool's own output there
+//     reports for its file, commit or check (publish.CheckToolRules, issue
+//     #1044), checked by image before its first gh call and by publish again
+//     after reading the result, before any GitHub call; a refused rule is
+//     result refused (exit 3), named in fixed words.
 //   - staleness -workflow <path> -state <path> -runs <path> -added <path>
 //     -shallow <path>: the release-tag and dispatch skills' check that the
 //     audit's schedule still runs (PRD #175 milestone 3, ADR 0040). It reads

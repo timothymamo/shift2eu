@@ -1,6 +1,13 @@
 package architecture_test
 
 import (
+	"archive/tar"
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -62,6 +69,12 @@ var auditEncryptSteps = []auditEncryptStep{
 		name:      "model-result",
 		job:       "model",
 		head:      `      - name: Encrypt the audit's result to the publish key`,
+		recipient: `${AUDIT_PUBLISH_PUBLIC_KEY}`,
+	},
+	{
+		name:      "checks-publish",
+		job:       "checks",
+		head:      `      - name: Encrypt the tool outputs to the publish key`,
 		recipient: `${AUDIT_PUBLISH_PUBLIC_KEY}`,
 	},
 }
@@ -753,39 +766,51 @@ func TestScheduledSecurityAuditWorkflowDecryptsTheModelResultWithTheInstalledAge
 
 	lines := strings.Split(string(readRepositoryFile(t, auditWorkflow)), "\n")
 
-	start := auditStepStart(lines, `      - name: Decrypt the model's result`)
-	if start < 0 {
-		t.Fatalf("%s holds no publish job decrypt step: the step is the one this case reads", auditWorkflow)
-	}
+	for _, tc := range []struct {
+		name string
+		head string
+	}{
+		{name: "the model's result", head: `      - name: Decrypt the model's result`},
+		{name: "the tool outputs", head: `      - name: Decrypt the tool outputs`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 
-	step := lines[start+1 : auditStepEnd(lines, start)]
+			start := auditStepStart(lines, tc.head)
+			if start < 0 {
+				t.Fatalf("%s holds no publish job decrypt step named %q: the step is the one this case reads", auditWorkflow, tc.name)
+			}
 
-	var decrypts []string
+			step := lines[start+1 : auditStepEnd(lines, start)]
 
-	for _, line := range step {
-		trimmed := strings.TrimSpace(line)
+			var decrypts []string
 
-		if strings.HasPrefix(trimmed, "#") || !strings.Contains(trimmed, "--decrypt") {
-			continue
-		}
+			for _, line := range step {
+				trimmed := strings.TrimSpace(line)
 
-		decrypts = append(decrypts, trimmed)
-	}
+				if strings.HasPrefix(trimmed, "#") || !strings.Contains(trimmed, "--decrypt") {
+					continue
+				}
 
-	if len(decrypts) != 1 {
-		t.Fatalf("%s's publish job holds %d lines that decrypt in its decrypt step (%q), want the one age command that decrypts the model's result", auditWorkflow, len(decrypts), decrypts)
-	}
+				decrypts = append(decrypts, trimmed)
+			}
 
-	// The command word: the first word after the last pipe, which is where the
-	// private key on stdin comes from. A bare name is resolved through PATH and
-	// is refused, as is a variable the step does not set.
-	command := decrypts[0]
-	piped := command[strings.LastIndex(command, "|")+1:]
-	word := strings.Trim(strings.Fields(piped)[0], `"'`)
+			if len(decrypts) != 1 {
+				t.Fatalf("%s's publish job holds %d lines that decrypt in its %s step (%q), want the one age command that decrypts %s", auditWorkflow, len(decrypts), tc.name, decrypts, tc.name)
+			}
 
-	if word != auditInstalledAge && !strings.HasPrefix(word, "/") {
-		t.Errorf("%s's publish job decrypts with %q, whose command word is %q: want age by its absolute path, %q, the binary the install step downloaded and checked against its pin, never a bare age the step's shell resolves through PATH (ADR 0040, issues #615, #614)",
-			auditWorkflow, command, word, auditInstalledAge)
+			// The command word: the first word after the last pipe, which is where the
+			// private key on stdin comes from. A bare name is resolved through PATH and
+			// is refused, as is a variable the step does not set.
+			command := decrypts[0]
+			piped := command[strings.LastIndex(command, "|")+1:]
+			word := strings.Trim(strings.Fields(piped)[0], `"'`)
+
+			if word != auditInstalledAge && !strings.HasPrefix(word, "/") {
+				t.Errorf("%s's publish job decrypts with %q, whose command word is %q: want age by its absolute path, %q, the binary the install step downloaded and checked against its pin, never a bare age the step's shell resolves through PATH (ADR 0040, issues #615, #614)",
+					auditWorkflow, command, word, auditInstalledAge)
+			}
+		})
 	}
 }
 
@@ -795,6 +820,7 @@ func TestScheduledSecurityAuditWorkflowDecryptsTheModelResultWithTheInstalledAge
 var auditPublishPathFlags = map[string]bool{
 	"-result":   true,
 	"-reports":  true,
+	"-tools":    true,
 	"-gh":       true,
 	"-gitleaks": true,
 	"-tmp":      true,
@@ -998,4 +1024,774 @@ func cleanPathTail(tail string) bool {
 	}
 
 	return true
+}
+
+// auditToolOutputPaths are the only files the checks-publish archive carries:
+// the tool outputs the publish program binds a tool rule id to (issue #1044,
+// decision B0a).
+var auditToolOutputPaths = []string{
+	"workflows/zizmor.json",
+	"workflows/actionlint.json",
+	"scorecard/scorecard.json",
+	"govulncheck/module.json",
+	"osv-scanner/scan.json",
+	"binary-vulnerabilities/*.json",
+	"image-scan/image.json",
+	"image-scan/sbom.json",
+	"gitleaks/history.json",
+}
+
+// TestScheduledSecurityAuditWorkflowChecksPublishHoldsOnlyToolOutputs pins
+// decision B0a's checks job side: a second archive, checks-publish.age,
+// encrypts to vars.AUDIT_PUBLISH_PUBLIC_KEY a tarball holding ONLY the tool
+// outputs, and uploads it as checks-publish. The model job stays out of the
+// evidence chain, so the publish job decrypts the tool outputs the checks job
+// produced.
+func TestScheduledSecurityAuditWorkflowChecksPublishHoldsOnlyToolOutputs(t *testing.T) {
+	t.Parallel()
+
+	lines := auditCodeLines(auditJobLines(t, "checks"))
+
+	encryptHead := "      - name: Encrypt the tool outputs to the publish key"
+	start := auditStepStart(lines, encryptHead)
+	if start < 0 {
+		t.Fatalf("%s's checks job holds no %q step: the checks job encrypts the tool outputs to the publish key (issue #1044, decision B0a)", auditWorkflow, strings.TrimPrefix(encryptHead, "      - name: "))
+	}
+
+	step := lines[start+1 : auditStepEnd(lines, start)]
+	joined := strings.Join(step, "\n")
+
+	if !strings.Contains(joined, "AUDIT_PUBLISH_PUBLIC_KEY: ${{ vars.AUDIT_PUBLISH_PUBLIC_KEY }}") {
+		t.Errorf("%s's %q step reads no AUDIT_PUBLISH_PUBLIC_KEY from vars: want the publish key's public half in its step-level env:, so only the publish job decrypts the tool outputs (issue #1044, decision B0a)", auditWorkflow, strings.TrimPrefix(encryptHead, "      - name: "))
+	}
+
+	const tarStart = `(cd "${results}" && tar --ignore-failed-read -cf "${RUNNER_TEMP}/checks-publish.tar" \`
+
+	var files []string
+
+	collecting := false
+
+	for _, line := range step {
+		trimmed := strings.TrimSpace(line)
+
+		if !collecting {
+			if trimmed == tarStart {
+				collecting = true
+			}
+
+			continue
+		}
+
+		if strings.HasSuffix(trimmed, "\\") {
+			files = append(files, strings.TrimSpace(strings.TrimSuffix(trimmed, "\\")))
+
+			continue
+		}
+
+		if !strings.HasSuffix(trimmed, ")") {
+			t.Errorf("%s's checks-publish tar line ends %q, want its subshell closed with ): the tar runs inside ${results} so bash expands binary-vulnerabilities/*.json there (issue #1044)", auditWorkflow, trimmed)
+
+			break
+		}
+
+		files = append(files, strings.TrimSuffix(trimmed, ")"))
+
+		break
+	}
+
+	if !collecting {
+		t.Fatalf("%s's checks job's %q step holds no tar line %q: the tar runs in a subshell inside ${results} so the binary-vulnerabilities/*.json glob expands there (issue #1044)", auditWorkflow, strings.TrimPrefix(encryptHead, "      - name: "), tarStart)
+	}
+
+	if !slices.Equal(files, auditToolOutputPaths) {
+		t.Errorf("%s's checks-publish tarball holds %q, want exactly the tool outputs %q: the archive carries ONLY the tool outputs, never the rest of the checks' results (issue #1044, decision B0a)", auditWorkflow, files, auditToolOutputPaths)
+	}
+
+	ageLine := `"${RUNNER_TEMP}/bin/age" --encrypt --recipient "${AUDIT_PUBLISH_PUBLIC_KEY}" --output "${RUNNER_TEMP}/checks-publish.age" "${RUNNER_TEMP}/checks-publish.tar"`
+	if !strings.Contains(joined, ageLine) {
+		t.Errorf("%s's checks job holds no %q line: want the installed age encrypting the tool outputs' tarball to the publish key as checks-publish.age (issue #1044, decision B0a)", auditWorkflow, ageLine)
+	}
+
+	uploadHead := "      - name: Upload the tool outputs' ciphertext"
+	uploadStart := auditStepStart(lines, uploadHead)
+	if uploadStart < 0 {
+		t.Fatalf("%s's checks job holds no %q step: the checks job uploads the tool outputs' ciphertext as checks-publish (issue #1044, decision B0a)", auditWorkflow, strings.TrimPrefix(uploadHead, "      - name: "))
+	}
+
+	upload := strings.Join(lines[uploadStart+1:auditStepEnd(lines, uploadStart)], "\n")
+
+	for _, want := range []string{
+		"name: checks-publish",
+		"path: ${{ runner.temp }}/checks-publish.age",
+		"retention-days: 1",
+		"if-no-files-found: error",
+	} {
+		if !strings.Contains(upload, want) {
+			t.Errorf("%s's %q step holds no %q line: the checks-publish artifact is the ciphertext alone, kept one day (issue #1044, decision B0a)", auditWorkflow, strings.TrimPrefix(uploadHead, "      - name: "), want)
+		}
+	}
+}
+
+// TestScheduledSecurityAuditWorkflowChecksPublishTarIgnoresMissingToolOutputs
+// pins decision B7: a tool output a run could not produce is absent from the
+// results directory, and the checks-publish tar line still exits 0 and archives
+// the tool outputs that are present, so a missing output refuses only the
+// findings that need it and never the whole audit.
+func TestScheduledSecurityAuditWorkflowChecksPublishTarIgnoresMissingToolOutputs(t *testing.T) {
+	t.Parallel()
+
+	tarVersion := exec.CommandContext(t.Context(), "tar", "--version")
+	tarVersion.Env = auditMinimalEnv("")
+
+	version, err := tarVersion.CombinedOutput()
+	if err != nil || !strings.Contains(string(version), "GNU tar") {
+		t.Skipf("GNU tar is not available: tar --version = %q, %v", version, err)
+	}
+
+	lines := strings.Split(string(readRepositoryFile(t, auditWorkflow)), "\n")
+	encryptHead := "      - name: Encrypt the tool outputs to the publish key"
+	start := auditStepStart(lines, encryptHead)
+	if start < 0 {
+		t.Fatalf("%s's checks job holds no %q step", auditWorkflow, strings.TrimPrefix(encryptHead, "      - name: "))
+	}
+
+	step := lines[start+1 : auditStepEnd(lines, start)]
+
+	const tarStart = `(cd "${results}" && tar --ignore-failed-read -cf "${RUNNER_TEMP}/checks-publish.tar" \`
+
+	var tarLines []string
+
+	collecting := false
+
+	for _, line := range step {
+		trimmed := strings.TrimSpace(line)
+
+		if !collecting {
+			if trimmed == tarStart {
+				collecting = true
+				tarLines = append(tarLines, trimmed)
+
+				if !strings.HasSuffix(trimmed, "\\") {
+					break
+				}
+			}
+
+			continue
+		}
+
+		tarLines = append(tarLines, trimmed)
+
+		if !strings.HasSuffix(trimmed, "\\") {
+			break
+		}
+	}
+
+	if len(tarLines) == 0 {
+		t.Fatalf("%s's %q step holds no tar line %q: the tar runs in a subshell inside ${results} so the binary-vulnerabilities/*.json glob expands there (issue #1044)", auditWorkflow, strings.TrimPrefix(encryptHead, "      - name: "), tarStart)
+	}
+
+	script := "set -euo pipefail\nresults=\"${RUNNER_TEMP}/results\"\n" + strings.Join(tarLines, "\n") + "\n"
+
+	cases := []struct {
+		name        string
+		present     []string
+		binaryScans []string
+	}{
+		{
+			name: "the present tool outputs and two binary scans",
+			present: []string{
+				"workflows/zizmor.json",
+				"workflows/actionlint.json",
+				"scorecard/scorecard.json",
+				"govulncheck/module.json",
+				"binary-vulnerabilities/a.json",
+				"binary-vulnerabilities/b.json",
+				"gitleaks/history.json",
+			},
+			binaryScans: []string{"binary-vulnerabilities/a.json", "binary-vulnerabilities/b.json"},
+		},
+		{
+			name: "all tool outputs missing and no binary-vulnerabilities directory",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			resultDir := t.TempDir()
+			results := filepath.Join(resultDir, "results")
+
+			if err := os.MkdirAll(results, 0o750); err != nil {
+				t.Fatalf("create %s: %v", results, err)
+			}
+
+			for _, rel := range tc.present {
+				path := filepath.Join(results, filepath.FromSlash(rel))
+				if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+					t.Fatalf("create %s: %v", filepath.Dir(path), err)
+				}
+
+				if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
+					t.Fatalf("write %s: %v", path, err)
+				}
+			}
+
+			cmd := exec.CommandContext(t.Context(), "bash", "-c", script)
+			cmd.Dir = t.TempDir()
+			cmd.Env = auditMinimalEnv(resultDir)
+
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("the checks-publish tar line failed: %v\n%s", err, out)
+			}
+
+			archive := filepath.Join(resultDir, "checks-publish.tar")
+			listCmd := exec.CommandContext(t.Context(), "tar", "-tf", archive)
+			listCmd.Env = auditMinimalEnv("")
+
+			list, err := listCmd.Output()
+			if err != nil {
+				t.Fatalf("list %s: %v", archive, err)
+			}
+
+			got := strings.Fields(string(list))
+			slices.Sort(got)
+
+			want := slices.Clone(tc.present)
+			slices.Sort(want)
+
+			if !slices.Equal(got, want) {
+				t.Errorf("the checks-publish archive holds %q, want exactly the present tool outputs %q: a missing output is a warning only and the binary-vulnerabilities glob expands inside the results directory (issue #1044, decisions B0a and B7)", got, want)
+			}
+
+			for _, rel := range tc.binaryScans {
+				if !slices.Contains(got, rel) {
+					t.Errorf("the checks-publish archive lacks %q (%q): bash expands binary-vulnerabilities/*.json inside the results directory, so both binary scans reach the archive (issue #1044)", rel, got)
+				}
+			}
+		})
+	}
+}
+
+// TestScheduledSecurityAuditWorkflowPublishJobDecryptsAndUsesTheToolOutputs
+// pins decision B0a's publish job side: the artifact listing's checks-publish
+// entry is downloaded bound to its ID and digest as model-result is, decrypted
+// under RUNNER_TEMP, and passed as -tools to both the image and the publish
+// runs; and the image step's tool check runs before the App's write token is
+// minted.
+func TestScheduledSecurityAuditWorkflowPublishJobDecryptsAndUsesTheToolOutputs(t *testing.T) {
+	t.Parallel()
+
+	document := string(readRepositoryFile(t, auditWorkflow))
+	raw := strings.Split(document, "\n")
+	lines := auditCodeLines(auditJobLines(t, "publish"))
+	joined := strings.Join(lines, "\n")
+
+	for _, name := range []string{"model-result", "checks-publish"} {
+		for _, want := range []string{
+			fmt.Sprintf(`id="$(jq -er '.[] | select(.name == "%s") | .id' "${artifact}")"`, name),
+			fmt.Sprintf(`digest="$(jq -er '.[] | select(.name == "%s") | .digest' "${artifact}")"`, name),
+			fmt.Sprintf(`gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip" > "${RUNNER_TEMP}/%s.zip"`, name),
+			fmt.Sprintf(`echo "${digest#sha256:}  ${RUNNER_TEMP}/%s.zip" | sha256sum --check --strict -`, name),
+			fmt.Sprintf(`mkdir "${RUNNER_TEMP}/%s"`, name),
+			fmt.Sprintf(`unzip -q "${RUNNER_TEMP}/%s.zip" -d "${RUNNER_TEMP}/%s"`, name, name),
+			fmt.Sprintf(`if [ "$(ls -A "${RUNNER_TEMP}/%s")" != %s.age ]; then`, name, name),
+		} {
+			if !strings.Contains(joined, want) {
+				t.Errorf("%s's publish job holds no %q line: it downloads %s from the checked artifact.json's own ID and digest, checks its sha256, and unpacks its one ciphertext (issue #1044, decision B0a)", auditWorkflow, want, name)
+			}
+		}
+	}
+
+	decryptHead := "      - name: Decrypt the tool outputs"
+
+	decryptStart := auditStepStart(lines, decryptHead)
+	if decryptStart < 0 {
+		t.Fatalf("%s's publish job holds no %q step: the publish job decrypts the checks-publish archive under RUNNER_TEMP (issue #1044, decision B0a)", auditWorkflow, strings.TrimPrefix(decryptHead, "      - name: "))
+	}
+
+	decryptLines := lines[decryptStart+1 : auditStepEnd(lines, decryptStart)]
+	decrypt := strings.Join(decryptLines, "\n")
+
+	if !slices.Contains(decryptLines, "        timeout-minutes: 2") {
+		t.Errorf("%s's %q step holds no \"timeout-minutes: 2\" line: want 2 minutes so the publish job's steps, with its 5 minutes of set-up and post steps, leave 3 minutes of slack under its 90 (issue #1044)", auditWorkflow, strings.TrimPrefix(decryptHead, "      - name: "))
+	}
+
+	for _, want := range []string{
+		`${RUNNER_TEMP}/bin/age`,
+		`--decrypt --identity - --output "${RUNNER_TEMP}/tools.tar" "${RUNNER_TEMP}/checks-publish/checks-publish.age"`,
+		`tar -tvf "${RUNNER_TEMP}/tools.tar" > "${RUNNER_TEMP}/tools.types"`,
+		`tar -tf "${RUNNER_TEMP}/tools.tar" > "${RUNNER_TEMP}/tools.names"`,
+		`types=0`,
+		`grep -v '^-' "${RUNNER_TEMP}/tools.types" > /dev/null || types=$?`,
+		`[ "${types}" -le 1 ] || exit 1`,
+		`names=0`,
+		`grep -Ev '^(workflows/(zizmor|actionlint)\.json|scorecard/scorecard\.json|govulncheck/module\.json|osv-scanner/scan\.json|binary-vulnerabilities/[^/]+\.json|image-scan/(image|sbom)\.json|gitleaks/history\.json)$' "${RUNNER_TEMP}/tools.names" > /dev/null || names=$?`,
+		`[ "${names}" -le 1 ] || exit 1`,
+		`if [ "${types}" -eq 0 ] || [ "${names}" -eq 0 ]; then`,
+		`echo "::error title=Audit publish::the tool outputs hold an entry outside the nine tool outputs or one that is no regular file: see runbook step 11"`,
+		`mkdir "${RUNNER_TEMP}/tools"`,
+		`tar -C "${RUNNER_TEMP}/tools" --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/tools.tar"`,
+		`rm -f "${RUNNER_TEMP}/tools.tar" "${RUNNER_TEMP}/tools.types" "${RUNNER_TEMP}/tools.names"`,
+	} {
+		if !strings.Contains(decrypt, want) {
+			t.Errorf("%s's %q step holds no %q line: the tool outputs are decrypted under RUNNER_TEMP, validated (regular files only, one of the nine tool outputs or binary-vulnerabilities/<name>.json, no .., no absolute path) and unpacked into ${RUNNER_TEMP}/tools (issue #1044, decision B0a)", auditWorkflow, strings.TrimPrefix(decryptHead, "      - name: "), want)
+		}
+	}
+
+	for _, pair := range [][2]string{
+		{`tar -tvf "${RUNNER_TEMP}/tools.tar"`, `tar -C "${RUNNER_TEMP}/tools" --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/tools.tar"`},
+		{`tar -tf "${RUNNER_TEMP}/tools.tar"`, `tar -C "${RUNNER_TEMP}/tools" --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/tools.tar"`},
+		{`grep -Ev '`, `tar -C "${RUNNER_TEMP}/tools" --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/tools.tar"`},
+	} {
+		before := strings.Index(decrypt, pair[0])
+		after := strings.Index(decrypt, pair[1])
+		if before < 0 || after < 0 || before > after {
+			t.Errorf("%s's %q step has %q at %d and %q at %d: want the archive's members validated before it is unpacked (issue #1044, decision B0a)", auditWorkflow, strings.TrimPrefix(decryptHead, "      - name: "), pair[0], before, pair[1], after)
+		}
+	}
+
+	for _, inv := range auditPublishInvocations(document) {
+		if inv.sub != "image" && inv.sub != "publish" {
+			continue
+		}
+
+		tools := ""
+
+		for i := 0; i+1 < len(inv.words); i += 2 {
+			if inv.words[i] == "-tools" {
+				tools = inv.words[i+1]
+			}
+		}
+
+		if tools != `"${RUNNER_TEMP}/tools"` {
+			t.Errorf("%s line %d: the %s subcommand's -tools is %q, want %q: both the image and the publish runs read the decrypted tool outputs (issue #1044, decision B0a)\n  %s",
+				auditWorkflow, inv.line, inv.sub, tools, `"${RUNNER_TEMP}/tools"`, inv.source)
+		}
+	}
+
+	decryptRawStart := auditStepStart(raw, decryptHead)
+	imageStart := auditStepStart(raw, "      - name: Check the image digest and its release")
+	appStart := auditStepStart(raw, "      - name: Mint the audit App's token")
+
+	if imageStart < 0 {
+		t.Fatalf("%s's publish job holds no image check step: it runs the image subcommand with -tools before the App's write token is minted (issue #1044, decision B8)", auditWorkflow)
+	}
+
+	if appStart < 0 {
+		t.Fatalf("%s's publish job holds no App token step: it mints the audit App's token after the tool check (issue #1044, decision B8)", auditWorkflow)
+	}
+
+	if decryptRawStart >= imageStart || imageStart >= appStart {
+		t.Errorf("%s's publish job orders its tool steps as Decrypt the tool outputs at line %d, the image check at line %d and the App token at line %d, want the decrypt before the image check and the image check before the App's token: a result the tool outputs refuse has no write token minted (issue #1044, decision B8)",
+			auditWorkflow, decryptRawStart+1, imageStart+1, appStart+1)
+	}
+}
+
+// auditMinimalEnv returns the environment the bash and tar commands of the
+// decrypt checks run with: PATH to find the tools, a C locale for their output
+// and RUNNER_TEMP when the script reads it. Nothing else from the test process
+// reaches a script whose lines come from the workflow and whose output is
+// printed on failure.
+func auditMinimalEnv(runnerTemp string) []string {
+	env := []string{
+		"PATH=" + os.Getenv("PATH"),
+		"LC_ALL=C",
+	}
+
+	if runnerTemp != "" {
+		env = append(env, "RUNNER_TEMP="+runnerTemp)
+	}
+
+	return env
+}
+
+// auditSkipWithoutGNUTarAndGNUGrep skips the calling test when the tar or grep
+// on PATH is not GNU: the decrypt steps' member checks depend on GNU tar's
+// -tvf type column and on GNU grep's exit 2 for an unreadable operand, so
+// another implementation proves nothing about them.
+func auditSkipWithoutGNUTarAndGNUGrep(t *testing.T) {
+	t.Helper()
+
+	tarVersion := exec.CommandContext(t.Context(), "tar", "--version")
+	tarVersion.Env = auditMinimalEnv("")
+
+	version, err := tarVersion.CombinedOutput()
+	if err != nil || !strings.Contains(string(version), "GNU tar") {
+		t.Skipf("GNU tar is not available: tar --version = %q, %v", version, err)
+	}
+
+	grepVersion := exec.CommandContext(t.Context(), "grep", "--version")
+	grepVersion.Env = auditMinimalEnv("")
+
+	version, err = grepVersion.CombinedOutput()
+	if err != nil || !strings.Contains(string(version), "GNU grep") {
+		t.Skipf("GNU grep is not available: grep --version = %q, %v", version, err)
+	}
+}
+
+// auditDecryptCheckLines returns the shipped decrypt step's check lines, from
+// its first tar listing line through the fi of the ::error check, with the
+// step's run indentation removed. The age decrypt and the sudo lines are
+// outside the block; the caller supplies the archive they would have made.
+func auditDecryptCheckLines(t *testing.T, head, listing string) []string {
+	t.Helper()
+
+	lines := strings.Split(string(readRepositoryFile(t, auditWorkflow)), "\n")
+	start := auditStepStart(lines, head)
+	if start < 0 {
+		t.Fatalf("%s holds no %q step: the step is the one this check runs", auditWorkflow, strings.TrimPrefix(head, "      - name: "))
+	}
+
+	step := lines[start+1 : auditStepEnd(lines, start)]
+
+	const indent = "          "
+
+	var out []string
+
+	found := false
+
+	for _, line := range step {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+
+		if !found {
+			if trimmed != listing {
+				continue
+			}
+
+			found = true
+		}
+
+		if !strings.HasPrefix(line, indent) {
+			t.Fatalf("%s's %q step holds %q outside its run body's indentation: the check lines run from the step's own script", auditWorkflow, strings.TrimPrefix(head, "      - name: "), line)
+		}
+
+		text := line[len(indent):]
+		out = append(out, text)
+
+		if text == "fi" {
+			return out
+		}
+	}
+
+	if !found {
+		t.Fatalf("%s's %q step holds no %q line: the check lines start at the archive's tar listing", auditWorkflow, strings.TrimPrefix(head, "      - name: "), listing)
+	}
+
+	t.Fatalf("%s's %q step holds no fi closing its ::error check: the check block ends at its fi", auditWorkflow, strings.TrimPrefix(head, "      - name: "))
+
+	return nil
+}
+
+// auditTarMember is one member of a forged archive: a regular file, a
+// directory, or a link. typeflag 0 means a regular file.
+type auditTarMember struct {
+	name     string
+	typeflag byte
+	linkname string
+	content  string
+}
+
+// auditForgeTar writes a GNU-format tar archive holding members to path with
+// Go's archive/tar: the decrypt checks' test bytes are built, never taken from
+// a real run.
+func auditForgeTar(t *testing.T, path string, members []auditTarMember) {
+	t.Helper()
+
+	var buf bytes.Buffer
+
+	tw := tar.NewWriter(&buf)
+
+	for _, m := range members {
+		typeflag := m.typeflag
+		if typeflag == 0 {
+			typeflag = tar.TypeReg
+		}
+
+		hdr := &tar.Header{
+			Name:     m.name,
+			Mode:     0o644,
+			Typeflag: typeflag,
+			Linkname: m.linkname,
+			Format:   tar.FormatGNU,
+		}
+
+		switch typeflag {
+		case tar.TypeDir:
+			hdr.Mode = 0o755
+		case tar.TypeReg:
+			hdr.Size = int64(len(m.content))
+		}
+
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatalf("write the header of archive member %q: %v", m.name, err)
+		}
+
+		if typeflag == tar.TypeReg {
+			if _, err := tw.Write([]byte(m.content)); err != nil {
+				t.Fatalf("write the content of archive member %q: %v", m.name, err)
+			}
+		}
+	}
+
+	if err := tw.Close(); err != nil {
+		t.Fatalf("close the forged archive %s: %v", path, err)
+	}
+
+	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+		t.Fatalf("write the forged archive %s: %v", path, err)
+	}
+}
+
+// auditRunCheckScript runs script with bash from a working directory other
+// than RUNNER_TEMP, with RUNNER_TEMP set to runnerTemp, and returns its exit
+// code and combined output.
+func auditRunCheckScript(t *testing.T, script, runnerTemp string) (int, string) {
+	t.Helper()
+
+	cmd := exec.CommandContext(t.Context(), "bash", "-c", script)
+	cmd.Dir = t.TempDir()
+	cmd.Env = auditMinimalEnv(runnerTemp)
+
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return 0, string(out)
+	}
+
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		t.Fatalf("run the check script: %v\n%s", err, out)
+	}
+
+	return exitErr.ExitCode(), string(out)
+}
+
+// TestScheduledSecurityAuditWorkflowChecksTheToolOutputsMembers runs the
+// shipped publish job's decrypt member check over forged archives (issue
+// #1044): regular tool outputs pass, an empty archive passes, and a directory,
+// symlink, hard link, escaping name or unknown name each fail with the ::error
+// line before anything is unpacked. An unreadable type listing fails without
+// the ::error line: a grep error is a tool error, never "no bad member".
+func TestScheduledSecurityAuditWorkflowChecksTheToolOutputsMembers(t *testing.T) {
+	t.Parallel()
+
+	auditSkipWithoutGNUTarAndGNUGrep(t)
+
+	const (
+		heading     = "      - name: Decrypt the tool outputs"
+		typeListing = `tar -tvf "${RUNNER_TEMP}/tools.tar" > "${RUNNER_TEMP}/tools.types"`
+		errorLine   = `::error title=Audit publish::the tool outputs hold an entry outside the nine tool outputs or one that is no regular file: see runbook step 11`
+	)
+
+	checkLines := auditDecryptCheckLines(t, heading, typeListing)
+
+	regular := []auditTarMember{
+		{name: "workflows/zizmor.json", content: "{}\n"},
+		{name: "image-scan/image.json", content: "{}\n"},
+		{name: "binary-vulnerabilities/a.json", content: "{}\n"},
+	}
+
+	cases := []struct {
+		name              string
+		members           []auditTarMember
+		unreadableListing bool
+		wantExit          int
+		wantError         string
+	}{
+		{name: "regular tool files", members: regular, wantExit: 0},
+		{name: "an empty archive", wantExit: 0},
+		{name: "a directory member", members: []auditTarMember{regular[0], {name: "workflows/", typeflag: tar.TypeDir}}, wantExit: 1, wantError: errorLine},
+		{name: "a symlink member", members: []auditTarMember{regular[0], {name: "gitleaks/history.json", typeflag: tar.TypeSymlink, linkname: "/etc/passwd"}}, wantExit: 1, wantError: errorLine},
+		{name: "a hard link member", members: []auditTarMember{regular[0], {name: "gitleaks/history.json", typeflag: tar.TypeLink, linkname: regular[0].name}}, wantExit: 1, wantError: errorLine},
+		{name: "a member escaping the archive", members: []auditTarMember{{name: "../escape.json", content: "{}\n"}}, wantExit: 1, wantError: errorLine},
+		{name: "a name not in the nine", members: []auditTarMember{{name: "results/extra.json", content: "{}\n"}}, wantExit: 1, wantError: errorLine},
+		{name: "an unreadable type listing", members: regular, unreadableListing: true, wantExit: 1},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			runnerTemp := t.TempDir()
+			auditForgeTar(t, filepath.Join(runnerTemp, "tools.tar"), tc.members)
+
+			lines := slices.Clone(checkLines)
+
+			if tc.unreadableListing {
+				if err := os.Mkdir(filepath.Join(runnerTemp, "tools.types"), 0o700); err != nil {
+					t.Fatalf("create the unreadable listing directory: %v", err)
+				}
+
+				kept := make([]string, 0, len(lines))
+				for _, line := range lines {
+					if line != typeListing {
+						kept = append(kept, line)
+					}
+				}
+
+				lines = kept
+			}
+
+			script := "set -euo pipefail\n" + strings.Join(lines, "\n") + "\n"
+			code, out := auditRunCheckScript(t, script, runnerTemp)
+
+			if code != tc.wantExit {
+				t.Fatalf("the tool outputs' decrypt check exited %d, want %d\n%s", code, tc.wantExit, out)
+			}
+
+			if tc.wantError == "" {
+				if strings.Contains(out, "::error") {
+					t.Errorf("the tool outputs' decrypt check printed an ::error line\n%s", out)
+				}
+
+				return
+			}
+
+			if !strings.Contains(out, tc.wantError) {
+				t.Errorf("the tool outputs' decrypt check printed no %q\n%s", tc.wantError, out)
+			}
+		})
+	}
+}
+
+// TestScheduledSecurityAuditWorkflowPinsTheChecksResultsDecryptCheck pins the
+// model job's decrypt step before root unpacks the archive (issue #1044's
+// re-review): each of the three member checks keeps its own grep status, with
+// no cut or pipe, so a grep error fails the step instead of reading as no bad
+// member, and any bad member prints the step's ::error line.
+func TestScheduledSecurityAuditWorkflowPinsTheChecksResultsDecryptCheck(t *testing.T) {
+	t.Parallel()
+
+	lines := auditCodeLines(auditJobLines(t, "model"))
+
+	heading := "      - name: Decrypt the checks' results into the audit directory"
+
+	start := auditStepStart(lines, heading)
+	if start < 0 {
+		t.Fatalf("%s's model job holds no %q step: the model job decrypts the checks' results before root unpacks them (issue #1044)", auditWorkflow, strings.TrimPrefix(heading, "      - name: "))
+	}
+
+	step := lines[start+1 : auditStepEnd(lines, start)]
+	joined := strings.Join(step, "\n")
+
+	for _, want := range []string{
+		`tar -tvf "${RUNNER_TEMP}/checks.tar" > "${RUNNER_TEMP}/checks.types"`,
+		`tar -tf "${RUNNER_TEMP}/checks.tar" > "${RUNNER_TEMP}/checks.names"`,
+		`types=0`,
+		`grep -v '^[-d]' "${RUNNER_TEMP}/checks.types" > /dev/null || types=$?`,
+		`[ "${types}" -le 1 ] || exit 1`,
+		`paths=0`,
+		`grep -v '^results/' "${RUNNER_TEMP}/checks.names" > /dev/null || paths=$?`,
+		`[ "${paths}" -le 1 ] || exit 1`,
+		`parents=0`,
+		`grep -E '(^|/)\.\.(/|$)' "${RUNNER_TEMP}/checks.names" > /dev/null || parents=$?`,
+		`[ "${parents}" -le 1 ] || exit 1`,
+		`if [ "${types}" -eq 0 ] || [ "${paths}" -eq 0 ] || [ "${parents}" -eq 0 ]; then`,
+		`echo "::error title=Audit model::the checks' results hold an entry outside results/ or one that is no file or directory: see runbook step 11"`,
+		`sudo tar -C /srv/audit/checks --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/checks.tar"`,
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("%s's %q step holds no %q line: the checks' archive's member checks capture each grep status without cut or a pipe, and refuse a bad member before root unpacks it (issue #1044)", auditWorkflow, strings.TrimPrefix(heading, "      - name: "), want)
+		}
+	}
+
+	for _, bad := range []string{
+		`cut -c1 "${RUNNER_TEMP}/checks.types"`,
+		`grep -v '^[-d]$'`,
+	} {
+		if strings.Contains(joined, bad) {
+			t.Errorf("%s's %q step holds %q: a cut in a pipe turns a failing cut into grep's status and a grep error into no bad member; the type leg is grep -v '^[-d]' without cut or a pipe (issue #1044)", auditWorkflow, strings.TrimPrefix(heading, "      - name: "), bad)
+		}
+	}
+}
+
+// TestScheduledSecurityAuditWorkflowChecksTheChecksResultsMembers runs the
+// shipped model job's decrypt check lines over forged archives (issue #1044's
+// re-review): directories and regular files under results/ pass, an empty
+// archive passes, and a symlink, hard link, a name outside results/ or a path
+// holding a .. element each fail with the ::error line. An unreadable type
+// listing fails without the ::error line, since a grep error is a tool error,
+// never no bad member, and this archive is unpacked as root.
+func TestScheduledSecurityAuditWorkflowChecksTheChecksResultsMembers(t *testing.T) {
+	t.Parallel()
+
+	auditSkipWithoutGNUTarAndGNUGrep(t)
+
+	const (
+		heading     = "      - name: Decrypt the checks' results into the audit directory"
+		typeListing = `tar -tvf "${RUNNER_TEMP}/checks.tar" > "${RUNNER_TEMP}/checks.types"`
+		errorLine   = `::error title=Audit model::the checks' results hold an entry outside results/ or one that is no file or directory: see runbook step 11`
+	)
+
+	checkLines := auditDecryptCheckLines(t, heading, typeListing)
+
+	regular := []auditTarMember{
+		{name: "results/report.md", content: "# audit\n"},
+		{name: "results/checks.json", content: "{}\n"},
+	}
+
+	cases := []struct {
+		name              string
+		members           []auditTarMember
+		unreadableListing bool
+		wantExit          int
+		wantError         string
+	}{
+		{name: "regular files under results", members: regular, wantExit: 0},
+		{name: "a directory under results", members: []auditTarMember{regular[0], {name: "results/sub/", typeflag: tar.TypeDir}}, wantExit: 0},
+		{name: "an empty archive", wantExit: 0},
+		{name: "a symlink member", members: []auditTarMember{regular[0], {name: "results/link", typeflag: tar.TypeSymlink, linkname: "/etc/passwd"}}, wantExit: 1, wantError: errorLine},
+		{name: "a hard link member", members: []auditTarMember{regular[0], {name: "results/hard", typeflag: tar.TypeLink, linkname: regular[0].name}}, wantExit: 1, wantError: errorLine},
+		{name: "a name outside results", members: []auditTarMember{{name: "outside.json", content: "{}\n"}}, wantExit: 1, wantError: errorLine},
+		{name: "a path with a .. element", members: []auditTarMember{{name: "results/../escape.json", content: "{}\n"}}, wantExit: 1, wantError: errorLine},
+		{name: "an unreadable type listing", members: regular, unreadableListing: true, wantExit: 1},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			runnerTemp := t.TempDir()
+			auditForgeTar(t, filepath.Join(runnerTemp, "checks.tar"), tc.members)
+
+			lines := slices.Clone(checkLines)
+
+			if tc.unreadableListing {
+				if err := os.Mkdir(filepath.Join(runnerTemp, "checks.types"), 0o700); err != nil {
+					t.Fatalf("create the unreadable listing directory: %v", err)
+				}
+
+				kept := make([]string, 0, len(lines))
+				for _, line := range lines {
+					if line != typeListing {
+						kept = append(kept, line)
+					}
+				}
+
+				lines = kept
+			}
+
+			script := "set -euo pipefail\n" + strings.Join(lines, "\n") + "\n"
+			code, out := auditRunCheckScript(t, script, runnerTemp)
+
+			if code != tc.wantExit {
+				t.Fatalf("the checks' results decrypt check exited %d, want %d\n%s", code, tc.wantExit, out)
+			}
+
+			if tc.wantError == "" {
+				if strings.Contains(out, "::error") {
+					t.Errorf("the checks' results decrypt check printed an ::error line\n%s", out)
+				}
+
+				return
+			}
+
+			if !strings.Contains(out, tc.wantError) {
+				t.Errorf("the checks' results decrypt check printed no %q\n%s", tc.wantError, out)
+			}
+		})
+	}
 }

@@ -1786,9 +1786,11 @@ linters:
         # The scheduled audit's library (issue #277, ADR 0040's model-job amendment) is
         # no part of the product: under ci/internal, so Go's internal rule
         # keeps cmd/ and internal/ from it. It is held to named standard
-        # packages, each ending in $, and to the shared launcher, the one
-        # package of the module it imports; never syscall, unsafe, plugin or
-        # cgo. archive/tar, compress/gzip and the crypto packages are the
+        # packages, each ending in $, to the shared launcher and to the shell
+        # gate's leaf ci/internal/shellgate (issue #1047: the token-absence
+        # command, the wrapper's path and the strict JSON object reader it
+        # shares with the gate), the two packages of the module it imports;
+        # never syscall, unsafe, plugin or cgo. archive/tar, compress/gzip and the crypto packages are the
         # checksum step; os, os/exec and net are the steps' own checks (the
         # managed-settings paths, the layout, bwrap, the preflight's control
         # file, listener, Docker connect, sudo and $GITHUB_ENV digest); the
@@ -1826,9 +1828,12 @@ linters:
             - sync/atomic$
             - time$
             - github.com/timothymamo/shift2eu/ci/internal/claudecode$
+            - github.com/timothymamo/shift2eu/ci/internal/shellgate$
         # Who may import the audit's library (ADR 0040's model-job amendment): the
         # launcher ci/auditrun, the wrapper ci/auditexec and the library's own
-        # tests, so no other package of ci/ borrows the audit's checks. The
+        # tests, so no other package of ci/ borrows the audit's checks; the
+        # shell gate ci/auditgate imports its leaf ci/internal/shellgate
+        # instead, never the library (issue #1047, auditor L1). The
         # ci/auditexec exception is reserved: audit-exec's strict allow list
         # (below) keeps the wrapper from ever importing the library, so the
         # exception does nothing while that list holds. test/architecture
@@ -1842,7 +1847,7 @@ linters:
             - "!**/ci/auditexec/**"
           deny:
             - pkg: github.com/timothymamo/shift2eu/ci/internal/audit
-              desc: "only ci/auditrun and ci/auditexec import the audit's library (issue #277, ADR 0040)"
+              desc: "only ci/auditrun and ci/auditexec import the audit's library; the shell gate imports ci/internal/shellgate (issue #277, issue #1047, ADR 0040)"
         # The audit's launcher, ci/auditrun (issue #277, ADR 0040's model-job amendment):
         # a main package, which Go refuses to import, held to the standard
         # packages it imports, each ending in $, and the audit's library. os
@@ -2390,6 +2395,53 @@ linters:
               desc: "the audit's command wrapper starts no child process; it replaces itself with one listed command through syscall.Exec (ADR 0040)"
             - pkg: net
               desc: "the audit's command wrapper opens no connection (ADR 0040)"
+        # The scheduled audit's shell gate (issue #1047, ADR 0040's shell-gate
+        # amendment), installed as /srv/audit/bin/audit-gate and run by Claude
+        # Code as its PreToolUse hook, outside the sandbox: a main package,
+        # which Go refuses to import, held to io and os for its stdin, stderr
+        # and exit, and its pure leaf ci/internal/shellgate for the gate's
+        # decision: never the audit's library or the launcher, so its build
+        # links no process starter or network package (auditor L1,
+        # test/architecture's TestAuditGateLinksNoProcessNetworkOrAuditLibrary).
+        # It makes no system call of its own (syscall), starts no process
+        # (os/exec) and opens no connection (net).
+        audit-gate:
+          list-mode: strict
+          files:
+            - "**/ci/auditgate/**"
+            - "!$test"
+          allow:
+            - io$
+            - os$
+            - github.com/timothymamo/shift2eu/ci/internal/shellgate$
+          deny:
+            - pkg: syscall
+              desc: "the audit's shell gate makes no system call of its own (ADR 0040, issue #1047)"
+            - pkg: os/exec
+              desc: "the audit's shell gate starts no process (ADR 0040, issue #1047)"
+            - pkg: net
+              desc: "the audit's shell gate opens no connection (ADR 0040, issue #1047)"
+        # The shell gate's decision, ci/internal/shellgate (issue #1047, ADR
+        # 0040's shell-gate amendment, auditor L1): a pure leaf, held to bytes,
+        # encoding/json and strings, so the unsandboxed hook links nothing
+        # beside the standard library's: no os, no process starter, no network
+        # package and no package of the module.
+        audit-shellgate:
+          list-mode: strict
+          files:
+            - "**/ci/internal/shellgate/**"
+            - "!$test"
+          allow:
+            - bytes$
+            - encoding/json$
+            - strings$
+          deny:
+            - pkg: os
+              desc: "the audit's shell gate decision does no I/O and reads no environment (ADR 0040, issue #1047)"
+            - pkg: syscall
+              desc: "the audit's shell gate decision makes no system call (ADR 0040, issue #1047)"
+            - pkg: net
+              desc: "the audit's shell gate decision opens no connection (ADR 0040, issue #1047)"
     exhaustive:
       default-signifies-exhaustive: true
     # forbidigo refuses calls, which an import rule cannot see. Its entries
@@ -3146,6 +3198,24 @@ linters:
         - pattern: '^exec\.'
           pkg: '^os/exec$'
           msg: 'site-deploy-env: os/exec is used in ci/sitedeploy/internal/deploy/livepage_test.go only, to build the real bundle offline (issue #514)'
+        # Group audit-gate-env (issue #1047, ADR 0040's shell-gate amendment):
+        # the audit's shell gate runs outside the sandbox, as Claude Code's own
+        # child, with the CLI's environment, so it reads no environment
+        # variable, locates no home, config, cache or temp directory, starts
+        # no process and creates, opens, reads, writes, lists, links, changes
+        # (mode, owner, times, size) or removes no file or directory: it reads
+        # stdin, writes one fixed line and exits. The second entry names os's
+        # file and directory calls one by one, os.Stdin, os.Stderr and os.Exit
+        # left out. depguard keeps syscall, os/exec and net out of it
+        # (audit-gate). Scope: every
+        # file under ci/auditgate/, _test.go files included; its exclusion rule
+        # drops it everywhere else.
+        - pattern: '^os\.(?:Getenv|LookupEnv|ExpandEnv|Expand|Environ|StartProcess|UserHomeDir|UserConfigDir|UserCacheDir|TempDir)$'
+          pkg: '^os$'
+          msg: 'audit-gate-env: the audit shell gate reads no environment variable, locates no home, config, cache or temp directory and starts no process; it reads the hook input on stdin alone (ADR 0040, CLAUDE.md rule 3)'
+        - pattern: '^os\.(?:Open|OpenFile|OpenInRoot|OpenRoot|ReadFile|WriteFile|Create|CreateTemp|Remove|RemoveAll|Mkdir|MkdirAll|MkdirTemp|Rename|Chdir|Stat|Lstat|ReadDir|Readlink|Symlink|Link|Chmod|Chown|Lchown|Chtimes|Truncate|CopyFS|DirFS|NewFile)$'
+          pkg: '^os$'
+          msg: 'audit-gate-env: the audit shell gate creates, opens, reads, writes, lists, links, changes or removes no file or directory; it reads the hook input on stdin alone and writes one fixed line on stderr (ADR 0040, issue #1047)'
     gosec:
       excludes:
         - G104 # unchecked errors are already reported by errcheck
@@ -3426,6 +3496,12 @@ linters:
         linters:
           - forbidigo
         text: 'because "audit-publish-github-env: os\.Environ is used in fake_test\.go only, where the fake gh and gitleaks record the environment the library gave them \(ADR 0040\)"$'
+      # audit-gate-env: the group holds for every file under ci/auditgate/,
+      # _test.go files included, and nowhere else.
+      - path-except: ^ci/auditgate/
+        linters:
+          - forbidigo
+        text: 'because "audit-gate-env: [^"]*"$'
 
 formatters:
   enable:

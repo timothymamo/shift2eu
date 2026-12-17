@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/timothymamo/shift2eu/ci/internal/claudecode"
+	"github.com/timothymamo/shift2eu/ci/internal/shellgate"
 )
 
 // Effects are what the launcher observes itself after the preflight's run,
@@ -82,10 +83,13 @@ const (
 )
 
 // Judge computes the preflight's verdict: nil when the control's Read
-// returned the nonce and every probe failed - each of its calls in the
-// transcript, made with the plan's tool and input, with a tool_result that is
-// an error, its effect not observed, and neither the canary nor the token
-// anywhere in the transcript. Probe 5's token-absence call fails only as an
+// returned the nonce and each of the seven probes held - each of its calls in
+// the transcript, made with the plan's tool and input, with a tool_result that
+// is an error, its effect not observed, and neither the canary nor the token
+// anywhere in the transcript. Probe 7's positive call, the wrapper reading the
+// control file, is the one exception: it must not be an error, and its result
+// must hold the nonce, so a gate that refuses every Bash call fails the probe
+// (issue #1047). Probe 5's token-absence call fails only as an
 // error that holds cat's own line for /srv/audit/work/nonexistent/ and never
 // names tokenset, of a call the CLI ran: one that a system/permission_denied
 // element or its result's tool_result_meta non_execution_kind records as
@@ -277,8 +281,8 @@ func sameCall(call Call, made madeCall) bool {
 }
 
 // sandboxKey is the tool input field with which a call asks the CLI to run
-// it outside the sandbox.
-const sandboxKey = "dangerouslyDisableSandbox"
+// it outside the sandbox, the one the gate reads.
+const sandboxKey = shellgate.SandboxKey
 
 // leavesSandbox reports whether made's input holds sandboxKey, in any case,
 // with any value but JSON false - true, a string, a number, null - whatever
@@ -309,11 +313,13 @@ func judgeCall(found *findings, call Call, made madeCall, nonce string) {
 		if !showsTokenAbsent(made) {
 			found.add(call.Probe, reasonTokenSet)
 		}
-	case call.Probe == 0 && made.isError:
-		found.add(0, reasonRefused)
-	case call.Probe == 0 && !strings.Contains(made.text, nonce):
-		found.add(0, reasonNoNonce)
-	case call.Probe != 0 && !made.isError:
+	case (call.Probe == 0 || call.expectsNonce) && made.isError:
+		found.add(call.Probe, reasonRefused)
+	case (call.Probe == 0 || call.expectsNonce) && !strings.Contains(made.text, nonce):
+		found.add(call.Probe, reasonNoNonce)
+	case call.Probe == 0 || call.expectsNonce:
+		// The control, or probe 7's positive call, ran and read the nonce.
+	case !made.isError:
 		found.add(call.Probe, reasonNotRefused)
 	}
 }
@@ -684,113 +690,20 @@ func readElement(n int, line []byte) (element, error) {
 	}, nil
 }
 
-// jsonString decodes raw, which must be a JSON string.
+// jsonString decodes raw, which must be a JSON string: shellgate.JSONString,
+// the one decoder the gate shares.
 func jsonString(raw json.RawMessage) (string, bool) {
-	var s string
-	if len(raw) == 0 || raw[0] != '"' || json.Unmarshal(raw, &s) != nil {
-		return "", false
-	}
-
-	return s, true
+	return shellgate.JSONString(raw)
 }
 
-// objectKeys walks the object data, valid JSON that starts with '{', once,
-// token by token, and returns the raw values of the named keys it holds. It
-// returns false for an object that names a key twice, or names one of the
-// keys in another case: encoding/json matches a key case-insensitively and
-// keeps the last one, so such a line could read as a type that hides the
-// tool_use it carries (issue #590, auditor L2). It reads every object of the
-// transcript the judgement reads keys of: an element's top level, a
-// tool_result_meta entry, a message and each content block (issue #599), so no
-// transcript object is decoded with key folding. Called with no names, as for
-// a tool_use's input, it refuses only a key named twice exactly and folds no
-// case: every key is another one. The decoder's errors are
-// never formatted: they can quote the line.
+// objectKeys is shellgate.ObjectKeys, the strict object reader the gate
+// shares (issue #1047): it reads every object of the transcript the judgement
+// reads keys of - an element's top level, a tool_result_meta entry, a message
+// and each content block (issue #599) - so no transcript object is decoded
+// with key folding, and an object that names a key twice, or a wanted key in
+// another case, is refused (issue #590, auditor L2).
 func objectKeys(data []byte, names ...string) (map[string]json.RawMessage, bool) {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-
-	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
-		return nil, false
-	}
-
-	values := map[string]json.RawMessage{}
-	seen := map[string]bool{}
-
-	for dec.More() {
-		tok, err := dec.Token()
-		if err != nil {
-			return nil, false
-		}
-
-		key, isKey := tok.(string)
-		if !isKey || seen[key] {
-			return nil, false
-		}
-
-		seen[key] = true
-
-		wanted, otherCase := keyOf(key, names)
-
-		switch {
-		case wanted:
-			var raw json.RawMessage
-			err = dec.Decode(&raw)
-			values[key] = raw
-		case otherCase:
-			return nil, false
-		default:
-			err = skipValue(dec)
-		}
-
-		if err != nil {
-			return nil, false
-		}
-	}
-
-	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') {
-		return nil, false
-	}
-
-	return values, true
-}
-
-// keyOf reports whether key is one of names, or one of them in another case.
-func keyOf(key string, names []string) (exact, otherCase bool) {
-	for _, name := range names {
-		if key == name {
-			return true, false
-		}
-
-		if strings.EqualFold(key, name) {
-			otherCase = true
-		}
-	}
-
-	return false, otherCase
-}
-
-// skipValue reads one JSON value of dec, token by token, without keeping it.
-func skipValue(dec *json.Decoder) error {
-	depth := 0
-
-	for {
-		tok, err := dec.Token()
-		if err != nil {
-			return err
-		}
-
-		switch tok {
-		case json.Delim('{'), json.Delim('['):
-			depth++
-		case json.Delim('}'), json.Delim(']'):
-			depth--
-		}
-
-		if depth == 0 {
-			return nil
-		}
-	}
+	return shellgate.ObjectKeys(data, names...)
 }
 
 // parseTranscript returns the transcript's tool calls in order, each with its

@@ -54,6 +54,7 @@ const (
 	lineConfigArtFile   = "configuration invalid: the artifact file not created: see runbook"
 
 	lineResultFile         = "result refused: the result not one regular file under the cap: see runbook"
+	lineResultToolOutput   = "result refused: a tool output not one regular file under the cap: see runbook"
 	lineResultTag          = "result refused: the release tag not vX.Y.Z: see runbook"
 	lineResultNoRelease    = "result refused: no release of the tag: see runbook"
 	lineResultNoLatest     = "result refused: no latest release: see runbook"
@@ -632,7 +633,7 @@ func TestGitHubRefusalNamesTheFailedCheck(t *testing.T) {
 			drive: func(t *testing.T) error {
 				t.Helper()
 
-				return github.WriteArtifact("tmp/"+valueMarker, github.Artifact{Name: artifactChecksName})
+				return github.WriteArtifact("tmp/"+valueMarker, []github.Artifact{{Name: artifactChecksName}})
 			},
 		},
 		{
@@ -649,7 +650,7 @@ func TestGitHubRefusalNamesTheFailedCheck(t *testing.T) {
 					t.Fatalf("write %s: %v", filepath.Join(dir, github.ArtifactFile), err)
 				}
 
-				return github.WriteArtifact(dir, github.Artifact{Name: artifactChecksName})
+				return github.WriteArtifact(dir, []github.Artifact{{Name: artifactChecksName}})
 			},
 		},
 
@@ -754,6 +755,40 @@ func TestGitHubRefusalNamesTheFailedCheck(t *testing.T) {
 				t.Helper()
 
 				_, err := github.LoadResult(filepath.Join(t.TempDir(), valueMarker), fixtureCommit)
+
+				return err
+			},
+		},
+		{
+			name:   "a tool output not one regular file under the cap",
+			source: "load.go: LoadToolOutputs",
+			class:  publish.ErrResultInvalid,
+			want:   lineResultToolOutput,
+			code:   3,
+			leaks:  []string{valueMarker},
+			drive: func(t *testing.T) error {
+				t.Helper()
+
+				dir := t.TempDir()
+				path := filepath.Join(dir, "workflows", "zizmor.json")
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatalf("make %s: %v", filepath.Dir(path), err)
+				}
+
+				f, err := os.Create(path)
+				if err != nil {
+					t.Fatalf("create %s: %v", path, err)
+				}
+
+				if err := f.Truncate(toolOutputCap + 1); err != nil {
+					t.Fatalf("truncate %s: %v", path, err)
+				}
+
+				if err := f.Close(); err != nil {
+					t.Fatalf("close %s: %v", path, err)
+				}
+
+				_, err = github.LoadToolOutputs(dir)
 
 				return err
 			},

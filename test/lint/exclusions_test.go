@@ -42,7 +42,12 @@ var forbidigoTags = []string{
 	auditPublishMainEnvTag,
 	auditPublishGitHubEnvTag,
 	siteDeployEnvTag,
+	auditGateEnvTag,
 }
+
+// auditGateEnvTag is the tag of the audit shell gate's environment group
+// (issue #1047, ADR 0040's shell-gate amendment), which has no exception.
+const auditGateEnvTag = "audit-gate-env"
 
 // auditPublishMainEnvTag is the tag of the audit publish entry point's
 // environment group (PRD #175 milestone 2, ADR 0040), and
@@ -297,6 +302,13 @@ func TestForbidigoExclusionsDropOneGroup(t *testing.T) {
 		auditExecEnvTag: {
 			{"path-except": `^ci/auditexec/`, "text": groupText(auditExecEnvTag)},
 			{"path": `^ci/auditexec/main\.go$`, "text": narrowedTextOf(auditExecExecMsg)},
+		},
+		// The audit's shell gate (issue #1047, ADR 0040's shell-gate
+		// amendment): one rule for every path outside ci/auditgate/, so the
+		// group holds there and nowhere else, _test.go files included, with no
+		// exception.
+		auditGateEnvTag: {
+			{"path-except": `^ci/auditgate/`, "text": groupText(auditGateEnvTag)},
 		},
 		// The audit's launcher (issue #277, ADR 0040's model-job amendment): one rule for
 		// every path outside ci/auditrun/, so the group holds there and nowhere

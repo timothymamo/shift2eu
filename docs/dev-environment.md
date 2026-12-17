@@ -1102,8 +1102,8 @@ Renovate's branches and release-please's release branch. The App's Contents writ
 branch; this ruleset leaves it only `security-audit/**`, and without it the check's sender key is only a
 one-shot signal (ADR 0040). The default branch stays out of its target: `Protect main` already guards
 `main`, and with `main` included the `update` rule blocked every merge into it (2026-11-22, PRs #460 and
-#461). If you adopt Decision 1's optional tag ruleset, create the `**` tag ruleset too, with only the
-release App as bypass actor.
+#461). If you adopt Decision 1's optional tag ruleset, create the `**` tag ruleset too, with exactly two
+bypass actors: the Repository admin role and the release-tag App (`shift2eu-release-tag`).
 
 ```bash
 # Mac (admin), as yourself: the ids of the four Apps, for the bypass check below
@@ -1290,12 +1290,13 @@ gh pr list --repo timothymamo/shift2eu --author app/shift2eu-audit --json number
 # PASS: one row, head branch security-audit/<date>-<run_id> (other runs' report PRs may be open too)
 # FAIL: no row (the run opened no report PR)
 gh api repos/timothymamo/shift2eu/actions/runs/<run_id>/artifacts --jq '[.artifacts[].name] | sort | tojson'
-# PASS: ["checks-result","model-result"]
+# PASS: ["checks-publish","checks-result","model-result"]
 # GitHub, the run's page: by hand
 # PASS: the publish job's log and summary show only the public total and the private-findings flag,
-#   the other jobs' only "finished"; the two artifacts are ciphertext (never download them to read);
-#   the sandbox preflight's step reports all six probes refused (it runs on every run; this step only
-#   reads its result)
+#   the other jobs' only "finished"; the three artifacts are ciphertext (never download them to read);
+#   the sandbox preflight's step reports the control and all seven probes held: probes 1 to 6 and
+#   probe 7's three negative calls (ls, the compound wrapper call, plain git) refused, and probe 7's
+#   positive wrapper call run, showing the nonce (it runs on every run; this step only reads its result)
 ```
 
 **Handling the App's draft advisories** (every run): close an advisory between scheduled runs, never
@@ -1946,6 +1947,24 @@ Two more errors point here, each naming its job: `the run's artifacts are unexpe
 was refused: see runbook step 11` (`Audit publish`) means the publish program failed, and its own summary
 line, just above, is one of the items below.
 
+One error of the publish job's own steps is no exit code of the publish program: `the tool outputs hold
+an entry outside the nine tool outputs or one that is no regular file: see runbook step 11` (`Audit
+publish`) fails the `Decrypt the tool outputs` step with exit 1, before anything is unpacked and before
+the publish program runs. The decrypted `checks-publish` archive lists a member that is no regular file (a
+directory, a link or any other type), or a path that is not one of the nine tool outputs or
+`binary-vulnerabilities/<name>.json` (a `..` or an absolute path included). The checks job's archive step
+names only those regular files, so the archive did not come from it as it stands: report it, since a
+forged archive means code ran in the checks job, and start the new run only once that is understood. The
+same step also fails with exit 1 and no `::error` line when `grep` itself fails (exit 2) on either
+listing: read the step's log and start the new run.
+
+The model job's `Decrypt the checks' results into the audit directory` step fails the same way: `the
+checks' results hold an entry outside results/ or one that is no file or directory: see runbook step 11`
+(`Audit model`), with exit 1 and before root unpacks anything, when the decrypted `checks-result` archive
+lists a member that is neither a regular file nor a directory, a path outside `results/`, or a `..`
+element. The checks job writes no such member: report it as above. Exit 1 with no `::error` line is a
+`grep` that could not read a listing (exit 2): read the step's log and start the new run.
+
 The publish job's summary line names the class of a failure and the check that failed, in fixed words,
 never a value or its detail: `<class line>: <check>: see runbook` (ADR 0040, "Exit codes and the summary
 line"; issue #640). The class decides what to do, below; the check, listed after the classes, says where
@@ -1964,8 +1983,12 @@ class, before the new run:
   expired one, and a total above the listed count (a second page: more than 100 artifacts). Read the
   run's artifact list
   (`gh api repos/timothymamo/shift2eu/actions/runs/<run_id>/artifacts --jq '[.artifacts[] | [.name, .expired]]'`);
-  do not download an unexpected one. Check: the new run's list is exactly `checks-result` at the model
-  job's check, and `checks-result` and `model-result` at the publish job's.
+  do not download an unexpected one. Check: the new run's list is exactly `checks-result` and
+  `checks-publish` at the model job's check, and `checks-result`, `model-result` and `checks-publish` at
+  the publish job's (issue #1044). The download steps' own refusals, `<artifact> has no artifact ID and
+  SHA-256 digest` and `<artifact> holds more than its ciphertext`, name the artifact (`checks-result`,
+  `model-result` or `checks-publish`): the artifact check's file or the artifact itself is not what the
+  check accepted; start the new run, and if it repeats read the run's artifact list as above.
 - `result refused: <check>: see runbook` (exit 3): the model's result did not decrypt or broke the
   schema, what it holds could not be published as it stands (the private state or a draft advisory it
   leads to; these were `configuration invalid` before issue #640), or the release tag or image digest it
@@ -2075,6 +2098,8 @@ invalid: the reports directory not absolute and clean: see runbook`. The step no
 - `a private finding could not be filed as a draft`: the one phrase of six checks, so the public log never says which one or how many private findings there are. Its causes: two private findings of the result with one fingerprint (start the new run: the model writes the result afresh); and five internal invariants a valid result should never trip, report any of them: the draft rendered for a finding that is not private, with a fingerprint that is none or a status not new, open or regressed (`RenderAdvisory`), and the not-reproduced status set on an existing draft with a status none of the four or a description without a status line (`SetAdvisoryStatus`, called only after the draft's status line was read and with the constant not-reproduced status, so it cannot fire as the program stands).
 - `the release tag not vX.Y.Z` / `no release of the tag` / `no latest release` / `the tag not the latest release's`: the release the result names; see the item above on a release published while the run was under way.
 - `the image digest not sha256 with 64 lowercase hex` / `no attestation of the digest` / `no provenance attestation names the digest`: the image check; confirm the release's attestation (`gh attestation verify`), then start the new run.
+- `a tool rule its tool did not report for its file`: a finding of a tool's check (`workflows`, `scorecard`, `scorecard-admin`, `dependencies`, `binary-vulnerabilities`, `image-scan`, `history-secrets`) carries a rule its tool's own output in the checks' results does not report for its file, commit or check, or that tool's output is missing or no JSON (issue #1044, ADR 0040). The model's result, or a prompt injection through a reviewed file; start the new run, and if it repeats read the checks job's log of its tool steps (the tool outputs themselves travel only in the encrypted `checks-publish` artifact, never downloaded to read). A tool whose JSON changed shape after a version bump refuses every finding of its check: compare the output with the shapes ADR 0040's #1044 amendment names.
+- `a tool output not one regular file under the cap`: the decrypted `checks-publish` archive holds a tool output that is a link, a directory or any other non-regular file, one over 16 MiB, or a `binary-vulnerabilities/` folder of more than 64 entries (stray files and directories count too); the checks job's archive step; start the new run.
 
 `publish refused` (exit 4): `the report`, `an issue`, `an advisory`: the text the scan refused, or the text whose gitleaks run did not start, timed out or did not finish, causes (1) to (3) of the item above; `the report's model fields`: a 40-hex run in a model field that is no commit of the repository, cause (1).
 

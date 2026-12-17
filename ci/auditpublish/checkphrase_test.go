@@ -166,6 +166,31 @@ func TestEntryPointRefusalNamesTheFailedCheck(t *testing.T) {
 			usage: true,
 		},
 		{
+			name:   "an image without its tools flag",
+			source: "main.go: parseFlags",
+			sub:    "image",
+			args: func(p runPaths) []string {
+				return []string{"image", "-result", p.result, "-gh", p.gh, "-tmp", p.tempDir}
+			},
+			want:  lineConfigUsage,
+			code:  codeConfigInvalid,
+			usage: true,
+		},
+		{
+			name:   "a publish without its tools flag",
+			source: "main.go: parseFlags",
+			sub:    "publish",
+			args: func(p runPaths) []string {
+				return []string{
+					"publish", "-result", p.result, "-reports", p.reports,
+					"-gh", p.gh, "-gitleaks", p.gitleaks, "-tmp", p.tempDir,
+				}
+			},
+			want:  lineConfigUsage,
+			code:  codeConfigInvalid,
+			usage: true,
+		},
+		{
 			name:   "an image without a step summary",
 			source: "main.go: run",
 			sub:    "image",
@@ -200,7 +225,7 @@ func TestEntryPointRefusalNamesTheFailedCheck(t *testing.T) {
 				Method:   "GET",
 				Endpoint: fixtureRepoPrefix + "/actions/runs/" + fixtureRunID + "/artifacts?per_page=100",
 				Status:   200,
-				Body:     artifactListing(1, artifactChecksName),
+				Body:     artifactListing(2, artifactChecksName, artifactChecksPublishName),
 			}},
 			want:      lineConfigSummary,
 			code:      codeConfigInvalid,

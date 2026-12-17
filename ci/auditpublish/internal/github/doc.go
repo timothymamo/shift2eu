@@ -29,7 +29,8 @@
 //
 // It checks the run's artifacts before a job downloads them (CheckArtifacts),
 // refusing an answer with anything after the one listing, and returns the
-// artifact the job downloads with the listing's ID and digest, which
+// artifacts the job downloads, in its download order, each with the listing's
+// ID and digest, which
 // WriteArtifact writes to artifact.json under the subcommand's -tmp (O_EXCL,
 // 0600) for the workflow's download step to bind to. The artifacts
 // subcommand's client is read-only by construction (NewArtifactsClient, which
@@ -83,6 +84,12 @@
 // state that is no one state word of the workflows API included, with
 // ErrStalenessInput, so the check fails closed. A shallow clone itself it
 // hands to the core, which decides it.
+//
+// It reads the checks' tool outputs (LoadToolOutputs, issue #1044) from the
+// decrypted checks-publish archive: fixed names only, and the regular *.json
+// of the binary scans' folder, each Lstat-ed, capped at 16 MiB and refused
+// whole when it is a link or no regular file; CheckToolRules hands them to
+// the core with the result.
 //
 // It reads no environment variable: what it needs of the step's environment,
 // gh's token included, reaches it in its Config from ci/auditpublish.

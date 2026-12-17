@@ -153,6 +153,7 @@ var (
 	stateBin     = []string{"state", "bin"}
 	stateOut     = []string{"state", "out"}
 	wrapper      = []string{"bin", "audit-exec"}
+	gate         = []string{"bin", "audit-gate"}
 	claudeBin    = []string{"state", "bin", "claude"}
 	binDir       = []string{"bin"}
 	// tools is the directory the model job's own programs live in, root-owned
@@ -292,6 +293,18 @@ func TestCheckLayoutRefusesAnythingElse(t *testing.T) {
 		// bin/ is read-only, so a case that removes or replaces the wrapper puts
 		// the write bit back first and takes it away again (mutateTree).
 		{name: "the wrapper is missing", wantNamed: "srv/audit/bin/audit-exec", mutate: mutateTree(binDir, gone(wrapper))},
+		{name: "the shell gate is writable", wantNamed: "srv/audit/bin/audit-gate", mutate: chmodPath(0o700, gate)},
+		{name: "the shell gate is read-only", wantNamed: "srv/audit/bin/audit-gate", mutate: chmodPath(0o500, gate)},
+		{name: "the shell gate is a symbolic link", wantNamed: "srv/audit/bin/audit-gate", mutate: mutateTree(binDir, linkElsewhere(gate))},
+		{
+			name:      "the shell gate is a directory",
+			wantNamed: "srv/audit/bin/audit-gate",
+			mutate: mutateTree(binDir, func(t *testing.T, root string) {
+				t.Helper()
+				removeAll(t, pathOf(root, gate))
+				makeDir(t, pathOf(root, gate))
+			}),
+		},
 
 		// 0700 keeps the write bit the ADR's layout must not have, without
 		// handing it to group or other. A wrapper of another mode is refused for
@@ -874,6 +887,7 @@ func writeAuditTree(t *testing.T, root string) {
 	}
 
 	writeFile(t, pathOf(root, wrapper), "#!/bin/sh\nexit 126\n", 0o555)
+	writeFile(t, pathOf(root, gate), "#!/bin/sh\nexit 2\n", 0o555)
 	writeFile(t, pathOf(root, claudeBin), claudeScript, 0o500)
 
 	// The job's own tools, each root-owned with mode 0555 in a directory the
@@ -886,9 +900,9 @@ func writeAuditTree(t *testing.T, root string) {
 	writeFile(t, pathOf(root, toolsPublish), "#!/bin/sh\nexit 126\n", 0o555)
 	makeReadOnly(t, pathOf(root, tools))
 
-	// bin/ holds the wrapper alone and is read-only, as the model-free step
-	// leaves it: the wrapper's directory is what a later write would replace
-	// the wrapper in (ADR 0040, issue #277, round J).
+	// bin/ holds the wrapper and the shell gate alone and is read-only, as the
+	// model-free step leaves it: the wrapper's directory is what a later write
+	// would replace the wrapper in (ADR 0040, issue #277, round J, issue #1047).
 	makeReadOnly(t, pathOf(root, binDir))
 
 	// The checkout copy is a clone, so it carries its own git configuration: a
