@@ -6736,11 +6736,25 @@ permission rules can say "every command but the wrapper".
   switch, every function literal, every generic function and type, every declaration that reuses the
   name of a package-level function (a local `:=`, a `var`, `const` or `type` declaration, a receiver,
   parameter or result, a range variable, a label), so no local name can stand in for the callee the check
-  resolves by name, and every import outside `io`, `os` and
+  resolves by name (not enough alone, and labels no longer refused: see the next note), and every import
+  outside `io`, `os` and
   `ci/internal/shellgate` by decoded path, so `C` (cgo in a `.go` file), `unsafe`, `syscall` and `reflect`
   too, repeating depguard `audit-gate` on purpose as the first layer. Residual: the check is syntactic,
   with no type checking and no scopes; it relies on Go's own typing to keep an `io.Reader` or `io.Writer`
   value from reaching a `*os.File` method without an assertion.
+  *Amended (issue #1049 final review, 2026-12-17):* the shadowing rule did not keep the callee's name
+  unambiguous: a second package-level function of the same name, in a subdirectory or in a file the go
+  command excludes by a build tag, overwrote the real callee's parameter kinds in the check. The test now
+  also refuses a package-level function name declared more than once across the checked files; every file
+  not directly in `ci/auditgate` (no subdirectory) and every non-test file whose package is not `main`;
+  a build constraint line (`//go:build`, `// +build`) in a non-test file; and a non-test file name with a
+  GOOS or GOARCH suffix (`main_linux.go`, `sys_amd64.go`, ...), from a fixed list of the known values so
+  the result does not depend on the host. The checked files are then exactly the one package the go
+  command builds, each function name declared once, and a callee matched by name is that function. Labels
+  are no longer refused: they have their own namespace and are never a callee. In
+  `ci/internal/shellgate`'s non-test files it refuses every type switch and every type assertion but one
+  to a predeclared concrete type (`string`, `bool`, a numeric type; the leaf's `tok.(string)` passes), so
+  the streams cannot reach `*os.File` methods through a shellgate function taking `any`.
   The "No hooks" item of "How Claude Code runs in the model job" and its "nothing of the file runs a
   program" read as superseded for this one hook, and so does "Decision (#614): accept the class".
 - **G7. `onFailure` `block` is required.** A hook that fails to start, exits with another code or times
