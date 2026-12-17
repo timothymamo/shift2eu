@@ -940,7 +940,7 @@ runs to dismiss it.
 
 ### The scheduled security audit
 
-PRD #175 ([`prds/175-scheduled-security-audit.md`](../prds/175-scheduled-security-audit.md)),
+PRD #175 ([`prds/done/175-scheduled-security-audit.md`](../prds/done/175-scheduled-security-audit.md)),
 [ADR 0040](adr/0040-audit-the-repository-and-the-latest-release-on-a-schedule.md). The workflow
 `scheduled-security-audit.yml` (live from step 7) audits `main` and the latest release with the Claude Code CLI on your
 subscription, and its publish job opens a docs-only report PR, files the private findings as draft
