@@ -161,6 +161,27 @@ global checks above: the same check and rule) refuse the whole run: report them 
 each line, or, when they sit in different units, give each its own anchor. The sink stays a short name
 of the call or property the input reaches; it is no part of the fingerprint.
 
+Outside the global checks, give a non-empty anchor whenever the file has any named unit that holds the
+finding (a job, a step's job, a function, a type, a Makefile target, a shell function, a top-level key).
+An empty anchor makes the fingerprint cover the whole file: once the maintainer dismisses such a finding,
+every later finding with the same check, rule and file and an empty anchor is dropped with it. Leave the
+anchor empty only when the finding concerns the file as a whole, or the file has no named unit.
+
+**A tool id outside its check's shape.** When a tool reports an id the table does not accept for its
+check, never write it as the rule: it refuses the whole run. This covers image-scan's and osv-scanner's
+other databases (`DLA-`, `DSA-`, `ALAS-`, `TEMP-`, `PYSEC-`, `ALPINE-` and the like) and a scorecard check
+not in the list above.
+- An advisory with a `CVE-` alias, else a `GHSA-` alias, in the tool's output: report it under its own
+  check with that alias as the rule, as one finding per alias.
+- An advisory with neither alias, or a scorecard check outside the list: report it under check
+  `supply-chain` with a kebab slug as the rule: the tool's id in lowercase, every character other than a
+  letter or a digit written as a hyphen, runs of hyphens folded to one and none at either end
+  (`DLA-3456-1` gives `dla-3456-1`, `PYSEC-2024-12` gives `pysec-2024-12`), and for a scorecard check
+  `scorecard-` before its name the same way (`New-Check` gives `scorecard-new-check`), at most 64 bytes.
+  The file and the anchor follow the "every other check" row; name the tool and its original id in the
+  description. If `supply-chain` did not run, give the id, the tool and the severity in a `limits` line
+  instead.
+
 **Signal over noise.**
 - A finding is **confirmed** only by a PoC or a precise trace. Anything else is **unconfirmed**, stated
   as suspected, never dressed up as confirmed.

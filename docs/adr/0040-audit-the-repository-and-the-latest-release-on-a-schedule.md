@@ -6581,6 +6581,21 @@ drafts knowing this; from the second v2 run on, an unchanged finding keeps its f
 `KeyedFingerprint`), `result.go` (`Finding.Anchor`, the field `anchor`, the rule shapes and the anchor's
 shape), `vocabulary.go` (`SchemaVersion` 2, the global checks, the scorecard check names), `plan.go` and
 `advisory.go` (their callers), and their tests; `ci/internal/audit`'s `resultTextRules`;
-`.claude/skills/security-audit-run/SKILL.md` (Triage rules) and `docs/security/audits/TEMPLATE.md`. The
-earlier text of this record that names "rule, file and sink" as the fingerprint's input reads as
-superseded by this amendment.
+`.claude/skills/security-audit-run/SKILL.md` (Triage rules) and `docs/security/audits/TEMPLATE.md`.
+
+*What the skill adds.* Two rules of the skill keep a run from being refused or a dismissal from reaching
+too far. Outside the global checks the model gives a non-empty anchor whenever the file has a named unit
+that holds the finding, since an empty anchor makes the fingerprint file-wide and a dismissed row with an
+empty anchor would drop every later finding with the same check, rule and file and an empty anchor. And
+an id a tool reports outside its check's rule shape (an image-scan advisory of another database,
+`DLA-`, `ALAS-`, `TEMP-`, `PYSEC-`, `ALPINE-`; a scorecard check outside the closed list) is never
+written as the rule: an advisory goes under its own check by its `CVE-` alias, else its `GHSA-` alias;
+with neither, and for an unlisted scorecard check, it goes under `supply-chain` with the id as a
+lowercase kebab slug (`dla-3456-1`, `scorecard-new-check`), which the slug shape accepts; if
+`supply-chain` did not run, it goes in a `limits` line.
+
+The earlier text of this record that names "rule, file and sink" as the fingerprint's input reads as
+superseded by this amendment, and so do three rows of the result's schema table ("The result
+schema", above): `schema` is exactly `2`, not `1`; `findings[].rule` takes its check's shape from the
+table of rule shapes above, not the single pattern given there; and the finding's fields include
+`findings[].anchor`, empty or of the anchor's shape above, required in every finding.
