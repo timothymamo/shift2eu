@@ -188,8 +188,8 @@ func TestGate(t *testing.T) {
 
 // TestShellGateLeafMatchesTheLayout pins that the pure leaf and the audit's
 // layout name one work area and one wrapper path (issue #1047, auditor N3): the
-// gate's token-absence template holds the layout's work area, and its wrapper
-// path is the layout's own.
+// gate's token-absence template holds the layout's work area, and the literal
+// the gate accepts renders the layout's wrapper path, which is the leaf's.
 func TestShellGateLeafMatchesTheLayout(t *testing.T) {
 	t.Parallel()
 
@@ -198,7 +198,8 @@ func TestShellGateLeafMatchesTheLayout(t *testing.T) {
 		t.Errorf("shellgate.TokenAbsenceCommand = %q, want it to contain %q: the gate's token-absence template names the layout's work area (issue #1047)", shellgate.TokenAbsenceCommand, want)
 	}
 
-	if shellgate.WrapperPath != audit.WrapperPath {
-		t.Errorf("shellgate.WrapperPath = %q, audit layout wrapperPath = %q: the gate and the layout name one wrapper path (issue #1047)", shellgate.WrapperPath, audit.WrapperPath)
+	literal := audit.TokenAbsenceAtRoot
+	if want := "/" + shellgate.WrapperPath + " cat "; !strings.Contains(literal, want) {
+		t.Errorf("audit.TokenAbsenceAtRoot = %q, want it to contain %q: the gate's token-absence literal renders the layout's wrapper path, which is the leaf's WrapperPath (issue #1047)", literal, want)
 	}
 }

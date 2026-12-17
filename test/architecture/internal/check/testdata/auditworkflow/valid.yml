@@ -1615,19 +1615,30 @@ jobs:
           AUDIT_MODEL_PRIVATE_KEY: ${{ secrets.AUDIT_MODEL_PRIVATE_KEY }}
         run: |
           set -euo pipefail
-          sudo install -d -o root -g root -m 0755 /srv/audit/checks
           printf '%s\n' "${AUDIT_MODEL_PRIVATE_KEY}" | /srv/audit/tools/age --decrypt --identity - --output "${RUNNER_TEMP}/checks.tar" "${RUNNER_TEMP}/checks-result/checks-result.age"
+          # Listed into files first: a grep -q that stops reading early would end tar with SIGPIPE, which
+          # pipefail would read as no match.
           tar -tvf "${RUNNER_TEMP}/checks.tar" > "${RUNNER_TEMP}/checks.types"
           tar -tf "${RUNNER_TEMP}/checks.tar" > "${RUNNER_TEMP}/checks.names"
-          if cut -c1 "${RUNNER_TEMP}/checks.types" | grep -v '^[-d]$' > /dev/null ||
-            grep -v '^results/' "${RUNNER_TEMP}/checks.names" > /dev/null ||
-            grep -E '(^|/)\.\.(/|$)' "${RUNNER_TEMP}/checks.names" > /dev/null; then
+          types=0
+          grep -v '^[-d]' "${RUNNER_TEMP}/checks.types" > /dev/null || types=$?
+          [ "${types}" -le 1 ] || exit 1
+          paths=0
+          grep -v '^results/' "${RUNNER_TEMP}/checks.names" > /dev/null || paths=$?
+          [ "${paths}" -le 1 ] || exit 1
+          parents=0
+          grep -E '(^|/)\.\.(/|$)' "${RUNNER_TEMP}/checks.names" > /dev/null || parents=$?
+          [ "${parents}" -le 1 ] || exit 1
+          if [ "${types}" -eq 0 ] || [ "${paths}" -eq 0 ] || [ "${parents}" -eq 0 ]; then
             echo "::error title=Audit model::the checks' results hold an entry outside results/ or one that is no file or directory: see runbook step 11"
             exit 1
           fi
+          sudo install -d -o root -g root -m 0755 /srv/audit/checks
           sudo tar -C /srv/audit/checks --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/checks.tar"
-          sudo chmod -R a-w /srv/audit/checks
+          sudo chmod -R a-w,a+rX /srv/audit/checks
+          # The decrypted archive and its listings live in the audit directory alone.
           rm -f "${RUNNER_TEMP}/checks.tar" "${RUNNER_TEMP}/checks.types" "${RUNNER_TEMP}/checks.names"
+          echo "finished"
       - name: Copy the checkout into the audit directory
         timeout-minutes: 10
         run: |
@@ -2351,7 +2362,7 @@ jobs:
           tar -tvf "${RUNNER_TEMP}/tools.tar" > "${RUNNER_TEMP}/tools.types"
           tar -tf "${RUNNER_TEMP}/tools.tar" > "${RUNNER_TEMP}/tools.names"
           types=0
-          cut -c1 "${RUNNER_TEMP}/tools.types" | grep -v '^-$' > /dev/null || types=$?
+          grep -v '^-' "${RUNNER_TEMP}/tools.types" > /dev/null || types=$?
           [ "${types}" -le 1 ] || exit 1
           names=0
           grep -Ev '^(workflows/(zizmor|actionlint)\.json|scorecard/scorecard\.json|govulncheck/module\.json|osv-scanner/scan\.json|binary-vulnerabilities/[^/]+\.json|image-scan/(image|sbom)\.json|gitleaks/history\.json)$' "${RUNNER_TEMP}/tools.names" > /dev/null || names=$?

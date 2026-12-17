@@ -1,6 +1,9 @@
 package architecture_test
 
 import (
+	"archive/tar"
+	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -1314,7 +1317,7 @@ func TestScheduledSecurityAuditWorkflowPublishJobDecryptsAndUsesTheToolOutputs(t
 		`tar -tvf "${RUNNER_TEMP}/tools.tar" > "${RUNNER_TEMP}/tools.types"`,
 		`tar -tf "${RUNNER_TEMP}/tools.tar" > "${RUNNER_TEMP}/tools.names"`,
 		`types=0`,
-		`cut -c1 "${RUNNER_TEMP}/tools.types" | grep -v '^-$' > /dev/null || types=$?`,
+		`grep -v '^-' "${RUNNER_TEMP}/tools.types" > /dev/null || types=$?`,
 		`[ "${types}" -le 1 ] || exit 1`,
 		`names=0`,
 		`grep -Ev '^(workflows/(zizmor|actionlint)\.json|scorecard/scorecard\.json|govulncheck/module\.json|osv-scanner/scan\.json|binary-vulnerabilities/[^/]+\.json|image-scan/(image|sbom)\.json|gitleaks/history\.json)$' "${RUNNER_TEMP}/tools.names" > /dev/null || names=$?`,
@@ -1376,5 +1379,383 @@ func TestScheduledSecurityAuditWorkflowPublishJobDecryptsAndUsesTheToolOutputs(t
 	if decryptRawStart >= imageStart || imageStart >= appStart {
 		t.Errorf("%s's publish job orders its tool steps as Decrypt the tool outputs at line %d, the image check at line %d and the App token at line %d, want the decrypt before the image check and the image check before the App's token: a result the tool outputs refuse has no write token minted (issue #1044, decision B8)",
 			auditWorkflow, decryptRawStart+1, imageStart+1, appStart+1)
+	}
+}
+
+// auditSkipWithoutGNUTar skips the calling test when the tar on PATH is not GNU
+// tar: the decrypt steps' member checks depend on GNU tar's -tvf type column,
+// so a tar that lists another shape proves nothing about them.
+func auditSkipWithoutGNUTar(t *testing.T) {
+	t.Helper()
+
+	version, err := exec.CommandContext(t.Context(), "tar", "--version").CombinedOutput()
+	if err != nil || !strings.Contains(string(version), "GNU tar") {
+		t.Skipf("GNU tar is not available: tar --version = %q, %v", version, err)
+	}
+}
+
+// auditDecryptCheckLines returns the shipped decrypt step's check lines, from
+// its first tar listing line through the fi of the ::error check, with the
+// step's run indentation removed. The age decrypt and the sudo lines are
+// outside the block; the caller supplies the archive they would have made.
+func auditDecryptCheckLines(t *testing.T, head, listing string) []string {
+	t.Helper()
+
+	lines := strings.Split(string(readRepositoryFile(t, auditWorkflow)), "\n")
+	start := auditStepStart(lines, head)
+	if start < 0 {
+		t.Fatalf("%s holds no %q step: the step is the one this check runs", auditWorkflow, strings.TrimPrefix(head, "      - name: "))
+	}
+
+	step := lines[start+1 : auditStepEnd(lines, start)]
+
+	const indent = "          "
+
+	var out []string
+
+	found := false
+
+	for _, line := range step {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+
+		if !found {
+			if trimmed != listing {
+				continue
+			}
+
+			found = true
+		}
+
+		if !strings.HasPrefix(line, indent) {
+			t.Fatalf("%s's %q step holds %q outside its run body's indentation: the check lines run from the step's own script", auditWorkflow, strings.TrimPrefix(head, "      - name: "), line)
+		}
+
+		text := line[len(indent):]
+		out = append(out, text)
+
+		if text == "fi" {
+			return out
+		}
+	}
+
+	if !found {
+		t.Fatalf("%s's %q step holds no %q line: the check lines start at the archive's tar listing", auditWorkflow, strings.TrimPrefix(head, "      - name: "), listing)
+	}
+
+	t.Fatalf("%s's %q step holds no fi closing its ::error check: the check block ends at its fi", auditWorkflow, strings.TrimPrefix(head, "      - name: "))
+
+	return nil
+}
+
+// auditTarMember is one member of a forged archive: a regular file, a
+// directory, or a link. typeflag 0 means a regular file.
+type auditTarMember struct {
+	name     string
+	typeflag byte
+	linkname string
+	content  string
+}
+
+// auditForgeTar writes a GNU-format tar archive holding members to path with
+// Go's archive/tar: the decrypt checks' test bytes are built, never taken from
+// a real run.
+func auditForgeTar(t *testing.T, path string, members []auditTarMember) {
+	t.Helper()
+
+	var buf bytes.Buffer
+
+	tw := tar.NewWriter(&buf)
+
+	for _, m := range members {
+		typeflag := m.typeflag
+		if typeflag == 0 {
+			typeflag = tar.TypeReg
+		}
+
+		hdr := &tar.Header{
+			Name:     m.name,
+			Mode:     0o644,
+			Typeflag: typeflag,
+			Linkname: m.linkname,
+			Format:   tar.FormatGNU,
+		}
+
+		switch typeflag {
+		case tar.TypeDir:
+			hdr.Mode = 0o755
+		case tar.TypeReg:
+			hdr.Size = int64(len(m.content))
+		}
+
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatalf("write the header of archive member %q: %v", m.name, err)
+		}
+
+		if typeflag == tar.TypeReg {
+			if _, err := tw.Write([]byte(m.content)); err != nil {
+				t.Fatalf("write the content of archive member %q: %v", m.name, err)
+			}
+		}
+	}
+
+	if err := tw.Close(); err != nil {
+		t.Fatalf("close the forged archive %s: %v", path, err)
+	}
+
+	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+		t.Fatalf("write the forged archive %s: %v", path, err)
+	}
+}
+
+// auditRunCheckScript runs script with bash from a working directory other
+// than RUNNER_TEMP, with RUNNER_TEMP set to runnerTemp, and returns its exit
+// code and combined output.
+func auditRunCheckScript(t *testing.T, script, runnerTemp string) (int, string) {
+	t.Helper()
+
+	cmd := exec.CommandContext(t.Context(), "bash", "-c", script)
+	cmd.Dir = t.TempDir()
+	cmd.Env = append(os.Environ(), "RUNNER_TEMP="+runnerTemp)
+
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return 0, string(out)
+	}
+
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		t.Fatalf("run the check script: %v\n%s", err, out)
+	}
+
+	return exitErr.ExitCode(), string(out)
+}
+
+// TestScheduledSecurityAuditWorkflowChecksTheToolOutputsMembers runs the
+// shipped publish job's decrypt member check over forged archives (issue
+// #1044): regular tool outputs pass, an empty archive passes, and a directory,
+// symlink, hard link, escaping name or unknown name each fail with the ::error
+// line before anything is unpacked. An unreadable type listing fails without
+// the ::error line: a grep error is a tool error, never "no bad member".
+func TestScheduledSecurityAuditWorkflowChecksTheToolOutputsMembers(t *testing.T) {
+	t.Parallel()
+
+	auditSkipWithoutGNUTar(t)
+
+	const (
+		heading     = "      - name: Decrypt the tool outputs"
+		typeListing = `tar -tvf "${RUNNER_TEMP}/tools.tar" > "${RUNNER_TEMP}/tools.types"`
+		errorLine   = `::error title=Audit publish::the tool outputs hold an entry outside the nine tool outputs or one that is no regular file: see runbook step 11`
+	)
+
+	checkLines := auditDecryptCheckLines(t, heading, typeListing)
+
+	regular := []auditTarMember{
+		{name: "workflows/zizmor.json", content: "{}\n"},
+		{name: "image-scan/image.json", content: "{}\n"},
+		{name: "binary-vulnerabilities/a.json", content: "{}\n"},
+	}
+
+	cases := []struct {
+		name              string
+		members           []auditTarMember
+		unreadableListing bool
+		wantExit          int
+		wantError         string
+	}{
+		{name: "regular tool files", members: regular, wantExit: 0},
+		{name: "an empty archive", wantExit: 0},
+		{name: "a directory member", members: []auditTarMember{regular[0], {name: "workflows/", typeflag: tar.TypeDir}}, wantExit: 1, wantError: errorLine},
+		{name: "a symlink member", members: []auditTarMember{regular[0], {name: "gitleaks/history.json", typeflag: tar.TypeSymlink, linkname: "/etc/passwd"}}, wantExit: 1, wantError: errorLine},
+		{name: "a hard link member", members: []auditTarMember{regular[0], {name: "gitleaks/history.json", typeflag: tar.TypeLink, linkname: regular[0].name}}, wantExit: 1, wantError: errorLine},
+		{name: "a member escaping the archive", members: []auditTarMember{{name: "../escape.json", content: "{}\n"}}, wantExit: 1, wantError: errorLine},
+		{name: "a name not in the nine", members: []auditTarMember{{name: "results/extra.json", content: "{}\n"}}, wantExit: 1, wantError: errorLine},
+		{name: "an unreadable type listing", members: regular, unreadableListing: true, wantExit: 1},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			runnerTemp := t.TempDir()
+			auditForgeTar(t, filepath.Join(runnerTemp, "tools.tar"), tc.members)
+
+			lines := slices.Clone(checkLines)
+
+			if tc.unreadableListing {
+				if err := os.Mkdir(filepath.Join(runnerTemp, "tools.types"), 0o700); err != nil {
+					t.Fatalf("create the unreadable listing directory: %v", err)
+				}
+
+				kept := make([]string, 0, len(lines))
+				for _, line := range lines {
+					if line != typeListing {
+						kept = append(kept, line)
+					}
+				}
+
+				lines = kept
+			}
+
+			script := "set -euo pipefail\n" + strings.Join(lines, "\n") + "\n"
+			code, out := auditRunCheckScript(t, script, runnerTemp)
+
+			if code != tc.wantExit {
+				t.Fatalf("the tool outputs' decrypt check exited %d, want %d\n%s", code, tc.wantExit, out)
+			}
+
+			if tc.wantError == "" {
+				if strings.Contains(out, "::error") {
+					t.Errorf("the tool outputs' decrypt check printed an ::error line\n%s", out)
+				}
+
+				return
+			}
+
+			if !strings.Contains(out, tc.wantError) {
+				t.Errorf("the tool outputs' decrypt check printed no %q\n%s", tc.wantError, out)
+			}
+		})
+	}
+}
+
+// TestScheduledSecurityAuditWorkflowPinsTheChecksResultsDecryptCheck pins the
+// model job's decrypt step before root unpacks the archive (issue #1044's
+// re-review): each of the three member checks keeps its own grep status, with
+// no cut or pipe, so a grep error fails the step instead of reading as no bad
+// member, and any bad member prints the step's ::error line.
+func TestScheduledSecurityAuditWorkflowPinsTheChecksResultsDecryptCheck(t *testing.T) {
+	t.Parallel()
+
+	lines := auditCodeLines(auditJobLines(t, "model"))
+
+	heading := "      - name: Decrypt the checks' results into the audit directory"
+
+	start := auditStepStart(lines, heading)
+	if start < 0 {
+		t.Fatalf("%s's model job holds no %q step: the model job decrypts the checks' results before root unpacks them (issue #1044)", auditWorkflow, strings.TrimPrefix(heading, "      - name: "))
+	}
+
+	step := lines[start+1 : auditStepEnd(lines, start)]
+	joined := strings.Join(step, "\n")
+
+	for _, want := range []string{
+		`tar -tvf "${RUNNER_TEMP}/checks.tar" > "${RUNNER_TEMP}/checks.types"`,
+		`tar -tf "${RUNNER_TEMP}/checks.tar" > "${RUNNER_TEMP}/checks.names"`,
+		`types=0`,
+		`grep -v '^[-d]' "${RUNNER_TEMP}/checks.types" > /dev/null || types=$?`,
+		`[ "${types}" -le 1 ] || exit 1`,
+		`paths=0`,
+		`grep -v '^results/' "${RUNNER_TEMP}/checks.names" > /dev/null || paths=$?`,
+		`[ "${paths}" -le 1 ] || exit 1`,
+		`parents=0`,
+		`grep -E '(^|/)\.\.(/|$)' "${RUNNER_TEMP}/checks.names" > /dev/null || parents=$?`,
+		`[ "${parents}" -le 1 ] || exit 1`,
+		`if [ "${types}" -eq 0 ] || [ "${paths}" -eq 0 ] || [ "${parents}" -eq 0 ]; then`,
+		`echo "::error title=Audit model::the checks' results hold an entry outside results/ or one that is no file or directory: see runbook step 11"`,
+		`sudo tar -C /srv/audit/checks --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/checks.tar"`,
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("%s's %q step holds no %q line: the checks' archive's member checks capture each grep status without cut or a pipe, and refuse a bad member before root unpacks it (issue #1044)", auditWorkflow, strings.TrimPrefix(heading, "      - name: "), want)
+		}
+	}
+
+	for _, bad := range []string{
+		`cut -c1 "${RUNNER_TEMP}/checks.types"`,
+		`grep -v '^[-d]$'`,
+	} {
+		if strings.Contains(joined, bad) {
+			t.Errorf("%s's %q step holds %q: a cut in a pipe turns a failing cut into grep's status and a grep error into no bad member; the type leg is grep -v '^[-d]' without cut or a pipe (issue #1044)", auditWorkflow, strings.TrimPrefix(heading, "      - name: "), bad)
+		}
+	}
+}
+
+// TestScheduledSecurityAuditWorkflowChecksTheChecksResultsMembers runs the
+// shipped model job's decrypt check lines over forged archives (issue #1044's
+// re-review): directories and regular files under results/ pass, an empty
+// archive passes, and a symlink, hard link, a name outside results/ or a path
+// holding a .. element each fail with the ::error line. An unreadable type
+// listing fails without the ::error line, since a grep error is a tool error,
+// never no bad member, and this archive is unpacked as root.
+func TestScheduledSecurityAuditWorkflowChecksTheChecksResultsMembers(t *testing.T) {
+	t.Parallel()
+
+	auditSkipWithoutGNUTar(t)
+
+	const (
+		heading     = "      - name: Decrypt the checks' results into the audit directory"
+		typeListing = `tar -tvf "${RUNNER_TEMP}/checks.tar" > "${RUNNER_TEMP}/checks.types"`
+		errorLine   = `::error title=Audit model::the checks' results hold an entry outside results/ or one that is no file or directory: see runbook step 11`
+	)
+
+	checkLines := auditDecryptCheckLines(t, heading, typeListing)
+
+	regular := []auditTarMember{
+		{name: "results/report.md", content: "# audit\n"},
+		{name: "results/checks.json", content: "{}\n"},
+	}
+
+	cases := []struct {
+		name              string
+		members           []auditTarMember
+		unreadableListing bool
+		wantExit          int
+		wantError         string
+	}{
+		{name: "regular files under results", members: regular, wantExit: 0},
+		{name: "a directory under results", members: []auditTarMember{regular[0], {name: "results/sub/", typeflag: tar.TypeDir}}, wantExit: 0},
+		{name: "an empty archive", wantExit: 0},
+		{name: "a symlink member", members: []auditTarMember{regular[0], {name: "results/link", typeflag: tar.TypeSymlink, linkname: "/etc/passwd"}}, wantExit: 1, wantError: errorLine},
+		{name: "a hard link member", members: []auditTarMember{regular[0], {name: "results/hard", typeflag: tar.TypeLink, linkname: regular[0].name}}, wantExit: 1, wantError: errorLine},
+		{name: "a name outside results", members: []auditTarMember{{name: "outside.json", content: "{}\n"}}, wantExit: 1, wantError: errorLine},
+		{name: "a path with a .. element", members: []auditTarMember{{name: "results/../escape.json", content: "{}\n"}}, wantExit: 1, wantError: errorLine},
+		{name: "an unreadable type listing", members: regular, unreadableListing: true, wantExit: 1},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			runnerTemp := t.TempDir()
+			auditForgeTar(t, filepath.Join(runnerTemp, "checks.tar"), tc.members)
+
+			lines := slices.Clone(checkLines)
+
+			if tc.unreadableListing {
+				if err := os.Mkdir(filepath.Join(runnerTemp, "checks.types"), 0o700); err != nil {
+					t.Fatalf("create the unreadable listing directory: %v", err)
+				}
+
+				kept := make([]string, 0, len(lines))
+				for _, line := range lines {
+					if line != typeListing {
+						kept = append(kept, line)
+					}
+				}
+
+				lines = kept
+			}
+
+			script := "set -euo pipefail\n" + strings.Join(lines, "\n") + "\n"
+			code, out := auditRunCheckScript(t, script, runnerTemp)
+
+			if code != tc.wantExit {
+				t.Fatalf("the checks' results decrypt check exited %d, want %d\n%s", code, tc.wantExit, out)
+			}
+
+			if tc.wantError == "" {
+				if strings.Contains(out, "::error") {
+					t.Errorf("the checks' results decrypt check printed an ::error line\n%s", out)
+				}
+
+				return
+			}
+
+			if !strings.Contains(out, tc.wantError) {
+				t.Errorf("the checks' results decrypt check printed no %q\n%s", tc.wantError, out)
+			}
+		})
 	}
 }

@@ -885,7 +885,7 @@ const (
 		"          tar -tvf \"${RUNNER_TEMP}/tools.tar\" > \"${RUNNER_TEMP}/tools.types\"\n" +
 		"          tar -tf \"${RUNNER_TEMP}/tools.tar\" > \"${RUNNER_TEMP}/tools.names\"\n" +
 		"          types=0\n" +
-		"          cut -c1 \"${RUNNER_TEMP}/tools.types\" | grep -v '^-$' > /dev/null || types=$?\n" +
+		"          grep -v '^-' \"${RUNNER_TEMP}/tools.types\" > /dev/null || types=$?\n" +
 		"          [ \"${types}\" -le 1 ] || exit 1\n" +
 		"          names=0\n" +
 		"          grep -Ev '^(workflows/(zizmor|actionlint)\\.json|scorecard/scorecard\\.json|govulncheck/module\\.json|osv-scanner/scan\\.json|binary-vulnerabilities/[^/]+\\.json|image-scan/(image|sbom)\\.json|gitleaks/history\\.json)$' \"${RUNNER_TEMP}/tools.names\" > /dev/null || names=$?\n" +
@@ -3159,6 +3159,13 @@ func TestAuditWorkflow(t *testing.T) {
 			wantIn: "tar -tf",
 		},
 		{
+			name: "the tool outputs' decrypt with the type leg piped through cut",
+			workflow: mutate(t, acceptedWorkflow,
+				"          types=0\n          grep -v '^-' \"${RUNNER_TEMP}/tools.types\" > /dev/null || types=$?\n",
+				"          types=0\n          cut -c1 \"${RUNNER_TEMP}/tools.types\" | grep -v '^-$' > /dev/null || types=$?\n"),
+			wantIn: "grep -v '^-'",
+		},
+		{
 			name: "the tool outputs' decrypt without its refusal line",
 			workflow: mutate(t, acceptedWorkflow,
 				"            echo \"::error title=Audit publish::the tool outputs hold an entry outside the nine tool outputs or one that is no regular file: see runbook step 11\"\n", ""),
@@ -3968,6 +3975,49 @@ func TestAuditWorkflow(t *testing.T) {
 			name:     "the decrypt step without the tar type check",
 			workflow: mutate(t, acceptedWorkflow, "          tar -tvf \"${RUNNER_TEMP}/checks.tar\" > \"${RUNNER_TEMP}/checks.types\"\n", ""),
 			wantIn:   "tar -tvf",
+		},
+		{
+			name: "the checks decrypt with the type leg piped through cut",
+			workflow: mutate(t, acceptedWorkflow,
+				"          types=0\n          grep -v '^[-d]' \"${RUNNER_TEMP}/checks.types\" > /dev/null || types=$?\n"+
+					"          [ \"${types}\" -le 1 ] || exit 1\n"+
+					"          paths=0\n"+
+					"          grep -v '^results/' \"${RUNNER_TEMP}/checks.names\" > /dev/null || paths=$?\n"+
+					"          [ \"${paths}\" -le 1 ] || exit 1\n"+
+					"          parents=0\n"+
+					"          grep -E '(^|/)\\.\\.(/|$)' \"${RUNNER_TEMP}/checks.names\" > /dev/null || parents=$?\n"+
+					"          [ \"${parents}\" -le 1 ] || exit 1\n"+
+					"          if [ \"${types}\" -eq 0 ] || [ \"${paths}\" -eq 0 ] || [ \"${parents}\" -eq 0 ]; then\n"+
+					"            echo \"::error title=Audit model::the checks' results hold an entry outside results/ or one that is no file or directory: see runbook step 11\"\n"+
+					"            exit 1\n"+
+					"          fi\n",
+				"          if cut -c1 \"${RUNNER_TEMP}/checks.types\" | grep -v '^[-d]$' > /dev/null ||\n"+
+					"            grep -v '^results/' \"${RUNNER_TEMP}/checks.names\" > /dev/null ||\n"+
+					"            grep -E '(^|/)\\.\\.(/|$)' \"${RUNNER_TEMP}/checks.names\" > /dev/null; then\n"+
+					"            echo \"::error title=Audit model::the checks' results hold an entry outside results/ or one that is no file or directory: see runbook step 11\"\n"+
+					"            exit 1\n"+
+					"          fi\n"),
+			wantIn: "grep -v '^[-d]'",
+		},
+		{
+			name: "the checks decrypt without the type status check",
+			workflow: mutate(t, acceptedWorkflow,
+				"          grep -v '^[-d]' \"${RUNNER_TEMP}/checks.types\" > /dev/null || types=$?\n"+
+					"          [ \"${types}\" -le 1 ] || exit 1\n",
+				"          grep -v '^[-d]' \"${RUNNER_TEMP}/checks.types\" > /dev/null || types=$?\n"),
+			wantIn: "[ \"${types}\" -le 1 ] || exit 1",
+		},
+		{
+			name: "the checks decrypt without the paths status check",
+			workflow: mutate(t, acceptedWorkflow,
+				"          [ \"${paths}\" -le 1 ] || exit 1\n", ""),
+			wantIn: "[ \"${paths}\" -le 1 ] || exit 1",
+		},
+		{
+			name: "the checks decrypt without the parents status check",
+			workflow: mutate(t, acceptedWorkflow,
+				"          [ \"${parents}\" -le 1 ] || exit 1\n", ""),
+			wantIn: "[ \"${parents}\" -le 1 ] || exit 1",
 		},
 		{
 			// F10: the archive is unpacked as root, so owners and modes are
