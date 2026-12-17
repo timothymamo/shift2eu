@@ -5,6 +5,8 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -36,12 +38,18 @@ func auditGateOSAllowListText() string {
 // package os whose name is not in auditGateOSAllowed, resolved through every
 // import name the file gives the package, so an aliased import
 // (import xos "os") is held to the same list; a dot import, which hides every os
-// name behind a bare one, so the allow list cannot be checked reliably; and a
+// name behind a bare one, so the allow list cannot be checked reliably; a
 // blank import, refused because the gate imports os only to name Exit, Stdin and
-// Stderr. It walks every selector in the file, not only a call, so an os name
-// stored in a variable (var getwd = os.Getwd) is caught too. A file that imports
-// no package os passes, whatever a variable named os holds; a file that imports
-// another package as os passes as well, since the import path is what decides.
+// Stderr; and a body-less function declaration, which assembly, cgo or a linked
+// object can implement past the allow list. It walks every selector in the
+// file, not only a call, so an os name stored in a variable (var getwd =
+// os.Getwd) is caught too. The three allowed names are allowed only where the
+// gate uses them: os.Exit as the function of a call, never as a value, and
+// os.Stdin and os.Stderr as a direct argument of a call, never selected on,
+// stored, returned, type-asserted or addressed, so a method on an allowed value
+// or a local copy of it cannot escape the list. A file that imports no package
+// os passes, whatever a variable named os holds; a file that imports another
+// package as os passes as well, since the import path is what decides.
 func auditGateOSProblems(rel string, src []byte) ([]string, error) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, rel, src, parser.SkipObjectResolution)
@@ -49,12 +57,22 @@ func auditGateOSProblems(rel string, src []byte) ([]string, error) {
 		return nil, err
 	}
 
-	names, positions := importedNames(f, "os")
-	if len(names) == 0 {
-		return nil, nil
+	var problems []string
+	for _, decl := range f.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Body != nil {
+			continue
+		}
+		problems = append(problems, fmt.Sprintf(
+			"%s:%d: func %s has no body; a body-less declaration can be implemented in assembly, cgo or a linked object, past the audit-gate os allow list (%s); issue #1049, ADR 0040",
+			rel, fset.Position(fn.Pos()).Line, fn.Name.Name, auditGateOSAllowListText()))
 	}
 
-	var problems []string
+	names, positions := importedNames(f, "os")
+	if len(names) == 0 {
+		return problems, nil
+	}
+
 	named := make([]string, 0, len(names))
 	dotted := false
 	for i, name := range names {
@@ -76,36 +94,79 @@ func auditGateOSProblems(rel string, src []byte) ([]string, error) {
 		return problems, nil
 	}
 
+	var stack []ast.Node
 	ast.Inspect(f, func(n ast.Node) bool {
+		if n == nil {
+			stack = stack[:len(stack)-1]
+			return false
+		}
+		var parent ast.Node
+		if len(stack) > 0 {
+			parent = stack[len(stack)-1]
+		}
+		stack = append(stack, n)
+
 		sel, ok := n.(*ast.SelectorExpr)
-		if !ok || slices.Contains(auditGateOSAllowed, sel.Sel.Name) {
+		if !ok {
 			return true
 		}
 		pkg, ok := anyName(sel.X, named)
 		if !ok {
 			return true
 		}
-
-		problems = append(problems, fmt.Sprintf(
-			"%s:%d: %s.%s is not in the audit-gate os allow list (%s); issue #1049, ADR 0040",
-			rel, fset.Position(sel.Pos()).Line, pkg, sel.Sel.Name, auditGateOSAllowListText()))
-
+		name := sel.Sel.Name
+		at := fmt.Sprintf("%s:%d", rel, fset.Position(sel.Pos()).Line)
+		if !slices.Contains(auditGateOSAllowed, name) {
+			problems = append(problems, fmt.Sprintf(
+				"%s: %s.%s is not in the audit-gate os allow list (%s); issue #1049, ADR 0040",
+				at, pkg, name, auditGateOSAllowListText()))
+			return true
+		}
+		switch name {
+		case "Exit":
+			call, ok := parent.(*ast.CallExpr)
+			if !ok || call.Fun != sel {
+				problems = append(problems, fmt.Sprintf(
+					"%s: %s.%s is only allowed as the function of a call (%s.%s(...)); issue #1049, ADR 0040",
+					at, pkg, name, pkg, name))
+			}
+		case "Stdin", "Stderr":
+			call, ok := parent.(*ast.CallExpr)
+			direct := false
+			if ok {
+				for _, arg := range call.Args {
+					if arg == sel {
+						direct = true
+						break
+					}
+				}
+			}
+			if !direct {
+				problems = append(problems, fmt.Sprintf(
+					"%s: %s.%s is only allowed as a direct argument of a call; issue #1049, ADR 0040",
+					at, pkg, name))
+			}
+		}
 		return true
 	})
 
 	return problems, nil
 }
 
-// TestAuditGateUsesOnlyAllowedOSNames checks every non-test Go file of
-// ci/auditgate for a use of package os outside the allow list os.Exit,
-// os.Stdin, os.Stderr (auditGateOSProblems). The gate's code complies today;
-// the allow list is what holds when a later release of Go adds an os function
-// that forbidigo's audit-gate-env group does not name.
+// TestAuditGateUsesOnlyAllowedOSNames holds the real ci/auditgate tree to
+// auditGateOSProblems: every non-test Go file uses package os only in the
+// allow list's forms, and imports os at least once so the check cannot pass
+// vacuously; and every file under ci/auditgate, recursively and test Go files
+// included, is a .go file (auditGateNonGoProblems), so assembly, cgo or a
+// linked object cannot reach the OS past the allow list. The gate's code
+// complies today; the allow list is what holds when a later release of Go adds
+// an os function that forbidigo's audit-gate-env group does not name.
 func TestAuditGateUsesOnlyAllowedOSNames(t *testing.T) {
 	t.Parallel()
 
 	root := moduleRoot(t)
 	files := 0
+	sawOS := false
 	refused, err := walkGoFiles(root, skipDir, func(rel string, src []byte) error {
 		if !strings.HasPrefix(rel, "ci/auditgate/") || strings.HasSuffix(rel, "_test.go") {
 			return nil
@@ -118,6 +179,14 @@ func TestAuditGateUsesOnlyAllowedOSNames(t *testing.T) {
 		for _, p := range problems {
 			t.Error(p)
 		}
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, rel, src, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+		if names, _ := importedNames(f, "os"); len(names) > 0 {
+			sawOS = true
+		}
 		return nil
 	})
 	if err != nil {
@@ -126,9 +195,62 @@ func TestAuditGateUsesOnlyAllowedOSNames(t *testing.T) {
 	for _, p := range refused {
 		t.Error(p)
 	}
+	treeFiles, err := auditGateTreeFiles(root)
+	if err != nil {
+		t.Fatalf("list ci/auditgate: %v", err)
+	}
+	for _, p := range auditGateNonGoProblems(treeFiles) {
+		t.Error(p)
+	}
 	if files == 0 {
 		t.Fatal("no non-test Go file found under ci/auditgate")
 	}
+	if !sawOS {
+		t.Error("no non-test Go file under ci/auditgate imports os; the allow-list check would pass without observing the gate's os use")
+	}
+}
+
+// auditGateTreeFiles returns every file under dir/ci/auditgate, recursively,
+// as slash-separated paths relative to dir, in lexical order. It reads names
+// only, through an os.Root so no path can leave dir.
+func auditGateTreeFiles(dir string) ([]string, error) {
+	r, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+
+	var rels []string
+	err = fs.WalkDir(r.FS(), "ci/auditgate", func(rel string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rels = append(rels, rel)
+		return nil
+	})
+	return rels, err
+}
+
+// auditGateNonGoProblems returns what is wrong with rels, the slash-separated
+// paths relative to the module root of every file under ci/auditgate, one line
+// each: only .go files are allowed, test files included, because a non-Go file
+// (assembly, cgo or a linked object) can reach the OS past the os allow list
+// and forbidigo's deny list. The walk over the real tree is the caller's; this
+// pure half is pinned by TestAuditGateNonGoProblems.
+func auditGateNonGoProblems(rels []string) []string {
+	var problems []string
+	for _, rel := range rels {
+		if strings.HasSuffix(rel, ".go") {
+			continue
+		}
+		problems = append(problems, fmt.Sprintf(
+			"%s: only .go files are allowed under ci/auditgate, because a non-Go file (assembly, cgo or a linked object) can reach the OS past the audit-gate os allow list (%s); issue #1049, ADR 0040",
+			rel, auditGateOSAllowListText()))
+	}
+	return problems
 }
 
 // TestAuditGateOSProblems pins auditGateOSProblems, the seam of
@@ -239,6 +361,109 @@ var getwd = os.Getwd
 			},
 		},
 		{
+			name: "os.Stdin selected on is refused",
+			src: `package main
+
+import "os"
+
+func main() { os.Stdin.Chmod(0) }
+`,
+			want: []string{
+				rel + `:5: os.Stdin is only allowed as a direct argument of a call; issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "os.Stderr selected on is refused",
+			src: `package main
+
+import "os"
+
+func main() { _ = os.Stderr.Fd() }
+`,
+			want: []string{
+				rel + `:5: os.Stderr is only allowed as a direct argument of a call; issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "os.Stdin stored in a variable is refused",
+			src: `package main
+
+import "os"
+
+func main() { f := os.Stdin; _ = f }
+`,
+			want: []string{
+				rel + `:5: os.Stdin is only allowed as a direct argument of a call; issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "os.Exit as a value is refused",
+			src: `package main
+
+import "os"
+
+var e = os.Exit
+`,
+			want: []string{
+				rel + `:5: os.Exit is only allowed as the function of a call (os.Exit(...)); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "aliased os.Exit called with the allowed streams",
+			src: `package main
+
+import xos "os"
+
+func main() { xos.Exit(run(xos.Stdin, xos.Stderr)) }
+`,
+		},
+		{
+			name: "method expression on os.File is refused",
+			src: `package main
+
+import "os"
+
+var _ = (*os.File).Chmod
+`,
+			want: []string{
+				rel + `:5: os.File is not in the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "an os type is refused",
+			src: `package main
+
+import "os"
+
+var _ *os.File
+`,
+			want: []string{
+				rel + `:5: os.File is not in the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "an os composite literal is refused",
+			src: `package main
+
+import "os"
+
+var _ = os.ProcAttr{}
+`,
+			want: []string{
+				rel + `:5: os.ProcAttr is not in the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a body-less function declaration is refused",
+			src: `package main
+
+func raw()
+`,
+			want: []string{
+				rel + `:3: func raw has no body; a body-less declaration can be implemented in assembly, cgo or a linked object, past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
 			name: "a variable named os without importing os",
 			src: `package main
 
@@ -268,6 +493,54 @@ var _ = os.Getwd
 			}
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("auditGateOSProblems() mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestAuditGateNonGoProblems pins auditGateNonGoProblems, the pure half of
+// TestAuditGateUsesOnlyAllowedOSNames' non-Go file check: every file under
+// ci/auditgate, test Go files included, is a .go file.
+func TestAuditGateNonGoProblems(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		rels []string
+		want []string
+	}{
+		{
+			name: "Go files including tests are allowed",
+			rels: []string{"ci/auditgate/main.go", "ci/auditgate/main_test.go"},
+		},
+		{
+			name: "an assembly file is refused",
+			rels: []string{"ci/auditgate/main.go", "ci/auditgate/sys_amd64.s"},
+			want: []string{
+				`ci/auditgate/sys_amd64.s: only .go files are allowed under ci/auditgate, because a non-Go file (assembly, cgo or a linked object) can reach the OS past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a linked object is refused",
+			rels: []string{"ci/auditgate/sys.syso"},
+			want: []string{
+				`ci/auditgate/sys.syso: only .go files are allowed under ci/auditgate, because a non-Go file (assembly, cgo or a linked object) can reach the OS past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			name: "a C file is refused",
+			rels: []string{"ci/auditgate/sys.c"},
+			want: []string{
+				`ci/auditgate/sys.c: only .go files are allowed under ci/auditgate, because a non-Go file (assembly, cgo or a linked object) can reach the OS past the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if diff := cmp.Diff(tt.want, auditGateNonGoProblems(tt.rels)); diff != "" {
+				t.Errorf("auditGateNonGoProblems() mismatch (-want +got):\n%s", diff)
 			}
 		})
 	}
