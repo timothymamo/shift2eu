@@ -179,7 +179,8 @@ const secondsPerDay = 24 * 60 * 60
 // the plain fingerprints of every finding of the run (private and dropped
 // ones included: a finding the run found is no fixed one), and the check of
 // each finding placed private, by its plain fingerprint. Two findings with one
-// rule, file and sink are refused: one fingerprint is one finding.
+// fingerprint (one check, rule, file and anchor; one check and rule for a
+// global check) are refused: one fingerprint is one finding.
 func keep(findings []Finding, previous *Previous) ([]keptFinding, map[Fingerprint]bool, map[Fingerprint]string, error) {
 	var kept []keptFinding
 
@@ -188,11 +189,11 @@ func keep(findings []Finding, previous *Previous) ([]keptFinding, map[Fingerprin
 	private := map[Fingerprint]string{}
 
 	for i, f := range findings {
-		fp := PlainFingerprint(f.Rule, f.File, f.Sink)
+		fp := PlainFingerprint(f)
 
 		if j, seen := first[fp]; seen {
 			return nil, nil, nil, invalid("findings["+strconv.Itoa(i)+"]",
-				"the same rule, file and sink as findings["+strconv.Itoa(j)+"]")
+				"the same check, rule, file and anchor as findings["+strconv.Itoa(j)+"]")
 		}
 
 		first[fp] = i

@@ -93,7 +93,7 @@ func PrivateFindings(r Result, key FingerprintKey) ([]PrivateFinding, error) {
 			continue
 		}
 
-		fp, err := KeyedFingerprint(key, f.Rule, f.File, f.Sink)
+		fp, err := KeyedFingerprint(key, f)
 		if err != nil {
 			return nil, err
 		}

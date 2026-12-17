@@ -3,7 +3,7 @@ package publish
 // The core's constants (ADR 0040, "The publish program's core").
 const (
 	// SchemaVersion is the one result schema the core reads.
-	SchemaVersion = 1
+	SchemaVersion = 2
 
 	// MaxResultBytes is the largest result the core reads: 4 MiB.
 	MaxResultBytes = 4 << 20
@@ -47,6 +47,42 @@ var checkNames = []struct{ id, name string }{
 	{"supply-chain", "Supply-chain reads"},
 	{"tree-review", "The security-audit checklist on the whole tree"},
 	{"agent-surface", "What the agents may run"},
+}
+
+// globalChecks are the checks whose findings belong to the whole repository
+// or release, a score or an advisory id: their fingerprint leaves the file and
+// the anchor out (fingerprintInput).
+var globalChecks = map[string]bool{
+	"scorecard":              true,
+	"scorecard-admin":        true,
+	"dependencies":           true,
+	"binary-vulnerabilities": true,
+	"image-scan":             true,
+}
+
+// scorecardChecks is the closed list of OpenSSF scorecard check names a
+// scorecard rule may carry, in scorecard's own letter case.
+var scorecardChecks = map[string]bool{
+	"Binary-Artifacts":       true,
+	"Branch-Protection":      true,
+	"CI-Tests":               true,
+	"CII-Best-Practices":     true,
+	"Code-Review":            true,
+	"Contributors":           true,
+	"Dangerous-Workflow":     true,
+	"Dependency-Update-Tool": true,
+	"Fuzzing":                true,
+	"License":                true,
+	"Maintained":             true,
+	"Packaging":              true,
+	"Pinned-Dependencies":    true,
+	"SAST":                   true,
+	"SBOM":                   true,
+	"Security-Policy":        true,
+	"Signed-Releases":        true,
+	"Token-Permissions":      true,
+	"Vulnerabilities":        true,
+	"Webhooks":               true,
 }
 
 // whyNotRun maps each why id to the coverage it renders.

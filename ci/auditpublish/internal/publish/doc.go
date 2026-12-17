@@ -4,10 +4,13 @@
 //
 // It validates the model's structured result fail-closed (ParseResult: the
 // schema, its caps, printable ASCII as the only text a field holds, unknown
-// and duplicate fields, the finding limit), places
+// and duplicate fields, the finding limit, each check's rule shape and the
+// anchor's), places
 // each finding public or private from its check, severity, confirmation and
-// category alone (Place), computes its fingerprint, plain for a public finding
-// and an HMAC with the fingerprint key for a private one, derives each public
+// category alone (Place), computes its fingerprint from its check, rule, file
+// and anchor (the file and anchor left out for a global check; issue #1042),
+// plain for a public finding and an HMAC with the fingerprint key for a
+// private one, refuses two findings with one fingerprint, derives each public
 // finding's status and drops a recorded false positive from the previous
 // merged report, keeps the public row of a finding that turns private,
 // derives the per-check coverage from a fixed vocabulary,
