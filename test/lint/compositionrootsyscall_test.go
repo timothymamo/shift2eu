@@ -57,7 +57,10 @@ func syscallProblems(rel string, src []byte) ([]string, error) {
 		return nil, err
 	}
 
-	names, positions := importedNames(f, "syscall")
+	names, positions, err := importedNames(f, "syscall")
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", rel, err)
+	}
 	if len(names) == 0 {
 		return nil, nil
 	}

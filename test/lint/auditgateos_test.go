@@ -49,7 +49,13 @@ func auditGateOSAllowListText() string {
 // stored, returned, type-asserted or addressed, so a method on an allowed value
 // or a local copy of it cannot escape the list. A file that imports no package
 // os passes, whatever a variable named os holds; a file that imports another
-// package as os passes as well, since the import path is what decides.
+// package as os passes as well, since the import path is what decides. The
+// import path literal is decoded as the compiler reads it, so a raw-string or
+// escaped import of os is held to the list too. It resolves a selector by that
+// import path alone and does not resolve scopes, so a file that imports os and
+// also declares a parameter, receiver or local named os has that name's
+// selectors reported as os: a deliberate over-approximation, safe because this
+// gate refuses rather than allows.
 func auditGateOSProblems(rel string, src []byte) ([]string, error) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, rel, src, parser.SkipObjectResolution)
@@ -68,7 +74,10 @@ func auditGateOSProblems(rel string, src []byte) ([]string, error) {
 			rel, fset.Position(fn.Pos()).Line, fn.Name.Name, auditGateOSAllowListText()))
 	}
 
-	names, positions := importedNames(f, "os")
+	names, positions, err := importedNames(f, "os")
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", rel, err)
+	}
 	if len(names) == 0 {
 		return problems, nil
 	}
@@ -184,7 +193,11 @@ func TestAuditGateUsesOnlyAllowedOSNames(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if names, _ := importedNames(f, "os"); len(names) > 0 {
+		names, _, err := importedNames(f, "os")
+		if err != nil {
+			return fmt.Errorf("%s: %w", rel, err)
+		}
+		if len(names) > 0 {
 			sawOS = true
 		}
 		return nil
@@ -304,7 +317,7 @@ func main() { _, _ = os.Getwd() }
 			// same package os to the compiler, so the check must decode the
 			// literal before comparing it.
 			name: "a raw-string import of os is the same package",
-			src: "package main\n\nimport `os`\n\nfunc main() { _, _ = os.Getwd() }\n",
+			src:  "package main\n\nimport `os`\n\nfunc main() { _, _ = os.Getwd() }\n",
 			want: []string{
 				rel + `:5: os.Getwd is not in the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
 			},

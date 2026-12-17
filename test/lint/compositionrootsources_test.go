@@ -59,13 +59,21 @@ func exprText(expr ast.Expr) string {
 
 // importedNames returns every local name f gives the package at path, with the
 // position of each import, in source order, and nil when f imports no such
-// package. A file may import one path twice, under two names: then every name
-// is a way to reach the package, and a check that reads only the first one
-// leaves the second unchecked. A dot import is returned as ".", a blank import
-// as "_".
-func importedNames(f *ast.File, path string) (names []string, positions []token.Pos) {
+// package. The import path literal is decoded as the compiler reads it, so a
+// raw-string or escaped literal naming path is the same package, and an import
+// path that cannot be decoded is an error rather than skipped. A file may
+// import one path twice, under two names: then every name is a way to reach the
+// package, and a check that reads only the first one leaves the second
+// unchecked. A dot import is returned as ".", a blank import as "_".
+func importedNames(f *ast.File, path string) ([]string, []token.Pos, error) {
+	var names []string
+	var positions []token.Pos
 	for _, imp := range f.Imports {
-		if imp.Path.Value != strconv.Quote(path) {
+		got, err := strconv.Unquote(imp.Path.Value)
+		if err != nil {
+			return nil, nil, fmt.Errorf("import path %s cannot be decoded: %w", imp.Path.Value, err)
+		}
+		if got != path {
 			continue
 		}
 
@@ -78,7 +86,7 @@ func importedNames(f *ast.File, path string) (names []string, positions []token.
 		positions = append(positions, imp.Pos())
 	}
 
-	return names, positions
+	return names, positions, nil
 }
 
 // anyName returns the name of the identifier expr, when expr is an identifier
