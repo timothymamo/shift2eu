@@ -300,6 +300,26 @@ func main() { _, _ = os.Getwd() }
 			},
 		},
 		{
+			// The round-3 review's finding R1: a raw-string import path is the
+			// same package os to the compiler, so the check must decode the
+			// literal before comparing it.
+			name: "a raw-string import of os is the same package",
+			src: "package main\n\nimport `os`\n\nfunc main() { _, _ = os.Getwd() }\n",
+			want: []string{
+				rel + `:5: os.Getwd is not in the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
+			// The round-3 review's finding R1: an escaped import path is the
+			// same package os to the compiler, so the check must decode the
+			// literal before comparing it.
+			name: "an escaped import path of os is the same package",
+			src:  "package main\n\nimport \"o\\x73\"\n\nfunc main() { _, _ = os.Getwd() }\n",
+			want: []string{
+				rel + `:5: os.Getwd is not in the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
+		},
+		{
 			name: "Pipe is refused",
 			src: `package main
 
@@ -472,6 +492,21 @@ func main() {
 	_ = os.Getwd
 }
 `,
+		},
+		{
+			// The round-3 review's finding R2: the check resolves nothing by
+			// scope, so a parameter named os is over-refused, which is safe
+			// for this gate.
+			name: "a parameter named os is over-refused",
+			src: `package main
+
+import "os"
+
+func helper(os struct{ Getwd int }) { _ = os.Getwd }
+`,
+			want: []string{
+				rel + `:5: os.Getwd is not in the audit-gate os allow list (os.Exit, os.Stdin, os.Stderr); issue #1049, ADR 0040`,
+			},
 		},
 		{
 			name: "another package imported as os",
