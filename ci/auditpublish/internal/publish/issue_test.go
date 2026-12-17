@@ -186,7 +186,7 @@ func TestPublicFindingsReadsTheTableBack(t *testing.T) {
 
 	want := []publish.PreviousFinding{
 		{
-			Fingerprint: publish.PlainFingerprint(open.Rule, open.File, open.Sink),
+			Fingerprint: publish.PlainFingerprint(open),
 			Severity:    sevLow,
 			Category:    catHardening,
 			Status:      "open",
@@ -196,7 +196,7 @@ func TestPublicFindingsReadsTheTableBack(t *testing.T) {
 			Report:      "docs/security/audits/2026-12-02-2.md",
 		},
 		{
-			Fingerprint: publish.PlainFingerprint(fixed.Rule, fixed.File, fixed.Sink),
+			Fingerprint: publish.PlainFingerprint(fixed),
 			Severity:    sevInformational,
 			Category:    catConfiguration,
 			Status:      "fixed",
@@ -258,6 +258,69 @@ func TestPublicFindingsReadsTheNoneCellAsEmpty(t *testing.T) {
 	}
 }
 
+// TestAnchorIsNeverRendered pins behaviour 23: the anchor is model text that
+// reaches no report, no template and no issue, only the digest.
+func TestAnchorIsNeverRendered(t *testing.T) {
+	t.Parallel()
+
+	const marker = "jobs.zz-anchor-marker-1042"
+
+	f := finding("g304", sevLow, true, catHardening)
+	f.Anchor = marker
+
+	in := publish.ReportInput{
+		Result:  fixtureResult(f),
+		Run:     testRun(t, testDate, testRunID),
+		Private: publish.PrivateNone,
+	}
+
+	rendered := renderReport(t, in)
+	if strings.Contains(rendered.Body, "zz-anchor-marker-1042") {
+		t.Errorf("the rendered report holds the anchor marker, want it rendered nowhere")
+	}
+
+	templates, err := publish.RenderTemplates(in)
+	if err != nil {
+		t.Fatalf("RenderTemplates: %v", err)
+	}
+
+	for name, text := range map[string]string{
+		"the branch":         templates.Branch,
+		"the PR title":       templates.PRTitle,
+		"the PR body":        templates.PRBody,
+		"the commit message": templates.CommitMessage,
+	} {
+		if strings.Contains(text, "zz-anchor-marker-1042") {
+			t.Errorf("%s holds the anchor marker %q, want the anchor rendered nowhere", name, text)
+		}
+	}
+
+	previous, err := publish.ParsePreviousReport(path.Base(rendered.Path), []byte(rendered.Body))
+	if err != nil {
+		t.Fatalf("ParsePreviousReport: %v", err)
+	}
+
+	rows := previous.PublicFindings()
+	if len(rows) != 1 {
+		t.Fatalf("the report's public findings = %+v, want 1", rows)
+	}
+
+	issue, err := publish.RenderIssue(rows[0], in.Run)
+	if err != nil {
+		t.Fatalf("RenderIssue: %v", err)
+	}
+
+	if strings.Contains(issue.Title, "zz-anchor-marker-1042") || strings.Contains(issue.Body, "zz-anchor-marker-1042") {
+		t.Errorf("the issue's title %q or body holds the anchor marker, want it rendered nowhere", issue.Title)
+	}
+
+	for _, field := range issue.ModelFields {
+		if strings.Contains(field, "zz-anchor-marker-1042") {
+			t.Errorf("the issue's model field %q holds the anchor marker, want it rendered nowhere", field)
+		}
+	}
+}
+
 // TestOpenFindings pins the one question the issue plan asks of the plan that
 // renders this run's report: does the report still hold the previous finding
 // open? A finding the result reports with no dismissal is open, one it reports
@@ -276,7 +339,7 @@ func TestOpenFindings(t *testing.T) {
 	// The finding the previous report lists, and the fingerprints the plan
 	// reads on both sides.
 	held := finding("G301", sevLow, true, catHardening)
-	fp := publish.PlainFingerprint(held.Rule, held.File, held.Sink)
+	fp := publish.PlainFingerprint(held)
 
 	// The run dismisses it, placed public: the report writes a False
 	// positives row, so the dismissal is the report's own and the finding is

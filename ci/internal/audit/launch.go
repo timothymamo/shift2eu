@@ -46,6 +46,7 @@ var resultTextRules = []string{
 	"Do not quote an MD5 or other 32-hex digest, an undashed UUID, a Rekor entry UUID, a SHA-384 or SHA-512 hex digest, or a go.sum h1: hash in any field: quoting one refuses the whole run. Name the file and line that holds it instead.",
 	"A 40- or 64-hex run (a commit SHA or a SHA-256 digest) is accepted only if its bytes do not all decode to printable ASCII: a token or text written as hex is refused, and refuses the whole run.",
 	"Never write gitleaks' inline allow comment literally in any field, in any letter case: gitleaks honours it, so a text holding it refuses the whole run. Name it in words instead.",
+	"Write the result as schema version 2: every finding has an anchor field, empty or the smallest named unit that holds it (jobs.<job-id>, a Go function), and a rule of its check's shape as the skill's Triage rules state (zizmor: or actionlint: and the tool's id for workflows, scorecard: and one of the listed check names for the scorecard checks, a GO-, CVE- or GHSA- advisory id for dependencies, binary-vulnerabilities and image-scan, gitleaks: and its rule id for history-secrets, a lowercase kebab slug for every other check; an id outside its check's shape goes as the skill's Triage rules say, never as written). A rule of the wrong shape, a bad anchor or two findings with one check, rule, file and anchor refuse the whole run.",
 }
 
 // auditTools are the built-in tools the audit uses, and no other.

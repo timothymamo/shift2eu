@@ -111,12 +111,15 @@ const (
 // confirmed finding of the tree review, public for the low and informational
 // severities of a public category.
 func fixtureFinding(rule, severity, category string) map[string]any {
+	rule = strings.ToLower(rule)
+
 	return map[string]any{
 		"check":     "tree-review",
 		"rule":      rule,
 		"file":      "internal/cli/run.go",
 		"line":      12,
 		"sink":      "os.Open",
+		"anchor":    "",
 		"severity":  severity,
 		"confirmed": true,
 		"category":  category,
@@ -125,6 +128,23 @@ func fixtureFinding(rule, severity, category string) map[string]any {
 		"evidence":  "the evidence of " + rule,
 		"fix":       "the fix of " + rule,
 		"dismissal": "",
+	}
+}
+
+// fixtureFingerprintFinding returns the parts of a fixture finding's map that
+// enter its fingerprint: check, rule, file and anchor.
+func fixtureFingerprintFinding(f map[string]any) publish.Finding {
+	get := func(key string) string {
+		s, _ := f[key].(string)
+
+		return s
+	}
+
+	return publish.Finding{
+		Check:  get("check"),
+		Rule:   get("rule"),
+		File:   get("file"),
+		Anchor: get("anchor"),
 	}
 }
 
@@ -172,7 +192,7 @@ func fixtureResultDocument(findings ...map[string]any) map[string]any {
 	}
 
 	return map[string]any{
-		"schema":       1,
+		"schema":       2,
 		"commit":       fixtureCommit,
 		"release_tag":  fixtureTag,
 		"image_digest": fixtureDigest,

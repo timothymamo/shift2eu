@@ -345,7 +345,7 @@ func TestPublishFilesAPrivateRegressionAsANewDraft(t *testing.T) {
 	first, _ := fixturePreviousReport(t, fixtureResult(t, public), publish.PrivateNone, nil, "2026-11-01", "1")
 	second, previousReport := fixturePreviousReport(t, fixtureResult(t), publish.PrivateNone, first, "2026-12-01", "2")
 
-	fp := publish.PlainFingerprint(public["rule"].(string), public["file"].(string), public["sink"].(string))
+	fp := publish.PlainFingerprint(fixtureFingerprintFinding(public))
 
 	// The guard: without a fixed row of the plain fingerprint the run's own
 	// finding would be a first finding or a still-open one, not a regression.
@@ -710,10 +710,17 @@ func TestPublishFilesAnIssueOnlyForAFingerprintNoIssueCarries(t *testing.T) {
 	unmatched := fixtureFinding("G302", "low", "hardening")
 
 	fp := func(f map[string]any) publish.Fingerprint {
-		return publish.PlainFingerprint(f["rule"].(string), f["file"].(string), f["sink"].(string))
+		return publish.PlainFingerprint(fixtureFingerprintFinding(f))
 	}
 
 	matchedTitle, unmatchedTitle := issueTitleOf(fp(matched)), issueTitleOf(fp(unmatched))
+
+	// Both findings are low severity, so the plan orders them by fingerprint
+	// (most severe first, then by fingerprint).
+	wantAll := []string{matchedTitle, unmatchedTitle}
+	if fp(matched) > fp(unmatched) {
+		wantAll[0], wantAll[1] = wantAll[1], wantAll[0]
+	}
 
 	dir := fixtureReportsDir(t)
 	writeFixtureReport(t, dir, renderFixtureReport(t,
@@ -726,7 +733,7 @@ func TestPublishFilesAnIssueOnlyForAFingerprintNoIssueCarries(t *testing.T) {
 		// want are the titles of the issues the run files, in its plan's order.
 		want []string
 	}{
-		{name: "no issue at all", want: []string{matchedTitle, unmatchedTitle}},
+		{name: "no issue at all", want: wantAll},
 		{
 			name:   "the bot's open issue of the matched fingerprint",
 			issues: []map[string]any{botEntryInState(matchedTitle, "open")},

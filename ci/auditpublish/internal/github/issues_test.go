@@ -241,7 +241,7 @@ func issueInput(t *testing.T, previous *publish.Previous, result publish.Result)
 // planFingerprint returns the fingerprint a result's finding has, as the plan
 // computes it.
 func planFingerprint(f map[string]any) publish.Fingerprint {
-	return publish.PlainFingerprint(f["rule"].(string), f["file"].(string), f["sink"].(string))
+	return publish.PlainFingerprint(fixtureFingerprintFinding(f))
 }
 
 // planFindingOf returns one finding of the model's result that the run
@@ -459,7 +459,7 @@ func TestPlanIssuesFilesNothingForTheFindingsTheRunReportsFixed(t *testing.T) {
 	}
 
 	for _, f := range result.Findings {
-		if fp := publish.PlainFingerprint(f.Rule, f.File, f.Sink); pinned[fp] {
+		if fp := publish.PlainFingerprint(f); pinned[fp] {
 			t.Fatalf("the run's result holds %s, one of the previous report's findings: the fixture is not the next run's", fp)
 		}
 	}

@@ -8,12 +8,13 @@ import (
 )
 
 // Fingerprint is a finding's identity across reports: fp- and 12 lowercase hex
-// characters, the first 6 bytes of a digest of its rule, file and sink.
+// characters, the first 6 bytes of a digest of its check, rule, file and
+// anchor.
 type Fingerprint string
 
 // fingerprintPrefix versions the digest's input, so a later change of the
-// input starts a new series on purpose.
-const fingerprintPrefix = "shift2eu-audit-fingerprint/v1"
+// input starts a new series on purpose: v1 was rule, file and sink.
+const fingerprintPrefix = "shift2eu-audit-fingerprint/v2"
 
 // minKeyBytes is the runbook's minimum length of AUDIT_FINGERPRINT_KEY.
 const minKeyBytes = 32
@@ -44,32 +45,43 @@ func (FingerprintKey) String() string { return "FingerprintKey(redacted)" }
 func (FingerprintKey) GoString() string { return "FingerprintKey(redacted)" }
 
 // PlainFingerprint returns the SHA-256 fingerprint of a public finding, and
-// the one every false-positive match compares.
-func PlainFingerprint(rule, file, sink string) Fingerprint {
-	sum := sha256.Sum256(fingerprintInput(rule, file, sink))
+// the one every false-positive match compares. Its input is the finding's
+// check, rule, file and anchor (fingerprintInput); no other field counts, so
+// rewording a finding's sink, line or texts keeps its fingerprint.
+func PlainFingerprint(f Finding) Fingerprint {
+	sum := sha256.Sum256(fingerprintInput(f))
 
 	return toFingerprint(sum[:])
 }
 
-// KeyedFingerprint returns the HMAC-SHA-256 fingerprint of a private finding,
-// which nobody without the key can test a guess against. A key shorter than
-// 32 bytes, the zero FingerprintKey included, is ErrConfig: an HMAC under an
-// empty key is a digest anyone can compute.
-func KeyedFingerprint(key FingerprintKey, rule, file, sink string) (Fingerprint, error) {
+// KeyedFingerprint returns the HMAC-SHA-256 fingerprint of a private finding
+// over the same input as PlainFingerprint, which nobody without the key can
+// test a guess against. A key shorter than 32 bytes, the zero FingerprintKey
+// included, is ErrConfig: an HMAC under an empty key is a digest anyone can
+// compute.
+func KeyedFingerprint(key FingerprintKey, f Finding) (Fingerprint, error) {
 	if len(key.bytes) < minKeyBytes {
 		return "", refusal(CheckFingerprintKey, "AUDIT_FINGERPRINT_KEY: not set or shorter than 32 bytes")
 	}
 
 	mac := hmac.New(sha256.New, key.bytes)
-	mac.Write(fingerprintInput(rule, file, sink))
+	mac.Write(fingerprintInput(f))
 
 	return toFingerprint(mac.Sum(nil)), nil
 }
 
-// fingerprintInput is the digest's input: the versioned prefix, then rule,
-// file and sink, each after a NUL, which none of them may hold.
-func fingerprintInput(rule, file, sink string) []byte {
-	return []byte(fingerprintPrefix + "\x00" + rule + "\x00" + file + "\x00" + sink)
+// fingerprintInput is the digest's input (ADR 0040, issue #1042): the
+// versioned prefix, then the check, the rule, the file and the anchor, each
+// after a NUL, which none of them may hold. A global check's finding is one
+// of the whole repository or release (a score, an advisory id), so its file
+// and anchor are left out: the file the model cites does not split it.
+func fingerprintInput(f Finding) []byte {
+	file, anchor := f.File, f.Anchor
+	if globalChecks[f.Check] {
+		file, anchor = "", ""
+	}
+
+	return []byte(fingerprintPrefix + "\x00" + f.Check + "\x00" + f.Rule + "\x00" + file + "\x00" + anchor)
 }
 
 func toFingerprint(digest []byte) Fingerprint {

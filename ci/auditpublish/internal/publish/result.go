@@ -24,13 +24,18 @@ type Check struct {
 
 // Finding is one finding of the model's result. Every field is model text:
 // the core reads Check, Severity, Confirmed, Category and Private to place it,
-// Rule, File and Sink to fingerprint it, and renders the rest only escaped.
+// Check, Rule, File and Anchor to fingerprint it, and renders the rest only
+// escaped.
 type Finding struct {
-	Check     string
-	Rule      string
-	File      string
-	Line      int
-	Sink      string
+	Check string
+	Rule  string
+	File  string
+	Line  int
+	Sink  string
+	// Anchor is the smallest named unit holding the finding (a workflow's
+	// jobs.<job-id>, a Go function), or empty: a fingerprint input only,
+	// rendered nowhere.
+	Anchor    string
 	Severity  string
 	Confirmed bool
 	Category  string
@@ -80,6 +85,10 @@ const (
 	maxDependency    = 160
 	maxNarrative     = 2000
 	maxLimitBytes    = 300
+	maxAnchorBytes   = 120
+	maxToolRuleBytes = 80
+	maxSlugRuleBytes = 64
+	maxRuleTextBytes = 120
 )
 
 var (
@@ -87,10 +96,17 @@ var (
 	tagPattern     = regexp.MustCompile(`^v(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})$`)
 	digestPattern  = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	versionPattern = regexp.MustCompile(`^v?[0-9]{1,4}(\.[0-9]{1,4}){0,3}$`)
-	rulePattern    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$`)
 	filePattern    = regexp.MustCompile(`^[A-Za-z0-9_.][A-Za-z0-9_.+@:/-]*$`)
 	sinkPattern    = regexp.MustCompile(`^[A-Za-z0-9_.()*/:\[\]-]{1,120}$`)
 	integerLiteral = regexp.MustCompile(`^-?(0|[1-9][0-9]{0,15})$`)
+	anchorPattern  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./-]{0,119}$`)
+
+	// The rule's shapes per check (validRule).
+	workflowRulePattern = regexp.MustCompile(`^(zizmor|actionlint):[a-z0-9]+(-[a-z0-9]+)*$`)
+	gitleaksRulePattern = regexp.MustCompile(`^gitleaks:[a-z0-9]+(-[a-z0-9]+)*$`)
+	slugRulePattern     = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+	advisoryRulePattern = regexp.MustCompile(`^(GO-[0-9]{4}-[0-9]{4,7}|CVE-[0-9]{4}-[0-9]{4,7}|` +
+		`GHSA-[23456789cfghjmpqrvwx]{4}-[23456789cfghjmpqrvwx]{4}-[23456789cfghjmpqrvwx]{4})$`)
 )
 
 // ParseResult reads the model's result.json and accepts it only if every rule
@@ -249,6 +265,12 @@ func decodeResult(tree jsonValue) (Result, error) {
 		return Result{}, err
 	}
 
+	// The schema version comes first: a result of another version is refused
+	// for its version, not for the first field that version lacks or adds.
+	if r.Schema != SchemaVersion {
+		return Result{}, invalid("schema", "not schema version "+strconv.Itoa(SchemaVersion))
+	}
+
 	if r.Commit, err = jsonStr(top["commit"], "commit"); err != nil {
 		return Result{}, err
 	}
@@ -376,7 +398,7 @@ func decodeFindings(v jsonValue) ([]Finding, error) {
 
 func decodeFinding(v jsonValue, path string) (Finding, error) {
 	m, err := fields(v, path,
-		"check", "rule", "file", "line", "sink", "severity", "confirmed", "category", "private",
+		"check", "rule", "file", "line", "sink", "anchor", "severity", "confirmed", "category", "private",
 		"scenario", "evidence", "fix", "dismissal")
 	if err != nil {
 		return Finding{}, err
@@ -392,6 +414,7 @@ func decodeFinding(v jsonValue, path string) (Finding, error) {
 		{"rule", &f.Rule},
 		{"file", &f.File},
 		{"sink", &f.Sink},
+		{"anchor", &f.Anchor},
 		{"severity", &f.Severity},
 		{"category", &f.Category},
 		{"scenario", &f.Scenario},
@@ -446,7 +469,7 @@ func decodeChanges(v jsonValue) (Changes, error) {
 // it is the audited one.
 func validateResult(r Result) error {
 	if r.Schema != SchemaVersion {
-		return invalid("schema", "not schema version 1")
+		return invalid("schema", "not schema version "+strconv.Itoa(SchemaVersion))
 	}
 
 	if !commitPattern.MatchString(r.Commit) {
@@ -561,9 +584,12 @@ func validateFinding(f Finding, path string, ran map[string]bool) error {
 		name, value string
 		lo, hi      int
 	}{
-		{"rule", f.Rule, 1, 80},
+		// The text rule's cap on the rule is loose: validRule holds each
+		// check's rule to its own, tighter length.
+		{"rule", f.Rule, 1, maxRuleTextBytes},
 		{"file", f.File, 1, maxFileBytes},
 		{"sink", f.Sink, 1, 120},
+		{"anchor", f.Anchor, 0, maxAnchorBytes},
 		{"severity", f.Severity, 0, maxSeverityBytes},
 		{"category", f.Category, 0, maxCategoryBytes},
 		{"dismissal", f.Dismissal, 0, maxDismissal},
@@ -591,17 +617,42 @@ func validateFinding(f Finding, path string, ran map[string]bool) error {
 	}
 
 	switch {
-	case !rulePattern.MatchString(f.Rule):
-		return invalid(path+".rule", "not a rule name")
+	case !validRule(f.Check, f.Rule):
+		return invalid(path+".rule", "not a rule of its check")
 	case !validFile(f.File):
 		return invalid(path+".file", "not a repository path, artifact name or commit")
 	case f.Line < 0 || f.Line > maxLine:
 		return invalid(path+".line", "not from 0 to 9999999")
 	case !sinkPattern.MatchString(f.Sink):
 		return invalid(path+".sink", "not a sink name")
+	case f.Anchor != "" && !anchorPattern.MatchString(f.Anchor):
+		return invalid(path+".anchor", "not an anchor")
 	}
 
 	return nil
+}
+
+// validRule is the rule's shape for its check (ADR 0040, issue #1042): a
+// tool's own id for the checks a tool reports (zizmor or actionlint for the
+// workflows, a scorecard check from the closed list, an advisory id, a
+// gitleaks rule), a lowercase kebab slug for the checks the model judges. A
+// tool's rule is accepted on its own check only, so the model cannot carry a
+// dismissed tool hit's rule onto another check.
+func validRule(check, rule string) bool {
+	switch check {
+	case "workflows":
+		return len(rule) <= maxToolRuleBytes && workflowRulePattern.MatchString(rule)
+	case "scorecard", "scorecard-admin":
+		name, ok := strings.CutPrefix(rule, "scorecard:")
+
+		return ok && scorecardChecks[name]
+	case "dependencies", "binary-vulnerabilities", "image-scan":
+		return advisoryRulePattern.MatchString(rule)
+	case historySecretsCheck:
+		return len(rule) <= maxToolRuleBytes && gitleaksRulePattern.MatchString(rule)
+	default:
+		return len(rule) <= maxSlugRuleBytes && slugRulePattern.MatchString(rule)
+	}
 }
 
 // validFile is the schema's file rule: 1 to 200 bytes of the allowed set,

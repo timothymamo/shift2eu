@@ -499,7 +499,7 @@ func TestRenderReportSummary(t *testing.T) {
 		}
 
 		// Nothing of the private finding's own reaches the report.
-		for _, want := range []string{"the private scenario marker", "the private fix marker", "G309"} {
+		for _, want := range []string{"the private scenario marker", "the private fix marker", "g309"} {
 			if strings.Contains(body, want) {
 				t.Errorf("the report holds %q, which belongs to the private finding", want)
 			}

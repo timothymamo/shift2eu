@@ -6415,3 +6415,231 @@ main's head", "reading main's head commit", "comparing main's head with the repo
 report's branch as main moved"; "reading the audited commit" and "comparing the audited commit with the
 report's" go) and runbook step 11's list in `docs/dev-environment.md`; `check.AuditWorkflow` and the
 mint step in `.github/workflows/scheduled-security-audit.yml` for D1.
+
+## Amendment: a finding's fingerprint from its check, a checked rule id and an anchor (issue #1042, 2026-12-17)
+
+*Problem.* A fingerprint is a digest of the finding's rule, file and sink ("Fingerprints", above). The
+model writes the rule and the sink as free text, and it words them differently from run to run, so one
+unchanged finding gets a new fingerprint each run and a merged False positives row, which matches only an
+exact fingerprint, never drops it again. The report of 2026-12-16 (run 49903930664) shows it: zizmor's hit
+on the three constant expressions of `.github/workflows/ci.yml` has five rows (fp-e80e6658735a,
+fp-3e4183e53e13, fp-405c660d431c, fp-799cc6e377ae, fp-275203094474) and is `new` again; the two
+`pull_request_target` hits and scorecard's Maintained and Contributors scores churn the same way. No issue
+is filed wrongly, but the report never gets quieter.
+
+*Decision.* The fingerprint's input changes, and its version with it:
+
+```
+"shift2eu-audit-fingerprint/v2" NUL check NUL rule NUL file' NUL anchor'
+```
+
+- **check** is the finding's check id, one of the fifteen (`isCheckID`), already validated and required
+  to be a check that ran. It enters the input so that two checks never share a fingerprint by their other
+  parts.
+- **rule** is no longer free text. Its accepted shape depends on the check (below): a tool's own rule id
+  under the tool's name for the checks a tool reports (`zizmor:obfuscation`, `scorecard:Maintained`,
+  `GO-2026-1234`, `gitleaks:generic-api-key`), and a lowercase kebab-case slug for the checks the model
+  judges by reading (`pull-request-target`, `unbounded-read`).
+- **anchor** is a new field of the result, `findings[].anchor`: empty, or the name of the smallest named
+  unit of the file that holds the finding, written as the file writes it (a workflow's `jobs.<job-id>`, a
+  Go function or `Type.Method`, a Makefile target, a settings file's top-level key path). It takes the
+  sink's place in the input: the sink stays in the schema, validated as before, and still goes into a
+  draft advisory's description, but it is no input of any fingerprint.
+- **file'** and **anchor'** are the finding's file and anchor, except for the five **global checks**
+  (`scorecard`, `scorecard-admin`, `dependencies`, `binary-vulnerabilities`, `image-scan`), whose rule is
+  a global identifier (a scorecard check, an advisory id): for them both are empty, and the fingerprint
+  is the check and the rule alone. A scorecard score belongs to the repository and an advisory to the
+  module or the image, not to the file the model happens to cite (`README.md` this run, `SECURITY.md` the
+  next), and one root cause is one finding.
+
+The line, the sink, the severity, the confirmation, the category, the private flag and the four text
+fields are no input: a finding keeps its fingerprint when code above it moves or when the model rewords
+it.
+
+**The rule's shapes**, checked by `ParseResult` and again by `RenderReport` (`validateResult`); a rule that
+does not fit its check's shape refuses the result, `ErrResultInvalid`, check `CheckResultSchema` ("the
+result does not match the schema"), naming `findings[<i>].rule` and the broken rule, never the value:
+
+| Check | Accepted rule | file', anchor' |
+|---|---|---|
+| `workflows` | `^(zizmor\|actionlint):[a-z0-9]+(-[a-z0-9]+)*$`, at most 80 bytes: zizmor's audit name or actionlint's rule kind | file, anchor |
+| `scorecard`, `scorecard-admin` | `scorecard:` and exactly one of the twenty scorecard check names: `Binary-Artifacts`, `Branch-Protection`, `CI-Tests`, `CII-Best-Practices`, `Code-Review`, `Contributors`, `Dangerous-Workflow`, `Dependency-Update-Tool`, `Fuzzing`, `License`, `Maintained`, `Packaging`, `Pinned-Dependencies`, `SAST`, `SBOM`, `Security-Policy`, `Signed-Releases`, `Token-Permissions`, `Vulnerabilities`, `Webhooks` (case as scorecard writes them) | empty, empty |
+| `dependencies`, `binary-vulnerabilities`, `image-scan` | an advisory id: `^GO-[0-9]{4}-[0-9]{4,7}$`, `^CVE-[0-9]{4}-[0-9]{4,7}$` or `^GHSA-[23456789cfghjmpqrvwx]{4}-[23456789cfghjmpqrvwx]{4}-[23456789cfghjmpqrvwx]{4}$` | empty, empty |
+| `history-secrets` | `^gitleaks:[a-z0-9]+(-[a-z0-9]+)*$`, at most 80 bytes: gitleaks' rule id | file (the commit), anchor |
+| every other check (`release-integrity`, `image-pull`, `image-runtime`, `hostile-inventories`, `fuzzing`, `supply-chain`, `tree-review`, `agent-surface`) | `^[a-z0-9]+(-[a-z0-9]+)*$`, 1 to 64 bytes | file, anchor |
+
+A tool's name before the colon is accepted only for its own check: `zizmor:obfuscation` on `tree-review`
+is refused (the slug shape holds no colon), and so is an unprefixed `obfuscation` on `workflows`. A
+finding of `workflows` is a hit of zizmor or actionlint; a weakness the model finds in a workflow by
+reading belongs to `supply-chain` or `tree-review`.
+
+**The anchor's shape**: empty, or `^[A-Za-z0-9_][A-Za-z0-9_./-]{0,119}$` (1 to 120 bytes, no space, no
+parenthesis, no colon), checked by the text rule as any field. A value outside it refuses the result as
+above, naming `findings[<i>].anchor`. For a global check the anchor is validated and then ignored. The
+anchor is model text that is rendered nowhere: it reaches no report, issue or advisory, only the digest.
+
+**The schema version is 2.** `SchemaVersion` becomes 2: the result gains a required field and the rule's
+meaning changes, so a result written to the old schema is refused (`schema`: "not schema version 2")
+rather than read with the wrong meaning. The model learns the schema from the skill
+(`security-audit-run`, Triage rules), which states the rule shapes and the anchor; the audit's user
+prompt (`ci/internal/audit`, `resultTextRules`) gains one line naming the result's schema version and the
+anchor field.
+
+**The API.** `PlainFingerprint(f Finding) Fingerprint` and `KeyedFingerprint(key FingerprintKey, f
+Finding) (Fingerprint, error)` take the finding and derive the four parts themselves, so no caller can
+forget the global checks' rule; both use one input function. `Finding` gains `Anchor string`, after
+`Sink`. `KeyedFingerprint` keeps every rule of its own: HMAC-SHA-256 under `AUDIT_FINGERPRINT_KEY`, a
+key under 32 bytes refused with no fingerprint (`ErrConfig`, `CheckFingerprintKey`).
+
+*What stays.* A finding is dropped only when its placement is `PlacementPublic` or
+`PlacementInvestigation`, it is `low` or `informational` in a public category, and its plain fingerprint
+equals byte for byte a row of the previous merged report's False positives section ("Status and false
+positives", above, unchanged). A private finding is fingerprinted with the keyed digest of the same four
+parts, is never dropped and never gets a False positives row, and nothing of it reaches a public cell; the
+carried row still matches a private finding to a previous public row by its plain fingerprint, now the v2
+one. Two findings of one result with the same four parts are still refused by `RenderReport`
+(`ErrResultInvalid`, `CheckResultSchema`, naming both indexes) and two private ones by `PrivateFindings`
+(`CheckFingerprintTwice`): one fingerprint is one finding.
+
+*Collisions: what the design bounds and what it does not.* The model still writes every part, so the
+exact match stops accidental drops, not steered ones, as the Consequences above already say; this change
+narrows how far a steered one reaches:
+
+- **Within one run** no two findings share a fingerprint: the duplicate refusal above stops the run, so a
+  model cannot fold a second finding into a dismissed one by giving it the same parts.
+- **Across checks**, the check is an input, so a finding of one check never takes another check's
+  fingerprint (barring a 48-bit digest collision); a tool's rule id is accepted only on its own check.
+- **Across runs**, a later finding can be dropped by an earlier row only if it names the same check, the
+  same rule (a closed name or a checked tool id for the tool checks) and, outside the global checks, the
+  same file and anchor. A model steered to hide a new low finding under a dismissed row must claim the
+  dismissed finding's exact tool rule in the same file and unit; it can no longer do so with any wording.
+  The real bound stays the severity and category floor (only `low` and `informational`, never a private
+  category, never a private placement) and the maintainer's review of each report.
+- **The global checks drop more on purpose.** A merged row for `scorecard:Maintained` or for an advisory
+  id drops that scorecard check's or that advisory's finding in every later run, whatever file the model
+  cites. An advisory that later becomes reachable is rated anew; a rating of medium or above is private
+  and is never dropped.
+- **A cost of liveness.** Since the parts are coarser, two honest findings may now share them (two
+  template-injection hits of zizmor in one job): the run is then refused, as two findings with one rule,
+  file and sink were before. The skill tells the model to report them as one finding listing each line,
+  as "one root cause is one finding" already asks, or to give each its own anchor when they sit in
+  different units.
+
+*Fingerprint grinding* ("Residual risk, fingerprint grinding", above) shrinks: a global check's
+fingerprint is fixed by a closed name, so the model can grind nothing into it; for the other checks the
+anchor's 120 bytes are as free as the sink's were, so the residual stands for them.
+
+*The version moves to v2.* The input changes (a part added, one replaced, two emptied for the global
+checks), and the version prefix exists so that such a change starts a new series on purpose: no v2
+fingerprint is meant to equal a v1 one.
+
+*The v1 rows.* The False positives rows written so far hold v1 fingerprints, digests whose inputs nobody
+kept, so no v2 fingerprint will match them (barring a 48-bit collision) and no program can translate them.
+Weighed:
+
+- (a) **Carry them forward unchanged.** `ParsePreviousReport` and the carry-forward rule need no change;
+  the rows drop nothing from the first v2 run on, so they cannot drop a wrong finding either. They stay as
+  history, inert, and the table keeps its 28 rows. **Taken.**
+- (b) **Let the core drop them** at the first v2 run. A v1 row looks exactly like a v2 one (`fp-` and 12
+  hex), so the core cannot tell them apart without a new marker in the report's format, which the parser
+  would then have to accept in old reports and require in new ones. Rejected: a format change for a
+  one-time clean-up.
+- (c) **The maintainer prunes them by hand**, in a pull request of its own that edits the newest merged
+  report once the first v2 report is merged. The format stays valid when rows are removed. Left to the
+  maintainer; nothing depends on it.
+
+*The first v2 run, once.* Every fingerprint changes at once, so the first v2 report reads, once, as if
+everything had moved: every `new` or `open` row of the previous report that it does not find by its v1
+fingerprint (all of them) gets a `fixed` row and a "fixed" Changes line, and every finding of the run is
+`new`. The issues the previous run filed for v1 fingerprints stay open until the maintainer closes them;
+the v2 rows get their issues from the run after. On the private side, every matchable draft advisory
+with a v1 fingerprint is marked `not reproduced`, every reproduced private finding gets a new draft, and
+a private finding the maintainer dismissed by closing its draft comes back once as a new draft, since the
+closed advisory's v1 fingerprint no longer matches. The maintainer reviews that first report and those
+drafts knowing this; from the second v2 run on, an unchanged finding keeps its fingerprint.
+
+*Alternatives weighed for the fingerprint itself.*
+
+- **The sink normalised** (lower-cased, punctuation stripped). The sink is free text naming a call, a
+  property or a trigger in the model's words; no normalisation maps "`contains()` on a literal" and
+  "constant expression" to one value. Rejected.
+- **One stable-key field the model writes whole** (`zizmor:obfuscation@ci.yml#jobs.x`), checked by a
+  grammar. It holds the rule and the file a second time, so the key and the fields could disagree, and the
+  publish program would have to check that they agree anyway. Rejected for separate checked parts.
+- **The line in the input.** Stable within a run, not across runs: a finding moves when code above it
+  moves, the reason the line was left out at the start. Rejected.
+- **Binding a tool finding to the tool's own output**: the publish job reads the checks' raw results
+  (`zizmor.json`, `scorecard.json`) and accepts a tool rule only if the tool reported it for that file.
+  The strongest binding, since a model could then not claim a tool hit that does not exist; but the
+  publish job holds only the model's ciphertext today, and it would need the checks' artifact in its
+  expected list, a reader per tool's JSON in the no-I/O core and a new failure mode when a tool changes
+  its format. Deferred: a follow-up issue can take it on top of this design, which it does not change.
+- **A similarity match** of a finding against the dismissed rows. A dismissal is then no longer an
+  exact, reviewable fingerprint, and any near wording would match. Rejected.
+
+*Where it is held.* `ci/auditpublish/internal/publish`: `fingerprint.go` (the input, `PlainFingerprint`,
+`KeyedFingerprint`), `result.go` (`Finding.Anchor`, the field `anchor`, the rule shapes and the anchor's
+shape), `vocabulary.go` (`SchemaVersion` 2, the global checks, the scorecard check names), `plan.go` and
+`advisory.go` (their callers), and their tests; `ci/internal/audit`'s `resultTextRules`;
+`.claude/skills/security-audit-run/SKILL.md` (Triage rules) and `docs/security/audits/TEMPLATE.md`.
+
+*What the skill adds.* Two rules of the skill keep a run from being refused or a dismissal from reaching
+too far. Outside the global checks the model gives a non-empty anchor whenever the file has a named unit
+that holds the finding, since an empty anchor makes the fingerprint file-wide and a dismissed row with an
+empty anchor would drop every later finding with the same check, rule and file and an empty anchor. And
+an id a tool reports outside its check's rule shape (an image-scan advisory of another database,
+`DLA-`, `ALAS-`, `TEMP-`, `PYSEC-`, `ALPINE-`; a scorecard check outside the closed list; a gitleaks,
+zizmor or actionlint id with an uppercase letter, an underscore or too many bytes) is never written as
+the rule. An advisory with an alias is one finding under its own check, with its `CVE-` alias as the
+rule when it has one, else its `GHSA-` alias. Every other off-shape id becomes a lowercase kebab slug:
+every character other than an ASCII letter or digit (a-z, A-Z, 0-9) is a hyphen, since a non-ASCII
+letter would leave the slug off-shape and refuse the run; an id with no ASCII letter or digit gives
+no slug and takes the placeholder fallback below. A gitleaks id stays under
+`history-secrets` as `gitleaks:` and the slug (`gitleaks:generic-api-key`), because `Place` gives the
+commit-and-rule-only advisory to that check alone and a gitleaks hit elsewhere would render as an
+ordinary advisory with sink, scenario, evidence and fix; a zizmor or actionlint id likewise stays under
+`workflows` as `zizmor:` or `actionlint:` and the slug. Only an advisory with neither alias and an
+unlisted scorecard check go under `supply-chain`, with the slug as the rule, `scorecard-` before it for
+scorecard (`dla-3456-1`, `scorecard-new-check`); if `supply-chain` did not run, the placeholder
+fallback below applies. A slug over 64 bytes (the part after the tool's prefix, or the whole `supply-chain`
+rule) keeps its first 55 bytes, without trailing hyphens, and ends with a hyphen and the first 8 hex
+digits of the SHA-256 of the tool's original id alone, without the tool's name, any prefix or any
+hyphen added, so the suffix is stable between runs and two long ids do not fold into one rule. Every
+such rule fits its check's shape: at most 64 bytes of slug after an 11-byte prefix at most stays under
+the 80 bytes of `gitleaks:` and `zizmor:`/`actionlint:` rules, and the `supply-chain` rule is the
+64-byte slug shape. The model gets that digest within what its run allows: it writes the id alone,
+no newline at its end, to a file in the work area with its file-writing tool (the `Edit` rule
+`Edit(//srv/audit/work/**)`) and runs `/srv/audit/bin/audit-exec sha256sum` on that file. The settings
+file's one `Bash` allow rule is the wrapper's, so a bare `sha256sum` is refused before it runs, and a
+`printf` piped into the wrapper would pass only if the CLI's built-in read-only class takes `printf`,
+which no probe shows and nothing here may rest on; a refused command takes the placeholder fallback.
+That fallback never puts a private finding in `limits`: `limits` is public (`RenderReport` writes each
+line into the report, and `docs/**` ships in every release archive), the publish program cannot tell a
+line that announces a private finding from any other (free text passes `checkText`, and `ScanPublic`
+has nothing to match), and every gitleaks hit is private, as are medium and higher workflow ids and
+advisories. A finding the disclosure split keeps private is reported on its own check under a fixed
+rule that fits the check's shape, `gitleaks:off-shape-id`, `zizmor:off-shape-id`,
+`actionlint:off-shape-id`, or `off-shape-id` under `supply-chain` (under `tree-review` when
+`supply-chain` did not run, since `ParseResult` refuses a finding on a check that did not run), and its
+original id and the reason sit only in its own private fields, which only its draft advisory carries (a
+`history-secrets` advisory shows the commit and the rule alone, so the maintainer reads the original
+id from gitleaks on that commit). Placeholder findings in one check, file and anchor share a
+fingerprint and `keep` refuses two findings with one fingerprint in a run, private ones included, so
+the skill merges them into one finding naming every original id, or gives each its own anchor. Every
+placeholder finding is marked private, and a merged one keeps the mark: the mark can only make a
+finding private, so merging two low placeholders, one private by its category and one only by its
+mark, cannot give a public finding that `Place` would put in the public table and a public issue with
+both original ids in its description. Only a finding that would be public falls back to a `limits`
+line, naming nothing of a private finding; when neither `supply-chain` nor `tree-review` ran, an
+off-shape id that would take their placeholder leaves only the fixed line `an off-shape tool id could
+not be reported`, whether its finding would be private or public, and the finding itself is not
+reported in that run. The line may so stand for a public or a private finding, and tells neither from
+the other, so it says nothing of whether private findings exist, even when the report's own note says
+there are none. A `limits` line never names a gitleaks rule and never says that history secrets were
+found.
+
+The earlier text of this record that names "rule, file and sink" as the fingerprint's input reads as
+superseded by this amendment, and so do parts of "The result schema", above: in its table, `schema`
+is exactly `2`, not `1`, and `findings[].rule` takes its check's shape from the table of rule shapes
+above, not the single pattern given there; and the finding's field list below that table gains
+`findings[].anchor`, empty or of the anchor's shape above, required in every finding.

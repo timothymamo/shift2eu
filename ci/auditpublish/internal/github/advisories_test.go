@@ -147,10 +147,11 @@ func closedOn(day int) time.Time {
 func libraryFinding(rule, severity string) publish.Finding {
 	return publish.Finding{
 		Check:     "tree-review",
-		Rule:      rule,
+		Rule:      strings.ToLower(rule),
 		File:      "internal/cli/run.go",
 		Line:      12,
 		Sink:      "os.Open",
+		Anchor:    "run",
 		Severity:  severity,
 		Confirmed: true,
 		Category:  "injection",
@@ -167,7 +168,7 @@ func libraryPrivateFinding(t *testing.T, rule string) publish.PrivateFinding {
 
 	f := libraryFinding(rule, "high")
 
-	fp, err := publish.KeyedFingerprint(fixtureKey(t), f.Rule, f.File, f.Sink)
+	fp, err := publish.KeyedFingerprint(fixtureKey(t), f)
 	if err != nil {
 		t.Fatalf("KeyedFingerprint: %v", err)
 	}
@@ -1167,7 +1168,7 @@ func TestFileAdvisoriesSendsTheFixedBodies(t *testing.T) {
 
 		f := libraryFinding("G309", "severe")
 
-		fp, err := publish.KeyedFingerprint(fixtureKey(t), f.Rule, f.File, f.Sink)
+		fp, err := publish.KeyedFingerprint(fixtureKey(t), f)
 		if err != nil {
 			t.Fatalf("KeyedFingerprint: %v", err)
 		}

@@ -51,10 +51,11 @@ var knownCategories = []string{
 func advisoryFinding() publish.Finding {
 	return publish.Finding{
 		Check:     "tree-review",
-		Rule:      "G309",
+		Rule:      "g309",
 		File:      "internal/cli/run.go",
 		Line:      12,
 		Sink:      "os.Open",
+		Anchor:    "run",
 		Severity:  sevMedium,
 		Confirmed: true,
 		Category:  catInjection,
@@ -484,7 +485,7 @@ func TestRenderAdvisoryHoldsTheEvidenceOnly(t *testing.T) {
 	// (one fingerprint is one finding), and no advisory is rendered for the
 	// public one here, so its values never reach an advisory body.
 	public := advisoryFinding()
-	public.Rule = "G101"
+	public.Rule = "g101"
 	public.Severity, public.Category, public.Private = sevLow, catHardening, false
 	public.Evidence = publicMarker
 
@@ -545,6 +546,7 @@ const (
 	capRuleBytes     = 80
 	capFileBytes     = 200
 	capSinkBytes     = 120
+	capAnchorBytes   = 120
 	capScenarioBytes = 2000
 	capEvidenceBytes = 16000
 	capFixBytes      = 1000
@@ -561,16 +563,18 @@ const (
 // finding's private flag keeps in an advisory, since the severity alone does
 // not - and the category "dependency vulnerability". The finding is
 // unconfirmed, since "no: unconfirmed" is longer than "yes". The line is the
-// schema's maximum, and the check is the longest check id, which the
-// description writes as it is. Every value is one validateResult accepts, and
-// every free-text value one byte longer is one it refuses.
+// schema's maximum, and the check is workflows, whose tool rule reaches the
+// schema's 80-byte rule cap, which the description writes as it is and as its
+// rule: zizmor: padded with a's to the cap. Every value is one validateResult
+// accepts, and every free-text value one byte longer is one it refuses.
 func worstCaseFinding() publish.Finding {
 	return publish.Finding{
-		Check:     "binary-vulnerabilities",
-		Rule:      strings.Repeat("a", capRuleBytes),
+		Check:     "workflows",
+		Rule:      "zizmor:" + strings.Repeat("a", capRuleBytes-len("zizmor:")),
 		File:      strings.Repeat("a", capFileBytes),
 		Line:      9999999,
 		Sink:      strings.Repeat("a", capSinkBytes),
+		Anchor:    strings.Repeat("a", capAnchorBytes),
 		Severity:  sevInformational,
 		Confirmed: false,
 		Category:  catDependency,
@@ -619,9 +623,12 @@ func TestRenderAdvisoryFitsGitHubsLimits(t *testing.T) {
 		name string
 		over func(*publish.Finding)
 	}{
-		{name: "a rule over its cap", over: func(f *publish.Finding) { f.Rule = strings.Repeat("a", capRuleBytes+1) }},
+		// A valid rule of its check's shape, one byte over its cap: it must fail
+		// on the length alone, never on the shape a workflow rule needs.
+		{name: "a rule over its cap", over: func(f *publish.Finding) { f.Rule = "zizmor:" + strings.Repeat("a", capRuleBytes+1-len("zizmor:")) }},
 		{name: "a file over its cap", over: func(f *publish.Finding) { f.File = strings.Repeat("a", capFileBytes+1) }},
 		{name: "a sink over its cap", over: func(f *publish.Finding) { f.Sink = strings.Repeat("a", capSinkBytes+1) }},
+		{name: "an anchor over its cap", over: func(f *publish.Finding) { f.Anchor = strings.Repeat("a", capAnchorBytes+1) }},
 		{name: "a scenario over its cap", over: func(f *publish.Finding) { f.Scenario = strings.Repeat("`", capScenarioBytes+1) }},
 		{name: "evidence over its cap", over: func(f *publish.Finding) { f.Evidence = strings.Repeat("`", capEvidenceBytes+1) }},
 		{name: "a fix over its cap", over: func(f *publish.Finding) { f.Fix = strings.Repeat("`", capFixBytes+1) }},
@@ -851,15 +858,15 @@ func TestPrivateFindings(t *testing.T) {
 	public.Severity, public.Category, public.Private = sevLow, catHardening, false
 
 	investigation := advisoryFinding()
-	investigation.Rule = "G308"
+	investigation.Rule = "g308"
 	investigation.Severity, investigation.Category, investigation.Private = sevLow, catDenialOfSvc, false
 	investigation.Confirmed = false
 
 	confirmed := advisoryFinding()
-	confirmed.Rule = "G309"
+	confirmed.Rule = "g309"
 
 	unconfirmed := advisoryFinding()
-	unconfirmed.Rule = "G310"
+	unconfirmed.Rule = "g310"
 	unconfirmed.Confirmed = false
 
 	secret := historySecretFinding()
@@ -927,14 +934,109 @@ func TestPrivateFindings(t *testing.T) {
 			t.Errorf("PrivateFindings of two findings with one fingerprint = %+v, want nothing", got)
 		}
 	})
+
+	t.Run("two private findings with one set of parts and different sinks", func(t *testing.T) {
+		t.Parallel()
+
+		first := advisoryFinding()
+		second := advisoryFinding()
+		second.Sink = "os.Create"
+		second.Line = 99
+		second.Scenario = "another scenario"
+
+		if keyedFingerprintOf(t, key, first) != keyedFingerprintOf(t, key, second) {
+			t.Fatalf("the two private findings have different keyed fingerprints, want the same parts to give one fingerprint")
+		}
+
+		got, err := publish.PrivateFindings(fixtureResult(first, second), key)
+
+		if !errors.Is(err, publish.ErrResultInvalid) {
+			t.Fatalf("PrivateFindings of two findings with one set of parts = %+v, %v, want an error wrapping ErrResultInvalid", got, err)
+		}
+
+		if got != nil {
+			t.Errorf("PrivateFindings of two findings with one set of parts = %+v, want nothing", got)
+		}
+	})
+}
+
+// TestPrivateFindingsUsesKeyedV2Fingerprint pins behaviour 24 and property 3:
+// PrivateFindings gives a private finding the keyed v2 fingerprint of its check,
+// rule, file and anchor; it differs from the plain one and survives rewording.
+func TestPrivateFindingsUsesKeyedV2Fingerprint(t *testing.T) {
+	t.Parallel()
+
+	key := testKey(t)
+
+	private := advisoryFinding()
+
+	got, err := publish.PrivateFindings(fixtureResult(private), key)
+	if err != nil {
+		t.Fatalf("PrivateFindings: %v", err)
+	}
+
+	if len(got) != 1 {
+		t.Fatalf("PrivateFindings returned %d finding(s), want 1", len(got))
+	}
+
+	wantKeyed, err := publish.KeyedFingerprint(key, private)
+	if err != nil {
+		t.Fatalf("KeyedFingerprint: %v", err)
+	}
+
+	if got[0].Fingerprint != wantKeyed {
+		t.Errorf("PrivateFindings' fingerprint is %q, want the keyed v2 fingerprint %q", got[0].Fingerprint, wantKeyed)
+	}
+
+	if got[0].Fingerprint == publish.PlainFingerprint(private) {
+		t.Errorf("PrivateFindings' fingerprint is %q, the plain fingerprint: a private finding keeps the keyed HMAC", got[0].Fingerprint)
+	}
+
+	reworded := private
+	reworded.Sink = "os.Create"
+	reworded.Line = 99
+	reworded.Scenario = "a reworded scenario"
+
+	again, err := publish.PrivateFindings(fixtureResult(reworded), key)
+	if err != nil {
+		t.Fatalf("PrivateFindings of the reworded finding: %v", err)
+	}
+
+	if len(again) != 1 || again[0].Fingerprint != got[0].Fingerprint {
+		t.Errorf("PrivateFindings of the reworded finding = %+v, want the same keyed fingerprint %q", again, got[0].Fingerprint)
+	}
+}
+
+// TestAnchorNotInAdvisory pins behaviour 27: the anchor is never in the
+// advisory's public-facing summary or in its description.
+func TestAnchorNotInAdvisory(t *testing.T) {
+	t.Parallel()
+
+	const marker = "jobs.zz-anchor-marker-1042"
+
+	f := advisoryFinding()
+	f.Anchor = marker
+
+	text, err := publish.RenderAdvisory(publish.PrivateFinding{Finding: f, Fingerprint: advisoryFingerprint}, publish.AdvisoryNew, testRun(t, testDate, testRunID))
+	if err != nil {
+		t.Fatalf("RenderAdvisory: %v", err)
+	}
+
+	if strings.Contains(text.Summary, "zz-anchor-marker-1042") {
+		t.Errorf("the advisory's summary %q holds the anchor marker, want it in the digest alone", text.Summary)
+	}
+
+	if strings.Contains(text.Description, "zz-anchor-marker-1042") {
+		t.Errorf("the advisory's description holds the anchor marker, want it in the digest alone:\n%s", text.Description)
+	}
 }
 
 // keyedFingerprintOf returns the keyed fingerprint PrivateFindings must give a
-// finding: the core's own HMAC over the finding's rule, file and sink.
+// finding: the core's own HMAC over the finding's check, rule, file and anchor.
 func keyedFingerprintOf(t *testing.T, key publish.FingerprintKey, f publish.Finding) publish.Fingerprint {
 	t.Helper()
 
-	fp, err := publish.KeyedFingerprint(key, f.Rule, f.File, f.Sink)
+	fp, err := publish.KeyedFingerprint(key, f)
 	if err != nil {
 		t.Fatalf("KeyedFingerprint: %v", err)
 	}

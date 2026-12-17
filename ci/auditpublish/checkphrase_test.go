@@ -356,7 +356,7 @@ func TestEntryPointRefusalNamesTheFailedCheck(t *testing.T) {
 			result: func(t *testing.T) string {
 				t.Helper()
 
-				return writeResultOf(t, map[string]any{"schema": 1})
+				return writeResultOf(t, map[string]any{"schema": 3})
 			},
 			want: lineResultSchema,
 			code: codeResultRefused,
@@ -571,7 +571,7 @@ func TestEntryPointSummaryHoldsNoInputValue(t *testing.T) {
 				t.Helper()
 
 				return writeResultOf(t, map[string]any{
-					"schema":   1,
+					"schema":   3,
 					"findings": []any{map[string]any{"check": "tree-review", "scenario": findingMarker}},
 				})
 			},
