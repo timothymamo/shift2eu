@@ -175,23 +175,33 @@ actionlint id with an uppercase letter, an underscore or another character the r
 long for it.
 - An advisory that has a `CVE-` or a `GHSA-` alias in the tool's output: report it as one finding under
   its own check, with its `CVE-` alias as the rule when it has one, else its `GHSA-` alias.
-- An advisory with neither alias, a scorecard check outside the list, or any other off-shape tool id:
-  report it under check `supply-chain` with a kebab slug as the rule. Build the slug from the tool's id:
-  write it in lowercase, every character other than a letter or a digit as a hyphen, fold runs of hyphens
-  to one and drop any at either end (`DLA-3456-1` gives `dla-3456-1`, `PYSEC-2024-12` gives
-  `pysec-2024-12`). For a scorecard check, a gitleaks id, a zizmor id or an actionlint id, put the tool's
-  name and a hyphen before it (`New-Check` gives `scorecard-new-check`, gitleaks' `Generic_API_Key` gives
-  `gitleaks-generic-api-key`). The slug is at most 64 bytes: when it is longer, keep its first 55 bytes,
-  drop any hyphens at the end of what is left, and add a hyphen and the first 8 hex digits of the
-  SHA-256 of the tool's original id, so two long ids that share a start never fold into one rule. To
-  get it, write the original id alone, with no newline at its end, to a file in your work area
-  (`/srv/audit/work/rule-id.txt`) with your file-writing tool, then run
-  `/srv/audit/bin/audit-exec sha256sum /srv/audit/work/rule-id.txt`; a bare `sha256sum` or a pipe
-  from `printf` is not a command the run allows. If the command is refused, give the id, the tool and the severity in a
-  `limits` line instead. The result matches `^[a-z0-9]+(-[a-z0-9]+)*$`, the slug shape.
-  The file and the anchor follow the "every other check" row; name the tool and its original id in the
-  description. If `supply-chain` did not run, give the id, the tool and the severity in a `limits` line
-  instead.
+- Every other off-shape id becomes a kebab slug. Build the slug from the tool's id: write it in
+  lowercase, every character other than an ASCII letter or digit (a-z, A-Z, 0-9) as a hyphen, fold runs
+  of hyphens to one and drop any at either end (`DLA-3456-1` gives `dla-3456-1`, `PYSEC-2024-12` gives
+  `pysec-2024-12`, `Generic_API_Key` gives `generic-api-key`). A non-ASCII letter is a hyphen too, never
+  kept: it would leave the slug off-shape and refuse the whole run. If nothing is left (the id has no
+  ASCII letter or digit), write no rule: give the id's tool and the severity in a `limits` line instead.
+- A gitleaks id stays under check `history-secrets`, with `gitleaks:` and the slug as the rule
+  (`Generic_API_Key` gives `gitleaks:generic-api-key`), so it keeps that check's commit-and-rule-only
+  advisory. A zizmor or actionlint id stays under check `workflows`, with `zizmor:` or `actionlint:` and
+  the slug as the rule. The file and the anchor follow that check's row.
+- An advisory with neither alias, and a scorecard check outside the list: report it under check
+  `supply-chain` with the slug as the rule; for a scorecard check, put `scorecard-` before the slug
+  (`New-Check` gives `scorecard-new-check`). The file and the anchor follow the "every other check" row.
+  If `supply-chain` did not run, give the id, the tool and the severity in a `limits` line instead.
+- The slug is at most 64 bytes: the part after `gitleaks:`, `zizmor:` or `actionlint:`, or the whole
+  rule, `scorecard-` included, under `supply-chain`. When it is longer, keep its first 55 bytes, drop any
+  hyphens at the end of what is left, and add a hyphen and the first 8 hex digits of the SHA-256 of the
+  tool's original id alone: without the tool's name, without any `scorecard-`, `gitleaks:`, `zizmor:` or
+  `actionlint:` prefix and without any hyphen you added, so the suffix is the same in every run and two
+  long ids that share a start never fold into one rule. To get it, write the original id alone, with no
+  newline at its end, to a file in your work area (`/srv/audit/work/rule-id.txt`) with your
+  file-writing tool, then run `/srv/audit/bin/audit-exec sha256sum /srv/audit/work/rule-id.txt`; a bare
+  `sha256sum` or a pipe from `printf` is not a command the run allows. If the command is refused, give
+  the id, the tool and the severity in a `limits` line instead. The result matches its check's rule
+  shape (`^gitleaks:[a-z0-9]+(-[a-z0-9]+)*$`, `^(zizmor|actionlint):[a-z0-9]+(-[a-z0-9]+)*$`, both at
+  most 80 bytes, or the slug shape `^[a-z0-9]+(-[a-z0-9]+)*$`, at most 64). Name the tool and its
+  original id in the description.
 
 **Signal over noise.**
 - A finding is **confirmed** only by a PoC or a precise trace. Anything else is **unconfirmed**, stated

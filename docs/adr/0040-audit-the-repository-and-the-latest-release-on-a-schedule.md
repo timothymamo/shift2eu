@@ -6591,19 +6591,28 @@ an id a tool reports outside its check's rule shape (an image-scan advisory of a
 `DLA-`, `ALAS-`, `TEMP-`, `PYSEC-`, `ALPINE-`; a scorecard check outside the closed list; a gitleaks,
 zizmor or actionlint id with an uppercase letter, an underscore or too many bytes) is never written as
 the rule. An advisory with an alias is one finding under its own check, with its `CVE-` alias as the
-rule when it has one, else its `GHSA-` alias. An advisory with neither, an unlisted scorecard check and
-any other off-shape tool id go under `supply-chain` with the id as a lowercase kebab slug, prefixed with
-the tool's name for scorecard, gitleaks, zizmor and actionlint (`dla-3456-1`, `scorecard-new-check`,
-`gitleaks-generic-api-key`); a slug over 64 bytes keeps its first 55 bytes, without trailing hyphens,
-and ends with a hyphen and the first 8 hex digits of the SHA-256 of the original id, so two long ids do
-not fold into one rule. The model gets that digest within what its run allows: it writes the id alone,
-no newline at its end, to a file in the work area with its file-writing tool (the `Edit` rule on
-`/srv/audit/work/**`) and runs `/srv/audit/bin/audit-exec sha256sum` on that file. The settings file's
-one `Bash` allow rule is the wrapper's, so a bare `sha256sum` is refused before it runs, and a `printf`
-piped into the wrapper would pass only if the CLI's built-in read-only class takes `printf`, which no
-probe shows and nothing here may rest on; a refused command puts the id in a `limits` line. The slug shape accepts every
-such slug. If `supply-chain` did not run, the id
-goes in a `limits` line.
+rule when it has one, else its `GHSA-` alias. Every other off-shape id becomes a lowercase kebab slug:
+every character other than an ASCII letter or digit (a-z, A-Z, 0-9) is a hyphen, since a non-ASCII
+letter would leave the slug off-shape and refuse the run, and an id with no ASCII letter or digit gives
+no rule but a `limits` line naming its tool and the severity. A gitleaks id stays under
+`history-secrets` as `gitleaks:` and the slug (`gitleaks:generic-api-key`), because `Place` gives the
+commit-and-rule-only advisory to that check alone and a gitleaks hit elsewhere would render as an
+ordinary advisory with sink, scenario, evidence and fix; a zizmor or actionlint id likewise stays under
+`workflows` as `zizmor:` or `actionlint:` and the slug. Only an advisory with neither alias and an
+unlisted scorecard check go under `supply-chain`, with the slug as the rule, `scorecard-` before it for
+scorecard (`dla-3456-1`, `scorecard-new-check`); if `supply-chain` did not run, the id goes in a
+`limits` line. A slug over 64 bytes (the part after the tool's prefix, or the whole `supply-chain`
+rule) keeps its first 55 bytes, without trailing hyphens, and ends with a hyphen and the first 8 hex
+digits of the SHA-256 of the tool's original id alone, without the tool's name, any prefix or any
+hyphen added, so the suffix is stable between runs and two long ids do not fold into one rule. Every
+such rule fits its check's shape: at most 64 bytes of slug after an 11-byte prefix at most stays under
+the 80 bytes of `gitleaks:` and `zizmor:`/`actionlint:` rules, and the `supply-chain` rule is the
+64-byte slug shape. The model gets that digest within what its run allows: it writes the id alone,
+no newline at its end, to a file in the work area with its file-writing tool (the `Edit` rule
+`Edit(//srv/audit/work/**)`) and runs `/srv/audit/bin/audit-exec sha256sum` on that file. The settings
+file's one `Bash` allow rule is the wrapper's, so a bare `sha256sum` is refused before it runs, and a
+`printf` piped into the wrapper would pass only if the CLI's built-in read-only class takes `printf`,
+which no probe shows and nothing here may rest on; a refused command puts the id in a `limits` line.
 
 The earlier text of this record that names "rule, file and sink" as the fingerprint's input reads as
 superseded by this amendment, and so do parts of "The result schema", above: in its table, `schema`
