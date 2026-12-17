@@ -452,7 +452,7 @@ func TestDryRunMirrorsRelease(t *testing.T) {
 		},
 		{
 			name:    "a release-flags output computed for another sample than its metadata step's value",
-			ci:      mutate(t, ciDryRun, "            echo \"older=$(is_release v1.2.3)\"\n", "            echo \"older=$(is_release v9.9.9)\"\n"),
+			ci:      mutate(t, ciDryRun, "            echo \"release=$(is_release v1.2.3)\"\n", "            echo \"release=$(is_release v9.9.9)\"\n"),
 			release: releaseDryRun,
 			wantIn:  "release-flags",
 		},
