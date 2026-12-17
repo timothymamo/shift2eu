@@ -29,7 +29,8 @@
 //
 // It checks the run's artifacts before a job downloads them (CheckArtifacts),
 // refusing an answer with anything after the one listing, and returns the
-// artifact the job downloads with the listing's ID and digest, which
+// artifacts the job downloads, in its download order, each with the listing's
+// ID and digest, which
 // WriteArtifact writes to artifact.json under the subcommand's -tmp (O_EXCL,
 // 0600) for the workflow's download step to bind to. The artifacts
 // subcommand's client is read-only by construction (NewArtifactsClient, which

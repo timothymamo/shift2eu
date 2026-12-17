@@ -6745,11 +6745,17 @@ or steered by an injected file, could name a rule its tool never raised, and the
   and the publish job held only `model-result`. The decision is a second archive from the checks job,
   `checks-publish`, encrypted to `vars.AUDIT_PUBLISH_PUBLIC_KEY`, holding only the tool outputs below,
   listed, downloaded by ID and digest and verified by the publish job as `model-result` is, decrypted to
-  `RUNNER_TEMP` and passed by `-tools <dir>`, so the model job stays out of the evidence chain. As of
-  this amendment the program side is in place (`-tools` on `image` and `publish`) and the workflow's
-  archive and the artifact check's expected sets (the model job must accept the new artifact, the
-  publish job download two) follow in their own change, test first; until then `-tools` is optional
-  and the shape check alone holds, as before.
+  `RUNNER_TEMP` and passed by `-tools <dir>`, so the model job stays out of the evidence chain. The
+  wiring is done: the checks job's steps `Encrypt the tool outputs to the publish key` (a tarball of
+  the nine tool output paths alone) and `Upload the tool outputs' ciphertext` make `checks-publish`; the
+  artifact check's model job accepts `checks-result` and `checks-publish` and downloads `checks-result`,
+  its publish job accepts all three and downloads `model-result`, then `checks-publish`, and
+  `artifact.json` is a JSON array of the downloads, each read by name and bound to its own ID and
+  digest; the publish job's `Decrypt the tool outputs` step extracts the archive to
+  `${RUNNER_TEMP}/tools` before `Check the image digest and its release`, which runs before the App's
+  token is minted; `-tools` is required on `image` and `publish`. To stay within the checks job's
+  ceiling, its `Encrypt the checks' results to the model key` step's timeout went from 5 to 3 minutes
+  and the two new steps have 1 minute each: they encrypt and upload at most a few MiB.
 - **B1. Scope.** The binding covers `workflows`, `scorecard`, `scorecard-admin`, `dependencies`,
   `binary-vulnerabilities`, `image-scan` and `history-secrets`. Every other check keeps the shape check.
 - **B2. What binds.** `workflows`: (rule, file), zizmor's non-ignored `ident` per

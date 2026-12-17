@@ -1290,10 +1290,10 @@ gh pr list --repo timothymamo/shift2eu --author app/shift2eu-audit --json number
 # PASS: one row, head branch security-audit/<date>-<run_id> (other runs' report PRs may be open too)
 # FAIL: no row (the run opened no report PR)
 gh api repos/timothymamo/shift2eu/actions/runs/<run_id>/artifacts --jq '[.artifacts[].name] | sort | tojson'
-# PASS: ["checks-result","model-result"]
+# PASS: ["checks-publish","checks-result","model-result"]
 # GitHub, the run's page: by hand
 # PASS: the publish job's log and summary show only the public total and the private-findings flag,
-#   the other jobs' only "finished"; the two artifacts are ciphertext (never download them to read);
+#   the other jobs' only "finished"; the three artifacts are ciphertext (never download them to read);
 #   the sandbox preflight's step reports all six probes refused (it runs on every run; this step only
 #   reads its result)
 ```
@@ -1964,8 +1964,12 @@ class, before the new run:
   expired one, and a total above the listed count (a second page: more than 100 artifacts). Read the
   run's artifact list
   (`gh api repos/timothymamo/shift2eu/actions/runs/<run_id>/artifacts --jq '[.artifacts[] | [.name, .expired]]'`);
-  do not download an unexpected one. Check: the new run's list is exactly `checks-result` at the model
-  job's check, and `checks-result` and `model-result` at the publish job's.
+  do not download an unexpected one. Check: the new run's list is exactly `checks-result` and
+  `checks-publish` at the model job's check, and `checks-result`, `model-result` and `checks-publish` at
+  the publish job's (issue #1044). The download steps' own refusals, `<artifact> has no artifact ID and
+  SHA-256 digest` and `<artifact> holds more than its ciphertext`, name the artifact (`checks-result`,
+  `model-result` or `checks-publish`): the artifact check's file or the artifact itself is not what the
+  check accepted; start the new run, and if it repeats read the run's artifact list as above.
 - `result refused: <check>: see runbook` (exit 3): the model's result did not decrypt or broke the
   schema, what it holds could not be published as it stands (the private state or a draft advisory it
   leads to; these were `configuration invalid` before issue #640), or the release tag or image digest it

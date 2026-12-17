@@ -39,8 +39,8 @@ var secretVariables = []string{
 // usageText is what a command line the run cannot parse writes to stderr: a
 // constant, which never holds a value of the command line or the environment.
 const usageText = "usage: auditpublish artifacts -job model|publish -gh <path> -tmp <dir>\n" +
-	"       auditpublish image -result <path> -gh <path> -tmp <dir>\n" +
-	"       auditpublish publish -result <path> -reports <dir> -gh <path> -gitleaks <path> -tmp <dir>\n"
+	"       auditpublish image -result <path> -tools <dir> -gh <path> -tmp <dir>\n" +
+	"       auditpublish publish -result <path> -reports <dir> -tools <dir> -gh <path> -gitleaks <path> -tmp <dir>\n"
 
 // stalenessUsage is what a staleness command line the run cannot parse writes
 // to stderr: the skills' subcommand, apart from the workflow's usage text.
@@ -151,32 +151,19 @@ func publishOutcome(p github.Published) outcomeFunc {
 // refuses (errUsage) an unknown flag, an argument after them and a flag left
 // empty.
 func parseFlags(name string, args []string, names ...string) (map[string]string, error) {
-	return parseFlagsWith(name, args, nil, names...)
-}
-
-// toolsFlag is the image and publish subcommands' one optional flag: the
-// decrypted checks-publish archive's directory, whose tool outputs bind the
-// result's tool rules (issue #1044). Given, it must be absolute and clean.
-const toolsFlag = "tools"
-
-// parseFlagsWith is parseFlags with optional flags besides the required
-// names: an optional flag may be left out, and is then absent from the map.
-func parseFlagsWith(name string, args []string, optional []string, names ...string) (map[string]string, error) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 
-	values := make(map[string]*string, len(names)+len(optional))
-	for _, list := range [][]string{names, optional} {
-		for _, n := range list {
-			values[n] = fs.String(n, "", "")
-		}
+	values := make(map[string]*string, len(names))
+	for _, n := range names {
+		values[n] = fs.String(n, "", "")
 	}
 
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		return nil, errUsage
 	}
 
-	out := make(map[string]string, len(names)+len(optional))
+	out := make(map[string]string, len(names))
 
 	for _, n := range names {
 		if *values[n] == "" {
@@ -186,23 +173,14 @@ func parseFlagsWith(name string, args []string, optional []string, names ...stri
 		out[n] = *values[n]
 	}
 
-	given := map[string]bool{}
-	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
-
-	for _, n := range optional {
-		if !given[n] {
-			continue
-		}
-
-		if *values[n] == "" {
-			return nil, errUsage
-		}
-
-		out[n] = *values[n]
-	}
-
 	return out, nil
 }
+
+// toolsFlag is the image and publish subcommands' required -tools flag: the
+// decrypted checks-publish archive's directory, whose tool outputs bind the
+// result's tool rules (issue #1044, decision B0a). It must be absolute and
+// clean.
+const toolsFlag = "tools"
 
 // artifacts is the artifacts subcommand: it parses its command line, reads
 // the step's environment, and checks the run's artifacts against the job's.
@@ -259,14 +237,14 @@ func artifacts(ctx context.Context, args []string, lookup func(string) (string, 
 		return err
 	}
 
-	artifact, checkErr := github.CheckArtifacts(ctx, client, job)
+	downloads, checkErr := github.CheckArtifacts(ctx, client, job)
 	if err := errors.Join(checkErr, client.Close()); err != nil {
 		return err
 	}
 
-	// Only a checked listing is handed on: the download step reads the
+	// Only a checked listing is handed on: the download step reads each
 	// artifact's ID and digest from this file and lists nothing again.
-	return github.WriteArtifact(*tempDir, artifact)
+	return github.WriteArtifact(*tempDir, downloads)
 }
 
 // reportEnv is what the image and publish subcommands read of the step's
@@ -331,7 +309,7 @@ func (e reportEnv) scopeOf() github.Scope {
 // and its image digest has the release workflow's provenance attestation
 // (PRD #175, maintainer decision 2). Its error carries a class alone.
 func image(ctx context.Context, args []string, lookup func(string) (string, bool), now func() time.Time) error {
-	flags, err := parseFlagsWith("image", args, []string{toolsFlag}, "result", "gh", "tmp")
+	flags, err := parseFlags("image", args, "result", toolsFlag, "gh", "tmp")
 	if err != nil {
 		return err
 	}
@@ -349,10 +327,8 @@ func image(ctx context.Context, args []string, lookup func(string) (string, bool
 	// The tool rule binding (issue #1044, decision B8): in this step, before
 	// the publish job mints the App's write token, so a result it refuses has
 	// no write token minted.
-	if tools, ok := flags[toolsFlag]; ok {
-		if err := github.CheckToolRules(tools, result); err != nil {
-			return err
-		}
+	if err := github.CheckToolRules(flags[toolsFlag], result); err != nil {
+		return err
 	}
 
 	client, err := github.NewImageClient(github.ClientConfig{
@@ -378,7 +354,7 @@ func image(ctx context.Context, args []string, lookup func(string) (string, bool
 // the gitleaks scanner, and runs github.Publish. Its error carries a class
 // alone.
 func publishRun(ctx context.Context, args []string, lookup func(string) (string, bool), now func() time.Time) (github.Published, error) {
-	flags, err := parseFlagsWith("publish", args, []string{toolsFlag}, "result", "reports", "gh", "gitleaks", "tmp")
+	flags, err := parseFlags("publish", args, "result", "reports", toolsFlag, "gh", "gitleaks", "tmp")
 	if err != nil {
 		return github.Published{}, err
 	}
