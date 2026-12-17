@@ -214,15 +214,19 @@ long for it.
   evidence, which only its draft advisory carries; a `history-secrets` advisory shows the commit and
   the rule alone, so the maintainer reads the original id from gitleaks on that commit). Placeholder
   findings share a fingerprint whenever they share check, file and anchor, and two findings with one
-  fingerprint refuse the whole run, private ones included: merge every such finding with the same
-  check, file and anchor into one finding that names every original id in its description (taking the
-  highest severity among them), or give each its own anchor; never report the placeholder twice in one
-  check, file and anchor.
+  fingerprint refuse the whole run, private ones included. Mark every placeholder finding private (and
+  keep it private when merging): the mark can only make a finding private, so no placeholder finding
+  reaches the public table or a public issue, whatever its severity and category. Merge every such
+  finding with the same check, file and anchor into one finding that names every original id in its
+  description (taking the highest severity among them and keeping the private mark), or give each its
+  own anchor; never report the placeholder twice in one check, file and anchor.
 - Only a finding that would be public (`low` or `informational`, in a category that is not private,
   and not marked private) may fall back to a `limits` line instead, naming its tool and its own id and
   severity, and nothing of any finding that would be private: no other rule id and no other severity.
-  If neither `supply-chain` nor `tree-review` ran, a private one gets the line
-  `an off-shape tool id could not be reported` in `limits`, with no tool, id, severity or count. A
+  If neither `supply-chain` nor `tree-review` ran, an off-shape id that would take their placeholder
+  gets the line `an off-shape tool id could not be reported` in `limits` instead, whether its finding
+  would be private or public, with no tool, id, severity or count; the finding itself is not reported
+  in that run, and the line does not tell a private finding from a public one. A
   `limits` line never names a gitleaks rule and never says that history secrets were found.
 
 **Signal over noise.**

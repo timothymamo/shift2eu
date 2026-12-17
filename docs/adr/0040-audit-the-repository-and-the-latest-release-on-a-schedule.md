@@ -6625,11 +6625,18 @@ original id and the reason sit only in its own private fields, which only its dr
 `history-secrets` advisory shows the commit and the rule alone, so the maintainer reads the original
 id from gitleaks on that commit). Placeholder findings in one check, file and anchor share a
 fingerprint and `keep` refuses two findings with one fingerprint in a run, private ones included, so
-the skill merges them into one finding naming every original id, or gives each its own anchor. Only a
-finding that would be public falls back to a `limits` line, naming nothing of a private finding; when
-neither `supply-chain` nor `tree-review` ran, a private one leaves only the fixed line `an off-shape
-tool id could not be reported`, which says no more than the report's own note that private findings
-exist. A `limits` line never names a gitleaks rule and never says that history secrets were found.
+the skill merges them into one finding naming every original id, or gives each its own anchor. Every
+placeholder finding is marked private, and a merged one keeps the mark: the mark can only make a
+finding private, so merging two low placeholders, one private by its category and one only by its
+mark, cannot give a public finding that `Place` would put in the public table and a public issue with
+both original ids in its description. Only a finding that would be public falls back to a `limits`
+line, naming nothing of a private finding; when neither `supply-chain` nor `tree-review` ran, an
+off-shape id that would take their placeholder leaves only the fixed line `an off-shape tool id could
+not be reported`, whether its finding would be private or public, and the finding itself is not
+reported in that run. The line may so stand for a public or a private finding, and tells neither from
+the other, so it says nothing of whether private findings exist, even when the report's own note says
+there are none. A `limits` line never names a gitleaks rule and never says that history secrets were
+found.
 
 The earlier text of this record that names "rule, file and sink" as the fingerprint's input reads as
 superseded by this amendment, and so do parts of "The result schema", above: in its table, `schema`
