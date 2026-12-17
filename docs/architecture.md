@@ -241,8 +241,13 @@ Arrows are imports. They point inwards only:
   GOARCH suffix in its name (`main_linux.go`, `sys_amd64.go`, from a fixed list of the known values), so
   the go command excludes none of the files it checks. In `ci/internal/shellgate`'s non-test files it
   refuses every type switch and every type assertion but one to a predeclared concrete type (`string`,
-  `bool`, a numeric type), so a shellgate function taking `any` cannot turn the streams back into an
-  `*os.File`. It is syntactic, without type checking or scopes: a local named like `os` is held too
+  `bool`, a numeric type), every generic function or type, every type declaration (package-level or local,
+  alias or not) named after a predeclared type (the basic types, `any`, `comparable`, `error`), so that
+  name in an assertion can only be the predeclared type, and every body-less function; and it refuses any
+  file under `ci/internal/shellgate` that is not a `.go` file. A shellgate function taking `any` then
+  cannot turn the streams back into an `*os.File`: Go's typing keeps an `io.Reader` or `io.Writer` from
+  `*os.File` methods without an assertion, and io's own assertions (`io.ReaderFrom`, `io.WriterTo`,
+  `io.StringWriter`) only call methods of the same two streams. It is syntactic, without type checking or scopes: a local named like `os` is held too
   (over-refusal, chosen), and a callee is matched by name, which holds because the checked files are one
   package that the go command builds whole and that declares each function name once. depguard and
   forbidigo are the second layer.

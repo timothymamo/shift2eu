@@ -41,10 +41,18 @@
 // name (main_linux.go, sys_amd64.go), so the go command excludes none of the
 // files checked. In ci/internal/shellgate's non-test files it refuses every
 // type switch and every type assertion but one to a predeclared concrete
-// type, so a shellgate function taking any cannot turn the streams back into
-// an *os.File (issue #1049). The check is syntactic: it matches a callee by
-// name, without scopes or types, and holds because the files are one package
-// the go command builds whole, declaring each function name once. It is no
+// type, every generic function or type, every type declaration (package-level
+// or local, alias or not) named after a predeclared type (the basic types,
+// any, comparable, error), so that name in an assertion can only be the
+// predeclared type, and every body-less function; it refuses every file under
+// ci/internal/shellgate that is not a .go file. So a shellgate function taking
+// any cannot turn the streams back into an *os.File (issue #1049). The check
+// is syntactic: it matches a callee by name, without scopes or types, and
+// holds because the files are one package the go command builds whole,
+// declaring each function name once; Go's typing keeps an io.Reader or
+// io.Writer from *os.File methods without an assertion, and io's own
+// assertions (io.ReaderFrom, io.WriterTo, io.StringWriter) only call methods
+// of the same two streams. It is no
 // part of the product: a main package,
 // which Go refuses to import, held by that allow list, the strict depguard
 // rule audit-gate and the forbidigo group audit-gate-env.

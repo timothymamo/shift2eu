@@ -6753,8 +6753,18 @@ permission rules can say "every command but the wrapper".
   command builds, each function name declared once, and a callee matched by name is that function. Labels
   are no longer refused: they have their own namespace and are never a callee. In
   `ci/internal/shellgate`'s non-test files it refuses every type switch and every type assertion but one
-  to a predeclared concrete type (`string`, `bool`, a numeric type; the leaf's `tok.(string)` passes), so
-  the streams cannot reach `*os.File` methods through a shellgate function taking `any`.
+  to a predeclared concrete type (`string`, `bool`, a numeric type; the leaf's `tok.(string)` passes).
+  *Amended (issue #1049 confirmation review, 2026-12-17):* that exception matched the type by name only,
+  so a shellgate type, alias or type parameter named `string`, `bool`, `int` or `uint8` could carry
+  `*os.File` methods past it. Over `ci/internal/shellgate`'s non-test files taken together, the test now
+  also refuses every generic function and generic type, and every type declaration (package-level or
+  local, alias or not) named after a predeclared type (the basic types, `any`, `comparable`, `error`), so
+  such a name in an assertion can only be the predeclared type; and, as for `ci/auditgate`, every file
+  under `ci/internal/shellgate` that is not a `.go` file and every body-less function, so no assembly or
+  linked object implements the leaf. With that, the streams cannot reach `*os.File` methods through
+  shellgate: the check is syntactic, Go's typing keeps an `io.Reader` or `io.Writer` from reaching them
+  without an assertion, and io's own assertions (`io.ReaderFrom`, `io.WriterTo`, `io.StringWriter`) only
+  call methods of the same two streams.
   The "No hooks" item of "How Claude Code runs in the model job" and its "nothing of the file runs a
   program" read as superseded for this one hook, and so does "Decision (#614): accept the class".
 - **G7. `onFailure` `block` is required.** A hook that fails to start, exits with another code or times
