@@ -60,7 +60,7 @@ HEADLESS_SHELL := chromedp/headless-shell:161.0.8212.0@sha256:ca060e1eff9381b0b8
 # Renovate updates both through the comment above it. CI's test-tools job (behind the Test check) runs make
 # test-pdfua, so this is the one copy of the pin.
 # renovate: datasource=docker depName=verapdf/cli
-VERAPDF_IMAGE := verapdf/cli:v1.30.4@sha256:33c75662a7e35b4984b1debb67b6be92aaa7831137d3b78f555f67662f8e2733
+VERAPDF_IMAGE := verapdf/cli:v1.30.4@sha256:13572fba3d483b63957fa7400a8f20fe6d26352fababc06a0bc36154fc822290
 # The Python make pdf-fonts runs the font subset generator in (PRD #891 milestone 3), pinned by tag and digest;
 # Renovate updates both through the comment above it. The generator's other pins are in dev/pdf-fonts/pins.sh.
 # renovate: datasource=docker depName=python
