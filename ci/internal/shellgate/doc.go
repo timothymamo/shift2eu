@@ -15,5 +15,14 @@
 // L1). It does no I/O and reads no environment. The strict depguard rule
 // audit-shellgate holds its imports, and test/architecture's
 // TestAuditGateLinksNoProcessNetworkOrAuditLibrary holds the gate's whole
-// build. It is no part of the product: Go's internal rule keeps it under ci/.
+// build. Its non-test files hold no type switch and no type assertion but one
+// to a predeclared concrete type (json.go's tok.(string)), no generic function
+// or type, no type declaration (package-level or local, alias or not) named
+// after a predeclared type (the basic types, any, comparable, error), so
+// string in that assertion is the predeclared type, and no body-less
+// function; every file under it is a .go file. So no function of it taking
+// any can turn the gate's os.Stdin or os.Stderr back into an *os.File:
+// test/lint/auditgateos_test.go refuses the rest, syntactically, and Go's
+// typing does the remainder (issue #1049). It is no part of the product: Go's
+// internal rule keeps it under ci/.
 package shellgate

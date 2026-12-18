@@ -222,7 +222,35 @@ Arrows are imports. They point inwards only:
   The forbidigo group `audit-gate-env` refuses every environment read, home, config, cache or temp lookup,
   process start and file or directory call in it (create, open, read, write, list, stat, link, change of
   mode, owner, times or size, copy, remove); `os.Stdin`, `os.Stderr` and `os.Exit`, which it uses, stay
-  allowed.
+  allowed. Those three are also its whole allow list of `os` (issue #1049), each only where `main.go` uses
+  it: `os.Exit` as the function of a call, `os.Stdin` and `os.Stderr` only as an argument of a call to a
+  bare-named, non-generic package function declared in `ci/auditgate`, at a parameter written `io.Reader` or
+  `io.Writer` (`io` found by its import, an alias included); a conversion, a builtin such as `any(...)`, a
+  method, a generic or undeclared callee is refused. `test/lint/auditgateos_test.go` fails on any other
+  `os` selector in its non-test files (a function, a type such as `os.File`, a method expression, a
+  composite literal), on any type assertion or type switch, any function literal, any generic function or
+  type, any declaration that reuses a package-level function's name (a local `:=`, `var`, `const` or
+  `type`, a receiver, parameter or result, a range variable; a label, which is never a callee, is not
+  refused), a package-level function name declared more than once, and any import outside `io`, `os` and
+  `ci/internal/shellgate` (so `C`, `unsafe`, `syscall` and `reflect`
+  too; it repeats depguard `audit-gate` on purpose). It matches imports by their decoded path (a raw-string
+  or escaped path included), holds an aliased import to the same list, refuses a dot or blank import of
+  `os` and a body-less function, and refuses any file under `ci/auditgate` that is not a `.go` file (no
+  assembly or linked object) or not directly in `ci/auditgate` (no subdirectory), and any non-test file
+  that is not `package main`, carries a build constraint (`//go:build`, `// +build`) or has a GOOS or
+  GOARCH suffix in its name (`main_linux.go`, `sys_amd64.go`, from a fixed list of the known values), so
+  the go command excludes none of the files it checks. In `ci/internal/shellgate`'s non-test files it
+  refuses every type switch and every type assertion but one to a predeclared concrete type (`string`,
+  `bool`, a numeric type), every generic function or type, every type declaration (package-level or local,
+  alias or not) named after a predeclared type (the basic types, `any`, `comparable`, `error`), so that
+  name in an assertion can only be the predeclared type, and every body-less function; and it refuses any
+  file under `ci/internal/shellgate` that is not a `.go` file. A shellgate function taking `any` then
+  cannot turn the streams back into an `*os.File`: Go's typing keeps an `io.Reader` or `io.Writer` from
+  `*os.File` methods without an assertion, and io's own assertions (`io.ReaderFrom`, `io.WriterTo`,
+  `io.StringWriter`) only call methods of the same two streams. It is syntactic, without type checking or scopes: a local named like `os` is held too
+  (over-refusal, chosen), and a callee is matched by name, which holds because the checked files are one
+  package that the go command builds whole and that declares each function name once. depguard and
+  forbidigo are the second layer.
   `ci/auditpublish/internal/publish` is the scheduled audit's model-free publish core (PRD #175, ADR 0040,
   "The publish program's core"): it validates the model's result fail-closed, places each finding public
   or private, fingerprints it, escapes every model-written text, renders the report and the fixed

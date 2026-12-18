@@ -6710,6 +6710,61 @@ permission rules can say "every command but the wrapper".
   opens a file the gate's input names or reads a credential (`os.Getwd` reads `PWD`, `os.Hostname` may
   read `/proc/sys/kernel/hostname`, `os.Executable` the `/proc/self/exe` link); `ci/auditgate` calls only
   `os.Stdin`, `os.Stderr` and `os.Exit`, and the follow-up closes these too.
+  *Done (issue #1049, 2026-12-17):* `test/lint/auditgateos_test.go` parses `ci/auditgate`'s non-test Go
+  files and fails on any `os` identifier but the allow list `os.Exit`, `os.Stdin` and `os.Stderr`, what
+  `main.go` uses (`os.Exit(run(os.Stdin, os.Stderr))`), and only in those places: `os.Exit` as the
+  function of a call, `os.Stdin` and `os.Stderr` as a direct argument of a call. That closes the audit's
+  M1, the `*os.File` methods (`Chmod`, `Chdir`, `SyscallConn`, `Fd`, ...) reached through `os.Stdin` or
+  `os.Stderr`, which depguard and forbidigo also miss: no method on them, no alias, no store. Any other
+  `os` selector fails it (a new function, a type such as `os.File`, a method expression, a composite
+  literal), wherever it stands, a package-level `var getwd = os.Getwd` included. It finds `os` by the
+  import's decoded path (a raw-string or escaped `"o\x73"` path included), holds an aliased import to
+  the same list and refuses a dot or blank import; it matches by the import's name without resolving
+  scope, so a local or parameter named like it is held too (over-refusal, chosen). It also refuses a
+  body-less function declaration and any file under `ci/auditgate` that is not a `.go` file (`.s`,
+  `.syso`, `.c`, ...), test files included, closing the assembly and linked-object path to raw system
+  calls. It is the first layer; depguard
+  `audit-gate` and forbidigo `audit-gate-env` stay unchanged as the second. This resolves PR #1048's
+  review skip (a), its follow-up 1.
+  *Amended (issue #1049 review, 2026-12-17):* "a direct argument of a call" still let a `*os.File` out
+  through a generic helper (`id(os.Stdin).Chmod(0)`), an interface conversion, `any(os.Stdin)` with a type
+  assertion, or a function taking `io.Reader` that asserts it back, so "no method on them" did not hold.
+  The test now allows `os.Stdin` and `os.Stderr` only as an argument of a call to a bare-named,
+  non-generic function declared in the package without a receiver, at a parameter written `io.Reader` or
+  `io.Writer` (`io` found by its import's decoded path, aliases included); a conversion, a builtin, a
+  method, a generic or undeclared callee is refused. It also refuses every type assertion and type
+  switch, every function literal, every generic function and type, every declaration that reuses the
+  name of a package-level function (a local `:=`, a `var`, `const` or `type` declaration, a receiver,
+  parameter or result, a range variable, a label), so no local name can stand in for the callee the check
+  resolves by name (not enough alone, and labels no longer refused: see the next note), and every import
+  outside `io`, `os` and
+  `ci/internal/shellgate` by decoded path, so `C` (cgo in a `.go` file), `unsafe`, `syscall` and `reflect`
+  too, repeating depguard `audit-gate` on purpose as the first layer. Residual: the check is syntactic,
+  with no type checking and no scopes; it relies on Go's own typing to keep an `io.Reader` or `io.Writer`
+  value from reaching a `*os.File` method without an assertion.
+  *Amended (issue #1049 final review, 2026-12-17):* the shadowing rule did not keep the callee's name
+  unambiguous: a second package-level function of the same name, in a subdirectory or in a file the go
+  command excludes by a build tag, overwrote the real callee's parameter kinds in the check. The test now
+  also refuses a package-level function name declared more than once across the checked files; every file
+  not directly in `ci/auditgate` (no subdirectory) and every non-test file whose package is not `main`;
+  a build constraint line (`//go:build`, `// +build`) in a non-test file; and a non-test file name with a
+  GOOS or GOARCH suffix (`main_linux.go`, `sys_amd64.go`, ...), from a fixed list of the known values so
+  the result does not depend on the host. The checked files are then exactly the one package the go
+  command builds, each function name declared once, and a callee matched by name is that function. Labels
+  are no longer refused: they have their own namespace and are never a callee. In
+  `ci/internal/shellgate`'s non-test files it refuses every type switch and every type assertion but one
+  to a predeclared concrete type (`string`, `bool`, a numeric type; the leaf's `tok.(string)` passes).
+  *Amended (issue #1049 confirmation review, 2026-12-17):* that exception matched the type by name only,
+  so a shellgate type, alias or type parameter named `string`, `bool`, `int` or `uint8` could carry
+  `*os.File` methods past it. Over `ci/internal/shellgate`'s non-test files taken together, the test now
+  also refuses every generic function and generic type, and every type declaration (package-level or
+  local, alias or not) named after a predeclared type (the basic types, `any`, `comparable`, `error`), so
+  such a name in an assertion can only be the predeclared type; and, as for `ci/auditgate`, every file
+  under `ci/internal/shellgate` that is not a `.go` file and every body-less function, so no assembly or
+  linked object implements the leaf. With that, the streams cannot reach `*os.File` methods through
+  shellgate: the check is syntactic, Go's typing keeps an `io.Reader` or `io.Writer` from reaching them
+  without an assertion, and io's own assertions (`io.ReaderFrom`, `io.WriterTo`, `io.StringWriter`) only
+  call methods of the same two streams.
   The "No hooks" item of "How Claude Code runs in the model job" and its "nothing of the file runs a
   program" read as superseded for this one hook, and so does "Decision (#614): accept the class".
 - **G7. `onFailure` `block` is required.** A hook that fails to start, exits with another code or times
