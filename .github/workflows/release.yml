@@ -662,7 +662,7 @@ jobs:
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           # renovate: datasource=github-releases depName=sigstore/cosign
-          cosign-release: v3.1.6
+          cosign-release: v3.1.7
       # cosign writes the registry credential where actions/attest reads it.
       - name: Log in to ghcr.io
         env:
@@ -714,7 +714,7 @@ jobs:
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           # renovate: datasource=github-releases depName=sigstore/cosign
-          cosign-release: v3.1.6
+          cosign-release: v3.1.7
       # The archives of this run, from the goreleaser job (PRD #584 milestone
       # 2): the linux/amd64 binary the release publishes, whose version line must
       # be the one the signed image printed. Downloaded, checked, unpacked and
