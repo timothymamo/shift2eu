@@ -50,7 +50,7 @@ jobs:
       # restore one shared cache, and an entry of one target can hide another target's issues:
       # skip-cache leaves each entry the empty cache of its own runner. The build settings are make lint's:
       # the levels the release builds at, no -tags of the go env file's, no workspace and no experiment.
-      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
@@ -148,7 +148,7 @@ jobs:
           cache: false
       # skip-cache: true, as lint-target's: the action's cache key names only the runner OS, a 7-day
       # interval and go.mod, and the probes' own golangci-lint runs must restore no shared entry.
-      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.16.0
           skip-cache: true
