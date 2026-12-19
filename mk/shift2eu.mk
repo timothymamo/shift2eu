@@ -54,7 +54,7 @@ BASH32_IMAGE := bash:3.2.57@sha256:cf0cad9724a4ef6abc3a94e83bb3b7622770ed3063f4a
 # pinned by tag and digest; Renovate updates both through the comment above it. CI's browser job runs make
 # test-browser too, so this is the one copy of the pin.
 # renovate: datasource=docker depName=chromedp/headless-shell
-HEADLESS_SHELL := chromedp/headless-shell:161.0.8212.0@sha256:ca060e1eff9381b0b81280c49a60a609850aafc7037dfcc33093622d31eeccf3
+HEADLESS_SHELL := chromedp/headless-shell:161.0.8219.4@sha256:098515f9b79a8a269bd9d2e972824518fac99ec2558c5d07eb5c8a7740e8a024
 # The veraPDF make test-pdfua checks the golden PDFs with (PRD #891 milestone 1, docs/adr/0058): the veraPDF
 # project's own image, pinned by tag and digest; v1.30.4 is the first release with an arm64 image beside amd64.
 # Renovate updates both through the comment above it. CI's test-tools job (behind the Test check) runs make
