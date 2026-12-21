@@ -9,8 +9,11 @@ import "testing"
 // os, which the gate reads stdin and writes stderr with, and the AST check in
 // auditgateos_test.go refuses os.File methods by name in the gate's non-test
 // files, but this group is the type-aware second layer: it refuses a method
-// called on an *os.File the gate reaches, os.Stdin or os.Stderr turned back
-// into a file by a value's own method or a future Go release's new accessor.
+// selected (called, taken as a value or as a method expression) on an
+// expression of static type *os.File (os.Stdin, os.Stderr, or a file a value's
+// own method or a future accessor returns). It does not refuse a method
+// promoted through an embedded field or reached through an interface, which
+// the probe records as unrefused lines.
 //
 // Scope: every file under ci/auditgate/ and ci/internal/shellgate/, _test.go
 // files included, as the group's linters.exclusions.rules rule says and
