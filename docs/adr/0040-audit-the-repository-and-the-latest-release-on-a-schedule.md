@@ -7074,7 +7074,9 @@ dismissal of a judged finding exists among them, v1 or v2, so none is lost.
 different weakness the model judges at the same check, file and anchor is dropped with it. With an empty
 anchor that is the whole file for that check, which the #1042 amendment already accepted for one rule;
 it now holds across rules, which is why the skill's anchor rules above (a heading for Markdown, the slug
-for a tool-derived id) matter. The rejected alternative, showing the rule and anchor in the report for
+for a tool-derived id) matter. To keep that drop visible, each report lists every finding a dismissal
+dropped in its run by fingerprint and check id alone, in a Suppressed findings section after False
+positives, which a later run never reads as a dismissal (issue #1071). The rejected alternative, showing the rule and anchor in the report for
 the model to copy, keeps dismissals narrow but still rests on the model's copying, changes the report's
 format, and a closed slug list would hold near-synonyms all the same.
 

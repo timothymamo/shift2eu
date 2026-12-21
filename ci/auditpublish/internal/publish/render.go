@@ -37,6 +37,9 @@ const (
 	findingsDelimiter   = "|---|---|---|---|---|---|---|"
 	falsePositiveHeader = "| Fingerprint | Reason |"
 	falsePositiveDelim  = "|---|---|"
+	headingSuppressed   = "Suppressed findings"
+	suppressedHeader    = "| Fingerprint | Check |"
+	suppressedDelim     = "|---|---|"
 	coverageHeader      = "| Check | Coverage |"
 	coverageDelimiter   = "|---|---|"
 	noPublicFindings    = "No public findings."
@@ -54,7 +57,15 @@ var sectionHeadings = []string{
 	"Coverage",
 	"Changes since the last audit",
 	"False positives",
+	headingSuppressed,
 	"Limits",
+}
+
+// optionalSections are the sections a report holds only when it has rows for
+// them: Suppressed findings, absent when no dismissal dropped a finding of the
+// run (issue #1071).
+var optionalSections = map[string]bool{
+	headingSuppressed: true,
 }
 
 // reportName is the name of a report the core reads, and of one it writes.
@@ -83,6 +94,7 @@ func RenderReport(in ReportInput) (Rendered, error) {
 	r.coverage(p)
 	r.changes(p)
 	r.falsePositives(p)
+	r.suppressed(p)
 	r.limits(p)
 
 	return Rendered{
@@ -300,6 +312,23 @@ func (r *reportWriter) falsePositives(p plan) {
 
 	for _, fp := range p.falsePositives {
 		r.line("| " + string(fp.fingerprint) + " | " + r.model(fp.reason) + " |")
+	}
+}
+
+// suppressed writes the Suppressed findings section, or nothing when no
+// dismissal dropped a finding of the run: each dropped public finding's
+// fingerprint and check id, and no other text of it (issue #1071).
+func (r *reportWriter) suppressed(p plan) {
+	if len(p.suppressed) == 0 {
+		return
+	}
+
+	r.section(headingSuppressed)
+	r.line(suppressedHeader)
+	r.line(suppressedDelim)
+
+	for _, s := range p.suppressed {
+		r.line("| " + string(s.fingerprint) + " | " + s.check + " |")
 	}
 }
 

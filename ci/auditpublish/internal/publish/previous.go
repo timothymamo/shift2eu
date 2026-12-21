@@ -106,9 +106,10 @@ func previousError(rule string) error {
 
 // ParsePreviousReport reads the previous merged report, name being its file
 // name in docs/security/audits. It checks exactly these parts against what
-// RenderReport writes: the title, the eight sections in order and no other
-// heading, the findings and needs-investigation tables, the private-findings
-// line in the summary and in its section, the False positives table, and, in
+// RenderReport writes: the title, the sections in order (Suppressed findings
+// present or not) and no other heading, the findings and needs-investigation
+// tables, the private-findings line in the summary and in its section, the
+// False positives table, the Suppressed findings table's shape, and, in
 // a first report, First report. as the Changes section's only line before the
 // dependencies' line, every status new and every false positive one of its
 // own findings. It does not check the other sections' text. A part that
@@ -153,6 +154,12 @@ func ParsePreviousReport(name string, data []byte) (Previous, error) {
 		return Previous{}, err
 	}
 
+	if section, ok := sections[headingSuppressed]; ok {
+		if err := readSuppressed(section); err != nil {
+			return Previous{}, err
+		}
+	}
+
 	if err := prev.consistent(sections["Changes since the last audit"]); err != nil {
 		return Previous{}, err
 	}
@@ -162,8 +169,9 @@ func ParsePreviousReport(name string, data []byte) (Previous, error) {
 	return prev, nil
 }
 
-// splitSections splits the lines after the title into the eight sections,
-// and refuses any other heading or another order.
+// splitSections splits the lines after the title into the report's sections,
+// an optional one present or not, and refuses any other heading, another
+// order or a missing section that is not optional.
 func splitSections(lines []string) (map[string][]string, error) {
 	sections := make(map[string][]string, len(sectionHeadings))
 
@@ -174,6 +182,10 @@ func splitSections(lines []string) (map[string][]string, error) {
 
 	for _, line := range lines {
 		if name, ok := strings.CutPrefix(line, "## "); ok {
+			for next < len(sectionHeadings) && name != sectionHeadings[next] && optionalSections[sectionHeadings[next]] {
+				next++
+			}
+
 			if next >= len(sectionHeadings) || name != sectionHeadings[next] {
 				return nil, previousError("not the report's sections")
 			}
@@ -383,6 +395,40 @@ func (p *Previous) readFalsePositives(section []string) error {
 		}
 
 		p.falsePositives = append(p.falsePositives, falsePositive{fingerprint: Fingerprint(cells[0]), reason: cells[1]})
+	}
+
+	return nil
+}
+
+// readSuppressed checks the Suppressed findings table's shape: its header,
+// its delimiter and at least one row of a fingerprint and a check id, each
+// fingerprint once. It keeps nothing: a suppressed row is a record of what a
+// dismissal dropped, never a dismissal itself, so the next run drops only the
+// False positives rows (issue #1071).
+func readSuppressed(section []string) error {
+	lines := nonBlank(section)
+
+	if len(lines) < 3 || lines[0] != suppressedHeader || lines[1] != suppressedDelim {
+		return previousError("not a Suppressed findings table")
+	}
+
+	seen := map[string]bool{}
+
+	for _, line := range lines[2:] {
+		cells, ok := splitRow(line)
+
+		switch {
+		case !ok || len(cells) != 2:
+			return previousError("not a Suppressed findings row of two cells")
+		case !fingerprintPattern.MatchString(cells[0]):
+			return previousError("a fingerprint cell that is no fingerprint")
+		case seen[cells[0]]:
+			return previousError("a fingerprint listed twice")
+		case !isCheckID(cells[1]):
+			return previousError("a check cell that is no check id")
+		}
+
+		seen[cells[0]] = true
 	}
 
 	return nil
