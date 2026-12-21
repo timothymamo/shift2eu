@@ -23,6 +23,8 @@
 // function; every file under it is a .go file. So no function of it taking
 // any can turn the gate's os.Stdin or os.Stderr back into an *os.File:
 // test/lint/auditgateos_test.go refuses the rest, syntactically, and Go's
-// typing does the remainder (issue #1049). It is no part of the product: Go's
+// typing does the remainder (issue #1049); the forbidigo group
+// audit-gate-os-file refuses every *os.File method call here too, type-aware
+// (issue #1063). It is no part of the product: Go's
 // internal rule keeps it under ci/.
 package shellgate

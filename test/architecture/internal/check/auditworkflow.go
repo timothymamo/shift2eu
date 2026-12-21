@@ -2539,8 +2539,11 @@ var auditJobs = []auditJob{
 					command(`go build -trimpath .*\./ci/auditexec`, "go build -trimpath ./ci/auditexec"),
 					command(`install -o root -g root -m 0555 .*/srv/audit/bin/audit-exec`, "install -o root -g root -m 0555 ... /srv/audit/bin/audit-exec"),
 					// The shell gate, the CLI's PreToolUse hook (issue #1047),
-					// installed beside the wrapper the same way.
-					command(`go build -trimpath .*\./ci/auditgate`, "go build -trimpath ./ci/auditgate"),
+					// installed beside the wrapper the same way, built with
+					// CGO_ENABLED=0 on the command itself, so the root-owned,
+					// unsandboxed hook links no C (issue #1063, ADR 0040).
+					command(`(?m)^[ \t]*CGO_ENABLED=0 (?:[A-Z_]+=\S* )*go build -trimpath .*\./ci/auditgate`,
+						"CGO_ENABLED=0 ... go build -trimpath ./ci/auditgate: the audit gate is a static binary that links no C (issue #1063)"),
 					command(`install -o root -g root -m 0555 .*/srv/audit/bin/audit-gate`, "install -o root -g root -m 0555 ... /srv/audit/bin/audit-gate"),
 					// The job's own tools, root-owned in a directory the runner's
 					// user cannot write (finding M1 of issue #614's review).
