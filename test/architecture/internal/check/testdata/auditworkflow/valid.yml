@@ -1578,7 +1578,7 @@ jobs:
           gomod_go="$(GOWORK=off GOFLAGS=-mod=readonly GOPROXY=off go list -m -f '{{.GoVersion}}')" || gomod_go=""
           echo "the Go that builds: ${go_version//[[:cntrl:]%]/?}, GOROOT ${goroot//[[:cntrl:]%]/?}"
           if [ -z "${gomod_go}" ] || [ "${go_version}" != "go version go${gomod_go} linux/amd64" ]; then
-            echo "::error title=Audit model::the Go on PATH is not go.mod's go${gomod_go//[[:cntrl:]%]/?}: see runbook step 11"
+            echo "::error title=Audit model::the Go that builds is not go.mod's go${gomod_go//[[:cntrl:]%]/?}: see runbook step 11"
             exit 1
           fi
           GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-exec" ./ci/auditexec
@@ -1658,7 +1658,7 @@ jobs:
             exit 1
           fi
           /usr/bin/sudo /usr/bin/install -d -o root -g root -m 0755 /srv/audit/checks
-          /usr/bin/sudo tar -C /srv/audit/checks --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/checks.tar"
+          /usr/bin/sudo /usr/bin/tar -C /srv/audit/checks --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/checks.tar"
           /usr/bin/sudo /usr/bin/chmod -R a-w,a+rX /srv/audit/checks
           # The decrypted archive and its listings live in the audit directory alone.
           rm -f "${RUNNER_TEMP}/checks.tar" "${RUNNER_TEMP}/checks.types" "${RUNNER_TEMP}/checks.names"

@@ -879,7 +879,7 @@ var (
 		`  exit 1`,
 		`fi`,
 		auditRootInstallDir + `-m 0755 /srv/audit/checks`,
-		auditSudo + `tar -C /srv/audit/checks --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/checks.tar"`,
+		auditSudo + `/usr/bin/tar -C /srv/audit/checks --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/checks.tar"`,
 		auditSudo + `/usr/bin/chmod -R a-w,a+rX /srv/audit/checks`,
 		`# The decrypted archive and its listings live in the audit directory alone.`,
 		`rm -f "${RUNNER_TEMP}/checks.tar" "${RUNNER_TEMP}/checks.types" "${RUNNER_TEMP}/checks.names"`,
@@ -904,7 +904,7 @@ var (
 		auditGoModRead,
 		`echo "the Go that builds: ${go_version//[[:cntrl:]%]/?}, GOROOT ${goroot//[[:cntrl:]%]/?}"`,
 		`if [ -z "${gomod_go}" ] || [ "${go_version}" != "go version go${gomod_go} linux/amd64" ]; then`,
-		`  echo "::error title=Audit model::the Go on PATH is not go.mod's go${gomod_go//[[:cntrl:]%]/?}: see runbook step 11"`,
+		`  echo "::error title=Audit model::the Go that builds is not go.mod's go${gomod_go//[[:cntrl:]%]/?}: see runbook step 11"`,
 		`  exit 1`,
 		`fi`,
 		`GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-exec" ./ci/auditexec`,
@@ -944,21 +944,21 @@ var (
 	hardeningScript = []string{
 		`set -euo pipefail`,
 		`rc=0`,
-		auditSudo + `systemctl stop docker.service docker.socket || rc=$?`,
-		auditSudo + `systemctl disable docker.service docker.socket || rc=$?`,
-		auditSudo + `rm -f /var/run/docker.sock || rc=$?`,
-		`owners="$(stat -c '%U:%G %a %n' /srv /srv/audit /srv/audit/bin /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate /srv/audit/checks /srv/audit/tools /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish)"`,
+		auditSudo + `/usr/bin/systemctl stop docker.service docker.socket || rc=$?`,
+		auditSudo + `/usr/bin/systemctl disable docker.service docker.socket || rc=$?`,
+		auditSudo + `/usr/bin/rm -f /var/run/docker.sock || rc=$?`,
+		`owners="$(/usr/bin/stat -c '%U:%G %a %n' /srv /srv/audit /srv/audit/bin /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate /srv/audit/checks /srv/audit/tools /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish)"`,
 		`want="$(printf '%s\n' 'root:root 755 /srv' 'root:root 755 /srv/audit' 'root:root 555 /srv/audit/bin' 'root:root 555 /srv/audit/bin/audit-exec' 'root:root 555 /srv/audit/bin/audit-gate' 'root:root 555 /srv/audit/checks' 'root:root 555 /srv/audit/tools' 'root:root 555 /srv/audit/tools/age' 'root:root 555 /srv/audit/tools/auditrun' 'root:root 555 /srv/audit/tools/auditpublish')"`,
 		`if [ "${owners}" != "${want}" ]; then`,
 		`  echo "::error title=Audit model::the audit directory's owners or modes are not as laid out: see runbook step 10"`,
 		`  exit 1`,
 		`fi`,
-		auditSudo + `rm -f /etc/sudoers.d/runner || rc=$?`,
+		auditSudo + `/usr/bin/rm -f /etc/sudoers.d/runner || rc=$?`,
 		`if [ "${rc}" -ne 0 ]; then`,
 		`  echo "::error title=Audit model::the runner could not be hardened: see runbook step 10"`,
 		`  exit 1`,
 		`fi`,
-		`if ` + auditSudo + `-n true 2> /dev/null; then`,
+		`if ` + auditSudo + `-n /usr/bin/true 2> /dev/null; then`,
 		`  echo "::error title=Audit model::sudo still works: see runbook step 10"`,
 		`  exit 1`,
 		`fi`,
@@ -975,7 +975,7 @@ var (
 		`  echo "::error title=Audit model::the Docker socket is still there: see runbook step 10"`,
 		`  exit 1`,
 		`fi`,
-		`if systemctl is-active --quiet docker.service docker.socket; then`,
+		`if /usr/bin/systemctl is-active --quiet docker.service docker.socket; then`,
 		`  echo "::error title=Audit model::Docker is still running: see runbook step 10"`,
 		`  exit 1`,
 		`fi`,
@@ -1317,12 +1317,12 @@ var (
 	// stopping and disabling Docker and before the runner user's sudo rule,
 	// while sudo still works (issue #574, ADR 0040).
 	hardeningCommands = []auditCommand{
-		command(wholeLine(auditSudo+`systemctl stop docker.service docker.socket || rc=$?`), auditSudo+`systemctl stop docker.service docker.socket || rc=$?, on a line of its own`),
-		command(wholeLine(auditSudo+`systemctl disable docker.service docker.socket || rc=$?`), auditSudo+`systemctl disable docker.service docker.socket || rc=$?, on a line of its own`),
-		command(wholeLine(auditSudo+`rm -f /var/run/docker.sock || rc=$?`),
-			auditSudo+`rm -f /var/run/docker.sock || rc=$?, on a line of its own, after Docker is stopped and disabled and before the runner user's sudo rule is removed: `+
+		command(wholeLine(auditSudo+`/usr/bin/systemctl stop docker.service docker.socket || rc=$?`), auditSudo+`/usr/bin/systemctl stop docker.service docker.socket || rc=$?, on a line of its own`),
+		command(wholeLine(auditSudo+`/usr/bin/systemctl disable docker.service docker.socket || rc=$?`), auditSudo+`/usr/bin/systemctl disable docker.service docker.socket || rc=$?, on a line of its own`),
+		command(wholeLine(auditSudo+`/usr/bin/rm -f /var/run/docker.sock || rc=$?`),
+			auditSudo+`/usr/bin/rm -f /var/run/docker.sock || rc=$?, on a line of its own, after Docker is stopped and disabled and before the runner user's sudo rule is removed: `+
 				`stopping docker.socket leaves the stale socket file behind (issue #574)`),
-		command(wholeLine(auditSudo+`rm -f /etc/sudoers.d/runner || rc=$?`), auditSudo+`rm -f /etc/sudoers.d/runner || rc=$?, on a line of its own`),
+		command(wholeLine(auditSudo+`/usr/bin/rm -f /etc/sudoers.d/runner || rc=$?`), auditSudo+`/usr/bin/rm -f /etc/sudoers.d/runner || rc=$?, on a line of its own`),
 	}
 	hardeningError = failureBranch(`(?m)^[ \t]*if \[ "\$\{rc\}" -ne 0 \]`, `if [ "${rc}" -ne 0 ]`,
 		"::error title=Audit model::the runner could not be hardened: see runbook step 10")
@@ -1332,8 +1332,8 @@ var (
 	// docker.socket systemd still reports active (issue #574, ADR 0040).
 	hardeningSocketCheck = failureBranch(`(?m)^[ \t]*if \[ -e /var/run/docker\.sock \]`, `if [ -e /var/run/docker.sock ]`,
 		"::error title=Audit model::the Docker socket is still there: see runbook step 10")
-	hardeningActiveCheck = failureBranch(`(?m)^[ \t]*if systemctl is-active --quiet docker\.service docker\.socket`,
-		`if systemctl is-active --quiet docker.service docker.socket`,
+	hardeningActiveCheck = failureBranch(`(?m)^[ \t]*if /usr/bin/systemctl is-active --quiet docker\.service docker\.socket`,
+		`if /usr/bin/systemctl is-active --quiet docker.service docker.socket`,
 		"::error title=Audit model::Docker is still running: see runbook step 10")
 	// The upload is the model job's one action, so it runs last, from code
 	// the runner unpacked under _actions/, which the runner's user owns, by
@@ -2734,9 +2734,9 @@ var auditJobs = []auditJob{
 				envNames: []string{"AUDIT_BIN_SHA256", "AUDIT_TOOLS_SHA256", "AUDIT_DIGEST_TOOLS_SHA256"},
 				refuses:  immutableUndone,
 				runs: append([]auditCommand{
-					command(`systemctl stop docker`, "systemctl stop docker"),
-					command(`rm -f /etc/sudoers\.d/runner`, "rm -f /etc/sudoers.d/runner"),
-					command(`sudo -n true`, "a check that sudo -n true fails"),
+					command(`/usr/bin/systemctl stop docker`, "/usr/bin/systemctl stop docker"),
+					command(`/usr/bin/rm -f /etc/sudoers\.d/runner`, "/usr/bin/rm -f /etc/sudoers.d/runner"),
+					command(`/usr/bin/sudo -n /usr/bin/true`, "a check that /usr/bin/sudo -n /usr/bin/true fails"),
 					hardeningError,
 					hardeningSocketCheck,
 					hardeningActiveCheck,
@@ -3077,6 +3077,7 @@ func (a *auditReader) lineRules() {
 	fetch := a.stepLines("model", auditFetchStep)
 	wrapper := a.stepLines("model", auditWrapperStep)
 	hardening := a.stepLines("model", auditHardeningStep)
+	modelRun := a.runLines("model")
 	// The model job's steps before the hardening step can run sudo: the
 	// first line of the hardening step ends them. With no hardening step the
 	// whole job is sudo-capable, and its own pin refuses the missing step.
@@ -3120,7 +3121,7 @@ func (a *auditReader) lineRules() {
 			a.modelToolRules(num, line, trimmed, auditModelLineSteps{fetch: fetch[num], wrapper: wrapper[num], hardening: hardening[num]})
 
 			if num < hardeningStart {
-				a.modelBackground(num, trimmed)
+				a.modelBackground(num, trimmed, modelRun[num])
 			}
 
 			// The model job runs no container at all; its own rule refuses one.
@@ -3696,7 +3697,7 @@ var auditToolsDirUses = []*guardedRegexp{
 // auditToolsDir and its tools more than once: the stat of their owners and
 // modes, and the list of what they must be.
 var auditToolsDirStat = []*guardedRegexp{
-	mustCompile(`^owners="\$\(stat -c '%U:%G %a %n'(?: /[a-z/-]+)+\)"$`),
+	mustCompile(`^owners="\$\(/usr/bin/stat -c '%U:%G %a %n'(?: /[a-z/-]+)+\)"$`),
 	mustCompile(`^want="\$\(printf '%s\\n'(?: 'root:root [0-7]{3} /[a-z/-]+')+\)"$`),
 }
 
@@ -3837,10 +3838,37 @@ func (a *auditReader) modelEnvChannels(num int, line, trimmed string) {
 }
 
 // auditBackgroundWords are the commands that start or keep a process past the
-// command that runs them: nohup and setsid detach it from the step's shell,
-// disown drops it from the shell's jobs, and coproc starts a command in the
-// background (issue #1071 part 3a).
-var auditBackgroundWords = []string{"nohup", "setsid", "disown", "coproc"}
+// command that runs them, matched as a word or a path ending in it, on the
+// line as written and with its quotes and backslashes taken out: nohup and
+// setsid detach it from the step's shell, disown drops it from the shell's
+// jobs, coproc starts a command in the background (issue #1071 part 3a);
+// systemd-run and start-stop-daemon hand it to systemd or start a daemon, at
+// and batch queue it for atd, screen and tmux keep it in a detached session,
+// and daemon runs it as one (round 2). sudo -b and sudo --background are
+// read by backgroundCommand, since sudo alone is no launch.
+//
+// at, batch and daemon are English words the step's ::error messages use, so
+// auditBackgroundCommands matches them as a command word alone
+// (backgroundCommand), after a separator, a prefix or sudo; the others are
+// matched as any word of the line, fail-closed.
+var (
+	auditBackgroundWords    = []string{"nohup", "setsid", "disown", "coproc", "systemd-run", "start-stop-daemon", "screen", "tmux"}
+	auditBackgroundCommands = []string{"at", "batch", "daemon"}
+)
+
+// auditEvalWrappers and auditShellWrappers are the commands whose argument is
+// a command this rule cannot read: eval, source and ., refused as a command
+// whatever follows (. as itself alone, since a word ending in /. is a
+// directory), and the shells sh and bash, refused with a -c option (issue
+// #1071 round 2).
+var (
+	auditEvalWrappers  = []string{"eval", "source", "."}
+	auditShellWrappers = []string{"sh", "bash"}
+)
+
+// auditSudoArgOptions are sudo's short options that take the next word as
+// their value, so the command sudo runs starts after it.
+var auditSudoArgOptions = []string{"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-T", "-U", "-R"}
 
 // modelBackground refuses a line of a sudo-capable model job step, one before
 // the hardening step, that launches a background process or could hide one
@@ -3848,9 +3876,11 @@ var auditBackgroundWords = []string{"nohup", "setsid", "disown", "coproc"}
 // as root would outlive the removal of the runner user's sudo rule and reach
 // the model session's run; the steps need none. It refuses:
 //   - an & that ends a command;
-//   - the launchers nohup, setsid, disown, coproc, sudo -b and
-//     sudo --background, systemd-run, start-stop-daemon, at, batch, screen,
-//     tmux and daemon, by their word or a path ending in it;
+//   - the launchers nohup, setsid, disown, coproc, systemd-run,
+//     start-stop-daemon, screen and tmux, by any word of the line or a path
+//     ending in it, read also with the line's quotes and backslashes taken
+//     out (n'ohup', \nohup); at, batch and daemon as a command word; and
+//     sudo -b and sudo --background;
 //   - the shell wrappers sh -c, bash -c, eval, source and ., refused outright
 //     in sudo-capable steps, since their argument is a command this rule
 //     cannot read;
@@ -3867,22 +3897,179 @@ var auditBackgroundWords = []string{"nohup", "setsid", "disown", "coproc"}
 //
 // The hardening step's own lines before rm /etc/sudoers.d/runner are not
 // checked by this rule: that step is pinned line by line.
-func (a *auditReader) modelBackground(num int, trimmed string) {
+func (a *auditReader) modelBackground(num int, trimmed string, script bool) {
+	const why = "want no background process before the step %q, since one started while sudo works outlives the sudo rule's removal and reaches the model session (ADR 0040, issue #1071)"
+
 	code := withoutArithmetic(withoutSingleQuoted(trimmed))
 
-	for _, word := range shellWords(code) {
+	// The words as written and as the shell runs them: n'ohup' and \nohup
+	// run nohup.
+	words := slices.Concat(shellWords(code), shellWords(unquoted(trimmed)))
+	reported := map[string]bool{}
+
+	for _, word := range words {
 		for _, bg := range auditBackgroundWords {
-			if word == bg || strings.HasSuffix(word, "/"+bg) {
-				a.r.fail("line %d: a sudo-capable step of the model job runs %s (%q): want no background process before the step %q, since one started while sudo works outlives the sudo rule's removal and reaches the model session (ADR 0040, issue #1071)",
+			if (word == bg || strings.HasSuffix(word, "/"+bg)) && !reported[word] {
+				reported[word] = true
+
+				a.r.fail("line %d: a sudo-capable step of the model job runs %s (%q), a background launcher: "+why,
 					num, word, trimmed, auditHardeningStep)
 			}
 		}
 	}
 
+	for _, fields := range commandFields(trimmed) {
+		if what := backgroundCommand(fields); what != "" {
+			a.r.fail("line %d: a sudo-capable step of the model job runs %s (%q), a background launcher or a command whose own commands this check cannot read: "+why,
+				num, what, trimmed, auditHardeningStep)
+		}
+	}
+
 	if backgroundAmpersand(code) {
-		a.r.fail("line %d: a sudo-capable step of the model job runs a command in the background with an & terminator (%q): want no background process before the step %q, since one started while sudo works outlives the sudo rule's removal and reaches the model session (ADR 0040, issue #1071)",
+		a.r.fail("line %d: a sudo-capable step of the model job runs a command in the background with an & terminator (%q): "+why,
 			num, trimmed, auditHardeningStep)
 	}
+
+	if script && openQuote(trimmed) {
+		a.r.fail("line %d: a sudo-capable step of the model job leaves a quote open at the end of a line (%q), so the command goes on on a line this check reads without it and could hide a background process: "+why,
+			num, trimmed, auditHardeningStep)
+	}
+}
+
+// commandFields returns the fields of each simple command of a line, unquoted,
+// from its command word on: as commandWords reads them, past the prefixes of
+// auditCommandPrefixes and any assignment.
+func commandFields(line string) [][]string {
+	var out [][]string
+
+	separator := func(r rune) bool { return strings.ContainsRune(auditCommandSeparators, r) }
+
+	for _, seg := range strings.FieldsFunc(unquoted(line), separator) {
+		fields := strings.Fields(seg)
+		for len(fields) > 0 && (slices.Contains(auditCommandPrefixes, fields[0]) || auditAssignWord.MatchString(fields[0])) {
+			fields = fields[1:]
+		}
+
+		if len(fields) > 0 {
+			out = append(out, fields)
+		}
+	}
+
+	return out
+}
+
+// commandIs reports whether word runs name: the word itself or a path ending
+// in it.
+func commandIs(word, name string) bool {
+	return word == name || strings.HasSuffix(word, "/"+name)
+}
+
+// backgroundCommand returns what a simple command's fields run that the
+// background rule refuses as a command (issue #1071 round 2): a launcher of
+// auditBackgroundCommands, a shell wrapper, eval, source or ., sh -c or bash
+// -c, or sudo -b or sudo --background; and, for sudo, the same of the command
+// it runs. It returns "" for any other command.
+func backgroundCommand(fields []string) string {
+	if len(fields) == 0 {
+		return ""
+	}
+
+	cmd := fields[0]
+
+	for _, w := range auditBackgroundCommands {
+		if commandIs(cmd, w) {
+			return w
+		}
+	}
+
+	for _, w := range auditEvalWrappers {
+		if cmd == w || (w != "." && commandIs(cmd, w)) {
+			return w
+		}
+	}
+
+	for _, sh := range auditShellWrappers {
+		if commandIs(cmd, sh) && slices.ContainsFunc(fields[1:], shellCommandOption) {
+			return sh + " -c"
+		}
+	}
+
+	if !commandIs(cmd, "sudo") {
+		return ""
+	}
+
+	i := 1
+	for ; i < len(fields); i++ {
+		opt := fields[i]
+		if opt == "--" {
+			i++
+
+			break
+		}
+
+		if !strings.HasPrefix(opt, "-") {
+			break
+		}
+
+		if opt == "--background" || (!strings.HasPrefix(opt, "--") && strings.ContainsRune(opt[1:], 'b')) {
+			return "sudo " + opt
+		}
+
+		if slices.Contains(auditSudoArgOptions, opt) {
+			i++
+		}
+	}
+
+	for i < len(fields) && auditAssignWord.MatchString(fields[i]) {
+		i++
+	}
+
+	if i >= len(fields) {
+		return ""
+	}
+
+	if what := backgroundCommand(fields[i:]); what != "" {
+		return "sudo " + what
+	}
+
+	return ""
+}
+
+// shellCommandOption reports whether a shell's argument is an option group
+// that holds -c, so the shell runs its next argument as a command.
+func shellCommandOption(arg string) bool {
+	return strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && strings.ContainsRune(arg[1:], 'c')
+}
+
+// openQuote reports whether a script line leaves a single or double quote
+// open at its end: the shell then reads the next line as part of the quoted
+// text, which this rule reads line by line. A backslash escapes the next
+// character outside single quotes, a single quote between double quotes is
+// literal, and a $'...' string ends at its first unescaped single quote.
+func openQuote(line string) bool {
+	var single, double, ansi bool
+
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+
+		switch {
+		case single:
+			if ansi && c == '\\' {
+				i++
+			} else if c == '\'' {
+				single, ansi = false, false
+			}
+		case c == '\\':
+			i++
+		case c == '"':
+			double = !double
+		case c == '\'' && !double:
+			single = true
+			ansi = i > 0 && line[i-1] == '$'
+		}
+	}
+
+	return single || double
 }
 
 // withoutSingleQuoted returns line with the text between single quotes, and
@@ -3921,23 +4108,68 @@ func withoutSingleQuoted(line string) string {
 	return out.String()
 }
 
-// withoutArithmetic returns line with each (( ... )) dropped, the $(( ... ))
-// form's included: an & there is a bitwise and, no command terminator. An
-// opening (( with no closing )) is kept, so its & is read as code.
+// withoutArithmetic returns line with each pure (( ... )) dropped, the
+// $(( ... )) form's included: an & there is a bitwise and, no command
+// terminator. One that is not pure arithmetic (pureArithmetic), such as
+// ((true) ; sleep 1 & (true)), which the shell may read as two subshells, or
+// one holding a $( ... ) command substitution, is kept, so its & is read as
+// code; so is an opening (( with no closing )).
 func withoutArithmetic(line string) string {
+	from := 0
+
 	for {
-		start := strings.Index(line, "((")
+		start := strings.Index(line[from:], "((")
 		if start < 0 {
 			return line
 		}
+
+		start += from
 
 		end := strings.Index(line[start+2:], "))")
 		if end < 0 {
 			return line
 		}
 
+		if !pureArithmetic(line[start+2 : start+2+end]) {
+			from = start + 2
+
+			continue
+		}
+
 		line = line[:start] + " " + line[start+2+end+2:]
+		from = start
 	}
+}
+
+// pureArithmetic reports whether the text between (( and )) is arithmetic
+// alone: no ;, no $( command substitution and no two words in a row, as a
+// command and its argument would be. A word is a field that starts with a
+// letter, digit, _, $ or { and ends with a letter, digit, _ or }: 1, x,
+// ${n} and 8#022 are words, &, + and (true) are not.
+func pureArithmetic(expr string) bool {
+	if strings.Contains(expr, ";") || strings.Contains(expr, "$(") {
+		return false
+	}
+
+	isWord := func(f string) bool {
+		first, last := rune(f[0]), rune(f[len(f)-1])
+
+		return (unicode.IsLetter(first) || unicode.IsDigit(first) || strings.ContainsRune("_${", first)) &&
+			(unicode.IsLetter(last) || unicode.IsDigit(last) || strings.ContainsRune("_}", last))
+	}
+
+	prev := false
+
+	for _, f := range strings.Fields(expr) {
+		word := isWord(f)
+		if word && prev {
+			return false
+		}
+
+		prev = word
+	}
+
+	return true
 }
 
 // backgroundAmpersand reports whether code holds an & that ends a command:
@@ -4053,8 +4285,8 @@ const (
 	// The wrapper build step's go records and version guard (issue #1071 part
 	// 1): go is the tool cache's, found through PATH, so the step records
 	// what it runs and checks its version against go.mod's go line.
-	auditGoRootRecord    = `goroot="$(go env GOROOT)"`
-	auditGoVersionRecord = `go_version="$(go version)"`
+	auditGoRootRecord    = `goroot="$(GOFLAGS=-mod=readonly GOPROXY=off go env GOROOT)"`
+	auditGoVersionRecord = `go_version="$(GOFLAGS=-mod=readonly GOPROXY=off go version)"`
 	auditGoModRead       = `gomod_go="$(GOWORK=off GOFLAGS=-mod=readonly GOPROXY=off go list -m -f '{{.GoVersion}}')" || gomod_go=""`
 	// auditWrapperStep and auditHardeningStep are the two steps whose lines
 	// may name auditBinDir (binDirLine).
@@ -4585,6 +4817,53 @@ func (a *auditReader) stepLines(key, name string) map[int]bool {
 
 	for num := found[0].Num; num <= last; num++ {
 		lines[num] = true
+	}
+
+	return lines
+}
+
+// runLines returns the line numbers of the run: scripts of the job key's
+// steps, from the line below each run: key to its block's last line, so a
+// step's name or another key, whose text is no shell, is none of them. It
+// returns no line when the document or the job's steps cannot be read; the
+// rules that read them refuse that document already.
+func (a *auditReader) runLines(key string) map[int]bool {
+	lines := map[int]bool{}
+
+	if a.lines == nil {
+		return lines
+	}
+
+	block, err := yamlread.Walk(a.lines, "jobs", key, "steps")
+	if err != nil {
+		return lines
+	}
+
+	items, err := yamlread.Sequence(block)
+	if err != nil {
+		return lines
+	}
+
+	for _, it := range items {
+		entries, err := yamlread.Mapping(it.Lines)
+		if err != nil {
+			continue
+		}
+
+		for _, e := range entries {
+			if e.Key != "run" || len(e.Block) == 0 {
+				continue
+			}
+
+			last := e.Num
+			for _, l := range e.Block {
+				last = max(last, l.Num)
+			}
+
+			for num := e.Num + 1; num <= last; num++ {
+				lines[num] = true
+			}
+		}
 	}
 
 	return lines
@@ -5644,13 +5923,10 @@ func (a *auditReader) run(e yamlread.Entry, path string, want *auditStep, env []
 			a.r.fail("line %d: %s names a path under %s (%q): no file of the audit lives under /tmp or /run, which the sandbox's Bash can read (ADR 0040)", num, path, m[1], trimmed)
 		}
 
-		// The wrapper build step's two records of the go it runs read no
-		// module and fetch nothing, so exactly those two lines carry no
-		// GOFLAGS or GOPROXY: the version check reads go version's own output
-		// (issue #1071 part 1). go list -m, which reads go.mod, keeps both.
-		goRecord := trimmed == auditGoRootRecord || trimmed == auditGoVersionRecord
-
-		if downloaded && !offline && !goRecord && auditGoCommand.MatchString(line) {
+		// The wrapper build step's two records of the go it runs carry
+		// GOFLAGS and GOPROXY like every other go command (issue #1071 round
+		// 2): no line is exempt.
+		if downloaded && !offline && auditGoCommand.MatchString(line) {
 			if !strings.Contains(line, "GOFLAGS=-mod=readonly") {
 				a.r.fail("line %d: %s runs a Go command after the module download without GOFLAGS=-mod=readonly (%q)", num, path, trimmed)
 			}

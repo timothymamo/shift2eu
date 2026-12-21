@@ -1783,7 +1783,7 @@ jobs:
             echo "::error title=Audit model::socat's checksum differs from its pin: see runbook step 11"
             exit 1
           fi
-          /usr/bin/sudo dpkg -i "${dl}/bubblewrap.deb" "${dl}/socat.deb"
+          /usr/bin/sudo /usr/bin/dpkg -i "${dl}/bubblewrap.deb" "${dl}/socat.deb"
           test -x /usr/bin/bwrap && test -x /usr/bin/socat
           curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 -o "${dl}/age.tar.gz" "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz"
           if ! echo "${AGE_SHA256}  ${dl}/age.tar.gz" | sha256sum --check --strict -; then
@@ -1806,7 +1806,7 @@ jobs:
         timeout-minutes: 5
         run: |
           set -euo pipefail
-          /usr/bin/sudo apparmor_parser -r .github/security-audit/bwrap.apparmor
+          /usr/bin/sudo /usr/sbin/apparmor_parser -r .github/security-audit/bwrap.apparmor
       # The wrapper's option analysis assumes GNU coreutils (ADR 0040, round J): every coreutil it runs
       # must be the GNU one.
       - name: Check the GNU coreutils
@@ -1845,12 +1845,12 @@ jobs:
         timeout-minutes: 10
         run: |
           set -euo pipefail
-          goroot="$(go env GOROOT)"
-          go_version="$(go version)"
+          goroot="$(GOFLAGS=-mod=readonly GOPROXY=off go env GOROOT)"
+          go_version="$(GOFLAGS=-mod=readonly GOPROXY=off go version)"
           gomod_go="$(GOWORK=off GOFLAGS=-mod=readonly GOPROXY=off go list -m -f '{{.GoVersion}}')" || gomod_go=""
           echo "the Go that builds: ${go_version//[[:cntrl:]%]/?}, GOROOT ${goroot//[[:cntrl:]%]/?}"
           if [ -z "${gomod_go}" ] || [ "${go_version}" != "go version go${gomod_go} linux/amd64" ]; then
-            echo "::error title=Audit model::the Go on PATH is not go.mod's go${gomod_go//[[:cntrl:]%]/?}: see runbook step 11"
+            echo "::error title=Audit model::the Go that builds is not go.mod's go${gomod_go//[[:cntrl:]%]/?}: see runbook step 11"
             exit 1
           fi
           GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-exec" ./ci/auditexec
@@ -1935,7 +1935,7 @@ jobs:
             exit 1
           fi
           /usr/bin/sudo /usr/bin/install -d -o root -g root -m 0755 /srv/audit/checks
-          /usr/bin/sudo tar -C /srv/audit/checks --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/checks.tar"
+          /usr/bin/sudo /usr/bin/tar -C /srv/audit/checks --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/checks.tar"
           /usr/bin/sudo /usr/bin/chmod -R a-w,a+rX /srv/audit/checks
           # The decrypted archive and its listings live in the audit directory alone.
           rm -f "${RUNNER_TEMP}/checks.tar" "${RUNNER_TEMP}/checks.types" "${RUNNER_TEMP}/checks.names"
@@ -1948,7 +1948,7 @@ jobs:
         run: |
           set -euo pipefail
           /usr/bin/sudo /usr/bin/install -d -o "$(/usr/bin/id -u)" -g "$(/usr/bin/id -g)" -m 0755 /srv/audit/checkout
-          cp -a "${GITHUB_WORKSPACE}/." /srv/audit/checkout/
+          /usr/bin/cp -a "${GITHUB_WORKSPACE}/." /srv/audit/checkout/
           /usr/bin/chmod -R a-w /srv/audit/checkout
       # Model-free, while sudo still works, before the record step and the session (issue #863, ADR 0040,
       # issue #853 item 11, amendment of 2026-12-05): the upload action's tree and the runner's node
@@ -2403,21 +2403,21 @@ jobs:
         run: |
           set -euo pipefail
           rc=0
-          /usr/bin/sudo systemctl stop docker.service docker.socket || rc=$?
-          /usr/bin/sudo systemctl disable docker.service docker.socket || rc=$?
-          /usr/bin/sudo rm -f /var/run/docker.sock || rc=$?
-          owners="$(stat -c '%U:%G %a %n' /srv /srv/audit /srv/audit/bin /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate /srv/audit/checks /srv/audit/tools /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish)"
+          /usr/bin/sudo /usr/bin/systemctl stop docker.service docker.socket || rc=$?
+          /usr/bin/sudo /usr/bin/systemctl disable docker.service docker.socket || rc=$?
+          /usr/bin/sudo /usr/bin/rm -f /var/run/docker.sock || rc=$?
+          owners="$(/usr/bin/stat -c '%U:%G %a %n' /srv /srv/audit /srv/audit/bin /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate /srv/audit/checks /srv/audit/tools /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish)"
           want="$(printf '%s\n' 'root:root 755 /srv' 'root:root 755 /srv/audit' 'root:root 555 /srv/audit/bin' 'root:root 555 /srv/audit/bin/audit-exec' 'root:root 555 /srv/audit/bin/audit-gate' 'root:root 555 /srv/audit/checks' 'root:root 555 /srv/audit/tools' 'root:root 555 /srv/audit/tools/age' 'root:root 555 /srv/audit/tools/auditrun' 'root:root 555 /srv/audit/tools/auditpublish')"
           if [ "${owners}" != "${want}" ]; then
             echo "::error title=Audit model::the audit directory's owners or modes are not as laid out: see runbook step 10"
             exit 1
           fi
-          /usr/bin/sudo rm -f /etc/sudoers.d/runner || rc=$?
+          /usr/bin/sudo /usr/bin/rm -f /etc/sudoers.d/runner || rc=$?
           if [ "${rc}" -ne 0 ]; then
             echo "::error title=Audit model::the runner could not be hardened: see runbook step 10"
             exit 1
           fi
-          if /usr/bin/sudo -n true 2> /dev/null; then
+          if /usr/bin/sudo -n /usr/bin/true 2> /dev/null; then
             echo "::error title=Audit model::sudo still works: see runbook step 10"
             exit 1
           fi
@@ -2434,7 +2434,7 @@ jobs:
             echo "::error title=Audit model::the Docker socket is still there: see runbook step 10"
             exit 1
           fi
-          if systemctl is-active --quiet docker.service docker.socket; then
+          if /usr/bin/systemctl is-active --quiet docker.service docker.socket; then
             echo "::error title=Audit model::Docker is still running: see runbook step 10"
             exit 1
           fi

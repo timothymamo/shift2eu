@@ -155,7 +155,7 @@ func ParsePreviousReport(name string, data []byte) (Previous, error) {
 	}
 
 	if section, ok := sections[headingSuppressed]; ok {
-		if err := readSuppressed(section); err != nil {
+		if err := prev.readSuppressed(section); err != nil {
 			return Previous{}, err
 		}
 	}
@@ -402,10 +402,11 @@ func (p *Previous) readFalsePositives(section []string) error {
 
 // readSuppressed checks the Suppressed findings table's shape: its header,
 // its delimiter and at least one row of a fingerprint and a check id, each
-// fingerprint once. It keeps nothing: a suppressed row is a record of what a
-// dismissal dropped, never a dismissal itself, so the next run drops only the
-// False positives rows (issue #1071).
-func readSuppressed(section []string) error {
+// fingerprint once and each one of the same report's False positives rows,
+// as RenderReport writes it. It keeps nothing: a suppressed row is a record of
+// what a dismissal dropped, never a dismissal itself, so the next run drops
+// only the False positives rows (issue #1071).
+func (p *Previous) readSuppressed(section []string) error {
 	lines := nonBlank(section)
 
 	if len(lines) < 3 || lines[0] != suppressedHeader || lines[1] != suppressedDelim {
@@ -426,6 +427,8 @@ func readSuppressed(section []string) error {
 			return previousError("a fingerprint listed twice")
 		case !isCheckID(cells[1]):
 			return previousError("a check cell that is no check id")
+		case !slices.ContainsFunc(p.falsePositives, func(fp falsePositive) bool { return fp.fingerprint == Fingerprint(cells[0]) }):
+			return previousError("a Suppressed findings fingerprint absent from False positives")
 		}
 
 		seen[cells[0]] = true
