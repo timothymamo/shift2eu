@@ -478,6 +478,14 @@ const (
 	auditGateCGOCheck     = "          /usr/bin/grep -qxF $'\\tbuild\\tCGO_ENABLED=0' \"${RUNNER_TEMP}/audit-gate.version\"\n"
 	auditGatePathCheck    = "          /usr/bin/grep -qxF $'\\tpath\\tgithub.com/timothymamo/shift2eu/ci/auditgate' \"${RUNNER_TEMP}/audit-gate.version\"\n"
 	auditGateBinaryCheck  = auditGateVersionCheck + auditGateCGOCheck + auditGatePathCheck
+	// auditWrapperID is the wrapper build step's id:, the name the hardening
+	// step reads the step output bin-sha256 by (issue #1067).
+	auditWrapperID = "        id: wrapper\n"
+	// auditWrapperDigest is the wrapper build step's last script line: it
+	// records the digest of the two installed binaries in /srv/audit/bin as the
+	// step output bin-sha256, which the hardening step compares with a fresh
+	// digest after the runner user's sudo rule is gone (issue #1067).
+	auditWrapperDigest = "          echo \"bin-sha256=$(/usr/bin/sha256sum /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)\" >> \"${GITHUB_OUTPUT}\"\n"
 	// auditGateCGOCheckOne is a check that runs go version -m but looks for
 	// CGO_ENABLED=1: it tests for the wrong build setting and is refused.
 	auditGateCGOCheckOne = "          /usr/bin/grep -qxF $'\\tbuild\\tCGO_ENABLED=1' \"${RUNNER_TEMP}/audit-gate.version\"\n"
@@ -500,6 +508,10 @@ const (
 	// (finding M1 of issue #614's review): the anchor of the cases that install a
 	// tool somewhere the runner's user can write.
 	auditWrapperInstall = "          sudo install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-exec\" /srv/audit/bin/audit-exec\n"
+	// auditGateInstallLine is the exact allowed installation of the shell gate
+	// in the wrapper build step: the reviewer's case adds it to another step to
+	// show the allow list is scoped to that step (issue #1067).
+	auditGateInstallLine = "          sudo install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-gate\" /srv/audit/bin/audit-gate\n"
 	// auditModelSocat is the model job's own dpkg line, the anchor of the case that
 	// writes a $GITHUB_PATH entry in the model job: the install step's lines are
 	// shared with the checks job, and this one is the model job's alone.
@@ -536,6 +548,8 @@ const (
 	// docker.socket leaves the file on the runner image (issue #574).
 	auditHardeningStep = "      - name: Stop Docker and remove the runner user's sudo rule\n" +
 		"        timeout-minutes: 5\n" +
+		"        env:\n" +
+		"          AUDIT_BIN_SHA256: ${{ steps.wrapper.outputs.bin-sha256 }}\n" +
 		"        run: |\n" +
 		"          set -euo pipefail\n" +
 		"          rc=0\n" +
@@ -554,6 +568,8 @@ const (
 		"            echo \"::error title=Audit model::sudo still works: see runbook step 10\"\n" +
 		"            exit 1\n" +
 		"          fi\n" +
+		auditBinDigestLength +
+		auditBinDigestCompare +
 		auditDockerSocketCheck +
 		auditDockerActiveCheck
 	// auditDockerStop is the hardening step's stopping of Docker, the line the
@@ -567,6 +583,13 @@ const (
 	// still refuses a socket that is there.
 	auditDockerSocketRemoval = "          sudo rm -f /var/run/docker.sock || rc=$?\n"
 	auditSudoRuleRemoval     = "          sudo rm -f /etc/sudoers.d/runner || rc=$?\n"
+	// auditBinDigestLength and auditBinDigestCompare are the hardening step's
+	// two checks that the two installed binaries are the ones the wrapper build
+	// step digested: the digest is 64 hex characters and a fresh digest of the
+	// same two files equals it, after the runner user's sudo rule is gone so
+	// nothing can change the root-owned files any more (issue #1067).
+	auditBinDigestLength  = "          [ \"${#AUDIT_BIN_SHA256}\" -eq 64 ]\n"
+	auditBinDigestCompare = "          [ \"$(/usr/bin/sha256sum /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)\" = \"${AUDIT_BIN_SHA256}\" ]\n"
 	// auditToolsDirOwners and auditToolsDirWant are the hardening step's stat of
 	// the audit directory's owners and modes and the list it compares them with
 	// (round L of issue #614's review): the two lines of the model job that name
@@ -3737,6 +3760,51 @@ func TestAuditWorkflow(t *testing.T) {
 				auditModelSocat+"          sudo mv \"${RUNNER_TEMP}/audit-gate-bad\" /srv/audit/bin/audit-gate\n"),
 			wantIn: "/srv/audit/bin",
 		},
+		// The allow list is scoped to the pinned wrapper build step: the exact
+		// allowed gate install line is refused in any other step, so no step can
+		// copy a gate into place and then install it with the allowed spelling
+		// (issue #1067's review).
+		{
+			name: "the model job's artifact step installing the pinned audit gate line",
+			workflow: mutate(t, acceptedWorkflow,
+				"          id=\"$(jq -er '.[] | select(.name == \"checks-result\") | .id' \"${artifact}\")\"\n",
+				"          id=\"$(jq -er '.[] | select(.name == \"checks-result\") | .id' \"${artifact}\")\"\n"+
+					auditGateInstallLine),
+			wantIn: "/srv/audit/bin",
+		},
+		{
+			name: "the model job's checkout step installing the pinned audit gate line",
+			workflow: mutate(t, acceptedWorkflow,
+				"          sudo cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n",
+				"          sudo cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n"+
+					auditGateInstallLine),
+			wantIn: "/srv/audit/bin",
+		},
+		{
+			name: "the model job's checkout step copying a gate then installing the pinned line",
+			workflow: mutate(t, acceptedWorkflow,
+				"          sudo cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n",
+				"          sudo cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n"+
+					"          cp /evil \"${RUNNER_TEMP}/audit-gate\"\n"+
+					auditGateInstallLine),
+			wantIn: "/srv/audit/bin",
+		},
+		{
+			name: "the model job's checkout step changing the audit bin directory's mode",
+			workflow: mutate(t, acceptedWorkflow,
+				"          sudo cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n",
+				"          sudo cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n"+
+					"          sudo chmod 0555 /srv/audit/bin\n"),
+			wantIn: "/srv/audit/bin",
+		},
+		{
+			name: "the model job's artifact step stating the audit bin directory",
+			workflow: mutate(t, acceptedWorkflow,
+				"          id=\"$(jq -er '.[] | select(.name == \"checks-result\") | .id' \"${artifact}\")\"\n",
+				"          id=\"$(jq -er '.[] | select(.name == \"checks-result\") | .id' \"${artifact}\")\"\n"+
+					auditToolsDirOwners),
+			wantIn: "/srv/audit/bin",
+		},
 		// The model job refuses every line naming $GITHUB_ENV, as it refuses
 		// $GITHUB_PATH: a line appended to it sets the environment of every later
 		// step of the job, the wrapper build step's included (issue #1067's review).
@@ -3753,6 +3821,48 @@ func TestAuditWorkflow(t *testing.T) {
 			workflow: mutate(t, acceptedWorkflow, auditModelSocat,
 				auditModelSocat+"          echo \"GOENV=${RUNNER_TEMP}/goenv\" >> \"$GITHUB_ENV\"\n"),
 			wantAll: []string{"GITHUB_ENV", "model job"},
+		},
+		// The other channels that set a later step's environment without naming
+		// GITHUB_ENV or GITHUB_PATH: the runner's file-command directory, the
+		// legacy insecure-commands switch (in a script line and as a step env:
+		// key), the old set-env and add-path workflow commands, and bash's
+		// indirect expansion of a variable's name (issue #1067's review).
+		{
+			name: "the model job names the runner file commands directory",
+			workflow: mutate(t, acceptedWorkflow, auditModelSocat,
+				auditModelSocat+"          f=\"$(ls \"${RUNNER_TEMP}\"/_runner_file_commands/set_env_* | head -n 1)\"\n"),
+			wantAll: []string{"_runner_file_commands", "model job"},
+		},
+		{
+			name: "the model job sets ACTIONS_ALLOW_UNSECURE_COMMANDS",
+			workflow: mutate(t, acceptedWorkflow, auditModelSocat,
+				auditModelSocat+"          export ACTIONS_ALLOW_UNSECURE_COMMANDS=true\n"),
+			wantAll: []string{"ACTIONS_ALLOW_UNSECURE_COMMANDS", "model job"},
+		},
+		{
+			name: "the model job's fetch step sets ACTIONS_ALLOW_UNSECURE_COMMANDS in its env",
+			workflow: mutate(t, acceptedWorkflow,
+				"          AUDIT_SHA: ${{ github.sha }}\n",
+				"          AUDIT_SHA: ${{ github.sha }}\n          ACTIONS_ALLOW_UNSECURE_COMMANDS: \"true\"\n"),
+			wantAll: []string{"ACTIONS_ALLOW_UNSECURE_COMMANDS", "model job"},
+		},
+		{
+			name: "the model job emits a set-env workflow command",
+			workflow: mutate(t, acceptedWorkflow, auditModelSocat,
+				auditModelSocat+"          echo \"::set-env name=FOO::bar\"\n"),
+			wantAll: []string{"::set-env", "model job"},
+		},
+		{
+			name: "the model job emits an add-path workflow command",
+			workflow: mutate(t, acceptedWorkflow, auditModelSocat,
+				auditModelSocat+"          echo \"::add-path::/opt/x\"\n"),
+			wantAll: []string{"::add-path", "model job"},
+		},
+		{
+			name: "the model job expands a name indirectly with ${!",
+			workflow: mutate(t, acceptedWorkflow, auditModelSocat,
+				auditModelSocat+"          n=PATH; echo \"x=${!n}\"\n"),
+			wantAll: []string{"${!", "model job"},
 		},
 		// After the model session the job's steps carry the root-only PATH: the
 		// image's own PATH puts directories the runner's user can write ahead of
@@ -7958,6 +8068,78 @@ func TestAuditWorkflow(t *testing.T) {
 			name:     "the wrapper step with its last line removed",
 			workflow: mutate(t, acceptedWorkflow, wrapperAuditPublishInstall, ""),
 			wantAll:  []string{"drops its pinned script's line", wrapperStep},
+		},
+		// The wrapper build step records the digest of the installed binaries as
+		// its last script line, after every install, as the step output
+		// bin-sha256 (issue #1067). A later step cannot change an earlier step's
+		// outputs, so the digest is the one the pinned build installed.
+		auditWorkflowCase{
+			name:     "the wrapper step without its bin digest output",
+			workflow: mutate(t, acceptedWorkflow, auditWrapperDigest, ""),
+			wantAll:  []string{"drops its pinned script's line", "bin-sha256=", wrapperStep},
+		},
+		auditWorkflowCase{
+			name: "the wrapper step with its bin digest output before an install",
+			workflow: mutate(t, mutate(t, acceptedWorkflow, auditWrapperDigest, ""),
+				wrapperGateInstall, auditWrapperDigest+wrapperGateInstall),
+			wantAll: []string{"holds a line its pinned script does not", "bin-sha256=", wrapperStep},
+		},
+		auditWorkflowCase{
+			name:     "the wrapper step without its id",
+			workflow: mutate(t, acceptedWorkflow, auditWrapperID, ""),
+			wantAll:  []string{"has no id:, want id: wrapper", wrapperStep},
+		},
+	)
+
+	// The hardening step's whole script is pinned line by line and its env is
+	// pinned exactly, so no line can be added before its check (a function
+	// shadowing sha256sum), the check can be moved or removed, or the digest read
+	// from another output; and it compares a fresh digest of the installed
+	// binaries only after the runner user's sudo rule is gone (issue #1067).
+	const auditHardeningName = "Stop Docker and remove the runner user's sudo rule"
+
+	hardeningStep := `step "` + auditHardeningName + `"`
+
+	hardeningEnv := "        env:\n          AUDIT_BIN_SHA256: ${{ steps.wrapper.outputs.bin-sha256 }}\n"
+
+	tests = append(tests,
+		auditWorkflowCase{
+			name:     "the hardening step without its bin digest env",
+			workflow: mutate(t, acceptedWorkflow, hardeningEnv, ""),
+			wantAll:  []string{"AUDIT_BIN_SHA256", "steps.wrapper.outputs.bin-sha256", hardeningStep},
+		},
+		auditWorkflowCase{
+			name: "the hardening step with its bin digest env from another output",
+			workflow: mutate(t, acceptedWorkflow,
+				"          AUDIT_BIN_SHA256: ${{ steps.wrapper.outputs.bin-sha256 }}\n",
+				"          AUDIT_BIN_SHA256: ${{ steps.other.outputs.bin-sha256 }}\n"),
+			wantAll: []string{"AUDIT_BIN_SHA256", "steps.wrapper.outputs.bin-sha256", hardeningStep},
+		},
+		auditWorkflowCase{
+			name:     "the hardening step without its bin digest length check",
+			workflow: mutate(t, acceptedWorkflow, auditBinDigestLength, ""),
+			wantAll:  []string{"drops its pinned script's line", `[ "${#AUDIT_BIN_SHA256}" -eq 64 ]`, hardeningStep},
+		},
+		auditWorkflowCase{
+			name:     "the hardening step without its bin digest comparison",
+			workflow: mutate(t, acceptedWorkflow, auditBinDigestCompare, ""),
+			wantAll:  []string{"drops its pinned script's line", "sha256sum /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate", hardeningStep},
+		},
+		auditWorkflowCase{
+			name: "the hardening step comparing the bin digest before the sudo rule removal",
+			workflow: mutate(t, mutate(t, acceptedWorkflow, auditBinDigestCompare, ""), auditSudoRuleRemoval,
+				auditBinDigestCompare+auditSudoRuleRemoval),
+			wantAll: []string{"holds a line its pinned script does not", "sha256sum /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate", hardeningStep},
+		},
+		auditWorkflowCase{
+			name:     "the hardening step with an extra line before its bin digest length check",
+			workflow: mutate(t, acceptedWorkflow, auditBinDigestLength, "          echo hi\n"+auditBinDigestLength),
+			wantAll:  []string{"holds a line its pinned script does not", hardeningStep},
+		},
+		auditWorkflowCase{
+			name:     "the hardening step with a removed line",
+			workflow: mutate(t, acceptedWorkflow, auditSudoRuleRemoval, ""),
+			wantAll:  []string{"drops its pinned script's line", "sudo rm -f /etc/sudoers.d/runner || rc=$?", hardeningStep},
 		},
 	)
 

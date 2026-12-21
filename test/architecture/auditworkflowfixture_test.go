@@ -8,25 +8,28 @@ import (
 
 // auditWorkflowFixture is the check package's accepted shape, the document every case of its
 // TestAuditWorkflow mutates: it stands in for .github/workflows/scheduled-security-audit.yml, and the checks
-// that pin the model job's four model-free steps hold the shape this file carries.
+// that pin the model job's five model-free steps hold the shape this file carries.
 const auditWorkflowFixture = "test/architecture/internal/check/testdata/auditworkflow/valid.yml"
 
 // auditModelFreeStepHeads are the model job's model-free steps that the checks pin line by line: the
 // record step, which digests the upload action's tree before the model session, the immutable step, which
 // gives that tree and each node's directory to root with no write bit and locks the directories whose entries
-// name them (issue #863), the wrapper build step, which issue #1067's check pins line by line, and the verify
-// step, which compares the tree with what the record step installed and runs directly before the upload. Their
-// heads are the step's own "      - name:" line in both documents.
+// name them (issue #863), the wrapper build step, which issue #1067's check pins line by line, the hardening
+// step, which pins its whole script and env and compares the installed binaries' digest with the one the
+// wrapper build step recorded (issue #1067), and the verify step, which compares the tree with what the
+// record step installed and runs directly before the upload. Their heads are the step's own "      - name:"
+// line in both documents.
 var auditModelFreeStepHeads = []string{
 	"      - name: Record the upload action's digests",
 	"      - name: Make the upload action's tree and the runner's node immutable",
 	"      - name: Build and install the audit's command wrapper",
+	"      - name: Stop Docker and remove the runner user's sudo rule",
 	"      - name: Verify the upload action's digests",
 }
 
 // TestScheduledSecurityAuditWorkflowFixtureHoldsThePinnedSteps holds the check package's accepted shape to
 // the workflow it stands in for (issue #836): the checks that pin the model-free steps - the record step, the
-// lock, the wrapper build step, and the verify step - read that fixture, so a step the fixture keeps as the
+// lock, the wrapper build step, the hardening step, and the verify step - read that fixture, so a step the fixture keeps as the
 // workflow drops it - or the reverse - pins a shape the shipped workflow no longer has, and the check passes a
 // workflow it should refuse.
 // The steps are compared line by line, comments aside, since a comment names no command; the first line they
