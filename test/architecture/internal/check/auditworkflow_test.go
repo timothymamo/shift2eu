@@ -517,7 +517,7 @@ const (
 	// auditModelSocat is the model job's own dpkg line, the anchor of the case that
 	// writes a $GITHUB_PATH entry in the model job: the install step's lines are
 	// shared with the checks job, and this one is the model job's alone.
-	auditModelSocat = "          /usr/bin/sudo /usr/bin/dpkg -i \"${RUNNER_TEMP}/socat.deb\"\n"
+	auditModelSocat = "          /usr/bin/sudo /usr/bin/dpkg -i \"${dl}/bubblewrap.deb\" \"${dl}/socat.deb\"\n"
 	// auditModelArtifactsCommand is the model job's artifact check, the one command
 	// of the job that runs a program built from main before the model session: the
 	// anchor of the cases that run it through a path the shell resolves. It names
@@ -2111,8 +2111,8 @@ var auditDownloadUses = []struct {
 	{auditDownloadScorecard, `tar -C "${bin}" -xzf "${RUNNER_TEMP}/scorecard.tar.gz" scorecard`},
 	{auditDownloadCosign, `install -m 0755 "${RUNNER_TEMP}/cosign" "${bin}/cosign"`},
 	{auditDownloadTrivy, `tar -C "${bin}" -xzf "${RUNNER_TEMP}/trivy.tar.gz" trivy`},
-	{auditDownloadBubblewrap, `/usr/bin/sudo /usr/bin/dpkg -i "${RUNNER_TEMP}/bubblewrap.deb"`},
-	{auditDownloadSocat, `/usr/bin/sudo /usr/bin/dpkg -i "${RUNNER_TEMP}/socat.deb"`},
+	{auditDownloadBubblewrap, `/usr/bin/sudo /usr/bin/dpkg -i "${dl}/bubblewrap.deb" "${dl}/socat.deb"`},
+	{auditDownloadSocat, `/usr/bin/sudo /usr/bin/dpkg -i "${dl}/bubblewrap.deb" "${dl}/socat.deb"`},
 	{auditDownloadModelAge, `tar -C "${RUNNER_TEMP}/downloads" -xzf "${RUNNER_TEMP}/age.tar.gz" age/age`},
 	{auditDownloadPublishAge, `tar -C "${dl}" -xzf "${dl}/age.tar.gz" age/age`},
 }
@@ -8602,6 +8602,24 @@ func auditModulesStepWithLines(t *testing.T, acceptedWorkflow string, lines ...s
 	return mutate(t, acceptedWorkflow, modules+next, modules+added.String()+next)
 }
 
+// auditCoreutilsStepWithLines returns the accepted workflow with lines added to
+// the model job's GNU coreutils step, after its set line and before its loop,
+// each on its own line: a case about the loop's header or a "/usr/bin/${tool}"
+// line outside the loop reads them there.
+func auditCoreutilsStepWithLines(t *testing.T, acceptedWorkflow string, lines ...string) string {
+	t.Helper()
+	const setup = "      - name: Check the GNU coreutils\n        timeout-minutes: 5\n        run: |\n          set -euo pipefail\n"
+
+	var added strings.Builder
+	for _, line := range lines {
+		added.WriteString("          ")
+		added.WriteString(line)
+		added.WriteByte('\n')
+	}
+
+	return mutate(t, acceptedWorkflow, setup, setup+added.String())
+}
+
 // auditModulesStepWithEnv returns the accepted workflow with the model job's
 // Go modules download step given a step-level env: holding env, one
 // "          NAME: value" line per variable, as the accepted shape writes a
@@ -8731,7 +8749,6 @@ func TestAuditWorkflowRefusesBackgroundLaunchesInTheModelJob(t *testing.T) {
 		{name: "a chained &&", line: "echo ok && echo ok"},
 		{name: "a 2>&1 redirection", line: "echo ok 2>&1"},
 		{name: "a >&2 redirection", line: "echo err >&2"},
-		{name: "pure arithmetic with a bitwise and", line: "x=$(( 1 & 2 ))"},
 		{name: "a &> redirection", line: "echo ok &> /dev/null"},
 		{name: "a |& pipe", line: "echo ok |& cat"},
 		{name: "single-quoted text", line: "echo 'a b'"},
@@ -8777,6 +8794,11 @@ func TestAuditWorkflowRefusesBackgroundLaunchesInTheModelJob(t *testing.T) {
 			name: "a launch in a model job step after the hardening step",
 			old:  encryptAge,
 			new:  encryptAge + "          sleep 1 &\n",
+		},
+		{
+			name: "pure arithmetic with a bitwise and in a model job step after the hardening step",
+			old:  encryptAge,
+			new:  encryptAge + "          x=$(( 1 & 2 ))\n",
 		},
 		{
 			name: "a launch in a step of another job",
@@ -8917,6 +8939,28 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 		{name: "go mod tidy", lines: []string{"go mod tidy"}},
 		{name: "bare go", lines: []string{"go"}},
 		{name: "go -C build", lines: []string{"go -C x build"}},
+		{name: "sudo running install with a setuid mode", lines: []string{`/usr/bin/sudo /usr/bin/install -m 4755 /usr/bin/id /usr/local/bin/rid`}},
+		{name: "sudo running install into /etc/sudoers.d", lines: []string{`/usr/bin/sudo /usr/bin/install -m 0440 "${RUNNER_TEMP}/x" /etc/sudoers.d/zz`}},
+		{name: "sudo running dpkg on another package", lines: []string{`/usr/bin/sudo /usr/bin/dpkg -i "${RUNNER_TEMP}/evil.deb"`}},
+		{name: "sudo running apparmor_parser on another profile", lines: []string{`/usr/bin/sudo /usr/sbin/apparmor_parser -r "${RUNNER_TEMP}/other.apparmor"`}},
+		{name: "sudo -n running an absolute true", lines: []string{`/usr/bin/sudo -n /usr/bin/true`}},
+		{name: "an arithmetic expansion hiding a sudo call", lines: []string{`echo $((/usr/bin/sudo -n /usr/bin/env id) )`, `/usr/bin/bash -x`}},
+		{name: "a single-quoted array hiding a bash call and an arithmetic expansion", lines: []string{`v='a[$(/usr/bin/bash -x)]'`, `echo $((v))`}},
+		{name: "a [[ ]] equality comparison", lines: []string{`[[ $v -eq 0 ]]`}},
+		{name: "a [[ ]] inequality comparison", lines: []string{`[[ $v -ne 0 ]]`}},
+		{name: "a [[ ]] less-than comparison", lines: []string{`[[ $v -lt 0 ]]`}},
+		{name: "a [[ ]] less-or-equal comparison", lines: []string{`[[ $v -le 0 ]]`}},
+		{name: "a [[ ]] greater-than comparison", lines: []string{`[[ $v -gt 0 ]]`}},
+		{name: "a [[ ]] greater-or-equal comparison", lines: []string{`[[ $v -ge 0 ]]`}},
+		{name: "a braced variable offset", lines: []string{`echo "${x:v}"`}},
+		{name: "a braced array subscript", lines: []string{`echo "${arr[v]}"`}},
+		{name: "let", lines: []string{"let v"}},
+		{name: "an old-style arithmetic expansion", lines: []string{`echo $[v]`}},
+		{name: "an arithmetic command", lines: []string{"((v))"}},
+		{name: "pure arithmetic with a bitwise and in a sudo-capable step", lines: []string{`x=$(( 1 & 2 ))`}},
+		{name: "a function defined with () hiding sudo", lines: []string{`echo() { /usr/bin/sudo -n /usr/bin/env id; }`, `echo`}},
+		{name: "a function defined with a space before () hiding bash", lines: []string{`true () { /usr/bin/bash -x; }`, `true`}},
+		{name: "a function defined with the function keyword", lines: []string{`function f { true; }`}},
 	}
 
 	for _, tc := range refused {
@@ -8927,6 +8971,27 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 
 			auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(doc)), []string{"allow list"},
 				"a model job step line "+strings.Join(tc.lines, " / "))
+		})
+	}
+
+	refusedCoreutils := []struct {
+		name  string
+		lines []string
+	}{
+		{name: "a coreutils loop over sudo", lines: []string{"for tool in sudo; do", `"/usr/bin/${tool}" /usr/bin/env id`, "done"}},
+		{name: "a coreutils loop over bash", lines: []string{"for tool in bash; do", `"/usr/bin/${tool}" -x`, "done"}},
+		{name: "the coreutils word outside its loop", lines: []string{`"/usr/bin/${tool}" --version`}},
+		{name: "the coreutils header with one extra name", lines: []string{"for tool in base64 cat cut head od sha256sum sort tail tr uniq wc bash; do"}},
+	}
+
+	for _, tc := range refusedCoreutils {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			doc := auditCoreutilsStepWithLines(t, acceptedWorkflow, tc.lines...)
+
+			auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(doc)), []string{"allow list"},
+				"a GNU coreutils step line "+strings.Join(tc.lines, " / "))
 		})
 	}
 
@@ -8948,9 +9013,7 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 		{name: "a test command", lines: []string{`[ -z "${version}" ] || [ -z "${integrity}" ]`}},
 		{name: "an if block", lines: []string{`if [ -z "${version}" ]; then`, `echo "no version"`, `fi`}},
 		{name: "sudo running an absolute install", lines: []string{`/usr/bin/sudo /usr/bin/install -d -o "$(/usr/bin/id -u)" -g "$(/usr/bin/id -g)" -m 0755 /srv/audit/checkout`}},
-		{name: "sudo -n running an absolute true", lines: []string{`/usr/bin/sudo -n /usr/bin/true`}},
 		{name: "an assignment with a command substitution", lines: []string{`version="$(/usr/bin/grep -E '^version: [0-9]+\.[0-9]+\.[0-9]+$' "${pin}" || true)"`}},
-		{name: "pure arithmetic with a bitwise and", lines: []string{`x=$(( 1 & 2 ))`}},
 		{name: "a 2>&1 redirection", lines: []string{`echo ok 2>&1`}},
 		{name: "a &> redirection", lines: []string{`echo ok &> /dev/null`}},
 		{name: "go mod download", lines: []string{`go mod download`}},
@@ -8979,6 +9042,38 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 		})
 	}
 
+	acceptedSudo := []struct {
+		name   string
+		anchor string
+		line   string
+	}{
+		{
+			name:   "the shipped dpkg install line in Install the pinned tools",
+			anchor: "          /usr/bin/sudo /usr/bin/dpkg -i \"${dl}/bubblewrap.deb\" \"${dl}/socat.deb\"\n",
+			line:   `/usr/bin/sudo /usr/bin/dpkg -i "${dl}/bubblewrap.deb" "${dl}/socat.deb"`,
+		},
+		{
+			name:   "the shipped apparmor_parser line in Load the AppArmor profile for bubblewrap",
+			anchor: "          /usr/bin/sudo /usr/sbin/apparmor_parser -r .github/security-audit/bwrap.apparmor\n",
+			line:   `/usr/bin/sudo /usr/sbin/apparmor_parser -r .github/security-audit/bwrap.apparmor`,
+		},
+		{
+			name:   "the shipped checkout install line in Copy the checkout into the audit directory",
+			anchor: "          /usr/bin/sudo /usr/bin/install -d -o \"$(/usr/bin/id -u)\" -g \"$(/usr/bin/id -g)\" -m 0755 /srv/audit/checkout\n",
+			line:   `/usr/bin/sudo /usr/bin/install -d -o "$(/usr/bin/id -u)" -g "$(/usr/bin/id -g)" -m 0755 /srv/audit/checkout`,
+		},
+	}
+
+	for _, tc := range acceptedSudo {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			doc := mutate(t, acceptedWorkflow, tc.anchor, tc.anchor+"          "+tc.line+"\n")
+
+			requireNoNew(t, doc, "the shipped sudo line "+tc.line)
+		})
+	}
+
 	// An unlisted command in a model job step after the hardening step is left
 	// to that step's own rules, and a step of another job is never the model
 	// job's: the allow list holds only the sudo-capable model job steps that
@@ -8995,6 +9090,11 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 			name: "an unlisted command in a model job step after the hardening step",
 			old:  encryptAge,
 			new:  encryptAge + "          python3 -c x\n",
+		},
+		{
+			name: "pure arithmetic with a bitwise and in a model job step after the hardening step",
+			old:  encryptAge,
+			new:  encryptAge + "          x=$(( 1 & 2 ))\n",
 		},
 		{
 			name: "an unlisted command in a step of another job",

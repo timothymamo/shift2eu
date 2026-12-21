@@ -1531,13 +1531,13 @@ jobs:
             echo "::error title=Audit model::bubblewrap's checksum differs from its pin: see runbook step 11"
             exit 1
           fi
-          /usr/bin/sudo /usr/bin/dpkg -i "${RUNNER_TEMP}/bubblewrap.deb"
           curl -fsSLo "${RUNNER_TEMP}/socat.deb" "http://archive.ubuntu.com/ubuntu/pool/main/s/socat/socat_${SOCAT_VERSION}_amd64.deb"
           if ! echo "${SOCAT_DEB_SHA256}  ${RUNNER_TEMP}/socat.deb" | sha256sum --check --strict -; then
             echo "::error title=Audit model::socat's checksum differs from its pin: see runbook step 11"
             exit 1
           fi
-          /usr/bin/sudo /usr/bin/dpkg -i "${RUNNER_TEMP}/socat.deb"
+          dl="${RUNNER_TEMP}"
+          /usr/bin/sudo /usr/bin/dpkg -i "${dl}/bubblewrap.deb" "${dl}/socat.deb"
           mkdir -p "${RUNNER_TEMP}/downloads"
           curl -fsSLo "${RUNNER_TEMP}/age.tar.gz" "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION#v}-linux-amd64.tar.gz"
           if ! echo "${AGE_SHA256}  ${RUNNER_TEMP}/age.tar.gz" | sha256sum --check --strict -; then
@@ -1565,7 +1565,7 @@ jobs:
         timeout-minutes: 5
         run: |
           set -euo pipefail
-          for tool in cat cut head od sha256sum sort tail tr uniq wc; do
+          for tool in base64 cat cut head od sha256sum sort tail tr uniq wc; do
             "/usr/bin/${tool}" --version | /usr/bin/grep -q 'GNU coreutils'
           done
       - name: Build and install the audit's command wrapper
