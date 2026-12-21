@@ -1,0 +1,689 @@
+package check
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// The model job's command allow list (issue #1071 round 3, ADR 0040). The
+// model job's steps before the hardening step run while the runner's user can
+// still sudo; four of them (auditModelPinnedSteps) and the hardening step are
+// pinned line by line, and the other eight (Fetch the audited commit, Download
+// the Go modules, Read the Claude Code pin, Install the pinned tools, Load the
+// AppArmor profile for bubblewrap, Check the GNU coreutils, List the run's
+// artifacts and download the checks' ciphertext, and Copy the checkout into
+// the audit directory) may run only the command words below. The lists hold
+// what those steps run today, in the shipped workflow and in the check's
+// accepted fixture, and nothing more: a step that needs another command adds
+// it here, in review.
+var (
+	// auditModelCommands are the command words the eight steps may run, by
+	// name or by path exactly as written. No shell, interpreter or wrapper
+	// that runs its argument as a command (eval, source, ., exec, command,
+	// builtin, trap, env, timeout, nice, xargs, find, sh, bash, python3, ...)
+	// is on it. grep and sudo by name are the accepted fixture's spelling,
+	// which TestScheduledSecurityAuditWorkflowModelJobUsesAbsoluteCommands
+	// refuses in the shipped workflow. cat is no step's: the background
+	// rule's accepted |& pipe reads into it.
+	auditModelCommands = []string{
+		"set", "echo", "printf", "exit", "true", "test", "[",
+		"go", "curl", "sha256sum", "mkdir", "tar", "jq", "gh", "unzip", "ls", "grep", "cat",
+		"/usr/bin/sha256sum", "/usr/bin/cut", "/usr/bin/git", "/usr/bin/grep",
+		"/usr/bin/id", "/usr/bin/cp", "/usr/bin/chmod",
+		"/srv/audit/tools/auditpublish", ".github/scripts/install-claude-code.sh",
+	}
+	// auditModelSudo are the words that run sudo: its absolute path, and its
+	// name in the accepted fixture.
+	auditModelSudo = []string{"/usr/bin/sudo", "sudo"}
+	// auditModelSudoCommands are the commands sudo may run in the eight
+	// steps, by absolute path; install and chmod by name are the accepted
+	// fixture's spelling (sudo install, sudo chmod), which the absolute-command
+	// test refuses in the shipped workflow.
+	auditModelSudoCommands = []string{
+		"/usr/bin/install", "/usr/bin/dpkg", "/usr/sbin/apparmor_parser", "/usr/bin/true",
+		"install", "chmod",
+	}
+	// auditModelPinnedSteps are the model job's pre-hardening steps pinned
+	// line by line, which the allow list leaves to their pins.
+	auditModelPinnedSteps = []string{
+		auditWrapperStep,
+		"Decrypt the checks' results into the audit directory",
+		auditImmutableStep,
+		"Record the upload action's digests",
+	}
+)
+
+// auditCoreutilsStep is the one step whose command word may hold a $: it
+// runs each GNU coreutil by "/usr/bin/${tool}", the loop variable of a for
+// over plain names (auditCoreutilsLoop), which nothing else in the step sets.
+const (
+	auditCoreutilsStep = "Check the GNU coreutils"
+	auditCoreutilsWord = `"/usr/bin/${tool}"`
+)
+
+var (
+	// auditCoreutilsLoop is the one for header the coreutils step may have.
+	auditCoreutilsLoop = mustCompile(`^for tool in (?:[a-z0-9]+ )*[a-z0-9]+; do$`)
+	// auditToolName finds the loop variable's name in a line.
+	auditToolName = mustCompile(`(^|[^A-Za-z0-9_])tool([^A-Za-z0-9_]|$)`)
+)
+
+const auditAllowWhy = "want only the commands on the allow list of the model job's sudo-capable steps that are not pinned line by line, since a command they run as root outlives the sudo rule's removal and reaches the model session (ADR 0040, issue #1071)"
+
+// modelCommands holds the model job's sudo-capable steps that are not pinned
+// line by line to the command allow list: every run line before
+// hardeningStart outside auditModelPinnedSteps. A renamed pinned step falls
+// under the list too, failing closed. Each step's script is read whole, its
+// \ continuations joined first as logicalLines joins them, and every command
+// position of it is checked: after ;, &, &&, ||, |, |&, a newline, (, {, !,
+// if, then, do, a case pattern's ), and inside $( ... ), backticks, ${ ... }
+// and $(( ... )). Leading assignments and redirections, with their targets,
+// are skipped. A command word that holds a quote, a backslash or a $ is
+// refused, but for auditCoreutilsWord in auditCoreutilsStep. After sudo the
+// only option allowed is -n, and the command must be on
+// auditModelSudoCommands. The background rule (modelBackground) stays as the
+// second layer.
+func (a *auditReader) modelCommands(modelRun map[int]bool, hardeningStart int) {
+	pinned := map[int]bool{}
+
+	for _, name := range auditModelPinnedSteps {
+		for num := range a.modelStepLines(name) {
+			pinned[num] = true
+		}
+	}
+
+	coreutils := a.modelStepLines(auditCoreutilsStep)
+
+	var group []int
+
+	flush := func() {
+		if len(group) > 0 {
+			a.modelScript(group, coreutils[group[0]])
+		}
+
+		group = nil
+	}
+
+	for num := 1; num < hardeningStart && num <= len(a.r.raw); num++ {
+		if !modelRun[num] || pinned[num] {
+			flush()
+
+			continue
+		}
+
+		if len(group) > 0 && (group[len(group)-1] != num-1 || coreutils[num] != coreutils[group[0]]) {
+			flush()
+		}
+
+		group = append(group, num)
+	}
+
+	flush()
+}
+
+// modelScript checks one step's script, the raw lines nums, against the
+// allow list.
+func (a *auditReader) modelScript(nums []int, coreutils bool) {
+	var (
+		src    strings.Builder
+		lineAt []int
+	)
+
+	for _, num := range nums {
+		line := strings.TrimLeft(a.r.raw[num-1], " \t")
+
+		if coreutils {
+			a.coreutilsTool(num, strings.TrimSpace(line))
+		}
+
+		body, joined := strings.CutSuffix(line, `\`)
+		src.WriteString(body)
+
+		for range body {
+			lineAt = append(lineAt, num)
+		}
+
+		if !joined {
+			src.WriteByte('\n')
+
+			lineAt = append(lineAt, num)
+		}
+	}
+
+	s := &commandScan{src: src.String(), lineAt: lineAt, coreutils: coreutils, a: a, reported: map[string]bool{}}
+	s.commands(0)
+}
+
+// coreutilsTool refuses a line of the coreutils step that names the loop
+// variable tool anywhere but in the one for header and as ${tool}: a value set
+// elsewhere (tool=, printf -v tool, ${tool:=...}) would make
+// auditCoreutilsWord run another program.
+func (a *auditReader) coreutilsTool(num int, trimmed string) {
+	if strings.HasPrefix(trimmed, "#") || !auditToolName.MatchString(trimmed) {
+		return
+	}
+
+	if strings.HasPrefix(trimmed, "for ") {
+		if !auditCoreutilsLoop.MatchString(trimmed) {
+			a.r.fail("line %d: the step %q loops with %q, not over plain coreutil names, so the %s it runs is not on the allow list of the model job's sudo-capable steps: "+auditAllowWhy,
+				num, auditCoreutilsStep, trimmed, auditCoreutilsWord)
+		}
+
+		return
+	}
+
+	rest := strings.ReplaceAll(trimmed, "${tool}", "")
+	if auditToolName.MatchString(rest) {
+		a.r.fail("line %d: the step %q sets or reads tool otherwise than as ${tool} (%q), so the %s it runs is not on the allow list of the model job's sudo-capable steps: "+auditAllowWhy,
+			num, auditCoreutilsStep, trimmed, auditCoreutilsWord)
+	}
+}
+
+// The token kinds commandScan reads.
+const (
+	tokWord = iota
+	tokOp
+	tokRedir
+	tokEnd
+)
+
+// The states of commandScan's parser: what the next word is.
+const (
+	// atCommand: the next word is a command word, an assignment, a reserved
+	// word or a redirection.
+	atCommand = iota
+	// inArgs: the command word is read; words up to the next operator are its
+	// arguments.
+	inArgs
+	// inSudo: after sudo, its options, then the command it runs.
+	inSudo
+	// inTest: inside [[ ... ]], whose words run nothing.
+	inTest
+	// inCaseHead: after case, up to its in.
+	inCaseHead
+	// inPattern: a case pattern, up to its ).
+	inPattern
+)
+
+// shellToken is a word, an operator or a redirection of a script, and where
+// it starts.
+type shellToken struct {
+	kind int
+	text string
+	at   int
+}
+
+// commandScan reads one step's script as the shell does, to the depth the
+// allow list needs: words with their quotes, substitutions and expansions
+// kept whole, operators, and redirections.
+type commandScan struct {
+	src       string
+	pos       int
+	lineAt    []int
+	coreutils bool
+	a         *auditReader
+	// term is the terminator of the commands being read: 0 for the script, )
+	// for $( ... ) and ` for a backtick substitution.
+	term     byte
+	peeked   *shellToken
+	reported map[string]bool
+}
+
+// commands reads commands up to term: the end of the script, the ) that
+// closes a $( or the backtick that closes a backtick substitution.
+func (s *commandScan) commands(term byte) {
+	saved := s.term
+	s.term = term
+
+	defer func() { s.term = saved }()
+
+	state, depth := atCommand, 0
+
+	for {
+		tok := s.next()
+
+		switch tok.kind {
+		case tokEnd:
+			return
+		case tokRedir:
+			if target := s.next(); target.kind != tokWord {
+				s.peeked = &target
+			}
+		case tokOp:
+			if tok.text == ")" && state != inPattern && depth == 0 && term == ')' {
+				return
+			}
+
+			state, depth = operatorState(tok.text, state, depth)
+		case tokWord:
+			state = s.word(tok, state)
+		}
+	}
+}
+
+// operatorState returns the parser's state and subshell depth after an
+// operator.
+func operatorState(op string, state, depth int) (int, int) {
+	switch state {
+	case inPattern:
+		if op == ")" {
+			return atCommand, depth
+		}
+
+		return state, depth
+	case inCaseHead:
+		return state, depth
+	case inTest:
+		if slices.Contains([]string{";", "\n", "&", "|"}, op) {
+			return atCommand, depth
+		}
+
+		return state, depth
+	}
+
+	switch op {
+	case "(":
+		return atCommand, depth + 1
+	case ")":
+		return inArgs, depth - 1
+	case ";;", ";&", ";;&":
+		return inPattern, depth
+	}
+
+	return atCommand, depth
+}
+
+// word handles a word in state and returns the next state.
+func (s *commandScan) word(tok shellToken, state int) int {
+	w := tok.text
+
+	switch state {
+	case inArgs:
+		return inArgs
+	case inTest:
+		if w == "]]" {
+			return inArgs
+		}
+
+		return inTest
+	case inCaseHead:
+		if w == "in" {
+			return inPattern
+		}
+
+		return inCaseHead
+	case inPattern:
+		if w == "esac" {
+			return inArgs
+		}
+
+		return inPattern
+	case inSudo:
+		return s.sudoWord(tok)
+	}
+
+	if auditAssignWord.MatchString(w) {
+		return atCommand
+	}
+
+	switch w {
+	case "if", "then", "do", "!", "{":
+		return atCommand
+	case "fi", "done", "esac", "}", "for":
+		return inArgs
+	case "case":
+		return inCaseHead
+	case "[[":
+		return inTest
+	}
+
+	if s.coreutils && w == auditCoreutilsWord {
+		return inArgs
+	}
+
+	if strings.ContainsAny(w, "'\"\\$`") {
+		s.refuse(tok, "runs %q, a command word with a quote, a backslash or a $ that this check cannot read, so not on the allow list of the model job's sudo-capable steps", w)
+
+		return inArgs
+	}
+
+	if slices.Contains(auditModelSudo, w) {
+		return inSudo
+	}
+
+	if !slices.Contains(auditModelCommands, w) {
+		s.refuse(tok, "runs %q, a command not on the allow list of the model job's sudo-capable steps", w)
+	}
+
+	return inArgs
+}
+
+// sudoWord handles a word after sudo: -n, or the command it runs.
+func (s *commandScan) sudoWord(tok shellToken) int {
+	w := tok.text
+
+	if w == "-n" {
+		return inSudo
+	}
+
+	if strings.HasPrefix(w, "-") {
+		s.refuse(tok, "runs sudo with the option %q: only -n is on the allow list of the model job's sudo-capable steps", w)
+
+		return inArgs
+	}
+
+	if !slices.Contains(auditModelSudoCommands, w) {
+		s.refuse(tok, "runs %q under sudo, a command not on the sudo allow list of the model job's sudo-capable steps", w)
+	}
+
+	return inArgs
+}
+
+// refuse reports a token once per line and text.
+func (s *commandScan) refuse(tok shellToken, format string, args ...any) {
+	num := s.lineAt[min(tok.at, len(s.lineAt)-1)]
+
+	key := strings.Join([]string{format, tok.text, strconv.Itoa(num)}, "\x00")
+	if s.reported[key] {
+		return
+	}
+
+	s.reported[key] = true
+
+	line := strings.TrimSpace(s.a.r.raw[num-1])
+	args = append([]any{num}, args...)
+	args = append(args, line)
+	s.a.r.fail("line %d: a sudo-capable step of the model job "+format+" (%q): "+auditAllowWhy, args...)
+}
+
+// next returns the next token, past blanks and comments.
+func (s *commandScan) next() shellToken {
+	if s.peeked != nil {
+		tok := *s.peeked
+		s.peeked = nil
+
+		return tok
+	}
+
+	for s.pos < len(s.src) {
+		c := s.src[s.pos]
+		if c == ' ' || c == '\t' {
+			s.pos++
+
+			continue
+		}
+
+		if c == '#' {
+			for s.pos < len(s.src) && s.src[s.pos] != '\n' {
+				s.pos++
+			}
+
+			continue
+		}
+
+		break
+	}
+
+	at := s.pos
+	if at >= len(s.src) {
+		return shellToken{kind: tokEnd, at: at}
+	}
+
+	if s.term == '`' && s.src[at] == '`' {
+		s.pos++
+
+		return shellToken{kind: tokEnd, at: at}
+	}
+
+	if op, kind := s.operator(); op != "" {
+		s.pos += len(op)
+
+		return shellToken{kind: kind, text: op, at: at}
+	}
+
+	return shellToken{kind: tokWord, text: s.readWord(), at: at}
+}
+
+// auditShellOperators are the shell's control and redirection operators,
+// longest first, each with its kind.
+var auditShellOperators = []struct {
+	text string
+	kind int
+}{
+	{";;&", tokOp},
+	{"<<<", tokRedir},
+	{"<<-", tokRedir},
+	{"&>>", tokRedir},
+	{";;", tokOp},
+	{";&", tokOp},
+	{"&&", tokOp},
+	{"||", tokOp},
+	{"|&", tokOp},
+	{"<<", tokRedir},
+	{"<&", tokRedir},
+	{"<>", tokRedir},
+	{">>", tokRedir},
+	{">&", tokRedir},
+	{">|", tokRedir},
+	{"&>", tokRedir},
+	{";", tokOp},
+	{"&", tokOp},
+	{"|", tokOp},
+	{"(", tokOp},
+	{")", tokOp},
+	{"\n", tokOp},
+	{"<", tokRedir},
+	{">", tokRedir},
+}
+
+// operator returns the operator at the scanner's position, a file
+// descriptor's number before a redirection included, and its kind; "" when a
+// word starts there.
+func (s *commandScan) operator() (string, int) {
+	rest := s.src[s.pos:]
+
+	digits := 0
+	for digits < len(rest) && rest[digits] >= '0' && rest[digits] <= '9' {
+		digits++
+	}
+
+	prefix := ""
+	if digits > 0 && digits < len(rest) && (rest[digits] == '<' || rest[digits] == '>') {
+		prefix = rest[:digits]
+		rest = rest[digits:]
+	}
+
+	for _, op := range auditShellOperators {
+		if strings.HasPrefix(rest, op.text) && (prefix == "" || op.kind == tokRedir) {
+			return prefix + op.text, op.kind
+		}
+	}
+
+	return "", tokWord
+}
+
+// readWord reads a word whole: its quotes, its substitutions, whose commands
+// it checks, and its expansions.
+func (s *commandScan) readWord() string {
+	start := s.pos
+
+	for s.pos < len(s.src) {
+		c := s.src[s.pos]
+
+		switch {
+		case strings.IndexByte(" \t\n;&|()<>", c) >= 0:
+			return s.src[start:s.pos]
+		case c == '`':
+			if s.term == '`' {
+				return s.src[start:s.pos]
+			}
+
+			s.pos++
+			s.commands('`')
+		case c == '\\':
+			s.pos += 2
+		case c == '\'':
+			s.pos++
+			s.singleQuoted(false)
+		case c == '"':
+			s.pos++
+			s.doubleQuoted()
+		case c == '$':
+			s.dollar()
+		default:
+			s.pos++
+		}
+	}
+
+	return s.src[start:min(s.pos, len(s.src))]
+}
+
+// singleQuoted skips to the end of a single-quoted string; in a $'...' one
+// (ansi), a backslash escapes the next character.
+func (s *commandScan) singleQuoted(ansi bool) {
+	for s.pos < len(s.src) {
+		c := s.src[s.pos]
+		s.pos++
+
+		if ansi && c == '\\' {
+			s.pos++
+		} else if c == '\'' {
+			return
+		}
+	}
+}
+
+// doubleQuoted skips to the end of a double-quoted string, checking the
+// commands of its substitutions.
+func (s *commandScan) doubleQuoted() {
+	for s.pos < len(s.src) {
+		switch s.src[s.pos] {
+		case '"':
+			s.pos++
+
+			return
+		case '\\':
+			s.pos += 2
+		case '`':
+			if s.term == '`' {
+				return
+			}
+
+			s.pos++
+			s.commands('`')
+		case '$':
+			s.dollar()
+		default:
+			s.pos++
+		}
+	}
+}
+
+// dollar reads what a $ starts: arithmetic, a command substitution, a braced
+// expansion or a $'...' or $"..." string; any other $ is one character.
+func (s *commandScan) dollar() {
+	rest := s.src[s.pos:]
+
+	switch {
+	case strings.HasPrefix(rest, "$(("):
+		s.pos += 3
+		s.arithmetic()
+	case strings.HasPrefix(rest, "$("):
+		s.pos += 2
+		s.commands(')')
+	case strings.HasPrefix(rest, "${"):
+		s.pos += 2
+		s.braced()
+	case strings.HasPrefix(rest, "$'"):
+		s.pos += 2
+		s.singleQuoted(true)
+	case strings.HasPrefix(rest, `$"`):
+		s.pos += 2
+		s.doubleQuoted()
+	default:
+		s.pos++
+	}
+}
+
+// arithmetic skips to the )) that ends $(( ... )), checking the commands of
+// any substitution in it: a backtick there runs a command too.
+func (s *commandScan) arithmetic() {
+	depth := 0
+
+	for s.pos < len(s.src) {
+		c := s.src[s.pos]
+
+		switch {
+		case c == '(':
+			depth++
+			s.pos++
+		case c == ')' && depth == 0 && strings.HasPrefix(s.src[s.pos:], "))"):
+			s.pos += 2
+
+			return
+		case c == ')':
+			depth = max(depth-1, 0)
+			s.pos++
+		case c == '`':
+			if s.term == '`' {
+				return
+			}
+
+			s.pos++
+			s.commands('`')
+		case c == '$':
+			s.dollar()
+		case c == '\'':
+			s.pos++
+			s.singleQuoted(false)
+		case c == '"':
+			s.pos++
+			s.doubleQuoted()
+		default:
+			s.pos++
+		}
+	}
+}
+
+// braced skips to the } that ends ${ ... }, checking the commands of any
+// substitution in it.
+func (s *commandScan) braced() {
+	depth := 1
+
+	for s.pos < len(s.src) {
+		c := s.src[s.pos]
+
+		switch c {
+		case '{':
+			depth++
+			s.pos++
+		case '}':
+			depth--
+			s.pos++
+
+			if depth == 0 {
+				return
+			}
+		case '\\':
+			s.pos += 2
+		case '\'':
+			s.pos++
+			s.singleQuoted(false)
+		case '"':
+			s.pos++
+			s.doubleQuoted()
+		case '`':
+			if s.term == '`' {
+				return
+			}
+
+			s.pos++
+			s.commands('`')
+		case '$':
+			s.dollar()
+		default:
+			s.pos++
+		}
+	}
+}

@@ -294,7 +294,9 @@ Arrows are imports. They point inwards only:
   `dash`, `python3`, `perl`, ...), wrappers that run their argument (`env`, `timeout`, `nice`, `xargs`,
   `exec`, `command`, `builtin`), `trap` and `find -exec` are not on it; after `/usr/bin/sudo` only `-n`
   is allowed and the command must be an absolute path on the sudo allow list; arithmetic is skipped only
-  when it is pure, with no backtick. As a second layer, no line of the model job before the hardening
+  when it is pure, with no backtick. The lists, `auditModelCommands` and `auditModelSudoCommands`, live
+  in `test/architecture/internal/check/auditmodelcommands.go`, and ADR 0040 spells them out; the one
+  command word that may hold a `$` is `"/usr/bin/${tool}"`, in Check the GNU coreutils alone. As a second layer, no line of the model job before the hardening
   step starts a background process or hides one: an `&` that ends a command; the words `nohup`,
   `setsid`, `disown`, `coproc`, `systemd-run`, `start-stop-daemon`, `screen` and `tmux` anywhere on the
   line or as a path ending in them (in single quotes too, failing closed, as `echo 'nohup'` is); the

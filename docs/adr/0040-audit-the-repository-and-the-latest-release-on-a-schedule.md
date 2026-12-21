@@ -7154,6 +7154,21 @@ outlived the step.
     the sudo allow list;
   - arithmetic is skipped only when it is pure, with no backtick.
 
+  Every command position counts: after `;`, `&&`, `||`, `|`, a newline, `(`, `{`, `!`, `if`, `then`,
+  `do` and a `case` pattern's `)`, and inside `$( ... )`, backticks, `${ ... }` and `$(( ... ))`. The
+  lists live in `test/architecture/internal/check/auditmodelcommands.go`. The commands
+  (`auditModelCommands`): `set`, `echo`, `printf`, `exit`, `true`, `test`, `[`, `go`, `curl`,
+  `sha256sum`, `mkdir`, `tar`, `jq`, `gh`, `unzip`, `ls`, `grep`, `cat`, `/usr/bin/sha256sum`,
+  `/usr/bin/cut`, `/usr/bin/git`, `/usr/bin/grep`, `/usr/bin/id`, `/usr/bin/cp`, `/usr/bin/chmod`,
+  `/srv/audit/tools/auditpublish` and `.github/scripts/install-claude-code.sh`, with the reserved words
+  `if`, `then`, `fi`, `for`, `do`, `done`, `case`, `esac`, `{`, `}`, `!` and `[[`. The sudo commands
+  (`auditModelSudoCommands`): `/usr/bin/install`, `/usr/bin/dpkg`, `/usr/sbin/apparmor_parser` and
+  `/usr/bin/true`. `sudo`, `grep` and, under sudo, `install` and `chmod` by name are the check's
+  accepted fixture's spelling; the shipped workflow spells them by path, which the absolute-command test
+  holds. `cat` is the background rule's accepted `|&` pipe's. One command word may hold a `$`:
+  `"/usr/bin/${tool}"`, in Check the GNU coreutils alone, whose one `for tool in` loop runs over plain
+  names and which names `tool` nowhere else but as `${tool}`.
+
   The four other pre-hardening steps (the wrapper build, the checks' decrypt, the immutable tree and the
   record) and the hardening step are pinned line by line instead.
 - **No background process.** The second layer: every model-job line before the hardening step's first

@@ -3023,7 +3023,7 @@ func AuditWorkflow(src []byte) []string {
 
 	r := &schemaReader{raw: rawLines(src)}
 
-	// The document is split once: the line rules' stepLines and the schema
+	// The document is split once: the line rules' modelStepLines and the schema
 	// read the same lines.
 	lines, err := yamlread.SplitLines(src)
 	a := &auditReader{r: r, allowed: map[int][]string{}}
@@ -3074,9 +3074,9 @@ type auditReader struct {
 func (a *auditReader) lineRules() {
 	model := a.jobLines("model")
 	checks := a.jobLines("checks")
-	fetch := a.stepLines("model", auditFetchStep)
-	wrapper := a.stepLines("model", auditWrapperStep)
-	hardening := a.stepLines("model", auditHardeningStep)
+	fetch := a.modelStepLines(auditFetchStep)
+	wrapper := a.modelStepLines(auditWrapperStep)
+	hardening := a.modelStepLines(auditHardeningStep)
 	modelRun := a.runLines("model")
 	// The model job's steps before the hardening step can run sudo: the
 	// first line of the hardening step ends them. With no hardening step the
@@ -3132,6 +3132,8 @@ func (a *auditReader) lineRules() {
 
 		inDocker = a.containerRules(num, line, inDocker)
 	}
+
+	a.modelCommands(modelRun, hardeningStart)
 }
 
 // auditGateBuildExact is the one line, past its indentation and any trailing
@@ -4146,12 +4148,12 @@ func withoutArithmetic(line string) string {
 }
 
 // pureArithmetic reports whether the text between (( and )) is arithmetic
-// alone: no ;, no $( command substitution and no two words in a row, as a
-// command and its argument would be. A word is a field that starts with a
-// letter, digit, _, $ or { and ends with a letter, digit, _ or }: 1, x,
+// alone: no ;, no $( or backtick command substitution and no two words in a
+// row, as a command and its argument would be. A word is a field that starts
+// with a letter, digit, _, $ or { and ends with a letter, digit, _ or }: 1, x,
 // ${n} and 8#022 are words, &, + and (true) are not.
 func pureArithmetic(expr string) bool {
-	if strings.Contains(expr, ";") || strings.Contains(expr, "$(") {
+	if strings.Contains(expr, ";") || strings.Contains(expr, "$(") || strings.Contains(expr, "`") {
 		return false
 	}
 
@@ -4769,23 +4771,23 @@ func (a *auditReader) jobLines(key string) map[int]bool {
 	return lines
 }
 
-// stepLines returns the line numbers of the step named name in the job key,
-// read from the parsed step list (round 4's audit of issues #625 and #627):
-// the entry of jobs.<key>.steps that has a name: key equal to name, wherever
+// modelStepLines returns the line numbers of the step named name in the model
+// job, read from the parsed step list (round 4's audit of issues #625 and
+// #627): the entry of jobs.model.steps that has a name: key equal to name, wherever
 // that key stands among the entry's keys, from its dash line to its block's
 // last line. A "- name:" line inside another step's run: literal block belongs
 // to that step and opens no step of its own. It fails closed: when the
 // document could not be split, or the job's steps or the entry cannot be
 // read, or when no entry or more than one has that name, it returns no line,
 // so a rule that admits only that step's lines refuses every line.
-func (a *auditReader) stepLines(key, name string) map[int]bool {
+func (a *auditReader) modelStepLines(name string) map[int]bool {
 	lines := map[int]bool{}
 
 	if a.lines == nil {
 		return lines
 	}
 
-	block, err := yamlread.Walk(a.lines, "jobs", key, "steps")
+	block, err := yamlread.Walk(a.lines, "jobs", "model", "steps")
 	if err != nil {
 		return lines
 	}
