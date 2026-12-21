@@ -568,6 +568,14 @@ func TestSanitisationProblemsHostNameRule(t *testing.T) {
 			want: nil,
 		},
 		{
+			// A backslash escape in the shell ANSI-C string is no part of the
+			// name after it, so the escape letter t does not turn github.com
+			// into a customer host tgithub.com.
+			name: "public vendor host after a shell escape",
+			text: `grep -qxF $'\tpath\tgithub.com/timothymamo/shift2eu/ci/auditgate' version`,
+			want: nil,
+		},
+		{
 			// Microsoft Learn publishes the Azure load-balancer page
 			// docs/guide/inventory.md cites (issue #707): the host identifies
 			// the vendor, and a name below it is a customer's name still, so the

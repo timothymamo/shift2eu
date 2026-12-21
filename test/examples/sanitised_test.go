@@ -375,13 +375,46 @@ func wordOrColon(text string, i int) bool {
 	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == ':'
 }
 
+// maskEscapes returns text with every backslash escape sequence replaced by
+// spaces. An escape stands for the character it names rather than for the
+// escape letter, as in the shell ANSI-C string $'\tpath\tgithub.com/x' or a
+// JSON string "path\tgithub.com": masking the pair keeps the t of \t from
+// gluing onto the name after it, so the name is read whole instead of as
+// tgithub.com. Replacing each byte with a space keeps every offset and
+// newline, so a problem still names the right line. A backslash before a
+// character that starts no escape (a Windows path separator such as
+// \microsoft.corp) is left alone, so a real name after it is still read whole.
+func maskEscapes(text string) string {
+	if !strings.Contains(text, `\`) {
+		return text
+	}
+
+	masked := []byte(text)
+
+	for i := 0; i+1 < len(masked); i++ {
+		if masked[i] != '\\' {
+			continue
+		}
+
+		switch masked[i+1] {
+		case 'a', 'b', 'f', 'n', 'r', 't', 'v', '\\', '\'', '"', '?':
+			masked[i], masked[i+1] = ' ', ' '
+			i++
+		}
+	}
+
+	return string(masked)
+}
+
 // hostnameProblems returns a problem for every domain name a sample may not
 // carry (allowedHostname).
 func hostnameProblems(text string) []problem {
 	var problems []problem
 
-	for _, match := range hostnamePattern.FindAllStringIndex(text, -1) {
-		candidate := text[match[0]:match[1]]
+	masked := maskEscapes(text)
+
+	for _, match := range hostnamePattern.FindAllStringIndex(masked, -1) {
+		candidate := masked[match[0]:match[1]]
 
 		if _, err := netip.ParseAddr(candidate); err == nil {
 			// An IPv4 address, checked by ipv4Problems.
@@ -731,6 +764,12 @@ func TestHostnameProblems(t *testing.T) {
 			want: []string{"shop.acme.io.1"},
 		},
 		{name: "real customer host ending in a digit label", text: "the shop runs on db.acme.com.2", want: []string{"db.acme.com.2"}},
+		{
+			name: "shell escape before a domain",
+			text: `$'\tpath\tgithub.com/x'`,
+			want: []string{"github.com"},
+		},
+		{name: "host that really starts with an escape letter", text: "the shop runs on tgithub.com", want: []string{"tgithub.com"}},
 		{name: "real customer domain", text: "the shop runs on shop.acme.io", want: []string{"shop.acme.io"}},
 		{name: "real customer domain in capitals", text: "the shop runs on SHOP.ACME.IO", want: []string{"SHOP.ACME.IO"}},
 		{name: "real host in a URL", text: "see https://shop.acme.io/orders", want: []string{"shop.acme.io"}},
