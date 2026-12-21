@@ -31,12 +31,30 @@ var globalFingerprintChecks = map[string]bool{
 	"image-scan":             true,
 }
 
+// judgedFingerprintChecks are the eight checks the model judges, whose rule
+// leaves the v2 input (issue #1067).
+var judgedFingerprintChecks = map[string]bool{
+	"release-integrity":   true,
+	"image-pull":          true,
+	"image-runtime":       true,
+	"hostile-inventories": true,
+	"fuzzing":             true,
+	"supply-chain":        true,
+	"tree-review":         true,
+	"agent-surface":       true,
+}
+
 // fingerprintInput is the ADR's v2 digest input: the versioned prefix, then the
 // check, the rule, the file and the anchor, each after a NUL byte. The five
-// global checks leave the file and anchor empty.
+// global checks leave the file and anchor empty, and the eight judged checks
+// leave the rule empty.
 func fingerprintInput(check, rule, file, anchor string) []byte {
 	if globalFingerprintChecks[check] {
 		file, anchor = "", ""
+	}
+
+	if judgedFingerprintChecks[check] {
+		rule = ""
 	}
 
 	return []byte(fingerprintPrefix + "\x00" + check + "\x00" + rule + "\x00" + file + "\x00" + anchor)
@@ -102,7 +120,8 @@ var vectorFingerprints = map[string]publish.Fingerprint{
 	"B": "fp-f5514089aa6b",
 	"C": "fp-2fe0c5968ff1",
 	"D": "fp-5f552e10aa39",
-	"E": "fp-3b6cdc2ca9b2",
+	// tree-review is a judged check: the rule unbounded-read is left out.
+	"E": "fp-5f0aec575723",
 }
 
 // testKeyBytes is an invented key of the runbook's minimum length: the bytes of
@@ -124,7 +143,9 @@ func testKey(t *testing.T) publish.FingerprintKey {
 // TestPlainFingerprintIsTheFirstSixBytesOfTheDigest pins the v2 digest input and
 // the spec's test vectors A-E: fp- and the first six bytes of SHA-256 over
 // "shift2eu-audit-fingerprint/v2", NUL, check, NUL, rule, NUL, file, NUL,
-// anchor, with file and anchor empty for the five global checks.
+// anchor, with file and anchor empty for the five global checks and the rule
+// empty for the eight judged checks (vector E, tree-review, leaves
+// unbounded-read out).
 func TestPlainFingerprintIsTheFirstSixBytesOfTheDigest(t *testing.T) {
 	t.Parallel()
 
@@ -483,9 +504,9 @@ func TestFingerprintJudgedCheckKeepsFileAndAnchor(t *testing.T) {
 func TestFingerprintInputIsNULSeparated(t *testing.T) {
 	t.Parallel()
 
-	first := publish.Finding{Check: "tree-review", Rule: "ab", File: "c", Anchor: "d"}
-	second := publish.Finding{Check: "tree-review", Rule: "a", File: "bc", Anchor: "d"}
-	third := publish.Finding{Check: "tree-review", Rule: "a", File: "b", Anchor: "cd"}
+	first := publish.Finding{Check: "workflows", Rule: "ab", File: "c", Anchor: "d"}
+	second := publish.Finding{Check: "workflows", Rule: "a", File: "bc", Anchor: "d"}
+	third := publish.Finding{Check: "workflows", Rule: "a", File: "b", Anchor: "cd"}
 
 	if a, b := publish.PlainFingerprint(first), publish.PlainFingerprint(second); a == b {
 		t.Errorf("rule ab, file c, anchor d and rule a, file bc, anchor d are both %q, want different fingerprints: the parts are NUL-separated", a)

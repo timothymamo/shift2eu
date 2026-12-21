@@ -109,7 +109,9 @@ const (
 
 // fixtureFinding returns one finding of the model's result document: a
 // confirmed finding of the tree review, public for the low and informational
-// severities of a public category.
+// severities of a public category. The anchor is the rule's slug: tree-review
+// is a judged check, whose rule is left out of its fingerprint (issue #1067),
+// so the anchor keeps two different rules two findings.
 func fixtureFinding(rule, severity, category string) map[string]any {
 	rule = strings.ToLower(rule)
 
@@ -119,7 +121,7 @@ func fixtureFinding(rule, severity, category string) map[string]any {
 		"file":      "internal/cli/run.go",
 		"line":      12,
 		"sink":      "os.Open",
-		"anchor":    "",
+		"anchor":    rule,
 		"severity":  severity,
 		"confirmed": true,
 		"category":  category,

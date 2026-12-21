@@ -143,15 +143,19 @@ func closedOn(day int) time.Time {
 
 // libraryFinding returns one finding of the model's result, as the core's
 // struct holds it: a confirmed high finding of a private category, which Place
-// puts in a draft advisory.
+// puts in a draft advisory. The anchor is the rule's slug: tree-review is a
+// judged check, whose rule is left out of its fingerprint (issue #1067), so
+// the anchor keeps two different rules two findings.
 func libraryFinding(rule, severity string) publish.Finding {
+	slug := strings.ToLower(rule)
+
 	return publish.Finding{
 		Check:     "tree-review",
-		Rule:      strings.ToLower(rule),
+		Rule:      slug,
 		File:      "internal/cli/run.go",
 		Line:      12,
 		Sink:      "os.Open",
-		Anchor:    "run",
+		Anchor:    slug,
 		Severity:  severity,
 		Confirmed: true,
 		Category:  "injection",

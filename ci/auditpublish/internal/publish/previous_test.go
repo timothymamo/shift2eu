@@ -10,18 +10,22 @@ import (
 	"github.com/timothymamo/shift2eu/ci/auditpublish/internal/publish"
 )
 
-// finding builds a valid finding of the tree review, with a rule of its own so
-// every finding of a fixture has a fingerprint of its own. The tree-review
-// rule is a lowercase kebab slug (issue #1042), so the historical G304-style
+// finding builds a valid finding of the tree review, with an anchor taken
+// from rule so every finding of a fixture has one: tree-review is a judged
+// check, whose rule is left out of its fingerprint (issue #1067), so the
+// anchor is what keeps two different rules two findings. The tree-review rule
+// is a lowercase kebab slug (issue #1042), so the historical G304-style
 // fixture labels are written as their lowercase slugs.
 func finding(rule string, severity string, confirmed bool, category string) publish.Finding {
+	slug := strings.ToLower(rule)
+
 	return publish.Finding{
 		Check:     "tree-review",
-		Rule:      strings.ToLower(rule),
+		Rule:      slug,
 		File:      "internal/cli/run.go",
 		Line:      12,
 		Sink:      "os.Open",
-		Anchor:    "run",
+		Anchor:    slug,
 		Severity:  severity,
 		Confirmed: confirmed,
 		Category:  category,
@@ -1404,9 +1408,10 @@ func TestDismissalMatchesExactly(t *testing.T) {
 }
 
 // TestDuplicatePartsRefusedInOneRun pins behaviour 19 and property 1: two
-// findings with the same check, rule, file and anchor (for the global checks,
-// the same check and rule) refuse the run through RenderReport, while the same
-// rule under two checks is two findings.
+// findings with the same check, rule, file and anchor (for a judged check, the
+// same check, file and anchor; for the global checks, the same check and rule)
+// refuse the run through RenderReport, while the same rule under two checks is
+// two findings.
 func TestDuplicatePartsRefusedInOneRun(t *testing.T) {
 	t.Parallel()
 
@@ -1471,7 +1476,7 @@ func TestDuplicatePartsRefusedInOneRun(t *testing.T) {
 				}
 			}
 
-			want := "findings[1]: the same fingerprint as findings[0] (the same check, rule, file and anchor; check and rule alone for a global check)"
+			want := "findings[1]: the same fingerprint as findings[0] (the same check, rule, file and anchor; check, file and anchor for a judged check; check and rule alone for a global check)"
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("RenderReport: error %q does not state %q: the refusal names the repeated fingerprint and its parts", err.Error(), want)
 			}

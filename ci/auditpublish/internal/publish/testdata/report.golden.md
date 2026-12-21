@@ -22,14 +22,14 @@ The audit of commit 0123456789abcdef0123456789abcdef01234567 and release v0.1.0 
 
 | Fingerprint | Severity | Category | Status | Location | Scenario | Recommended fix |
 |---|---|---|---|---|---|---|
-| fp-bf2dc82e5a29 | low | hardening | new | ` internal/cli/run.go:12 ` | ` a scenario ` | ` a fix ` |
-| fp-f1c7e9a108ef | informational | supply chain | new | ` internal/cli/run.go:12 ` | ` a scenario ` | ` a fix ` |
+| fp-946ff6f550a0 | low | hardening | new | ` internal/cli/run.go:12 ` | ` a scenario ` | ` a fix ` |
+| fp-55038810ab98 | informational | supply chain | new | ` internal/cli/run.go:12 ` | ` a scenario ` | ` a fix ` |
 
 ### Needs investigation
 
 | Fingerprint | Severity | Category | Status | Location | Scenario | Recommended fix |
 |---|---|---|---|---|---|---|
-| fp-0d74f46599a2 | low | denial of service | new | ` internal/cli/run.go:12 ` | ` a scenario ` | ` a fix ` |
+| fp-0cfa88a0e5f6 | low | denial of service | new | ` internal/cli/run.go:12 ` | ` a scenario ` | ` a fix ` |
 
 ## Private findings
 
