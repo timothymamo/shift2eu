@@ -1238,6 +1238,61 @@ func TestDismissalDropsNoOtherFinding(t *testing.T) {
 			}
 		})
 	}
+
+	// A judged check's rule is left out of its fingerprint (issue #1067), so a
+	// False positives row for one supply-chain check, file and anchor also drops
+	// a later finding with another rule at that same check, file and anchor: the
+	// documented trade-off of leaving a judged rule out. A finding at another
+	// anchor keeps its fingerprint and stays.
+	t.Run("a judged check's dismissal drops another rule at the same anchor but keeps another anchor", func(t *testing.T) {
+		t.Parallel()
+
+		supply := finding("temporary-ruleset-bypass", sevLow, true, catSupplyChain)
+		supply.Check = "supply-chain"
+		supply.File = "docs/dev-environment.md"
+		supply.Anchor = "run"
+
+		previous, _ := previousWithFalsePositiveOnly(t, withDismissal(supply, "the fixture is not a finding"))
+
+		otherRule := supply
+		otherRule.Rule = "temporary-bypass-actor"
+
+		otherAnchor := supply
+		otherAnchor.Anchor = "another"
+
+		if fingerprintOf(otherRule) != fingerprintOf(supply) {
+			t.Fatalf("the supply-chain finding with another rule has fingerprint %q, want %q: a judged check leaves its rule out", fingerprintOf(otherRule), fingerprintOf(supply))
+		}
+
+		if fingerprintOf(otherAnchor) == fingerprintOf(supply) {
+			t.Fatalf("the supply-chain finding at another anchor has the same fingerprint %q, want another: a judged check keeps its anchor", fingerprintOf(otherAnchor))
+		}
+
+		body := renderReport(t, publish.ReportInput{
+			Result:   fixtureResult(otherRule, otherAnchor),
+			Run:      testRun(t, testDate, testRunID),
+			Private:  publish.PrivateNone,
+			Previous: previous,
+		}).Body
+
+		rows := findingsTableOf(t, body)
+		if holdsRow(rows, fingerprintOf(supply)) {
+			t.Errorf("the findings table holds the other-rule supply-chain finding %q, want it dropped by the dismissal row for the same check, file and anchor: that is the documented trade-off of leaving a judged check's rule out of its fingerprint", fingerprintOf(supply))
+		}
+
+		if len(rows) != 2 {
+			t.Errorf("the findings table holds %d row(s), want the header and the finding at another anchor: %v", len(rows), rows)
+		}
+
+		row := rowHolding(t, rows, 0, fingerprintOf(otherAnchor))
+		if row[3] != "new" {
+			t.Errorf("the finding at another anchor is %q, want new: a judged check's dismissal drops no finding at another anchor", row[3])
+		}
+
+		if !holdsRow(tableOf(t, body, "False positives"), fingerprintOf(supply)) {
+			t.Errorf("the False positives table does not carry the supply-chain row %q", fingerprintOf(supply))
+		}
+	})
 }
 
 // TestScorecardDismissalFollowsTheCheckName pins behaviour 16: a scorecard

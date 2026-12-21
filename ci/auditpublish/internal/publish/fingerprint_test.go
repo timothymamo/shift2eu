@@ -393,11 +393,32 @@ func TestFingerprintToolBoundChecksKeepRule(t *testing.T) {
 			wantHMACA: "fp-d59d5600bfd6", wantHMACB: "fp-1313d83a1c79",
 		},
 		{
+			name: "scorecard-admin", check: "scorecard-admin",
+			ruleA: "scorecard:Branch-Protection", ruleB: "scorecard:Fuzzing",
+			file: "README.md", anchor: "",
+			wantPlainA: "fp-b3a63016de85", wantPlainB: "fp-154d439c9653",
+			wantHMACA: "fp-d9473e82c3b5", wantHMACB: "fp-1f406be7f352",
+		},
+		{
 			name: "dependencies", check: "dependencies",
 			ruleA: "GO-2024-0001", ruleB: "GO-2024-0002",
 			file: "go.mod", anchor: "",
 			wantPlainA: "fp-535111c941b6", wantPlainB: "fp-d2bd98da69d9",
 			wantHMACA: "fp-424eb5b13dc1", wantHMACB: "fp-0a48615fa809",
+		},
+		{
+			name: "binary-vulnerabilities", check: "binary-vulnerabilities",
+			ruleA: "GO-2024-0001", ruleB: "GO-2024-0002",
+			file: "go.mod", anchor: "",
+			wantPlainA: "fp-bb03d311b930", wantPlainB: "fp-39fdc6b10bcd",
+			wantHMACA: "fp-9040412d24a6", wantHMACB: "fp-9eff39e83ae6",
+		},
+		{
+			name: "image-scan", check: "image-scan",
+			ruleA: "CVE-2025-12345", ruleB: "CVE-2025-67890",
+			file: "Dockerfile", anchor: "",
+			wantPlainA: "fp-b4bd3342c86c", wantPlainB: "fp-06c03ada7665",
+			wantHMACA: "fp-027530edb45b", wantHMACB: "fp-b508b1e154c2",
 		},
 		{
 			name: "history-secrets", check: "history-secrets",
