@@ -3879,6 +3879,7 @@ func TestAuditWorkflow(t *testing.T) {
 			name: "the AppArmor step's run scalar stripping its final newline",
 			workflow: mutate(t, acceptedWorkflow, auditAppArmorStep,
 				strings.Replace(auditAppArmorStep, "        run: |\n", "        run: |-\n", 1)),
+			wantIn: `run is "|-", want a literal block (|)`,
 		},
 		{
 			name: "the AppArmor step's run scalar folded and chomped",
