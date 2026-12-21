@@ -453,6 +453,42 @@ const (
 	// comment lines rather than skip them (issue #1063, review round 3).
 	auditGateBuildCommented = "          echo \"x\n" +
 		"          #$(CGO_ENABLED=1 go build -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate)\"\n"
+	// auditGateVersionCheck, auditGateCGOCheck and auditGatePathCheck are the
+	// audit-gate binary check issue #1067 adds to the build step, immediately
+	// after auditGateBuild. The coder copies these three lines into
+	// .github/workflows/scheduled-security-audit.yml after the gate's build
+	// line:
+	//
+	//	          GOFLAGS=-mod=readonly GOPROXY=off go version -m "${RUNNER_TEMP}/audit-gate" > "${RUNNER_TEMP}/audit-gate.version"
+	//	          grep -qxF $'build\tCGO_ENABLED=0' "${RUNNER_TEMP}/audit-gate.version"
+	//	          grep -qxF $'path\tgithub.com/timothymamo/shift2eu/ci/auditgate' "${RUNNER_TEMP}/audit-gate.version"
+	//
+	// go version -m writes the binary's build info to a file under RUNNER_TEMP,
+	// and the two fixed-string whole-line greps require the build setting
+	// build<TAB>CGO_ENABLED=0 and the path
+	// path<TAB>github.com/timothymamo/shift2eu/ci/auditgate, failing the step
+	// (set -e) when either line is absent. The check refuses a missing check
+	// (naming go version -m and audit-gate), a check before the gate's build
+	// (naming go version -m and that it comes before), and a check that tests
+	// CGO_ENABLED=1 or another package's path (naming CGO_ENABLED=0 or
+	// ci/auditgate).
+	auditGateVersionCheck = "          GOFLAGS=-mod=readonly GOPROXY=off go version -m \"${RUNNER_TEMP}/audit-gate\" > \"${RUNNER_TEMP}/audit-gate.version\"\n"
+	auditGateCGOCheck     = "          grep -qxF $'build\\tCGO_ENABLED=0' \"${RUNNER_TEMP}/audit-gate.version\"\n"
+	auditGatePathCheck    = "          grep -qxF $'path\\tgithub.com/timothymamo/shift2eu/ci/auditgate' \"${RUNNER_TEMP}/audit-gate.version\"\n"
+	auditGateBinaryCheck  = auditGateVersionCheck + auditGateCGOCheck + auditGatePathCheck
+	// auditGateCGOCheckOne is a check that runs go version -m but looks for
+	// CGO_ENABLED=1: it tests for the wrong build setting and is refused.
+	auditGateCGOCheckOne = "          grep -qxF $'build\\tCGO_ENABLED=1' \"${RUNNER_TEMP}/audit-gate.version\"\n"
+	// auditGatePathCheckOther is a check that looks for another package's path:
+	// it never tests for ci/auditgate and is refused.
+	auditGatePathCheckOther = "          grep -qxF $'path\\tgithub.com/timothymamo/shift2eu/ci/auditexec' \"${RUNNER_TEMP}/audit-gate.version\"\n"
+	// auditAppArmorStep is the model job's step whose run: block the cases that
+	// change a run scalar's style use: it is one literal block of two lines.
+	auditAppArmorStep = "      - name: Load the AppArmor profile for bubblewrap\n" +
+		"        timeout-minutes: 5\n" +
+		"        run: |\n" +
+		"          set -euo pipefail\n" +
+		"          sudo apparmor_parser -r .github/security-audit/bwrap.apparmor\n"
 	// auditWrapperInstall is the model job's installation of the wrapper, root-owned
 	// with mode 0555 beside the /srv/audit/tools directory its other tools live in
 	// (finding M1 of issue #614's review): the anchor of the cases that install a
@@ -2616,6 +2652,118 @@ func auditPublishWhyIDs(t *testing.T) []string {
 	return ids
 }
 
+// TestAuditWorkflowRunScalars pins issue #1067 part 3: every run: key of
+// scheduled-security-audit.yml must keep the lines it holds as written. A
+// folded block scalar (run: >, >-, >+) joins its lines and a quoted scalar that
+// does not close on its own line spans lines, so either can hide a command line
+// from the check; both are refused with a message naming the style. A literal
+// block (| or |-) and a single-line plain or quoted scalar are accepted. The
+// documents are raw line snippets, including a step's dash (- run: >-) and an
+// indented key (  run: >-), because the rule is a line-based check of the
+// workflow's run: keys. Each folded refusal's message holds the word "folded"
+// and the indicator (>, >- or >+), and each unclosed quoted scalar's message
+// holds "quoted" and "does not close".
+func TestAuditWorkflowRunScalars(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		doc     string
+		wantAll []string
+	}{
+		{
+			name:    "a folded run scalar with clip chomping",
+			doc:     "run: >\n  echo ok\n",
+			wantAll: []string{"folded", ">"},
+		},
+		{
+			name:    "a folded run scalar stripping its final newline",
+			doc:     "run: >-\n  echo ok\n",
+			wantAll: []string{"folded", ">-"},
+		},
+		{
+			name:    "a folded run scalar keeping its final newlines",
+			doc:     "run: >+\n  echo ok\n",
+			wantAll: []string{"folded", ">+"},
+		},
+		{
+			name:    "a folded run scalar on a step's dash line",
+			doc:     "- run: >-\n  echo ok\n",
+			wantAll: []string{"folded", ">-"},
+		},
+		{
+			name:    "a folded run scalar indented under a step",
+			doc:     "  run: >-\n    echo ok\n",
+			wantAll: []string{"folded", ">-"},
+		},
+		{
+			name:    "a double-quoted run scalar that does not close on its line",
+			doc:     "run: \"echo ok\n",
+			wantAll: []string{"quoted", "does not close"},
+		},
+		{
+			name:    "a single-quoted run scalar that does not close on its line",
+			doc:     "run: 'echo ok\n",
+			wantAll: []string{"quoted", "does not close"},
+		},
+		{
+			name:    "an indented single-quoted run scalar that does not close on its line",
+			doc:     "  run: 'echo ok\n",
+			wantAll: []string{"quoted", "does not close"},
+		},
+		{
+			name: "a literal block run scalar with clip chomping",
+			doc:  "run: |\n  echo ok\n",
+		},
+		{
+			name: "a literal block run scalar stripping its final newline",
+			doc:  "run: |-\n  echo ok\n",
+		},
+		{
+			name: "a single-line plain run scalar",
+			doc:  "run: echo ok\n",
+		},
+		{
+			name: "a single-line double-quoted run scalar",
+			doc:  "run: \"echo ok\"\n",
+		},
+		{
+			name: "a single-line single-quoted run scalar",
+			doc:  "run: 'echo ok'\n",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			messages := check.AuditWorkflow([]byte(tc.doc))
+
+			if len(tc.wantAll) == 0 {
+				for _, m := range messages {
+					for _, marker := range []string{"folded", "quoted scalar", "does not close"} {
+						if strings.Contains(m, marker) {
+							t.Errorf("AuditWorkflow(%q) = %q, want no run-scalar refusal naming %q: the style is allowed (issue #1067 part 3)", tc.doc, m, marker)
+						}
+					}
+				}
+
+				return
+			}
+
+			for _, m := range messages {
+				if slices.ContainsFunc(tc.wantAll, func(want string) bool { return !strings.Contains(m, want) }) {
+					continue
+				}
+
+				return
+			}
+
+			t.Errorf("AuditWorkflow(%q) = %q, want a message holding every one of %q: the run: scalar style does not keep its lines as written and must be refused (issue #1067 part 3)", tc.doc, messages, tc.wantAll)
+		})
+	}
+}
+
 // TestAuditWorkflow holds the scheduled security audit's workflow to
 // check.AuditWorkflow: the frame, the two ciphertexts and the reach of every
 // secret. Each case changes one part of the accepted shape and must draw a
@@ -3681,6 +3829,68 @@ func TestAuditWorkflow(t *testing.T) {
 			name:     "a second audit-gate build on a # line inside a double-quoted string",
 			workflow: mutate(t, acceptedWorkflow, auditGateBuild, auditGateBuild+auditGateBuildCommented),
 			wantIn:   "audit-gate",
+		},
+
+		// Issue #1067: after the gate's build line the workflow checks the
+		// built binary itself with go version -m, requiring the recorded build
+		// setting CGO_ENABLED=0 and the path
+		// github.com/timothymamo/shift2eu/ci/auditgate. The exact lines the
+		// coder adds are auditGateVersionCheck, auditGateCGOCheck and
+		// auditGatePathCheck above, in that order right after auditGateBuild.
+		{
+			name:     "the audit-gate binary check missing after the gate's build",
+			workflow: mutate(t, acceptedWorkflow, auditGateBinaryCheck, ""),
+			wantAll:  []string{"go version -m", "audit-gate"},
+		},
+		{
+			name:     "the audit-gate binary check before the gate's build",
+			workflow: mutate(t, acceptedWorkflow, auditGateBuild+auditGateBinaryCheck, auditGateBinaryCheck+auditGateBuild),
+			wantAll:  []string{"go version -m", "before"},
+		},
+		{
+			name:     "the audit-gate binary check testing CGO_ENABLED=1 instead of CGO_ENABLED=0",
+			workflow: mutate(t, acceptedWorkflow, auditGateCGOCheck, auditGateCGOCheckOne),
+			wantIn:   "CGO_ENABLED=0",
+		},
+		{
+			name:     "the audit-gate binary check without its CGO_ENABLED=0 test",
+			workflow: mutate(t, acceptedWorkflow, auditGateCGOCheck, ""),
+			wantIn:   "CGO_ENABLED=0",
+		},
+		{
+			name:     "the audit-gate binary check testing another package's path instead of ci/auditgate",
+			workflow: mutate(t, acceptedWorkflow, auditGatePathCheck, auditGatePathCheckOther),
+			wantIn:   "ci/auditgate",
+		},
+		{
+			name:     "the audit-gate binary check without its ci/auditgate path test",
+			workflow: mutate(t, acceptedWorkflow, auditGatePathCheck, ""),
+			wantIn:   "ci/auditgate",
+		},
+		{
+			name:     "the audit-gate build with its binary check of CGO_ENABLED=0 and ci/auditgate",
+			workflow: acceptedWorkflow,
+		},
+
+		// Issue #1067 part 3: a run: scalar keeps its lines as written: a
+		// literal block (| or |-) is accepted, while a folded scalar or a
+		// quoted scalar that does not close on its line is refused.
+		{
+			name: "the AppArmor step's run scalar stripping its final newline",
+			workflow: mutate(t, acceptedWorkflow, auditAppArmorStep,
+				strings.Replace(auditAppArmorStep, "        run: |\n", "        run: |-\n", 1)),
+		},
+		{
+			name: "the AppArmor step's run scalar folded and chomped",
+			workflow: mutate(t, acceptedWorkflow, auditAppArmorStep,
+				strings.Replace(auditAppArmorStep, "        run: |\n", "        run: >-\n", 1)),
+			wantIn: "folded",
+		},
+		{
+			name: "the AppArmor step's run scalar a quoted scalar that does not close on its line",
+			workflow: mutate(t, acceptedWorkflow, auditAppArmorStep,
+				strings.Replace(auditAppArmorStep, "        run: |\n", "        run: \"set -euo pipefail\n", 1)),
+			wantIn: "does not close",
 		},
 
 		// Issue #944: the source scan's govulncheck loads the module with go/packages, and x/tools probes the go
