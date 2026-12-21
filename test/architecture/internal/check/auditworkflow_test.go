@@ -8620,6 +8620,48 @@ func auditModulesStepWithEnv(t *testing.T, acceptedWorkflow, env string) string 
 	return mutate(t, acceptedWorkflow, head+script+next, head+"        env:\n"+env+script+next)
 }
 
+// TestAuditWorkflowRefusesAGoRecordWithoutTheOfflinePrefix pins issue #1071
+// round 2 part B: the wrapper build step's two records of the Go it runs are
+// go commands after the module download, so each carries GOFLAGS=-mod=readonly
+// and GOPROXY=off like every other go command; the check has no exemption for
+// them.
+func TestAuditWorkflowRefusesAGoRecordWithoutTheOfflinePrefix(t *testing.T) {
+	t.Parallel()
+
+	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+
+	cases := []struct {
+		name string
+		old  string
+		new  string
+	}{
+		{
+			name: "a go env GOROOT record without the offline prefix",
+			old:  `goroot="$(GOFLAGS=-mod=readonly GOPROXY=off go env GOROOT)"`,
+			new:  `goroot="$(go env GOROOT)"`,
+		},
+		{
+			name: "a go version record without the offline prefix",
+			old:  `go_version="$(GOFLAGS=-mod=readonly GOPROXY=off go version)"`,
+			new:  `go_version="$(go version)"`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			doc := mutate(t, acceptedWorkflow, "          "+tc.old+"\n", "          "+tc.new+"\n")
+
+			messages := check.AuditWorkflow([]byte(doc))
+			auditRequireRefusal(t, messages, []string{"runs a Go command after the module download without GOFLAGS=-mod=readonly"},
+				"a model job step recording its Go without GOFLAGS=-mod=readonly: "+tc.new)
+			auditRequireRefusal(t, messages, []string{"runs a Go command after the module download without GOPROXY=off"},
+				"a model job step recording its Go without GOPROXY=off: "+tc.new)
+		})
+	}
+}
+
 // TestAuditWorkflowRefusesBackgroundLaunchesInTheModelJob pins issue #1071 part
 // 3a and round 2: every sudo-capable step of the model job - each step before
 // the hardening step that removes the runner user's sudo rule - refuses a

@@ -1573,8 +1573,8 @@ jobs:
         timeout-minutes: 10
         run: |
           set -euo pipefail
-          goroot="$(go env GOROOT)"
-          go_version="$(go version)"
+          goroot="$(GOFLAGS=-mod=readonly GOPROXY=off go env GOROOT)"
+          go_version="$(GOFLAGS=-mod=readonly GOPROXY=off go version)"
           gomod_go="$(GOWORK=off GOFLAGS=-mod=readonly GOPROXY=off go list -m -f '{{.GoVersion}}')" || gomod_go=""
           echo "the Go that builds: ${go_version//[[:cntrl:]%]/?}, GOROOT ${goroot//[[:cntrl:]%]/?}"
           if [ -z "${gomod_go}" ] || [ "${go_version}" != "go version go${gomod_go} linux/amd64" ]; then

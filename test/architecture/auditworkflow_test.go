@@ -2581,11 +2581,14 @@ func TestScheduledSecurityAuditWorkflowModelJobUsesAbsoluteCommands(t *testing.T
 }
 
 // TestScheduledSecurityAuditWorkflowModelJobRecordsItsGo pins the second half
-// of issue #1071 part 1: go stays PATH-resolved (it lives in the runner's tool
-// cache, so no patch-specific path is pinned), but the wrapper build step that
-// builds with it records what it ran - go env GOROOT and go version - and checks
-// go version against go.mod's go line (the pinned toolchain) in a guard before
-// the first go build, failing the run with an ::error and exit 1 on a mismatch.
+// of issue #1071 part 1 and round 2 part B: go stays PATH-resolved (it lives
+// in the runner's tool cache, so no patch-specific path is pinned), but the
+// wrapper build step that builds with it records what it ran - go env GOROOT
+// and go version, both after the module download and both carrying
+// GOFLAGS=-mod=readonly GOPROXY=off like every other go command, with no
+// exemption - and checks go version against go.mod's go line (the pinned
+// toolchain) in a guard before the first go build, failing the run with an
+// ::error and exit 1 on a mismatch.
 func TestScheduledSecurityAuditWorkflowModelJobRecordsItsGo(t *testing.T) {
 	t.Parallel()
 
@@ -2607,24 +2610,17 @@ func TestScheduledSecurityAuditWorkflowModelJobRecordsItsGo(t *testing.T) {
 		t.Fatalf("%s's model job wrapper build step holds no go build line: the step the check reads builds the wrapper, gate, launcher and artifact check (issue #1071)", auditWorkflow)
 	}
 
-	gorootAt := -1
-
-	for i, line := range script {
-		if strings.Contains(line, "go env GOROOT") {
-			gorootAt = i
-
-			break
-		}
-	}
+	const gorootRecord = `goroot="$(GOFLAGS=-mod=readonly GOPROXY=off go env GOROOT)"`
+	gorootAt := auditExactTrimmedLine(script, gorootRecord)
 
 	if gorootAt < 0 {
-		t.Errorf("%s's model job wrapper build step records no go env GOROOT: the step that builds with go must record the Go it ran, before its first go build (issue #1071, ADR 0040)", auditWorkflow)
+		t.Errorf("%s's model job wrapper build step holds no %q line: the step that builds with go must record the Go it ran with GOFLAGS=-mod=readonly GOPROXY=off, before its first go build (issue #1071, ADR 0040)", auditWorkflow, gorootRecord)
 	} else if gorootAt > firstBuild {
 		t.Errorf("%s's model job wrapper build step runs go env GOROOT at line %d of its script, after its first go build at line %d: the Go it ran is recorded before any build (issue #1071, ADR 0040)",
 			auditWorkflow, gorootAt+1, firstBuild+1)
 	}
 
-	versionPattern := regexp.MustCompile(`^\s*([A-Za-z_][A-Za-z0-9_]*)=.*\$\(go version\b[^)]*\)`)
+	versionPattern := regexp.MustCompile(`^\s*([A-Za-z_][A-Za-z0-9_]*)="\$\(GOFLAGS=-mod=readonly GOPROXY=off go version\)"$`)
 	goVersionAt, goVersionVar := -1, ""
 
 	for i, line := range script {
@@ -2640,7 +2636,7 @@ func TestScheduledSecurityAuditWorkflowModelJobRecordsItsGo(t *testing.T) {
 	}
 
 	if goVersionAt < 0 {
-		t.Errorf("%s's model job wrapper build step records no go version in a variable of its own (for example go_version=\"$(go version)\"): the step must record the Go it ran and check that version against go.mod's go line before its first go build (issue #1071, ADR 0040)", auditWorkflow)
+		t.Errorf("%s's model job wrapper build step records no go version in a variable of its own, go_version=\"$(GOFLAGS=-mod=readonly GOPROXY=off go version)\": the step must record the Go it ran with GOFLAGS=-mod=readonly GOPROXY=off and check that version against go.mod's go line before its first go build (issue #1071, ADR 0040)", auditWorkflow)
 	} else if goVersionAt > firstBuild {
 		t.Errorf("%s's model job wrapper build step runs go version at line %d of its script, after its first go build at line %d: the version is recorded and checked before any build (issue #1071, ADR 0040)",
 			auditWorkflow, goVersionAt+1, firstBuild+1)
