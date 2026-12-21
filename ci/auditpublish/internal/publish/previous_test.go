@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/timothymamo/shift2eu/ci/auditpublish/internal/publish"
 )
 
@@ -975,6 +977,219 @@ func TestFalsePositives(t *testing.T) {
 			t.Errorf("the False positives table does not carry the previous report's row forward: %v", falsePositives)
 		}
 	})
+}
+
+// TestSuppressedFindings pins the Suppressed findings section of the report
+// (issue #1071): when a dismissal in the previous report drops a finding in
+// this run, the report lists that finding, once per suppressed finding, with
+// its fingerprint and its check id only, in a table after False positives and
+// before Limits. A private finding is never dropped and never listed, and no
+// rule, file, anchor, scenario, fix or dismissal reason of a suppressed or
+// private finding appears in the section. When nothing is suppressed, the
+// report has no Suppressed findings section at all.
+func TestSuppressedFindings(t *testing.T) {
+	t.Parallel()
+
+	public := withDismissal(vectorFinding("A"), "the fixture is not a finding")
+	previousWithPublic := previousReport(t, fixtureResult(public), publish.PrivateNone, "2026-10-03", "18422000001")
+
+	t.Run("a suppressed public finding is listed with its fingerprint and check only", func(t *testing.T) {
+		t.Parallel()
+
+		reworded := public
+		reworded.Dismissal = ""
+		reworded.Sink = "contains()"
+		reworded.Line = 514
+		reworded.Scenario = "a suppressed scenario marker"
+		reworded.Fix = "a suppressed fix marker"
+
+		if fingerprintOf(reworded) != fingerprintOf(public) {
+			t.Fatalf("the reworded finding has fingerprint %q, want %q: the sink, line, scenario and fix are no fingerprint input", fingerprintOf(reworded), fingerprintOf(public))
+		}
+
+		body := renderReport(t, publish.ReportInput{
+			Result:   fixtureResult(reworded),
+			Run:      testRun(t, testDate, testRunID),
+			Private:  publish.PrivateNone,
+			Previous: previousWithPublic,
+		}).Body
+
+		wantSections := []string{
+			"Summary",
+			"Scope",
+			"Findings",
+			"Private findings",
+			"Coverage",
+			"Changes since the last audit",
+			"False positives",
+			"Suppressed findings",
+			"Limits",
+		}
+
+		if diff := cmp.Diff(wantSections, reportSectionNames(t, body)); diff != "" {
+			t.Errorf("the report's sections mismatch (-want +got):\n%s", diff)
+		}
+
+		rows := tableOf(t, body, "Suppressed findings")
+		if diff := cmp.Diff([]string{"Fingerprint", "Check"}, rows[0]); diff != "" {
+			t.Errorf("the Suppressed findings table's header mismatch (-want +got):\n%s", diff)
+		}
+
+		wantRows := [][]string{{fingerprintOf(public), "workflows"}}
+		if diff := cmp.Diff(wantRows, rows[1:]); diff != "" {
+			t.Errorf("the Suppressed findings table mismatch (-want +got):\n%s", diff)
+		}
+
+		section := sectionText(t, body, "Suppressed findings")
+		for _, marker := range []string{
+			public.Rule,
+			public.File,
+			public.Anchor,
+			reworded.Sink,
+			reworded.Scenario,
+			reworded.Fix,
+			public.Dismissal,
+		} {
+			if strings.Contains(section, marker) {
+				t.Errorf("the Suppressed findings section holds %q, want only the fingerprint and the check id:\n%s", marker, section)
+			}
+		}
+
+		if _, err := publish.ParsePreviousReport(path.Base(testReportPath), []byte(body)); err != nil {
+			t.Errorf("ParsePreviousReport on a report with a Suppressed findings section: %v", err)
+		}
+	})
+
+	t.Run("one judged dismissal suppresses two findings with different rules at the same anchor and lists both", func(t *testing.T) {
+		t.Parallel()
+
+		supplyA := finding("temporary-ruleset-bypass", sevLow, true, catSupplyChain)
+		supplyA.Check = "supply-chain"
+		supplyA.File = "docs/dev-environment.md"
+		supplyA.Anchor = "run"
+
+		supplyB := supplyA
+		supplyB.Rule = "temporary-bypass-actor"
+
+		if fingerprintOf(supplyA) != fingerprintOf(supplyB) {
+			t.Fatalf("the supply-chain findings with different rules have fingerprints %q and %q, want one: a judged check leaves its rule out", fingerprintOf(supplyA), fingerprintOf(supplyB))
+		}
+
+		dismissed := withDismissal(supplyA, "the fixture is not a finding")
+		previous := previousReport(t, fixtureResult(dismissed), publish.PrivateNone, "2026-10-03", "18422000001")
+
+		body := renderReport(t, publish.ReportInput{
+			Result:   fixtureResult(supplyA, supplyB),
+			Run:      testRun(t, testDate, testRunID),
+			Private:  publish.PrivateNone,
+			Previous: previous,
+		}).Body
+
+		rows := tableOf(t, body, "Suppressed findings")
+		wantRows := [][]string{
+			{fingerprintOf(supplyA), "supply-chain"},
+			{fingerprintOf(supplyA), "supply-chain"},
+		}
+		if diff := cmp.Diff(wantRows, rows[1:]); diff != "" {
+			t.Errorf("the Suppressed findings table mismatch (-want +got):\n%s", diff)
+		}
+
+		if holdsRow(findingsTableOf(t, body), fingerprintOf(supplyA)) {
+			t.Errorf("the findings table holds the suppressed supply-chain finding %q, want none", fingerprintOf(supplyA))
+		}
+	})
+
+	t.Run("a private finding is never listed and its detail never appears", func(t *testing.T) {
+		t.Parallel()
+
+		reworded := public
+		reworded.Dismissal = ""
+
+		private := finding("private-rule-marker", sevMedium, true, catInjection)
+		private.File = "internal/cli/private-file-marker.go"
+		private.Sink = "private-sink-marker"
+		private.Scenario = "the private scenario marker"
+		private.Fix = "the private fix marker"
+		private.Evidence = "the private evidence marker"
+		private.Dismissal = "the private dismissal marker"
+		private.Private = true
+
+		body := renderReport(t, publish.ReportInput{
+			Result:   fixtureResult(reworded, private),
+			Run:      testRun(t, testDate, testRunID),
+			Private:  publish.PrivateHandled,
+			Previous: previousWithPublic,
+		}).Body
+
+		rows := tableOf(t, body, "Suppressed findings")
+		wantRows := [][]string{{fingerprintOf(public), "workflows"}}
+		if diff := cmp.Diff(wantRows, rows[1:]); diff != "" {
+			t.Errorf("the Suppressed findings table mismatch (-want +got):\n%s", diff)
+		}
+
+		if holdsRow(rows, fingerprintOf(private)) {
+			t.Errorf("the Suppressed findings table lists the private finding %q, want none", fingerprintOf(private))
+		}
+
+		for _, marker := range []string{
+			private.Rule,
+			private.File,
+			private.Anchor,
+			private.Sink,
+			private.Scenario,
+			private.Fix,
+			private.Evidence,
+			private.Dismissal,
+		} {
+			if strings.Contains(body, marker) {
+				t.Errorf("the report holds %q, detail of the private finding, want none", marker)
+			}
+		}
+	})
+
+	t.Run("no suppression has no Suppressed findings section", func(t *testing.T) {
+		t.Parallel()
+
+		body := renderReport(t, publish.ReportInput{
+			Result:   fixtureResult(vectorFinding("D")),
+			Run:      testRun(t, testDate, testRunID),
+			Private:  publish.PrivateNone,
+			Previous: previousWithPublic,
+		}).Body
+
+		wantSections := []string{
+			"Summary",
+			"Scope",
+			"Findings",
+			"Private findings",
+			"Coverage",
+			"Changes since the last audit",
+			"False positives",
+			"Limits",
+		}
+
+		if diff := cmp.Diff(wantSections, reportSectionNames(t, body)); diff != "" {
+			t.Errorf("the report's sections mismatch (-want +got):\n%s", diff)
+		}
+
+		if !holdsRow(tableOf(t, body, "False positives"), fingerprintOf(public)) {
+			t.Errorf("the False positives table does not carry the previous dismissal forward: %v", tableOf(t, body, "False positives"))
+		}
+	})
+}
+
+// reportSectionNames returns the names of the report's ## sections, in order.
+func reportSectionNames(t *testing.T, body string) []string {
+	t.Helper()
+
+	sections := parseSections(t, body)
+	names := make([]string, 0, len(sections))
+
+	for _, s := range sections {
+		names = append(names, s.Name)
+	}
+
+	return names
 }
 
 // holdsRow reports whether a row of rows holds fingerprint in its first cell.
