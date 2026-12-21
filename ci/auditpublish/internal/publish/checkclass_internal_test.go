@@ -90,6 +90,12 @@ func TestCheckClassPinsEveryCheck(t *testing.T) {
 		}
 	}
 
+	for id := range checkClasses {
+		if !listed[id] {
+			t.Errorf("checkClasses holds %q, which checkNames does not hold: every key of the class table must classify a check of checkNames (issue #1067's review)", id)
+		}
+	}
+
 	if _, ok := checkClass("not-a-check"); ok {
 		t.Error(`checkClass("not-a-check") ok = true, want false: only the checks of checkNames have a class`)
 	}
