@@ -283,8 +283,8 @@ Arrows are imports. They point inwards only:
   by line, so no line of their `run:` scripts can be added, removed or changed (issue #1071 round 5; no
   pinned line holds a version or a digest, which reach the steps through `env:`, so a Renovate bump
   touches no pin; the pins cover the script lines only, so an added `id:`, an inert `with:` on a run
-  step, a `timeout-minutes` within range, or trailing blank lines at a script's end are not refused:
-  each is inert, and refusing them is a follow-up); every model-job step's `env:` names are closed to
+  step, a `timeout-minutes` within range, or trailing blank lines at a script's end are not refused by
+  the pins (the step specs still hold the immutable and record steps' exact `timeout-minutes`): each is inert, and refusing them is a follow-up); every model-job step's `env:` names are closed to
   the step's list (an empty one for a step with no `env:`), each value held by shape (`*_VERSION`,
   `*_SHA256`), by exact expression, or by the step's exact read; and the closed
   step list, the command allow list as the second layer, the absolute-command rule, the background rule

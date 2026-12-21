@@ -7148,7 +7148,8 @@ outlived the step.
   of the seven holds a version or a digest: those reach the steps through `env:`, which Renovate bumps,
   so a bump never touches a pin. The pins cover the `run:` script lines only. An added `id:`, an inert
   `with:` on a run step, a `timeout-minutes` within range, or trailing blank lines at a script's end are
-  not refused: each is inert, and refusing them is a follow-up.
+  not refused by the pins (the step specs still hold the immutable and record steps' exact
+  `timeout-minutes`): each is inert, and refusing them is a follow-up.
 - **A command allow list, the second layer.** The seven steps above may run only the command words on
   a short allow list of the commands they run today. It was the primary rule there until round 5's
   pins; it stays as the second layer, so a change to a pin in review still meets it. The fetch step is
@@ -7196,7 +7197,7 @@ outlived the step.
   `GH_TOKEN`; the fetch step `PATH` and `AUDIT_SHA`; the decrypt step `AUDIT_MODEL_PRIVATE_KEY`; the
   hardening step its three digests; the model step `CLAUDE_CODE_OAUTH_TOKEN` and
   `CLAUDE_CODE_PIN_INTEGRITY` (the canary, `SHIFT2EU_AUDIT_CANARY`, is made and exported by its
-  pinned script, not set in its `env:`, round 6); the encrypt step `PATH` and `AUDIT_PUBLISH_PUBLIC_KEY`; the verify
+  run script, which is not pinned, not set in its `env:`, round 6); the encrypt step `PATH` and `AUDIT_PUBLISH_PUBLIC_KEY`; the verify
   and upload steps `PATH`; the others (the modules, pin, AppArmor, coreutils, wrapper build, checkout,
   immutable and record steps) none. So no `GOFLAGS`, `TAR_OPTIONS`, `LD_PRELOAD` or `PATH` a step does
   not ship reaches a command through `env:`. The names are closed to each step's list; each value is

@@ -1709,7 +1709,8 @@ jobs:
       # pinned line by line (test/architecture, issue #1071), so no line of their run: scripts can be
       # added, removed or changed (the pins cover the script lines only: an added id:, an inert with: on a
       # run step, a timeout-minutes within range or trailing blank lines at a script's end are inert and
-      # not refused, a follow-up); every step of this job sets only the env: names it ships, closed to
+      # not refused by the pins, though the step specs still hold the immutable and record steps' exact
+      # timeout-minutes; a follow-up); every step of this job sets only the env: names it ships, closed to
       # the step's list, each value held by shape (*_VERSION, *_SHA256), by exact expression or by the
       # step's exact read, so a Renovate bump touches no pin; and the closed step list, the command allow list as the second layer, the absolute-command rule, the
       # background rule and review.
