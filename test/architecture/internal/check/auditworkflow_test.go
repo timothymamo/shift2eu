@@ -415,6 +415,12 @@ const (
 		"          fi\n"
 	// auditWrapperBuild is the model job's own Go command, the wrapper's build.
 	auditWrapperBuild = "GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o \"${RUNNER_TEMP}/audit-exec\" ./ci/auditexec\n"
+	// auditGateBuild is the audit shell gate's build line in the accepted shape:
+	// CGO_ENABLED=0 is an env assignment on the command, beside GOFLAGS and
+	// GOPROXY, so the gate is installed root-owned with no host C library or cgo
+	// code linked into it (issue #1063, ADR 0040).
+	auditGateBuild           = "          CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate\n"
+	auditGateBuildWithoutCGO = "          GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate\n"
 	// auditWrapperInstall is the model job's installation of the wrapper, root-owned
 	// with mode 0555 beside the /srv/audit/tools directory its other tools live in
 	// (finding M1 of issue #614's review): the anchor of the cases that install a
@@ -3573,6 +3579,15 @@ func TestAuditWorkflow(t *testing.T) {
 			name:     "a later Go command without GOPROXY",
 			workflow: mutate(t, acceptedWorkflow, auditActionlint, "GOFLAGS=-mod=readonly go run ./ci/claudecodepin\n"),
 			wantIn:   "GOPROXY",
+		},
+
+		// The audit shell gate is installed root-owned and runs unsandboxed as
+		// Claude Code's PreToolUse hook, so its build sets CGO_ENABLED=0 on the
+		// command itself, beside GOFLAGS and GOPROXY (issue #1063, ADR 0040).
+		{
+			name:     "the audit-gate build without CGO_ENABLED=0",
+			workflow: mutate(t, acceptedWorkflow, auditGateBuild, auditGateBuildWithoutCGO),
+			wantIn:   "CGO_ENABLED",
 		},
 
 		// Issue #944: the source scan's govulncheck loads the module with go/packages, and x/tools probes the go

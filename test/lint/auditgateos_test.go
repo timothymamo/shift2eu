@@ -8,6 +8,7 @@ import (
 	"go/token"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path"
 	"slices"
 	"strconv"
@@ -404,6 +405,79 @@ var (
 		"wasm",
 	}
 )
+
+// TestAuditGateKnownPortsMatchToolchain holds auditGateKnownGOOS and
+// auditGateKnownGOARCH to the ports of the go command the test runs under: the
+// two lists are the values auditGateFileSuffix refuses as file name suffixes,
+// so a value the toolchain dropped is one the go command no longer treats as a
+// GOOS or GOARCH and a value it added is a suffix the check would miss. It runs
+// `go tool dist list` offline in the module root, through the same child
+// environment the other test/lint go commands use, and reports every missing
+// and extra value by name.
+func TestAuditGateKnownPortsMatchToolchain(t *testing.T) {
+	t.Parallel()
+
+	cmd := exec.CommandContext(t.Context(), "go", "tool", "dist", "list")
+	cmd.Dir = moduleRoot(t)
+	cmd.Env = childEnv(offlineEnv...)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go tool dist list: %v", err)
+	}
+
+	gooses := map[string]bool{}
+	goarches := map[string]bool{}
+
+	for _, line := range strings.Fields(string(out)) {
+		goos, goarch, ok := strings.Cut(line, "/")
+		if !ok {
+			t.Fatalf("go tool dist list line %q is no GOOS/GOARCH pair", line)
+		}
+
+		gooses[goos] = true
+		goarches[goarch] = true
+	}
+
+	for _, tc := range []struct {
+		name string
+		list []string
+		want map[string]bool
+	}{
+		{name: "GOOS", list: auditGateKnownGOOS, want: gooses},
+		{name: "GOARCH", list: auditGateKnownGOARCH, want: goarches},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := make(map[string]bool, len(tc.list))
+			for _, value := range tc.list {
+				got[value] = true
+			}
+
+			var missing, extra []string
+
+			for value := range tc.want {
+				if !got[value] {
+					missing = append(missing, value)
+				}
+			}
+
+			for value := range got {
+				if !tc.want[value] {
+					extra = append(extra, value)
+				}
+			}
+
+			slices.Sort(missing)
+			slices.Sort(extra)
+
+			if len(missing) > 0 || len(extra) > 0 {
+				t.Errorf("auditGateKnown%s is missing %v and has extra %v: the list must equal the GOOS and GOARCH values of the pinned toolchain's go tool dist list, which auditGateFileSuffix matches as file name suffixes (issue #1063, ADR 0040)",
+					tc.name, missing, extra)
+			}
+		})
+	}
+}
 
 // auditGateFileSuffix returns the GOOS or GOARCH suffix of rel's file name
 // ("linux", "amd64" or "windows_arm64"), or "" when its name has none. It

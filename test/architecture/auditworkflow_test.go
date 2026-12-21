@@ -37,6 +37,53 @@ func TestScheduledSecurityAuditWorkflow(t *testing.T) {
 	}
 }
 
+// TestScheduledSecurityAuditWorkflowBuildsAuditGateWithoutCGO pins issue #1063:
+// the audit shell gate is installed root-owned and runs unsandboxed as Claude
+// Code's one PreToolUse hook, so its go build sets CGO_ENABLED=0 as an env
+// assignment on the command itself, beside GOFLAGS and GOPROXY, and links no
+// host C library or cgo code into the binary.
+func TestScheduledSecurityAuditWorkflowBuildsAuditGateWithoutCGO(t *testing.T) {
+	t.Parallel()
+
+	const (
+		stepHead = "      - name: Build and install the audit's command wrapper"
+		build    = `go build -trimpath -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate`
+	)
+
+	lines := strings.Split(string(readRepositoryFile(t, auditWorkflow)), "\n")
+
+	start := auditStepStart(lines, stepHead)
+	if start < 0 {
+		t.Fatalf("%s holds no %q step: that step builds the audit's shell gate (issue #1063)", auditWorkflow, strings.TrimSpace(stepHead))
+	}
+
+	var found []int
+
+	for i, line := range lines[start+1 : auditStepEnd(lines, start)] {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+
+		if strings.HasSuffix(trimmed, build) {
+			found = append(found, start+1+i)
+		}
+	}
+
+	if len(found) != 1 {
+		t.Fatalf("%s's %q step holds %d lines building the audit gate (%q), want exactly one (issue #1063)",
+			auditWorkflow, strings.TrimSpace(stepHead), len(found), build)
+	}
+
+	line := strings.TrimSpace(lines[found[0]])
+	prefix := strings.TrimSpace(strings.TrimSuffix(line, build))
+
+	if !slices.Contains(strings.Fields(prefix), "CGO_ENABLED=0") {
+		t.Errorf("%s line %d builds the audit gate with %q, which sets no CGO_ENABLED=0 assignment on the command: the gate is installed root-owned and runs unsandboxed as Claude Code's PreToolUse hook, so its build must set CGO_ENABLED=0 (issue #1063, ADR 0040)",
+			auditWorkflow, found[0]+1, line)
+	}
+}
+
 // auditInstalledAge is age as the checks and publish jobs' install steps put it
 // in place: the binary that step downloaded, checked against its SHA-256 pin,
 // installed under the job's own bin directory in $RUNNER_TEMP, and that
