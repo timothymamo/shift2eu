@@ -265,7 +265,13 @@ Arrows are imports. They point inwards only:
   Its line checks read raw lines and fail closed on every `run` key of the audit workflow: outside a
   literal block's body, which they skip, the key must be exactly `run: |`, the form `yamlread.LiteralBlock`
   reads; a folded scalar, a `|-` or `|+` block, a single-line scalar and a quoted scalar are refused, so no
-  command can be split across lines or hidden from the line checks (issue #1067).
+  command can be split across lines or hidden from the line checks (issue #1067). The two greps call
+  `/usr/bin/grep` by its path, never a `grep` found through PATH; every model-job line that names
+  `/srv/audit/bin` must be one of that step's four lines (the directory, the two installs, the `chmod`) or
+  the hardening step's `owners=`/`want=` stat, so no other step installs, copies or moves over the wrapper
+  or the gate; and the model job names `$GITHUB_ENV` on no line (issue #1067). The job's `go` still comes
+  from the runner-writable hosted tool cache or a `GOTOOLCHAIN` download, so a fake `go` planted by an
+  earlier step escapes these line checks: a follow-up.
   `ci/auditpublish/internal/publish` is the scheduled audit's model-free publish core (PRD #175, ADR 0040,
   "The publish program's core"): it validates the model's result fail-closed, places each finding public
   or private, fingerprints it, escapes every model-written text, renders the report and the fixed

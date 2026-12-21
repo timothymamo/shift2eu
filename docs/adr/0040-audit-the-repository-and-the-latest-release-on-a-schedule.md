@@ -6800,7 +6800,21 @@ permission rules can say "every command but the wrapper".
   skips), a line holding a `run` key must be exactly `run: |`, the one form `yamlread.LiteralBlock`
   reads. A folded scalar (`>`, `>-`, `>+`), a `|-` or `|+` block, a single-line plain scalar and a quoted
   scalar are all refused, so no command can be split across lines or hidden from the line checks. This
-  is defence in depth on raw lines, beside the YAML reading.
+  is defence in depth on raw lines, beside the YAML reading. The two greps call `/usr/bin/grep` by its
+  absolute path, root-owned on the hosted image, and a bare `grep` there is refused, naming
+  `/usr/bin/grep`: no PATH lookup stands another program in for them. The step carries no pinned `PATH`
+  of its own, which would name the image's Go patch directory and break at an image bump, while that
+  directory is in the runner-writable tool cache anyway. Two ways around the pin outside the step are
+  closed as well. Every line of the model job that names `/srv/audit/bin` is held to an allow list, as
+  `/srv/audit/tools` is: the step's `sudo install -d -o root -g root -m 0755 /srv/audit/bin`, its two
+  installs `sudo install -o root -g root -m 0555 "${RUNNER_TEMP}/audit-exec" /srv/audit/bin/audit-exec`
+  and `... "${RUNNER_TEMP}/audit-gate" /srv/audit/bin/audit-gate`, its `sudo chmod 0555 /srv/audit/bin`,
+  and the hardening step's `owners=` stat and `want=` list; an install, `cp` or `mv` over the wrapper or
+  the gate in any other step is refused, whatever its verb. And the model job names `$GITHUB_ENV` on no
+  line, as it names no `$GITHUB_PATH`: a `PATH`, `GOENV` or `GOFLAGS` appended to it would reach the
+  build step and every later one. *Follow-up:* the model job's `go` still comes from the hosted image's
+  tool cache, which the runner's user can write, or from a `GOTOOLCHAIN` download, so a fake `go` planted
+  by an earlier step of the job is not caught by these line checks; pinning it is left to a follow-up.
   The "No hooks" item of "How Claude Code runs in the model job" and its "nothing of the file runs a
   program" read as superseded for this one hook, and so does "Decision (#614): accept the class".
 - **G7. `onFailure` `block` is required.** A hook that fails to start, exits with another code or times

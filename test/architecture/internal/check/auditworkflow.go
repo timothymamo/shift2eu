@@ -3105,11 +3105,13 @@ func (a *auditReader) gateBuilds() {
 // every line indented with a tab, and the two fixed-string whole-line greps
 // fail the step (set -e) unless the binary records CGO_ENABLED=0 and the
 // gate's package path: the build line's own setting is then checked on what
-// was built, not only on what was asked for.
+// was built, not only on what was asked for. The greps call /usr/bin/grep by
+// its absolute path, root-owned on the hosted image, so no PATH lookup stands
+// another program in for it (issue #1067's review).
 const (
 	auditGateVersionExact = `GOFLAGS=-mod=readonly GOPROXY=off go version -m "${RUNNER_TEMP}/audit-gate" > "${RUNNER_TEMP}/audit-gate.version"`
-	auditGateCGOExact     = `grep -qxF $'\tbuild\tCGO_ENABLED=0' "${RUNNER_TEMP}/audit-gate.version"`
-	auditGatePathExact    = `grep -qxF $'\tpath\tgithub.com/timothymamo/shift2eu/ci/auditgate' "${RUNNER_TEMP}/audit-gate.version"`
+	auditGateCGOExact     = `/usr/bin/grep -qxF $'\tbuild\tCGO_ENABLED=0' "${RUNNER_TEMP}/audit-gate.version"`
+	auditGatePathExact    = `/usr/bin/grep -qxF $'\tpath\tgithub.com/timothymamo/shift2eu/ci/auditgate' "${RUNNER_TEMP}/audit-gate.version"`
 )
 
 // gateBinaryCheck holds the three raw lines after the gate's build line, num,
@@ -3142,14 +3144,14 @@ func (a *auditReader) gateBinaryCheck(num int) {
 	}
 
 	if got := line(num + 2); got != auditGateCGOExact {
-		a.r.fail("line %d: %q follows go version -m of the audit gate (audit-gate), want %q: the binary must record CGO_ENABLED=0, so the root-owned hook links no C (issue #1067, ADR 0040)",
+		a.r.fail("line %d: %q follows go version -m of the audit gate (audit-gate), want %q: the binary must record CGO_ENABLED=0, so the root-owned hook links no C, checked by /usr/bin/grep, never a grep found through PATH (issue #1067, ADR 0040)",
 			num+2, got, auditGateCGOExact)
 
 		return
 	}
 
 	if got := line(num + 3); got != auditGatePathExact {
-		a.r.fail("line %d: %q follows the audit gate's CGO_ENABLED=0 check, want %q: the binary must be built from ci/auditgate (issue #1067, ADR 0040)",
+		a.r.fail("line %d: %q follows the audit gate's CGO_ENABLED=0 check, want %q: the binary must be built from ci/auditgate, checked by /usr/bin/grep, never a grep found through PATH (issue #1067, ADR 0040)",
 			num+3, got, auditGatePathExact)
 	}
 }
@@ -3641,6 +3643,14 @@ func (a *auditReader) modelToolRules(num int, line, trimmed string, inFetch bool
 		a.r.fail("line %d: the model job names $GITHUB_PATH (%q): want no PATH entry at all, every tool run by its path in %s, so no later step, the upload's included, resolves a program the model session could plant (ADR 0040, issue #614)", num, trimmed, auditToolsDir)
 	}
 
+	// A line appended to $GITHUB_ENV sets the environment of every later
+	// step of the job, the wrapper build step's included: a PATH, GOENV or
+	// GOFLAGS there would stand another program or build in for the pinned
+	// ones. The model job has no use for it (issue #1067's review).
+	if strings.Contains(line, "GITHUB_ENV") {
+		a.r.fail("line %d: the model job names $GITHUB_ENV (%q): want no environment entry at all, which would set a PATH, GOENV or GOFLAGS for every later step of the model job, the wrapper build step's included (ADR 0040, issue #1067)", num, trimmed)
+	}
+
 	// GIT_CONFIG_COUNT with its GIT_CONFIG_KEY_n and GIT_CONFIG_VALUE_n, and
 	// GIT_CONFIG_PARAMETERS, settle a config with no option on a git line, as
 	// a prefix, an export or a $GITHUB_ENV entry alike (round 3's audit).
@@ -3651,6 +3661,7 @@ func (a *auditReader) modelToolRules(num int, line, trimmed string, inFetch bool
 	words := shellWords(line)
 
 	a.toolsDirLine(num, trimmed)
+	a.binDirLine(num, trimmed)
 	a.modelAction(num, trimmed)
 	a.modelGit(num, trimmed, words, inFetch)
 
@@ -3705,6 +3716,41 @@ func (a *auditReader) toolsDirLine(num int, trimmed string) {
 
 	a.r.fail("line %d: the model job writes into %s, or may, on a line that is none of the allowed ones that name it (%q): want only its creation and the three installs %s, the four pinned runs of its tools and the hardening step's stat of their owners and modes, so no later edit puts a program there the model session could reach (ADR 0040, issues #614 and #627)",
 		num, auditToolsDir, trimmed, strings.Join(auditToolsDirLines, "; "))
+}
+
+// auditBinDir is the root-owned, mode 0555 directory of the audit's command
+// wrapper (audit-exec) and shell gate (audit-gate), which the pinned wrapper
+// build step alone builds and installs (issue #1067, ADR 0040).
+const auditBinDir = "/srv/audit/bin"
+
+// auditBinDirLines are the only lines of the model job that may name
+// auditBinDir besides the hardening step's stat of owners and modes
+// (auditToolsDirStat): the wrapper build step's creation of the directory,
+// its two installs and its chmod, each a line of wrapperBuildScript.
+var auditBinDirLines = []string{
+	"sudo install -d -o root -g root -m 0755 " + auditBinDir,
+	auditToolInstallPrefix + `"${RUNNER_TEMP}/audit-exec" ` + auditBinDir + "/audit-exec",
+	auditToolInstallPrefix + `"${RUNNER_TEMP}/audit-gate" ` + auditBinDir + "/audit-gate",
+	"sudo chmod 0555 " + auditBinDir,
+}
+
+// binDirLine refuses a line of the model job that names auditBinDir unless it
+// is one of auditBinDirLines or the hardening step's stat and want lines
+// (issue #1067's review). As toolsDirLine does for auditToolsDir, it is an
+// allow list: an install, cp, mv, ln or tar there in any step outside the
+// pinned wrapper build step is refused, whatever its verb, so no later step
+// replaces the wrapper or the gate with a program the build never checked.
+func (a *auditReader) binDirLine(num int, trimmed string) {
+	if !strings.Contains(trimmed, auditBinDir) || slices.Contains(auditBinDirLines, trimmed) {
+		return
+	}
+
+	if slices.ContainsFunc(auditToolsDirStat, func(re *guardedRegexp) bool { return re.MatchString(trimmed) }) {
+		return
+	}
+
+	a.r.fail("line %d: the model job writes into %s, or may, on a line that is none of the allowed ones that name it (%q): want only the wrapper build step's %s and the hardening step's stat of their owners and modes, so no step outside the pinned build replaces the command wrapper or the shell gate (ADR 0040, issue #1067)",
+		num, auditBinDir, trimmed, strings.Join(auditBinDirLines, "; "))
 }
 
 // modelAction refuses a uses: line of the model job that runs any action but

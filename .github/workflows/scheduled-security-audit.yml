@@ -1823,7 +1823,8 @@ jobs:
       # runs them by that path, never from ${RUNNER_TEMP}, which is the runner user's. The job adds no
       # $GITHUB_PATH entry, and the checkout step and the steps after the model step run with a root-only
       # PATH. The image's default PATH, on the other steps, still holds directories the runner's user
-      # can write (ADR 0040, issue #614).
+      # can write (ADR 0040, issue #614). The gate binary's two checks call /usr/bin/grep by its path
+      # (issue #1067); only this step's lines may name /srv/audit/bin, besides the hardening step's stat.
       - name: Build and install the audit's command wrapper
         timeout-minutes: 10
         run: |
@@ -1831,8 +1832,8 @@ jobs:
           GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-exec" ./ci/auditexec
           CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate
           GOFLAGS=-mod=readonly GOPROXY=off go version -m "${RUNNER_TEMP}/audit-gate" > "${RUNNER_TEMP}/audit-gate.version"
-          grep -qxF $'\tbuild\tCGO_ENABLED=0' "${RUNNER_TEMP}/audit-gate.version"
-          grep -qxF $'\tpath\tgithub.com/timothymamo/shift2eu/ci/auditgate' "${RUNNER_TEMP}/audit-gate.version"
+          /usr/bin/grep -qxF $'\tbuild\tCGO_ENABLED=0' "${RUNNER_TEMP}/audit-gate.version"
+          /usr/bin/grep -qxF $'\tpath\tgithub.com/timothymamo/shift2eu/ci/auditgate' "${RUNNER_TEMP}/audit-gate.version"
           GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/auditrun" ./ci/auditrun
           GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/auditpublish" ./ci/auditpublish
           sudo install -d -o root -g root -m 0755 /srv /srv/audit
