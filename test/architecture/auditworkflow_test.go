@@ -2132,7 +2132,7 @@ func TestScheduledSecurityAuditWorkflowPinsTheChecksResultsDecryptCheck(t *testi
 		`[ "${parents}" -le 1 ] || exit 1`,
 		`if [ "${types}" -eq 0 ] || [ "${paths}" -eq 0 ] || [ "${parents}" -eq 0 ]; then`,
 		`echo "::error title=Audit model::the checks' results hold an entry outside results/ or one that is no file or directory: see runbook step 11"`,
-		`sudo tar -C /srv/audit/checks --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/checks.tar"`,
+		`/usr/bin/sudo /usr/bin/tar -C /srv/audit/checks --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/checks.tar"`,
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("%s's %q step holds no %q line: the checks' archive's member checks capture each grep status without cut or a pipe, and refuse a bad member before root unpacks it (issue #1044)", auditWorkflow, strings.TrimPrefix(heading, "      - name: "), want)
@@ -3041,7 +3041,7 @@ func TestScheduledSecurityAuditWorkflowModelJobRecordsAndChecksToolsDigest(t *te
 			sudoRuleAt = i
 		}
 
-		if strings.Contains(line, "-n true") && sudoCheckAt < 0 {
+		if strings.Contains(line, "-n /usr/bin/true") && sudoCheckAt < 0 {
 			sudoCheckAt = i
 		}
 	}

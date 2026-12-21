@@ -1531,13 +1531,13 @@ jobs:
             echo "::error title=Audit model::bubblewrap's checksum differs from its pin: see runbook step 11"
             exit 1
           fi
-          sudo dpkg -i "${RUNNER_TEMP}/bubblewrap.deb"
+          /usr/bin/sudo /usr/bin/dpkg -i "${RUNNER_TEMP}/bubblewrap.deb"
           curl -fsSLo "${RUNNER_TEMP}/socat.deb" "http://archive.ubuntu.com/ubuntu/pool/main/s/socat/socat_${SOCAT_VERSION}_amd64.deb"
           if ! echo "${SOCAT_DEB_SHA256}  ${RUNNER_TEMP}/socat.deb" | sha256sum --check --strict -; then
             echo "::error title=Audit model::socat's checksum differs from its pin: see runbook step 11"
             exit 1
           fi
-          sudo dpkg -i "${RUNNER_TEMP}/socat.deb"
+          /usr/bin/sudo /usr/bin/dpkg -i "${RUNNER_TEMP}/socat.deb"
           mkdir -p "${RUNNER_TEMP}/downloads"
           curl -fsSLo "${RUNNER_TEMP}/age.tar.gz" "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION#v}-linux-amd64.tar.gz"
           if ! echo "${AGE_SHA256}  ${RUNNER_TEMP}/age.tar.gz" | sha256sum --check --strict -; then
@@ -1560,7 +1560,7 @@ jobs:
         timeout-minutes: 5
         run: |
           set -euo pipefail
-          sudo apparmor_parser -r .github/security-audit/bwrap.apparmor
+          /usr/bin/sudo /usr/sbin/apparmor_parser -r .github/security-audit/bwrap.apparmor
       - name: Check the GNU coreutils
         timeout-minutes: 5
         run: |
@@ -1668,7 +1668,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo install -d -o root -g root -m 0755 /srv/audit/checkout
-          sudo cp -a "${GITHUB_WORKSPACE}/." /srv/audit/checkout/
+          /usr/bin/cp -a "${GITHUB_WORKSPACE}/." /srv/audit/checkout/
           sudo chmod -R a-w /srv/audit/checkout
       # While sudo still works, and before the record step: the upload action's tree and the runner's node
       # directories, the code the upload runs, become root's and read-only, and the directories whose entries

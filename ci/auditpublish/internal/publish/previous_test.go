@@ -1986,7 +1986,9 @@ func TestDismissalMatchesExactly(t *testing.T) {
 		t.Fatalf("flipFingerprintDigit(%q) = %q, want another fingerprint", fp, other)
 	}
 
-	data := tampered(previousBody, "| "+fp+" |", "| "+other+" |")(t)
+	// Tamper both rows of the previous report alike: the False positives row
+	// and the Suppressed findings row that must name a False positives row.
+	data := tampered(string(tampered(previousBody, "| "+fp+" |", "| "+other+" |")(t)), "| "+fp+" |", "| "+other+" |")(t)
 
 	tamperedPrevious, err := publish.ParsePreviousReport(falsePositivePreviousName, data)
 	if err != nil {
@@ -2153,7 +2155,9 @@ func TestLegacyV1FalsePositiveRowIsCarriedAndDropsNothing(t *testing.T) {
 	b = withDismissal(b, "the old fixture is not a finding")
 
 	_, rawPrevious := previousWithFalsePositiveOnly(t, b)
-	tamperedPreviousBody := string(tampered(rawPrevious, "| "+fingerprintOf(b)+" |", "| "+string(v1)+" |")(t))
+	// Tamper both rows of the previous report alike: the False positives row
+	// and the Suppressed findings row that must name a False positives row.
+	tamperedPreviousBody := string(tampered(string(tampered(rawPrevious, "| "+fingerprintOf(b)+" |", "| "+string(v1)+" |")(t)), "| "+fingerprintOf(b)+" |", "| "+string(v1)+" |")(t))
 
 	previous, err := publish.ParsePreviousReport(falsePositivePreviousName, []byte(tamperedPreviousBody))
 	if err != nil {

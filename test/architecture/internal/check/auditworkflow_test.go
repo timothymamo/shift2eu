@@ -504,7 +504,7 @@ const (
 		"        timeout-minutes: 5\n" +
 		"        run: |\n" +
 		"          set -euo pipefail\n" +
-		"          sudo apparmor_parser -r .github/security-audit/bwrap.apparmor\n"
+		"          /usr/bin/sudo /usr/sbin/apparmor_parser -r .github/security-audit/bwrap.apparmor\n"
 	// auditWrapperInstall is the model job's installation of the wrapper, root-owned
 	// with mode 0555 beside the /srv/audit/tools directory its other tools live in
 	// (finding M1 of issue #614's review): the anchor of the cases that install a
@@ -517,7 +517,7 @@ const (
 	// auditModelSocat is the model job's own dpkg line, the anchor of the case that
 	// writes a $GITHUB_PATH entry in the model job: the install step's lines are
 	// shared with the checks job, and this one is the model job's alone.
-	auditModelSocat = "          sudo dpkg -i \"${RUNNER_TEMP}/socat.deb\"\n"
+	auditModelSocat = "          /usr/bin/sudo /usr/bin/dpkg -i \"${RUNNER_TEMP}/socat.deb\"\n"
 	// auditModelArtifactsCommand is the model job's artifact check, the one command
 	// of the job that runs a program built from main before the model session: the
 	// anchor of the cases that run it through a path the shell resolves. It names
@@ -558,7 +558,7 @@ const (
 		"          set -euo pipefail\n" +
 		"          rc=0\n" +
 		auditDockerStop +
-		"          /usr/bin/sudo systemctl disable docker.service docker.socket || rc=$?\n" +
+		"          /usr/bin/sudo /usr/bin/systemctl disable docker.service docker.socket || rc=$?\n" +
 		auditDockerSocketRemoval +
 		auditToolsDirOwners +
 		auditToolsDirWant +
@@ -568,7 +568,7 @@ const (
 		"            echo \"::error title=Audit model::the runner could not be hardened: see runbook step 10\"\n" +
 		"            exit 1\n" +
 		"          fi\n" +
-		"          if /usr/bin/sudo -n true 2> /dev/null; then\n" +
+		"          if /usr/bin/sudo -n /usr/bin/true 2> /dev/null; then\n" +
 		"            echo \"::error title=Audit model::sudo still works: see runbook step 10\"\n" +
 		"            exit 1\n" +
 		"          fi\n" +
@@ -580,15 +580,15 @@ const (
 		auditDockerActiveCheck
 	// auditDockerStop is the hardening step's stopping of Docker, the line the
 	// case that moves the daemon check above the stop anchors on.
-	auditDockerStop = "          /usr/bin/sudo systemctl stop docker.service docker.socket || rc=$?\n"
+	auditDockerStop = "          /usr/bin/sudo /usr/bin/systemctl stop docker.service docker.socket || rc=$?\n"
 	// auditDockerSocketRemoval is the hardening step's removal of the stale
 	// Docker socket file, which stopping docker.socket leaves behind on the
 	// runner image, and auditSudoRuleRemoval the removal of the runner user's
 	// sudo rule that follows it (issue #574, ADR 0040). The socket file is
 	// removed while sudo still works, and the existence check after both is what
 	// still refuses a socket that is there.
-	auditDockerSocketRemoval = "          /usr/bin/sudo rm -f /var/run/docker.sock || rc=$?\n"
-	auditSudoRuleRemoval     = "          /usr/bin/sudo rm -f /etc/sudoers.d/runner || rc=$?\n"
+	auditDockerSocketRemoval = "          /usr/bin/sudo /usr/bin/rm -f /var/run/docker.sock || rc=$?\n"
+	auditSudoRuleRemoval     = "          /usr/bin/sudo /usr/bin/rm -f /etc/sudoers.d/runner || rc=$?\n"
 	// auditDigestToolsCheck and auditToolsDigestCheck are the hardening step's
 	// checks of the digest tools' digest, which the fetch step recorded before
 	// any step could run sudo, and of the tools' digest, which the wrapper
@@ -618,7 +618,7 @@ const (
 	// (round L of issue #614's review): the two lines of the model job that name
 	// /srv/audit/tools more than once and are allowed to, and the anchor of the
 	// case that writes that stat in another shape.
-	auditToolsDirOwners = "          owners=\"$(stat -c '%U:%G %a %n' /srv /srv/audit /srv/audit/bin /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate /srv/audit/checks /srv/audit/tools /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish)\"\n"
+	auditToolsDirOwners = "          owners=\"$(/usr/bin/stat -c '%U:%G %a %n' /srv /srv/audit /srv/audit/bin /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate /srv/audit/checks /srv/audit/tools /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish)\"\n"
 	auditToolsDirWant   = "          want=\"$(printf '%s\\n' 'root:root 755 /srv' 'root:root 755 /srv/audit' 'root:root 555 /srv/audit/bin' 'root:root 555 /srv/audit/bin/audit-exec' 'root:root 555 /srv/audit/bin/audit-gate' 'root:root 555 /srv/audit/checks' 'root:root 555 /srv/audit/tools' 'root:root 555 /srv/audit/tools/age' 'root:root 555 /srv/audit/tools/auditrun' 'root:root 555 /srv/audit/tools/auditpublish')\"\n"
 	auditToolsDirCheck  = "          if [ \"${owners}\" != \"${want}\" ]; then\n" +
 		"            echo \"::error title=Audit model::the audit directory's owners or modes are not as laid out: see runbook step 10\"\n" +
@@ -633,7 +633,7 @@ const (
 		"            echo \"::error title=Audit model::the Docker socket is still there: see runbook step 10\"\n" +
 		"            exit 1\n" +
 		"          fi\n"
-	auditDockerActiveCheck = "          if systemctl is-active --quiet docker.service docker.socket; then\n" +
+	auditDockerActiveCheck = "          if /usr/bin/systemctl is-active --quiet docker.service docker.socket; then\n" +
 		"            echo \"::error title=Audit model::Docker is still running: see runbook step 10\"\n" +
 		"            exit 1\n" +
 		"          fi\n"
@@ -2111,8 +2111,8 @@ var auditDownloadUses = []struct {
 	{auditDownloadScorecard, `tar -C "${bin}" -xzf "${RUNNER_TEMP}/scorecard.tar.gz" scorecard`},
 	{auditDownloadCosign, `install -m 0755 "${RUNNER_TEMP}/cosign" "${bin}/cosign"`},
 	{auditDownloadTrivy, `tar -C "${bin}" -xzf "${RUNNER_TEMP}/trivy.tar.gz" trivy`},
-	{auditDownloadBubblewrap, `sudo dpkg -i "${RUNNER_TEMP}/bubblewrap.deb"`},
-	{auditDownloadSocat, `sudo dpkg -i "${RUNNER_TEMP}/socat.deb"`},
+	{auditDownloadBubblewrap, `/usr/bin/sudo /usr/bin/dpkg -i "${RUNNER_TEMP}/bubblewrap.deb"`},
+	{auditDownloadSocat, `/usr/bin/sudo /usr/bin/dpkg -i "${RUNNER_TEMP}/socat.deb"`},
 	{auditDownloadModelAge, `tar -C "${RUNNER_TEMP}/downloads" -xzf "${RUNNER_TEMP}/age.tar.gz" age/age`},
 	{auditDownloadPublishAge, `tar -C "${dl}" -xzf "${dl}/age.tar.gz" age/age`},
 }
@@ -3752,16 +3752,16 @@ func TestAuditWorkflow(t *testing.T) {
 		{
 			name: "the model job's checkout step installing the audit gate again",
 			workflow: mutate(t, acceptedWorkflow,
-				"          sudo cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n",
-				"          sudo cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n"+
+				"          /usr/bin/cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n",
+				"          /usr/bin/cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n"+
 					"          sudo install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-gate-bad\" /srv/audit/bin/audit-gate\n"),
 			wantIn: "/srv/audit/bin",
 		},
 		{
 			name: "the model job's checkout step installing the wrapper again",
 			workflow: mutate(t, acceptedWorkflow,
-				"          sudo cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n",
-				"          sudo cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n"+
+				"          /usr/bin/cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n",
+				"          /usr/bin/cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n"+
 					"          sudo install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-exec-bad\" /srv/audit/bin/audit-exec\n"),
 			wantIn: "/srv/audit/bin",
 		},
@@ -3806,16 +3806,16 @@ func TestAuditWorkflow(t *testing.T) {
 		{
 			name: "the model job's checkout step installing the pinned audit gate line",
 			workflow: mutate(t, acceptedWorkflow,
-				"          sudo cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n",
-				"          sudo cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n"+
+				"          /usr/bin/cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n",
+				"          /usr/bin/cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n"+
 					auditGateInstallLine),
 			wantIn: "/srv/audit/bin",
 		},
 		{
 			name: "the model job's checkout step copying a gate then installing the pinned line",
 			workflow: mutate(t, acceptedWorkflow,
-				"          sudo cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n",
-				"          sudo cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n"+
+				"          /usr/bin/cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n",
+				"          /usr/bin/cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n"+
 					"          cp /evil \"${RUNNER_TEMP}/audit-gate\"\n"+
 					auditGateInstallLine),
 			wantIn: "/srv/audit/bin",
@@ -3823,8 +3823,8 @@ func TestAuditWorkflow(t *testing.T) {
 		{
 			name: "the model job's checkout step changing the audit bin directory's mode",
 			workflow: mutate(t, acceptedWorkflow,
-				"          sudo cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n",
-				"          sudo cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n"+
+				"          /usr/bin/cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n",
+				"          /usr/bin/cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n"+
 					"          sudo chmod 0555 /srv/audit/bin\n"),
 			wantIn: "/srv/audit/bin",
 		},
@@ -3956,17 +3956,17 @@ func TestAuditWorkflow(t *testing.T) {
 		{
 			name:     "no removal of the stale Docker socket file",
 			workflow: mutate(t, acceptedWorkflow, auditDockerSocketRemoval, ""),
-			wantIn:   "runs no /usr/bin/sudo rm -f /var/run/docker.sock || rc=$?, on a line of its own, after Docker is stopped and disabled and before the runner user's sudo rule is removed",
+			wantIn:   "runs no /usr/bin/sudo /usr/bin/rm -f /var/run/docker.sock || rc=$?, on a line of its own, after Docker is stopped and disabled and before the runner user's sudo rule is removed",
 		},
 		{
 			name:     "the stale Docker socket file removed after the runner user's sudo rule",
 			workflow: mutate(t, acceptedWorkflow, auditDockerSocketRemoval+auditToolsDirOwners+auditToolsDirWant+auditToolsDirCheck+auditSudoRuleRemoval, auditSudoRuleRemoval+auditDockerSocketRemoval+auditToolsDirOwners+auditToolsDirWant+auditToolsDirCheck),
-			wantIn:   "after /usr/bin/sudo rm -f /etc/sudoers.d/runner || rc=$?, on a line of its own, want it before",
+			wantIn:   "after /usr/bin/sudo /usr/bin/rm -f /etc/sudoers.d/runner || rc=$?, on a line of its own, want it before",
 		},
 		{
 			name:     "the stale Docker socket file removed without recording its exit",
-			workflow: mutate(t, acceptedWorkflow, auditDockerSocketRemoval, "          /usr/bin/sudo rm -f /var/run/docker.sock\n"),
-			wantIn:   "runs no /usr/bin/sudo rm -f /var/run/docker.sock || rc=$?, on a line of its own, after Docker is stopped and disabled and before the runner user's sudo rule is removed",
+			workflow: mutate(t, acceptedWorkflow, auditDockerSocketRemoval, "          /usr/bin/sudo /usr/bin/rm -f /var/run/docker.sock\n"),
+			wantIn:   "runs no /usr/bin/sudo /usr/bin/rm -f /var/run/docker.sock || rc=$?, on a line of its own, after Docker is stopped and disabled and before the runner user's sudo rule is removed",
 		},
 		// The step's own refusals of a socket still there and of a daemon still
 		// running: the removal of the file shows nothing about the daemon, so a
@@ -3988,12 +3988,12 @@ func TestAuditWorkflow(t *testing.T) {
 		{
 			name:     "no Docker daemon check",
 			workflow: mutate(t, acceptedWorkflow, auditDockerActiveCheck, ""),
-			wantIn:   "runs no if systemctl is-active --quiet docker.service docker.socket",
+			wantIn:   "runs no if /usr/bin/systemctl is-active --quiet docker.service docker.socket",
 		},
 		{
 			name:     "the Docker daemon check before Docker is stopped",
 			workflow: mutate(t, withoutStep(auditDockerActiveCheck), auditDockerStop, auditDockerActiveCheck+auditDockerStop),
-			wantIn:   "after if systemctl is-active --quiet docker.service docker.socket; then",
+			wantIn:   "after if /usr/bin/systemctl is-active --quiet docker.service docker.socket; then",
 		},
 		// A refusal whose condition is weakened refuses nothing: a condition
 		// that can never be true leaves the step's whole line in place while
@@ -4004,11 +4004,11 @@ func TestAuditWorkflow(t *testing.T) {
 		{
 			name: "the Docker daemon check's condition neutralised",
 			workflow: mutate(t, acceptedWorkflow, auditDockerActiveCheck,
-				"          if systemctl is-active --quiet docker.service docker.socket && false; then\n"+
+				"          if /usr/bin/systemctl is-active --quiet docker.service docker.socket && false; then\n"+
 					"            echo \"::error title=Audit model::Docker is still running: see runbook step 10\"\n"+
 					"            exit 1\n"+
 					"          fi\n"),
-			wantIn: "runs no if systemctl is-active --quiet docker.service docker.socket; then",
+			wantIn: "runs no if /usr/bin/systemctl is-active --quiet docker.service docker.socket; then",
 		},
 		{
 			name: "the Docker socket check's condition neutralised",
@@ -4668,8 +4668,8 @@ func TestAuditWorkflow(t *testing.T) {
 			// F10: the archive is unpacked as root, so owners and modes are
 			// never the archive's.
 			name: "the extract without --no-same-owner",
-			workflow: mutate(t, acceptedWorkflow, "          /usr/bin/sudo tar -C /srv/audit/checks --no-same-owner --no-same-permissions -xf \"${RUNNER_TEMP}/checks.tar\"\n",
-				"          /usr/bin/sudo tar -C /srv/audit/checks -xf \"${RUNNER_TEMP}/checks.tar\"\n"),
+			workflow: mutate(t, acceptedWorkflow, "          /usr/bin/sudo /usr/bin/tar -C /srv/audit/checks --no-same-owner --no-same-permissions -xf \"${RUNNER_TEMP}/checks.tar\"\n",
+				"          /usr/bin/sudo /usr/bin/tar -C /srv/audit/checks -xf \"${RUNNER_TEMP}/checks.tar\"\n"),
 			wantIn: "--no-same-owner",
 		},
 		{
@@ -8176,7 +8176,7 @@ func TestAuditWorkflow(t *testing.T) {
 		auditWorkflowCase{
 			name:     "the hardening step with a removed line",
 			workflow: mutate(t, acceptedWorkflow, auditSudoRuleRemoval, ""),
-			wantAll:  []string{"drops its pinned script's line", "sudo rm -f /etc/sudoers.d/runner || rc=$?", hardeningStep},
+			wantAll:  []string{"drops its pinned script's line", "/usr/bin/rm -f /etc/sudoers.d/runner || rc=$?", hardeningStep},
 		},
 	)
 
