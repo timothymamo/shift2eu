@@ -552,6 +552,7 @@ const (
 		auditDockerSocketRemoval +
 		auditToolsDirOwners +
 		auditToolsDirWant +
+		auditToolsDirCheck +
 		auditSudoRuleRemoval +
 		"          if [ \"${rc}\" -ne 0 ]; then\n" +
 		"            echo \"::error title=Audit model::the runner could not be hardened: see runbook step 10\"\n" +
@@ -579,8 +580,12 @@ const (
 	// (round L of issue #614's review): the two lines of the model job that name
 	// /srv/audit/tools more than once and are allowed to, and the anchor of the
 	// case that writes that stat in another shape.
-	auditToolsDirOwners = "          owners=\"$(stat -c '%U:%G %a %n' /srv /srv/audit /srv/audit/bin /srv/audit/bin/audit-exec /srv/audit/checks /srv/audit/tools /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish)\"\n"
-	auditToolsDirWant   = "          want=\"$(printf '%s\\n' 'root:root 755 /srv' 'root:root 755 /srv/audit' 'root:root 555 /srv/audit/bin' 'root:root 555 /srv/audit/bin/audit-exec' 'root:root 555 /srv/audit/checks' 'root:root 555 /srv/audit/tools' 'root:root 555 /srv/audit/tools/age' 'root:root 555 /srv/audit/tools/auditrun' 'root:root 555 /srv/audit/tools/auditpublish')\"\n"
+	auditToolsDirOwners = "          owners=\"$(stat -c '%U:%G %a %n' /srv /srv/audit /srv/audit/bin /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate /srv/audit/checks /srv/audit/tools /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish)\"\n"
+	auditToolsDirWant   = "          want=\"$(printf '%s\\n' 'root:root 755 /srv' 'root:root 755 /srv/audit' 'root:root 555 /srv/audit/bin' 'root:root 555 /srv/audit/bin/audit-exec' 'root:root 555 /srv/audit/bin/audit-gate' 'root:root 555 /srv/audit/checks' 'root:root 555 /srv/audit/tools' 'root:root 555 /srv/audit/tools/age' 'root:root 555 /srv/audit/tools/auditrun' 'root:root 555 /srv/audit/tools/auditpublish')\"\n"
+	auditToolsDirCheck  = "          if [ \"${owners}\" != \"${want}\" ]; then\n" +
+		"            echo \"::error title=Audit model::the audit directory's owners or modes are not as laid out: see runbook step 10\"\n" +
+		"            exit 1\n" +
+		"          fi\n"
 	// auditDockerSocketCheck is the hardening step's refusal of a Docker socket
 	// still there after the step removed the file, and auditDockerActiveCheck its
 	// refusal of a daemon still running: the removal of the file no longer shows
@@ -2801,6 +2806,38 @@ func TestAuditWorkflowRunScalars(t *testing.T) {
 			name: "a literal block run scalar with run: lines in its body",
 			doc:  "run: |\n  set -euo pipefail\n  cat <<'EOF'\n  run: >-\n  - run: \"x\"\n  EOF\n",
 		},
+		{
+			name:    "a literal block run scalar with an indentation indicator",
+			doc:     "run: |2\n  echo ok\n",
+			wantAll: []string{"run:", "want a literal block (|)"},
+		},
+		{
+			name:    "a literal block run scalar with an indentation indicator and strip chomping",
+			doc:     "run: |-2\n  echo ok\n",
+			wantAll: []string{"run:", "want a literal block (|)"},
+		},
+		{
+			name:    "a literal block run scalar with a comment after the indicator",
+			doc:     "run: | # comment\n  echo ok\n",
+			wantAll: []string{"run:", "want a literal block (|)"},
+		},
+		{
+			name: "a literal block run scalar with a tab after the colon",
+			doc:  "run:\t|\n  echo ok\n",
+		},
+		{
+			name:    "a folded run scalar with a tab after the colon",
+			doc:     "run:\t>-\n  echo ok\n",
+			wantAll: []string{"run:", "folded", "want a literal block (|)"},
+		},
+		{
+			// The inner run: | is inside another key's literal block; after its
+			// deeper body lines are skipped, the real step key ends the skip and
+			// its folded scalar is refused.
+			name:    "a run: | inside another key's block scalar followed by a real folded step key",
+			doc:     "env:\n  FOO: |\n    run: |\n      echo inner\nrun: >-\n  echo ok\n",
+			wantAll: []string{"run:", "folded", "want a literal block (|)"},
+		},
 	}
 
 	for _, tc := range tests {
@@ -3804,7 +3841,7 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "the stale Docker socket file removed after the runner user's sudo rule",
-			workflow: mutate(t, acceptedWorkflow, auditDockerSocketRemoval+auditToolsDirOwners+auditToolsDirWant+auditSudoRuleRemoval, auditSudoRuleRemoval+auditDockerSocketRemoval+auditToolsDirOwners+auditToolsDirWant),
+			workflow: mutate(t, acceptedWorkflow, auditDockerSocketRemoval+auditToolsDirOwners+auditToolsDirWant+auditToolsDirCheck+auditSudoRuleRemoval, auditSudoRuleRemoval+auditDockerSocketRemoval+auditToolsDirOwners+auditToolsDirWant+auditToolsDirCheck),
 			wantIn:   "after sudo rm -f /etc/sudoers.d/runner || rc=$?, on a line of its own, want it before",
 		},
 		{

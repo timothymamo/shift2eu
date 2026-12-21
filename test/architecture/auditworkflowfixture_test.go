@@ -8,7 +8,7 @@ import (
 
 // auditWorkflowFixture is the check package's accepted shape, the document every case of its
 // TestAuditWorkflow mutates: it stands in for .github/workflows/scheduled-security-audit.yml, and the checks
-// that pin the model job's two model-free steps hold the shape this file carries.
+// that pin the model job's four model-free steps hold the shape this file carries.
 const auditWorkflowFixture = "test/architecture/internal/check/testdata/auditworkflow/valid.yml"
 
 // auditModelFreeStepHeads are the model job's model-free steps that the checks pin line by line: the
@@ -26,8 +26,9 @@ var auditModelFreeStepHeads = []string{
 
 // TestScheduledSecurityAuditWorkflowFixtureHoldsThePinnedSteps holds the check package's accepted shape to
 // the workflow it stands in for (issue #836): the checks that pin the model-free steps - the record step, the
-// lock, and the verify step - read that fixture, so a step the fixture keeps as the workflow drops it - or the
-// reverse - pins a shape the shipped workflow no longer has, and the check passes a workflow it should refuse.
+// lock, the wrapper build step, and the verify step - read that fixture, so a step the fixture keeps as the
+// workflow drops it - or the reverse - pins a shape the shipped workflow no longer has, and the check passes a
+// workflow it should refuse.
 // The steps are compared line by line, comments aside, since a comment names no command; the first line they
 // differ at is named with the step it is in.
 func TestScheduledSecurityAuditWorkflowFixtureHoldsThePinnedSteps(t *testing.T) {
