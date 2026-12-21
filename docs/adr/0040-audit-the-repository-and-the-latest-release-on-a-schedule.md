@@ -6782,7 +6782,9 @@ permission rules can say "every command but the wrapper".
   `x_zos.go`, which the go command excludes, would pass unseen. The model job
   builds the gate with `CGO_ENABLED=0` on its `go build` line, so the root-owned, unsandboxed hook is a
   static binary that links no C, whatever the runner image provides; `test/architecture` refuses that
-  build line without it.
+  build line without it, and holds the whole workflow to exactly one line that builds the gate (a
+  `go build` writing an `-o` value ending in `/audit-gate`, or naming `ci/auditgate` by any path), that
+  exact line, so no second build in another spelling can rebuild the binary with cgo on.
   The "No hooks" item of "How Claude Code runs in the model job" and its "nothing of the file runs a
   program" read as superseded for this one hook, and so does "Decision (#614): accept the class".
 - **G7. `onFailure` `block` is required.** A hook that fails to start, exits with another code or times
