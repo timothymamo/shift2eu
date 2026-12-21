@@ -7,6 +7,7 @@ package docs_test
 
 import (
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -157,14 +158,32 @@ func paragraphHolding(text string, phrases ...string) string {
 	return ""
 }
 
-// phraseLineHolding returns the first line of text that holds every one of phrases, case-sensitively, or the empty
-// string when no line holds them all. Matching case keeps a short pin such as "the PR" from matching "the prompt".
+// phraseLineHolding returns the first line of text that holds every one of phrases, case-sensitively and at word
+// boundaries, or the empty string when no line holds them all. Matching case keeps a short pin such as "the PR"
+// from matching "the prompt"; word boundaries keep "data" from matching "metadata", "diff" from matching
+// "different" and "the PR" from matching "the PRD". A phrase that starts or ends with punctuation, such as
+// ".dot-agent-deck/", has the boundary only on its word character side.
 func phraseLineHolding(text string, phrases ...string) string {
+	matchers := make([]*regexp.Regexp, len(phrases))
+
+	for i, phrase := range phrases {
+		pattern := regexp.QuoteMeta(phrase)
+		if phrase != "" && wordRune(phrase[0]) {
+			pattern = `(^|[^A-Za-z0-9_])` + pattern
+		}
+
+		if phrase != "" && wordRune(phrase[len(phrase)-1]) {
+			pattern += `($|[^A-Za-z0-9_])`
+		}
+
+		matchers[i] = regexp.MustCompile(pattern)
+	}
+
 	for _, line := range strings.Split(text, "\n") {
 		holds := true
 
-		for _, phrase := range phrases {
-			if !strings.Contains(line, phrase) {
+		for _, matcher := range matchers {
+			if !matcher.MatchString(line) {
 				holds = false
 
 				break
@@ -177,4 +196,9 @@ func phraseLineHolding(text string, phrases ...string) string {
 	}
 
 	return ""
+}
+
+// wordRune reports whether b is an ASCII word byte, the character class the boundary guards exclude.
+func wordRune(b byte) bool {
+	return b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '_'
 }
