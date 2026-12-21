@@ -6791,7 +6791,16 @@ permission rules can say "every command but the wrapper".
   three lines right after it check what was built: `go version -m` writes the binary's build info to
   `${RUNNER_TEMP}/audit-gate.version`, and two fixed-string whole-line greps fail the step unless it
   records `<TAB>build<TAB>CGO_ENABLED=0` and `<TAB>path<TAB>github.com/timothymamo/shift2eu/ci/auditgate`.
-  `test/architecture` holds those three lines, exactly and in that order, right after the build line.
+  `test/architecture` holds those three lines, exactly and in that order, right after the build line,
+  and pins the whole script of the step that builds the wrapper and the gate ("Build and install the
+  audit's command wrapper") line by line: no line can be added, removed or changed, so a second build of
+  the gate, a `go install` followed by a `cp`, another install source, a `set +e`, a shell function or an
+  alias in that step is refused, whatever its spelling. Its line checks read raw lines, so it also fails
+  closed on the shape of every `run` key of the audit workflow: outside a literal block's body (which it
+  skips), a line holding a `run` key must be exactly `run: |`, the one form `yamlread.LiteralBlock`
+  reads. A folded scalar (`>`, `>-`, `>+`), a `|-` or `|+` block, a single-line plain scalar and a quoted
+  scalar are all refused, so no command can be split across lines or hidden from the line checks. This
+  is defence in depth on raw lines, beside the YAML reading.
   The "No hooks" item of "How Claude Code runs in the model job" and its "nothing of the file runs a
   program" read as superseded for this one hook, and so does "Decision (#614): accept the class".
 - **G7. `onFailure` `block` is required.** A hook that fails to start, exits with another code or times
@@ -6984,17 +6993,21 @@ input as an empty field: the fingerprint is the check, the file and the anchor. 
 (`workflows`, `scorecard`, `scorecard-admin`, `dependencies`, `binary-vulnerabilities`, `image-scan`,
 `history-secrets`) is byte for byte what it was, and their fingerprints do not change. The rule is still
 validated by its shape, still bound by `CheckToolRules` where a tool binds it, and still shown in a
-private finding's advisory: it is a label, no part of the identity. `isJudgedCheck` in `vocabulary.go`
-is derived, not listed: a check id that is not one of `toolBoundChecks` (the named cases of `validRule`
-and `binds`), so a check added without a tool is judged, as `validRule`'s default slug branch already
-treats it. Two judged findings with the same check, file and anchor now share a fingerprint whatever
+private finding's advisory: it is a label, no part of the identity. Which checks are tool-bound and
+which judged is one explicit classification in `vocabulary.go`, and a test runs over every check id the
+core accepts: a check missing from the classification fails the tests, so a new check cannot fall into
+either side unseen (fail-closed). A global check (`scorecard`, `scorecard-admin`, `dependencies`,
+`binary-vulnerabilities`, `image-scan`) never drops its rule: its fingerprint stays the check and the
+rule, and the judged-check branch never applies to it. Two judged findings with the same check, file and anchor now share a fingerprint whatever
 their rules, and `keep` refuses the run, as it refuses any two findings with one fingerprint.
 
 *What the skill adds* (`.claude/skills/security-audit-run/SKILL.md`, Triage rules). The rule of a judged
 check is a label; the anchor alone tells two such findings in one file apart. A Markdown file's anchor is
-the GitHub slug of the nearest heading above the line (lowercase, only ASCII letters, digits, spaces,
-`-` and `_` kept, spaces as hyphens, leading hyphens dropped), so it is as deterministic as a function's
-name. A tool-derived slug that falls under a judged check (an advisory with neither alias, a
+the slug of the nearest heading above the line by the skill's own ASCII rule (lowercase, only ASCII
+letters, digits, spaces, `-` and `_` kept, spaces as hyphens, leading hyphens dropped), which wins where
+GitHub's slug differs; a repeated slug gets `-1`, `-2`, ... as GitHub numbers it, so identical headings
+stay distinct sections, and a `#` line inside a fenced code block is no heading. It is as deterministic
+as a function's name. A tool-derived slug, which overrides the heading's, that falls under a judged check (an advisory with neither alias, a
 `scorecard-<check>` outside the closed list, the `off-shape-id` placeholder) is also written as the
 anchor, so two such ids in one file stay apart now that their rules no longer split them. Two judged
 findings with the same check, file and anchor are one finding, written as one row naming each weakness:
@@ -7008,10 +7021,13 @@ advisory under its new keyed id. From the second run on an unchanged judged find
 fingerprint however the model words its rule.
 
 *False positives.* The rows carry forward unchanged: the core reads them by fingerprint and reason only,
-and cannot translate them since it never sees their inputs. All five rows today (fp-ced5284f5366,
-fp-55236c7140bc, fp-7d9765147ce6, fp-912165251ea7, fp-9bc4fdf3ccc1) date from 2026-11-26 and are v1
-fingerprints, inert since the #1042 amendment; no v2 dismissal of a judged finding exists, so none is
-lost.
+and cannot translate them since it never sees their inputs. The report of 2026-12-21 (run 50794711800)
+has 32 rows. 28 were first reported before the #1042 amendment (2026-11-26 to 2026-12-16): v1
+fingerprints, inert since then. The other four (fp-0090346d992e, fp-f5514089aa6b, fp-2fe0c5968ff1,
+fp-7d8225bae440) come from the first v2 run, 2026-12-17 (run 50042407540). Every one of the 32, as the
+report that first lists it describes it, is a zizmor hit (`workflows`) or a scorecard check
+(`scorecard`), both tool-bound, whose fingerprint this amendment leaves byte for byte as it was. No
+dismissal of a judged finding exists among them, v1 or v2, so none is lost.
 
 *Trade-off.* A dismissal of a judged finding now covers every rule at its check, file and anchor: a later,
 different weakness the model judges at the same check, file and anchor is dropped with it. With an empty
@@ -7022,7 +7038,8 @@ the model to copy, keeps dismissals narrow but still rests on the model's copyin
 format, and a closed slug list would hold near-synonyms all the same.
 
 *Where it is held.* `ci/auditpublish/internal/publish`: `fingerprint.go` (`fingerprintInput`),
-`vocabulary.go` (`toolBoundChecks`, `isJudgedCheck`), their tests (`TestFingerprintJudgedChecksIgnoreRule`,
+`vocabulary.go` (the tool-bound and judged classification), their tests (the classification's test over
+every check, `TestFingerprintJudgedChecksIgnoreRule`,
 `TestFingerprintToolBoundChecksKeepRule`, `TestFingerprintJudgedCheckKeepsFileAndAnchor`,
 `TestDuplicatePartsRefusedInOneRun`); the skill's Triage rules; `docs/security/audits/TEMPLATE.md`. The
 earlier text of this record that names the rule as part of every finding's fingerprint reads, for the

@@ -259,10 +259,13 @@ Arrows are imports. They point inwards only:
   non-test files the syntactic check of `test/lint/auditgateos_test.go` covers those. The scheduled audit builds the gate with `CGO_ENABLED=0`, so the root-owned hook links no C
   whatever the runner image provides, and `test/architecture` checks that build line (issue #1063) and the
   three lines right after it, which read the built binary's build info with `go version -m` and fail the step
-  unless it records `CGO_ENABLED=0` and the path `ci/auditgate` (issue #1067). Its line
-  checks read raw lines, so it also refuses, in every `run:` key of the audit workflow, a folded scalar (`>`,
-  `>-`, `>+`) and a quoted scalar that does not close on its line, either of which could split a command
-  across lines; literal blocks (`|`, `|-`) stay allowed (issue #1067).
+  unless it records `CGO_ENABLED=0` and the path `ci/auditgate` (issue #1067). It pins that step's whole
+  script line by line, so no line can be added, removed or changed: a second build, a `go install` and
+  `cp`, another install source, a `set +e`, a shell function or an alias are all refused (issue #1067).
+  Its line checks read raw lines and fail closed on every `run` key of the audit workflow: outside a
+  literal block's body, which they skip, the key must be exactly `run: |`, the form `yamlread.LiteralBlock`
+  reads; a folded scalar, a `|-` or `|+` block, a single-line scalar and a quoted scalar are refused, so no
+  command can be split across lines or hidden from the line checks (issue #1067).
   `ci/auditpublish/internal/publish` is the scheduled audit's model-free publish core (PRD #175, ADR 0040,
   "The publish program's core"): it validates the model's result fail-closed, places each finding public
   or private, fingerprints it, escapes every model-written text, renders the report and the fixed
