@@ -435,6 +435,24 @@ const (
 	// same step that names the package by its module path and writes the same
 	// -o output (issue #1063).
 	auditGateBuildSecondModulePath = "          GOFLAGS=-mod=readonly GOPROXY=off go build -o \"${RUNNER_TEMP}/audit-gate\" github.com/timothymamo/shift2eu/ci/auditgate\n"
+	// auditGateBuildSecondWrapped is a second build of the audit gate in the
+	// same step split over a \ continuation: its first line holds go build but
+	// no -o or package, its second the -o value and package but no go build
+	// (issue #1063, review round 3).
+	auditGateBuildSecondWrapped = "          CGO_ENABLED=1 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath \\\n" +
+		"            -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate\n"
+	// auditGateBuildWrapped is the accepted line itself wrapped over a \
+	// continuation: the check counts it as the one build but requires the
+	// accepted line to appear as one raw line, so it is refused (issue #1063,
+	// review round 3).
+	auditGateBuildWrapped = "          CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath \\\n" +
+		"            -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate\n"
+	// auditGateBuildCommented is a second build of the audit gate on a line whose
+	// trimmed text starts with #, inside the multi-line double-quoted string of
+	// the line before, so its command substitution runs: the check must count
+	// comment lines rather than skip them (issue #1063, review round 3).
+	auditGateBuildCommented = "          echo \"x\n" +
+		"          #$(CGO_ENABLED=1 go build -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate)\"\n"
 	// auditWrapperInstall is the model job's installation of the wrapper, root-owned
 	// with mode 0555 beside the /srv/audit/tools directory its other tools live in
 	// (finding M1 of issue #614's review): the anchor of the cases that install a
@@ -3640,6 +3658,28 @@ func TestAuditWorkflow(t *testing.T) {
 		{
 			name:     "a second audit-gate build naming the package by its module path",
 			workflow: mutate(t, acceptedWorkflow, auditGateBuild, auditGateBuild+auditGateBuildSecondModulePath),
+			wantIn:   "audit-gate",
+		},
+		// A build wrapped over a \ continuation is one logical line, so its
+		// go build and its -o value and package are read together, while the
+		// accepted line must still appear as one raw line (issue #1063, review
+		// round 3).
+		{
+			name:     "a second audit-gate build wrapped over a continuation",
+			workflow: mutate(t, acceptedWorkflow, auditGateBuild, auditGateBuild+auditGateBuildSecondWrapped),
+			wantIn:   "audit-gate",
+		},
+		{
+			name:     "the accepted audit-gate build wrapped over a continuation",
+			workflow: mutate(t, acceptedWorkflow, auditGateBuild, auditGateBuildWrapped),
+			wantIn:   "audit-gate",
+		},
+		// A line whose trimmed text starts with # still runs a command
+		// substitution inside a multi-line double-quoted string, so comment
+		// lines are counted too (issue #1063, review round 3).
+		{
+			name:     "a second audit-gate build on a # line inside a double-quoted string",
+			workflow: mutate(t, acceptedWorkflow, auditGateBuild, auditGateBuild+auditGateBuildCommented),
 			wantIn:   "audit-gate",
 		},
 

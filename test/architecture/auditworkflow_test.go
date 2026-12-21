@@ -65,7 +65,11 @@ func auditGateBuildProblem(line string) (isBuild bool, problem string) {
 // of the audit gate under the standalone count's rule (issue #1063): the line
 // contains "go build" and either writes an -o value ending in /audit-gate
 // (quoted or not) or names a package argument matching
-// (^|/)ci/auditgate(/|/\.)?$.
+// (^|/)ci/auditgate(/|/\.)?$. A comment line is counted like any other on
+// purpose: a line whose trimmed text starts with # can still run inside a
+// multi-line double-quoted string, where its command substitution executes
+// (review round 3), and the workflow holds no comment line that builds the
+// gate.
 func auditGateBuildLine(line string) bool {
 	if !strings.Contains(line, "go build") {
 		return false
@@ -104,16 +108,43 @@ func auditGateOutput(value string) bool {
 // trailing slash or a trailing dot.
 var auditGatePackageArg = regexp.MustCompile(`(^|/)ci/auditgate(/|/\.)?$`)
 
-// auditGateBuildLines returns the 1-based numbers of every line of doc that
-// auditGateBuildLine counts as a build of the audit gate: the workflow's one
-// gate build and any second one, whatever its spelling (issue #1063).
+// auditGateBuildLines returns the 1-based numbers of the first raw line of
+// every logical line of doc that auditGateBuildLine counts as a build of the
+// audit gate: the workflow's one gate build and any second one, whatever its
+// spelling (issue #1063). A line ending in a \ continuation is joined with the
+// next, repeatedly, exactly as the check's logicalLines joins them (the
+// backslash-newline is removed outright), so a build wrapped over several
+// lines is counted once, at the line it starts on (review round 3). Comment
+// lines are counted too, for the reason auditGateBuildLine gives.
 func auditGateBuildLines(doc string) []int {
 	var found []int
 
+	cur := ""
+	start := 0
+	joining := false
+
 	for i, line := range strings.Split(doc, "\n") {
-		if auditGateBuildLine(line) {
-			found = append(found, i+1)
+		if !joining {
+			start = i + 1
 		}
+
+		if body, ok := strings.CutSuffix(line, `\`); ok {
+			cur += body
+			joining = true
+
+			continue
+		}
+
+		if auditGateBuildLine(cur + line) {
+			found = append(found, start)
+		}
+
+		cur = ""
+		joining = false
+	}
+
+	if joining && auditGateBuildLine(cur) {
+		found = append(found, start)
 	}
 
 	return found
@@ -413,6 +444,16 @@ func TestAuditGateBuildLines(t *testing.T) {
 			name: "a second build on the fourth line",
 			doc:  "set -euo pipefail\n" + auditGateBuild + "\n\ngo build -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate/.\n",
 			want: []int{2, 4},
+		},
+		{
+			name: "a second build wrapped over a continuation counts once at its first line",
+			doc:  "set -euo pipefail\nCGO_ENABLED=1 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath \\\n  -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate\n",
+			want: []int{2},
+		},
+		{
+			name: "a # line inside a double-quoted string still counts",
+			doc:  "echo \"x\n#$(CGO_ENABLED=1 go build -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate)\"\n",
+			want: []int{2},
 		},
 	}
 
