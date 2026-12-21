@@ -3874,20 +3874,24 @@ var auditSudoArgOptions = []string{"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t
 // the hardening step, that launches a background process or could hide one
 // (issue #1071 parts 3a and round 2, ADR 0040). A process such a step starts
 // as root would outlive the removal of the runner user's sudo rule and reach
-// the model session's run; the steps need none. It refuses:
+// the model session's run; the steps need none. It is the second layer: in
+// the eight such steps not pinned line by line, the command allow list is
+// the primary rule. It refuses:
 //   - an & that ends a command;
-//   - the launchers nohup, setsid, disown, coproc, systemd-run,
-//     start-stop-daemon, screen and tmux, by any word of the line or a path
-//     ending in it, read also with the line's quotes and backslashes taken
-//     out (n'ohup', \nohup); at, batch and daemon as a command word; and
-//     sudo -b and sudo --background;
-//   - the shell wrappers sh -c, bash -c, eval, source and ., refused outright
-//     in sudo-capable steps, since their argument is a command this rule
-//     cannot read;
+//   - the words nohup, setsid, disown, coproc, systemd-run,
+//     start-stop-daemon, screen and tmux anywhere on the line, or as a path
+//     ending in them, read also with the line's quotes and backslashes taken
+//     out (n'ohup', \nohup), so a launcher word in single quotes is refused
+//     too, failing closed, as echo 'nohup' is;
+//   - the command words at, batch, daemon, eval, source and ., and a shell's
+//     -c (sh -c, bash -c), since their argument is a command this rule cannot
+//     read;
+//   - the sudo options -b and --background;
 //   - a line that ends with a quote still open, since the command would go on
 //     on a line read without that quote.
 //
-// Single-quoted text and $'...' hold no command. Arithmetic, (( ... )) and
+// Single-quoted text and $'...' hold no command, but for the launcher words
+// above. Arithmetic, (( ... )) and
 // $(( ... )), is skipped only when it is pure arithmetic, so its & is a
 // bitwise and; &&, a redirection's >&, <& and &>, and |& are no background
 // launch. Double-quoted text is read as code, so echo "a & b", echo nohup and
@@ -4275,8 +4279,12 @@ const (
 	// value from the hardening step's environment, so a replacement made by
 	// root before the hardening step can print the recorded digest; and root
 	// has other ways to persist (a setuid binary, a systemd unit, cron). The
-	// guarantee against those is that every step before the hardening step is
-	// pinned line by line and reviewed.
+	// guarantee against those rests on these together, not on whole-step
+	// pins: four pre-hardening steps (the wrapper build, the checks' decrypt,
+	// the immutable tree and the record) and the hardening step are pinned
+	// line by line; the other eight are held by their required commands, the
+	// closed step list, the command allow list, the absolute-command rule,
+	// the background rule and review.
 	auditDigestTools        = `$(/usr/bin/sha256sum /usr/bin/sha256sum /usr/bin/cut | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)`
 	auditDigestToolsAssign  = `digest_tools_sha256="` + auditDigestTools + `"`
 	auditDigestToolsRecord  = `echo "digest-tools-sha256=${digest_tools_sha256}" >> "${GITHUB_OUTPUT}"`

@@ -278,16 +278,29 @@ Arrows are imports. They point inwards only:
   check is a tripwire against an accidental or naive replacement (a package's postinst, for example), not
   proof of integrity after a root compromise: the fresh digest is computed by the tools it checks, which
   can see the recorded value, so a replacement made by root before the hardening step can print it, and
-  root has other ways to persist (a setuid binary, a systemd unit, cron). The guarantee is that the steps
-  before the hardening step are pinned line by line and reviewed. Every command the model job runs under
+  root has other ways to persist (a setuid binary, a systemd unit, cron). The guarantee rests on these
+  together, not on whole-step pins: four pre-hardening steps (the wrapper build, the checks' decrypt, the
+  immutable tree and the record) and the hardening step are pinned line by line; the other eight are held
+  by their required commands, the closed step list, the command allow list, the absolute-command rule,
+  the background rule and review. Every command the model job runs under
   `sudo` is spelt by its path (`/usr/bin/...`, `/usr/sbin/apparmor_parser`), and so are `sudo`, `install`,
   `chmod`, `id` and `grep`; its other commands (`curl`, `mkdir`, `find`, `jq`, ...) stay PATH-resolved.
-  Before the hardening step, no line of the model job starts a background process or hides one: an `&`
-  that ends a command, `nohup`, `setsid`, `disown`, `coproc`, `sudo -b` or `--background`, `systemd-run`,
-  `start-stop-daemon`, `at`, `batch`, `screen`, `tmux` and `daemon` are refused, the shell wrappers
-  `sh -c`, `bash -c`, `eval`, `source` and `.` are refused outright in sudo-capable steps, and so is a
-  line that ends with a quote still open; the hardening step's own lines before
-  `rm /etc/sudoers.d/runner` are pinned line by line instead. The build step fails unless the `go` it runs
+  The eight sudo-capable model-job steps not pinned line by line (Fetch, Download the Go modules, Read
+  the Claude Code pin, Install the pinned tools, Load the AppArmor profile, Check the GNU coreutils, List
+  the run's artifacts and download the checks' ciphertext, and Copy the checkout) may run only the
+  command words on a short allow list of the commands they run today, the primary rule there, which fails
+  closed: leading redirections and assignments are skipped and continuation lines joined first; a
+  command word that is a variable, quoted or escaped is refused; shells and interpreters (`sh`, `bash`,
+  `dash`, `python3`, `perl`, ...), wrappers that run their argument (`env`, `timeout`, `nice`, `xargs`,
+  `exec`, `command`, `builtin`), `trap` and `find -exec` are not on it; after `/usr/bin/sudo` only `-n`
+  is allowed and the command must be an absolute path on the sudo allow list; arithmetic is skipped only
+  when it is pure, with no backtick. As a second layer, no line of the model job before the hardening
+  step starts a background process or hides one: an `&` that ends a command; the words `nohup`,
+  `setsid`, `disown`, `coproc`, `systemd-run`, `start-stop-daemon`, `screen` and `tmux` anywhere on the
+  line or as a path ending in them (in single quotes too, failing closed, as `echo 'nohup'` is); the
+  command words `at`, `batch`, `daemon`, `eval`, `source` and `.`, and a shell's `-c`; the sudo options
+  `-b` and `--background`; and a line that ends with a quote still open. The hardening step's own lines
+  before `rm /etc/sudoers.d/runner` are pinned line by line instead. The build step fails unless the `go` it runs
   is `go.mod`'s (issue #1071). As defence in depth,
   every model-job line that names `/srv/audit/bin` must be, in that step, one of its five lines (the
   directory, the two installs, the `chmod`, the digest's assignment) or, in the hardening step, its

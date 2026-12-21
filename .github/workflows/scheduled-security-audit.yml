@@ -1705,7 +1705,10 @@ jobs:
       # is a tripwire against an accidental or naive replacement, such as a package's postinst, not proof
       # of integrity after a root compromise: the tools it checks compute the fresh digest and can see the
       # recorded one, and root has other ways to persist (a setuid binary, a systemd unit, cron). The
-      # guarantee is that every step before the hardening step is pinned line by line and reviewed.
+      # guarantee rests on these together, not on whole-step pins: four pre-hardening steps (the wrapper
+      # build, the checks' decrypt, the immutable tree and the record) and the hardening step are pinned
+      # line by line; the other eight are held by their required commands, the closed step list, the
+      # command allow list, the absolute-command rule, the background rule and review.
       - name: Fetch the audited commit
         id: fetch
         timeout-minutes: 5

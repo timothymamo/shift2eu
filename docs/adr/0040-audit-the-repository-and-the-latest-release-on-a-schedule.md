@@ -7131,18 +7131,40 @@ outlived the step.
     postinst, for example), not proof of integrity after a root compromise. The hardening step recomputes
     the digest with the tools it checks, and those tools can see the recorded value, so a replacement
     made by root before the hardening step can print the recorded digest. Root also has other ways to
-    persist: a setuid binary, a systemd unit, cron. The guarantee is that the steps before the hardening
-    step are pinned line by line and reviewed.
+    persist: a setuid binary, a systemd unit, cron. The guarantee rests on these together, not on
+    whole-step pins: four pre-hardening steps (the wrapper build, the checks' decrypt, the immutable tree
+    and the record) and the hardening step are pinned line by line; the other eight are held by their
+    required commands, the closed step list, the command allow list, the absolute-command rule, the
+    background rule and review.
   - The tools are the ones the pinned install put in place. Both scripts, the fetch step's `id:` and the hardening step's three `env:`
     names are pinned exactly. The tools-directory allow list admits the tools digest's assignment only
     in those two steps.
-- **No background process.** Every model-job line before the hardening step's first line is refused
-  if it starts a background process or could hide one:
+- **A command allow list.** The eight model-job steps that run while sudo still works but are not
+  pinned line by line (Fetch, Download the Go modules, Read the Claude Code pin, Install the pinned
+  tools, Load the AppArmor profile, Check the GNU coreutils, List the run's artifacts and download the
+  checks' ciphertext, and Copy the checkout) may run only the command words on a short allow list of
+  the commands they run today. It is the primary rule there, and it fails closed:
+  - leading redirections and assignments are skipped, and continuation lines are joined before the
+    check;
+  - a command word that is a variable, quoted or escaped is refused;
+  - shells and interpreters (`sh`, `bash`, `dash`, `python3`, `perl` and others), wrappers that run
+    their argument (`env`, `timeout`, `nice`, `xargs`, `exec`, `command`, `builtin`), `trap` and
+    `find -exec` are not on the list;
+  - after `/usr/bin/sudo` the only option allowed is `-n`, and the command must be an absolute path on
+    the sudo allow list;
+  - arithmetic is skipped only when it is pure, with no backtick.
+
+  The four other pre-hardening steps (the wrapper build, the checks' decrypt, the immutable tree and the
+  record) and the hardening step are pinned line by line instead.
+- **No background process.** The second layer: every model-job line before the hardening step's first
+  line is refused if it starts a background process or could hide one:
   - an `&` that ends a command;
-  - `nohup`, `setsid`, `disown`, `coproc`, `sudo -b` and `sudo --background`, `systemd-run`,
-    `start-stop-daemon`, `at`, `batch`, `screen`, `tmux` and `daemon`, as a word or a path ending in it;
-  - the shell wrappers `sh -c`, `bash -c`, `eval`, `source` and `.`, refused outright in sudo-capable
-    steps, since their argument is a command the rule cannot read;
+  - the words `nohup`, `setsid`, `disown`, `coproc`, `systemd-run`, `start-stop-daemon`, `screen` and
+    `tmux` anywhere on the line, or as a path ending in them; a launcher word in single quotes is
+    refused too, failing closed, as `echo 'nohup'` is;
+  - the command words `at`, `batch`, `daemon`, `eval`, `source` and `.`, and a shell's `-c`, since its
+    argument is a command the rule cannot read;
+  - the sudo options `-b` and `--background`;
   - a line that ends with a quote still open.
 
   Each message names "background". `&&`, `2>&1`, `>&2`, `&>`, `|&` and an `&` inside single quotes or
