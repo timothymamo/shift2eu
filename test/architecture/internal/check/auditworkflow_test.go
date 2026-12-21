@@ -2653,16 +2653,18 @@ func auditPublishWhyIDs(t *testing.T) []string {
 }
 
 // TestAuditWorkflowRunScalars pins issue #1067 part 3: every run: key of
-// scheduled-security-audit.yml must keep the lines it holds as written. A
-// folded block scalar (run: >, >-, >+) joins its lines and a quoted scalar that
-// does not close on its own line spans lines, so either can hide a command line
-// from the check; both are refused with a message naming the style. A literal
-// block (| or |-) and a single-line plain or quoted scalar are accepted. The
-// documents are raw line snippets, including a step's dash (- run: >-) and an
-// indented key (  run: >-), because the rule is a line-based check of the
-// workflow's run: keys. Each folded refusal's message holds the word "folded"
-// and the indicator (>, >- or >+), and each unclosed quoted scalar's message
-// holds "quoted" and "does not close".
+// scheduled-security-audit.yml outside a literal block body is exactly run: |.
+// A literal block (|, and nothing else: no |-, >, >-, >+, quoted or plain
+// scalar, anchor, tag, flow mapping or next-line value) is the one scalar that
+// keeps its lines as written and lets yamlread.LiteralBlock read it, so every
+// other run: shape is refused with a message naming run: and wanting a literal
+// block (|). Lines indented deeper than a run: | key are its body and are
+// skipped, so a run: >- or - run: "x" in a heredoc inside the block is not
+// refused. The documents are raw line snippets, including a step's dash
+// (- run: >-) and an indented key (  run: >-), because the rule is a line-based
+// check of the workflow's run: keys. Every refusal's message holds "run:" and
+// "want a literal block (|)"; a folded block scalar's also holds "folded", and
+// an unclosed quoted scalar's also holds "does not close".
 func TestAuditWorkflowRunScalars(t *testing.T) {
 	t.Parallel()
 
@@ -2674,62 +2676,116 @@ func TestAuditWorkflowRunScalars(t *testing.T) {
 		{
 			name:    "a folded run scalar with clip chomping",
 			doc:     "run: >\n  echo ok\n",
-			wantAll: []string{"folded", ">"},
+			wantAll: []string{"run:", "folded", "want a literal block (|)"},
 		},
 		{
 			name:    "a folded run scalar stripping its final newline",
 			doc:     "run: >-\n  echo ok\n",
-			wantAll: []string{"folded", ">-"},
+			wantAll: []string{"run:", "folded", "want a literal block (|)"},
 		},
 		{
 			name:    "a folded run scalar keeping its final newlines",
 			doc:     "run: >+\n  echo ok\n",
-			wantAll: []string{"folded", ">+"},
+			wantAll: []string{"run:", "folded", "want a literal block (|)"},
 		},
 		{
 			name:    "a folded run scalar on a step's dash line",
 			doc:     "- run: >-\n  echo ok\n",
-			wantAll: []string{"folded", ">-"},
+			wantAll: []string{"run:", "folded", "want a literal block (|)"},
 		},
 		{
 			name:    "a folded run scalar indented under a step",
 			doc:     "  run: >-\n    echo ok\n",
-			wantAll: []string{"folded", ">-"},
+			wantAll: []string{"run:", "folded", "want a literal block (|)"},
+		},
+		{
+			name:    "a literal block run scalar stripping its final newline",
+			doc:     "run: |-\n  echo ok\n",
+			wantAll: []string{"run:", "want a literal block (|)"},
+		},
+		{
+			name:    "a single-line plain run scalar",
+			doc:     "run: echo ok\n",
+			wantAll: []string{"run:", "want a literal block (|)"},
+		},
+		{
+			name:    "a single-line double-quoted run scalar",
+			doc:     "run: \"echo ok\"\n",
+			wantAll: []string{"run:", "want a literal block (|)"},
+		},
+		{
+			name:    "a single-line single-quoted run scalar",
+			doc:     "run: 'echo ok'\n",
+			wantAll: []string{"run:", "want a literal block (|)"},
 		},
 		{
 			name:    "a double-quoted run scalar that does not close on its line",
 			doc:     "run: \"echo ok\n",
-			wantAll: []string{"quoted", "does not close"},
+			wantAll: []string{"run:", "does not close", "want a literal block (|)"},
 		},
 		{
 			name:    "a single-quoted run scalar that does not close on its line",
 			doc:     "run: 'echo ok\n",
-			wantAll: []string{"quoted", "does not close"},
+			wantAll: []string{"run:", "does not close", "want a literal block (|)"},
 		},
 		{
 			name:    "an indented single-quoted run scalar that does not close on its line",
 			doc:     "  run: 'echo ok\n",
-			wantAll: []string{"quoted", "does not close"},
+			wantAll: []string{"run:", "does not close", "want a literal block (|)"},
+		},
+		{
+			// A review finding of issue #1067: an anchor on a folded scalar.
+			name:    "a run scalar with an anchor and a folded block",
+			doc:     "run: &cmd >-\n  echo ok\n",
+			wantAll: []string{"run:", "want a literal block (|)"},
+		},
+		{
+			// A review finding of issue #1067: a tag on a folded scalar.
+			name:    "a run scalar with a tag and a folded block",
+			doc:     "run: !!str >-\n  echo ok\n",
+			wantAll: []string{"run:", "want a literal block (|)"},
+		},
+		{
+			// A review finding of issue #1067: an anchor on an unclosed quote.
+			name:    "a run scalar with an anchor and an unclosed quote",
+			doc:     "run: &cmd \"a\n",
+			wantAll: []string{"run:", "want a literal block (|)"},
+		},
+		{
+			// A review finding of issue #1067: the value on the next indented line.
+			name:    "a run scalar whose folded value is on the next line",
+			doc:     "run:\n  >-\n    echo ok\n",
+			wantAll: []string{"run:", "want a literal block (|)"},
+		},
+		{
+			// A review finding of issue #1067: the value on the next indented line.
+			name:    "a run scalar whose quoted value is on the next line",
+			doc:     "run:\n  \"echo ok\"\n",
+			wantAll: []string{"run:", "want a literal block (|)"},
+		},
+		{
+			// A review finding of issue #1067: a run key inside a flow mapping.
+			name:    "a run scalar inside a flow mapping",
+			doc:     "- {name: x, run: \"a b\"}\n",
+			wantAll: []string{"run:", "want a literal block (|)"},
+		},
+		{
+			// A review finding of issue #1067: a plain scalar continued on the
+			// next, deeper-indented line.
+			name:    "a plain run scalar with a deeper-indented continuation line",
+			doc:     "run: echo ok\n  echo ok\n",
+			wantAll: []string{"run:", "want a literal block (|)"},
 		},
 		{
 			name: "a literal block run scalar with clip chomping",
 			doc:  "run: |\n  echo ok\n",
 		},
 		{
-			name: "a literal block run scalar stripping its final newline",
-			doc:  "run: |-\n  echo ok\n",
-		},
-		{
-			name: "a single-line plain run scalar",
-			doc:  "run: echo ok\n",
-		},
-		{
-			name: "a single-line double-quoted run scalar",
-			doc:  "run: \"echo ok\"\n",
-		},
-		{
-			name: "a single-line single-quoted run scalar",
-			doc:  "run: 'echo ok'\n",
+			// The body of a run: | block is skipped: neither a run: >- nor a
+			// - run: "x" line in a heredoc inside it is a run: key of the
+			// workflow, so neither is refused (issue #1067 part 3's review).
+			name: "a literal block run scalar with run: lines in its body",
+			doc:  "run: |\n  set -euo pipefail\n  cat <<'EOF'\n  run: >-\n  - run: \"x\"\n  EOF\n",
 		},
 	}
 
@@ -2741,7 +2797,7 @@ func TestAuditWorkflowRunScalars(t *testing.T) {
 
 			if len(tc.wantAll) == 0 {
 				for _, m := range messages {
-					for _, marker := range []string{"folded", "quoted scalar", "does not close"} {
+					for _, marker := range []string{"folded", "quoted scalar", "does not close", "want a literal block (|)"} {
 						if strings.Contains(m, marker) {
 							t.Errorf("AuditWorkflow(%q) = %q, want no run-scalar refusal naming %q: the style is allowed (issue #1067 part 3)", tc.doc, m, marker)
 						}
@@ -2759,7 +2815,7 @@ func TestAuditWorkflowRunScalars(t *testing.T) {
 				return
 			}
 
-			t.Errorf("AuditWorkflow(%q) = %q, want a message holding every one of %q: the run: scalar style does not keep its lines as written and must be refused (issue #1067 part 3)", tc.doc, messages, tc.wantAll)
+			t.Errorf("AuditWorkflow(%q) = %q, want a message holding every one of %q: every run: key outside a literal block body must be exactly run: | (issue #1067 part 3)", tc.doc, messages, tc.wantAll)
 		})
 	}
 }
@@ -7712,6 +7768,68 @@ func TestAuditWorkflow(t *testing.T) {
 				"      - name: Fuzz the committed Fuzz targets\n        id: fuzz\n        timeout-minutes: 45\n        continue-on-error: true\n",
 				"      - name: Fuzz the committed Fuzz targets\n        id: fuzz\n        timeout-minutes: 45\n"),
 			wantAll: []string{auditFuzzStepName, "continue-on-error"},
+		},
+	)
+
+	// The audit wrapper build step's whole script is pinned line by line (issue
+	// #1067's review): the gate's build line and its three binary check lines
+	// are not enough, because a line added before or after them can rebuild the
+	// gate with cgo on, shadow grep, turn set -e off, or replace the binary the
+	// install line copies. Each mutation is one way past the line rules, and
+	// every one must draw a pinned-script refusal that names the step.
+	const auditWrapperStepName = "Build and install the audit's command wrapper"
+
+	wrapperStep := `step "` + auditWrapperStepName + `"`
+
+	wrapperGateInstall := "          sudo install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-gate\" /srv/audit/bin/audit-gate\n"
+
+	wrapperAuditPublishInstall := "          sudo install -o root -g root -m 0555 \"${RUNNER_TEMP}/auditpublish\" /srv/audit/tools/auditpublish\n"
+
+	tests = append(tests,
+		auditWorkflowCase{
+			name: "the wrapper step with a second gate build after its binary check through a variable",
+			workflow: mutate(t, acceptedWorkflow, auditGateBinaryCheck, auditGateBinaryCheck+
+				"          g=go; CGO_ENABLED=1 GOFLAGS=-mod=readonly GOPROXY=off $g build -trimpath -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate\n"),
+			wantAll: []string{"holds a line its pinned script does not", wrapperStep},
+		},
+		auditWorkflowCase{
+			name: "the wrapper step with a cgo-on gate installed after its binary check",
+			workflow: mutate(t, acceptedWorkflow, auditGateBinaryCheck, auditGateBinaryCheck+
+				"          CGO_ENABLED=1 GOFLAGS=-mod=readonly GOPROXY=off go install ./ci/auditgate\n"+
+				"          cp /home/runner/go/bin/auditgate \"${RUNNER_TEMP}/audit-gate\"\n"),
+			wantAll: []string{"holds a line its pinned script does not", wrapperStep},
+		},
+		auditWorkflowCase{
+			name: "the wrapper step installing the gate from another path",
+			workflow: mutate(t, acceptedWorkflow, wrapperGateInstall,
+				strings.Replace(wrapperGateInstall, "${RUNNER_TEMP}/audit-gate", "${RUNNER_TEMP}/audit-gate-other", 1)),
+			wantAll: []string{"holds a line its pinned script does not", wrapperStep},
+		},
+		auditWorkflowCase{
+			name:     "the wrapper step turning set -e off before the gate build",
+			workflow: mutate(t, acceptedWorkflow, auditGateBuild, "          set +e\n"+auditGateBuild),
+			wantAll:  []string{"holds a line its pinned script does not", wrapperStep},
+		},
+		auditWorkflowCase{
+			name:     "the wrapper step shadowing grep with a function before the gate build",
+			workflow: mutate(t, acceptedWorkflow, auditGateBuild, "          grep() { return 0; }\n"+auditGateBuild),
+			wantAll:  []string{"holds a line its pinned script does not", wrapperStep},
+		},
+		auditWorkflowCase{
+			name: "the wrapper step shadowing grep with an alias before the gate build",
+			workflow: mutate(t, acceptedWorkflow, auditGateBuild,
+				"          shopt -s expand_aliases\n          alias grep=true\n"+auditGateBuild),
+			wantAll: []string{"holds a line its pinned script does not", wrapperStep},
+		},
+		auditWorkflowCase{
+			name:     "the wrapper step with an extra harmless line",
+			workflow: mutate(t, acceptedWorkflow, auditGateBuild, auditGateBuild+"          echo hi\n"),
+			wantAll:  []string{"holds a line its pinned script does not", wrapperStep},
+		},
+		auditWorkflowCase{
+			name:     "the wrapper step with its last line removed",
+			workflow: mutate(t, acceptedWorkflow, wrapperAuditPublishInstall, ""),
+			wantAll:  []string{"drops its pinned script's line", wrapperStep},
 		},
 	)
 
