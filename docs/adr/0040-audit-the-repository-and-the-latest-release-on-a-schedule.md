@@ -7158,14 +7158,38 @@ outlived the step.
   `do` and a `case` pattern's `)`, and inside `$( ... )`, backticks, `${ ... }` and `$(( ... ))`. The
   lists live in `test/architecture/internal/check/auditmodelcommands.go`. The commands
   (`auditModelCommands`): `set`, `echo`, `printf`, `exit`, `true`, `test`, `[`, `go`, `curl`,
-  `sha256sum`, `mkdir`, `tar`, `jq`, `gh`, `unzip`, `ls`, `grep`, `cat`, `/usr/bin/sha256sum`,
+  `sha256sum`, `mkdir`, `tar`, `jq`, `gh`, `unzip`, `ls`, `cat`, `/usr/bin/sha256sum`,
   `/usr/bin/cut`, `/usr/bin/git`, `/usr/bin/grep`, `/usr/bin/id`, `/usr/bin/cp`, `/usr/bin/chmod`,
   `/srv/audit/tools/auditpublish` and `.github/scripts/install-claude-code.sh`, with the reserved words
-  `if`, `then`, `fi`, `for`, `do`, `done`, `case`, `esac`, `{`, `}`, `!` and `[[`. The sudo commands
-  (`auditModelSudoCommands`): `/usr/bin/install`, `/usr/bin/dpkg`, `/usr/sbin/apparmor_parser` and
-  `/usr/bin/true`. `sudo`, `grep` and, under sudo, `install` and `chmod` by name are the check's
-  accepted fixture's spelling; the shipped workflow spells them by path, which the absolute-command test
-  holds. `cat` is the background rule's accepted `|&` pipe's. One command word may hold a `$`:
+  `if`, `then`, `fi`, `for`, `do`, `done`, `case`, `esac`, `{`, `}`, `!` and `[[`. sudo is
+  `/usr/bin/sudo` alone. The sudo commands (`auditModelSudoCommands`): `/usr/bin/install`,
+  `/usr/bin/dpkg`, `/usr/sbin/apparmor_parser` and `/usr/bin/true`, by path alone (round 3b: the bare
+  `sudo`, `grep`, and `install` and `chmod` under sudo are gone, and the accepted fixture is spelt as
+  the shipped workflow is). `cat` is the background rule's accepted `|&` pipe's.
+
+  A listed command that can run a program it is given, read its options from a file or set a variable
+  has its arguments held too (round 3b, `test/architecture/internal/check/auditmodelargs.go`):
+  - `go`: only the subcommands `mod download`, `env`, `version`, `list` and `build`, each with only
+    the options the steps pass (`version -m`; `list -m`, `-f`, `-e`; `build -trimpath`, `-o`; none for
+    `mod download` and `env`, so no `go env -w`). `-exec`, `-toolexec`, `-vettool` and `-overlay` are
+    refused by name anywhere on a go command, as `-flag x`, `-flag=x` or `--flag`;
+  - `tar`: only the short options `-x`, `-z`, `-t`, `-v`, `-f` and `-C`, no long option and no
+    old-style first argument. `--to-command`, `--use-compress-program`, `--checkpoint-action`,
+    `--info-script`, `--new-volume-script`, `--rsh-command` and `--rmt-command` are refused by name, and
+    by any abbreviation GNU tar would expand, in the `=` and separate-value forms; `-I` and `-F` are
+    refused in any short cluster (`-xIf`);
+  - `gh`: only the subcommand `api`, with no option, so no extension, alias or `gh alias set`;
+  - `curl`: `-K` and `--config` (in a short cluster too) are refused on the allow list, besides the
+    download rule's own refusal;
+  - `printf`: no option, so no `printf -v`, which would set a variable such as `PATH`;
+  - an argument of `go`, `tar` or `gh` (or `printf`'s first) that an expansion starts could expand to
+    an option, so it is refused unless it is an option's value or starts with an upper-case variable
+    (`"${RUNNER_TEMP}/..."`), which the step cannot set;
+  - an assignment to an upper-case name, the environment's (`PATH`, `GOFLAGS`, `TAR_OPTIONS`, `CC`,
+    `GOENV`, ...), is allowed only as `GOFLAGS=-mod=readonly`, `GOPROXY=off`, `GOWORK=off` and
+    `CGO_ENABLED=0` exactly, so `GOFLAGS=-toolexec=x go build` cannot reach past the go list.
+
+  One command word may hold a `$`:
   `"/usr/bin/${tool}"`, in Check the GNU coreutils alone, whose one `for tool in` loop runs over plain
   names and which names `tool` nowhere else but as `${tool}`.
 

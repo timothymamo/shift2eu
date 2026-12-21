@@ -293,9 +293,18 @@ Arrows are imports. They point inwards only:
   command word that is a variable, quoted or escaped is refused; shells and interpreters (`sh`, `bash`,
   `dash`, `python3`, `perl`, ...), wrappers that run their argument (`env`, `timeout`, `nice`, `xargs`,
   `exec`, `command`, `builtin`), `trap` and `find -exec` are not on it; after `/usr/bin/sudo` only `-n`
-  is allowed and the command must be an absolute path on the sudo allow list; arithmetic is skipped only
-  when it is pure, with no backtick. The lists, `auditModelCommands` and `auditModelSudoCommands`, live
-  in `test/architecture/internal/check/auditmodelcommands.go`, and ADR 0040 spells them out; the one
+  is allowed and the command must be an absolute path on the sudo allow list (sudo, grep, install and
+  chmod by path alone); arithmetic is skipped only when it is pure, with no backtick. Arguments are held
+  too: `go` to `mod download`, `env`, `version`, `list` and `build` with the options the steps pass, and
+  never `-exec`, `-toolexec`, `-vettool` or `-overlay`; `tar` to `-x`, `-z`, `-t`, `-v`, `-f` and `-C`,
+  never `--to-command`, `--use-compress-program`, `--checkpoint-action`, `--info-script`,
+  `--new-volume-script`, `--rsh-command`, `--rmt-command` (or an abbreviation), `-I` or `-F`; `gh` to
+  `api` with no option; `curl` never `-K` or `--config`; `printf` never an option; an argument an
+  expansion starts only as an option's value or from an upper-case variable; and an upper-case
+  assignment only as `GOFLAGS=-mod=readonly`, `GOPROXY=off`, `GOWORK=off` or `CGO_ENABLED=0`. The lists,
+  `auditModelCommands` and `auditModelSudoCommands` in
+  `test/architecture/internal/check/auditmodelcommands.go` and the argument lists in `auditmodelargs.go`
+  beside it, are spelt out in ADR 0040; the one
   command word that may hold a `$` is `"/usr/bin/${tool}"`, in Check the GNU coreutils alone. As a second layer, no line of the model job before the hardening
   step starts a background process or hides one: an `&` that ends a command; the words `nohup`,
   `setsid`, `disown`, `coproc`, `systemd-run`, `start-stop-daemon`, `screen` and `tmux` anywhere on the

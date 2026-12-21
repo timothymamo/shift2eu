@@ -22,27 +22,20 @@ var (
 	// name or by path exactly as written. No shell, interpreter or wrapper
 	// that runs its argument as a command (eval, source, ., exec, command,
 	// builtin, trap, env, timeout, nice, xargs, find, sh, bash, python3, ...)
-	// is on it. grep and sudo by name are the accepted fixture's spelling,
-	// which TestScheduledSecurityAuditWorkflowModelJobUsesAbsoluteCommands
-	// refuses in the shipped workflow. cat is no step's: the background
-	// rule's accepted |& pipe reads into it.
+	// is on it. sudo and grep are on it by path alone. cat is no step's: the
+	// background rule's accepted |& pipe reads into it. go, tar, gh, curl and
+	// printf have their arguments held too (auditModelArgCommands).
 	auditModelCommands = []string{
 		"set", "echo", "printf", "exit", "true", "test", "[",
-		"go", "curl", "sha256sum", "mkdir", "tar", "jq", "gh", "unzip", "ls", "grep", "cat",
+		"go", "curl", "sha256sum", "mkdir", "tar", "jq", "gh", "unzip", "ls", "cat",
 		"/usr/bin/sha256sum", "/usr/bin/cut", "/usr/bin/git", "/usr/bin/grep",
 		"/usr/bin/id", "/usr/bin/cp", "/usr/bin/chmod",
 		"/srv/audit/tools/auditpublish", ".github/scripts/install-claude-code.sh",
 	}
-	// auditModelSudo are the words that run sudo: its absolute path, and its
-	// name in the accepted fixture.
-	auditModelSudo = []string{"/usr/bin/sudo", "sudo"}
 	// auditModelSudoCommands are the commands sudo may run in the eight
-	// steps, by absolute path; install and chmod by name are the accepted
-	// fixture's spelling (sudo install, sudo chmod), which the absolute-command
-	// test refuses in the shipped workflow.
+	// steps, by absolute path alone.
 	auditModelSudoCommands = []string{
 		"/usr/bin/install", "/usr/bin/dpkg", "/usr/sbin/apparmor_parser", "/usr/bin/true",
-		"install", "chmod",
 	}
 	// auditModelPinnedSteps are the model job's pre-hardening steps pinned
 	// line by line, which the allow list leaves to their pins.
@@ -60,6 +53,8 @@ var (
 const (
 	auditCoreutilsStep = "Check the GNU coreutils"
 	auditCoreutilsWord = `"/usr/bin/${tool}"`
+	// auditModelSudo is the one word that runs sudo: its absolute path.
+	auditModelSudo = "/usr/bin/sudo"
 )
 
 var (
@@ -82,8 +77,10 @@ const auditAllowWhy = "want only the commands on the allow list of the model job
 // are skipped. A command word that holds a quote, a backslash or a $ is
 // refused, but for auditCoreutilsWord in auditCoreutilsStep. After sudo the
 // only option allowed is -n, and the command must be on
-// auditModelSudoCommands. The background rule (modelBackground) stays as the
-// second layer.
+// auditModelSudoCommands. The arguments of go, tar, gh, curl and printf are
+// held to their own lists (auditModelArgCommands), and an assignment to an
+// upper-case name to auditModelAssignments. The background rule
+// (modelBackground) stays as the second layer.
 func (a *auditReader) modelCommands(modelRun map[int]bool, hardeningStart int) {
 	pinned := map[int]bool{}
 
@@ -240,24 +237,44 @@ func (s *commandScan) commands(term byte) {
 
 	state, depth := atCommand, 0
 
+	// cmd is the command being read whose arguments are checked, checked
+	// whole at the operator or end that ends it.
+	var cmd *argCommand
+
 	for {
 		tok := s.next()
 
 		switch tok.kind {
 		case tokEnd:
+			s.checkArgs(cmd)
+
 			return
 		case tokRedir:
 			if target := s.next(); target.kind != tokWord {
 				s.peeked = &target
 			}
 		case tokOp:
+			s.checkArgs(cmd)
+			cmd = nil
+
 			if tok.text == ")" && state != inPattern && depth == 0 && term == ')' {
 				return
 			}
 
 			state, depth = operatorState(tok.text, state, depth)
 		case tokWord:
-			state = s.word(tok, state)
+			if cmd != nil && state == inArgs {
+				cmd.args = append(cmd.args, tok)
+
+				continue
+			}
+
+			next := s.word(tok, state)
+			if _, ok := auditModelArgCommands[tok.text]; ok && state == atCommand && next == inArgs {
+				cmd = &argCommand{word: tok}
+			}
+
+			state = next
 		}
 	}
 }
@@ -324,6 +341,8 @@ func (s *commandScan) word(tok shellToken, state int) int {
 	}
 
 	if auditAssignWord.MatchString(w) {
+		s.assignment(tok)
+
 		return atCommand
 	}
 
@@ -348,7 +367,7 @@ func (s *commandScan) word(tok shellToken, state int) int {
 		return inArgs
 	}
 
-	if slices.Contains(auditModelSudo, w) {
+	if w == auditModelSudo {
 		return inSudo
 	}
 
