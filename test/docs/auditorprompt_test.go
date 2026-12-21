@@ -56,7 +56,7 @@ func TestAuditorPromptReadsSecurityAuditFromMain(t *testing.T) {
 		})
 	}
 
-	if promptLineHolding(prompt, "as they are on main", "never the worktree's copies") == "" {
+	if phraseLineHolding(prompt, "as they are on main", "never the worktree's copies") == "" {
 		t.Errorf("%s: the %s role's prompt holds no line with both %q and %q, so it never tells an auditor to read main's copies of CLAUDE.md and the security-audit skill files and never the worktree's, the change under audit (issue #1066)", deckConfig, auditorRole, "as they are on main", "never the worktree's copies")
 	}
 }
@@ -129,9 +129,9 @@ func TestSecurityAuditProjectReadsFromMain(t *testing.T) {
 	const instructs = "## What instructs you"
 
 	project := readDoc(t, os.DirFS(repoRoot), securityAuditProject)
-	section := sectionUnderHeading(t, project, securityAuditProject, instructs)
+	section := docSection(t, project, securityAuditProject, instructs, "this check cannot read the rules under it (issue #1066)")
 
-	readsMain := []string{"origin/main", "never the worktree's copies", "SKILL.md", "CLAUDE.md", "worktree"}
+	readsMain := []string{"origin/main", "never the worktree's copies", "SKILL.md", "CLAUDE.md", "this file"}
 	if paragraphHolding(section, readsMain...) == "" {
 		t.Errorf("%s: the %q section holds no paragraph with all of %v, so a reader in a worktree is not told to read main's copies of SKILL.md, PROJECT.md and CLAUDE.md and never the worktree's, the change under audit (issue #1066)", securityAuditProject, instructs, readsMain)
 	}
@@ -142,34 +142,13 @@ func TestSecurityAuditProjectReadsFromMain(t *testing.T) {
 	}
 }
 
-// sectionUnderHeading returns the section of doc under the top-level heading: its text from the heading's line to
-// the line of the next top-level heading, or to the document's end. It fails when doc holds no such heading.
-func sectionUnderHeading(t *testing.T, doc, docPath, heading string) string {
-	t.Helper()
-
-	needle := "\n" + heading + "\n"
-
-	start := strings.Index(doc, needle)
-	if start < 0 {
-		t.Fatalf("%s holds no %q heading, so this check cannot read the rules under it (issue #1066)", docPath, heading)
-	}
-
-	start += len(needle)
-
-	if next := strings.Index(doc[start:], "\n## "); next >= 0 {
-		return doc[start : start+next]
-	}
-
-	return doc[start:]
-}
-
 // paragraphHolding returns the first paragraph of text that holds every one of phrases, case-sensitively, or the
 // empty string when no paragraph holds them all. It returns the matching paragraph collapsed to one line: its
 // fields joined by single spaces. Paragraphs are split on "\n\n" only (after normalising "\r\n" to "\n"), so a
 // Markdown paragraph's lines are joined and a phrase the file wraps over lines is still one paragraph (issue #1066).
 func paragraphHolding(text string, phrases ...string) string {
 	for _, paragraph := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n\n") {
-		joined := strings.Join(strings.Fields(paragraph), " ")
+		joined := collapsed(paragraph)
 		if phraseLineHolding(joined, phrases...) != "" {
 			return joined
 		}
