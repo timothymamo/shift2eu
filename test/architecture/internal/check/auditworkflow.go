@@ -3009,17 +3009,43 @@ var auditGatePackageArg = mustCompile(`(^|/)ci/auditgate(/|/\.)?$`)
 // in another spelling (./ci/auditgate/, the module path, another -o order)
 // could rebuild the hook's binary with cgo on before it is installed. A line
 // builds the gate when it runs go build and writes an -o value ending in
-// /audit-gate, quoted or not, or names the gate's package; comment lines are
-// skipped.
+// /audit-gate, quoted or not, or names the gate's package.
+//
+// Builds are counted on logical lines (review round 3): a line ending in a \
+// continuation is joined with the next, repeatedly, as logicalLines joins
+// them, so a build whose go build and -o value sit on different raw lines is
+// still one build, numbered by the raw line it starts on. The accepted build
+// must still be that one raw line, exactly, so a wrapped copy of it is
+// refused. Comment lines are counted on purpose: a line whose trimmed text
+// starts with # can sit inside a multi-line double-quoted string, where a
+// command substitution on it runs, and the workflow holds no comment that
+// builds the gate.
 func (a *auditReader) gateBuilds() {
 	var found []int
 
+	cur, start, joining := "", 0, false
+
 	for i, line := range a.r.raw {
-		if strings.HasPrefix(strings.TrimSpace(line), "#") || !auditGateBuildLine(line) {
+		if !joining {
+			start = i + 1
+		}
+
+		if body, ok := strings.CutSuffix(line, `\`); ok {
+			cur += body
+			joining = true
+
 			continue
 		}
 
-		found = append(found, i+1)
+		if auditGateBuildLine(cur + line) {
+			found = append(found, start)
+		}
+
+		cur, joining = "", false
+	}
+
+	if joining && auditGateBuildLine(cur) {
+		found = append(found, start)
 	}
 
 	if len(found) != 1 {
