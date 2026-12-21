@@ -1494,9 +1494,9 @@ jobs:
         run: |
           set -euo pipefail
           pin=.github/claude-code.yaml
-          version="$(grep -E '^version: [0-9]+\.[0-9]+\.[0-9]+$' "${pin}" || true)"
-          integrity="$(grep -E '^integrity: sha512-[A-Za-z0-9+/]{86}==$' "${pin}" || true)"
-          if [ "$(grep -c '^version:' "${pin}")" != 1 ] || [ "$(grep -c '^integrity:' "${pin}")" != 1 ] ||
+          version="$(/usr/bin/grep -E '^version: [0-9]+\.[0-9]+\.[0-9]+$' "${pin}" || true)"
+          integrity="$(/usr/bin/grep -E '^integrity: sha512-[A-Za-z0-9+/]{86}==$' "${pin}" || true)"
+          if [ "$(/usr/bin/grep -c '^version:' "${pin}")" != 1 ] || [ "$(/usr/bin/grep -c '^integrity:' "${pin}")" != 1 ] ||
             [ -z "${version}" ] || [ -z "${integrity}" ]; then
             echo "::error title=Claude Code pin::${pin} holds no single exact version: line and sha512 integrity: line"
             exit 1
@@ -1566,7 +1566,7 @@ jobs:
         run: |
           set -euo pipefail
           for tool in cat cut head od sha256sum sort tail tr uniq wc; do
-            "/usr/bin/${tool}" --version | grep -q 'GNU coreutils'
+            "/usr/bin/${tool}" --version | /usr/bin/grep -q 'GNU coreutils'
           done
       - name: Build and install the audit's command wrapper
         id: wrapper
@@ -1667,9 +1667,9 @@ jobs:
         timeout-minutes: 10
         run: |
           set -euo pipefail
-          sudo install -d -o root -g root -m 0755 /srv/audit/checkout
+          /usr/bin/sudo /usr/bin/install -d -o "$(/usr/bin/id -u)" -g "$(/usr/bin/id -g)" -m 0755 /srv/audit/checkout
           /usr/bin/cp -a "${GITHUB_WORKSPACE}/." /srv/audit/checkout/
-          sudo chmod -R a-w /srv/audit/checkout
+          /usr/bin/chmod -R a-w /srv/audit/checkout
       # While sudo still works, and before the record step: the upload action's tree and the runner's node
       # directories, the code the upload runs, become root's and read-only, and the directories whose entries
       # name them immutable, so no process of the session can replace a file the verify step let through, and

@@ -940,9 +940,9 @@ const (
 		"        run: |\n" +
 		"          set -euo pipefail\n" +
 		"          pin=.github/claude-code.yaml\n" +
-		"          version=\"$(grep -E '^version: [0-9]+\\.[0-9]+\\.[0-9]+$' \"${pin}\" || true)\"\n" +
-		"          integrity=\"$(grep -E '^integrity: sha512-[A-Za-z0-9+/]{86}==$' \"${pin}\" || true)\"\n" +
-		"          if [ \"$(grep -c '^version:' \"${pin}\")\" != 1 ] || [ \"$(grep -c '^integrity:' \"${pin}\")\" != 1 ] ||\n" +
+		"          version=\"$(/usr/bin/grep -E '^version: [0-9]+\\.[0-9]+\\.[0-9]+$' \"${pin}\" || true)\"\n" +
+		"          integrity=\"$(/usr/bin/grep -E '^integrity: sha512-[A-Za-z0-9+/]{86}==$' \"${pin}\" || true)\"\n" +
+		"          if [ \"$(/usr/bin/grep -c '^version:' \"${pin}\")\" != 1 ] || [ \"$(/usr/bin/grep -c '^integrity:' \"${pin}\")\" != 1 ] ||\n" +
 		"            [ -z \"${version}\" ] || [ -z \"${integrity}\" ]; then\n" +
 		"            echo \"::error title=Claude Code pin::${pin} holds no single exact version: line and sha512 integrity: line\"\n" +
 		"            exit 1\n" +
@@ -3272,8 +3272,8 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name: "the subscription token in a run body",
-			workflow: mutate(t, acceptedWorkflow, "          sudo chmod -R a-w /srv/audit/checkout\n",
-				"          echo \"${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\" > /dev/null\n          sudo chmod -R a-w /srv/audit/checkout\n"),
+			workflow: mutate(t, acceptedWorkflow, "          /usr/bin/chmod -R a-w /srv/audit/checkout\n",
+				"          echo \"${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\" > /dev/null\n          /usr/bin/chmod -R a-w /srv/audit/checkout\n"),
 			wantIn: "CLAUDE_CODE_OAUTH_TOKEN",
 		},
 		{
@@ -3696,7 +3696,7 @@ func TestAuditWorkflow(t *testing.T) {
 		// #614's review, ADR 0040).
 		{
 			name:     "the model job copies a file into its tools' directory",
-			workflow: mutate(t, acceptedWorkflow, auditModelSocat, auditModelSocat+"          sudo cp \"${RUNNER_TEMP}/x\" /srv/audit/tools/age\n"),
+			workflow: mutate(t, acceptedWorkflow, auditModelSocat, auditModelSocat+"          /usr/bin/cp \"${RUNNER_TEMP}/x\" /srv/audit/tools/age\n"),
 			wantIn:   "writes into /srv/audit/tools",
 		},
 		{
@@ -3706,7 +3706,7 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "the model job changes a tool's mode in its tools' directory",
-			workflow: mutate(t, acceptedWorkflow, auditModelSocat, auditModelSocat+"          sudo chmod 0755 /srv/audit/tools/auditrun\n"),
+			workflow: mutate(t, acceptedWorkflow, auditModelSocat, auditModelSocat+"          /usr/bin/sudo /usr/bin/chmod 0755 /srv/audit/tools/auditrun\n"),
 			wantIn:   "writes into /srv/audit/tools",
 		},
 		// The sources are pinned too: age comes from the checksummed tarball's
@@ -3738,7 +3738,7 @@ func TestAuditWorkflow(t *testing.T) {
 			workflow: mutate(t, acceptedWorkflow,
 				"          id=\"$(jq -er '.[] | select(.name == \"checks-result\") | .id' \"${artifact}\")\"\n",
 				"          id=\"$(jq -er '.[] | select(.name == \"checks-result\") | .id' \"${artifact}\")\"\n"+
-					"          sudo install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-gate-bad\" /srv/audit/bin/audit-gate\n"),
+					"          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-gate-bad\" /srv/audit/bin/audit-gate\n"),
 			wantIn: "/srv/audit/bin",
 		},
 		{
@@ -3746,7 +3746,7 @@ func TestAuditWorkflow(t *testing.T) {
 			workflow: mutate(t, acceptedWorkflow,
 				"          id=\"$(jq -er '.[] | select(.name == \"checks-result\") | .id' \"${artifact}\")\"\n",
 				"          id=\"$(jq -er '.[] | select(.name == \"checks-result\") | .id' \"${artifact}\")\"\n"+
-					"          sudo install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-exec-bad\" /srv/audit/bin/audit-exec\n"),
+					"          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-exec-bad\" /srv/audit/bin/audit-exec\n"),
 			wantIn: "/srv/audit/bin",
 		},
 		{
@@ -3754,7 +3754,7 @@ func TestAuditWorkflow(t *testing.T) {
 			workflow: mutate(t, acceptedWorkflow,
 				"          /usr/bin/cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n",
 				"          /usr/bin/cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n"+
-					"          sudo install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-gate-bad\" /srv/audit/bin/audit-gate\n"),
+					"          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-gate-bad\" /srv/audit/bin/audit-gate\n"),
 			wantIn: "/srv/audit/bin",
 		},
 		{
@@ -3762,33 +3762,33 @@ func TestAuditWorkflow(t *testing.T) {
 			workflow: mutate(t, acceptedWorkflow,
 				"          /usr/bin/cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n",
 				"          /usr/bin/cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n"+
-					"          sudo install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-exec-bad\" /srv/audit/bin/audit-exec\n"),
+					"          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-exec-bad\" /srv/audit/bin/audit-exec\n"),
 			wantIn: "/srv/audit/bin",
 		},
 		{
 			name: "the model job's hardening step installing the audit gate again",
 			workflow: mutate(t, acceptedWorkflow,
 				auditSudoRuleRemoval,
-				auditSudoRuleRemoval+"          sudo install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-gate-bad\" /srv/audit/bin/audit-gate\n"),
+				auditSudoRuleRemoval+"          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-gate-bad\" /srv/audit/bin/audit-gate\n"),
 			wantIn: "/srv/audit/bin",
 		},
 		{
 			name: "the model job's hardening step installing the wrapper again",
 			workflow: mutate(t, acceptedWorkflow,
 				auditSudoRuleRemoval,
-				auditSudoRuleRemoval+"          sudo install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-exec-bad\" /srv/audit/bin/audit-exec\n"),
+				auditSudoRuleRemoval+"          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-exec-bad\" /srv/audit/bin/audit-exec\n"),
 			wantIn: "/srv/audit/bin",
 		},
 		{
 			name: "the model job's install step copying over the audit gate",
 			workflow: mutate(t, acceptedWorkflow, auditModelSocat,
-				auditModelSocat+"          sudo cp \"${RUNNER_TEMP}/audit-gate-bad\" /srv/audit/bin/audit-gate\n"),
+				auditModelSocat+"          /usr/bin/cp \"${RUNNER_TEMP}/audit-gate-bad\" /srv/audit/bin/audit-gate\n"),
 			wantIn: "/srv/audit/bin",
 		},
 		{
 			name: "the model job's install step moving over the audit gate",
 			workflow: mutate(t, acceptedWorkflow, auditModelSocat,
-				auditModelSocat+"          sudo mv \"${RUNNER_TEMP}/audit-gate-bad\" /srv/audit/bin/audit-gate\n"),
+				auditModelSocat+"          /usr/bin/mv \"${RUNNER_TEMP}/audit-gate-bad\" /srv/audit/bin/audit-gate\n"),
 			wantIn: "/srv/audit/bin",
 		},
 		// The allow list is scoped to the pinned wrapper build step: the exact
@@ -3825,7 +3825,7 @@ func TestAuditWorkflow(t *testing.T) {
 			workflow: mutate(t, acceptedWorkflow,
 				"          /usr/bin/cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n",
 				"          /usr/bin/cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n"+
-					"          sudo chmod 0555 /srv/audit/bin\n"),
+					"          /usr/bin/sudo /usr/bin/chmod 0555 /srv/audit/bin\n"),
 			wantIn: "/srv/audit/bin",
 		},
 		{
@@ -8878,6 +8878,29 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 		{name: "a trailing continuation in nohup", lines: []string{`no\`, `hup sleep 1`}},
 		{name: "a trailing continuation in at", lines: []string{`a\`, `t now`}},
 		{name: "a backtick inside arithmetic", lines: []string{"x=$(( `sleep 1 &` + 1 ))"}},
+		{name: "bare sudo true", lines: []string{"sudo true"}},
+		{name: "a bare install under absolute sudo", lines: []string{"/usr/bin/sudo install x y"}},
+		{name: "a bare chmod under absolute sudo", lines: []string{"/usr/bin/sudo chmod 0 x"}},
+		{name: "a bare grep command word", lines: []string{"grep x f"}},
+		{name: "go run", lines: []string{"go run ./x"}},
+		{name: "go generate", lines: []string{"go generate ./..."}},
+		{name: "go tool", lines: []string{"go tool x"}},
+		{name: "go vet with -vettool", lines: []string{"go vet -vettool=x ./..."}},
+		{name: "go test with -exec", lines: []string{"go test -exec x ./..."}},
+		{name: "go build with -toolexec", lines: []string{"go build -toolexec x ./..."}},
+		{name: "go build with -overlay", lines: []string{"go build -overlay=x ./..."}},
+		{name: "tar with --to-command", lines: []string{"tar --to-command=x -xf f"}},
+		{name: "tar with -I", lines: []string{"tar -I x -xf f"}},
+		{name: "tar with --use-compress-program", lines: []string{"tar --use-compress-program=x -xf f"}},
+		{name: "tar with --checkpoint-action=exec", lines: []string{"tar --checkpoint-action=exec=x -xf f"}},
+		{name: "tar with --info-script", lines: []string{"tar --info-script=x -xf f"}},
+		{name: "tar with -F", lines: []string{"tar -F x -xf f"}},
+		{name: "tar with --new-volume-script", lines: []string{"tar --new-volume-script=x -xf f"}},
+		{name: "gh extension install", lines: []string{"gh extension install x"}},
+		{name: "gh extension subcommand", lines: []string{"gh x-ext"}},
+		{name: "gh alias set with a shell alias", lines: []string{"gh alias set a '!sh'"}},
+		{name: "curl with -K", lines: []string{"curl -K x"}},
+		{name: "curl with --config", lines: []string{"curl --config x"}},
 	}
 
 	for _, tc := range refused {
@@ -8914,6 +8937,18 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 		{name: "pure arithmetic with a bitwise and", lines: []string{`x=$(( 1 & 2 ))`}},
 		{name: "a 2>&1 redirection", lines: []string{`echo ok 2>&1`}},
 		{name: "a &> redirection", lines: []string{`echo ok &> /dev/null`}},
+		{name: "go mod download", lines: []string{`go mod download`}},
+		{name: "go env in a command substitution", lines: []string{`goroot="$(GOFLAGS=-mod=readonly GOPROXY=off go env GOROOT)"`}},
+		{name: "go version", lines: []string{`go_version="$(GOFLAGS=-mod=readonly GOPROXY=off go version)"`}},
+		{name: "go list", lines: []string{`gomod_go="$(GOWORK=off GOFLAGS=-mod=readonly GOPROXY=off go list -m -f '{{.GoVersion}}')" || gomod_go=""`}},
+		{name: "go build audit-exec", lines: []string{`GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-exec" ./ci/auditexec`}},
+		{name: "go version -m", lines: []string{`GOFLAGS=-mod=readonly GOPROXY=off go version -m "${RUNNER_TEMP}/audit-gate" > "${RUNNER_TEMP}/audit-gate.version"`}},
+		{name: "go build auditrun", lines: []string{`GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/auditrun" ./ci/auditrun`}},
+		{name: "go build auditpublish", lines: []string{`GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/auditpublish" ./ci/auditpublish`}},
+		{name: "tar unpacking age", lines: []string{`tar -C "${dl}" -xzf "${dl}/age.tar.gz" age/age`}},
+		{name: "tar listing the checks' types", lines: []string{`tar -tvf "${RUNNER_TEMP}/checks.tar" > "${RUNNER_TEMP}/checks.types"`}},
+		{name: "tar listing the checks' names", lines: []string{`tar -tf "${RUNNER_TEMP}/checks.tar" > "${RUNNER_TEMP}/checks.names"`}},
+		{name: "gh api", lines: []string{`gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip" > "${RUNNER_TEMP}/checks-result.zip"`}},
 	}
 
 	for _, tc := range acceptedLines {
