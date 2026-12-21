@@ -8176,7 +8176,7 @@ func TestAuditWorkflow(t *testing.T) {
 		auditWorkflowCase{
 			name:     "the hardening step with a removed line",
 			workflow: mutate(t, acceptedWorkflow, auditSudoRuleRemoval, ""),
-			wantAll:  []string{"drops its pinned script's line", "/usr/bin/rm -f /etc/sudoers.d/runner || rc=$?", hardeningStep},
+			wantAll:  []string{"drops its pinned script's line", "/usr/bin/sudo /usr/bin/rm -f /etc/sudoers.d/runner || rc=$?", hardeningStep},
 		},
 	)
 
@@ -8782,6 +8782,171 @@ func TestAuditWorkflowRefusesBackgroundLaunchesInTheModelJob(t *testing.T) {
 			name: "a launch in a step of another job",
 			old:  publishDecrypt,
 			new:  publishDecrypt + "          sleep 1 &\n",
+		},
+	}
+
+	for _, tc := range boundaries {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			doc := mutate(t, acceptedWorkflow, tc.old, tc.new)
+
+			requireNoNew(t, doc, tc.name)
+		})
+	}
+}
+
+// TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob pins issue #1071
+// round 3: the model job's sudo-capable steps that are not pinned line by line
+// run only commands on a short allow list of the commands those steps run
+// today, and every other command word is refused with a message naming the
+// allow list. The deny-list background rule stays as a second layer, so a line
+// that hides a background launcher is refused too. Each refusal is read on the
+// Go modules download step, whose own command stays, so the spec's "runs no
+// ..." can never stand in for the rule.
+func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
+	t.Parallel()
+
+	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+	accepted := check.AuditWorkflow([]byte(acceptedWorkflow))
+
+	seen := make(map[string]bool, len(accepted))
+	for _, m := range accepted {
+		seen[auditLineNumber.ReplaceAllString(m, "(line)")] = true
+	}
+
+	requireNoNew := func(t *testing.T, doc, what string) {
+		t.Helper()
+
+		for _, m := range check.AuditWorkflow([]byte(doc)) {
+			if !seen[auditLineNumber.ReplaceAllString(m, "(line)")] {
+				t.Errorf("AuditWorkflow() = %q, want no new refusal for %s: the commands are on the model job's allow list or outside its sudo-capable unpinned steps (issue #1071)", m, what)
+			}
+		}
+	}
+
+	refused := []struct {
+		name  string
+		lines []string
+	}{
+		{name: "a redirect before at", lines: []string{"</dev/null at now"}},
+		{name: "a stderr redirect before at", lines: []string{"2>/dev/null at now"}},
+		{name: "a stdout redirect before at", lines: []string{"> /dev/null at now"}},
+		{name: "a redirect before bash -c", lines: []string{"2>/dev/null bash -c 'sleep 1 &'"}},
+		{name: "a redirect before sudo -b", lines: []string{"2>/dev/null /usr/bin/sudo -b true"}},
+		{name: "env running at", lines: []string{"env at now"}},
+		{name: "env with an assignment running at", lines: []string{"/usr/bin/env FOO=1 at now"}},
+		{name: "timeout running at", lines: []string{"timeout 5 at now"}},
+		{name: "nice running at", lines: []string{"nice at now"}},
+		{name: "nice with an option running at", lines: []string{"nice -n 10 at now"}},
+		{name: "xargs running at", lines: []string{"xargs at now"}},
+		{name: "find -exec running at", lines: []string{`find . -exec at now \;`}},
+		{name: "find -execdir running true", lines: []string{`find . -execdir true \;`}},
+		{name: "exec with a name running at", lines: []string{"exec -a n at now"}},
+		{name: "command running at", lines: []string{"command at now"}},
+		{name: "builtin running eval", lines: []string{"builtin eval x"}},
+		{name: "sudo with a long user option", lines: []string{"/usr/bin/sudo --user root at now"}},
+		{name: "sudo with a short user option", lines: []string{"/usr/bin/sudo -nu root at now"}},
+		{name: "sudo with a short user option running a shell", lines: []string{"/usr/bin/sudo -nu root sh -c x"}},
+		{name: "sudo -i", lines: []string{"/usr/bin/sudo -i"}},
+		{name: "sudo -s", lines: []string{"/usr/bin/sudo -s true"}},
+		{name: "sudo running env", lines: []string{"/usr/bin/sudo env at now"}},
+		{name: "ANSI-C quoted at", lines: []string{"$'at' now"}},
+		{name: "ANSI-C quoted systemd-run", lines: []string{"$'systemd-run' sleep 9"}},
+		{name: "ANSI-C quoted nohup", lines: []string{"$'nohup' sleep 9"}},
+		{name: "a variable as the command word", lines: []string{"c=at; $c now"}},
+		{name: "a double-quoted variable as the command word", lines: []string{`"$c" now`}},
+		{name: "a braced variable as the command word", lines: []string{"${c} now"}},
+		{name: "a pipeline into bash", lines: []string{"echo 'sleep 9 &' | bash"}},
+		{name: "a pipeline into sh", lines: []string{`printf 'sleep 1 &\n' | sh`}},
+		{name: "a here-string into bash", lines: []string{"bash <<< 'sleep 9 &'"}},
+		{name: "sh reading a file on stdin", lines: []string{"sh -s < f"}},
+		{name: "bash running a script", lines: []string{"bash ./x.sh"}},
+		{name: "dash -c", lines: []string{"dash -c 'sleep 1 &'"}},
+		{name: "busybox sh -c", lines: []string{"busybox sh -c x"}},
+		{name: "zsh -c", lines: []string{"zsh -c x"}},
+		{name: "ksh -c", lines: []string{"ksh -c x"}},
+		{name: "python3 -c", lines: []string{"python3 -c x"}},
+		{name: "perl -e", lines: []string{"perl -e x"}},
+		{name: "su -c", lines: []string{"su -c x root"}},
+		{name: "runuser", lines: []string{"runuser -u root true"}},
+		{name: "trap", lines: []string{"trap 'sleep 9 &' EXIT"}},
+		{name: "dbus-daemon --fork", lines: []string{"dbus-daemon --fork"}},
+		{name: "ssh-agent -s", lines: []string{"ssh-agent -s"}},
+		{name: "an assignment with quoted whitespace before bash -c", lines: []string{`X="a b" bash -c 'sleep 1 &'`}},
+		{name: "a trailing continuation in sh -c", lines: []string{`sh -\`, `c 'sleep 1 &'`}},
+		{name: "a trailing continuation in nohup", lines: []string{`no\`, `hup sleep 1`}},
+		{name: "a trailing continuation in at", lines: []string{`a\`, `t now`}},
+		{name: "a backtick inside arithmetic", lines: []string{"x=$(( `sleep 1 &` + 1 ))"}},
+	}
+
+	for _, tc := range refused {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			doc := auditModulesStepWithLines(t, acceptedWorkflow, tc.lines...)
+
+			auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(doc)), []string{"allow list"},
+				"a model job step line "+strings.Join(tc.lines, " / "))
+		})
+	}
+
+	acceptedLines := []struct {
+		name  string
+		lines []string
+	}{
+		{name: "a guarded curl download", lines: []string{
+			`curl -fsSLo "${RUNNER_TEMP}/bubblewrap.deb" "https://archive.ubuntu.com/ubuntu/pool/main/b/bubblewrap/bubblewrap_${BUBBLEWRAP_VERSION}_amd64.deb"`,
+			`if ! echo "${BUBBLEWRAP_DEB_SHA256}  ${RUNNER_TEMP}/bubblewrap.deb" | sha256sum --check --strict -; then`,
+			`  echo "::error title=Audit model::bubblewrap's checksum differs from its pin: see runbook step 11"`,
+			`  exit 1`,
+			`fi`,
+		}},
+		{name: "a jq read", lines: []string{`id="$(jq -er '.[] | select(.name == "checks-result") | .id' "${artifact}")"`}},
+		{name: "mkdir -p", lines: []string{`mkdir -p "${RUNNER_TEMP}/downloads"`}},
+		{name: "echo", lines: []string{`echo "finished"`}},
+		{name: "printf", lines: []string{`printf 'version=%s\n' "${version#version: }"`}},
+		{name: "a test command", lines: []string{`[ -z "${version}" ] || [ -z "${integrity}" ]`}},
+		{name: "an if block", lines: []string{`if [ -z "${version}" ]; then`, `echo "no version"`, `fi`}},
+		{name: "sudo running an absolute install", lines: []string{`/usr/bin/sudo /usr/bin/install -d -o "$(/usr/bin/id -u)" -g "$(/usr/bin/id -g)" -m 0755 /srv/audit/checkout`}},
+		{name: "sudo -n running an absolute true", lines: []string{`/usr/bin/sudo -n /usr/bin/true`}},
+		{name: "an assignment with a command substitution", lines: []string{`version="$(/usr/bin/grep -E '^version: [0-9]+\.[0-9]+\.[0-9]+$' "${pin}" || true)"`}},
+		{name: "pure arithmetic with a bitwise and", lines: []string{`x=$(( 1 & 2 ))`}},
+		{name: "a 2>&1 redirection", lines: []string{`echo ok 2>&1`}},
+		{name: "a &> redirection", lines: []string{`echo ok &> /dev/null`}},
+	}
+
+	for _, tc := range acceptedLines {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			doc := auditModulesStepWithLines(t, acceptedWorkflow, tc.lines...)
+
+			requireNoNew(t, doc, "a model job step line "+strings.Join(tc.lines, " / "))
+		})
+	}
+
+	// An unlisted command in a model job step after the hardening step is left
+	// to that step's own rules, and a step of another job is never the model
+	// job's: the allow list holds only the sudo-capable model job steps that
+	// are not pinned line by line.
+	encryptAge := "          /srv/audit/tools/age --encrypt --recipient \"${AUDIT_PUBLISH_PUBLIC_KEY}\" --output \"${RUNNER_TEMP}/model-result.age\" \"${RUNNER_TEMP}/result.json\"\n"
+	publishDecrypt := "          printf '%s\\n' \"${AUDIT_PUBLISH_PRIVATE_KEY}\" | \"${RUNNER_TEMP}/bin/age\" --decrypt --identity - --output \"${RUNNER_TEMP}/result.json\" \"${RUNNER_TEMP}/model-result/model-result.age\"\n"
+
+	boundaries := []struct {
+		name string
+		old  string
+		new  string
+	}{
+		{
+			name: "an unlisted command in a model job step after the hardening step",
+			old:  encryptAge,
+			new:  encryptAge + "          python3 -c x\n",
+		},
+		{
+			name: "an unlisted command in a step of another job",
+			old:  publishDecrypt,
+			new:  publishDecrypt + "          python3 -c x\n",
 		},
 	}
 

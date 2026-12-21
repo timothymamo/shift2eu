@@ -2490,10 +2490,10 @@ func auditSimpleQuotedWord(content string) bool {
 
 // auditShellCommandUses returns the words of line that run one of tools as a
 // command word: the first word of a command or of a command substitution, the
-// word after sudo, xargs or a shell keyword, and a double-quoted command word
-// or a backtick substitution outside double quotes. Quoted text that is no
-// command substitution and no simple command word is dropped first, so an error
-// message naming sudo is no use of it.
+// word after sudo, xargs, env, nice, timeout or a shell keyword, and a
+// double-quoted command word or a backtick substitution outside double quotes.
+// Quoted text that is no command substitution and no simple command word is
+// dropped first, so an error message naming sudo is no use of it.
 func auditShellCommandUses(line string, tools []string) []string {
 	trimmed := strings.TrimSpace(line)
 	if trimmed == "" || strings.HasPrefix(trimmed, "#") {
@@ -2506,6 +2506,25 @@ func auditShellCommandUses(line string, tools []string) []string {
 
 	commandStart := true
 	skipOptions := false
+	skipAssignments := false
+	skipNext := false
+	wrapper := ""
+	timeoutDuration := false
+
+	optionTakesValue := func(word string) bool {
+		switch wrapper {
+		case "env":
+			return slices.Contains([]string{"-u", "--unset", "-C", "--chdir", "-S", "--split-string"}, word)
+		case "nice":
+			return slices.Contains([]string{"-n", "--adjustment"}, word)
+		case "timeout":
+			return slices.Contains([]string{"-k", "--kill-after", "-s", "--signal"}, word)
+		case "sudo":
+			return slices.Contains([]string{"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-T", "-U", "-R", "--user", "--group"}, word)
+		default:
+			return false
+		}
+	}
 
 	for i := 0; i < len(processed); {
 		c := processed[i]
@@ -2518,6 +2537,10 @@ func auditShellCommandUses(line string, tools []string) []string {
 		if strings.ContainsRune(";|&()<>", rune(c)) {
 			commandStart = true
 			skipOptions = false
+			skipAssignments = false
+			skipNext = false
+			wrapper = ""
+			timeoutDuration = false
 			i++
 
 			continue
@@ -2529,15 +2552,44 @@ func auditShellCommandUses(line string, tools []string) []string {
 		}
 
 		word := processed[start:i]
+		if skipNext {
+			skipNext = false
+
+			continue
+		}
+
 		if !commandStart {
 			continue
 		}
 
+		if timeoutDuration {
+			if strings.HasPrefix(word, "-") {
+				if optionTakesValue(word) {
+					skipNext = true
+				}
+
+				continue
+			}
+
+			timeoutDuration = false
+
+			continue
+		}
+
+		if skipAssignments && auditGoModGoAssignment.MatchString(word) {
+			continue
+		}
+
 		if skipOptions && strings.HasPrefix(word, "-") {
+			if optionTakesValue(word) {
+				skipNext = true
+			}
+
 			continue
 		}
 
 		skipOptions = false
+		skipAssignments = false
 
 		if auditGoModGoAssignment.MatchString(word) {
 			continue
@@ -2547,19 +2599,42 @@ func auditShellCommandUses(line string, tools []string) []string {
 			uses = append(uses, word)
 		}
 
+		is := func(name string) bool {
+			return word == name || word == "/usr/bin/"+name || strings.HasSuffix(word, "/"+name)
+		}
+
 		switch {
-		case word == "sudo" || word == "/usr/bin/sudo" || strings.HasSuffix(word, "/sudo"):
+		case is("sudo"):
 			commandStart = true
 			skipOptions = true
-		case word == "xargs":
+			wrapper = "sudo"
+		case is("xargs"):
 			commandStart = true
 			skipOptions = true
+			wrapper = "xargs"
+		case is("env"):
+			commandStart = true
+			skipOptions = true
+			skipAssignments = true
+			wrapper = "env"
+		case is("nice"):
+			commandStart = true
+			skipOptions = true
+			wrapper = "nice"
+		case is("timeout"):
+			commandStart = true
+			skipOptions = true
+			timeoutDuration = true
+			wrapper = "timeout"
 		case slices.Contains(tools, word):
 			commandStart = false
+			wrapper = ""
 		case word == "if" || word == "then" || word == "elif" || word == "else" || word == "do" || word == "while" || word == "until" || word == "!" || word == "time" || word == "{":
 			commandStart = true
+			wrapper = ""
 		default:
 			commandStart = false
+			wrapper = ""
 		}
 	}
 
@@ -2579,9 +2654,9 @@ func auditScriptRunsWord(lines []string, word string) bool {
 }
 
 // auditCommandsAfterSudo returns the command words line runs under sudo, for
-// each sudo word after the options it carries (sudo -n true runs true): the
-// absolute-command rule reads every command a modelled step places under
-// root.
+// each sudo word after the options it carries and their arguments (sudo -n
+// true runs true, sudo -u root true runs true): the absolute-command rule reads
+// every command a modelled step places under root.
 func auditCommandsAfterSudo(line string) []string {
 	trimmed := strings.TrimSpace(line)
 	if trimmed == "" || strings.HasPrefix(trimmed, "#") {
@@ -2593,6 +2668,7 @@ func auditCommandsAfterSudo(line string) []string {
 	var commands []string
 
 	afterSudo := false
+	skipNext := false
 
 	for i := 0; i < len(processed); {
 		c := processed[i]
@@ -2604,6 +2680,7 @@ func auditCommandsAfterSudo(line string) []string {
 
 		if strings.ContainsRune(";|&()<>", rune(c)) {
 			afterSudo = false
+			skipNext = false
 			i++
 
 			continue
@@ -2615,8 +2692,27 @@ func auditCommandsAfterSudo(line string) []string {
 		}
 
 		word := processed[start:i]
+		if skipNext {
+			skipNext = false
+
+			continue
+		}
+
 		if afterSudo {
-			if strings.HasPrefix(word, "-") {
+			if strings.HasPrefix(word, "--") {
+				if !strings.Contains(word, "=") && slices.Contains([]string{"--user", "--group", "--close-from", "--chdir", "--host", "--prompt", "--role", "--type", "--command-timeout", "--other-user", "--chroot"}, word) {
+					skipNext = true
+				}
+
+				continue
+			}
+
+			if strings.HasPrefix(word, "-") && word != "-" {
+				if slices.Contains([]string{"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-T", "-U", "-R"}, word) ||
+					(len(word) > 2 && strings.ContainsRune("ugCDhprtTUR", rune(word[len(word)-1]))) {
+					skipNext = true
+				}
+
 				continue
 			}
 
@@ -2658,6 +2754,12 @@ func TestAuditShellCommandUses(t *testing.T) {
 		{name: "a backtick substitution inside double quotes", line: `echo "` + "`sudo true`" + `"`, tools: []string{"sudo"}, want: []string{"sudo"}},
 		{name: "a command after xargs", line: "find . | xargs grep x", tools: []string{"grep"}, want: []string{"grep"}},
 		{name: "a command after xargs with an option", line: "find . | xargs -0 grep x", tools: []string{"grep"}, want: []string{"grep"}},
+		{name: "a command after env", line: "env grep x", tools: []string{"grep"}, want: []string{"grep"}},
+		{name: "a command after env with an assignment", line: "/usr/bin/env FOO=1 grep x", tools: []string{"grep"}, want: []string{"grep"}},
+		{name: "a command after nice", line: "nice grep x", tools: []string{"grep"}, want: []string{"grep"}},
+		{name: "a command after nice with an option value", line: "nice -n 10 grep x", tools: []string{"grep"}, want: []string{"grep"}},
+		{name: "a command after timeout", line: "timeout 5 grep x", tools: []string{"grep"}, want: []string{"grep"}},
+		{name: "a command after timeout with its options", line: "timeout -k 5 10 grep x", tools: []string{"grep"}, want: []string{"grep"}},
 		{name: "a command after a shell keyword", line: "if grep x; then true; fi", tools: []string{"grep"}, want: []string{"grep"}},
 		{name: "a command after a separator", line: "true; grep x", tools: []string{"grep"}, want: []string{"grep"}},
 		{name: "a comment line", line: "# sudo true", tools: []string{"sudo"}},
@@ -2670,6 +2772,37 @@ func TestAuditShellCommandUses(t *testing.T) {
 			got := auditShellCommandUses(tc.line, tc.tools)
 			if !slices.Equal(got, tc.want) {
 				t.Errorf("auditShellCommandUses(%q, %q) = %q, want %q", tc.line, tc.tools, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestAuditCommandsAfterSudo pins the scanner the model job's absolute-command
+// test reads: a sudo option that takes a value skips that value so it is never
+// read as the command sudo runs, and a bare option skips itself alone.
+func TestAuditCommandsAfterSudo(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		line string
+		want []string
+	}{
+		{name: "a command under sudo", line: "/usr/bin/sudo /usr/bin/install -d /x", want: []string{"/usr/bin/install"}},
+		{name: "a sudo option before its command", line: "/usr/bin/sudo -n /usr/bin/true", want: []string{"/usr/bin/true"}},
+		{name: "a sudo option taking a value", line: "/usr/bin/sudo -u root /usr/bin/true", want: []string{"/usr/bin/true"}},
+		{name: "a long sudo option taking a value", line: "/usr/bin/sudo --user root /usr/bin/true", want: []string{"/usr/bin/true"}},
+		{name: "two sudo options taking values", line: "/usr/bin/sudo -u root -g root /usr/bin/true", want: []string{"/usr/bin/true"}},
+		{name: "a command after a separator", line: "/usr/bin/sudo -u root /usr/bin/true; /usr/bin/false", want: []string{"/usr/bin/true"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := auditCommandsAfterSudo(tc.line)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("auditCommandsAfterSudo(%q) = %q, want %q", tc.line, got, tc.want)
 			}
 		})
 	}
