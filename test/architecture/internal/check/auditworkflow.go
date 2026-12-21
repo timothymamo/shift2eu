@@ -2905,9 +2905,12 @@ var auditJobs = []auditJob{
 				script: hardeningScript,
 			},
 			{
-				name:     "Run the audit in Claude Code's sandbox",
-				env:      []auditRead{{key: "CLAUDE_CODE_OAUTH_TOKEN", value: secretValue("CLAUDE_CODE_OAUTH_TOKEN")}},
-				envNames: []string{"CLAUDE_CODE_OAUTH_TOKEN", "SHIFT2EU_AUDIT_CANARY", "CLAUDE_CODE_PIN_INTEGRITY"},
+				name: "Run the audit in Claude Code's sandbox",
+				env: []auditRead{
+					{key: "CLAUDE_CODE_OAUTH_TOKEN", value: secretValue("CLAUDE_CODE_OAUTH_TOKEN")},
+					{key: "CLAUDE_CODE_PIN_INTEGRITY", value: "${{ steps.claude-code-pin.outputs.integrity }}"},
+				},
+				envNames: []string{"CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_PIN_INTEGRITY"},
 				runs: []auditCommand{
 					command(`auditrun"? -claude-tarball \S+ -claude-integrity \S+`, "auditrun -claude-tarball <path> -claude-integrity <integrity>"),
 					// The launcher writes the result bytes it checked, and only
@@ -5770,8 +5773,9 @@ func (a *auditReader) reads(path string, want *auditStep, env []auditVar) {
 	}
 }
 
-// auditModelEnvExact are the env: values of the model job's unpinned
-// sudo-capable steps that are one expression, each exactly that expression.
+// auditModelEnvExact are the env: values of the seven pinned sudo-capable
+// steps whose env: values their pins do not hold that are one expression,
+// each exactly that expression.
 var auditModelEnvExact = map[string]string{
 	"CLAUDE_CODE_PIN_VERSION":   "${{ steps.claude-code-pin.outputs.version }}",
 	"CLAUDE_CODE_PIN_INTEGRITY": "${{ steps.claude-code-pin.outputs.integrity }}",
@@ -5791,8 +5795,8 @@ var (
 	auditModelEnvSHA256  = mustCompile(auditModelEnvSHA256Shape)
 )
 
-// modelEnvShape holds an env: value of a model job step that runs while sudo
-// still works, which its pinned script does not hold, to its name's shape
+// modelEnvShape holds an env: value of one of the seven pinned sudo-capable
+// steps whose env: values their pins do not hold to its name's shape
 // (issue #1071 round 4): a *_VERSION to auditModelEnvVersion, a *_SHA256 to 64 hex, and
 // auditModelEnvExact's names to their one expression. The values are shapes,
 // not pins, so a Renovate bump of a version or a digest still passes; a value

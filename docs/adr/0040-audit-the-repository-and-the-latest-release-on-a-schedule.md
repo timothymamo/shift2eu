@@ -7132,8 +7132,8 @@ outlived the step.
     the digest with the tools it checks, and those tools can see the recorded value, so a replacement
     made by root before the hardening step can print the recorded digest. Root also has other ways to
     persist: a setuid binary, a systemd unit, cron. The guarantee rests on these together: all twelve
-    pre-hardening steps and the hardening step are pinned line by line (round 5), every model-job step's
-    `env:` names are closed, the closed step list, the command allow list as the second layer, the
+    pre-hardening steps and the hardening step have their `run:` scripts pinned line by line (round 5),
+    every model-job step's `env:` names are closed and their values held, the closed step list, the command allow list as the second layer, the
     absolute-command rule, the background rule and review.
   - The tools are the ones the pinned install put in place. Both scripts, the fetch step's `id:` and the hardening step's three `env:`
     names are pinned exactly. The tools-directory allow list admits the tools digest's assignment only
@@ -7143,9 +7143,12 @@ outlived the step.
   Code pin, Install the pinned tools, Load the AppArmor profile, Check the GNU coreutils, List the run's
   artifacts and download the checks' ciphertext, and Copy the checkout) are pinned line by line too, as
   the fetch, wrapper build, decrypt, immutable, record and hardening steps are (`auditStep.script`,
-  `pinnedScript`): no line can be added, removed or changed, however it is spelt. All twelve
-  pre-hardening steps and the hardening step are now pinned. No line of the seven holds a version or a
-  digest: those reach the steps through `env:`, which Renovate bumps, so a bump never touches a pin.
+  `pinnedScript`): no line of their `run:` scripts can be added, removed or changed, however it is
+  spelt. All twelve pre-hardening steps and the hardening step now have their scripts pinned. No line
+  of the seven holds a version or a digest: those reach the steps through `env:`, which Renovate bumps,
+  so a bump never touches a pin. The pins cover the `run:` script lines only. An added `id:`, an inert
+  `with:` on a run step, a `timeout-minutes` within range, or trailing blank lines at a script's end are
+  not refused: each is inert, and refusing them is a follow-up.
 - **A command allow list, the second layer.** The seven steps above may run only the command words on
   a short allow list of the commands they run today. It was the primary rule there until round 5's
   pins; it stays as the second layer, so a change to a pin in review still meets it. The fetch step is
@@ -7191,11 +7194,13 @@ outlived the step.
   list, so any name is refused. The names: Install the pinned tools the three `*_VERSION` and three
   `*_SHA256` pins, `CLAUDE_CODE_PIN_VERSION` and `CLAUDE_CODE_PIN_INTEGRITY`; the artifacts step
   `GH_TOKEN`; the fetch step `PATH` and `AUDIT_SHA`; the decrypt step `AUDIT_MODEL_PRIVATE_KEY`; the
-  hardening step its three digests; the model step `CLAUDE_CODE_OAUTH_TOKEN`, `SHIFT2EU_AUDIT_CANARY`
-  and `CLAUDE_CODE_PIN_INTEGRITY`; the encrypt step `PATH` and `AUDIT_PUBLISH_PUBLIC_KEY`; the verify
+  hardening step its three digests; the model step `CLAUDE_CODE_OAUTH_TOKEN` and
+  `CLAUDE_CODE_PIN_INTEGRITY` (the canary, `SHIFT2EU_AUDIT_CANARY`, is made and exported by its
+  pinned script, not set in its `env:`, round 6); the encrypt step `PATH` and `AUDIT_PUBLISH_PUBLIC_KEY`; the verify
   and upload steps `PATH`; the others (the modules, pin, AppArmor, coreutils, wrapper build, checkout,
   immutable and record steps) none. So no `GOFLAGS`, `TAR_OPTIONS`, `LD_PRELOAD` or `PATH` a step does
-  not ship reaches a command through `env:`. Each value is held by shape or as an exact expression: on
+  not ship reaches a command through `env:`. The names are closed to each step's list; each value is
+  held by shape, by exact expression, or by the step's exact read: on
   the seven steps a `*_VERSION` matches `^v?[0-9][0-9A-Za-z.+~-]*$`, a `*_SHA256` is 64 lower-case hex,
   so a Renovate bump still passes, and `CLAUDE_CODE_PIN_VERSION`, `CLAUDE_CODE_PIN_INTEGRITY` and
   `GH_TOKEN` are exactly their shipped `${{ ... }}` expressions; on the other steps each value is the

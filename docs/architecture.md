@@ -279,11 +279,14 @@ Arrows are imports. They point inwards only:
   proof of integrity after a root compromise: the fresh digest is computed by the tools it checks, which
   can see the recorded value, so a replacement made by root before the hardening step can print it, and
   root has other ways to persist (a setuid binary, a systemd unit, cron). The guarantee rests on these
-  together: all twelve pre-hardening steps and the hardening step are pinned line by line, so no line can
-  be added, removed or changed in a step that runs while sudo works (issue #1071 round 5; no pinned line
-  holds a version or a digest, which reach the steps through `env:`, so a Renovate bump touches no pin);
-  every model-job step's `env:` names are closed, an exact list per step (an empty one for a step with no
-  `env:`), each value held by shape (`*_VERSION`, `*_SHA256`) or as an exact expression; and the closed
+  together: all twelve pre-hardening steps and the hardening step have their `run:` scripts pinned line
+  by line, so no line of their `run:` scripts can be added, removed or changed (issue #1071 round 5; no
+  pinned line holds a version or a digest, which reach the steps through `env:`, so a Renovate bump
+  touches no pin; the pins cover the script lines only, so an added `id:`, an inert `with:` on a run
+  step, a `timeout-minutes` within range, or trailing blank lines at a script's end are not refused:
+  each is inert, and refusing them is a follow-up); every model-job step's `env:` names are closed to
+  the step's list (an empty one for a step with no `env:`), each value held by shape (`*_VERSION`,
+  `*_SHA256`), by exact expression, or by the step's exact read; and the closed
   step list, the command allow list as the second layer, the absolute-command rule, the background rule
   and review. Every command the model job runs under
   `sudo` is spelt by its path (`/usr/bin/...`, `/usr/sbin/apparmor_parser`), and so are `sudo`, `install`,

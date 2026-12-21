@@ -75,6 +75,10 @@ var (
 	// auditArithmeticTests are the [[ ]] operators that evaluate their
 	// operands as arithmetic, where an array subscript runs a command.
 	auditArithmeticTests = []string{"-eq", "-ne", "-lt", "-le", "-gt", "-ge"}
+	// auditQuoteRemover drops every quote and backslash from a word, wherever
+	// it stands, so -\v, -""v and -'v' read as the -v the shell runs (issue
+	// #1071 round 6).
+	auditQuoteRemover = strings.NewReplacer(`'`, "", `"`, "", `\`, "")
 )
 
 const auditAllowWhy = "want only the commands on the allow list of the model job's sudo-capable steps it reads behind their pins, since a command they run as root outlives the sudo rule's removal and reaches the model session (ADR 0040, issue #1071)"
@@ -325,7 +329,7 @@ func (s *commandScan) commands(term byte) {
 
 			state, depth = operatorState(tok.text, state, depth)
 		case tokWord:
-			if testing && state == inArgs && strings.Trim(tok.text, `'"\`) == "-v" {
+			if testing && state == inArgs && auditQuoteRemover.Replace(tok.text) == "-v" {
 				s.refuse(tok, "tests with %q, which evaluates an array subscript as arithmetic, whose array subscripts run commands, so not on the allow list of the model job's sudo-capable steps", "-v")
 			}
 
