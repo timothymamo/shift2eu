@@ -105,9 +105,9 @@ jobs:
           # renovate: datasource=github-release-attachments depName=rhysd/actionlint digestVersion=v1.7.11
           ACTIONLINT_SHA256: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
           # renovate: datasource=github-releases depName=FiloSottile/age
-          AGE_VERSION: v1.3.1
-          # renovate: datasource=github-release-attachments depName=FiloSottile/age digestVersion=v1.3.1
-          AGE_SHA256: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+          AGE_VERSION: v1.4.0
+          # renovate: datasource=github-release-attachments depName=FiloSottile/age digestVersion=v1.4.0
+          AGE_SHA256: "63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd"
           # Same version as security.yml's pin: go.sum verifies the module, so it has no SHA-256 line.
           # renovate: datasource=go depName=golang.org/x/vuln
           GOVULNCHECK_VERSION: v1.10.0
@@ -2315,9 +2315,9 @@ jobs:
         timeout-minutes: 10
         env:
           # renovate: datasource=github-releases depName=FiloSottile/age
-          AGE_VERSION: v1.3.1
-          # renovate: datasource=github-release-attachments depName=FiloSottile/age digestVersion=v1.3.1
-          AGE_SHA256: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+          AGE_VERSION: v1.4.0
+          # renovate: datasource=github-release-attachments depName=FiloSottile/age digestVersion=v1.4.0
+          AGE_SHA256: "63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd"
           # renovate: datasource=github-releases depName=gitleaks/gitleaks
           GITLEAKS_VERSION: v8.30.0
           # renovate: datasource=github-release-attachments depName=gitleaks/gitleaks digestVersion=v8.30.0
