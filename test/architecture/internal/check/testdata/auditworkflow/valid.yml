@@ -1567,6 +1567,8 @@ jobs:
           done
       - name: Build and install the audit's command wrapper
         timeout-minutes: 10
+        env:
+          PATH: /usr/sbin:/usr/bin:/sbin:/bin:/opt/hostedtoolcache/go/1.26.11/x64/bin
         run: |
           set -euo pipefail
           GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-exec" ./ci/auditexec
