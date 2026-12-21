@@ -79,14 +79,18 @@ func KeyedFingerprint(key FingerprintKey, f Finding) (Fingerprint, error) {
 // A judged check's rule is a label the model words afresh each run, so it is
 // left out as an empty field: the finding is its check, file and anchor, and
 // rewording the rule keeps its fingerprint. A tool-bound check keeps the
-// tool's rule id, its input unchanged.
+// tool's rule id, its input unchanged, and so do a check checkClass does not
+// know (fail-closed) and a global check, judged or not: with its file and
+// anchor gone, its rule is all that tells its findings apart.
 func fingerprintInput(f Finding) []byte {
 	rule, file, anchor := f.Rule, f.File, f.Anchor
-	if globalChecks[f.Check] {
+	global := globalChecks[f.Check]
+
+	if global {
 		file, anchor = "", ""
 	}
 
-	if isJudgedCheck(f.Check) {
+	if !global && isJudgedCheck(f.Check) {
 		rule = ""
 	}
 

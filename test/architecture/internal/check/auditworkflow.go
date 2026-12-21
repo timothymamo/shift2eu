@@ -885,6 +885,33 @@ var (
 		`rm -f "${RUNNER_TEMP}/checks.tar" "${RUNNER_TEMP}/checks.types" "${RUNNER_TEMP}/checks.names"`,
 		`echo "finished"`,
 	}
+	// wrapperBuildScript is the wrapper build step's whole script, line by line
+	// (issue #1067's review, ADR 0040): the root-owned wrapper, the shell gate
+	// and the job's tools are built and installed here, so no line the pin does
+	// not hold may sit among them: a second gate build however spelt, a go
+	// install or cp over the installed gate, another install source, a set +e,
+	// or a function or alias shadowing grep before the gate binary's checks.
+	wrapperBuildScript = []string{
+		`set -euo pipefail`,
+		`GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-exec" ./ci/auditexec`,
+		auditGateBuildExact,
+		auditGateVersionExact,
+		auditGateCGOExact,
+		auditGatePathExact,
+		`GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/auditrun" ./ci/auditrun`,
+		`GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/auditpublish" ./ci/auditpublish`,
+		`sudo install -d -o root -g root -m 0755 /srv /srv/audit`,
+		`sudo install -d -o root -g root -m 0755 /srv/audit/bin`,
+		`sudo install -o root -g root -m 0555 "${RUNNER_TEMP}/audit-exec" /srv/audit/bin/audit-exec`,
+		`sudo install -o root -g root -m 0555 "${RUNNER_TEMP}/audit-gate" /srv/audit/bin/audit-gate`,
+		`sudo chmod 0555 /srv/audit/bin`,
+		`sudo install -d -o root -g root -m 0555 /srv/audit/tools`,
+		`sudo install -o root -g root -m 0555 "${RUNNER_TEMP}/downloads/age/age" /srv/audit/tools/age`,
+		`sudo install -o root -g root -m 0555 "${RUNNER_TEMP}/auditrun" /srv/audit/tools/auditrun`,
+		`sudo install -o root -g root -m 0555 "${RUNNER_TEMP}/auditpublish" /srv/audit/tools/auditpublish`,
+		`sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0755 /srv/audit/work /srv/audit/work/tmp /srv/audit/cwd-preflight /srv/audit/cwd-audit /srv/audit/state`,
+		`sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 /srv/audit/state/home /srv/audit/state/tmp /srv/audit/state/bin /srv/audit/state/out`,
+	}
 	// supplyChainScript is row 15's whole script, line by line (review round
 	// 2, D'): the secrets reader's token is in the step's environment, so no
 	// deny list closes the step; any line the pin does not hold (another
@@ -2554,6 +2581,11 @@ var auditJobs = []auditJob{
 					command(wholeLine(`sudo install -d -o root -g root -m 0555 `+auditToolsDir), `sudo install -d -o root -g root -m 0555 `+auditToolsDir+`, on a line of its own`),
 					toolInstall("age"), toolInstall("auditrun"), toolInstall("auditpublish"),
 				},
+				// The whole script, line by line (issue #1067's review): the
+				// rules above name what it must run, the pin refuses anything
+				// else, such as a set +e or a grep function before the gate
+				// binary's checks, which no run rule reads.
+				script: wrapperBuildScript,
 			},
 			{
 				name: "List the run's artifacts and download the checks' ciphertext", githubToken: true,
@@ -3122,38 +3154,84 @@ func (a *auditReader) gateBinaryCheck(num int) {
 	}
 }
 
-// auditRunKey matches a run: key on its raw line, a step's dash and any
-// indentation before it, and captures its value.
-var auditRunKey = mustCompile(`^[ \t]*(?:-[ \t]+)?run:(?:[ \t]+(.*))?$`)
+// auditRunKey matches a run: key in block style on its raw line, a step's
+// dash and any indentation before it, the key plain or quoted and any spaces
+// before its colon; it captures the indentation up to the key and the value.
+var auditRunKey = mustCompile(`^([ \t]*(?:-[ \t]+)?)(?:run|"run"|'run')[ \t]*:(?:[ \t]+(.*)|)$`)
 
-// runScalars holds every run: key of the workflow to a scalar that keeps its
-// lines as written (issue #1067 part 3, ADR 0040): the line rules read raw
-// lines, and a folded block (>, >-, >+) joins its lines, while a quoted scalar
-// that does not close on its own line spans several, so either could split a
-// command, a second gate build among them, across lines no rule reads as one.
-// A literal block (|, |-) and a single-line plain or quoted scalar stay
-// allowed.
+// auditFlowRunKey matches a run: key inside a flow mapping ({..., run: ...}).
+var auditFlowRunKey = mustCompile(`[{,][ \t]*(?:run|"run"|'run')[ \t]*:`)
+
+// runScalars holds every run: key of the workflow to exactly run: | (issue
+// #1067 part 3 and its review, ADR 0040), failing closed: the line rules read
+// raw lines, and a literal block with clip chomping is the one scalar that
+// keeps its lines as written and that yamlread.LiteralBlock reads. Every other
+// shape is refused: a folded block (>, >-, >+), which joins its lines; |- or
+// |+; a single-line plain or quoted scalar, or a quoted one that does not
+// close on its line; an anchor or a tag before the value; a value on the next
+// line; a run: key inside a flow mapping; a plain value continued on a deeper
+// line. The lines indented deeper than a run: | key are its body, a script's
+// text rather than keys of the workflow, and are skipped; a comment line is
+// skipped too.
 func (a *auditReader) runScalars() {
+	body := -1 // the run: | key's column while its body is read, else -1
+
 	for i, line := range a.r.raw {
-		m := auditRunKey.FindStringSubmatch(line)
-		if m == nil {
+		trimmed := strings.TrimSpace(line)
+
+		if body >= 0 {
+			if trimmed == "" || indentOf(line) > body {
+				continue
+			}
+
+			body = -1
+		}
+
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
 
-		value := strings.TrimRight(m[1], " \t")
-
-		switch {
-		case strings.HasPrefix(value, ">"):
-			indicator, _, _ := strings.Cut(value, " ")
-			a.r.fail("line %d: %q is a folded run: scalar (%s), which joins its lines so the line checks cannot see its commands as written; want a literal block (|) (issue #1067)",
-				i+1, strings.TrimSpace(line), indicator)
-		case strings.HasPrefix(value, `"`) || strings.HasPrefix(value, "'"):
-			if !quotedScalarCloses(value) {
-				a.r.fail("line %d: %q is a quoted run: scalar that does not close on its line, which spans lines the line checks read one by one; want a literal block (|) (issue #1067)",
-					i+1, strings.TrimSpace(line))
+		m := auditRunKey.FindStringSubmatch(line)
+		if m == nil {
+			if auditFlowRunKey.MatchString(line) {
+				a.r.fail("line %d: %q holds a run: key inside a flow mapping, whose value the line checks cannot read as a script; want a literal block (|) (issue #1067)",
+					i+1, trimmed)
 			}
+
+			continue
 		}
+
+		value := strings.TrimRight(m[2], " \t")
+		if value == "|" {
+			body = len(m[1])
+
+			continue
+		}
+
+		a.r.fail("line %d: %s", i+1, runScalarRefusal(trimmed, value))
 	}
+}
+
+// runScalarRefusal words the refusal of a run: key whose value, past its key,
+// is not exactly the literal block indicator |.
+func runScalarRefusal(line, value string) string {
+	switch {
+	case value == "":
+		return fmt.Sprintf("%q is a run: key whose value starts on a later line, which the line checks cannot tie to its key; want a literal block (|) (issue #1067)", line)
+	case strings.HasPrefix(value, ">"):
+		indicator, _, _ := strings.Cut(value, " ")
+
+		return fmt.Sprintf("%q is a folded run: scalar (%s), which joins its lines so the line checks cannot see its commands as written; want a literal block (|) (issue #1067)", line, indicator)
+	case (strings.HasPrefix(value, `"`) || strings.HasPrefix(value, "'")) && !quotedScalarCloses(value):
+		return fmt.Sprintf("%q is a quoted run: scalar that does not close on its line, which spans lines the line checks read one by one; want a literal block (|) (issue #1067)", line)
+	default:
+		return fmt.Sprintf("%q is a run: key whose value is %q, not a literal block with clip chomping: only that keeps its lines as written for the line checks; want a literal block (|) (issue #1067)", line, value)
+	}
+}
+
+// indentOf is the number of spaces and tabs a line starts with.
+func indentOf(line string) int {
+	return len(line) - len(strings.TrimLeft(line, " \t"))
 }
 
 // quotedScalarCloses reports whether value, a YAML scalar that opens with a
