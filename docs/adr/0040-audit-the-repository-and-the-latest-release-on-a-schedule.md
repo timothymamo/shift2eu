@@ -6787,7 +6787,11 @@ permission rules can say "every command but the wrapper".
   exact line, so no second build in another spelling can rebuild the binary with cgo on. It counts
   logical lines, a `\` continuation joined with the next, and counts comment lines too, since a `#` line
   inside a multi-line double-quoted string still runs its command substitution; the accepted build
-  must be one raw line.
+  must be one raw line. *Amended (issue #1067, 2026-12-21):* the build line asks for `CGO_ENABLED=0`; the
+  three lines right after it check what was built: `go version -m` writes the binary's build info to
+  `${RUNNER_TEMP}/audit-gate.version`, and two fixed-string whole-line greps fail the step unless it
+  records `<TAB>build<TAB>CGO_ENABLED=0` and `<TAB>path<TAB>github.com/timothymamo/shift2eu/ci/auditgate`.
+  `test/architecture` holds those three lines, exactly and in that order, right after the build line.
   The "No hooks" item of "How Claude Code runs in the model job" and its "nothing of the file runs a
   program" read as superseded for this one hook, and so does "Decision (#614): accept the class".
 - **G7. `onFailure` `block` is required.** A hook that fails to start, exits with another code or times

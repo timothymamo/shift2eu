@@ -3060,6 +3060,65 @@ func (a *auditReader) gateBuilds() {
 	num := found[0]
 	if got := strings.TrimRight(strings.TrimLeft(a.r.raw[num-1], " \t"), " \t"); got != auditGateBuildExact {
 		a.r.fail("line %d: %q builds the audit gate (audit-gate), want exactly %q (issue #1063, ADR 0040)", num, got, auditGateBuildExact)
+
+		return
+	}
+
+	a.gateBinaryCheck(num)
+}
+
+// The audit gate's binary check (issue #1067, ADR 0040): the three lines that
+// follow the gate's build line, in this order, past their indentation and any
+// trailing spaces or tabs. go version -m writes the built binary's build info,
+// every line indented with a tab, and the two fixed-string whole-line greps
+// fail the step (set -e) unless the binary records CGO_ENABLED=0 and the
+// gate's package path: the build line's own setting is then checked on what
+// was built, not only on what was asked for.
+const (
+	auditGateVersionExact = `GOFLAGS=-mod=readonly GOPROXY=off go version -m "${RUNNER_TEMP}/audit-gate" > "${RUNNER_TEMP}/audit-gate.version"`
+	auditGateCGOExact     = `grep -qxF $'\tbuild\tCGO_ENABLED=0' "${RUNNER_TEMP}/audit-gate.version"`
+	auditGatePathExact    = `grep -qxF $'\tpath\tgithub.com/timothymamo/shift2eu/ci/auditgate' "${RUNNER_TEMP}/audit-gate.version"`
+)
+
+// gateBinaryCheck holds the three raw lines after the gate's build line, num,
+// to auditGateVersionExact, auditGateCGOExact and auditGatePathExact, and
+// reports the first that differs; a go version -m line found before the build
+// is named as such.
+func (a *auditReader) gateBinaryCheck(num int) {
+	line := func(n int) string {
+		if n > len(a.r.raw) {
+			return ""
+		}
+
+		return strings.TrimRight(strings.TrimLeft(a.r.raw[n-1], " \t"), " \t")
+	}
+
+	if got := line(num + 1); got != auditGateVersionExact {
+		for i := range num - 1 {
+			if line(i+1) == auditGateVersionExact {
+				a.r.fail("line %d: %q checks the audit gate's binary (audit-gate) with go version -m before line %d builds it; want it right after the build, line %d (issue #1067, ADR 0040)",
+					i+1, auditGateVersionExact, num, num+1)
+
+				return
+			}
+		}
+
+		a.r.fail("line %d: %q follows the audit gate's build (audit-gate), want %q: the built binary's build info, read with go version -m, must show CGO_ENABLED=0 and ci/auditgate (issue #1067, ADR 0040)",
+			num+1, got, auditGateVersionExact)
+
+		return
+	}
+
+	if got := line(num + 2); got != auditGateCGOExact {
+		a.r.fail("line %d: %q follows go version -m of the audit gate (audit-gate), want %q: the binary must record CGO_ENABLED=0, so the root-owned hook links no C (issue #1067, ADR 0040)",
+			num+2, got, auditGateCGOExact)
+
+		return
+	}
+
+	if got := line(num + 3); got != auditGatePathExact {
+		a.r.fail("line %d: %q follows the audit gate's CGO_ENABLED=0 check, want %q: the binary must be built from ci/auditgate (issue #1067, ADR 0040)",
+			num+3, got, auditGatePathExact)
 	}
 }
 

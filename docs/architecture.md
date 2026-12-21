@@ -257,7 +257,9 @@ Arrows are imports. They point inwards only:
   through an embedded field, or reached through an interface (`io.Closer`, `io.Reader`: matched against
   the interface, which is how `io.ReadAll(os.Stdin)` stays allowed), is not matched; in `ci/auditgate`'s
   non-test files the syntactic check of `test/lint/auditgateos_test.go` covers those. The scheduled audit builds the gate with `CGO_ENABLED=0`, so the root-owned hook links no C
-  whatever the runner image provides, and `test/architecture` checks that build line (issue #1063). Its line
+  whatever the runner image provides, and `test/architecture` checks that build line (issue #1063) and the
+  three lines right after it, which read the built binary's build info with `go version -m` and fail the step
+  unless it records `CGO_ENABLED=0` and the path `ci/auditgate` (issue #1067). Its line
   checks read raw lines, so it also refuses, in every `run:` key of the audit workflow, a folded scalar (`>`,
   `>-`, `>+`) and a quoted scalar that does not close on its line, either of which could split a command
   across lines; literal blocks (`|`, `|-`) stay allowed (issue #1067).
