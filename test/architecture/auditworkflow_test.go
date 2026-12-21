@@ -2369,6 +2369,16 @@ func auditStripLiteralShellText(line string) string {
 
 			i += j + 2
 		case '"':
+			if j := strings.IndexByte(line[i+1:], '"'); j >= 0 {
+				content := line[i+1 : i+1+j]
+				if auditSimpleQuotedWord(content) {
+					out.WriteString(content)
+					i += j + 2
+
+					continue
+				}
+			}
+
 			i++
 			for i < len(line) && line[i] != '"' {
 				if line[i] == '\\' && i+1 < len(line) {
@@ -2408,6 +2418,16 @@ func auditStripLiteralShellText(line string) string {
 			} else {
 				i++
 			}
+		case '`':
+			if j := strings.IndexByte(line[i+1:], '`'); j >= 0 {
+				out.WriteString(" ; " + auditStripLiteralShellText(line[i+1:i+1+j]) + " ; ")
+				i += j + 2
+
+				continue
+			}
+
+			out.WriteByte(line[i])
+			i++
 		case '$':
 			if i+1 < len(line) && line[i+1] == '(' {
 				if sub, next, ok := auditBalancedCommandSubstitution(line, i+2); ok {
@@ -2450,11 +2470,30 @@ func auditStripLiteralShellText(line string) string {
 	return out.String()
 }
 
+// auditSimpleQuotedWord reports whether a double-quoted string's content is a
+// single shell word a command can be named by, so "sudo" counts as the command
+// sudo while "an error naming sudo" stays literal text: no blank, no shell
+// separator or expansion, no quote and no backslash.
+func auditSimpleQuotedWord(content string) bool {
+	if content == "" {
+		return false
+	}
+
+	for _, r := range content {
+		if unicode.IsSpace(r) || strings.ContainsRune(";|&()<>$`'\"\\", r) {
+			return false
+		}
+	}
+
+	return true
+}
+
 // auditShellCommandUses returns the words of line that run one of tools as a
-// command word: the first word of a command or of a command substitution, and
-// the word after sudo or a shell keyword. Quoted text that is no command
-// substitution is dropped first, so an error message naming sudo is no use of
-// it.
+// command word: the first word of a command or of a command substitution, the
+// word after sudo, xargs or a shell keyword, and a double-quoted command word
+// or a backtick substitution outside double quotes. Quoted text that is no
+// command substitution and no simple command word is dropped first, so an error
+// message naming sudo is no use of it.
 func auditShellCommandUses(line string, tools []string) []string {
 	trimmed := strings.TrimSpace(line)
 	if trimmed == "" || strings.HasPrefix(trimmed, "#") {
@@ -2466,6 +2505,7 @@ func auditShellCommandUses(line string, tools []string) []string {
 	var uses []string
 
 	commandStart := true
+	skipOptions := false
 
 	for i := 0; i < len(processed); {
 		c := processed[i]
@@ -2477,6 +2517,7 @@ func auditShellCommandUses(line string, tools []string) []string {
 
 		if strings.ContainsRune(";|&()<>", rune(c)) {
 			commandStart = true
+			skipOptions = false
 			i++
 
 			continue
@@ -2492,6 +2533,12 @@ func auditShellCommandUses(line string, tools []string) []string {
 			continue
 		}
 
+		if skipOptions && strings.HasPrefix(word, "-") {
+			continue
+		}
+
+		skipOptions = false
+
 		if auditGoModGoAssignment.MatchString(word) {
 			continue
 		}
@@ -2503,6 +2550,10 @@ func auditShellCommandUses(line string, tools []string) []string {
 		switch {
 		case word == "sudo" || word == "/usr/bin/sudo" || strings.HasSuffix(word, "/sudo"):
 			commandStart = true
+			skipOptions = true
+		case word == "xargs":
+			commandStart = true
+			skipOptions = true
 		case slices.Contains(tools, word):
 			commandStart = false
 		case word == "if" || word == "then" || word == "elif" || word == "else" || word == "do" || word == "while" || word == "until" || word == "!" || word == "time" || word == "{":
@@ -2527,6 +2578,103 @@ func auditScriptRunsWord(lines []string, word string) bool {
 	return false
 }
 
+// auditCommandsAfterSudo returns the command words line runs under sudo, for
+// each sudo word after the options it carries (sudo -n true runs true): the
+// absolute-command rule reads every command a modelled step places under
+// root.
+func auditCommandsAfterSudo(line string) []string {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+		return nil
+	}
+
+	processed := auditStripLiteralShellText(trimmed)
+
+	var commands []string
+
+	afterSudo := false
+
+	for i := 0; i < len(processed); {
+		c := processed[i]
+		if unicode.IsSpace(rune(c)) {
+			i++
+
+			continue
+		}
+
+		if strings.ContainsRune(";|&()<>", rune(c)) {
+			afterSudo = false
+			i++
+
+			continue
+		}
+
+		start := i
+		for i < len(processed) && !unicode.IsSpace(rune(processed[i])) && !strings.ContainsRune(";|&()<>", rune(processed[i])) {
+			i++
+		}
+
+		word := processed[start:i]
+		if afterSudo {
+			if strings.HasPrefix(word, "-") {
+				continue
+			}
+
+			commands = append(commands, word)
+			afterSudo = false
+
+			continue
+		}
+
+		if word == "sudo" || word == "/usr/bin/sudo" || strings.HasSuffix(word, "/sudo") {
+			afterSudo = true
+		}
+	}
+
+	return commands
+}
+
+// TestAuditShellCommandUses pins the word scanner the model job's tests read:
+// a double-quoted command word counts as a command while a double-quoted
+// literal argument stays text, a backtick substitution outside double quotes
+// is scanned, and xargs' command is scanned after its options belong to xargs.
+func TestAuditShellCommandUses(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name  string
+		line  string
+		tools []string
+		want  []string
+	}{
+		{name: "a plain command", line: "sudo true", tools: []string{"sudo"}, want: []string{"sudo"}},
+		{name: "a command under sudo", line: "/usr/bin/sudo grep x", tools: []string{"grep"}, want: []string{"grep"}},
+		{name: "a sudo option before its command", line: "/usr/bin/sudo -n grep x", tools: []string{"grep"}, want: []string{"grep"}},
+		{name: "a double-quoted command word", line: `"sudo" true`, tools: []string{"sudo"}, want: []string{"sudo"}},
+		{name: "a double-quoted literal argument", line: `echo "sudo"`, tools: []string{"sudo"}},
+		{name: "a double-quoted literal with an operator", line: `echo "hi; sudo true"`, tools: []string{"sudo"}},
+		{name: "a command substitution", line: `echo "$(grep x)"`, tools: []string{"grep"}, want: []string{"grep"}},
+		{name: "a backtick substitution outside double quotes", line: "echo `sudo true`", tools: []string{"sudo"}, want: []string{"sudo"}},
+		{name: "a backtick substitution inside double quotes", line: `echo "` + "`sudo true`" + `"`, tools: []string{"sudo"}, want: []string{"sudo"}},
+		{name: "a command after xargs", line: "find . | xargs grep x", tools: []string{"grep"}, want: []string{"grep"}},
+		{name: "a command after xargs with an option", line: "find . | xargs -0 grep x", tools: []string{"grep"}, want: []string{"grep"}},
+		{name: "a command after a shell keyword", line: "if grep x; then true; fi", tools: []string{"grep"}, want: []string{"grep"}},
+		{name: "a command after a separator", line: "true; grep x", tools: []string{"grep"}, want: []string{"grep"}},
+		{name: "a comment line", line: "# sudo true", tools: []string{"sudo"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := auditShellCommandUses(tc.line, tc.tools)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("auditShellCommandUses(%q, %q) = %q, want %q", tc.line, tc.tools, got, tc.want)
+			}
+		})
+	}
+}
+
 // auditExactTrimmedLine returns the index of the first line whose trimmed
 // text is want, or -1.
 func auditExactTrimmedLine(lines []string, want string) int {
@@ -2540,12 +2688,13 @@ func auditExactTrimmedLine(lines []string, want string) int {
 }
 
 // TestScheduledSecurityAuditWorkflowModelJobUsesAbsoluteCommands pins issue
-// #1071 part 1: the model job's sudo-capable steps call sudo, install, chmod,
-// id and grep by their absolute paths in /usr/bin, never by a bare word the
-// step's shell resolves through PATH. The wrapper build step must call all
-// four of sudo, install, chmod and id absolutely; the pin and decrypt steps
-// must call grep as /usr/bin/grep; and no step of the model job may run any of
-// the five by its bare word.
+// #1071 part 1 and round 2 part C: the model job's sudo-capable steps call
+// sudo, install, chmod, id and grep by their absolute paths in /usr/bin, never
+// by a bare word the step's shell resolves through PATH; every command run
+// under /usr/bin/sudo is an absolute path, with dpkg, apparmor_parser, tar,
+// systemctl, rm and true among them; the hardening step's external commands
+// (sudo, systemctl, rm, stat, sha256sum, cut and true) are absolute; and the
+// copy step calls cp as /usr/bin/cp.
 func TestScheduledSecurityAuditWorkflowModelJobUsesAbsoluteCommands(t *testing.T) {
 	t.Parallel()
 
@@ -2557,6 +2706,13 @@ func TestScheduledSecurityAuditWorkflowModelJobUsesAbsoluteCommands(t *testing.T
 			for _, use := range auditShellCommandUses(line, bare) {
 				t.Errorf("%s's model job step %q runs %s by its bare word (%q): want /usr/bin/%s, the absolute path no PATH lookup can stand another program in for (issue #1071, ADR 0040)",
 					auditWorkflow, step.name, use, strings.TrimSpace(line), use)
+			}
+
+			for _, command := range auditCommandsAfterSudo(line) {
+				if !strings.HasPrefix(command, "/") {
+					t.Errorf("%s's model job step %q runs %s under /usr/bin/sudo (%q): want an absolute path, so no PATH lookup can stand another program in for it (issue #1071, ADR 0040)",
+						auditWorkflow, step.name, command, strings.TrimSpace(line))
+				}
 			}
 		}
 	}
@@ -2576,6 +2732,54 @@ func TestScheduledSecurityAuditWorkflowModelJobUsesAbsoluteCommands(t *testing.T
 		if !auditScriptRunsWord(auditStepRunLines(step), "/usr/bin/grep") {
 			t.Errorf("%s's model job step %q never runs /usr/bin/grep: the step must call grep by its absolute path, never a bare grep the shell resolves through PATH (issue #1071, ADR 0040)",
 				auditWorkflow, name)
+		}
+	}
+
+	// The exact spellings the model job's commands take by their paths: each
+	// command the model job runs under sudo, stat and cp.
+	absolute := []struct {
+		step     string
+		commands []string
+	}{
+		{step: "Install the pinned tools", commands: []string{"/usr/bin/dpkg"}},
+		{step: "Load the AppArmor profile for bubblewrap", commands: []string{"/usr/sbin/apparmor_parser"}},
+		{step: "Decrypt the checks' results into the audit directory", commands: []string{"/usr/bin/tar"}},
+		{step: "Copy the checkout into the audit directory", commands: []string{"/usr/bin/cp"}},
+		{step: "Stop Docker and remove the runner user's sudo rule", commands: []string{
+			"/usr/bin/sudo", "/usr/bin/systemctl", "/usr/bin/rm", "/usr/bin/stat", "/usr/bin/sha256sum", "/usr/bin/cut", "/usr/bin/true",
+			}},
+	}
+
+	for _, tc := range absolute {
+		step := auditStepByName(t, steps, tc.step)
+		lines := auditStepRunLines(step)
+
+		for _, command := range tc.commands {
+			if !auditScriptRunsWord(lines, command) {
+				t.Errorf("%s's model job step %q never runs %s: the step must call it by that absolute path, never a bare word the shell resolves through PATH (issue #1071, ADR 0040)",
+					auditWorkflow, tc.step, command)
+			}
+		}
+	}
+
+	// Every external command of the hardening step is absolute: these are the
+	// commands it runs, the shell builtins echo, printf, [, exit and set aside.
+	hardening := auditStepByName(t, steps, "Stop Docker and remove the runner user's sudo rule")
+	hardeningLines := auditStepRunLines(hardening)
+	hardeningBare := []string{"sudo", "systemctl", "rm", "stat", "sha256sum", "cut", "true"}
+
+	for _, line := range hardeningLines {
+		for _, use := range auditShellCommandUses(line, hardeningBare) {
+			t.Errorf("%s's model job hardening step %q runs %s by its bare word (%q): want its absolute path, so no PATH lookup can stand another program in for it (issue #1071, ADR 0040)",
+				auditWorkflow, hardening.name, use, strings.TrimSpace(line))
+		}
+	}
+
+	copyStep := auditStepByName(t, steps, "Copy the checkout into the audit directory")
+	for _, line := range auditStepRunLines(copyStep) {
+		for _, use := range auditShellCommandUses(line, []string{"cp"}) {
+			t.Errorf("%s's model job step %q runs %s by its bare word (%q): want /usr/bin/cp, the absolute path no PATH lookup can stand another program in for (issue #1071, ADR 0040)",
+				auditWorkflow, copyStep.name, use, strings.TrimSpace(line))
 		}
 	}
 }
