@@ -8682,6 +8682,46 @@ func auditInstallStepWithEnv(t *testing.T, acceptedWorkflow, env string) string 
 	return mutate(t, acceptedWorkflow, head, head+env)
 }
 
+// auditModelStepWithEnv returns the accepted workflow with entries added to
+// the model job's step named step: after the env: line of its shipped env:
+// block, or in a new env: block ahead of its run: script when the step ships
+// none. Each entry is one "          NAME: value" line.
+func auditModelStepWithEnv(t *testing.T, acceptedWorkflow, step, entries string) string {
+	t.Helper()
+
+	head := "      - name: " + step + "\n"
+	if got := strings.Count(acceptedWorkflow, head); got != 1 {
+		t.Fatalf("the fixture holds %q %d times, want exactly once", head, got)
+	}
+
+	start := strings.Index(acceptedWorkflow, head) + len(head)
+	rest := acceptedWorkflow[start:]
+	if next := strings.Index(rest, "\n      - name: "); next >= 0 {
+		rest = rest[:next]
+	}
+
+	const (
+		envHead = "\n        env:\n"
+		runHead = "\n        run: |\n"
+	)
+
+	if i := strings.Index(rest, envHead); i >= 0 {
+		pos := start + i + len(envHead)
+
+		return acceptedWorkflow[:pos] + entries + acceptedWorkflow[pos:]
+	}
+
+	if i := strings.Index(rest, runHead); i >= 0 {
+		pos := start + i + 1
+
+		return acceptedWorkflow[:pos] + "        env:\n" + entries + acceptedWorkflow[pos:]
+	}
+
+	t.Fatalf("the model job step %q ships neither an env: block nor a run: script, so the fixture's shape changed", step)
+
+	return ""
+}
+
 // TestAuditWorkflowRefusesAGoRecordWithoutTheOfflinePrefix pins issue #1071
 // round 2 part B: the wrapper build step's two records of the Go it runs are
 // go commands after the module download, so each carries GOFLAGS=-mod=readonly
@@ -9051,6 +9091,8 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 		{name: "an assignment default in a braced expansion of a lower-case name", lines: []string{`echo "${v:=x}"`}},
 		{name: "a required-value expansion of GOFLAGS", lines: []string{`echo "${GOFLAGS:?-toolexec=sh}"`}},
 		{name: "a required-value expansion of a lower-case name", lines: []string{`echo "${v?x}"`}},
+		{name: "a multi-line true array hiding an arithmetic command", lines: []string{`true='a[$(/usr/bin/true)]'`, `for ((true; true; true)); do`, `true`, `done`}},
+		{name: "an array subscript assignment with a command-name subscript", lines: []string{`arr[true]=x`}},
 	}
 
 	for _, tc := range refused {
@@ -9379,6 +9421,75 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 			doc := mutate(t, acceptedWorkflow, tc.old, tc.new)
 
 			requireNoNew(t, doc, tc.name)
+		})
+	}
+}
+
+// TestAuditWorkflowClosesEveryModelJobStepsEnv pins issue #1071 round 5b:
+// every model job step's env: names are closed to its shipped list, and a
+// step shipping no env: carries an empty list, so an extra name is refused
+// with the env-names message naming it. The seven steps that had no list are
+// the wrapper build, decrypt, immutable, record, verify, encrypt and upload
+// steps.
+func TestAuditWorkflowClosesEveryModelJobStepsEnv(t *testing.T) {
+	t.Parallel()
+
+	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+	accepted := check.AuditWorkflow([]byte(acceptedWorkflow))
+
+	refused := []struct {
+		name string
+		doc  string
+		want []string
+	}{
+		{
+			name: "LD_PRELOAD in Build and install the audit's command wrapper",
+			doc:  auditModelStepWithEnv(t, acceptedWorkflow, "Build and install the audit's command wrapper", "          LD_PRELOAD: /tmp/x.so\n"),
+			want: []string{"in its env:", "LD_PRELOAD"},
+		},
+		{
+			name: "PATH in Build and install the audit's command wrapper",
+			doc:  auditModelStepWithEnv(t, acceptedWorkflow, "Build and install the audit's command wrapper", "          PATH: ${{ github.workspace }}/.github/scripts:/usr/bin:/bin\n"),
+			want: []string{"in its env:", "PATH"},
+		},
+		{
+			name: "LD_PRELOAD in Decrypt the checks' results into the audit directory",
+			doc:  auditModelStepWithEnv(t, acceptedWorkflow, "Decrypt the checks' results into the audit directory", "          LD_PRELOAD: /tmp/x.so\n"),
+			want: []string{"in its env:", "LD_PRELOAD"},
+		},
+		{
+			name: "LD_PRELOAD in Make the upload action's tree and the runner's node immutable",
+			doc:  auditModelStepWithEnv(t, acceptedWorkflow, "Make the upload action's tree and the runner's node immutable", "          LD_PRELOAD: /tmp/x.so\n"),
+			want: []string{"in its env:", "LD_PRELOAD"},
+		},
+		{
+			name: "LD_PRELOAD in Record the upload action's digests",
+			doc:  auditModelStepWithEnv(t, acceptedWorkflow, "Record the upload action's digests", "          LD_PRELOAD: /tmp/x.so\n"),
+			want: []string{"in its env:", "LD_PRELOAD"},
+		},
+		{
+			name: "LD_PRELOAD in Encrypt the audit's result to the publish key",
+			doc:  auditModelStepWithEnv(t, acceptedWorkflow, "Encrypt the audit's result to the publish key", "          LD_PRELOAD: /tmp/x.so\n"),
+			want: []string{"in its env:", "LD_PRELOAD"},
+		},
+		{
+			name: "LD_PRELOAD in Verify the upload action's digests",
+			doc:  auditModelStepWithEnv(t, acceptedWorkflow, "Verify the upload action's digests", "          LD_PRELOAD: /tmp/x.so\n"),
+			want: []string{"in its env:", "LD_PRELOAD"},
+		},
+		{
+			name: "LD_PRELOAD in Upload the model's ciphertext",
+			doc:  auditModelStepWithEnv(t, acceptedWorkflow, "Upload the model's ciphertext", "          LD_PRELOAD: /tmp/x.so\n"),
+			want: []string{"in its env:", "LD_PRELOAD"},
+		},
+	}
+
+	for _, tc := range refused {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(tc.doc)), tc.want,
+				"a model job step env: name outside its shipped list: "+tc.name)
 		})
 	}
 }
