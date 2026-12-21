@@ -2003,9 +2003,9 @@ var (
 	auditDownloadScorecard       = auditChecksum{"checks", "scorecard", "SCORECARD_SHA256", "${RUNNER_TEMP}", "scorecard.tar.gz", auditDownloadToolsStep}
 	auditDownloadCosign          = auditChecksum{"checks", "cosign", "COSIGN_SHA256", "${RUNNER_TEMP}", "cosign", auditDownloadToolsStep}
 	auditDownloadTrivy           = auditChecksum{"checks", "trivy", "TRIVY_SHA256", "${RUNNER_TEMP}", "trivy.tar.gz", auditDownloadToolsStep}
-	auditDownloadBubblewrap      = auditChecksum{"model", "bubblewrap", "BUBBLEWRAP_DEB_SHA256", "${RUNNER_TEMP}", "bubblewrap.deb", auditDownloadInstallStep}
-	auditDownloadSocat           = auditChecksum{"model", "socat", "SOCAT_DEB_SHA256", "${RUNNER_TEMP}", "socat.deb", auditDownloadInstallStep}
-	auditDownloadModelAge        = auditChecksum{"model", "age", "AGE_SHA256", "${RUNNER_TEMP}", "age.tar.gz", auditDownloadInstallStep}
+	auditDownloadBubblewrap      = auditChecksum{"model", "bubblewrap", "BUBBLEWRAP_DEB_SHA256", "${dl}", "bubblewrap.deb", auditDownloadInstallStep}
+	auditDownloadSocat           = auditChecksum{"model", "socat", "SOCAT_DEB_SHA256", "${dl}", "socat.deb", auditDownloadInstallStep}
+	auditDownloadModelAge        = auditChecksum{"model", "age", "AGE_SHA256", "${dl}", "age.tar.gz", auditDownloadInstallStep}
 	auditDownloadPublishGitleaks = auditChecksum{"publish", "gitleaks", "GITLEAKS_SHA256", "${RUNNER_TEMP}", "gitleaks.tar.gz", auditDownloadToolsStep}
 	auditDownloadPublishAge      = auditChecksum{"publish", "age", "AGE_SHA256", "${dl}", "age.tar.gz", auditDownloadToolsStep}
 )
@@ -2113,7 +2113,7 @@ var auditDownloadUses = []struct {
 	{auditDownloadTrivy, `tar -C "${bin}" -xzf "${RUNNER_TEMP}/trivy.tar.gz" trivy`},
 	{auditDownloadBubblewrap, `/usr/bin/sudo /usr/bin/dpkg -i "${dl}/bubblewrap.deb" "${dl}/socat.deb"`},
 	{auditDownloadSocat, `/usr/bin/sudo /usr/bin/dpkg -i "${dl}/bubblewrap.deb" "${dl}/socat.deb"`},
-	{auditDownloadModelAge, `tar -C "${RUNNER_TEMP}/downloads" -xzf "${RUNNER_TEMP}/age.tar.gz" age/age`},
+	{auditDownloadModelAge, `tar -C "${dl}" -xzf "${dl}/age.tar.gz" age/age`},
 	{auditDownloadPublishAge, `tar -C "${dl}" -xzf "${dl}/age.tar.gz" age/age`},
 }
 
@@ -2139,13 +2139,45 @@ var auditDownloadWrongFiles = []struct {
 }
 
 // auditGuardAfterUse returns doc with download d's guard taken out of its place
-// and put back below use, the line that uses the file the guard checks.
+// and put back below use, the line that uses the file the guard checks. A use
+// line that two steps share (the model and publish jobs' age unpack) is moved
+// in d's own step.
 func auditGuardAfterUse(t *testing.T, doc string, d auditChecksum, use string) string {
 	t.Helper()
 
 	doc = mutate(t, doc, auditChecksumGuard(d), "")
 
-	return mutate(t, doc, use+"\n", use+"\n"+auditChecksumGuard(d))
+	old := use + "\n"
+	if strings.Count(doc, old) == 1 {
+		return mutate(t, doc, old, old+auditChecksumGuard(d))
+	}
+
+	job := strings.Index(doc, "\n  "+d.job+":\n")
+	if job < 0 {
+		t.Fatalf("the fixture holds no %s job", d.job)
+	}
+
+	step := strings.Index(doc[job:], "\n      - name: "+d.step+"\n")
+	if step < 0 {
+		t.Fatalf("the %s job holds no step %q", d.job, d.step)
+	}
+
+	step += job + 1
+	end := strings.Index(doc[step:], "\n      - name: ")
+	if end < 0 {
+		end = len(doc) - step
+	}
+
+	end += step
+	block := doc[step:end]
+
+	if got := strings.Count(block, old); got != 1 {
+		t.Fatalf("the %s job's step %q holds %q %d times, want exactly once", d.job, d.step, old, got)
+	}
+
+	block = strings.Replace(block, old, old+auditChecksumGuard(d), 1)
+
+	return doc[:step] + block + doc[end:]
 }
 
 // auditPublishAgeURL is the release URL the publish job's age download reads:
@@ -7802,7 +7834,8 @@ func TestAuditWorkflow(t *testing.T) {
 		auditWorkflowCase{
 			name: "the publish job's age guard below a use spelt from the download's directory",
 			workflow: mutate(t, mutate(t, acceptedWorkflow, auditChecksumGuard(auditDownloadPublishAge), ""),
-				auditAgeUseLine+"\n", auditAgeUseByName+auditChecksumGuard(auditDownloadPublishAge)),
+				auditAgeUseLine+"\n          install -m 0755 \"${dl}/age/age\" \"${bin}/age\"\n",
+				auditAgeUseByName+auditChecksumGuard(auditDownloadPublishAge)+"          install -m 0755 \"${dl}/age/age\" \"${bin}/age\"\n"),
 			wantAll: []string{auditStepLabel(auditDownloadPublishAge), "checks the checksum of " + auditPublishAgeFile + " after the step uses it"},
 		},
 	)
@@ -8858,6 +8891,19 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 		}
 	}
 
+	// A row that adds a line to one of the seven pinned steps also draws the
+	// pinned-script refusal; the allow list stays its second layer, so such a
+	// row asserts no new message naming the allow list alone.
+	requireNoNewAllowList := func(t *testing.T, doc, what string) {
+		t.Helper()
+
+		for _, m := range check.AuditWorkflow([]byte(doc)) {
+			if !seen[auditLineNumber.ReplaceAllString(m, "(line)")] && strings.Contains(m, "allow list") {
+				t.Errorf("AuditWorkflow() = %q, want no new refusal naming the allow list for %s: the commands are on the model job's allow list (issue #1071)", m, what)
+			}
+		}
+	}
+
 	refused := []struct {
 		name  string
 		lines []string
@@ -8967,6 +9013,11 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 		{name: "a braced array subscript", lines: []string{`echo "${arr[v]}"`}},
 		{name: "an indirect expansion of a variable", lines: []string{`echo "${!v}"`}},
 		{name: "a [[ ]] -v subscript", lines: []string{`[[ -v a[0] ]]`}},
+		{name: "an array subscript assignment with a literal subscript", lines: []string{`a[x]=1`}},
+		{name: "an array subscript assignment with a variable subscript", lines: []string{`a[$x]=1`}},
+		{name: "an array subscript append", lines: []string{`a[x]+=1`}},
+		{name: "test -v with a quoted array subscript", lines: []string{`test -v "a[x]"`}},
+		{name: "[ -v with a quoted array subscript", lines: []string{`[ -v "a[x]" ]`}},
 		{name: "let", lines: []string{"let v"}},
 		{name: "an old-style arithmetic expansion", lines: []string{`echo $[v]`}},
 		{name: "an arithmetic command", lines: []string{"((v))"}},
@@ -9035,7 +9086,15 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 	}
 
 	const shippedCoreutilsLoop = "          for tool in base64 cat cut head od sha256sum sort tail tr uniq wc; do\n" +
-		"            \"/usr/bin/${tool}\" --version | /usr/bin/grep -q 'GNU coreutils'\n"
+		"            version=\"$(\"/usr/bin/${tool}\" --version)\"\n" +
+		"            case \"${version%%$'\\n'*}\" in\n" +
+		"              *\"(GNU coreutils)\"*) ;;\n" +
+		"              *)\n" +
+		"                echo \"::error title=Audit model::/usr/bin/${tool} is not GNU coreutils' (ADR 0040, round J): see runbook step 11\"\n" +
+		"                exit 1\n" +
+		"                ;;\n" +
+		"            esac\n" +
+		"          done\n"
 
 	refusedCoreutilsLoops := []struct {
 		name string
@@ -9046,14 +9105,15 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 			name: "the shipped coreutils loop over sh with a -c body",
 			old:  shippedCoreutilsLoop,
 			new: "          for tool in sh; do\n" +
-				"            \"/usr/bin/${tool}\" -c 'at now' | /usr/bin/grep -q 'GNU coreutils'\n",
+				"            \"/usr/bin/${tool}\" -c 'at now'\n" +
+				"          done\n",
 		},
 		{
 			name: "the shipped coreutils loop with a -c body",
 			old:  shippedCoreutilsLoop,
 			new: "          for tool in base64 cat cut head od sha256sum sort tail tr uniq wc; do\n" +
 				"            \"/usr/bin/${tool}\" -c x\n" +
-				"            \"/usr/bin/${tool}\" --version | /usr/bin/grep -q 'GNU coreutils'\n",
+				"          done\n",
 		},
 	}
 
@@ -9213,7 +9273,7 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 
 			doc := auditModulesStepWithLines(t, acceptedWorkflow, tc.lines...)
 
-			requireNoNew(t, doc, "a model job step line "+strings.Join(tc.lines, " / "))
+			requireNoNewAllowList(t, doc, "a model job step line "+strings.Join(tc.lines, " / "))
 		})
 	}
 
@@ -9245,7 +9305,7 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 
 			doc := mutate(t, acceptedWorkflow, tc.anchor, tc.anchor+"          "+tc.line+"\n")
 
-			requireNoNew(t, doc, "the shipped sudo line "+tc.line)
+			requireNoNewAllowList(t, doc, "the shipped sudo line "+tc.line)
 		})
 	}
 
@@ -9319,6 +9379,194 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 			doc := mutate(t, acceptedWorkflow, tc.old, tc.new)
 
 			requireNoNew(t, doc, tc.name)
+		})
+	}
+}
+
+// TestAuditWorkflowPinsTheRemainingModelJobSteps pins issue #1071 round 5: the
+// seven pre-hardening model job steps the allow list held alone are pinned line
+// by line, as the fetch, wrapper, decrypt, immutable, record and hardening
+// steps are, so a line added, removed or changed in any of them is refused by
+// the pin naming the step. The allow list stays as the second layer.
+func TestAuditWorkflowPinsTheRemainingModelJobSteps(t *testing.T) {
+	t.Parallel()
+
+	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+	accepted := check.AuditWorkflow([]byte(acceptedWorkflow))
+
+	const (
+		modulesStep   = "Download the Go modules"
+		pinStep       = "Read the Claude Code pin"
+		installStep   = "Install the pinned tools"
+		apparmorStep  = "Load the AppArmor profile for bubblewrap"
+		coreutilsStep = "Check the GNU coreutils"
+		listStep      = "List the run's artifacts and download the checks' ciphertext"
+		copyStep      = "Copy the checkout into the audit directory"
+	)
+
+	const (
+		addedLine   = "holds a line its pinned script does not"
+		removedLine = "drops its pinned script's line"
+	)
+
+	stepLabel := func(name string) string { return `step "` + name + `"` }
+
+	const (
+		dpkgLine      = "          /usr/bin/sudo /usr/bin/dpkg -i \"${dl}/bubblewrap.deb\" \"${dl}/socat.deb\"\n"
+		testToolsLine = "          test -x /usr/bin/bwrap && test -x /usr/bin/socat\n"
+		apparmorLine  = "          /usr/bin/sudo /usr/sbin/apparmor_parser -r .github/security-audit/bwrap.apparmor\n"
+		coreutilsLoop = "          for tool in base64 cat cut head od sha256sum sort tail tr uniq wc; do\n"
+		checkoutChmod = "          /usr/bin/chmod -R a-w /srv/audit/checkout\n"
+	)
+
+	tests := []struct {
+		name string
+		doc  string
+		want []string
+	}{
+		{
+			name: "the modules step with the jq $ENV GITHUB_ENV write added",
+			doc: auditModulesStepWithLines(t, acceptedWorkflow,
+				`f="$(jq -nr '$ENV | to_entries[] | select(.key | endswith("_ENV") and startswith("GITH")) | .value')"`,
+				`echo 'BASH_ENV=/home/runner/x.sh' >> "${f}"`),
+			want: []string{addedLine, stepLabel(modulesStep)},
+		},
+		{
+			name: "the modules step without its go mod download line",
+			doc: mutate(t, acceptedWorkflow,
+				"          go mod download\n      - name: Read the Claude Code pin\n",
+				"      - name: Read the Claude Code pin\n"),
+			want: []string{removedLine, stepLabel(modulesStep)},
+		},
+		{
+			name: "the modules step with go mod tidy in place of go mod download",
+			doc: mutate(t, acceptedWorkflow,
+				"          go mod download\n      - name: Read the Claude Code pin\n",
+				"          go mod tidy\n      - name: Read the Claude Code pin\n"),
+			want: []string{addedLine, stepLabel(modulesStep)},
+		},
+		{
+			name: "the Claude Code pin step with a line added",
+			doc: mutate(t, acceptedWorkflow,
+				"          } >> \"${GITHUB_OUTPUT}\"\n      - name: Install the pinned tools\n",
+				"          } >> \"${GITHUB_OUTPUT}\"\n          echo ok\n      - name: Install the pinned tools\n"),
+			want: []string{addedLine, stepLabel(pinStep)},
+		},
+		{
+			name: "the Claude Code pin step without its pin file line",
+			doc: mutate(t, acceptedWorkflow,
+				"          pin=.github/claude-code.yaml\n", ""),
+			want: []string{removedLine, stepLabel(pinStep)},
+		},
+		{
+			name: "the Claude Code pin step reading another pin file",
+			doc: mutate(t, acceptedWorkflow,
+				"          pin=.github/claude-code.yaml\n",
+				"          pin=.github/claude-code.yml\n"),
+			want: []string{addedLine, stepLabel(pinStep)},
+		},
+		{
+			name: "the install step with a copy into dl before dpkg",
+			doc: mutate(t, acceptedWorkflow, dpkgLine,
+				"          /usr/bin/cp \"${RUNNER_TEMP}/evil.deb\" \"${dl}/socat.deb\"\n"+dpkgLine),
+			want: []string{addedLine, stepLabel(installStep)},
+		},
+		{
+			name: "the install step without its installed-tools test",
+			doc:  mutate(t, acceptedWorkflow, testToolsLine, ""),
+			want: []string{removedLine, stepLabel(installStep)},
+		},
+		{
+			name: "the install step testing only bwrap",
+			doc: mutate(t, acceptedWorkflow, testToolsLine,
+				"          test -x /usr/bin/bwrap\n"),
+			want: []string{addedLine, stepLabel(installStep)},
+		},
+		{
+			name: "the AppArmor step with a copy over its profile before apparmor_parser",
+			doc: mutate(t, acceptedWorkflow, apparmorLine,
+				"          /usr/bin/cp \"${RUNNER_TEMP}/p\" .github/security-audit/bwrap.apparmor\n"+apparmorLine),
+			want: []string{addedLine, stepLabel(apparmorStep)},
+		},
+		{
+			name: "the AppArmor step without its apparmor_parser line",
+			doc:  mutate(t, acceptedWorkflow, apparmorLine, ""),
+			want: []string{removedLine, stepLabel(apparmorStep)},
+		},
+		{
+			name: "the AppArmor step loading another profile",
+			doc: mutate(t, acceptedWorkflow, apparmorLine,
+				"          /usr/bin/sudo /usr/sbin/apparmor_parser -r .github/security-audit/bwrap2.apparmor\n"),
+			want: []string{addedLine, stepLabel(apparmorStep)},
+		},
+		{
+			name: "the coreutils step with a line added",
+			doc:  auditCoreutilsStepWithLines(t, acceptedWorkflow, "echo ok"),
+			want: []string{addedLine, stepLabel(coreutilsStep)},
+		},
+		{
+			name: "the coreutils step without its loop header",
+			doc:  mutate(t, acceptedWorkflow, coreutilsLoop, ""),
+			want: []string{removedLine, stepLabel(coreutilsStep)},
+		},
+		{
+			name: "the coreutils step looping over bash too",
+			doc: mutate(t, acceptedWorkflow, coreutilsLoop,
+				"          for tool in base64 cat cut head od sha256sum sort tail tr uniq wc bash; do\n"),
+			want: []string{addedLine, stepLabel(coreutilsStep)},
+		},
+		{
+			name: "the artifacts step with a line added",
+			doc: mutate(t, acceptedWorkflow,
+				"            echo \"::error title=Audit model::checks-result holds more than its ciphertext: see runbook step 11\"\n"+
+					"            exit 1\n"+
+					"          fi\n"+
+					"      - name: Decrypt the checks' results into the audit directory\n",
+				"            echo \"::error title=Audit model::checks-result holds more than its ciphertext: see runbook step 11\"\n"+
+					"            exit 1\n"+
+					"          fi\n"+
+					"          echo ok\n"+
+					"      - name: Decrypt the checks' results into the audit directory\n"),
+			want: []string{addedLine, stepLabel(listStep)},
+		},
+		{
+			name: "the artifacts step without its ciphertext error line",
+			doc: mutate(t, acceptedWorkflow,
+				"            echo \"::error title=Audit model::checks-result holds more than its ciphertext: see runbook step 11\"\n",
+				""),
+			want: []string{removedLine, stepLabel(listStep)},
+		},
+		{
+			name: "the artifacts step reading another artifact's id",
+			doc: mutate(t, acceptedWorkflow,
+				"          id=\"$(jq -er '.[] | select(.name == \"checks-result\") | .id' \"${artifact}\")\"\n",
+				"          id=\"$(jq -er '.[] | select(.name == \"checks-publish\") | .id' \"${artifact}\")\"\n"),
+			want: []string{addedLine, stepLabel(listStep)},
+		},
+		{
+			name: "the checkout step with a write to the runner's bin directory added",
+			doc: mutate(t, acceptedWorkflow, checkoutChmod,
+				checkoutChmod+"          mkdir -p \"${HOME}/.local/bin\"\n"),
+			want: []string{addedLine, stepLabel(copyStep)},
+		},
+		{
+			name: "the checkout step without its chmod line",
+			doc:  mutate(t, acceptedWorkflow, checkoutChmod, ""),
+			want: []string{removedLine, stepLabel(copyStep)},
+		},
+		{
+			name: "the checkout step leaving the checkout readable",
+			doc: mutate(t, acceptedWorkflow, checkoutChmod,
+				"          /usr/bin/chmod -R a-w,a+r /srv/audit/checkout\n"),
+			want: []string{addedLine, stepLabel(copyStep)},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(tc.doc)), tc.want, tc.name)
 		})
 	}
 }
