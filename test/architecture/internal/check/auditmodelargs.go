@@ -9,12 +9,15 @@ import (
 // command on auditModelCommands that can run a program it is given (go, tar,
 // gh), read its options from a file (curl) or set a variable (printf) has its
 // arguments held too, as has the coreutils step's "/usr/bin/${tool}", to
-// --version alone: go and gh to the subcommands the eight steps run and
+// --version alone: go and gh to the subcommands the seven steps run and
 // the options those take, tar to the short options the steps use, and curl
 // and printf without the option that would reach past the list. An argument
 // that an expansion starts could expand to an option, so it is refused unless
 // it is an option's value or starts with an environment variable, whose name
-// is upper case and so cannot be assigned in the step (auditModelAssignments).
+// is upper case and so cannot be assigned in the step (auditModelAssignments),
+// IFS excepted. No argument of theirs may brace-expand or hold an unquoted
+// expansion, which the shell turns into more words than the check reads
+// (issue #1071 round 4).
 var (
 	// auditModelGoSubcommands are the go subcommands the steps run, each with
 	// its options, true for one that takes a value. mod is held to mod
@@ -74,11 +77,135 @@ type argCommand struct {
 	args []shellToken
 }
 
-// checkArgs checks a finished command's arguments.
+// checkArgs checks a finished command's arguments: none may brace-expand or
+// hold an unquoted expansion, which the shell splits into more words, options
+// among them, than the check reads; then each command's own list.
 func (s *commandScan) checkArgs(cmd *argCommand) {
-	if cmd != nil {
-		auditModelArgCommands[cmd.word.text](s, cmd.word, cmd.args)
+	if cmd == nil {
+		return
 	}
+
+	for _, tok := range cmd.args {
+		bare := unquotedText(tok.text)
+
+		if auditBraceExpansion.MatchString(bare) {
+			s.refuse(tok, "runs %s with %q, an argument the shell brace-expands into more words, options among them, than this check reads, so not on the allow list of the model job's sudo-capable steps", cmd.word.text, tok.text)
+		}
+
+		if strings.ContainsAny(bare, "$`") {
+			s.refuse(tok, "runs %s with %q, an unquoted expansion the shell splits into more words, options among them, than this check reads, so not on the allow list of the model job's sudo-capable steps", cmd.word.text, tok.text)
+		}
+	}
+
+	auditModelArgCommands[cmd.word.text](s, cmd.word, cmd.args)
+}
+
+// auditBraceExpansion matches a brace expansion in a word's unquoted text: a
+// { ... } holding a comma or a .. range.
+var auditBraceExpansion = mustCompile(`\{[^{}]*(?:,|\.\.)[^{}]*\}`)
+
+// unquotedText returns what of a word the shell reads unquoted: every quoted
+// character, escaped character and character of an expansion's body is
+// replaced by _, and each expansion keeps only its $ (or its opening
+// backtick), so a brace or a $ left in the text is the shell's to expand.
+func unquotedText(w string) string {
+	b := []byte(w)
+
+	blank := func(from, to int) {
+		for k := from; k < to && k < len(b); k++ {
+			b[k] = '_'
+		}
+	}
+
+	for i := 0; i < len(w); {
+		c := w[i]
+
+		switch {
+		case c == '\\':
+			blank(i, i+2)
+			i += 2
+		case c == '\'':
+			end := closing(w, i+1, '\'')
+			blank(i, end)
+			i = end
+		case c == '"':
+			end := closing(w, i+1, '"')
+			blank(i, end)
+			i = end
+		case c == '`':
+			end := closing(w, i+1, '`')
+			blank(i+1, end)
+			i = end
+		case c == '$' && i+1 < len(w) && (w[i+1] == '\'' || w[i+1] == '"'):
+			end := closing(w, i+2, w[i+1])
+			blank(i, end)
+			i = end
+		case c == '$' && i+1 < len(w) && (w[i+1] == '{' || w[i+1] == '('):
+			end := balanced(w, i+1)
+			blank(i+1, end)
+			i = end
+		case c == '$':
+			end := i + 1
+			for end < len(w) && (w[end] == '_' || w[end] >= 'A' && w[end] <= 'Z' || w[end] >= 'a' && w[end] <= 'z' || w[end] >= '0' && w[end] <= '9') {
+				end++
+			}
+
+			blank(i+1, end)
+			i = max(end, i+1)
+		default:
+			i++
+		}
+	}
+
+	return string(b)
+}
+
+// closing returns the index just past the quote that closes a string opened
+// before from, a backslash escaping the next character but in a single-quoted
+// one; len(w) when none closes it.
+func closing(w string, from int, quote byte) int {
+	for i := from; i < len(w); i++ {
+		switch {
+		case w[i] == '\\' && quote != '\'':
+			i++
+		case w[i] == quote:
+			return i + 1
+		}
+	}
+
+	return len(w)
+}
+
+// balanced returns the index just past the bracket that closes the { or ( at
+// open, counting nested ones and skipping quoted text; len(w) when none
+// closes it.
+func balanced(w string, open int) int {
+	opener := w[open]
+	closer := byte('}')
+
+	if opener == '(' {
+		closer = ')'
+	}
+
+	depth := 0
+
+	for i := open; i < len(w); i++ {
+		switch c := w[i]; c {
+		case '\\':
+			i++
+		case '\'', '"':
+			i = closing(w, i+1, c) - 1
+		case opener:
+			depth++
+		case closer:
+			depth--
+			if depth == 0 {
+				return i + 1
+			}
+		}
+	}
+
+	return len(w)
 }
 
 // shellArg is what this check reads of an argument: the text before its first
@@ -125,15 +252,22 @@ func readArg(w string) shellArg {
 }
 
 // auditEnvStart matches an argument an upper-case variable starts, inside a
-// double quote or not.
-var auditEnvStart = mustCompile(`^"?\$(?:\{[A-Z_][A-Z0-9_]*\}|[A-Z_][A-Z0-9_]*)`)
+// double quote or not, and captures its name.
+var auditEnvStart = mustCompile(`^"?\$(?:\{([A-Z_][A-Z0-9_]*)\}|([A-Z_][A-Z0-9_]*))`)
 
 // startsOpen reports whether an expansion this check cannot read starts the
-// word: one that could expand to an option.
+// word: one that could expand to an option. An upper-case variable is the
+// environment's and cannot be assigned in the step, but IFS, which the shell
+// sets for itself and holds a blank, is never exempt.
 func startsOpen(w string) bool {
 	a := readArg(w)
+	if !a.dynamic || a.known != "" {
+		return false
+	}
 
-	return a.dynamic && a.known == "" && !auditEnvStart.MatchString(w)
+	m := auditEnvStart.FindStringSubmatch(w)
+
+	return m == nil || m[1]+m[2] == "IFS"
 }
 
 // openOption reports whether an option word is cut by an expansion before its
@@ -309,10 +443,15 @@ func (s *commandScan) ghArgs(word shellToken, args []shellToken) {
 }
 
 // curlArgs refuses curl's -K and --config, which read its options, and so
-// any program or file, from a file.
+// any program or file, from a file, and an argument an expansion starts,
+// which could be one.
 func (s *commandScan) curlArgs(_ shellToken, args []shellToken) {
-	for _, tok := range args {
+	for i, tok := range args {
 		a := readArg(tok.text)
+
+		if startsOpen(tok.text) && (i == 0 || !curlTakesValue(readArg(args[i-1].text))) {
+			s.refuse(tok, "runs curl with %q, an argument an expansion starts, which could be an option not on the curl allow list of the model job's sudo-capable steps", tok.text)
+		}
 
 		long, _, _ := strings.Cut(a.known, "=")
 		short := strings.HasPrefix(a.known, "-") && !strings.HasPrefix(a.known, "--") && strings.ContainsRune(a.known, 'K')
@@ -321,6 +460,24 @@ func (s *commandScan) curlArgs(_ shellToken, args []shellToken) {
 			s.refuse(tok, "runs curl with %q, which reads curl's options from a file: -K and --config are on no curl allow list of the model job's sudo-capable steps", tok.text)
 		}
 	}
+}
+
+// auditModelCurlValued are the curl options the steps write with their value
+// in the next argument; a short cluster ending in o takes one too.
+var auditModelCurlValued = []string{"-o", "--output", "--proto", "--connect-timeout", "--max-time"}
+
+// curlTakesValue reports whether a curl argument, read whole, is an option
+// whose value is the next argument.
+func curlTakesValue(a shellArg) bool {
+	if a.dynamic {
+		return false
+	}
+
+	if slices.Contains(auditModelCurlValued, a.known) {
+		return true
+	}
+
+	return strings.HasPrefix(a.known, "-") && !strings.HasPrefix(a.known, "--") && strings.HasSuffix(a.known, "o")
 }
 
 // printfArgs refuses printf with an option (printf -v sets a variable,

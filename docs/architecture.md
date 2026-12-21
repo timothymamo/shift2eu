@@ -279,30 +279,42 @@ Arrows are imports. They point inwards only:
   proof of integrity after a root compromise: the fresh digest is computed by the tools it checks, which
   can see the recorded value, so a replacement made by root before the hardening step can print it, and
   root has other ways to persist (a setuid binary, a systemd unit, cron). The guarantee rests on these
-  together, not on whole-step pins: four pre-hardening steps (the wrapper build, the checks' decrypt, the
-  immutable tree and the record) and the hardening step are pinned line by line; the other eight are held
-  by their required commands, the closed step list, the command allow list, the absolute-command rule,
-  the background rule and review. Every command the model job runs under
+  together, not on whole-step pins: five pre-hardening steps (the fetch, the wrapper build, the checks'
+  decrypt, the immutable tree and the record) and the hardening step are pinned line by line; the other
+  seven are held by their required commands, the closed step list, the command allow list, their env:
+  names and value shapes, the absolute-command rule, the background rule and review. Every command the
+  model job runs under
   `sudo` is spelt by its path (`/usr/bin/...`, `/usr/sbin/apparmor_parser`), and so are `sudo`, `install`,
   `chmod`, `id` and `grep`; its other commands (`curl`, `mkdir`, `find`, `jq`, ...) stay PATH-resolved.
-  The eight sudo-capable model-job steps not pinned line by line (Fetch, Download the Go modules, Read
-  the Claude Code pin, Install the pinned tools, Load the AppArmor profile, Check the GNU coreutils, List
-  the run's artifacts and download the checks' ciphertext, and Copy the checkout) may run only the
-  command words on a short allow list of the commands they run today, the primary rule there, which fails
-  closed: leading redirections and assignments are skipped and continuation lines joined first; a
-  command word that is a variable, quoted or escaped is refused; shells and interpreters (`sh`, `bash`,
-  `dash`, `python3`, `perl`, ...), wrappers that run their argument (`env`, `timeout`, `nice`, `xargs`,
-  `exec`, `command`, `builtin`), `trap` and `find -exec` are not on it; after `/usr/bin/sudo` only `-n`
-  is allowed and the command must be an absolute path on the sudo allow list (sudo, grep, install and
-  chmod by path alone); arithmetic is skipped only when it is pure, with no backtick. Arguments are held
+  The seven sudo-capable model-job steps not pinned line by line (Download the Go modules, Read the
+  Claude Code pin, Install the pinned tools, Load the AppArmor profile, Check the GNU coreutils, List the
+  run's artifacts and download the checks' ciphertext, and Copy the checkout) may run only the command
+  words on a short allow list of the commands they run today, the primary rule there, which fails closed
+  for the constructs listed here (it is no full shell parser): leading redirections and assignments are
+  skipped and continuation lines joined first; a command word that is a variable, quoted or escaped is
+  refused; shells and interpreters (`sh`, `bash`, `dash`, `python3`, `perl`, ...), wrappers that run
+  their argument (`env`, `timeout`, `nice`, `xargs`, `exec`, `command`, `builtin`), `trap`, `find -exec`
+  and git (the pinned fetch step's alone) are not on it; the only sudo lines are the three shipped ones,
+  verbatim, each in its own step (the packages' `dpkg -i` in Install the pinned tools, the
+  `apparmor_parser -r` in Load the AppArmor profile, the checkout's `install -d` in Copy the checkout);
+  arithmetic, whose array subscripts run commands, is refused outright (`$(( ))`, `(( ))`, `$[ ]`,
+  `let`, `[[ ]]`'s `-eq` to `-ge` and `-v`, `${name:` offsets, `${name[` subscripts, `${!`), and so are
+  a function definition, the default and required-value expansions `${name:=`, `${name=`, `${name:?` and
+  `${name?`, and a coreutils loop header other than the shipped one. Arguments are held
   too: `go` to `mod download`, `env`, `version`, `list` and `build` with the options the steps pass, and
   never `-exec`, `-toolexec`, `-vettool` or `-overlay`; `tar` to `-x`, `-z`, `-t`, `-v`, `-f` and `-C`,
   never `--to-command`, `--use-compress-program`, `--checkpoint-action`, `--info-script`,
   `--new-volume-script`, `--rsh-command`, `--rmt-command` (or an abbreviation), `-I` or `-F`; `gh` to
-  `api` with no option; `curl` never `-K` or `--config`; `printf` never an option; an argument an
-  expansion starts only as an option's value or from an upper-case variable; and an upper-case
-  assignment only as `GOFLAGS=-mod=readonly`, `GOPROXY=off`, `GOWORK=off` or `CGO_ENABLED=0`. The lists,
-  `auditModelCommands` and `auditModelSudoCommands` in
+  `api` with no option; `curl` never `-K` or `--config`; `printf` never an option; no argument of `go`,
+  `tar`, `gh`, `curl` or `printf` with an unquoted brace expansion or an unquoted expansion; an argument
+  an expansion starts only as an option's value or from an upper-case variable other than `IFS`; and an
+  upper-case assignment only as `GOFLAGS=-mod=readonly`, `GOPROXY=off`, `GOWORK=off` or
+  `CGO_ENABLED=0`. Each of the seven steps sets only the `env:` names it ships, each value held to a
+  shape (a `*_VERSION` a version, a `*_SHA256` 64 hex, `CLAUDE_CODE_PIN_VERSION`,
+  `CLAUDE_CODE_PIN_INTEGRITY` and `GH_TOKEN` their exact expressions), not pinned, so a Renovate bump
+  passes. A known gap, left to a follow-up: a redirection or `/usr/bin/cp` can still write a user-level
+  config file a listed command reads later (go's env file, `.gitconfig`, `.curlrc`, gh's config). The
+  lists, `auditModelCommands` and `auditModelSudoLines` in
   `test/architecture/internal/check/auditmodelcommands.go` and the argument lists in `auditmodelargs.go`
   beside it, are spelt out in ADR 0040; the one
   command word that may hold a `$` is `"/usr/bin/${tool}"`, in Check the GNU coreutils alone. As a second layer, no line of the model job before the hardening
