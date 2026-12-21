@@ -638,9 +638,11 @@ const (
 		"            exit 1\n" +
 		"          fi\n"
 
-	// auditModelCanary is the model step's env:, whose canary line the cases that
-	// widen it append to.
-	auditModelCanary = "          SHIFT2EU_AUDIT_CANARY: \"8f14e45fceea167a5a36dedd4bea2543f0e1a2b3c4d5e6f708192a3b4c5d6e7f\"\n"
+	// auditModelEnv is the model step's shipped env: block, exact: its token and
+	// integrity lines, whose end the cases that widen the env append to. The
+	// canary is made in the script, never in env: (issue #1071 round 6).
+	auditModelEnv = "          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n" +
+		"          CLAUDE_CODE_PIN_INTEGRITY: ${{ steps.claude-code-pin.outputs.integrity }}\n"
 	// auditDigestComment is the note above auditDigestRefusal in the accepted
 	// shape's attestation step.
 	auditDigestComment = "          # The digest is read as a string alone, and refused unless it is exactly the empty value (the run\n" +
@@ -3356,7 +3358,7 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "GITHUB_TOKEN in the model step's env",
-			workflow: mutate(t, acceptedWorkflow, auditModelCanary, auditModelCanary+"          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n"),
+			workflow: mutate(t, acceptedWorkflow, auditModelEnv, auditModelEnv+"          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n"),
 			wantIn:   "GITHUB_TOKEN",
 		},
 
@@ -8689,13 +8691,26 @@ func auditInstallStepWithEnv(t *testing.T, acceptedWorkflow, env string) string 
 func auditModelStepWithEnv(t *testing.T, acceptedWorkflow, step, entries string) string {
 	t.Helper()
 
-	head := "      - name: " + step + "\n"
-	if got := strings.Count(acceptedWorkflow, head); got != 1 {
-		t.Fatalf("the fixture holds %q %d times, want exactly once", head, got)
+	modelStart := strings.Index(acceptedWorkflow, "\n  model:\n")
+	if modelStart < 0 {
+		t.Fatalf("the fixture holds no model job")
 	}
 
-	start := strings.Index(acceptedWorkflow, head) + len(head)
-	rest := acceptedWorkflow[start:]
+	modelStart++
+	modelEnd := strings.Index(acceptedWorkflow[modelStart:], "\n  publish:\n")
+	if modelEnd < 0 {
+		t.Fatalf("the fixture holds no publish job after the model job")
+	}
+
+	modelEnd += modelStart
+
+	head := "      - name: " + step + "\n"
+	if got := strings.Count(acceptedWorkflow[modelStart:modelEnd], head); got != 1 {
+		t.Fatalf("the model job of the fixture holds %q %d times, want exactly once", head, got)
+	}
+
+	start := modelStart + strings.Index(acceptedWorkflow[modelStart:modelEnd], head) + len(head)
+	rest := acceptedWorkflow[start:modelEnd]
 	if next := strings.Index(rest, "\n      - name: "); next >= 0 {
 		rest = rest[:next]
 	}
@@ -9072,6 +9087,9 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 		{name: "an array subscript append", lines: []string{`a[x]+=1`}},
 		{name: "test -v with a quoted array subscript", lines: []string{`test -v "a[x]"`}},
 		{name: "[ -v with a quoted array subscript", lines: []string{`[ -v "a[x]" ]`}},
+		{name: "test -v with a backslash-escaped v", lines: []string{`test -\v "a[x]"`}},
+		{name: "[ -v with the v in split quotes", lines: []string{`[ -""v "a[x]" ]`}},
+		{name: "test -v with a single-quoted v", lines: []string{`test -'v' "a[x]"`}},
 		{name: "let", lines: []string{"let v"}},
 		{name: "an old-style arithmetic expansion", lines: []string{`echo $[v]`}},
 		{name: "an arithmetic command", lines: []string{"((v))"}},
@@ -9242,6 +9260,15 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 				"          CLAUDE_CODE_PIN_VERSION: ${{ steps.claude-code-pin.outputs.version }}\n"+
 					"          CLAUDE_CODE_PIN_INTEGRITY: ${{ steps.claude-code-pin.outputs.version }}\n"),
 			want: []string{"in its env:", "CLAUDE_CODE_PIN_INTEGRITY"},
+		},
+		{
+			name: "CLAUDE_CODE_PIN_INTEGRITY in the model step with another value",
+			doc: mutate(t, acceptedWorkflow,
+				"          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n"+
+					"          CLAUDE_CODE_PIN_INTEGRITY: ${{ steps.claude-code-pin.outputs.integrity }}\n",
+				"          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n"+
+					"          CLAUDE_CODE_PIN_INTEGRITY: sha512-other\n"),
+			want: []string{"CLAUDE_CODE_PIN_INTEGRITY"},
 		},
 		{
 			name: "GH_TOKEN in the artifacts list step with another expression",
@@ -9495,6 +9522,61 @@ func TestAuditWorkflowClosesEveryModelJobStepsEnv(t *testing.T) {
 			name: "LD_PRELOAD in Upload the model's ciphertext",
 			doc:  auditModelStepWithEnv(t, acceptedWorkflow, "Upload the model's ciphertext", "          LD_PRELOAD: /tmp/x.so\n"),
 			want: []string{"in its env:", "LD_PRELOAD"},
+		},
+		{
+			name: "LD_PRELOAD in Fetch the audited commit",
+			doc:  auditModelStepWithEnv(t, acceptedWorkflow, "Fetch the audited commit", "          LD_PRELOAD: /tmp/x.so\n"),
+			want: []string{"in its env:", "LD_PRELOAD"},
+		},
+		{
+			name: "LD_PRELOAD in Download the Go modules",
+			doc:  auditModelStepWithEnv(t, acceptedWorkflow, "Download the Go modules", "          LD_PRELOAD: /tmp/x.so\n"),
+			want: []string{"in its env:", "LD_PRELOAD"},
+		},
+		{
+			name: "LD_PRELOAD in Read the Claude Code pin",
+			doc:  auditModelStepWithEnv(t, acceptedWorkflow, "Read the Claude Code pin", "          LD_PRELOAD: /tmp/x.so\n"),
+			want: []string{"in its env:", "LD_PRELOAD"},
+		},
+		{
+			name: "LD_PRELOAD in Install the pinned tools",
+			doc:  auditModelStepWithEnv(t, acceptedWorkflow, "Install the pinned tools", "          LD_PRELOAD: /tmp/x.so\n"),
+			want: []string{"in its env:", "LD_PRELOAD"},
+		},
+		{
+			name: "LD_PRELOAD in Load the AppArmor profile for bubblewrap",
+			doc:  auditModelStepWithEnv(t, acceptedWorkflow, "Load the AppArmor profile for bubblewrap", "          LD_PRELOAD: /tmp/x.so\n"),
+			want: []string{"in its env:", "LD_PRELOAD"},
+		},
+		{
+			name: "LD_PRELOAD in Check the GNU coreutils",
+			doc:  auditModelStepWithEnv(t, acceptedWorkflow, "Check the GNU coreutils", "          LD_PRELOAD: /tmp/x.so\n"),
+			want: []string{"in its env:", "LD_PRELOAD"},
+		},
+		{
+			name: "LD_PRELOAD in List the run's artifacts and download the checks' ciphertext",
+			doc:  auditModelStepWithEnv(t, acceptedWorkflow, "List the run's artifacts and download the checks' ciphertext", "          LD_PRELOAD: /tmp/x.so\n"),
+			want: []string{"in its env:", "LD_PRELOAD"},
+		},
+		{
+			name: "LD_PRELOAD in Copy the checkout into the audit directory",
+			doc:  auditModelStepWithEnv(t, acceptedWorkflow, "Copy the checkout into the audit directory", "          LD_PRELOAD: /tmp/x.so\n"),
+			want: []string{"in its env:", "LD_PRELOAD"},
+		},
+		{
+			name: "LD_PRELOAD in Stop Docker and remove the runner user's sudo rule",
+			doc:  auditModelStepWithEnv(t, acceptedWorkflow, "Stop Docker and remove the runner user's sudo rule", "          LD_PRELOAD: /tmp/x.so\n"),
+			want: []string{"in its env:", "LD_PRELOAD"},
+		},
+		{
+			name: "LD_PRELOAD in Run the audit in Claude Code's sandbox",
+			doc:  auditModelStepWithEnv(t, acceptedWorkflow, "Run the audit in Claude Code's sandbox", "          LD_PRELOAD: /tmp/x.so\n"),
+			want: []string{"in its env:", "LD_PRELOAD"},
+		},
+		{
+			name: "SHIFT2EU_AUDIT_CANARY in Run the audit in Claude Code's sandbox",
+			doc:  auditModelStepWithEnv(t, acceptedWorkflow, "Run the audit in Claude Code's sandbox", "          SHIFT2EU_AUDIT_CANARY: x\n"),
+			want: []string{"in its env:", "SHIFT2EU_AUDIT_CANARY"},
 		},
 	}
 
