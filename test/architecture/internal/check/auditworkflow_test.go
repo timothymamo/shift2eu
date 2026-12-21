@@ -9469,9 +9469,7 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 // TestAuditWorkflowClosesEveryModelJobStepsEnv pins issue #1071 round 5b:
 // every model job step's env: names are closed to its shipped list, and a
 // step shipping no env: carries an empty list, so an extra name is refused
-// with the env-names message naming it. The seven steps that had no list are
-// the wrapper build, decrypt, immutable, record, verify, encrypt and upload
-// steps.
+// with the env-names message naming it. The test covers every model-job step.
 func TestAuditWorkflowClosesEveryModelJobStepsEnv(t *testing.T) {
 	t.Parallel()
 
