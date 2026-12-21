@@ -2824,6 +2824,14 @@ func TestAuditWorkflowRunScalars(t *testing.T) {
 			doc:  "run: |\n  echo ok\n",
 		},
 		{
+			// A step written with the dash on the key's line: the run body is
+			// indented past the key and the sibling key at the same indent as
+			// run: ends the body without being read as a second run: key (issue
+			// #1071 part 2b).
+			name: "a literal block run scalar on a step's dash line with a sibling key after its body",
+			doc:  "- run: |\n    echo ok\n  shell: bash\n",
+		},
+		{
 			// The body of a run: | block is skipped: neither a run: >- nor a
 			// - run: "x" line in a heredoc inside it is a run: key of the
 			// workflow, so neither is refused (issue #1067 part 3's review).
@@ -8580,6 +8588,69 @@ func auditModulesStepWithEnv(t *testing.T, acceptedWorkflow, env string) string 
 	)
 
 	return mutate(t, acceptedWorkflow, head+script+next, head+"        env:\n"+env+script+next)
+}
+
+// TestAuditWorkflowRefusesBackgroundLaunchesInTheModelJob pins issue #1071 part
+// 3a: every sudo-capable step of the model job - each step before the hardening
+// step that removes the runner user's sudo rule - refuses a background process:
+// an & command terminator (not &&, not 2>&1 or >&2), nohup, setsid and disown.
+// The accepted shape has none of them, and &&, 2>&1 and >&2 added to one of
+// those steps stay accepted.
+func TestAuditWorkflowRefusesBackgroundLaunchesInTheModelJob(t *testing.T) {
+	t.Parallel()
+
+	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+	accepted := check.AuditWorkflow([]byte(acceptedWorkflow))
+
+	refused := []struct {
+		name string
+		line string
+	}{
+		{name: "an ampersand command terminator", line: "sleep 1 &"},
+		{name: "an ampersand terminator after a redirect", line: "echo ok > /dev/null &"},
+		{name: "nohup starting a command", line: "nohup sleep 1"},
+		{name: "setsid starting a command", line: "setsid sleep 1"},
+		{name: "disown", line: "disown"},
+	}
+
+	for _, tc := range refused {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			doc := auditModulesStepWith(t, acceptedWorkflow, tc.line)
+
+			auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(doc)), []string{"background"},
+				"a model job step launching a background process with "+tc.line)
+		})
+	}
+
+	acceptedLines := []struct {
+		name string
+		line string
+	}{
+		{name: "a chained &&", line: "echo ok && echo ok"},
+		{name: "a 2>&1 redirection", line: "echo ok 2>&1"},
+		{name: "a >&2 redirection", line: "echo err >&2"},
+	}
+
+	seen := make(map[string]bool, len(accepted))
+	for _, m := range accepted {
+		seen[auditLineNumber.ReplaceAllString(m, "(line)")] = true
+	}
+
+	for _, tc := range acceptedLines {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			doc := auditModulesStepWith(t, acceptedWorkflow, tc.line)
+
+			for _, m := range check.AuditWorkflow([]byte(doc)) {
+				if !seen[auditLineNumber.ReplaceAllString(m, "(line)")] {
+					t.Errorf("AuditWorkflow() = %q, want no new refusal for a model job step line %q: &&, 2>&1 and >&2 are no background launch (issue #1071 part 3a)", m, tc.line)
+				}
+			}
+		})
+	}
 }
 
 // TestAuditWorkflowRefusesAModelJobGitRunThatIsNoAbsolutePath pins the second
