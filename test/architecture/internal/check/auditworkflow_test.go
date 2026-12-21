@@ -8853,13 +8853,27 @@ func TestAuditWorkflowRefusesBackgroundLaunchesInTheModelJob(t *testing.T) {
 		}
 	}
 
+	// A row that adds a line to one of the twelve pinned pre-hardening steps
+	// also draws the pinned-script refusal; the background rule stays its
+	// second layer, so such a row asserts no new message naming a background
+	// launch alone.
+	requireNoNewBackground := func(t *testing.T, doc, what string) {
+		t.Helper()
+
+		for _, m := range check.AuditWorkflow([]byte(doc)) {
+			if !seen[auditLineNumber.ReplaceAllString(m, "(line)")] && strings.Contains(m, "background") {
+				t.Errorf("AuditWorkflow() = %q, want no new refusal naming a background launch for %s: &&, 2>&1, >&2, &>, |&, single-quoted text and a background launch outside a sudo-capable model job step are no background launch (issue #1071)", m, what)
+			}
+		}
+	}
+
 	for _, tc := range acceptedLines {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
 			doc := auditModulesStepWith(t, acceptedWorkflow, tc.line)
 
-			requireNoNew(t, doc, "a model job step line "+tc.line)
+			requireNoNewBackground(t, doc, "a model job step line "+tc.line)
 		})
 	}
 
