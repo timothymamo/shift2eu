@@ -29,8 +29,9 @@ func refused() {
 
 // knownGaps documents two spellings the group audit-gate-os-file does not
 // refuse: a promoted method through an embedded *os.File, and an interface
-// call through io.Closer. The syntactic check (test/lint/auditgateos_test.go),
-// and not this forbidigo group, is what covers them (issue #1063).
+// call through io.Closer. In the leaf's non-test files, depguard (the
+// audit-shellgate rule: the leaf may not import os) covers them; in _test.go
+// files nothing does (issue #1063).
 func knownGaps() {
 	type wrapper struct{ *os.File }
 	_ = wrapper{os.Stdin}.Close()

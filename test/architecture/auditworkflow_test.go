@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/timothymamo/shift2eu/test/architecture/internal/check"
 )
@@ -37,109 +38,119 @@ func TestScheduledSecurityAuditWorkflow(t *testing.T) {
 	}
 }
 
-// auditGateBuildProblem reports whether line builds ./ci/auditgate with go
-// build, matching by the package argument so a benign flag reorder still
-// matches, and when it does, what is wrong with the env assignments before go
-// build. The accepted shape is exactly CGO_ENABLED=0 GOFLAGS=-mod=readonly
-// GOPROXY=off go build ... (issue #1063): the shell applies the last
-// assignment, so a second CGO_ENABLED=1 would build with cgo on, and any extra
-// or reordered assignment is refused.
+// auditGateBuild is the one line that builds the audit shell gate, whole. The
+// check in test/architecture/internal/check/auditworkflow.go accepts this line
+// and no other spelling of it (issue #1063).
+const auditGateBuild = `CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate`
+
+// auditGateBuildProblem reports whether line builds the audit gate under the
+// standalone count's rule (auditGateBuildLine), and when it does, what is
+// wrong with it. The helper accepts exactly the one line the check accepts,
+// auditGateBuild after trimming the line's leading and trailing spaces and
+// tabs (issue #1063): a later assignment, a chained command, another flag,
+// package or -o, a comment, a doubled space or a CR is refused.
 func auditGateBuildProblem(line string) (isBuild bool, problem string) {
-	fields := strings.Fields(strings.TrimSpace(line))
-
-	goAt := -1
-
-	for i := 0; i+1 < len(fields); i++ {
-		if fields[i] == "go" && fields[i+1] == "build" {
-			goAt = i
-
-			break
-		}
-	}
-
-	if goAt < 0 || !slices.Contains(fields[goAt+2:], "./ci/auditgate") {
+	if !auditGateBuildLine(line) {
 		return false, ""
 	}
 
-	prefix := fields[:goAt]
+	if strings.Trim(line, " \t") == auditGateBuild {
+		return true, ""
+	}
 
-	var cgo []string
+	return true, fmt.Sprintf("is not exactly %s (after trimming the line's leading and trailing spaces and tabs)", auditGateBuild)
+}
 
-	for _, field := range prefix {
-		if strings.HasPrefix(field, "CGO_ENABLED=") {
-			cgo = append(cgo, field)
+// auditGateBuildLine reports whether line, one line of a workflow, is a build
+// of the audit gate under the standalone count's rule (issue #1063): the line
+// contains "go build" and either writes an -o value ending in /audit-gate
+// (quoted or not) or names a package argument matching
+// (^|/)ci/auditgate(/|/\.)?$.
+func auditGateBuildLine(line string) bool {
+	if !strings.Contains(line, "go build") {
+		return false
+	}
+
+	// Shell words: whitespace and the operators that separate commands.
+	fields := strings.FieldsFunc(line, func(r rune) bool {
+		return unicode.IsSpace(r) || strings.ContainsRune(";&|()", r)
+	})
+
+	for i, field := range fields {
+		if value, ok := strings.CutPrefix(field, "-o="); ok && auditGateOutput(value) {
+			return true
+		}
+
+		if field == "-o" && i+1 < len(fields) && auditGateOutput(fields[i+1]) {
+			return true
+		}
+
+		if auditGatePackageArg.MatchString(strings.Trim(field, `"'`)) {
+			return true
 		}
 	}
 
-	if len(cgo) != 1 {
-		return true, fmt.Sprintf("has %d CGO_ENABLED= assignments before go build (%q), want exactly one CGO_ENABLED=0 as the first assignment", len(cgo), cgo)
+	return false
+}
+
+// auditGateOutput reports whether value, an -o value, ends in /audit-gate,
+// whether or not the shell quotes it.
+func auditGateOutput(value string) bool {
+	return strings.HasSuffix(strings.Trim(value, `"'`), "/audit-gate")
+}
+
+// auditGatePackageArg matches the package arguments that name the audit gate's
+// package: ci/auditgate, a path ending in /ci/auditgate, and the same with a
+// trailing slash or a trailing dot.
+var auditGatePackageArg = regexp.MustCompile(`(^|/)ci/auditgate(/|/\.)?$`)
+
+// auditGateBuildLines returns the 1-based numbers of every line of doc that
+// auditGateBuildLine counts as a build of the audit gate: the workflow's one
+// gate build and any second one, whatever its spelling (issue #1063).
+func auditGateBuildLines(doc string) []int {
+	var found []int
+
+	for i, line := range strings.Split(doc, "\n") {
+		if auditGateBuildLine(line) {
+			found = append(found, i+1)
+		}
 	}
 
-	if cgo[0] != "CGO_ENABLED=0" {
-		return true, fmt.Sprintf("sets %s before go build, want CGO_ENABLED=0", cgo[0])
-	}
-
-	if len(prefix) == 0 || prefix[0] != "CGO_ENABLED=0" {
-		return true, fmt.Sprintf("puts the CGO_ENABLED=0 assignment %q before go build, want it as the first assignment: the accepted shape is exactly CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build ...", prefix)
-	}
-
-	wantPrefix := []string{"CGO_ENABLED=0", "GOFLAGS=-mod=readonly", "GOPROXY=off"}
-
-	if !slices.Equal(prefix, wantPrefix) {
-		return true, fmt.Sprintf("sets %q before go build, want exactly the CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off assignments in that order", prefix)
-	}
-
-	return true, ""
+	return found
 }
 
 // TestScheduledSecurityAuditWorkflowBuildsAuditGateWithoutCGO pins issue #1063:
 // the audit shell gate is installed root-owned and runs unsandboxed as Claude
-// Code's one PreToolUse hook, so its go build sets CGO_ENABLED=0 as the first
-// env assignment on the command itself, beside GOFLAGS and GOPROXY, and links
-// no host C library or cgo code into the binary.
+// Code's one PreToolUse hook, so the workflow holds exactly one line that
+// builds ./ci/auditgate, and that line is auditGateBuild: CGO_ENABLED=0 as the
+// first env assignment on the command itself, beside GOFLAGS and GOPROXY, with
+// no host C library or cgo code linked into the binary.
 func TestScheduledSecurityAuditWorkflowBuildsAuditGateWithoutCGO(t *testing.T) {
 	t.Parallel()
 
-	const stepHead = "      - name: Build and install the audit's command wrapper"
+	doc := string(readRepositoryFile(t, auditWorkflow))
+	lines := strings.Split(doc, "\n")
 
-	lines := strings.Split(string(readRepositoryFile(t, auditWorkflow)), "\n")
-
-	start := auditStepStart(lines, stepHead)
-	if start < 0 {
-		t.Fatalf("%s holds no %q step: that step builds the audit's shell gate (issue #1063)", auditWorkflow, strings.TrimSpace(stepHead))
-	}
-
-	var found []int
-
-	for i, line := range lines[start+1 : auditStepEnd(lines, start)] {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "#") {
-			continue
-		}
-
-		if isBuild, _ := auditGateBuildProblem(line); isBuild {
-			found = append(found, start+1+i)
-		}
-	}
-
+	found := auditGateBuildLines(doc)
 	if len(found) != 1 {
-		t.Fatalf("%s's %q step holds %d lines building ./ci/auditgate with go build, want exactly one (issue #1063)",
-			auditWorkflow, strings.TrimSpace(stepHead), len(found))
+		t.Fatalf("%s holds %d lines building the audit gate with go build (lines %v), want exactly one: a second build, in any spelling, rebuilds the gate the root-owned hook runs, with cgo on when it sets no CGO_ENABLED=0 (issue #1063, ADR 0040)",
+			auditWorkflow, len(found), found)
 	}
 
-	line := strings.TrimSpace(lines[found[0]])
+	line := lines[found[0]-1]
 
-	if _, problem := auditGateBuildProblem(line); problem != "" {
-		t.Errorf("%s line %d builds the audit gate with %q, which %s: the gate is installed root-owned and runs unsandboxed as Claude Code's PreToolUse hook, so its build must set CGO_ENABLED=0 as the first assignment before GOFLAGS=-mod=readonly GOPROXY=off go build (issue #1063, ADR 0040)",
-			auditWorkflow, found[0]+1, line, problem)
+	if isBuild, problem := auditGateBuildProblem(line); !isBuild || problem != "" {
+		t.Errorf("%s line %d builds the audit gate with %q, which %s: the gate is installed root-owned and runs unsandboxed as Claude Code's PreToolUse hook, so its build must be exactly %s (issue #1063, ADR 0040)",
+			auditWorkflow, found[0], strings.TrimSpace(line), problem, auditGateBuild)
 	}
 }
 
 // TestAuditGateBuildProblem pins the pure helper behind
-// TestScheduledSecurityAuditWorkflowBuildsAuditGateWithoutCGO: the accepted
-// shape and a benign go build flag reorder pass, while every spelling that
-// leaves cgo on or changes the accepted env prefix is refused with a message
-// naming CGO_ENABLED (issue #1063).
+// TestScheduledSecurityAuditWorkflowBuildsAuditGateWithoutCGO: it accepts
+// exactly the one line the check accepts, auditGateBuild after trimming the
+// line's leading and trailing spaces and tabs, and refuses every other
+// spelling that builds the gate, with a message naming the accepted line,
+// CGO_ENABLED=0 included (issue #1063).
 func TestAuditGateBuildProblem(t *testing.T) {
 	t.Parallel()
 
@@ -151,13 +162,24 @@ func TestAuditGateBuildProblem(t *testing.T) {
 	}{
 		{
 			name:      "the accepted shape",
-			line:      `CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate`,
+			line:      auditGateBuild,
 			wantBuild: true,
 		},
 		{
-			name:      "a benign flag reorder after go build",
-			line:      `CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build -o "${RUNNER_TEMP}/audit-gate" -trimpath ./ci/auditgate`,
+			name:      "the accepted shape indented in the script",
+			line:      "          " + auditGateBuild,
 			wantBuild: true,
+		},
+		{
+			name:      "the accepted shape with trailing spaces and tabs",
+			line:      auditGateBuild + " \t",
+			wantBuild: true,
+		},
+		{
+			name:        "a flag reorder after go build",
+			line:        `CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build -o "${RUNNER_TEMP}/audit-gate" -trimpath ./ci/auditgate`,
+			wantBuild:   true,
+			wantProblem: true,
 		},
 		{
 			name:      "another package's build is not the gate's",
@@ -212,6 +234,84 @@ func TestAuditGateBuildProblem(t *testing.T) {
 			wantBuild:   true,
 			wantProblem: true,
 		},
+		{
+			name:        "without -trimpath",
+			line:        `CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate`,
+			wantBuild:   true,
+			wantProblem: true,
+		},
+		{
+			name:        "another -o",
+			line:        `CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/other" ./ci/auditgate`,
+			wantBuild:   true,
+			wantProblem: true,
+		},
+		{
+			name:        "an extra -ldflags flag",
+			line:        `CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -ldflags="-s -w" -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate`,
+			wantBuild:   true,
+			wantProblem: true,
+		},
+		{
+			name:        "an extra -tags flag",
+			line:        `CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -tags netgo -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate`,
+			wantBuild:   true,
+			wantProblem: true,
+		},
+		{
+			name:        "an extra -toolexec flag",
+			line:        `CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -toolexec /bin/true -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate`,
+			wantBuild:   true,
+			wantProblem: true,
+		},
+		{
+			name:        "an extra -race flag",
+			line:        `CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -race -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate`,
+			wantBuild:   true,
+			wantProblem: true,
+		},
+		{
+			name:        "an extra package",
+			line:        `CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate ./ci/auditexec`,
+			wantBuild:   true,
+			wantProblem: true,
+		},
+		{
+			name:        "another package spelling with the gate's -o",
+			line:        `CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate/`,
+			wantBuild:   true,
+			wantProblem: true,
+		},
+		{
+			name:        "a trailing # comment",
+			line:        `CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate # cgo off`,
+			wantBuild:   true,
+			wantProblem: true,
+		},
+		{
+			name:        "double spaces between flags",
+			line:        `CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath  -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate`,
+			wantBuild:   true,
+			wantProblem: true,
+		},
+		{
+			name:        "CRLF line end",
+			line:        auditGateBuild + "\r",
+			wantBuild:   true,
+			wantProblem: true,
+		},
+		{
+			name:        "a chained cgo-on second build after ;",
+			line:        auditGateBuild + `; CGO_ENABLED=1 go build -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate`,
+			wantBuild:   true,
+			wantProblem: true,
+		},
+		{
+			name:        "a chained cgo-on second build after &&",
+			line:        auditGateBuild + ` && CGO_ENABLED=1 go build -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate`,
+			wantBuild:   true,
+			wantProblem: true,
+		},
 	}
 
 	for _, tc := range tests {
@@ -230,6 +330,98 @@ func TestAuditGateBuildProblem(t *testing.T) {
 
 			if tc.wantProblem && !strings.Contains(problem, "CGO_ENABLED") {
 				t.Errorf("auditGateBuildProblem(%q) problem = %q, want it to name CGO_ENABLED", tc.line, problem)
+			}
+		})
+	}
+}
+
+// TestAuditGateBuildLines pins the counting rule behind
+// TestScheduledSecurityAuditWorkflowBuildsAuditGateWithoutCGO (issue #1063): a
+// line is counted when it contains "go build" and either writes an -o value
+// ending in /audit-gate (quoted or not) or names a package argument matching
+// (^|/)ci/auditgate(/|/\.)?$, so every spelling of a second build is seen and
+// no other tool's build is.
+func TestAuditGateBuildLines(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		doc  string
+		want []int
+	}{
+		{
+			name: "the accepted line alone",
+			doc:  auditGateBuild + "\n",
+			want: []int{1},
+		},
+		{
+			name: "a second build later in the same script",
+			doc:  auditGateBuild + "\nGOFLAGS=-mod=readonly GOPROXY=off go build -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate/\n",
+			want: []int{1, 2},
+		},
+		{
+			name: "a build of another tool with its own -o",
+			doc:  "GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o \"${RUNNER_TEMP}/audit-exec\" ./ci/auditexec\n",
+			want: nil,
+		},
+		{
+			name: "an install of the gate names no go build",
+			doc:  "sudo install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-gate\" /srv/audit/bin/audit-gate\n",
+			want: nil,
+		},
+		{
+			name: "a build of another package into an -o ending in /audit-gate",
+			doc:  "go build -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditexec\n",
+			want: []int{1},
+		},
+		{
+			name: "an unquoted -o value ending in /audit-gate",
+			doc:  "go build -o /somewhere/audit-gate ./ci/other\n",
+			want: []int{1},
+		},
+		{
+			name: "an -o= value ending in /audit-gate",
+			doc:  "go build -o=\"${RUNNER_TEMP}/audit-gate\" ./ci/other\n",
+			want: []int{1},
+		},
+		{
+			name: "the package with a trailing slash and no -o",
+			doc:  "go build ./ci/auditgate/\n",
+			want: []int{1},
+		},
+		{
+			name: "the package as a dot directory and no -o",
+			doc:  "go build ./ci/auditgate/.\n",
+			want: []int{1},
+		},
+		{
+			name: "the package by its module path and no -o",
+			doc:  "go build github.com/timothymamo/shift2eu/ci/auditgate\n",
+			want: []int{1},
+		},
+		{
+			name: "a subpackage of the gate is no build of the gate",
+			doc:  "go build ./ci/auditgate/sub\n",
+			want: nil,
+		},
+		{
+			name: "a directory ending in ci/auditgate after a letter is no match",
+			doc:  "go build ./myci/auditgate\n",
+			want: nil,
+		},
+		{
+			name: "a second build on the fourth line",
+			doc:  "set -euo pipefail\n" + auditGateBuild + "\n\ngo build -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate/.\n",
+			want: []int{2, 4},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := auditGateBuildLines(tc.doc); !slices.Equal(got, tc.want) {
+				t.Errorf("auditGateBuildLines(%q) = %v, want %v: the count is every line holding go build and either an -o value ending in /audit-gate or a package argument matching (^|/)ci/auditgate(/|/\\.)?$ (issue #1063)", tc.doc, got, tc.want)
 			}
 		})
 	}

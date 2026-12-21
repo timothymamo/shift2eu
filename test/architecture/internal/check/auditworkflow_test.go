@@ -425,6 +425,16 @@ const (
 	auditGateBuildSecondCGO    = "          CGO_ENABLED=0 CGO_ENABLED=1 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate\n"
 	auditGateBuildCGOEnabled01 = "          CGO_ENABLED=01 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate\n"
 	auditGateBuildExtraAssign  = "          CGO_ENABLED=0 CC=gcc GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate\n"
+	// auditGateBuildSecondTrailingSlash is a second build of the audit gate in
+	// the same step, spelled with a trailing slash on the package and no
+	// CGO_ENABLED=0 on the command: the offline assignments are present, so no
+	// other rule of the check refuses it, and it rebuilds the root-owned hook's
+	// binary with cgo on before the install line (issue #1063).
+	auditGateBuildSecondTrailingSlash = "          GOFLAGS=-mod=readonly GOPROXY=off go build -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate/\n"
+	// auditGateBuildSecondModulePath is a second build of the audit gate in the
+	// same step that names the package by its module path and writes the same
+	// -o output (issue #1063).
+	auditGateBuildSecondModulePath = "          GOFLAGS=-mod=readonly GOPROXY=off go build -o \"${RUNNER_TEMP}/audit-gate\" github.com/timothymamo/shift2eu/ci/auditgate\n"
 	// auditWrapperInstall is the model job's installation of the wrapper, root-owned
 	// with mode 0555 beside the /srv/audit/tools directory its other tools live in
 	// (finding M1 of issue #614's review): the anchor of the cases that install a
@@ -3616,6 +3626,21 @@ func TestAuditWorkflow(t *testing.T) {
 			name:     "the audit-gate build with an unexpected extra assignment between CGO_ENABLED=0 and go build",
 			workflow: mutate(t, acceptedWorkflow, auditGateBuild, auditGateBuildExtraAssign),
 			wantIn:   "CGO_ENABLED",
+		},
+		// Neither the accepted line's regex nor the offline rule refuses a
+		// second build of the gate in the same step, spelled differently and
+		// setting GOFLAGS and GOPROXY as the accepted lines do: the step holds
+		// exactly one build of the gate, so no second build can rebuild the
+		// binary the root-owned hook runs with cgo on (issue #1063).
+		{
+			name:     "a second audit-gate build with a trailing slash on the package",
+			workflow: mutate(t, acceptedWorkflow, auditGateBuild, auditGateBuild+auditGateBuildSecondTrailingSlash),
+			wantIn:   "audit-gate",
+		},
+		{
+			name:     "a second audit-gate build naming the package by its module path",
+			workflow: mutate(t, acceptedWorkflow, auditGateBuild, auditGateBuild+auditGateBuildSecondModulePath),
+			wantIn:   "audit-gate",
 		},
 
 		// Issue #944: the source scan's govulncheck loads the module with go/packages, and x/tools probes the go
