@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.2](https://github.com/timothymamo/shift2eu/compare/v0.21.1...v0.21.2) (2026-12-21)
+
+
+### Bug Fixes
+
+* **agents:** give the auditor role the reviewer's data-not-instructions and origin/main rules ([#1068](https://github.com/timothymamo/shift2eu/issues/1068)) ([ffae4f3](https://github.com/timothymamo/shift2eu/commit/ffae4f39cb3f8b60183ae074b42e70c3766ae7af))
+
 ## [0.21.1](https://github.com/timothymamo/shift2eu/compare/v0.21.0...v0.21.1) (2026-12-16)
 
 
