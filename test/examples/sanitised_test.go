@@ -386,7 +386,10 @@ func wordOrColon(text string, i int) bool {
 // names rather than for the escape letter, so the letter does not glue onto
 // the name after it: $'\tpath\tgithub.com/x' reads github.com, and
 // $'\e[31mgithub.com' reads github.com because \e also takes the rest of its
-// ANSI CSI sequence. A control escape \cX is masked with its X; a numeric
+// ANSI CSI sequence. A control escape \cX is masked with its X when X is
+// present and neither the line end nor the closing quote: Bash leaves a \c
+// before the quote as the literal bytes \c and closes the string there, so
+// that quote ends the span and a following backslash is read as written; a numeric
 // escape is masked with its digits so they are not read as a label of the next
 // name: \x takes up to two hexadecimal digits, \u up to four, \U up to eight,
 // and \0 (or any octal digit) up to three octal digits, each standing for one
@@ -473,7 +476,7 @@ func ansiCEscapeEnd(masked []byte, start int) int {
 		return end
 	case 'c':
 		end := start + 2
-		if end < len(masked) && masked[end] != '\n' {
+		if end < len(masked) && masked[end] != '\n' && masked[end] != '\'' {
 			end++
 		}
 
@@ -905,6 +908,11 @@ func TestHostnameProblems(t *testing.T) {
 			want: []string{"github.com"},
 		},
 		{
+			name: "control escape before the closing quote ends the ANSI-C string",
+			text: `$'\c'\texample.com`,
+			want: []string{"texample.com"},
+		},
+		{
 			name: "unclosed ANSI-C string ends at the line's end",
 			text: "x=$'\nC:\\x\\texample.com\n",
 			want: []string{"texample.com"},
@@ -956,6 +964,11 @@ func TestMaskEscapes(t *testing.T) {
 			name: "a control escape is masked with its X",
 			text: `$'\cApath\cAgithub.com'`,
 			want: "$'   path   github.com'",
+		},
+		{
+			name: "a control escape before the closing quote is masked alone",
+			text: `$'\c'\texample.com`,
+			want: "$'  '\\texample.com",
 		},
 		{
 			name: "a backslash before a non-escape is masked alone",
