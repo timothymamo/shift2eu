@@ -460,28 +460,28 @@ const (
 	// line:
 	//
 	//	          GOFLAGS=-mod=readonly GOPROXY=off go version -m "${RUNNER_TEMP}/audit-gate" > "${RUNNER_TEMP}/audit-gate.version"
-	//	          grep -qxF $'build\tCGO_ENABLED=0' "${RUNNER_TEMP}/audit-gate.version"
-	//	          grep -qxF $'path\tgithub.com/timothymamo/shift2eu/ci/auditgate' "${RUNNER_TEMP}/audit-gate.version"
+	//	          grep -qxF $'\tbuild\tCGO_ENABLED=0' "${RUNNER_TEMP}/audit-gate.version"
+	//	          grep -qxF $'\tpath\tgithub.com/timothymamo/shift2eu/ci/auditgate' "${RUNNER_TEMP}/audit-gate.version"
 	//
 	// go version -m writes the binary's build info to a file under RUNNER_TEMP,
-	// and the two fixed-string whole-line greps require the build setting
-	// build<TAB>CGO_ENABLED=0 and the path
-	// path<TAB>github.com/timothymamo/shift2eu/ci/auditgate, failing the step
-	// (set -e) when either line is absent. The check refuses a missing check
-	// (naming go version -m and audit-gate), a check before the gate's build
-	// (naming go version -m and that it comes before), and a check that tests
-	// CGO_ENABLED=1 or another package's path (naming CGO_ENABLED=0 or
+	// indenting every info line with a leading TAB, and the two fixed-string
+	// whole-line greps require the lines <TAB>build<TAB>CGO_ENABLED=0 and
+	// <TAB>path<TAB>github.com/timothymamo/shift2eu/ci/auditgate, failing the
+	// step (set -e) when either line is absent. The check refuses a missing
+	// check (naming go version -m and audit-gate), a check before the gate's
+	// build (naming go version -m and that it comes before), and a check that
+	// tests CGO_ENABLED=1 or another package's path (naming CGO_ENABLED=0 or
 	// ci/auditgate).
 	auditGateVersionCheck = "          GOFLAGS=-mod=readonly GOPROXY=off go version -m \"${RUNNER_TEMP}/audit-gate\" > \"${RUNNER_TEMP}/audit-gate.version\"\n"
-	auditGateCGOCheck     = "          grep -qxF $'build\\tCGO_ENABLED=0' \"${RUNNER_TEMP}/audit-gate.version\"\n"
-	auditGatePathCheck    = "          grep -qxF $'path\\tgithub.com/timothymamo/shift2eu/ci/auditgate' \"${RUNNER_TEMP}/audit-gate.version\"\n"
+	auditGateCGOCheck     = "          grep -qxF $'\\tbuild\\tCGO_ENABLED=0' \"${RUNNER_TEMP}/audit-gate.version\"\n"
+	auditGatePathCheck    = "          grep -qxF $'\\tpath\\tgithub.com/timothymamo/shift2eu/ci/auditgate' \"${RUNNER_TEMP}/audit-gate.version\"\n"
 	auditGateBinaryCheck  = auditGateVersionCheck + auditGateCGOCheck + auditGatePathCheck
 	// auditGateCGOCheckOne is a check that runs go version -m but looks for
 	// CGO_ENABLED=1: it tests for the wrong build setting and is refused.
-	auditGateCGOCheckOne = "          grep -qxF $'build\\tCGO_ENABLED=1' \"${RUNNER_TEMP}/audit-gate.version\"\n"
+	auditGateCGOCheckOne = "          grep -qxF $'\\tbuild\\tCGO_ENABLED=1' \"${RUNNER_TEMP}/audit-gate.version\"\n"
 	// auditGatePathCheckOther is a check that looks for another package's path:
 	// it never tests for ci/auditgate and is refused.
-	auditGatePathCheckOther = "          grep -qxF $'path\\tgithub.com/timothymamo/shift2eu/ci/auditexec' \"${RUNNER_TEMP}/audit-gate.version\"\n"
+	auditGatePathCheckOther = "          grep -qxF $'\\tpath\\tgithub.com/timothymamo/shift2eu/ci/auditexec' \"${RUNNER_TEMP}/audit-gate.version\"\n"
 	// auditAppArmorStep is the model job's step whose run: block the cases that
 	// change a run scalar's style use: it is one literal block of two lines.
 	auditAppArmorStep = "      - name: Load the AppArmor profile for bubblewrap\n" +
