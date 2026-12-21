@@ -375,36 +375,127 @@ func wordOrColon(text string, i int) bool {
 	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == ':'
 }
 
-// maskEscapes returns text with every backslash escape sequence replaced by
-// spaces. An escape stands for the character it names rather than for the
-// escape letter, as in the shell ANSI-C string $'\tpath\tgithub.com/x' or a
-// JSON string "path\tgithub.com": masking the pair keeps the t of \t from
-// gluing onto the name after it, so the name is read whole instead of as
-// tgithub.com. Replacing each byte with a space keeps every offset and
-// newline, so a problem still names the right line. A backslash before a
-// character that starts no escape (a Windows path separator such as
-// \microsoft.corp) is left alone, so a real name after it is still read whole.
+// maskEscapes returns text with the backslash escape sequences of each shell
+// ANSI-C string ($'...') replaced by spaces. Only inside a $'...' span is a
+// backslash an escape: outside it (a Windows path such as
+// C:\shares\texample.com, a regular expression, a markdown escape) the
+// backslash is an ordinary character, so the name after it is read as written
+// and texample.com is reported. Inside the span a single-character escape
+// (\a \b \e \E \f \n \r \t \v \\ \' \" \?) stands for the character it
+// names rather than for the escape letter, so the letter does not glue onto
+// the name after it: $'\tpath\tgithub.com/x' reads github.com, and
+// $'\e[31mgithub.com' reads github.com because \e also takes the rest of its
+// ANSI CSI sequence. A numeric escape is masked with its digits so they are
+// not read as a label of the next name: \x takes up to two hexadecimal
+// digits, \u up to four, \U up to eight, and \0 (or any octal digit) up to
+// three octal digits, each standing for one character. A backslash before a
+// character that starts no escape is left alone. Every masked byte becomes a
+// space, keeping offsets and newlines so a problem still names the right line.
 func maskEscapes(text string) string {
-	if !strings.Contains(text, `\`) {
+	if !strings.Contains(text, `\`) || !strings.Contains(text, `$'`) {
 		return text
 	}
 
 	masked := []byte(text)
 
-	for i := 0; i+1 < len(masked); i++ {
-		if masked[i] != '\\' {
+	for i := 0; i < len(masked); {
+		if masked[i] != '$' || i+1 >= len(masked) || masked[i+1] != '\'' {
+			i++
+
 			continue
 		}
 
-		switch masked[i+1] {
-		case 'a', 'b', 'f', 'n', 'r', 't', 'v', '\\', '\'', '"', '?':
-			masked[i], masked[i+1] = ' ', ' '
-			i++
+		i += 2
+
+		for i < len(masked) {
+			if masked[i] == '\'' {
+				i++
+
+				break
+			}
+
+			if masked[i] != '\\' {
+				i++
+
+				continue
+			}
+
+			end := ansiCEscapeEnd(masked, i)
+			for j := i; j < end; j++ {
+				if masked[j] != '\n' {
+					masked[j] = ' '
+				}
+			}
+
+			i = end
 		}
 	}
 
 	return string(masked)
 }
+
+// ansiCEscapeEnd returns the index just past the shell ANSI-C escape sequence
+// starting at start, a backslash inside a $'...' span, or start+1 when the
+// backslash starts no escape.
+func ansiCEscapeEnd(masked []byte, start int) int {
+	if start+1 >= len(masked) {
+		return start + 1
+	}
+
+	next := masked[start+1]
+
+	switch next {
+	case 'a', 'b', 'e', 'E', 'f', 'n', 'r', 't', 'v', '\\', '\'', '"', '?':
+		end := start + 2
+		if next == 'e' || next == 'E' {
+			if end < len(masked) && masked[end] == '[' {
+				j := end + 1
+				for j < len(masked) && masked[j] >= 0x30 && masked[j] <= 0x3f {
+					j++
+				}
+
+				for j < len(masked) && masked[j] >= 0x20 && masked[j] <= 0x2f {
+					j++
+				}
+
+				if j < len(masked) && masked[j] >= 0x40 && masked[j] <= 0x7e {
+					end = j + 1
+				}
+			}
+		}
+
+		return end
+	case 'x':
+		return escapeDigitsEnd(masked, start+2, 2, isHexDigit)
+	case 'u':
+		return escapeDigitsEnd(masked, start+2, 4, isHexDigit)
+	case 'U':
+		return escapeDigitsEnd(masked, start+2, 8, isHexDigit)
+	case '0', '1', '2', '3', '4', '5', '6', '7':
+		return escapeDigitsEnd(masked, start+2, 2, isOctalDigit)
+	default:
+		return start + 1
+	}
+}
+
+// escapeDigitsEnd returns the index just past the up to most digits at at that
+// match digit, at least the escape's first byte.
+func escapeDigitsEnd(masked []byte, at, most int, digit func(byte) bool) int {
+	end := at
+	for n := 0; n < most && end < len(masked) && digit(masked[end]); n++ {
+		end++
+	}
+
+	return end
+}
+
+// isHexDigit reports whether c is an ASCII hexadecimal digit.
+func isHexDigit(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
+}
+
+// isOctalDigit reports whether c is an ASCII octal digit.
+func isOctalDigit(c byte) bool { return c >= '0' && c <= '7' }
 
 // hostnameProblems returns a problem for every domain name a sample may not
 // carry (allowedHostname).
@@ -769,7 +860,32 @@ func TestHostnameProblems(t *testing.T) {
 			text: `$'\tpath\tgithub.com/x'`,
 			want: []string{"github.com"},
 		},
+		{
+			name: "backslash outside an ANSI-C string is a path separator",
+			text: `C:\shares\texample.com`,
+			want: []string{"texample.com"},
+		},
+		{
+			name: "ANSI colour escape before a domain",
+			text: `$'\e[31mgithub.com'`,
+			want: []string{"github.com"},
+		},
 		{name: "host that really starts with an escape letter", text: "the shop runs on tgithub.com", want: []string{"tgithub.com"}},
+		{
+			name: "hex escape before a domain inside an ANSI-C string",
+			text: `$'\x2fpath\x2fgithub.com'`,
+			want: []string{"github.com"},
+		},
+		{
+			name: "unicode escape before a domain inside an ANSI-C string",
+			text: `$'\u002fpath\u002fgithub.com'`,
+			want: []string{"github.com"},
+		},
+		{
+			name: "octal escape before a domain inside an ANSI-C string",
+			text: `$'\057path\057github.com'`,
+			want: []string{"github.com"},
+		},
 		{name: "real customer domain", text: "the shop runs on shop.acme.io", want: []string{"shop.acme.io"}},
 		{name: "real customer domain in capitals", text: "the shop runs on SHOP.ACME.IO", want: []string{"SHOP.ACME.IO"}},
 		{name: "real host in a URL", text: "see https://shop.acme.io/orders", want: []string{"shop.acme.io"}},
