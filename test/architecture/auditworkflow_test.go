@@ -114,7 +114,10 @@ var auditGatePackageArg = regexp.MustCompile(`(^|/)ci/auditgate(/|/\.)?$`)
 // spelling (issue #1063). A line ending in a \ continuation is joined with the
 // next, repeatedly, exactly as the check's logicalLines joins them (the
 // backslash-newline is removed outright), so a build wrapped over several
-// lines is counted once, at the line it starts on (review round 3). Comment
+// lines is counted once, at the line it starts on (review round 3). One
+// trailing CR is stripped from each line before the continuation test and the
+// build predicate, as the check's rawLines does, so a CRLF continuation joins
+// too; the caller still gets each raw line for its exact comparison. Comment
 // lines are counted too, for the reason auditGateBuildLine gives.
 func auditGateBuildLines(doc string) []int {
 	var found []int
@@ -127,6 +130,8 @@ func auditGateBuildLines(doc string) []int {
 		if !joining {
 			start = i + 1
 		}
+
+		line = strings.TrimSuffix(line, "\r")
 
 		if body, ok := strings.CutSuffix(line, `\`); ok {
 			cur += body
@@ -368,10 +373,10 @@ func TestAuditGateBuildProblem(t *testing.T) {
 
 // TestAuditGateBuildLines pins the counting rule behind
 // TestScheduledSecurityAuditWorkflowBuildsAuditGateWithoutCGO (issue #1063): a
-// line is counted when it contains "go build" and either writes an -o value
-// ending in /audit-gate (quoted or not) or names a package argument matching
-// (^|/)ci/auditgate(/|/\.)?$, so every spelling of a second build is seen and
-// no other tool's build is.
+// logical line is counted when it contains "go build" and either writes an -o
+// value ending in /audit-gate (quoted or not) or names a package argument
+// matching (^|/)ci/auditgate(/|/\.)?$, so every spelling of a second build is
+// seen and no other tool's build is.
 func TestAuditGateBuildLines(t *testing.T) {
 	t.Parallel()
 
@@ -451,6 +456,11 @@ func TestAuditGateBuildLines(t *testing.T) {
 			want: []int{2},
 		},
 		{
+			name: "a CRLF wrapped second build counts once at its first line",
+			doc:  auditGateBuild + "\r\nCGO_ENABLED=1 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath \\\r\n  -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate\r\n",
+			want: []int{1, 2},
+		},
+		{
 			name: "a # line inside a double-quoted string still counts",
 			doc:  "echo \"x\n#$(CGO_ENABLED=1 go build -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate)\"\n",
 			want: []int{2},
@@ -462,7 +472,7 @@ func TestAuditGateBuildLines(t *testing.T) {
 			t.Parallel()
 
 			if got := auditGateBuildLines(tc.doc); !slices.Equal(got, tc.want) {
-				t.Errorf("auditGateBuildLines(%q) = %v, want %v: the count is every line holding go build and either an -o value ending in /audit-gate or a package argument matching (^|/)ci/auditgate(/|/\\.)?$ (issue #1063)", tc.doc, got, tc.want)
+				t.Errorf("auditGateBuildLines(%q) = %v, want %v: the count is every logical line holding go build and either an -o value ending in /audit-gate or a package argument matching (^|/)ci/auditgate(/|/\\.)?$ (issue #1063)", tc.doc, got, tc.want)
 			}
 		})
 	}
