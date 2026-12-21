@@ -8,7 +8,8 @@ import (
 // The model job's argument allow lists (issue #1071 round 3b, ADR 0040). A
 // command on auditModelCommands that can run a program it is given (go, tar,
 // gh), read its options from a file (curl) or set a variable (printf) has its
-// arguments held too: go and gh to the subcommands the eight steps run and
+// arguments held too, as has the coreutils step's "/usr/bin/${tool}", to
+// --version alone: go and gh to the subcommands the eight steps run and
 // the options those take, tar to the short options the steps use, and curl
 // and printf without the option that would reach past the list. An argument
 // that an expansion starts could expand to an option, so it is refused unless
@@ -61,6 +62,9 @@ var auditModelArgCommands = map[string]func(*commandScan, shellToken, []shellTok
 	"gh":     (*commandScan).ghArgs,
 	"curl":   (*commandScan).curlArgs,
 	"printf": (*commandScan).printfArgs,
+	// auditCoreutilsWord runs whichever coreutil the loop names, so it takes
+	// --version alone.
+	auditCoreutilsWord: (*commandScan).coreutilsArgs,
 }
 
 // argCommand is a command whose arguments are checked: its command word and
@@ -331,6 +335,20 @@ func (s *commandScan) printfArgs(_ shellToken, args []shellToken) {
 	if strings.HasPrefix(readArg(first.text).known, "-") || startsOpen(first.text) {
 		s.refuse(first, "runs printf with %q, an option or an argument that could be one (printf -v sets a variable): no printf option is on the allow list of the model job's sudo-capable steps", first.text)
 	}
+}
+
+// coreutilsArgs holds auditCoreutilsWord to the one argument --version.
+func (s *commandScan) coreutilsArgs(word shellToken, args []shellToken) {
+	if len(args) == 1 && args[0].text == "--version" {
+		return
+	}
+
+	words := make([]string, 0, len(args))
+	for _, tok := range args {
+		words = append(words, tok.text)
+	}
+
+	s.refuse(word, "runs %s with %q: only --version is on its allow list of the model job's sudo-capable steps", auditCoreutilsWord, strings.Join(words, " "))
 }
 
 // assignment holds an assignment to an upper-case name to

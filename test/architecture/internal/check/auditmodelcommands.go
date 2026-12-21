@@ -32,10 +32,15 @@ var (
 		"/usr/bin/id", "/usr/bin/cp", "/usr/bin/chmod",
 		"/srv/audit/tools/auditpublish", ".github/scripts/install-claude-code.sh",
 	}
-	// auditModelSudoCommands are the commands sudo may run in the eight
-	// steps, by absolute path alone.
-	auditModelSudoCommands = []string{
-		"/usr/bin/install", "/usr/bin/dpkg", "/usr/sbin/apparmor_parser", "/usr/bin/true",
+	// auditModelSudoLines are the only lines that may run sudo in the eight
+	// steps, each whole and verbatim: the pinned packages' install, the
+	// bubblewrap AppArmor profile's load and the audit checkout directory's
+	// creation. sudo with other arguments could install a setuid program or a
+	// sudoers file that outlives the sudo rule's removal.
+	auditModelSudoLines = []string{
+		`/usr/bin/sudo /usr/bin/dpkg -i "${dl}/bubblewrap.deb" "${dl}/socat.deb"`,
+		`/usr/bin/sudo /usr/sbin/apparmor_parser -r .github/security-audit/bwrap.apparmor`,
+		`/usr/bin/sudo /usr/bin/install -d -o "$(/usr/bin/id -u)" -g "$(/usr/bin/id -g)" -m 0755 /srv/audit/checkout`,
 	}
 	// auditModelPinnedSteps are the model job's pre-hardening steps pinned
 	// line by line, which the allow list leaves to their pins.
@@ -48,20 +53,24 @@ var (
 )
 
 // auditCoreutilsStep is the one step whose command word may hold a $: it
-// runs each GNU coreutil by "/usr/bin/${tool}", the loop variable of a for
-// over plain names (auditCoreutilsLoop), which nothing else in the step sets.
+// runs each GNU coreutil by "/usr/bin/${tool}" --version, only between the
+// one for header (auditCoreutilsLoop) and its done, which nothing else in the
+// step sets.
 const (
 	auditCoreutilsStep = "Check the GNU coreutils"
 	auditCoreutilsWord = `"/usr/bin/${tool}"`
+	// auditCoreutilsLoop is the one for header the coreutils step may have.
+	auditCoreutilsLoop = "for tool in base64 cat cut head od sha256sum sort tail tr uniq wc; do"
 	// auditModelSudo is the one word that runs sudo: its absolute path.
 	auditModelSudo = "/usr/bin/sudo"
 )
 
 var (
-	// auditCoreutilsLoop is the one for header the coreutils step may have.
-	auditCoreutilsLoop = mustCompile(`^for tool in (?:[a-z0-9]+ )*[a-z0-9]+; do$`)
 	// auditToolName finds the loop variable's name in a line.
 	auditToolName = mustCompile(`(^|[^A-Za-z0-9_])tool([^A-Za-z0-9_]|$)`)
+	// auditArithmeticTests are the [[ ]] operators that evaluate their
+	// operands as arithmetic, where an array subscript runs a command.
+	auditArithmeticTests = []string{"-eq", "-ne", "-lt", "-le", "-gt", "-ge"}
 )
 
 const auditAllowWhy = "want only the commands on the allow list of the model job's sudo-capable steps that are not pinned line by line, since a command they run as root outlives the sudo rule's removal and reaches the model session (ADR 0040, issue #1071)"
@@ -75,11 +84,15 @@ const auditAllowWhy = "want only the commands on the allow list of the model job
 // if, then, do, a case pattern's ), and inside $( ... ), backticks, ${ ... }
 // and $(( ... )). Leading assignments and redirections, with their targets,
 // are skipped. A command word that holds a quote, a backslash or a $ is
-// refused, but for auditCoreutilsWord in auditCoreutilsStep. After sudo the
-// only option allowed is -n, and the command must be on
-// auditModelSudoCommands. The arguments of go, tar, gh, curl and printf are
-// held to their own lists (auditModelArgCommands), and an assignment to an
-// upper-case name to auditModelAssignments. The background rule
+// refused, but for auditCoreutilsWord with --version alone inside
+// auditCoreutilsStep's one loop. sudo runs only in a line that is one of
+// auditModelSudoLines, whole. Arithmetic, which runs the commands an array
+// subscript holds, is refused outright: $(( )), (( )), $[ ], let, the [[ ]]
+// operators auditArithmeticTests, and ${name: offsets and ${name[
+// subscripts; so is a function definition, whose body would run under the
+// name of a listed command. The arguments of go, tar, gh, curl and printf
+// are held to their own lists (auditModelArgCommands), and an assignment to
+// an upper-case name to auditModelAssignments. The background rule
 // (modelBackground) stays as the second layer.
 func (a *auditReader) modelCommands(modelRun map[int]bool, hardeningStart int) {
 	pinned := map[int]bool{}
@@ -125,13 +138,26 @@ func (a *auditReader) modelScript(nums []int, coreutils bool) {
 	var (
 		src    strings.Builder
 		lineAt []int
+		inLoop bool
 	)
+
+	toolLoop := map[int]bool{}
 
 	for _, num := range nums {
 		line := strings.TrimLeft(a.r.raw[num-1], " \t")
 
 		if coreutils {
-			a.coreutilsTool(num, strings.TrimSpace(line))
+			trimmed := strings.TrimSpace(line)
+			a.coreutilsTool(num, trimmed)
+
+			switch {
+			case trimmed == auditCoreutilsLoop:
+				inLoop = true
+			case inLoop && trimmed == "done":
+				inLoop = false
+			case inLoop:
+				toolLoop[num] = true
+			}
 		}
 
 		body, joined := strings.CutSuffix(line, `\`)
@@ -148,7 +174,7 @@ func (a *auditReader) modelScript(nums []int, coreutils bool) {
 		}
 	}
 
-	s := &commandScan{src: src.String(), lineAt: lineAt, coreutils: coreutils, a: a, reported: map[string]bool{}}
+	s := &commandScan{src: src.String(), lineAt: lineAt, toolLoop: toolLoop, a: a, reported: map[string]bool{}}
 	s.commands(0)
 }
 
@@ -162,9 +188,9 @@ func (a *auditReader) coreutilsTool(num int, trimmed string) {
 	}
 
 	if strings.HasPrefix(trimmed, "for ") {
-		if !auditCoreutilsLoop.MatchString(trimmed) {
-			a.r.fail("line %d: the step %q loops with %q, not over plain coreutil names, so the %s it runs is not on the allow list of the model job's sudo-capable steps: "+auditAllowWhy,
-				num, auditCoreutilsStep, trimmed, auditCoreutilsWord)
+		if trimmed != auditCoreutilsLoop {
+			a.r.fail("line %d: the step %q loops with %q, not %q, so the %s it runs is not on the allow list of the model job's sudo-capable steps: "+auditAllowWhy,
+				num, auditCoreutilsStep, trimmed, auditCoreutilsLoop, auditCoreutilsWord)
 		}
 
 		return
@@ -193,8 +219,6 @@ const (
 	// inArgs: the command word is read; words up to the next operator are its
 	// arguments.
 	inArgs
-	// inSudo: after sudo, its options, then the command it runs.
-	inSudo
 	// inTest: inside [[ ... ]], whose words run nothing.
 	inTest
 	// inCaseHead: after case, up to its in.
@@ -215,11 +239,13 @@ type shellToken struct {
 // allow list needs: words with their quotes, substitutions and expansions
 // kept whole, operators, and redirections.
 type commandScan struct {
-	src       string
-	pos       int
-	lineAt    []int
-	coreutils bool
-	a         *auditReader
+	src    string
+	pos    int
+	lineAt []int
+	// toolLoop holds the coreutils step's lines inside its one loop, where
+	// auditCoreutilsWord may run.
+	toolLoop map[int]bool
+	a        *auditReader
 	// term is the terminator of the commands being read: 0 for the script, )
 	// for $( ... ) and ` for a backtick substitution.
 	term     byte
@@ -261,11 +287,19 @@ func (s *commandScan) commands(term byte) {
 				return
 			}
 
+			if tok.text == "(" && state == atCommand && strings.HasPrefix(s.src[s.pos:], "(") {
+				s.refuse(shellToken{kind: tokOp, text: "((", at: tok.at}, "runs %q, an arithmetic command, whose array subscripts run commands, so not on the allow list of the model job's sudo-capable steps", "((")
+			}
+
 			state, depth = operatorState(tok.text, state, depth)
 		case tokWord:
 			if cmd != nil && state == inArgs {
 				cmd.args = append(cmd.args, tok)
 
+				continue
+			}
+
+			if state == atCommand && s.functionDefinition(tok) {
 				continue
 			}
 
@@ -323,6 +357,10 @@ func (s *commandScan) word(tok shellToken, state int) int {
 			return inArgs
 		}
 
+		if slices.Contains(auditArithmeticTests, w) {
+			s.refuse(tok, "compares with %q in [[ ]], which evaluates its operands as arithmetic, whose array subscripts run commands, so not on the allow list of the model job's sudo-capable steps", w)
+		}
+
 		return inTest
 	case inCaseHead:
 		if w == "in" {
@@ -336,8 +374,6 @@ func (s *commandScan) word(tok shellToken, state int) int {
 		}
 
 		return inPattern
-	case inSudo:
-		return s.sudoWord(tok)
 	}
 
 	if auditAssignWord.MatchString(w) {
@@ -357,7 +393,7 @@ func (s *commandScan) word(tok shellToken, state int) int {
 		return inTest
 	}
 
-	if s.coreutils && w == auditCoreutilsWord {
+	if w == auditCoreutilsWord && s.toolLoop[s.lineOf(tok)] {
 		return inArgs
 	}
 
@@ -368,7 +404,11 @@ func (s *commandScan) word(tok shellToken, state int) int {
 	}
 
 	if w == auditModelSudo {
-		return inSudo
+		if !slices.Contains(auditModelSudoLines, s.logicalLine(tok)) {
+			s.refuse(tok, "runs sudo in a line that is none of the sudo lines on the allow list of the model job's sudo-capable steps, each whole and verbatim: %s", strings.Join(auditModelSudoLines, ", "))
+		}
+
+		return inArgs
 	}
 
 	if !slices.Contains(auditModelCommands, w) {
@@ -378,30 +418,73 @@ func (s *commandScan) word(tok shellToken, state int) int {
 	return inArgs
 }
 
-// sudoWord handles a word after sudo: -n, or the command it runs.
-func (s *commandScan) sudoWord(tok shellToken) int {
-	w := tok.text
+// functionDefinition refuses a function definition at a command position,
+// name(), name () or function name, whose body would run under the name of a
+// listed command, and reports whether tok starts one. It reads past the
+// definition's name and (), so the body's commands are checked too.
+func (s *commandScan) functionDefinition(tok shellToken) bool {
+	keyword := tok.text == "function"
 
-	if w == "-n" {
-		return inSudo
+	if !keyword && (auditAssignWord.MatchString(tok.text) || !s.emptyParensFollow()) {
+		return false
 	}
 
-	if strings.HasPrefix(w, "-") {
-		s.refuse(tok, "runs sudo with the option %q: only -n is on the allow list of the model job's sudo-capable steps", w)
+	s.refuse(tok, "defines the function %q, whose body would run under a command's name, and no function definition is on the allow list of the model job's sudo-capable steps", tok.text)
 
-		return inArgs
+	if keyword {
+		if name := s.next(); name.kind != tokWord {
+			s.peeked = &name
+
+			return true
+		}
 	}
 
-	if !slices.Contains(auditModelSudoCommands, w) {
-		s.refuse(tok, "runs %q under sudo, a command not on the sudo allow list of the model job's sudo-capable steps", w)
+	if s.emptyParensFollow() {
+		s.next()
+		s.next()
 	}
 
-	return inArgs
+	return true
+}
+
+// emptyParensFollow reports whether the script goes on with (), blanks
+// allowed before and inside it.
+func (s *commandScan) emptyParensFollow() bool {
+	if s.peeked != nil {
+		return false
+	}
+
+	rest := strings.TrimLeft(s.src[s.pos:], " \t")
+
+	inner, ok := strings.CutPrefix(rest, "(")
+
+	return ok && strings.HasPrefix(strings.TrimLeft(inner, " \t"), ")")
+}
+
+// lineOf returns the raw line number a token starts on.
+func (s *commandScan) lineOf(tok shellToken) int {
+	return s.lineAt[min(tok.at, len(s.lineAt)-1)]
+}
+
+// logicalLine returns the logical line, continuations joined, that a token
+// is on, blanks trimmed.
+func (s *commandScan) logicalLine(tok shellToken) string {
+	at := min(tok.at, len(s.src))
+	start := strings.LastIndexByte(s.src[:at], '\n') + 1
+
+	end := strings.IndexByte(s.src[at:], '\n')
+	if end < 0 {
+		end = len(s.src)
+	} else {
+		end += at
+	}
+
+	return strings.TrimSpace(s.src[start:end])
 }
 
 // refuse reports a token once per line and text.
 func (s *commandScan) refuse(tok shellToken, format string, args ...any) {
-	num := s.lineAt[min(tok.at, len(s.lineAt)-1)]
+	num := s.lineOf(tok)
 
 	key := strings.Join([]string{format, tok.text, strconv.Itoa(num)}, "\x00")
 	if s.reported[key] {
@@ -599,15 +682,30 @@ func (s *commandScan) doubleQuoted() {
 	}
 }
 
-// dollar reads what a $ starts: arithmetic, a command substitution, a braced
-// expansion or a $'...' or $"..." string; any other $ is one character.
+// dollar reads what a $ starts: a command substitution, a braced expansion or
+// a $'...' or $"..." string; any other $ is one character. Arithmetic, $((
+// and $[, is refused, and the scan goes on: $(( as a command substitution
+// that starts with a subshell, so a $(( that no )) closes hides nothing.
 func (s *commandScan) dollar() {
 	rest := s.src[s.pos:]
 
 	switch {
-	case strings.HasPrefix(rest, "$(("):
-		s.pos += 3
-		s.arithmetic()
+	case strings.HasPrefix(rest, "$(("), strings.HasPrefix(rest, "$["):
+		what := "$(("
+		if strings.HasPrefix(rest, "$[") {
+			what = "$["
+		}
+
+		s.refuse(shellToken{kind: tokWord, text: what, at: s.pos}, "expands %q, arithmetic, whose array subscripts run commands, so not on the allow list of the model job's sudo-capable steps", what)
+
+		if what == "$[" {
+			s.pos++
+
+			return
+		}
+
+		s.pos += 2
+		s.commands(')')
 	case strings.HasPrefix(rest, "$("):
 		s.pos += 2
 		s.commands(')')
@@ -625,49 +723,20 @@ func (s *commandScan) dollar() {
 	}
 }
 
-// arithmetic skips to the )) that ends $(( ... )), checking the commands of
-// any substitution in it: a backtick there runs a command too.
-func (s *commandScan) arithmetic() {
-	depth := 0
-
-	for s.pos < len(s.src) {
-		c := s.src[s.pos]
-
-		switch {
-		case c == '(':
-			depth++
-			s.pos++
-		case c == ')' && depth == 0 && strings.HasPrefix(s.src[s.pos:], "))"):
-			s.pos += 2
-
-			return
-		case c == ')':
-			depth = max(depth-1, 0)
-			s.pos++
-		case c == '`':
-			if s.term == '`' {
-				return
-			}
-
-			s.pos++
-			s.commands('`')
-		case c == '$':
-			s.dollar()
-		case c == '\'':
-			s.pos++
-			s.singleQuoted(false)
-		case c == '"':
-			s.pos++
-			s.doubleQuoted()
-		default:
-			s.pos++
-		}
-	}
-}
+// auditBracedArithmetic matches the start of a ${ ... } body that evaluates
+// arithmetic: a name, or a length's #name, followed by a subscript's [ or by
+// a : that starts an offset (or a := default assignment), not :-, :+ or :?.
+var auditBracedArithmetic = mustCompile(`^#?[A-Za-z0-9_]+(?:\[|:(?:[^-+?]|$))`)
 
 // braced skips to the } that ends ${ ... }, checking the commands of any
-// substitution in it.
+// substitution in it. A subscript or an offset, arithmetic whose array
+// subscripts run commands, is refused.
 func (s *commandScan) braced() {
+	if m := auditBracedArithmetic.FindString(s.src[s.pos:]); m != "" {
+		what := "${" + m
+		s.refuse(shellToken{kind: tokWord, text: what, at: s.pos - 2}, "expands %q, an offset or a subscript, arithmetic whose array subscripts run commands, so not on the allow list of the model job's sudo-capable steps", what)
+	}
+
 	depth := 1
 
 	for s.pos < len(s.src) {
