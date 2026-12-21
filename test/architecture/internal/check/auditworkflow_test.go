@@ -3631,6 +3631,69 @@ func TestAuditWorkflow(t *testing.T) {
 			workflow: mutate(t, acceptedWorkflow, auditPublisherInstall, "          sudo install -o root -g root -m 0555 ci/auditpublish /srv/audit/tools/auditpublish\n"),
 			wantIn:   `installs auditpublish from "ci/auditpublish"`,
 		},
+		// The installed wrapper and shell gate in /srv/audit/bin are root-owned,
+		// mode 0555 and built in the one pinned wrapper build step: every line of
+		// the model job that names /srv/audit/bin is held to that allow list, as
+		// /srv/audit/tools is, so no later edit replaces either program outside
+		// the pinned build step (issue #1067's review).
+		{
+			name: "the model job's artifact step installing the audit gate again",
+			workflow: mutate(t, acceptedWorkflow,
+				"          id=\"$(jq -er '.[] | select(.name == \"checks-result\") | .id' \"${artifact}\")\"\n",
+				"          id=\"$(jq -er '.[] | select(.name == \"checks-result\") | .id' \"${artifact}\")\"\n"+
+					"          sudo install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-gate-bad\" /srv/audit/bin/audit-gate\n"),
+			wantIn: "/srv/audit/bin",
+		},
+		{
+			name: "the model job's artifact step installing the wrapper again",
+			workflow: mutate(t, acceptedWorkflow,
+				"          id=\"$(jq -er '.[] | select(.name == \"checks-result\") | .id' \"${artifact}\")\"\n",
+				"          id=\"$(jq -er '.[] | select(.name == \"checks-result\") | .id' \"${artifact}\")\"\n"+
+					"          sudo install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-exec-bad\" /srv/audit/bin/audit-exec\n"),
+			wantIn: "/srv/audit/bin",
+		},
+		{
+			name: "the model job's checkout step installing the audit gate again",
+			workflow: mutate(t, acceptedWorkflow,
+				"          sudo cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n",
+				"          sudo cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n"+
+					"          sudo install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-gate-bad\" /srv/audit/bin/audit-gate\n"),
+			wantIn: "/srv/audit/bin",
+		},
+		{
+			name: "the model job's checkout step installing the wrapper again",
+			workflow: mutate(t, acceptedWorkflow,
+				"          sudo cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n",
+				"          sudo cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n"+
+					"          sudo install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-exec-bad\" /srv/audit/bin/audit-exec\n"),
+			wantIn: "/srv/audit/bin",
+		},
+		{
+			name: "the model job's hardening step installing the audit gate again",
+			workflow: mutate(t, acceptedWorkflow,
+				auditSudoRuleRemoval,
+				auditSudoRuleRemoval+"          sudo install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-gate-bad\" /srv/audit/bin/audit-gate\n"),
+			wantIn: "/srv/audit/bin",
+		},
+		{
+			name: "the model job's hardening step installing the wrapper again",
+			workflow: mutate(t, acceptedWorkflow,
+				auditSudoRuleRemoval,
+				auditSudoRuleRemoval+"          sudo install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-exec-bad\" /srv/audit/bin/audit-exec\n"),
+			wantIn: "/srv/audit/bin",
+		},
+		{
+			name: "the model job's install step copying over the audit gate",
+			workflow: mutate(t, acceptedWorkflow, auditModelSocat,
+				auditModelSocat+"          sudo cp \"${RUNNER_TEMP}/audit-gate-bad\" /srv/audit/bin/audit-gate\n"),
+			wantIn: "/srv/audit/bin",
+		},
+		{
+			name: "the model job's install step moving over the audit gate",
+			workflow: mutate(t, acceptedWorkflow, auditModelSocat,
+				auditModelSocat+"          sudo mv \"${RUNNER_TEMP}/audit-gate-bad\" /srv/audit/bin/audit-gate\n"),
+			wantIn: "/srv/audit/bin",
+		},
 		// After the model session the job's steps carry the root-only PATH: the
 		// image's own PATH puts directories the runner's user can write ahead of
 		// /usr/bin, so a write during the session could plant a git for
