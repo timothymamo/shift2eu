@@ -8,7 +8,8 @@
 // anchor's), places
 // each finding public or private from its check, severity, confirmation and
 // category alone (Place), computes its fingerprint from its check, rule, file
-// and anchor (the file and anchor left out for a global check; issue #1042),
+// and anchor (the file and anchor left out for a global check, issue #1042;
+// the rule left out for a check the model judges, issue #1067),
 // plain for a public finding and an HMAC with the fingerprint key for a
 // private one, refuses two findings with one fingerprint, derives each public
 // finding's status and drops a recorded false positive from the previous

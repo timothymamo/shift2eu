@@ -481,11 +481,13 @@ func TestRenderAdvisoryHoldsTheEvidenceOnly(t *testing.T) {
 	private := advisoryFinding()
 	private.Evidence = privateMarker
 
-	// Another rule: the core refuses two findings with one rule, file and sink
-	// (one fingerprint is one finding), and no advisory is rendered for the
+	// Another anchor: tree-review is a judged check, whose rule is left out of
+	// the fingerprint, so the core refuses two findings at one check, file and
+	// anchor (one fingerprint is one finding). No advisory is rendered for the
 	// public one here, so its values never reach an advisory body.
 	public := advisoryFinding()
 	public.Rule = "g101"
+	public.Anchor = "run-public"
 	public.Severity, public.Category, public.Private = sevLow, catHardening, false
 	public.Evidence = publicMarker
 
@@ -855,10 +857,12 @@ func TestPrivateFindings(t *testing.T) {
 	key := testKey(t)
 
 	public := advisoryFinding()
+	public.Anchor = "run-public"
 	public.Severity, public.Category, public.Private = sevLow, catHardening, false
 
 	investigation := advisoryFinding()
 	investigation.Rule = "g308"
+	investigation.Anchor = "run-investigation"
 	investigation.Severity, investigation.Category, investigation.Private = sevLow, catDenialOfSvc, false
 	investigation.Confirmed = false
 
@@ -867,6 +871,7 @@ func TestPrivateFindings(t *testing.T) {
 
 	unconfirmed := advisoryFinding()
 	unconfirmed.Rule = "g310"
+	unconfirmed.Anchor = "run-unconfirmed"
 	unconfirmed.Confirmed = false
 
 	secret := historySecretFinding()

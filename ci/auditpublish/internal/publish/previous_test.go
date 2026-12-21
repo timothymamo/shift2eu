@@ -10,18 +10,22 @@ import (
 	"github.com/timothymamo/shift2eu/ci/auditpublish/internal/publish"
 )
 
-// finding builds a valid finding of the tree review, with a rule of its own so
-// every finding of a fixture has a fingerprint of its own. The tree-review
-// rule is a lowercase kebab slug (issue #1042), so the historical G304-style
+// finding builds a valid finding of the tree review, with an anchor taken
+// from rule so every finding of a fixture has one: tree-review is a judged
+// check, whose rule is left out of its fingerprint (issue #1067), so the
+// anchor is what keeps two different rules two findings. The tree-review rule
+// is a lowercase kebab slug (issue #1042), so the historical G304-style
 // fixture labels are written as their lowercase slugs.
 func finding(rule string, severity string, confirmed bool, category string) publish.Finding {
+	slug := strings.ToLower(rule)
+
 	return publish.Finding{
 		Check:     "tree-review",
-		Rule:      strings.ToLower(rule),
+		Rule:      slug,
 		File:      "internal/cli/run.go",
 		Line:      12,
 		Sink:      "os.Open",
-		Anchor:    "run",
+		Anchor:    slug,
 		Severity:  severity,
 		Confirmed: confirmed,
 		Category:  category,
@@ -1234,6 +1238,61 @@ func TestDismissalDropsNoOtherFinding(t *testing.T) {
 			}
 		})
 	}
+
+	// A judged check's rule is left out of its fingerprint (issue #1067), so a
+	// False positives row for one supply-chain check, file and anchor also drops
+	// a later finding with another rule at that same check, file and anchor: the
+	// documented trade-off of leaving a judged rule out. A finding at another
+	// anchor keeps its fingerprint and stays.
+	t.Run("a judged check's dismissal drops another rule at the same anchor but keeps another anchor", func(t *testing.T) {
+		t.Parallel()
+
+		supply := finding("temporary-ruleset-bypass", sevLow, true, catSupplyChain)
+		supply.Check = "supply-chain"
+		supply.File = "docs/dev-environment.md"
+		supply.Anchor = "run"
+
+		previous, _ := previousWithFalsePositiveOnly(t, withDismissal(supply, "the fixture is not a finding"))
+
+		otherRule := supply
+		otherRule.Rule = "temporary-bypass-actor"
+
+		otherAnchor := supply
+		otherAnchor.Anchor = "another"
+
+		if fingerprintOf(otherRule) != fingerprintOf(supply) {
+			t.Fatalf("the supply-chain finding with another rule has fingerprint %q, want %q: a judged check leaves its rule out", fingerprintOf(otherRule), fingerprintOf(supply))
+		}
+
+		if fingerprintOf(otherAnchor) == fingerprintOf(supply) {
+			t.Fatalf("the supply-chain finding at another anchor has the same fingerprint %q, want another: a judged check keeps its anchor", fingerprintOf(otherAnchor))
+		}
+
+		body := renderReport(t, publish.ReportInput{
+			Result:   fixtureResult(otherRule, otherAnchor),
+			Run:      testRun(t, testDate, testRunID),
+			Private:  publish.PrivateNone,
+			Previous: previous,
+		}).Body
+
+		rows := findingsTableOf(t, body)
+		if holdsRow(rows, fingerprintOf(supply)) {
+			t.Errorf("the findings table holds the other-rule supply-chain finding %q, want it dropped by the dismissal row for the same check, file and anchor: that is the documented trade-off of leaving a judged check's rule out of its fingerprint", fingerprintOf(supply))
+		}
+
+		if len(rows) != 2 {
+			t.Errorf("the findings table holds %d row(s), want the header and the finding at another anchor: %v", len(rows), rows)
+		}
+
+		row := rowHolding(t, rows, 0, fingerprintOf(otherAnchor))
+		if row[3] != "new" {
+			t.Errorf("the finding at another anchor is %q, want new: a judged check's dismissal drops no finding at another anchor", row[3])
+		}
+
+		if !holdsRow(tableOf(t, body, "False positives"), fingerprintOf(supply)) {
+			t.Errorf("the False positives table does not carry the supply-chain row %q", fingerprintOf(supply))
+		}
+	})
 }
 
 // TestScorecardDismissalFollowsTheCheckName pins behaviour 16: a scorecard
@@ -1404,9 +1463,10 @@ func TestDismissalMatchesExactly(t *testing.T) {
 }
 
 // TestDuplicatePartsRefusedInOneRun pins behaviour 19 and property 1: two
-// findings with the same check, rule, file and anchor (for the global checks,
-// the same check and rule) refuse the run through RenderReport, while the same
-// rule under two checks is two findings.
+// findings with the same check, rule, file and anchor (for a judged check, the
+// same check, file and anchor; for the global checks, the same check and rule)
+// refuse the run through RenderReport, while the same rule under two checks is
+// two findings.
 func TestDuplicatePartsRefusedInOneRun(t *testing.T) {
 	t.Parallel()
 
@@ -1432,6 +1492,14 @@ func TestDuplicatePartsRefusedInOneRun(t *testing.T) {
 	binary.Check = "binary-vulnerabilities"
 	binary.Sink = "another_sink"
 
+	supplyA := finding("temporary-ruleset-bypass-unverified", sevLow, true, catSupplyChain)
+	supplyA.Check = "supply-chain"
+	supplyA.File = "docs/dev-environment.md"
+	supplyA.Anchor = "run"
+
+	supplyB := supplyA
+	supplyB.Rule = "temporary-bypass-actor"
+
 	for _, tc := range []struct {
 		name     string
 		findings []publish.Finding
@@ -1439,6 +1507,7 @@ func TestDuplicatePartsRefusedInOneRun(t *testing.T) {
 		{"two workflow findings with the same parts", []publish.Finding{workflowA, workflowB}},
 		{"two scorecard findings of one check citing different files", []publish.Finding{scorecardA, scorecardB}},
 		{"two dependency findings of one advisory citing different files", []publish.Finding{depA, depB}},
+		{"two supply-chain findings of different rules with the same anchor", []publish.Finding{supplyA, supplyB}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1462,7 +1531,7 @@ func TestDuplicatePartsRefusedInOneRun(t *testing.T) {
 				}
 			}
 
-			want := "findings[1]: the same fingerprint as findings[0] (the same check, rule, file and anchor; check and rule alone for a global check)"
+			want := "findings[1]: the same fingerprint as findings[0] (the same check, rule, file and anchor; check, file and anchor for a judged check; check and rule alone for a global check)"
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("RenderReport: error %q does not state %q: the refusal names the repeated fingerprint and its parts", err.Error(), want)
 			}
@@ -1472,6 +1541,32 @@ func TestDuplicatePartsRefusedInOneRun(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("two supply-chain findings of different rules with different anchors are two findings", func(t *testing.T) {
+		t.Parallel()
+
+		first := supplyA
+		second := supplyB
+		second.Anchor = "other"
+
+		if fingerprintOf(first) == fingerprintOf(second) {
+			t.Fatalf("the two supply-chain findings have the same fingerprint %q, want two", fingerprintOf(first))
+		}
+
+		body := renderReport(t, publish.ReportInput{
+			Result:  fixtureResult(first, second),
+			Run:     testRun(t, testDate, testRunID),
+			Private: publish.PrivateNone,
+		}).Body
+
+		rows := findingsTableOf(t, body)
+		if len(rows) != 3 {
+			t.Errorf("the findings table holds %d row(s), want the header and the two findings", len(rows))
+		}
+
+		rowHolding(t, rows, 0, fingerprintOf(first))
+		rowHolding(t, rows, 0, fingerprintOf(second))
+	})
 
 	t.Run("the same rule under two checks is two findings", func(t *testing.T) {
 		t.Parallel()

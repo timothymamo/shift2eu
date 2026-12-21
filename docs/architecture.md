@@ -257,7 +257,33 @@ Arrows are imports. They point inwards only:
   through an embedded field, or reached through an interface (`io.Closer`, `io.Reader`: matched against
   the interface, which is how `io.ReadAll(os.Stdin)` stays allowed), is not matched; in `ci/auditgate`'s
   non-test files the syntactic check of `test/lint/auditgateos_test.go` covers those. The scheduled audit builds the gate with `CGO_ENABLED=0`, so the root-owned hook links no C
-  whatever the runner image provides, and `test/architecture` checks that build line (issue #1063).
+  whatever the runner image provides, and `test/architecture` checks that build line (issue #1063) and the
+  three lines right after it, which read the built binary's build info with `go version -m` and fail the step
+  unless it records `CGO_ENABLED=0` and the path `ci/auditgate` (issue #1067). It pins that step's whole
+  script line by line, so no line can be added, removed or changed: a second build, a `go install` and
+  `cp`, another install source, a `set +e`, a shell function or an alias are all refused (issue #1067).
+  Its line checks read raw lines and fail closed on every `run` key of the audit workflow: outside a
+  literal block's body, which they skip, the key must be exactly `run: |`, the form `yamlread.LiteralBlock`
+  reads; a folded scalar, a `|-` or `|+` block, a single-line scalar and a quoted scalar are refused, so no
+  command can be split across lines or hidden from the line checks (issue #1067). The two greps call
+  `/usr/bin/grep` by its path, never a `grep` found through PATH. The guarantee that no later step
+  replaces the wrapper or the gate is a run-time digest: that step (`id: wrapper`) records the SHA-256 of
+  the two installed binaries as its output `bin-sha256`, and the hardening step reads it as
+  `AUDIT_BIN_SHA256` and, after the runner's sudo rule is gone, fails (`set -euo pipefail`) unless it is
+  64 characters long and equals a fresh digest of the same two files; both steps' scripts, the build
+  step's `id:` and the hardening step's `env:` are pinned exactly (issue #1067). As defence in depth,
+  every model-job line that names `/srv/audit/bin` must be, in that step, one of its five lines (the
+  directory, the two installs, the `chmod`, the digest's assignment) or, in the hardening step, its
+  `owners=`/`want=` stat or its digest assignment (both steps assign the digest to `bin_sha256` before
+  using it, so a failing `sha256sum` fails the step); the check reads a substring, so a path the line does
+  not spell whole passes it, which the digest covers. The model job names on no line `$GITHUB_ENV`,
+  `_runner_file_commands`, `ACTIONS_ALLOW_UNSECURE_COMMANDS` (an `env:` key included), `::set-env`,
+  `::add-path` or `${!` (issue #1067). Follow-ups: the job's commands found through `PATH` (`go`, from
+  the runner-writable hosted tool cache or a `GOTOOLCHAIN` download; `sudo`, `install`, `chmod` and `id`
+  in the build step; the bare `grep` of "Read the Claude Code pin" and "Decrypt the checks' results")
+  come from a `PATH` with directories the runner's user can write, so a program planted there by an
+  earlier step escapes these line checks; and `/srv/audit/tools` has the same spelling gaps as the
+  line check of `/srv/audit/bin`, which a digest check like this one would close.
   `ci/auditpublish/internal/publish` is the scheduled audit's model-free publish core (PRD #175, ADR 0040,
   "The publish program's core"): it validates the model's result fail-closed, places each finding public
   or private, fingerprints it, escapes every model-written text, renders the report and the fixed

@@ -60,6 +60,51 @@ var globalChecks = map[string]bool{
 	"image-scan":             true,
 }
 
+// checkClasses classifies every check of checkNames explicitly (issue #1067's
+// review): true for a tool-bound check, whose rule is a tool's own id (the
+// named cases of validRule and binds), false for a judged one, whose rule is
+// a free slug the model words afresh each run. A check missing here has no
+// class (checkClass), and the core then treats it as tool-bound: it keeps its
+// rule. TestCheckClassPinsEveryCheck ties this table to checkNames, validRule
+// and binds.
+var checkClasses = map[string]bool{
+	"release-integrity":      false,
+	"image-pull":             false,
+	"image-runtime":          false,
+	"hostile-inventories":    false,
+	"fuzzing":                false,
+	"supply-chain":           false,
+	"tree-review":            false,
+	"agent-surface":          false,
+	"workflows":              true,
+	"scorecard":              true,
+	"scorecard-admin":        true,
+	"dependencies":           true,
+	"binary-vulnerabilities": true,
+	"image-scan":             true,
+	historySecretsCheck:      true,
+}
+
+// checkClass returns check's class from checkClasses: toolBound is true for a
+// tool-bound check, and ok is false for a check the table does not list.
+func checkClass(check string) (toolBound, ok bool) {
+	toolBound, ok = checkClasses[check]
+
+	return toolBound, ok
+}
+
+// isJudgedCheck reports whether check is one the model judges, its rule a
+// label the model words afresh each run: release-integrity, image-pull,
+// image-runtime, hostile-inventories, fuzzing, supply-chain, tree-review and
+// agent-surface. Their fingerprint leaves the rule out (fingerprintInput,
+// issue #1067). It fails closed: a check checkClass does not know is not
+// judged, so it keeps its rule.
+func isJudgedCheck(check string) bool {
+	toolBound, ok := checkClass(check)
+
+	return ok && !toolBound
+}
+
 // scorecardChecks is the closed list of OpenSSF scorecard check names a
 // scorecard rule may carry, in scorecard's own letter case.
 var scorecardChecks = map[string]bool{

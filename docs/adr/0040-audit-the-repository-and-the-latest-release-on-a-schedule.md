@@ -6787,7 +6787,61 @@ permission rules can say "every command but the wrapper".
   exact line, so no second build in another spelling can rebuild the binary with cgo on. It counts
   logical lines, a `\` continuation joined with the next, and counts comment lines too, since a `#` line
   inside a multi-line double-quoted string still runs its command substitution; the accepted build
-  must be one raw line.
+  must be one raw line. *Amended (issue #1067, 2026-12-21):* the build line asks for `CGO_ENABLED=0`; the
+  three lines right after it check what was built: `go version -m` writes the binary's build info to
+  `${RUNNER_TEMP}/audit-gate.version`, and two fixed-string whole-line greps fail the step unless it
+  records `<TAB>build<TAB>CGO_ENABLED=0` and `<TAB>path<TAB>github.com/timothymamo/shift2eu/ci/auditgate`.
+  `test/architecture` holds those three lines, exactly and in that order, right after the build line,
+  and pins the whole script of the step that builds the wrapper and the gate ("Build and install the
+  audit's command wrapper") line by line: no line can be added, removed or changed, so a second build of
+  the gate, a `go install` followed by a `cp`, another install source, a `set +e`, a shell function or an
+  alias in that step is refused, whatever its spelling. Its line checks read raw lines, so it also fails
+  closed on the shape of every `run` key of the audit workflow: outside a literal block's body (which it
+  skips), a line holding a `run` key must be exactly `run: |`, the one form `yamlread.LiteralBlock`
+  reads. A folded scalar (`>`, `>-`, `>+`), a `|-` or `|+` block, a single-line plain scalar and a quoted
+  scalar are all refused, so no command can be split across lines or hidden from the line checks. This
+  is defence in depth on raw lines, beside the YAML reading. The two greps call `/usr/bin/grep` by its
+  absolute path, root-owned on the hosted image, and a bare `grep` there is refused, naming
+  `/usr/bin/grep`: no PATH lookup stands another program in for them. The step carries no pinned `PATH`
+  of its own, which would name the image's Go patch directory and break at an image bump, while that
+  directory is in the runner-writable tool cache anyway. A later step replacing the wrapper or the gate
+  is closed at run time, not by reading lines: the build step (`id: wrapper`) ends with
+  `bin_sha256="$(/usr/bin/sha256sum /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)"`
+  and `echo "bin-sha256=${bin_sha256}" >> "${GITHUB_OUTPUT}"`, after every install, and the hardening
+  step ("Stop Docker and remove the runner user's sudo rule") reads that output as `AUDIT_BIN_SHA256`
+  (its one `env:` name, `${{ steps.wrapper.outputs.bin-sha256 }}` exactly) and, right after it refuses a
+  `sudo` that still works, runs `[ "${#AUDIT_BIN_SHA256}" -eq 64 ]`, assigns the same digest to
+  `bin_sha256` and runs `[ "${bin_sha256}" = "${AUDIT_BIN_SHA256}" ]`. Both scripts start with
+  `set -euo pipefail`, and both steps assign the digest before using it, so a failing `sha256sum` fails
+  the step: inside an `echo`'s or a `[`'s argument, a failing command substitution goes unseen by
+  `set -e` (the audit's finding F3). Either failing `[` fails the step before the model session. A later step cannot change an earlier step's outputs, and
+  once the runner's sudo rule is gone nothing can change the root-owned files, so what runs as the
+  wrapper and the gate is what the pinned build installed, however a line in between spelt the
+  directory. That digest is the guarantee; `test/architecture` pins both steps' whole scripts line by
+  line, the hardening step's `env:` exactly and the build step's `id:`, so the record can be neither
+  moved before an install nor dropped, and the comparison neither moved before the sudo removal, dropped,
+  nor preceded by a line (a function shadowing a command) the pin does not hold. Every line of the model
+  job that names `/srv/audit/bin` is still held to an allow list, now scoped by step, as defence in depth:
+  in the build step its `sudo install -d -o root -g root -m 0755 /srv/audit/bin`, its two installs
+  `sudo install -o root -g root -m 0555 "${RUNNER_TEMP}/audit-exec" /srv/audit/bin/audit-exec` and
+  `... "${RUNNER_TEMP}/audit-gate" /srv/audit/bin/audit-gate`, its `sudo chmod 0555 /srv/audit/bin` and
+  the digest's assignment; in the hardening step its `owners=` stat, `want=` list and digest assignment; the
+  same lines in any other step are refused. It reads a substring, so it holds only lines that spell the
+  path whole: a path built in pieces, held in a variable or reached by a `cd` passes it, which is why it
+  is not the guarantee (an earlier wording of this amendment said it held the path "whatever its verb";
+  read that as "whatever its verb, when the line spells the path"). The model job names `$GITHUB_ENV` on
+  no line, as it names no `$GITHUB_PATH`: a `PATH`, `GOENV` or `GOFLAGS` appended to it would reach the
+  build step and every later one; nor does it name the other ways to set a later step's environment,
+  `_runner_file_commands`, `ACTIONS_ALLOW_UNSECURE_COMMANDS` (on a script line or as an `env:` key),
+  `::set-env` and `::add-path`, or bash's indirect expansion `${!`. *Follow-ups:* (a) the model job's
+  commands found through `PATH` come from a `PATH` with directories the runner's user can write: its `go`
+  (the hosted image's tool cache, or a `GOTOOLCHAIN` download), and in the build step `sudo`, `install`,
+  `chmod` and `id`, and the bare `grep` of "Read the Claude Code pin" and "Decrypt the checks' results",
+  so a program planted there by an earlier step is not caught by the line checks (the digest still
+  catches a wrapper or gate other than the one installed, not a build of other code by a fake `go`);
+  (b) `/srv/audit/tools` has the same spelling gaps as `/srv/audit/bin` had: its allow list reads
+  substrings, and a digest recorded at install and compared after the sudo removal, like this one, would
+  close them.
   The "No hooks" item of "How Claude Code runs in the model job" and its "nothing of the file runs a
   program" read as superseded for this one hook, and so does "Decision (#614): accept the class".
 - **G7. `onFailure` `block` is required.** A hook that fails to start, exits with another code or times
@@ -6962,3 +7016,72 @@ osv-scanner's `scan source --format json`, trivy's schema 2 and gitleaks' `--rep
 --redact`. They are to be confirmed against one run's decrypted results; a tool whose JSON changes shape
 after a version bump refuses every finding of its check until the reader follows it, which runbook step
 11 names.
+
+## Amendment: a judged finding's fingerprint leaves its rule out (issue #1067, 2026-12-21)
+
+*Problem.* The amendment of issue #1042 bound the rule of every tool's check to the tool's own id, but
+left the rule of a check the model judges a free kebab slug, and asked the model to keep an earlier
+report's name for the same weakness. It cannot: no report shows the rule (only a private advisory does),
+so each run names the weakness afresh. One unchanged `supply-chain` finding in `docs/dev-environment.md`,
+anchor empty, got three fingerprints in three v2 runs from three rules (`temporary-ruleset-bypass-unverified`,
+fp-7d08a93990d8; `temporary-bypass-actor`, fp-025489f94678; `temporary-ruleset-bypass`, fp-be16da84fc76),
+recomputed from the v2 input.
+
+*Decision.* For the judged checks, `release-integrity`, `image-pull`, `image-runtime`,
+`hostile-inventories`, `fuzzing`, `supply-chain`, `tree-review` and `agent-surface`, the rule enters the
+input as an empty field: the fingerprint is the check, the file and the anchor. The prefix stays
+`shift2eu-audit-fingerprint/v2` and the layout stays the same, so the input of every tool's check
+(`workflows`, `scorecard`, `scorecard-admin`, `dependencies`, `binary-vulnerabilities`, `image-scan`,
+`history-secrets`) is byte for byte what it was, and their fingerprints do not change. The rule is still
+validated by its shape, still bound by `CheckToolRules` where a tool binds it, and still shown in a
+private finding's advisory: it is a label, no part of the identity. Which checks are tool-bound and
+which judged is one explicit classification in `vocabulary.go`, and a test runs over every check id the
+core accepts: a check missing from the classification fails the tests, so a new check cannot fall into
+either side unseen (fail-closed). A global check (`scorecard`, `scorecard-admin`, `dependencies`,
+`binary-vulnerabilities`, `image-scan`) never drops its rule: its fingerprint stays the check and the
+rule, and the judged-check branch never applies to it. Two judged findings with the same check, file and anchor now share a fingerprint whatever
+their rules, and `keep` refuses the run, as it refuses any two findings with one fingerprint.
+
+*What the skill adds* (`.claude/skills/security-audit-run/SKILL.md`, Triage rules). The rule of a judged
+check is a label; the anchor alone tells two such findings in one file apart. A Markdown file's anchor is
+the slug of the nearest heading above the line by the skill's own ASCII rule (lowercase, only ASCII
+letters, digits, spaces, `-` and `_` kept, spaces as hyphens, leading hyphens dropped), which wins where
+GitHub's slug differs; a repeated slug gets `-1`, `-2`, ... as GitHub numbers it, so identical headings
+stay distinct sections, and a `#` line inside a fenced code block is no heading. It is as deterministic
+as a function's name. A tool-derived slug, which overrides the heading's, that falls under a judged check (an advisory with neither alias, a
+`scorecard-<check>` outside the closed list, the `off-shape-id` placeholder) is also written as the
+anchor, so two such ids in one file stay apart now that their rules no longer split them. Two judged
+findings with the same check, file and anchor are one finding, written as one row naming each weakness:
+a run that writes both is refused, and a refused run publishes nothing.
+
+*The first run after it, once.* Every open judged finding gets a new fingerprint once: status `new`
+under its new id, and its old id `fixed`. In the report of 2026-12-21 (run 50794711800) those are
+fp-be16da84fc76 (`supply-chain`) and fp-2d16c7ddf92b (`agent-surface`); fp-932311626efa (`workflows`)
+and fp-2119abbb125a (`scorecard`) keep theirs. An open private judged finding gets one new draft
+advisory under its new keyed id. From the second run on an unchanged judged finding keeps its
+fingerprint however the model words its rule.
+
+*False positives.* The rows carry forward unchanged: the core reads them by fingerprint and reason only,
+and cannot translate them since it never sees their inputs. The report of 2026-12-21 (run 50794711800)
+has 32 rows. 28 were first reported before the #1042 amendment (2026-11-26 to 2026-12-16): v1
+fingerprints, inert since then. The other four (fp-0090346d992e, fp-f5514089aa6b, fp-2fe0c5968ff1,
+fp-7d8225bae440) come from the first v2 run, 2026-12-17 (run 50042407540). Every one of the 32, as the
+report that first lists it describes it, is a zizmor hit (`workflows`) or a scorecard check
+(`scorecard`), both tool-bound, whose fingerprint this amendment leaves byte for byte as it was. No
+dismissal of a judged finding exists among them, v1 or v2, so none is lost.
+
+*Trade-off.* A dismissal of a judged finding now covers every rule at its check, file and anchor: a later,
+different weakness the model judges at the same check, file and anchor is dropped with it. With an empty
+anchor that is the whole file for that check, which the #1042 amendment already accepted for one rule;
+it now holds across rules, which is why the skill's anchor rules above (a heading for Markdown, the slug
+for a tool-derived id) matter. The rejected alternative, showing the rule and anchor in the report for
+the model to copy, keeps dismissals narrow but still rests on the model's copying, changes the report's
+format, and a closed slug list would hold near-synonyms all the same.
+
+*Where it is held.* `ci/auditpublish/internal/publish`: `fingerprint.go` (`fingerprintInput`),
+`vocabulary.go` (the tool-bound and judged classification), their tests (the classification's test over
+every check, `TestFingerprintJudgedChecksIgnoreRule`,
+`TestFingerprintToolBoundChecksKeepRule`, `TestFingerprintJudgedCheckKeepsFileAndAnchor`,
+`TestDuplicatePartsRefusedInOneRun`); the skill's Triage rules; `docs/security/audits/TEMPLATE.md`. The
+earlier text of this record that names the rule as part of every finding's fingerprint reads, for the
+judged checks, as superseded by this amendment.

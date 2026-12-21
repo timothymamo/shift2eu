@@ -375,13 +375,153 @@ func wordOrColon(text string, i int) bool {
 	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == ':'
 }
 
+// maskEscapes returns text with the backslash escape sequences of each shell
+// ANSI-C string ($'...') replaced by spaces. A span ends at its closing quote or,
+// when it has none, at the end of its line, so a later line is read as written.
+// Only inside a $'...' span is a backslash an escape: outside it (a Windows
+// path such as C:\shares\texample.com, a regular expression, a markdown escape)
+// the backslash is an ordinary character, so the name after it is read as
+// written and texample.com is reported. Inside the span a single-character
+// escape (\a \b \e \E \f \n \r \t \v \\ \' \" \?) stands for the character it
+// names rather than for the escape letter, so the letter does not glue onto
+// the name after it: $'\tpath\tgithub.com/x' reads github.com, and
+// $'\e[31mgithub.com' reads github.com because \e also takes the rest of its
+// ANSI CSI sequence. A control escape \cX is masked with its X when X is
+// present and neither the line end nor the closing quote: Bash leaves a \c
+// before the quote as the literal bytes \c and closes the string there, so
+// that quote ends the span and a following backslash is read as written; a numeric
+// escape is masked with its digits so they are not read as a label of the next
+// name: \x takes up to two hexadecimal digits, \u up to four, \U up to eight,
+// and \0 (or any octal digit) up to three octal digits, each standing for one
+// character. A backslash before a character that starts no escape is masked
+// alone, leaving the character after it in place. Every masked byte becomes a
+// space, keeping offsets and newlines so a problem still names the right line.
+func maskEscapes(text string) string {
+	if !strings.Contains(text, `\`) || !strings.Contains(text, `$'`) {
+		return text
+	}
+
+	masked := []byte(text)
+
+	for i := 0; i < len(masked); {
+		if masked[i] != '$' || i+1 >= len(masked) || masked[i+1] != '\'' {
+			i++
+
+			continue
+		}
+
+		i += 2
+
+		for i < len(masked) {
+			if masked[i] == '\n' {
+				break
+			}
+
+			if masked[i] == '\'' {
+				i++
+
+				break
+			}
+
+			if masked[i] != '\\' {
+				i++
+
+				continue
+			}
+
+			end := ansiCEscapeEnd(masked, i)
+			for j := i; j < end; j++ {
+				if masked[j] != '\n' {
+					masked[j] = ' '
+				}
+			}
+
+			i = end
+		}
+	}
+
+	return string(masked)
+}
+
+// ansiCEscapeEnd returns the index just past the shell ANSI-C escape sequence
+// starting at start, a backslash inside a $'...' span, or start+1 when the
+// backslash starts no escape.
+func ansiCEscapeEnd(masked []byte, start int) int {
+	if start+1 >= len(masked) {
+		return start + 1
+	}
+
+	next := masked[start+1]
+
+	switch next {
+	case 'a', 'b', 'e', 'E', 'f', 'n', 'r', 't', 'v', '\\', '\'', '"', '?':
+		end := start + 2
+		if next == 'e' || next == 'E' {
+			if end < len(masked) && masked[end] == '[' {
+				j := end + 1
+				for j < len(masked) && masked[j] >= 0x30 && masked[j] <= 0x3f {
+					j++
+				}
+
+				for j < len(masked) && masked[j] >= 0x20 && masked[j] <= 0x2f {
+					j++
+				}
+
+				if j < len(masked) && masked[j] >= 0x40 && masked[j] <= 0x7e {
+					end = j + 1
+				}
+			}
+		}
+
+		return end
+	case 'c':
+		end := start + 2
+		if end < len(masked) && masked[end] != '\n' && masked[end] != '\'' {
+			end++
+		}
+
+		return end
+	case 'x':
+		return escapeDigitsEnd(masked, start+2, 2, isHexDigit)
+	case 'u':
+		return escapeDigitsEnd(masked, start+2, 4, isHexDigit)
+	case 'U':
+		return escapeDigitsEnd(masked, start+2, 8, isHexDigit)
+	case '0', '1', '2', '3', '4', '5', '6', '7':
+		return escapeDigitsEnd(masked, start+2, 2, isOctalDigit)
+	default:
+		return start + 1
+	}
+}
+
+// escapeDigitsEnd returns the index just past the up to most digits at at that
+// match digit, at least the escape's first byte.
+func escapeDigitsEnd(masked []byte, at, most int, digit func(byte) bool) int {
+	end := at
+	for n := 0; n < most && end < len(masked) && digit(masked[end]); n++ {
+		end++
+	}
+
+	return end
+}
+
+// isHexDigit reports whether c is an ASCII hexadecimal digit.
+func isHexDigit(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
+}
+
+// isOctalDigit reports whether c is an ASCII octal digit.
+func isOctalDigit(c byte) bool { return c >= '0' && c <= '7' }
+
 // hostnameProblems returns a problem for every domain name a sample may not
 // carry (allowedHostname).
 func hostnameProblems(text string) []problem {
 	var problems []problem
 
-	for _, match := range hostnamePattern.FindAllStringIndex(text, -1) {
-		candidate := text[match[0]:match[1]]
+	masked := maskEscapes(text)
+
+	for _, match := range hostnamePattern.FindAllStringIndex(masked, -1) {
+		candidate := masked[match[0]:match[1]]
 
 		if _, err := netip.ParseAddr(candidate); err == nil {
 			// An IPv4 address, checked by ipv4Problems.
@@ -731,6 +871,57 @@ func TestHostnameProblems(t *testing.T) {
 			want: []string{"shop.acme.io.1"},
 		},
 		{name: "real customer host ending in a digit label", text: "the shop runs on db.acme.com.2", want: []string{"db.acme.com.2"}},
+		{
+			name: "shell escape before a domain",
+			text: `$'\tpath\tgithub.com/x'`,
+			want: []string{"github.com"},
+		},
+		{
+			name: "backslash outside an ANSI-C string is a path separator",
+			text: `C:\shares\texample.com`,
+			want: []string{"texample.com"},
+		},
+		{
+			name: "ANSI colour escape before a domain",
+			text: `$'\e[31mgithub.com'`,
+			want: []string{"github.com"},
+		},
+		{name: "host that really starts with an escape letter", text: "the shop runs on tgithub.com", want: []string{"tgithub.com"}},
+		{
+			name: "hex escape before a domain inside an ANSI-C string",
+			text: `$'\x2fpath\x2fgithub.com'`,
+			want: []string{"github.com"},
+		},
+		{
+			name: "unicode escape before a domain inside an ANSI-C string",
+			text: `$'\u002fpath\u002fgithub.com'`,
+			want: []string{"github.com"},
+		},
+		{
+			name: "octal escape before a domain inside an ANSI-C string",
+			text: `$'\057path\057github.com'`,
+			want: []string{"github.com"},
+		},
+		{
+			name: "control escape before a domain inside an ANSI-C string",
+			text: `$'\cApath\cAgithub.com'`,
+			want: []string{"github.com"},
+		},
+		{
+			name: "control escape before the closing quote ends the ANSI-C string",
+			text: `$'\c'\texample.com`,
+			want: []string{"texample.com"},
+		},
+		{
+			name: "unclosed ANSI-C string ends at the line's end",
+			text: "x=$'\nC:\\x\\texample.com\n",
+			want: []string{"texample.com"},
+		},
+		{
+			name: "backslash before a non-escape inside an ANSI-C string is masked alone",
+			text: `$'\qexample.com'`,
+			want: []string{"qexample.com"},
+		},
 		{name: "real customer domain", text: "the shop runs on shop.acme.io", want: []string{"shop.acme.io"}},
 		{name: "real customer domain in capitals", text: "the shop runs on SHOP.ACME.IO", want: []string{"SHOP.ACME.IO"}},
 		{name: "real host in a URL", text: "see https://shop.acme.io/orders", want: []string{"shop.acme.io"}},
@@ -748,6 +939,50 @@ func TestHostnameProblems(t *testing.T) {
 
 			if diff := cmp.Diff(tc.want, values(hostnameProblems(tc.text))); diff != "" {
 				t.Errorf("hostnameProblems(%q) mismatch (-want +got):\n%s", tc.text, diff)
+			}
+		})
+	}
+}
+
+// TestMaskEscapes pins the ANSI-C string masking helper itself: an unclosed span
+// ends at its line's end, a \cX control escape is masked whole, and a backslash
+// before a character that starts no escape is masked alone.
+func TestMaskEscapes(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		text string
+		want string
+	}{
+		{
+			name: "an unclosed span ends at its line's end",
+			text: "x=$'\nC:\\x\\texample.com\n",
+			want: "x=$'\nC:\\x\\texample.com\n",
+		},
+		{
+			name: "a control escape is masked with its X",
+			text: `$'\cApath\cAgithub.com'`,
+			want: "$'   path   github.com'",
+		},
+		{
+			name: "a control escape before the closing quote is masked alone",
+			text: `$'\c'\texample.com`,
+			want: "$'  '\\texample.com",
+		},
+		{
+			name: "a backslash before a non-escape is masked alone",
+			text: `$'\qexample.com'`,
+			want: "$' qexample.com'",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if diff := cmp.Diff(tc.want, maskEscapes(tc.text)); diff != "" {
+				t.Errorf("maskEscapes(%q) mismatch (-want +got):\n%s", tc.text, diff)
 			}
 		})
 	}
