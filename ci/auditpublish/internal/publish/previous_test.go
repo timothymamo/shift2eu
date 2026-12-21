@@ -155,6 +155,36 @@ func TestParsePreviousReportRefuses(t *testing.T) {
 	body := rendered.Body
 	name := path.Base(rendered.Path)
 
+	public := withDismissal(vectorFinding("A"), "the fixture is not a finding")
+	publicPrevious := previousReport(t, fixtureResult(public), publish.PrivateNone, "2026-10-03", "18422000001")
+
+	inRun := public
+	inRun.Dismissal = ""
+
+	suppressedRendered := renderReport(t, publish.ReportInput{
+		Result:   fixtureResult(inRun),
+		Run:      testRun(t, testDate, testRunID),
+		Private:  publish.PrivateNone,
+		Previous: publicPrevious,
+	})
+	suppressedBody := suppressedRendered.Body
+	suppressedName := path.Base(suppressedRendered.Path)
+	suppressedFingerprint := fingerprintOf(public)
+
+	suppressedRows := tableDataLines(t, suppressedBody, "Suppressed findings")
+	if len(suppressedRows) != 1 {
+		t.Fatalf("the rendered report holds %d Suppressed findings row(s), want 1:\n%s", len(suppressedRows), suppressedBody)
+	}
+
+	suppressedRow := suppressedRows[0]
+
+	falsePositiveRows := tableDataLines(t, suppressedBody, "False positives")
+	if len(falsePositiveRows) != 1 {
+		t.Fatalf("the rendered report holds %d False positives row(s), want 1:\n%s", len(falsePositiveRows), suppressedBody)
+	}
+
+	falsePositiveRow := falsePositiveRows[0]
+
 	tests := []struct {
 		name string
 		file string
@@ -250,6 +280,89 @@ func TestParsePreviousReportRefuses(t *testing.T) {
 			file: name,
 			data: tampered(body, "## Findings", "## Findings and more"),
 		},
+		// Issue #1071 round 2 part E: the Suppressed findings section's own
+		// shape, order and consistency rules.
+		{
+			name: "a Suppressed findings header renamed",
+			file: suppressedName,
+			data: tampered(suppressedBody, "| Fingerprint | Check |", "| Fingerprint | Rule |"),
+		},
+		{
+			name: "a Suppressed findings delimiter changed",
+			file: suppressedName,
+			data: tampered(suppressedBody, "| Fingerprint | Check |\n|---|---|", "| Fingerprint | Check |\n|---|"),
+		},
+		{
+			name: "a Suppressed findings delimiter missing",
+			file: suppressedName,
+			data: tampered(suppressedBody, "| Fingerprint | Check |\n|---|---|", "| Fingerprint | Check |"),
+		},
+		{
+			name: "a Suppressed findings table with no rows",
+			file: suppressedName,
+			data: tampered(suppressedBody, suppressedRow+"\n", ""),
+		},
+		{
+			name: "a Suppressed findings row of one cell",
+			file: suppressedName,
+			data: tampered(suppressedBody, suppressedRow, "| "+suppressedFingerprint+" |"),
+		},
+		{
+			name: "a Suppressed findings row of three cells",
+			file: suppressedName,
+			data: tampered(suppressedBody, suppressedRow, "| "+suppressedFingerprint+" | "+public.Check+" | extra |"),
+		},
+		{
+			name: "a Suppressed findings fingerprint cell that is no fingerprint",
+			file: suppressedName,
+			data: tampered(suppressedBody, suppressedRow, "| fp-0123456789zz | "+public.Check+" |"),
+		},
+		{
+			name: "a Suppressed findings fingerprint listed twice",
+			file: suppressedName,
+			data: tampered(suppressedBody, suppressedRow+"\n", suppressedRow+"\n"+suppressedRow+"\n"),
+		},
+		{
+			name: "a Suppressed findings check cell that is no check id",
+			file: suppressedName,
+			data: tampered(suppressedBody, suppressedRow, "| "+suppressedFingerprint+" | no-such-check |"),
+		},
+		{
+			name: "the Suppressed findings section before False positives",
+			file: suppressedName,
+			data: func(t *testing.T) []byte {
+				t.Helper()
+
+				return []byte(moveSectionBefore(t, suppressedBody, "Suppressed findings", "False positives"))
+			},
+		},
+		{
+			name: "the Suppressed findings section after Limits",
+			file: suppressedName,
+			data: func(t *testing.T) []byte {
+				t.Helper()
+
+				return []byte(moveSectionToEnd(t, suppressedBody, "Suppressed findings"))
+			},
+		},
+		{
+			name: "the Suppressed findings section given twice",
+			file: suppressedName,
+			data: func(t *testing.T) []byte {
+				t.Helper()
+
+				return []byte(duplicateSectionBefore(t, suppressedBody, "Suppressed findings", "Limits"))
+			},
+		},
+		{
+			// NEW behaviour (issue #1071 round 2 part E): a Suppressed row is
+			// explained by a dismissal only when the same report's False
+			// positives table holds its fingerprint; here that row names
+			// another fingerprint.
+			name: "a Suppressed findings fingerprint absent from False positives",
+			file: suppressedName,
+			data: tampered(suppressedBody, falsePositiveRow, strings.Replace(falsePositiveRow, suppressedFingerprint, flipFingerprintDigit(suppressedFingerprint), 1)),
+		},
 	}
 
 	for _, tc := range tests {
@@ -319,6 +432,73 @@ func TestParsePreviousReportFirstReportIsAlone(t *testing.T) {
 			}
 		})
 	}
+}
+
+// sectionBlock returns body's named ## section from its heading through the
+// newline that ends its last line, so a test can move or duplicate it.
+func sectionBlock(t *testing.T, body, name string) string {
+	t.Helper()
+
+	head := "## " + name + "\n"
+	start := strings.Index(body, head)
+	if start < 0 {
+		t.Fatalf("the report holds no %q section:\n%s", name, body)
+	}
+
+	rest := body[start+len(head):]
+	if end := strings.Index(rest, "\n## "); end >= 0 {
+		return body[start : start+len(head)+end]
+	}
+
+	return body[start:]
+}
+
+// moveSectionBefore returns body with the named section moved before
+// before's heading, its content unchanged: the report's section order is what
+// the parse refuses.
+func moveSectionBefore(t *testing.T, body, name, before string) string {
+	t.Helper()
+
+	block := sectionBlock(t, body, name)
+	moved := strings.Replace(body, block, "", 1)
+	if moved == body {
+		t.Fatalf("the report holds no %q section to move:\n%s", name, body)
+	}
+
+	anchor := "## " + before + "\n"
+	if !strings.Contains(moved, anchor) {
+		t.Fatalf("the report holds no %q section to move %q before:\n%s", before, name, moved)
+	}
+
+	return strings.Replace(moved, anchor, block+"\n"+anchor, 1)
+}
+
+// moveSectionToEnd returns body with the named section moved after the last
+// section.
+func moveSectionToEnd(t *testing.T, body, name string) string {
+	t.Helper()
+
+	block := sectionBlock(t, body, name)
+	moved := strings.Replace(body, block, "", 1)
+	if moved == body {
+		t.Fatalf("the report holds no %q section to move:\n%s", name, body)
+	}
+
+	return strings.TrimRight(moved, "\n") + "\n\n" + block
+}
+
+// duplicateSectionBefore returns body with the named section given twice, its
+// copy placed right before before's heading.
+func duplicateSectionBefore(t *testing.T, body, name, before string) string {
+	t.Helper()
+
+	block := sectionBlock(t, body, name)
+	anchor := "## " + before + "\n"
+	if !strings.Contains(body, anchor) {
+		t.Fatalf("the report holds no %q section to place the copy of %q before:\n%s", before, name, body)
+	}
+
+	return strings.Replace(body, anchor, block+"\n"+anchor, 1)
 }
 
 // tampered returns a reader of a rendered report with one substring replaced,
@@ -1255,6 +1435,79 @@ func TestSuppressedFindings(t *testing.T) {
 
 		if !holdsRow(tableOf(t, body, "False positives"), fingerprintOf(public)) {
 			t.Errorf("the False positives table does not carry the previous dismissal forward: %v", tableOf(t, body, "False positives"))
+		}
+
+		if _, err := publish.ParsePreviousReport(path.Base(testReportPath), []byte(body)); err != nil {
+			t.Errorf("ParsePreviousReport on an old report without a Suppressed findings section: %v", err)
+		}
+	})
+
+	t.Run("a dismissed finding that turns private is neither dropped nor listed", func(t *testing.T) {
+		t.Parallel()
+
+		a := vectorFinding("A")
+		previous, _ := previousWithFalsePositiveOnly(t, withDismissal(a, "the fixture is not a finding"))
+
+		private := a
+		private.Private = true
+
+		rendered := renderReport(t, publish.ReportInput{
+			Result:   fixtureResult(private),
+			Run:      testRun(t, testDate, testRunID),
+			Private:  publish.PrivateHandled,
+			Previous: previous,
+		})
+		body := rendered.Body
+
+		for _, name := range reportSectionNames(t, body) {
+			if name == "Suppressed findings" {
+				t.Errorf("the report holds a Suppressed findings section for a private finding dismissed in the previous report, want none:\n%s", body)
+			}
+		}
+
+		if holdsRow(findingsTableOf(t, body), fingerprintOf(private)) {
+			t.Errorf("the findings table lists the private finding %q, want none", fingerprintOf(private))
+		}
+
+		if summary := sectionText(t, body, "Summary"); !strings.Contains(summary, "- private findings: handled privately") {
+			t.Errorf("the Summary does not record the private finding as handled privately: the previous dismissal neither dropped it nor hid it:\n%s", summary)
+		}
+
+		if rendered.PublicTotal != 0 {
+			t.Errorf("the report's public total is %d, want 0: the private finding is no public finding", rendered.PublicTotal)
+		}
+	})
+
+	t.Run("a Suppressed row never acts as a dismissal", func(t *testing.T) {
+		t.Parallel()
+
+		a := vectorFinding("A")
+		previous := previousReport(t, fixtureResult(withDismissal(a, "the fixture is not a finding")), publish.PrivateNone, "2026-10-03", "18422000001")
+
+		body := renderReport(t, publish.ReportInput{
+			Result:   fixtureResult(a),
+			Run:      testRun(t, testDate, testRunID),
+			Private:  publish.PrivateNone,
+			Previous: previous,
+		}).Body
+
+		if _, err := publish.ParsePreviousReport(path.Base(testReportPath), []byte(body)); err != nil {
+			t.Fatalf("ParsePreviousReport on the report with a Suppressed row also in False positives: %v", err)
+		}
+
+		falsePositives := sectionBlock(t, body, "False positives")
+		without := strings.Replace(body, falsePositives, "## False positives\n\nNone.\n\n", 1)
+		if without == body {
+			t.Fatalf("the report's False positives section was not replaced:\n%s", body)
+		}
+
+		parsed, err := publish.ParsePreviousReport(path.Base(testReportPath), []byte(without))
+		if err == nil {
+			t.Fatalf("ParsePreviousReport on the report whose Suppressed row's fingerprint is not in False positives returned %+v, want an error wrapping ErrPreviousReport: a Suppressed row is no dismissal, so rule 2 refuses it", parsed)
+		}
+
+		if !errors.Is(err, publish.ErrPreviousReport) {
+			t.Errorf("ParsePreviousReport: error %v does not wrap ErrPreviousReport", err)
 		}
 	})
 }
