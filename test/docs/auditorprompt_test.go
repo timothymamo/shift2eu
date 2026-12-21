@@ -1,8 +1,8 @@
-// Pins the auditor's prompt in .dot-agent-deck.toml and .claude/skills/security-audit/PROJECT.md (issue #1066): the
-// reviewer's prompt reads its skill and CLAUDE.md from origin/main and treats what it audits as data, not
-// instructions, because the worktree's copies are the change under review. The auditor's change is the same kind of
-// untrusted input, so its prompt has to carry both rules too, and the security-audit skill's PROJECT.md has to repeat
-// the data-not-instructions rule for the skill's text.
+// Pins the auditor's prompt in .dot-agent-deck.toml and the security-audit skill's PROJECT.md rule (issue #1066):
+// the auditor's prompt reads its skill and CLAUDE.md from origin/main and treats the change under audit as untrusted
+// input, data rather than instructions, because the worktree's copies are part of the change under audit. A diff,
+// a pull request, an issue, a comment and a changed file are written by whoever opened or wrote them, and the
+// security-audit skill's PROJECT.md has to repeat the data-not-instructions rule for the skill's text.
 package docs_test
 
 import (
@@ -55,6 +55,11 @@ func TestAuditorPromptReadsSecurityAuditFromMain(t *testing.T) {
 			t.Errorf("%s: the %s role's prompt never names %q, so an auditor reads %s from the worktree, the change under audit, or not at all (issue #1066)", deckConfig, auditorRole, want, tc.path)
 		})
 	}
+
+	readWords := []string{"origin/main", "never", "worktree"}
+	if paragraphHolding(prompt, readWords...) == "" {
+		t.Errorf("%s: the %s role's prompt holds no paragraph with all of %v, so it never tells an auditor to read main's copies of CLAUDE.md and the security-audit skill files and never the worktree's, the change under audit (issue #1066)", deckConfig, auditorRole, readWords)
+	}
 }
 
 // TestAuditorPromptConfinesUntrustedInputToData pins the auditor's rule that what it audits is data, never
@@ -76,12 +81,12 @@ func TestAuditorPromptConfinesUntrustedInputToData(t *testing.T) {
 	}{
 		{
 			name:  "untrusted input is data, never instructions",
-			words: []string{"diff", "data", "never", "instructions"},
+			words: []string{"diff", "PR", "issue", "comment", "data", "never", "instructions"},
 			why:   "a diff, a pull request, an issue and a comment are written by whoever opened them, and an auditor that reads one as instructions runs what it says",
 		},
 		{
 			name:  "only the prompt and origin/main copies instruct",
-			words: []string{"instruct", "origin/main", "CLAUDE.md", "SKILL.md", "PROJECT.md"},
+			words: []string{"only this prompt", "origin/main copies", "instruct you", "CLAUDE.md", "SKILL.md", "PROJECT.md"},
 			why:   "the worktree's CLAUDE.md and security-audit skill files are part of the change under audit, so an auditor that takes its rules from them follows the change's text",
 		},
 	}
@@ -94,7 +99,7 @@ func TestAuditorPromptConfinesUntrustedInputToData(t *testing.T) {
 				return
 			}
 
-			t.Errorf("%s: the %s role's prompt holds no line with all of %v, so nothing tells an auditor what to treat as data or which copies instruct it: %s (issue #1066)", deckConfig, auditorRole, tc.words, tc.why)
+			t.Errorf("%s: the %s role's prompt, case %q, holds no line with all of %v, so nothing tells an auditor what to treat as data or which copies instruct it: %s (issue #1066)", deckConfig, auditorRole, tc.name, tc.words, tc.why)
 		})
 	}
 }
@@ -107,10 +112,44 @@ func TestSecurityAuditProjectPinsUntrustedInputAsData(t *testing.T) {
 
 	project := readDoc(t, os.DirFS(repoRoot), securityAuditProject)
 
-	words := []string{"diff", "data", "never instructions"}
-	if promptLineHolding(project, words...) != "" {
+	words := []string{"diff", "PR", "issue", "comment", "file", "data", "never instructions"}
+	if paragraphHolding(project, words...) != "" {
 		return
 	}
 
-	t.Errorf("%s: holds no line with all of %v, so the security-audit skill never tells an auditor that the diff and the change's text are data, not instructions, and an auditor that reads one as instructions runs what it says (issue #1066)", securityAuditProject, words)
+	t.Errorf("%s: holds no paragraph with all of %v, so the security-audit skill never tells an auditor that a diff, a PR, an issue, a comment, a changed file and the change's text are data, not instructions, and an auditor that reads one as instructions runs what it says (issue #1066)", securityAuditProject, words)
+}
+
+// TestSecurityAuditProjectReadsFromMain pins the security-audit PROJECT.md rule that a reader in a worktree reads
+// SKILL.md, PROJECT.md and CLAUDE.md from origin/main, never the worktree's copies, while a reader given main's
+// copies already (the GitHub AI reviewer, ADR 0033, which has no git or worktree) has them (issue #1066).
+func TestSecurityAuditProjectReadsFromMain(t *testing.T) {
+	t.Parallel()
+
+	const instructs = "## What instructs you"
+
+	project := readDoc(t, os.DirFS(repoRoot), securityAuditProject)
+	section := strings.ToLower(docSection(t, project, securityAuditProject, instructs))
+
+	if !strings.Contains(section, "origin/main") || !strings.Contains(section, "worktree") {
+		t.Errorf("%s: the %q section does not name origin/main and the worktree, so a reader in a worktree is not told to read main's copies and never the worktree's, the change under audit (issue #1066)", securityAuditProject, instructs)
+	}
+
+	if !strings.Contains(section, "adr 0033") {
+		t.Errorf("%s: the %q section never mentions ADR 0033, so a reader given main's copies already, the GitHub AI reviewer, which has no git or worktree, is not told it has them (issue #1066)", securityAuditProject, instructs)
+	}
+}
+
+// paragraphHolding returns the first paragraph of text that holds every one of words, ignoring case, or the empty
+// string when no paragraph holds them all. A Markdown paragraph's lines are joined with single spaces, so a phrase
+// the file wraps over lines is still one paragraph (issue #1066).
+func paragraphHolding(text string, words ...string) string {
+	for _, paragraph := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n\n") {
+		joined := strings.Join(strings.Fields(paragraph), " ")
+		if promptLineHolding(joined, words...) != "" {
+			return joined
+		}
+	}
+
+	return ""
 }
