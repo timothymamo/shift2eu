@@ -508,14 +508,19 @@ func (s *commandScan) coreutilsArgs(word shellToken, args []shellToken) {
 	s.refuse(word, "runs %s with %q: only --version is on its allow list of the model job's sudo-capable steps", auditCoreutilsWord, strings.Join(words, " "))
 }
 
-// assignment holds an assignment to an upper-case name to
+// assignment refuses an assignment to an array element, whatever its name's
+// case, and holds an assignment to an upper-case name to
 // auditModelAssignments.
 func (s *commandScan) assignment(tok shellToken) {
 	lhs, value, _ := strings.Cut(tok.text, "=")
 	name, appends := strings.CutSuffix(lhs, "+")
 
-	if i := strings.IndexByte(name, '['); i >= 0 {
-		name = name[:i]
+	// The shell evaluates an indexed array's subscript as arithmetic, whose
+	// own array subscripts run commands (issue #1071 round 5).
+	if strings.Contains(name, "[") {
+		s.refuse(tok, "sets %q, an array element whose subscript the shell evaluates as arithmetic, whose array subscripts run commands, so not on the allow list of the model job's sudo-capable steps", tok.text)
+
+		return
 	}
 
 	if strings.ToLower(name) == name {

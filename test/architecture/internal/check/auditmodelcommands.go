@@ -6,16 +6,18 @@ import (
 	"strings"
 )
 
-// The model job's command allow list (issue #1071 rounds 3 and 4, ADR 0040).
+// The model job's command allow list (issue #1071 rounds 3 to 5, ADR 0040).
 // The model job's steps before the hardening step run while the runner's user
-// can still sudo; five of them (auditModelPinnedSteps) and the hardening step
-// are pinned line by line, and the other seven (Download the Go modules, Read
-// the Claude Code pin, Install the pinned tools, Load the AppArmor profile for
-// bubblewrap, Check the GNU coreutils, List the run's artifacts and download
-// the checks' ciphertext, and Copy the checkout into the audit directory) may
-// run only the command words below. The lists hold what those steps run today,
-// in the shipped workflow and in the check's accepted fixture, and nothing
-// more: a step that needs another command adds it here, in review.
+// can still sudo; all twelve and the hardening step are pinned line by line
+// (round 5). Seven of them (Download the Go modules, Read the Claude Code pin,
+// Install the pinned tools, Load the AppArmor profile for bubblewrap, Check
+// the GNU coreutils, List the run's artifacts and download the checks'
+// ciphertext, and Copy the checkout into the audit directory) are also held
+// to the command words below, the second layer behind their pins; the other
+// five (auditModelPinnedSteps) are left to their pins alone. The lists hold
+// what those steps run today, in the shipped workflow and in the check's
+// accepted fixture, and nothing more: a step that needs another command adds
+// it here, in review.
 var (
 	// auditModelCommands are the command words the seven steps may run, by
 	// name or by path exactly as written. No shell, interpreter or wrapper
@@ -42,8 +44,9 @@ var (
 		{step: "Load the AppArmor profile for bubblewrap", line: `/usr/bin/sudo /usr/sbin/apparmor_parser -r .github/security-audit/bwrap.apparmor`},
 		{step: "Copy the checkout into the audit directory", line: `/usr/bin/sudo /usr/bin/install -d -o "$(/usr/bin/id -u)" -g "$(/usr/bin/id -g)" -m 0755 /srv/audit/checkout`},
 	}
-	// auditModelPinnedSteps are the model job's pre-hardening steps pinned
-	// line by line, which the allow list leaves to their pins.
+	// auditModelPinnedSteps are the model job's pre-hardening steps the allow
+	// list leaves to their line-by-line pins alone; the seven others are
+	// pinned too, and read by the allow list as well.
 	auditModelPinnedSteps = []string{
 		auditFetchStep,
 		auditWrapperStep,
@@ -74,10 +77,11 @@ var (
 	auditArithmeticTests = []string{"-eq", "-ne", "-lt", "-le", "-gt", "-ge"}
 )
 
-const auditAllowWhy = "want only the commands on the allow list of the model job's sudo-capable steps that are not pinned line by line, since a command they run as root outlives the sudo rule's removal and reaches the model session (ADR 0040, issue #1071)"
+const auditAllowWhy = "want only the commands on the allow list of the model job's sudo-capable steps it reads behind their pins, since a command they run as root outlives the sudo rule's removal and reaches the model session (ADR 0040, issue #1071)"
 
-// modelCommands holds the model job's sudo-capable steps that are not pinned
-// line by line to the command allow list: every run line before
+// modelCommands holds the model job's sudo-capable steps outside
+// auditModelPinnedSteps to the command allow list, the second layer behind
+// their line-by-line pins (issue #1071 round 5): every run line before
 // hardeningStart outside auditModelPinnedSteps. A renamed pinned step falls
 // under the list too, failing closed. Each step's script is read whole, its
 // \ continuations joined first as logicalLines joins them, and every command
@@ -88,19 +92,21 @@ const auditAllowWhy = "want only the commands on the allow list of the model job
 // refused, but for auditCoreutilsWord with --version alone inside
 // auditCoreutilsStep's one loop. sudo runs only in a line that is its step's
 // line of auditModelSudoLines, whole and verbatim. Arithmetic, which runs the
-// commands an array subscript holds, is refused outright: $(( )), (( )),
-// $[ ], let, the [[ ]] operators auditArithmeticTests and -v, ${name: offsets,
+// commands an array subscript holds, is refused in the forms this scan reads:
+// $(( )), (( )) in any parser state (for (( included), $[ ], let, the [[ ]]
+// operators auditArithmeticTests and -v, -v as an argument of test and [, an
+// assignment to an array element whatever its name's case, ${name: offsets,
 // ${name[ subscripts and ${! indirection; so are a function definition, whose
 // body would run under the name of a listed command, and the expansions that
 // assign or require a name (${name:=, ${name=, ${name:?, ${name?). The
 // arguments of go, tar, gh, curl and printf may not brace-expand or hold an
 // unquoted expansion and are held to their own lists (auditModelArgCommands),
 // and an assignment to an upper-case name to auditModelAssignments. The
-// background rule (modelBackground) stays as the second layer. It fails closed
-// for the constructs listed; it is no full shell parser, and a redirection or
-// /usr/bin/cp can still write a user-level config file a listed command reads
-// later (go env, .gitconfig, .curlrc, gh's config), a known gap left to a
-// follow-up.
+// background rule (modelBackground) is a further layer. It fails closed for
+// the constructs listed; it is no full shell parser, and a redirection or
+// /usr/bin/cp could write a user-level config file a listed command reads
+// later (go env, .gitconfig, .curlrc, gh's config), which it does not follow:
+// the pins are what keep such a line out of these steps.
 func (a *auditReader) modelCommands(modelRun map[int]bool, hardeningStart int) {
 	pinned := map[int]bool{}
 
@@ -287,6 +293,9 @@ func (s *commandScan) commands(term byte) {
 	// whole at the operator or end that ends it.
 	var cmd *argCommand
 
+	// testing is set while the words read are the arguments of test or [.
+	testing := false
+
 	for {
 		tok := s.next()
 
@@ -302,17 +311,24 @@ func (s *commandScan) commands(term byte) {
 		case tokOp:
 			s.checkArgs(cmd)
 			cmd = nil
+			testing = false
 
 			if tok.text == ")" && state != inPattern && depth == 0 && term == ')' {
 				return
 			}
 
-			if tok.text == "(" && state == atCommand && strings.HasPrefix(s.src[s.pos:], "(") {
+			// (( in any state: for (( reads its header as arithmetic too
+			// (issue #1071 round 5).
+			if tok.text == "(" && strings.HasPrefix(s.src[s.pos:], "(") {
 				s.refuse(shellToken{kind: tokOp, text: "((", at: tok.at}, "runs %q, an arithmetic command, whose array subscripts run commands, so not on the allow list of the model job's sudo-capable steps", "((")
 			}
 
 			state, depth = operatorState(tok.text, state, depth)
 		case tokWord:
+			if testing && state == inArgs && strings.Trim(tok.text, `'"\`) == "-v" {
+				s.refuse(tok, "tests with %q, which evaluates an array subscript as arithmetic, whose array subscripts run commands, so not on the allow list of the model job's sudo-capable steps", "-v")
+			}
+
 			if cmd != nil && state == inArgs {
 				cmd.args = append(cmd.args, tok)
 
@@ -326,6 +342,10 @@ func (s *commandScan) commands(term byte) {
 			next := s.word(tok, state)
 			if _, ok := auditModelArgCommands[tok.text]; ok && state == atCommand && next == inArgs {
 				cmd = &argCommand{word: tok}
+			}
+
+			if state == atCommand && next == inArgs && (tok.text == "test" || tok.text == "[") {
+				testing = true
 			}
 
 			state = next

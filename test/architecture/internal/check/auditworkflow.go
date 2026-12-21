@@ -129,11 +129,14 @@ type auditStep struct {
 	// githubToken is a step that reads GitHub's API with the job's token, as
 	// GH_TOKEN in its step-level env:.
 	githubToken bool
-	// envNames, when not nil, are the only names its env: may set.
+	// envNames, when not nil, are the only names its env: may set; an empty
+	// list refuses every name. Every model job step has one (issue #1071
+	// round 5).
 	envNames []string
-	// envShaped is a model job step that runs while sudo still works and is
-	// not pinned line by line: each env: value it sets is held to its name's
-	// shape (modelEnvShape, issue #1071 round 4).
+	// envShaped is a model job step that runs while sudo still works and
+	// whose env: no read of its spec pins: each env: value it sets is held to
+	// its name's shape (modelEnvShape, issue #1071 round 4), since its pinned
+	// script holds no value.
 	envShaped bool
 	// minutes, when not 0, is the step's timeout-minutes, exactly: a step
 	// whose short timeout keeps a stalled command from spending the job's
@@ -933,6 +936,118 @@ var (
 		auditBinDigestRecord,
 		auditToolsDigestAssign,
 		auditToolsDigestRecord,
+	}
+	// The seven other pre-hardening steps' whole scripts, line by line (issue
+	// #1071 round 5, ADR 0040): with the five pins above and the hardening
+	// step's, every step that runs while the runner's user can still sudo is
+	// pinned, so no line its pin does not hold can sit in one, however it is
+	// spelt (a glob or a quote-split name of the runner's file commands, a
+	// write to a config file a later command reads, a copy over a file before
+	// the line that installs or loads it). No line holds a version or a
+	// digest: those reach the steps through env:, which Renovate bumps, so a
+	// bump never touches a pin. The command allow list stays the second layer
+	// on these seven (modelCommands).
+	modulesScript = []string{
+		`set -euo pipefail`,
+		`go mod download`,
+	}
+	claudeCodePinScript = []string{
+		`set -euo pipefail`,
+		`pin=.github/claude-code.yaml`,
+		`version="$(/usr/bin/grep -E '^version: [0-9]+\.[0-9]+\.[0-9]+$' "${pin}" || true)"`,
+		`integrity="$(/usr/bin/grep -E '^integrity: sha512-[A-Za-z0-9+/]{86}==$' "${pin}" || true)"`,
+		`if [ "$(/usr/bin/grep -c '^version:' "${pin}")" != 1 ] || [ "$(/usr/bin/grep -c '^integrity:' "${pin}")" != 1 ] ||`,
+		`  [ -z "${version}" ] || [ -z "${integrity}" ]; then`,
+		`  echo "::error title=Claude Code pin::${pin} holds no single exact version: line and sha512 integrity: line"`,
+		`  exit 1`,
+		`fi`,
+		`{`,
+		`  printf 'version=%s\n' "${version#version: }"`,
+		`  printf 'integrity=%s\n' "${integrity#integrity: }"`,
+		`} >> "${GITHUB_OUTPUT}"`,
+	}
+	installToolsScript = []string{
+		`set -euo pipefail`,
+		`dl="${RUNNER_TEMP}/downloads"`,
+		`mkdir -p "${dl}"`,
+		`curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 -o "${dl}/bubblewrap.deb" "https://archive.ubuntu.com/ubuntu/pool/main/b/bubblewrap/bubblewrap_${BUBBLEWRAP_VERSION}_amd64.deb"`,
+		`# Each download's checksum check names the tool whose pin it fails and the runbook step that`,
+		`# puts it right, so a failed run says why: sha256sum's own line names no cause.`,
+		`if ! echo "${BUBBLEWRAP_DEB_SHA256}  ${dl}/bubblewrap.deb" | sha256sum --check --strict -; then`,
+		`  echo "::error title=Audit model::bubblewrap's checksum differs from its pin: see runbook step 11"`,
+		`  exit 1`,
+		`fi`,
+		`curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 -o "${dl}/socat.deb" "https://archive.ubuntu.com/ubuntu/pool/main/s/socat/socat_${SOCAT_VERSION}_amd64.deb"`,
+		`if ! echo "${SOCAT_DEB_SHA256}  ${dl}/socat.deb" | sha256sum --check --strict -; then`,
+		`  echo "::error title=Audit model::socat's checksum differs from its pin: see runbook step 11"`,
+		`  exit 1`,
+		`fi`,
+		`/usr/bin/sudo /usr/bin/dpkg -i "${dl}/bubblewrap.deb" "${dl}/socat.deb"`,
+		`test -x /usr/bin/bwrap && test -x /usr/bin/socat`,
+		`curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 -o "${dl}/age.tar.gz" "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz"`,
+		`if ! echo "${AGE_SHA256}  ${dl}/age.tar.gz" | sha256sum --check --strict -; then`,
+		`  echo "::error title=Audit model::age's checksum differs from its pin: see runbook step 11"`,
+		`  exit 1`,
+		`fi`,
+		`# Unpacked here and installed root-owned into /srv/audit/tools by the wrapper's step, once`,
+		`# /srv/audit is made: every later step runs age from there, by its path.`,
+		`tar -C "${dl}" -xzf "${dl}/age.tar.gz" age/age`,
+		`# The script is generic (the AI reviewer ran it too until issue #949) and its own errors name no runbook step, so the`,
+		`# workflow wraps it: a CLI that does not install is a pin the pin check holds to the registry's`,
+		`# integrity, or a managed policy on the runner image (runbook step 11, the CLI's two lines).`,
+		`if ! .github/scripts/install-claude-code.sh "${RUNNER_TEMP}/claude-code" "@anthropic-ai/claude-code-linux-x64@${CLAUDE_CODE_PIN_VERSION}" "${CLAUDE_CODE_PIN_INTEGRITY}"; then`,
+		`  echo "::error title=Audit model::the Claude Code CLI did not install: see runbook step 11"`,
+		`  exit 1`,
+		`fi`,
+	}
+	appArmorScript = []string{
+		`set -euo pipefail`,
+		`/usr/bin/sudo /usr/sbin/apparmor_parser -r .github/security-audit/bwrap.apparmor`,
+	}
+	coreutilsScript = []string{
+		`set -euo pipefail`,
+		auditCoreutilsLoop,
+		`  version="$("/usr/bin/${tool}" --version)"`,
+		`  case "${version%%$'\n'*}" in`,
+		`    *"(GNU coreutils)"*) ;;`,
+		`    *)`,
+		`      echo "::error title=Audit model::/usr/bin/${tool} is not GNU coreutils' (ADR 0040, round J): see runbook step 11"`,
+		`      exit 1`,
+		`      ;;`,
+		`  esac`,
+		`done`,
+	}
+	checksDownloadScript = []string{
+		`set -euo pipefail`,
+		`# The artifact check refuses an artifact the job does not expect, a name twice, one missing, one`,
+		`# expired or a second page: the step names that kind and no artifact's name or content.`,
+		`if ! /srv/audit/tools/auditpublish artifacts -job model -gh /usr/bin/gh -tmp "${RUNNER_TEMP}"; then`,
+		`  echo "::error title=Audit model::the run's artifacts are unexpected: see runbook step 11"`,
+		`  exit 1`,
+		`fi`,
+		`artifact="${RUNNER_TEMP}/artifact.json"`,
+		`# artifact.json lists the downloads the check bound, by name: this job's is checks-result alone,`,
+		`# and checks-publish, which the listing also holds, is the publish job's.`,
+		`id="$(jq -er '.[] | select(.name == "checks-result") | .id' "${artifact}")"`,
+		`digest="$(jq -er '.[] | select(.name == "checks-result") | .digest' "${artifact}")"`,
+		`if [[ ! "${id}" =~ ^[0-9]+$ ]] || [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then`,
+		`  echo "::error title=Audit model::checks-result has no artifact ID and SHA-256 digest: see runbook step 11"`,
+		`  exit 1`,
+		`fi`,
+		`gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip" > "${RUNNER_TEMP}/checks-result.zip"`,
+		`echo "${digest#sha256:}  ${RUNNER_TEMP}/checks-result.zip" | sha256sum --check --strict -`,
+		`mkdir "${RUNNER_TEMP}/checks-result"`,
+		`unzip -q "${RUNNER_TEMP}/checks-result.zip" -d "${RUNNER_TEMP}/checks-result"`,
+		`if [ "$(ls -A "${RUNNER_TEMP}/checks-result")" != checks-result.age ]; then`,
+		`  echo "::error title=Audit model::checks-result holds more than its ciphertext: see runbook step 11"`,
+		`  exit 1`,
+		`fi`,
+	}
+	checkoutCopyScript = []string{
+		`set -euo pipefail`,
+		`/usr/bin/sudo /usr/bin/install -d -o "$(/usr/bin/id -u)" -g "$(/usr/bin/id -g)" -m 0755 /srv/audit/checkout`,
+		`/usr/bin/cp -a "${GITHUB_WORKSPACE}/." /srv/audit/checkout/`,
+		`/usr/bin/chmod -R a-w /srv/audit/checkout`,
 	}
 	// hardeningScript is the hardening step's whole script, line by line (issue
 	// #1067, ADR 0040): it compares a fresh digest of the installed wrapper and
@@ -2625,14 +2740,20 @@ var auditJobs = []auditJob{
 					`/usr/bin/git -C "${GITHUB_WORKSPACE}" checkout --quiet --detach "${AUDIT_SHA}"`,
 				},
 			},
-			// The seven sudo-capable steps not pinned line by line set only the
-			// env: names they ship, each value held to its name's shape
-			// (envShaped, issue #1071 round 4): a variable the environment's
-			// commands read (GOFLAGS, TAR_OPTIONS, PATH, ...) is no step's.
-			{name: "Download the Go modules", runs: []auditCommand{modDownload}, envNames: []string{}, envShaped: true},
+			// The seven sudo-capable steps pinned in round 5 (issue #1071) set
+			// only the env: names they ship, each value held to its name's
+			// shape (envShaped, round 4): a variable the environment's commands
+			// read (GOFLAGS, TAR_OPTIONS, PATH, ...) is no step's. Every other
+			// step of the job names its env: exactly too.
+			{name: "Download the Go modules", runs: []auditCommand{modDownload}, envNames: []string{}, envShaped: true, script: modulesScript},
 			// The step that reads the Claude Code pin file into its outputs, for
 			// the install step's env: (test/lint, issue #277 round J).
-			{name: "Read the Claude Code pin", runs: []auditCommand{command(`\.github/claude-code\.yaml`, ".github/claude-code.yaml")}, envNames: []string{}, envShaped: true},
+			{
+				name:     "Read the Claude Code pin",
+				runs:     []auditCommand{command(`\.github/claude-code\.yaml`, ".github/claude-code.yaml")},
+				envNames: []string{}, envShaped: true,
+				script: claudeCodePinScript,
+			},
 			{
 				name:            "Install the pinned tools",
 				runs:            []auditCommand{checksumCheck, command(`dpkg -i `, "dpkg -i"), installError},
@@ -2642,19 +2763,27 @@ var auditJobs = []auditJob{
 					"CLAUDE_CODE_PIN_VERSION", "CLAUDE_CODE_PIN_INTEGRITY",
 				},
 				envShaped: true,
+				script:    installToolsScript,
 			},
 			{
 				name:      "Load the AppArmor profile for bubblewrap",
 				runs:      []auditCommand{command(`apparmor_parser -r \.github/security-audit/bwrap\.apparmor`, "apparmor_parser -r .github/security-audit/bwrap.apparmor")},
 				envNames:  []string{},
 				envShaped: true,
+				script:    appArmorScript,
 			},
-			{name: "Check the GNU coreutils", runs: []auditCommand{command(`GNU coreutils`, "a check for GNU coreutils")}, envNames: []string{}, envShaped: true},
+			{
+				name:     "Check the GNU coreutils",
+				runs:     []auditCommand{command(`GNU coreutils`, "a check for GNU coreutils")},
+				envNames: []string{}, envShaped: true,
+				script: coreutilsScript,
+			},
 			{
 				name: auditWrapperStep,
 				// The hardening step reads its output bin-sha256 by this id
 				// (issue #1067).
-				id: "wrapper",
+				id:       "wrapper",
+				envNames: []string{},
 				runs: []auditCommand{
 					command(`go build -trimpath .*\./ci/auditexec`, "go build -trimpath ./ci/auditexec"),
 					command(`install -o root -g root -m 0555 .*/srv/audit/bin/audit-exec`, "install -o root -g root -m 0555 ... /srv/audit/bin/audit-exec"),
@@ -2689,11 +2818,13 @@ var auditJobs = []auditJob{
 				// checks job alone (issue #1044, decision B0a).
 				refuses: []auditCommand{secondListing, command(auditToolsArtifact,
 					auditToolsArtifact+", the tool outputs' artifact, which only the publish job downloads (issue #1044, decision B0a)")},
-				order: slices.Concat([]auditCommand{artifactsModel, artifactFile}, modelDownload),
+				order:  slices.Concat([]auditCommand{artifactsModel, artifactFile}, modelDownload),
+				script: checksDownloadScript,
 			},
 			{
-				name: "Decrypt the checks' results into the audit directory",
-				env:  []auditRead{{key: "AUDIT_MODEL_PRIVATE_KEY", value: secretValue("AUDIT_MODEL_PRIVATE_KEY")}},
+				name:     "Decrypt the checks' results into the audit directory",
+				env:      []auditRead{{key: "AUDIT_MODEL_PRIVATE_KEY", value: secretValue("AUDIT_MODEL_PRIVATE_KEY")}},
+				envNames: []string{"AUDIT_MODEL_PRIVATE_KEY"},
 				runs: []auditCommand{
 					modelIdentity,
 					command(`tar -tvf "\$\{RUNNER_TEMP\}/checks\.tar"`, "tar -tvf of the archive, whose entries' types are checked before it is unpacked"),
@@ -2706,7 +2837,12 @@ var auditJobs = []auditJob{
 				// before root unpacks the archive (issue #1044's final review).
 				script: checksDecryptScript,
 			},
-			{name: "Copy the checkout into the audit directory", runs: []auditCommand{command(`/srv/audit/checkout`, "/srv/audit/checkout")}, envNames: []string{}, envShaped: true},
+			{
+				name:     "Copy the checkout into the audit directory",
+				runs:     []auditCommand{command(`/srv/audit/checkout`, "/srv/audit/checkout")},
+				envNames: []string{}, envShaped: true,
+				script: checkoutCopyScript,
+			},
 			// Model-free, while sudo still works and before the record step
 			// and the session: the upload action's tree and the runner's node
 			// directories become root's and read-only, the externals target
@@ -2717,13 +2853,15 @@ var auditJobs = []auditJob{
 			// cache (amendment of 2026-12-05). Its script is pinned line by
 			// line, as the record and the verify step's are.
 			{
-				name:    auditImmutableStep,
-				minutes: 5,
-				script:  immutableScript,
+				name:     auditImmutableStep,
+				minutes:  5,
+				envNames: []string{},
+				script:   immutableScript,
 			},
 			{
-				name:    "Record the upload action's digests",
-				minutes: 5,
+				name:     "Record the upload action's digests",
+				minutes:  5,
+				envNames: []string{},
 				runs: []auditCommand{
 					recordFd3, recordUnreadable, recordRoot, rootNone, rootPlace, rootLink, externalsResolved, externalsRule, cacheAncestorRule, node24Required, nodeLinkRefused, nodeRegular,
 					nodeRealPath, nodeLibLink, recordLibNode, recordActionTree, recordNode, recordDigestsTrapped, recordInstall,
@@ -2780,8 +2918,9 @@ var auditJobs = []auditJob{
 				refuses: immutableUndone,
 			},
 			{
-				name: "Encrypt the audit's result to the publish key",
-				env:  []auditRead{auditRootPath, {key: "AUDIT_PUBLISH_PUBLIC_KEY", value: varValue("AUDIT_PUBLISH_PUBLIC_KEY")}},
+				name:     "Encrypt the audit's result to the publish key",
+				env:      []auditRead{auditRootPath, {key: "AUDIT_PUBLISH_PUBLIC_KEY", value: varValue("AUDIT_PUBLISH_PUBLIC_KEY")}},
+				envNames: []string{"PATH", "AUDIT_PUBLISH_PUBLIC_KEY"},
 				runs: []auditCommand{
 					command(`(?m)^[ \t]*/srv/audit/tools/age --encrypt --recipient "\$\{AUDIT_PUBLISH_PUBLIC_KEY\}" --output "\$\{RUNNER_TEMP\}/model-result\.age" "\$\{RUNNER_TEMP\}/result\.json"`,
 						`/srv/audit/tools/age --encrypt --recipient "${AUDIT_PUBLISH_PUBLIC_KEY}" --output "${RUNNER_TEMP}/model-result.age" "${RUNNER_TEMP}/result.json", the root-owned age and the launcher's checked bytes`),
@@ -2793,8 +2932,9 @@ var auditJobs = []auditJob{
 			// Directly before the upload, the job's last step (issue #813, item
 			// 10): no guardsChecksums, which wants the download steps' form.
 			{
-				name: "Verify the upload action's digests",
-				env:  []auditRead{auditRootPath},
+				name:     "Verify the upload action's digests",
+				env:      []auditRead{auditRootPath},
+				envNames: []string{"PATH"},
 				runs: []auditCommand{
 					verifyRecordedRead, verifyRoot, verifyRootNone, verifyRootPlace, verifyRootLink, verifyRootRecorded, verifyExternalsResolved, verifyExternalsRule, verifyCacheAncestorRule,
 					externalsRecorded, node24Required, verifyNodesFound, verifyNodeSet, nodeLinkRefused, nodeRegular, nodeRealPath, nodeLibLink, verifyLibNode, verifyTreeCompared,
@@ -2811,7 +2951,7 @@ var auditJobs = []auditJob{
 				},
 				script: verifyScript,
 			},
-			{name: "Upload the model's ciphertext", uses: auditUpload, artifact: auditModelArtifact, env: []auditRead{auditRootPath}},
+			{name: "Upload the model's ciphertext", uses: auditUpload, artifact: auditModelArtifact, env: []auditRead{auditRootPath}, envNames: []string{"PATH"}},
 		},
 	},
 	{
@@ -3835,7 +3975,12 @@ func (a *auditReader) modelToolRules(num int, line, trimmed string, in auditMode
 // auditModelEnvChannels are the model job's refused channels that set a later
 // step's environment, or read a name no line spells, without naming
 // GITHUB_ENV or GITHUB_PATH (issue #1067's review), each with why: the line
-// rules read every raw line of the job, a step's env: keys included.
+// rules read every raw line of the job, a step's env: keys included. They read
+// a substring, so a glob or a quote-split name gets past them: in a step whose
+// script is pinned line by line (every pre-hardening step, the hardening step
+// and the verify step) no such line can be added at all, and in the model and
+// encrypt steps, not pinned, this rule is the only line check (issue #1071
+// round 5).
 var auditModelEnvChannels = []struct{ token, why string }{
 	{"_runner_file_commands", "the runner's file-command directory, which holds the files behind $GITHUB_ENV and $GITHUB_PATH"},
 	{"ACTIONS_ALLOW_UNSECURE_COMMANDS", "the switch that turns the set-env and add-path workflow commands back on, in a script or as an env: key"},
@@ -3892,9 +4037,9 @@ var auditSudoArgOptions = []string{"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t
 // the hardening step, that launches a background process or could hide one
 // (issue #1071 parts 3a and round 2, ADR 0040). A process such a step starts
 // as root would outlive the removal of the runner user's sudo rule and reach
-// the model session's run; the steps need none. It is the second layer: in
-// the seven such steps not pinned line by line, the command allow list is
-// the primary rule. It refuses:
+// the model session's run; the steps need none. Every such step's script is
+// pinned line by line (issue #1071 round 5), and this rule, like the command
+// allow list, is a further layer behind the pins. It refuses:
 //   - an & that ends a command;
 //   - the words nohup, setsid, disown, coproc, systemd-run,
 //     start-stop-daemon, screen and tmux anywhere on the line, or as a path
@@ -4297,13 +4442,11 @@ const (
 	// value from the hardening step's environment, so a replacement made by
 	// root before the hardening step can print the recorded digest; and root
 	// has other ways to persist (a setuid binary, a systemd unit, cron). The
-	// guarantee against those rests on these together, not on whole-step
-	// pins: five pre-hardening steps (the fetch, the wrapper build, the
-	// checks' decrypt, the immutable tree and the record) and the hardening
-	// step are pinned line by line; the other seven are held by their
-	// required commands, the closed step list, the command allow list, their
-	// env: names and value shapes, the absolute-command rule, the background
-	// rule and review.
+	// guarantee against those rests on these together: all twelve
+	// pre-hardening steps and the hardening step are pinned line by line
+	// (issue #1071 round 5), every model job step's env: names are closed,
+	// and the closed step list, the command allow list as the second layer,
+	// the absolute-command rule, the background rule and review.
 	auditDigestTools        = `$(/usr/bin/sha256sum /usr/bin/sha256sum /usr/bin/cut | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)`
 	auditDigestToolsAssign  = `digest_tools_sha256="` + auditDigestTools + `"`
 	auditDigestToolsRecord  = `echo "digest-tools-sha256=${digest_tools_sha256}" >> "${GITHUB_OUTPUT}"`
@@ -5649,8 +5792,8 @@ var (
 )
 
 // modelEnvShape holds an env: value of a model job step that runs while sudo
-// still works and is not pinned line by line to its name's shape (issue #1071
-// round 4): a *_VERSION to auditModelEnvVersion, a *_SHA256 to 64 hex, and
+// still works, which its pinned script does not hold, to its name's shape
+// (issue #1071 round 4): a *_VERSION to auditModelEnvVersion, a *_SHA256 to 64 hex, and
 // auditModelEnvExact's names to their one expression. The values are shapes,
 // not pins, so a Renovate bump of a version or a digest still passes; a value
 // a script expands unquoted, or into a command, then holds nothing the shell
@@ -5684,12 +5827,12 @@ func (a *auditReader) modelEnvShape(path string, v auditVar) {
 	}
 
 	if shape == "" {
-		a.r.fail("line %d: %s sets %s in its env: to %q, want exactly %s: the step runs while sudo still works and is not pinned line by line (ADR 0040, issue #1071)", v.num, path, v.name, v.value, want)
+		a.r.fail("line %d: %s sets %s in its env: to %q, want exactly %s: the step runs while sudo still works, and its script's pin holds no env: value (ADR 0040, issue #1071)", v.num, path, v.name, v.value, want)
 
 		return
 	}
 
-	a.r.fail("line %d: %s sets %s in its env: to %q, want %s (%s): the step runs while sudo still works and is not pinned line by line, so a value its script expands holds nothing the shell reads as code (ADR 0040, issue #1071)", v.num, path, v.name, v.value, shape, want)
+	a.r.fail("line %d: %s sets %s in its env: to %q, want %s (%s): the step runs while sudo still works and its script's pin holds no env: value, so a value its script expands holds nothing the shell reads as code (ADR 0040, issue #1071)", v.num, path, v.name, v.value, shape, want)
 }
 
 // allow records that the references in value are read on line num where the

@@ -1705,10 +1705,11 @@ jobs:
       # is a tripwire against an accidental or naive replacement, such as a package's postinst, not proof
       # of integrity after a root compromise: the tools it checks compute the fresh digest and can see the
       # recorded one, and root has other ways to persist (a setuid binary, a systemd unit, cron). The
-      # guarantee rests on these together, not on whole-step pins: five pre-hardening steps (this fetch,
-      # the wrapper build, the checks' decrypt, the immutable tree and the record) and the hardening step
-      # are pinned line by line; the other seven are held by their required commands, the closed step
-      # list, the command allow list, their env: names and value shapes, the absolute-command rule, the
+      # guarantee rests on these together: all twelve pre-hardening steps and the hardening step are
+      # pinned line by line (test/architecture, issue #1071), so no line can be added to a step that runs
+      # while sudo works; every step of this job sets only the env: names it ships, each value held by
+      # shape (*_VERSION, *_SHA256) or as an exact expression, so a Renovate bump touches no pin; and the
+      # closed step list, the command allow list as the second layer, the absolute-command rule, the
       # background rule and review.
       - name: Fetch the audited commit
         id: fetch

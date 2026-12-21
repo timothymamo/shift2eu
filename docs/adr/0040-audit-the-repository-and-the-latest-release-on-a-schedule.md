@@ -7131,21 +7131,26 @@ outlived the step.
     postinst, for example), not proof of integrity after a root compromise. The hardening step recomputes
     the digest with the tools it checks, and those tools can see the recorded value, so a replacement
     made by root before the hardening step can print the recorded digest. Root also has other ways to
-    persist: a setuid binary, a systemd unit, cron. The guarantee rests on these together, not on
-    whole-step pins: five pre-hardening steps (the fetch, the wrapper build, the checks' decrypt, the
-    immutable tree and the record) and the hardening step are pinned line by line; the other seven are
-    held by their required commands, the closed step list, the command allow list, their env: names and
-    value shapes, the absolute-command rule, the background rule and review.
+    persist: a setuid binary, a systemd unit, cron. The guarantee rests on these together: all twelve
+    pre-hardening steps and the hardening step are pinned line by line (round 5), every model-job step's
+    `env:` names are closed, the closed step list, the command allow list as the second layer, the
+    absolute-command rule, the background rule and review.
   - The tools are the ones the pinned install put in place. Both scripts, the fetch step's `id:` and the hardening step's three `env:`
     names are pinned exactly. The tools-directory allow list admits the tools digest's assignment only
     in those two steps.
-- **A command allow list.** The seven model-job steps that run while sudo still works but are not
-  pinned line by line (Download the Go modules, Read the Claude Code pin, Install the pinned tools,
-  Load the AppArmor profile, Check the GNU coreutils, List the run's artifacts and download the checks'
-  ciphertext, and Copy the checkout) may run only the command words on a short allow list of the
-  commands they run today. The fetch step is pinned line by line by its step spec (round 4), so git is
-  on no list: a git line in any of the seven is refused. The allow list is the primary rule there, and
-  it fails closed for the constructs listed here; it is no full shell parser:
+- **Every pre-hardening step pinned (round 5).** The seven model-job steps that run while sudo still
+  works and were held by the allow list alone until round 4 (Download the Go modules, Read the Claude
+  Code pin, Install the pinned tools, Load the AppArmor profile, Check the GNU coreutils, List the run's
+  artifacts and download the checks' ciphertext, and Copy the checkout) are pinned line by line too, as
+  the fetch, wrapper build, decrypt, immutable, record and hardening steps are (`auditStep.script`,
+  `pinnedScript`): no line can be added, removed or changed, however it is spelt. All twelve
+  pre-hardening steps and the hardening step are now pinned. No line of the seven holds a version or a
+  digest: those reach the steps through `env:`, which Renovate bumps, so a bump never touches a pin.
+- **A command allow list, the second layer.** The seven steps above may run only the command words on
+  a short allow list of the commands they run today. It was the primary rule there until round 5's
+  pins; it stays as the second layer, so a change to a pin in review still meets it. The fetch step is
+  pinned line by line by its step spec (round 4), so git is on no list: a git line in any of the seven
+  is refused. It fails closed for the constructs listed here; it is no full shell parser:
   - leading redirections and assignments are skipped, and continuation lines are joined before the
     check;
   - a command word that is a variable, quoted or escaped is refused;
@@ -7156,9 +7161,13 @@ outlived the step.
     step (round 4): the `dpkg -i` of the two pinned packages in Install the pinned tools, the
     `apparmor_parser -r` in Load the AppArmor profile, and the `install -d` of `/srv/audit/checkout` in
     Copy the checkout;
-  - arithmetic, whose array subscripts run commands, is refused outright (round 4): `$(( ))`, `(( ))`,
-    `$[ ]`, `let`, the `[[ ]]` operators `-eq`, `-ne`, `-lt`, `-le`, `-gt`, `-ge` and `-v`, `${name:`
-    offsets, `${name[` subscripts and the indirect expansion `${!`;
+  - arithmetic, whose array subscripts run commands, is refused in these forms: `$(( ))`, `$[ ]`,
+    `let`, the `[[ ]]` operators `-eq`, `-ne`, `-lt`, `-le`, `-gt`, `-ge` and `-v`, `${name:` offsets,
+    `${name[` subscripts and the indirect expansion `${!` (round 4); `((` in any position, `for ((`
+    included; an assignment to an array element (`a[x]=`, `a[x]+=`, whatever the name's case); and
+    `-v` as an argument of `test` and `[` (round 5). Round 4's wording, "refused outright", overclaimed:
+    `for ((`, `arr[x]=` and `test -v` got past it. The list is of the forms the check reads, not a
+    proof that no other form evaluates arithmetic; the pins are what refuse a line no form names;
   - a function definition (`name()`, `name ()`, `function name`), whose body would run under a listed
     command's name, is refused (round 4);
   - an expansion that assigns or requires a name, `${name:=`, `${name=`, `${name:?` and `${name?`, is
@@ -7177,14 +7186,21 @@ outlived the step.
   rule's accepted `|&` pipe's. The coreutils step's one loop is held to its exact `for tool in ...; do`
   header (round 4), so the loop variable cannot name another program.
 
-  Each of the seven steps sets only the `env:` names it ships (round 4): none but Install the pinned
-  tools (the three `*_VERSION` and three `*_SHA256` pins, `CLAUDE_CODE_PIN_VERSION` and
-  `CLAUDE_CODE_PIN_INTEGRITY`) and the artifacts step (`GH_TOKEN`), so no `GOFLAGS`, `TAR_OPTIONS` or
-  `PATH` reaches a listed command through `env:`. Each value is held to a shape, not pinned, so a
-  Renovate bump still passes: a `*_VERSION` matches `^v?[0-9][0-9A-Za-z.+~-]*$`, a `*_SHA256` is 64
-  lower-case hex, and `CLAUDE_CODE_PIN_VERSION`, `CLAUDE_CODE_PIN_INTEGRITY` and `GH_TOKEN` are exactly
-  their shipped `${{ ... }}` expressions. A value the script expands thus holds nothing the shell reads
-  as code.
+  Every model-job step sets only the `env:` names it ships, an exact list per step (`envNames`; the
+  seven steps above since round 4, every other step since round 5); a step with no `env:` has an empty
+  list, so any name is refused. The names: Install the pinned tools the three `*_VERSION` and three
+  `*_SHA256` pins, `CLAUDE_CODE_PIN_VERSION` and `CLAUDE_CODE_PIN_INTEGRITY`; the artifacts step
+  `GH_TOKEN`; the fetch step `PATH` and `AUDIT_SHA`; the decrypt step `AUDIT_MODEL_PRIVATE_KEY`; the
+  hardening step its three digests; the model step `CLAUDE_CODE_OAUTH_TOKEN`, `SHIFT2EU_AUDIT_CANARY`
+  and `CLAUDE_CODE_PIN_INTEGRITY`; the encrypt step `PATH` and `AUDIT_PUBLISH_PUBLIC_KEY`; the verify
+  and upload steps `PATH`; the others (the modules, pin, AppArmor, coreutils, wrapper build, checkout,
+  immutable and record steps) none. So no `GOFLAGS`, `TAR_OPTIONS`, `LD_PRELOAD` or `PATH` a step does
+  not ship reaches a command through `env:`. Each value is held by shape or as an exact expression: on
+  the seven steps a `*_VERSION` matches `^v?[0-9][0-9A-Za-z.+~-]*$`, a `*_SHA256` is 64 lower-case hex,
+  so a Renovate bump still passes, and `CLAUDE_CODE_PIN_VERSION`, `CLAUDE_CODE_PIN_INTEGRITY` and
+  `GH_TOKEN` are exactly their shipped `${{ ... }}` expressions; on the other steps each value is the
+  exact secret, variable, expression or root-only `PATH` the step's spec reads. A value the script
+  expands thus holds nothing the shell reads as code.
 
   A listed command that can run a program it is given, read its options from a file or set a variable
   has its arguments held too (round 3b, `test/architecture/internal/check/auditmodelargs.go`):
@@ -7198,8 +7214,10 @@ outlived the step.
     by any abbreviation GNU tar would expand, in the `=` and separate-value forms; `-I` and `-F` are
     refused in any short cluster (`-xIf`);
   - `gh`: only the subcommand `api`, with no option, so no extension, alias or `gh alias set`;
-  - `curl`: `-K` and `--config` (in a short cluster too) are refused on the allow list, besides the
-    download rule's own refusal;
+  - `curl`: `-K` and `--config` (in a short cluster too) are refused when the command line spells
+    them, besides the download rule's own refusal. That is no "curl never reads a config": curl reads a
+    default `.curlrc` with no option at all, which no allow-list rule follows (see the residual gap
+    below);
   - `printf`: no option, so no `printf -v`, which would set a variable such as `PATH`;
   - an argument of `go`, `tar`, `gh` or `curl` (or `printf`'s first) that an expansion starts could
     expand to an option, so it is refused unless it is an option's value or starts with an upper-case
@@ -7217,11 +7235,24 @@ outlived the step.
   names and which names `tool` nowhere else but as `${tool}`.
 
   The five other pre-hardening steps (the fetch, the wrapper build, the checks' decrypt, the immutable
-  tree and the record) and the hardening step are pinned line by line instead.
+  tree and the record) and the hardening step are pinned line by line and are not read by the allow
+  list.
 
-  *Known residual gap, a follow-up:* a redirection or `/usr/bin/cp` in one of the seven steps can still
-  write a user-level config file that a listed command reads later (go's `go env` file, `.gitconfig`,
-  `.curlrc`, gh's config), which the allow list does not follow.
+  *The config-file gap (round 4's residual gap, round 5).* A redirection or `/usr/bin/cp` can write a
+  user-level config file that a listed command reads later (go's `go env` file, `.gitconfig`,
+  `.curlrc`, gh's config), which the allow list does not follow. With round 5's pins no such line can be
+  added to any pre-hardening step, so the gap is closed there for every line but the pinned ones, which
+  review reads. What remains: the two model-job steps after the hardening step that are not pinned, the
+  model step (Run the audit in Claude Code's sandbox) and the encrypt step, run as the runner's user
+  with no sudo; a line added there could still write such a file for the steps after it (the verify step,
+  pinned, and the upload action), and only review and the line rules hold them.
+
+  *Correction of an earlier claim (round 5).* The amendment of issue #1067 says the model job names
+  `_runner_file_commands` on no line. The rule reads a substring, so a glob (`_runner_file_comm*`) or a
+  quote-split name (`_runner_file_"commands"`) gets past it. With round 5's pins the claim holds for every
+  pinned step (all twelve pre-hardening steps, the hardening step and the verify step) because no line
+  can be added there, not because the substring rule reads every spelling; in the model and encrypt
+  steps, not pinned, the substring rule is the only line check.
 - **No background process.** The second layer: every model-job line before the hardening step's first
   line is refused if it starts a background process or could hide one:
   - an `&` that ends a command;
