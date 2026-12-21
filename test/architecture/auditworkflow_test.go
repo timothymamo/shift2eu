@@ -2745,9 +2745,12 @@ func TestScheduledSecurityAuditWorkflowModelJobUsesAbsoluteCommands(t *testing.T
 		{step: "Load the AppArmor profile for bubblewrap", commands: []string{"/usr/sbin/apparmor_parser"}},
 		{step: "Decrypt the checks' results into the audit directory", commands: []string{"/usr/bin/tar"}},
 		{step: "Copy the checkout into the audit directory", commands: []string{"/usr/bin/cp"}},
-		{step: "Stop Docker and remove the runner user's sudo rule", commands: []string{
-			"/usr/bin/sudo", "/usr/bin/systemctl", "/usr/bin/rm", "/usr/bin/stat", "/usr/bin/sha256sum", "/usr/bin/cut", "/usr/bin/true",
-			}},
+		{
+			step: "Stop Docker and remove the runner user's sudo rule",
+			commands: []string{
+				"/usr/bin/sudo", "/usr/bin/systemctl", "/usr/bin/rm", "/usr/bin/stat", "/usr/bin/sha256sum", "/usr/bin/cut", "/usr/bin/true",
+			},
+		},
 	}
 
 	for _, tc := range absolute {
