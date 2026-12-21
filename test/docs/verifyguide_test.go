@@ -90,7 +90,7 @@ func TestVerificationGuideAgreesWithThePage(t *testing.T) {
 	// The page summarises the guide's site section, so the section is what the
 	// page's claims are held against: a command, a flag or a phrase that only
 	// the image's or an archive's section carries is not the site's.
-	section := docSection(t, guide, verifyGuidePath, verifyGuideSection)
+	section := docSection(t, guide, verifyGuidePath, verifyGuideSection, "the page summarises that section, so the guide keeps it and this check reads it (PRD #297 milestone 3)")
 
 	codes := codeElements(page)
 	if len(codes) == 0 {
@@ -402,19 +402,22 @@ func TestVerificationGuideAgreesWithThePage(t *testing.T) {
 	})
 }
 
-// docSection returns the section of a Markdown document under the top-level
-// heading: its text from the heading's line to the line of the next top-level
-// heading, or to the document's end. The test fails when the document holds no
-// such heading of its own line: a section that moved is one the page's summary
-// is no longer checked against.
-func docSection(t *testing.T, doc, docPath, heading string) string {
+// docSection returns the section of a Markdown document under the level-two
+// heading (`## `): its text from the heading's line to the line of the next
+// level-two heading, or to the document's end. It normalises CRLF line endings
+// to LF first, so a CRLF checkout is read the same. The test fails when the
+// document holds no such heading of its own line: why says what reads the
+// section.
+func docSection(t *testing.T, doc, docPath, heading, why string) string {
 	t.Helper()
+
+	doc = strings.ReplaceAll(doc, "\r\n", "\n")
 
 	needle := "\n" + heading + "\n"
 
 	start := strings.Index(doc, needle)
 	if start < 0 {
-		t.Fatalf("%s holds no %q heading: the page summarises that section, so the guide keeps it and this check reads it (PRD #297 milestone 3)", docPath, heading)
+		t.Fatalf("%s holds no %q heading: %s", docPath, heading, why)
 	}
 
 	start += len(needle)
