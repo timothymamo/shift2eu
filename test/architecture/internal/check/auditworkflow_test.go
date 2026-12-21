@@ -460,28 +460,34 @@ const (
 	// line:
 	//
 	//	          GOFLAGS=-mod=readonly GOPROXY=off go version -m "${RUNNER_TEMP}/audit-gate" > "${RUNNER_TEMP}/audit-gate.version"
-	//	          grep -qxF $'\tbuild\tCGO_ENABLED=0' "${RUNNER_TEMP}/audit-gate.version"
-	//	          grep -qxF $'\tpath\tgithub.com/timothymamo/shift2eu/ci/auditgate' "${RUNNER_TEMP}/audit-gate.version"
+	//	          /usr/bin/grep -qxF $'\tbuild\tCGO_ENABLED=0' "${RUNNER_TEMP}/audit-gate.version"
+	//	          /usr/bin/grep -qxF $'\tpath\tgithub.com/timothymamo/shift2eu/ci/auditgate' "${RUNNER_TEMP}/audit-gate.version"
 	//
 	// go version -m writes the binary's build info to a file under RUNNER_TEMP,
 	// indenting every info line with a leading TAB, and the two fixed-string
 	// whole-line greps require the lines <TAB>build<TAB>CGO_ENABLED=0 and
 	// <TAB>path<TAB>github.com/timothymamo/shift2eu/ci/auditgate, failing the
-	// step (set -e) when either line is absent. The check refuses a missing
+	// step (set -e) when either line is absent. The greps call grep by its
+	// absolute path /usr/bin/grep, root-owned on ubuntu-24.04, so no PATH
+	// lookup can stand another program in for it. The check refuses a missing
 	// check (naming go version -m and audit-gate), a check before the gate's
 	// build (naming go version -m and that it comes before), and a check that
 	// tests CGO_ENABLED=1 or another package's path (naming CGO_ENABLED=0 or
 	// ci/auditgate).
 	auditGateVersionCheck = "          GOFLAGS=-mod=readonly GOPROXY=off go version -m \"${RUNNER_TEMP}/audit-gate\" > \"${RUNNER_TEMP}/audit-gate.version\"\n"
-	auditGateCGOCheck     = "          grep -qxF $'\\tbuild\\tCGO_ENABLED=0' \"${RUNNER_TEMP}/audit-gate.version\"\n"
-	auditGatePathCheck    = "          grep -qxF $'\\tpath\\tgithub.com/timothymamo/shift2eu/ci/auditgate' \"${RUNNER_TEMP}/audit-gate.version\"\n"
+	auditGateCGOCheck     = "          /usr/bin/grep -qxF $'\\tbuild\\tCGO_ENABLED=0' \"${RUNNER_TEMP}/audit-gate.version\"\n"
+	auditGatePathCheck    = "          /usr/bin/grep -qxF $'\\tpath\\tgithub.com/timothymamo/shift2eu/ci/auditgate' \"${RUNNER_TEMP}/audit-gate.version\"\n"
 	auditGateBinaryCheck  = auditGateVersionCheck + auditGateCGOCheck + auditGatePathCheck
 	// auditGateCGOCheckOne is a check that runs go version -m but looks for
 	// CGO_ENABLED=1: it tests for the wrong build setting and is refused.
-	auditGateCGOCheckOne = "          grep -qxF $'\\tbuild\\tCGO_ENABLED=1' \"${RUNNER_TEMP}/audit-gate.version\"\n"
+	auditGateCGOCheckOne = "          /usr/bin/grep -qxF $'\\tbuild\\tCGO_ENABLED=1' \"${RUNNER_TEMP}/audit-gate.version\"\n"
 	// auditGatePathCheckOther is a check that looks for another package's path:
 	// it never tests for ci/auditgate and is refused.
-	auditGatePathCheckOther = "          grep -qxF $'\\tpath\\tgithub.com/timothymamo/shift2eu/ci/auditexec' \"${RUNNER_TEMP}/audit-gate.version\"\n"
+	auditGatePathCheckOther = "          /usr/bin/grep -qxF $'\\tpath\\tgithub.com/timothymamo/shift2eu/ci/auditexec' \"${RUNNER_TEMP}/audit-gate.version\"\n"
+	// auditGateCGOBareCheck is the old shape of the CGO_ENABLED=0 check, which
+	// calls grep by its bare name and resolves it through PATH: it is refused,
+	// naming the absolute /usr/bin/grep the step must call (issue #1067).
+	auditGateCGOBareCheck = "          grep -qxF $'\\tbuild\\tCGO_ENABLED=0' \"${RUNNER_TEMP}/audit-gate.version\"\n"
 	// auditAppArmorStep is the model job's step whose run: block the cases that
 	// change a run scalar's style use: it is one literal block of two lines.
 	auditAppArmorStep = "      - name: Load the AppArmor profile for bubblewrap\n" +
@@ -522,20 +528,6 @@ const (
 	// auditModelPathEnv is the step-level env: head the model job's later steps and
 	// its fetch step carry that PATH in, as the accepted fixture writes them.
 	auditModelPathEnv = "        env:\n          PATH: " + auditModelPath + "\n"
-	// auditGoDir is the directory Go lives in on the ubuntu-24.04 hosted runner
-	// image: the model job runs no setup-go, so its go is the image's own Go in
-	// the tool cache (default 1.26, ADR 0040), put on the default PATH.
-	auditGoDir = "/opt/hostedtoolcache/go/1.26.11/x64/bin"
-	// auditBuildPath is the wrapper build step's pinned PATH: the root-only PATH
-	// first, so grep and install resolve root-owned programs, then the Go
-	// directory, which is not under the root-only PATH (issue #1067).
-	auditBuildPath = auditModelPath + ":" + auditGoDir
-	// auditBuildPathEnv is that PATH as the build step's env: block, as the
-	// accepted fixture writes it.
-	auditBuildPathEnv = "        env:\n          PATH: " + auditBuildPath + "\n"
-	// auditWrapperBuildStepHead is the wrapper build step through its timeout,
-	// where the pinned PATH env: block stands.
-	auditWrapperBuildStepHead = "      - name: Build and install the audit's command wrapper\n        timeout-minutes: 10\n"
 	// auditHardeningStep is the model-free step that hardens the runner: it must
 	// run before the sandbox preflight, which is inside the model step, and it
 	// records each of its own commands' failure, so that a run fails with an
@@ -3762,20 +3754,6 @@ func TestAuditWorkflow(t *testing.T) {
 				auditModelSocat+"          echo \"GOENV=${RUNNER_TEMP}/goenv\" >> \"$GITHUB_ENV\"\n"),
 			wantAll: []string{"GITHUB_ENV", "model job"},
 		},
-		// The wrapper build step runs go and grep, so its PATH is pinned to the
-		// root-owned directories first and the image's Go directory after them:
-		// no GITHUB_ENV line or image PATH can stand another program in for grep,
-		// and go still resolves from the hosted tool cache (issue #1067's review).
-		{
-			name:     "the model job's wrapper build step without its pinned PATH",
-			workflow: mutate(t, acceptedWorkflow, auditWrapperBuildStepHead+auditBuildPathEnv, auditWrapperBuildStepHead),
-			wantAll:  []string{"PATH", auditBuildPath},
-		},
-		{
-			name:     "the model job's wrapper build step with another PATH",
-			workflow: mutate(t, acceptedWorkflow, "          PATH: "+auditBuildPath+"\n", "          PATH: "+auditGoDir+":"+auditModelPath+"\n"),
-			wantAll:  []string{"PATH", auditBuildPath},
-		},
 		// After the model session the job's steps carry the root-only PATH: the
 		// image's own PATH puts directories the runner's user can write ahead of
 		// /usr/bin, so a write during the session could plant a git for
@@ -4067,6 +4045,11 @@ func TestAuditWorkflow(t *testing.T) {
 			name:     "the audit-gate binary check without its ci/auditgate path test",
 			workflow: mutate(t, acceptedWorkflow, auditGatePathCheck, ""),
 			wantIn:   "ci/auditgate",
+		},
+		{
+			name:     "the audit-gate binary check calling grep by its bare name",
+			workflow: mutate(t, acceptedWorkflow, auditGateCGOCheck, auditGateCGOBareCheck),
+			wantIn:   "/usr/bin/grep",
 		},
 		{
 			name:     "the audit-gate build with its binary check of CGO_ENABLED=0 and ci/auditgate",
