@@ -1815,7 +1815,7 @@ jobs:
             esac
           done
       # main's programs, built offline from the checkout: the wrapper and the shell gate, the CLI's
-      # PreToolUse hook (issue #1047), each installed root-owned with mode 0555 (rounds H and L), the launcher and the artifact check. The audit directory is made here,
+      # PreToolUse hook (issue #1047), built with CGO_ENABLED=0 so it links no C (issue #1063), each installed root-owned with mode 0555 (rounds H and L), the launcher and the artifact check. The audit directory is made here,
       # outside /home, while sudo still works: /srv and /srv/audit and bin/ root-owned, the work and state
       # areas and cwd-preflight/ and cwd-audit/, each CLI session's own working directory (issues #615,
       # #614), the runner's, as the launcher and the CLI write them. The job's own tools, age, the
@@ -1829,7 +1829,7 @@ jobs:
         run: |
           set -euo pipefail
           GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-exec" ./ci/auditexec
-          GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate
+          CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate
           GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/auditrun" ./ci/auditrun
           GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/auditpublish" ./ci/auditpublish
           sudo install -d -o root -g root -m 0755 /srv /srv/audit

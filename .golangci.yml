@@ -3216,6 +3216,24 @@ linters:
         - pattern: '^os\.(?:Open|OpenFile|OpenInRoot|OpenRoot|ReadFile|WriteFile|Create|CreateTemp|Remove|RemoveAll|Mkdir|MkdirAll|MkdirTemp|Rename|Chdir|Stat|Lstat|ReadDir|Readlink|Symlink|Link|Chmod|Chown|Lchown|Chtimes|Truncate|CopyFS|DirFS|NewFile)$'
           pkg: '^os$'
           msg: 'audit-gate-env: the audit shell gate creates, opens, reads, writes, lists, links, changes or removes no file or directory; it reads the hook input on stdin alone and writes one fixed line on stderr (ADR 0040, issue #1047)'
+        # Group audit-gate-os-file (issue #1063, ADR 0040's shell-gate
+        # amendment): the type-aware second layer behind test/lint's
+        # syntactic check (auditgateos_test.go). The gate passes os.Stdin and
+        # os.Stderr on as an io.Reader and an io.Writer and calls no method of
+        # *os.File: analyze-types renders a selector whose method resolves to
+        # *os.File itself as os.File.<Method>, the pointer receiver dropped
+        # (docs/architecture.md, How forbidigo renders a name), so the entry
+        # refuses a call, a method value or a method expression on any
+        # expression of static type *os.File. A method promoted through an
+        # embedded field, or reached through an interface (io.Closer,
+        # io.Reader, rendered as the interface's: io.ReadAll(os.Stdin) stays
+        # allowed), is not matched; in ci/auditgate's non-test files the
+        # syntactic check covers those. Scope: every file under
+        # ci/auditgate/ and ci/internal/shellgate/, _test.go files included;
+        # its exclusion rule drops it everywhere else.
+        - pattern: '^os\.File\.[A-Z]\w*$'
+          pkg: '^os$'
+          msg: 'audit-gate-os-file: the audit shell gate and its decision leaf call no method of *os.File, which could close, read, write, seek, truncate or change the mode of the hook streams (ADR 0040, issue #1063)'
     gosec:
       excludes:
         - G104 # unchecked errors are already reported by errcheck
@@ -3502,6 +3520,13 @@ linters:
         linters:
           - forbidigo
         text: 'because "audit-gate-env: [^"]*"$'
+      # audit-gate-os-file: the group holds for every file under
+      # ci/auditgate/ and ci/internal/shellgate/, _test.go files included,
+      # and nowhere else.
+      - path-except: ^ci/(?:auditgate|internal/shellgate)/
+        linters:
+          - forbidigo
+        text: 'because "audit-gate-os-file: [^"]*"$'
 
 formatters:
   enable:

@@ -2539,8 +2539,15 @@ var auditJobs = []auditJob{
 					command(`go build -trimpath .*\./ci/auditexec`, "go build -trimpath ./ci/auditexec"),
 					command(`install -o root -g root -m 0555 .*/srv/audit/bin/audit-exec`, "install -o root -g root -m 0555 ... /srv/audit/bin/audit-exec"),
 					// The shell gate, the CLI's PreToolUse hook (issue #1047),
-					// installed beside the wrapper the same way.
-					command(`go build -trimpath .*\./ci/auditgate`, "go build -trimpath ./ci/auditgate"),
+					// installed beside the wrapper the same way, built with
+					// CGO_ENABLED=0 on the command itself, so the root-owned,
+					// unsandboxed hook links no C (issue #1063, ADR 0040). The
+					// prefix assignments are exactly these three, in this order:
+					// the shell applies the last of repeated assignments, so a
+					// later CGO_ENABLED=1, or any other variable (CC, CGO_LDFLAGS,
+					// ...), would undo or bend the cgo-off build.
+					command(`(?m)^[ \t]*CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "\$\{RUNNER_TEMP\}/audit-gate" \./ci/auditgate[ \t]*$`,
+						`CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate, exactly: the audit gate is a static binary that links no C (issue #1063)`),
 					command(`install -o root -g root -m 0555 .*/srv/audit/bin/audit-gate`, "install -o root -g root -m 0555 ... /srv/audit/bin/audit-gate"),
 					// The job's own tools, root-owned in a directory the runner's
 					// user cannot write (finding M1 of issue #614's review).
@@ -2904,6 +2911,7 @@ func AuditWorkflow(src []byte) []string {
 
 	a.lineRules()
 	a.containerStarts()
+	a.gateBuilds()
 
 	if err != nil {
 		r.fail("read the audit workflow: %v", err)
@@ -2983,6 +2991,111 @@ func (a *auditReader) lineRules() {
 
 		inDocker = a.containerRules(num, line, inDocker)
 	}
+}
+
+// auditGateBuildExact is the one line, past its indentation and any trailing
+// spaces or tabs, that may build the audit gate (issue #1063, ADR 0040):
+// CGO_ENABLED=0 on the command itself, so the root-owned, unsandboxed hook
+// links no C.
+const auditGateBuildExact = `CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate`
+
+// auditGatePackageArg matches a go build package argument that names the
+// audit gate: ./ci/auditgate, a trailing slash or /., or its module path.
+var auditGatePackageArg = mustCompile(`(^|/)ci/auditgate(/|/\.)?$`)
+
+// gateBuilds holds the whole workflow to exactly one line that builds the
+// audit gate, and that line to auditGateBuildExact (issue #1063, round 2): the
+// build step's rule asks only that the exact line be there, so a second build
+// in another spelling (./ci/auditgate/, the module path, another -o order)
+// could rebuild the hook's binary with cgo on before it is installed. A line
+// builds the gate when it runs go build and writes an -o value ending in
+// /audit-gate, quoted or not, or names the gate's package.
+//
+// Builds are counted on logical lines (review round 3): a line ending in a \
+// continuation is joined with the next, repeatedly, as logicalLines joins
+// them, so a build whose go build and -o value sit on different raw lines is
+// still one build, numbered by the raw line it starts on. The accepted build
+// must still be that one raw line, exactly, so a wrapped copy of it is
+// refused. Comment lines are counted on purpose: a line whose trimmed text
+// starts with # can sit inside a multi-line double-quoted string, where a
+// command substitution on it runs, and the workflow holds no comment that
+// builds the gate.
+func (a *auditReader) gateBuilds() {
+	var found []int
+
+	cur, start, joining := "", 0, false
+
+	for i, line := range a.r.raw {
+		if !joining {
+			start = i + 1
+		}
+
+		if body, ok := strings.CutSuffix(line, `\`); ok {
+			cur += body
+			joining = true
+
+			continue
+		}
+
+		if auditGateBuildLine(cur + line) {
+			found = append(found, start)
+		}
+
+		cur, joining = "", false
+	}
+
+	if joining && auditGateBuildLine(cur) {
+		found = append(found, start)
+	}
+
+	if len(found) != 1 {
+		a.r.fail("the audit workflow holds %d lines that build the audit gate (audit-gate, ./ci/auditgate) with go build (lines %v), want exactly one, %q: "+
+			"a second build, in any spelling, rebuilds the binary the root-owned hook runs, with cgo on when it sets no CGO_ENABLED=0 (issue #1063, ADR 0040)",
+			len(found), found, auditGateBuildExact)
+
+		return
+	}
+
+	num := found[0]
+	if got := strings.TrimRight(strings.TrimLeft(a.r.raw[num-1], " \t"), " \t"); got != auditGateBuildExact {
+		a.r.fail("line %d: %q builds the audit gate (audit-gate), want exactly %q (issue #1063, ADR 0040)", num, got, auditGateBuildExact)
+	}
+}
+
+// auditGateBuildLine reports whether line runs go build for the audit gate: an
+// -o value ending in /audit-gate, quoted or not, or a package argument that
+// names ./ci/auditgate.
+func auditGateBuildLine(line string) bool {
+	if !strings.Contains(line, "go build") {
+		return false
+	}
+
+	// Shell words: whitespace and the operators that separate commands.
+	fields := strings.FieldsFunc(line, func(r rune) bool {
+		return unicode.IsSpace(r) || strings.ContainsRune(";&|()", r)
+	})
+
+	for i, field := range fields {
+		if value, ok := strings.CutPrefix(field, "-o="); ok && auditGateOutput(value) {
+			return true
+		}
+
+		if field == "-o" && i+1 < len(fields) && auditGateOutput(fields[i+1]) {
+			return true
+		}
+
+		if auditGatePackageArg.MatchString(strings.Trim(field, `"'`)) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// auditGateOutput reports whether value, an -o value, ends in /audit-gate,
+// whether or not the shell quotes it.
+func auditGateOutput(value string) bool {
+	return strings.HasSuffix(strings.Trim(value, `"'`), "/audit-gate")
 }
 
 // auditChecksRunnerFileLines are the only checks job lines that may name

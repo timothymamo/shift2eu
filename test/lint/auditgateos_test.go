@@ -8,7 +8,9 @@ import (
 	"go/token"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -385,12 +387,13 @@ func auditGateDirectFileProblems(rels []string) []string {
 }
 
 // auditGateKnownGOOS and auditGateKnownGOARCH are the GOOS and GOARCH values
-// the go command matches as file name suffixes, mirroring go/build's
-// internal/syslist tables (past, present and future values). They are listed
-// explicitly rather than checked with go/build's build.Default.MatchFile:
-// MatchFile reads a real file and matches against the host build context,
-// not a passed-in name and source, while this check is pure and must refuse
-// a suffix on any host.
+// the go command matches as file name suffixes, mirroring KnownOS and KnownArch
+// in the pinned toolchain's $GOROOT/src/internal/syslist/syslist.go (past,
+// present and future values, a superset of the supported ports, which
+// go/build's name matching also uses). They are listed explicitly rather than
+// checked with go/build's build.Default.MatchFile: MatchFile reads a real file
+// and matches against the host build context, not a passed-in name and source,
+// while this check is pure and must refuse a suffix on any host.
 var (
 	auditGateKnownGOOS = []string{
 		"aix", "android", "darwin", "dragonfly", "freebsd", "hurd", "illumos", "ios",
@@ -404,6 +407,234 @@ var (
 		"wasm",
 	}
 )
+
+// TestAuditGateKnownPortsMatchToolchain holds auditGateKnownGOOS and
+// auditGateKnownGOARCH to the go command's known GOOS/GOARCH list of the
+// toolchain the test runs under: KnownOS and KnownArch in
+// $GOROOT/src/internal/syslist/syslist.go, the table the go command and
+// go/build match file name suffixes against. That list is a superset of the
+// supported ports (`go tool dist list`): a file x_zos.go is excluded on linux
+// even though zos is no port, so the check must refuse such a suffix too. The
+// two lists are the values auditGateFileSuffix refuses as file name suffixes,
+// so a value the toolchain dropped is one the go command no longer treats as a
+// GOOS or GOARCH and a value it added is a suffix the check would miss. It asks
+// the go command for GOROOT offline, through the same child environment the
+// other test/lint go commands use, reads and parses the syslist file, and
+// reports every missing and extra value by name. A file or map it cannot find
+// fails the test, so a Go release that moves the table fails loudly instead of
+// passing silently.
+func TestAuditGateKnownPortsMatchToolchain(t *testing.T) {
+	t.Parallel()
+
+	cmd := exec.CommandContext(t.Context(), "go", "env", "GOROOT")
+	cmd.Dir = moduleRoot(t)
+	cmd.Env = childEnv(offlineEnv...)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go env GOROOT: %v", err)
+	}
+	goroot := strings.TrimSpace(string(out))
+	if goroot == "" {
+		t.Fatal("go env GOROOT returned no path")
+	}
+
+	syslistPath := filepath.Join(goroot, "src", "internal", "syslist", "syslist.go")
+	src, err := os.ReadFile(syslistPath)
+	if err != nil {
+		t.Fatalf("read the go command's known GOOS/GOARCH list %s: %v", syslistPath, err)
+	}
+	knownOS, knownArch, err := auditGateSyslistMaps(syslistPath, src)
+	if err != nil {
+		t.Fatalf("parse the go command's known GOOS/GOARCH list: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		list []string
+		want map[string]bool
+	}{
+		{name: "GOOS", list: auditGateKnownGOOS, want: knownOS},
+		{name: "GOARCH", list: auditGateKnownGOARCH, want: knownArch},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := make(map[string]bool, len(tc.list))
+			for _, value := range tc.list {
+				got[value] = true
+			}
+
+			var missing, extra []string
+
+			for value := range tc.want {
+				if !got[value] {
+					missing = append(missing, value)
+				}
+			}
+
+			for value := range got {
+				if !tc.want[value] {
+					extra = append(extra, value)
+				}
+			}
+
+			slices.Sort(missing)
+			slices.Sort(extra)
+
+			if len(missing) > 0 || len(extra) > 0 {
+				t.Errorf("auditGateKnown%s is missing %v and has extra %v: the list must equal KnownOS/KnownArch of the pinned toolchain's internal/syslist (%s), the go command's known GOOS/GOARCH list that auditGateFileSuffix matches as file name suffixes (issue #1063, ADR 0040)",
+					tc.name, missing, extra, syslistPath)
+			}
+		})
+	}
+}
+
+// TestAuditGateSyslistMaps pins auditGateSyslistMaps: the map entries must be
+// the identifier true, so a key with any other value fails naming the key and
+// is not silently read as present (issue #1063).
+func TestAuditGateSyslistMaps(t *testing.T) {
+	t.Parallel()
+
+	const validArch = "var KnownArch = map[string]bool{\"amd64\": true}\n"
+
+	tests := []struct {
+		name    string
+		os      string
+		arch    string
+		wantErr string
+		wantKey string
+	}{
+		{
+			name: "all true entries",
+			os:   `var KnownOS = map[string]bool{"linux": true}`,
+		},
+		{
+			name:    "a false entry",
+			os:      `var KnownOS = map[string]bool{"linux": false}`,
+			wantErr: "not the identifier true",
+			wantKey: `"linux"`,
+		},
+		{
+			name:    "a non-identifier value",
+			os:      `var KnownOS = map[string]bool{"linux": 1}`,
+			wantErr: "not the identifier true",
+			wantKey: `"linux"`,
+		},
+		{
+			name:    "another identifier as value",
+			os:      `var KnownOS = map[string]bool{"linux": yes}`,
+			wantErr: "not the identifier true",
+			wantKey: `"linux"`,
+		},
+		{
+			name:    "a false entry in KnownArch",
+			os:      `var KnownOS = map[string]bool{"linux": true}`,
+			arch:    `var KnownArch = map[string]bool{"amd64": false}` + "\n",
+			wantErr: "not the identifier true",
+			wantKey: `"amd64"`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			arch := tc.arch
+			if arch == "" {
+				arch = validArch
+			}
+
+			knownOS, knownArch, err := auditGateSyslistMaps("syslist.go", []byte("package syslist\n\n"+tc.os+"\n"+arch))
+
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("auditGateSyslistMaps() error = %v, want nil", err)
+				}
+				if !knownOS["linux"] || !knownArch["amd64"] {
+					t.Errorf("auditGateSyslistMaps() = %v, %v; want linux and amd64", knownOS, knownArch)
+				}
+
+				return
+			}
+
+			if err == nil {
+				t.Fatalf("auditGateSyslistMaps() error = nil, want an error containing %q and %s", tc.wantErr, tc.wantKey)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) || !strings.Contains(err.Error(), tc.wantKey) {
+				t.Errorf("auditGateSyslistMaps() error = %q, want it to contain %q and name key %s", err.Error(), tc.wantErr, tc.wantKey)
+			}
+		})
+	}
+}
+
+// auditGateSyslistMaps parses src, the content of $GOROOT's
+// internal/syslist/syslist.go at syslistPath, and returns the string-key sets
+// of its KnownOS and KnownArch map variables. It fails when either map is not
+// found or is not a map literal with string literal keys and the identifier
+// true as every value, so a Go release that moves or reshapes the table fails
+// the test rather than passing it silently.
+func auditGateSyslistMaps(syslistPath string, src []byte) (knownOS, knownArch map[string]bool, err error) {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, syslistPath, src, parser.SkipObjectResolution)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	found := make(map[string]map[string]bool, 2)
+	for _, decl := range f.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for i, name := range vs.Names {
+				if name.Name != "KnownOS" && name.Name != "KnownArch" {
+					continue
+				}
+				if len(vs.Values) != len(vs.Names) {
+					return nil, nil, fmt.Errorf("%s: %s is not one map literal per name", syslistPath, name.Name)
+				}
+				lit, ok := vs.Values[i].(*ast.CompositeLit)
+				if !ok {
+					return nil, nil, fmt.Errorf("%s: %s is not a map literal", syslistPath, name.Name)
+				}
+				values := make(map[string]bool, len(lit.Elts))
+				for _, elt := range lit.Elts {
+					kv, ok := elt.(*ast.KeyValueExpr)
+					if !ok {
+						return nil, nil, fmt.Errorf("%s: %s has an entry that is not a key-value pair", syslistPath, name.Name)
+					}
+					key, ok := kv.Key.(*ast.BasicLit)
+					if !ok || key.Kind != token.STRING {
+						return nil, nil, fmt.Errorf("%s: %s has a key that is not a string literal", syslistPath, name.Name)
+					}
+					value, err := strconv.Unquote(key.Value)
+					if err != nil {
+						return nil, nil, fmt.Errorf("%s: %s key %s: %w", syslistPath, name.Name, key.Value, err)
+					}
+					ident, ok := kv.Value.(*ast.Ident)
+					if !ok || ident.Name != "true" {
+						return nil, nil, fmt.Errorf("%s: %s key %q has a value that is not the identifier true: the map literal must hold only true entries", syslistPath, name.Name, value)
+					}
+					values[value] = true
+				}
+				found[name.Name] = values
+			}
+		}
+	}
+
+	for _, name := range []string{"KnownOS", "KnownArch"} {
+		if _, ok := found[name]; !ok {
+			return nil, nil, fmt.Errorf("%s does not declare %s; the go command's known GOOS/GOARCH list moved or was renamed", syslistPath, name)
+		}
+	}
+
+	return found["KnownOS"], found["KnownArch"], nil
+}
 
 // auditGateFileSuffix returns the GOOS or GOARCH suffix of rel's file name
 // ("linux", "amd64" or "windows_arm64"), or "" when its name has none. It

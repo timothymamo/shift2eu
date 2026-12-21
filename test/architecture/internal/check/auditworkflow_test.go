@@ -415,6 +415,44 @@ const (
 		"          fi\n"
 	// auditWrapperBuild is the model job's own Go command, the wrapper's build.
 	auditWrapperBuild = "GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o \"${RUNNER_TEMP}/audit-exec\" ./ci/auditexec\n"
+	// auditGateBuild is the audit shell gate's build line in the accepted shape:
+	// CGO_ENABLED=0 is an env assignment on the command, beside GOFLAGS and
+	// GOPROXY, so the gate is installed root-owned with no host C library or cgo
+	// code linked into it (issue #1063, ADR 0040).
+	auditGateBuild             = "          CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate\n"
+	auditGateBuildWithoutCGO   = "          GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate\n"
+	auditGateBuildWithCGO      = "          CGO_ENABLED=1 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate\n"
+	auditGateBuildSecondCGO    = "          CGO_ENABLED=0 CGO_ENABLED=1 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate\n"
+	auditGateBuildCGOEnabled01 = "          CGO_ENABLED=01 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate\n"
+	auditGateBuildExtraAssign  = "          CGO_ENABLED=0 CC=gcc GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate\n"
+	// auditGateBuildSecondTrailingSlash is a second build of the audit gate in
+	// the same step, spelled with a trailing slash on the package and no
+	// CGO_ENABLED=0 on the command: the offline assignments are present, so no
+	// other rule of the check refuses it, and it rebuilds the root-owned hook's
+	// binary with cgo on before the install line (issue #1063).
+	auditGateBuildSecondTrailingSlash = "          GOFLAGS=-mod=readonly GOPROXY=off go build -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate/\n"
+	// auditGateBuildSecondModulePath is a second build of the audit gate in the
+	// same step that names the package by its module path and writes the same
+	// -o output (issue #1063).
+	auditGateBuildSecondModulePath = "          GOFLAGS=-mod=readonly GOPROXY=off go build -o \"${RUNNER_TEMP}/audit-gate\" github.com/timothymamo/shift2eu/ci/auditgate\n"
+	// auditGateBuildSecondWrapped is a second build of the audit gate in the
+	// same step split over a \ continuation: its first line holds go build but
+	// no -o or package, its second the -o value and package but no go build
+	// (issue #1063, review round 3).
+	auditGateBuildSecondWrapped = "          CGO_ENABLED=1 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath \\\n" +
+		"            -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate\n"
+	// auditGateBuildWrapped is the accepted line itself wrapped over a \
+	// continuation: the check counts it as the one build but requires the
+	// accepted line to appear as one raw line, so it is refused (issue #1063,
+	// review round 3).
+	auditGateBuildWrapped = "          CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath \\\n" +
+		"            -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate\n"
+	// auditGateBuildCommented is a second build of the audit gate on a line whose
+	// trimmed text starts with #, inside the multi-line double-quoted string of
+	// the line before, so its command substitution runs: the check must count
+	// comment lines rather than skip them (issue #1063, review round 3).
+	auditGateBuildCommented = "          echo \"x\n" +
+		"          #$(CGO_ENABLED=1 go build -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate)\"\n"
 	// auditWrapperInstall is the model job's installation of the wrapper, root-owned
 	// with mode 0555 beside the /srv/audit/tools directory its other tools live in
 	// (finding M1 of issue #614's review): the anchor of the cases that install a
@@ -3573,6 +3611,76 @@ func TestAuditWorkflow(t *testing.T) {
 			name:     "a later Go command without GOPROXY",
 			workflow: mutate(t, acceptedWorkflow, auditActionlint, "GOFLAGS=-mod=readonly go run ./ci/claudecodepin\n"),
 			wantIn:   "GOPROXY",
+		},
+
+		// The audit shell gate is installed root-owned and runs unsandboxed as
+		// Claude Code's PreToolUse hook, so its build sets CGO_ENABLED=0 on the
+		// command itself, beside GOFLAGS and GOPROXY (issue #1063, ADR 0040).
+		{
+			name:     "the audit-gate build without CGO_ENABLED=0",
+			workflow: mutate(t, acceptedWorkflow, auditGateBuild, auditGateBuildWithoutCGO),
+			wantIn:   "CGO_ENABLED",
+		},
+		{
+			name:     "the audit-gate build with a second CGO_ENABLED=1 after CGO_ENABLED=0",
+			workflow: mutate(t, acceptedWorkflow, auditGateBuild, auditGateBuildSecondCGO),
+			wantIn:   "CGO_ENABLED",
+		},
+		{
+			name:     "the audit-gate build with CGO_ENABLED=1",
+			workflow: mutate(t, acceptedWorkflow, auditGateBuild, auditGateBuildWithCGO),
+			wantIn:   "CGO_ENABLED",
+		},
+		{
+			name:     "the audit-gate build with CGO_ENABLED=01",
+			workflow: mutate(t, acceptedWorkflow, auditGateBuild, auditGateBuildCGOEnabled01),
+			wantIn:   "CGO_ENABLED",
+		},
+		// The accepted shape is exactly CGO_ENABLED=0 GOFLAGS=-mod=readonly
+		// GOPROXY=off go build ... (issue #1063); the existing offline check
+		// pins GOFLAGS and GOPROXY, so the message expectation here stays
+		// CGO_ENABLED.
+		{
+			name:     "the audit-gate build with an unexpected extra assignment between CGO_ENABLED=0 and go build",
+			workflow: mutate(t, acceptedWorkflow, auditGateBuild, auditGateBuildExtraAssign),
+			wantIn:   "CGO_ENABLED",
+		},
+		// Neither the accepted line's regex nor the offline rule refuses a
+		// second build of the gate in the same step, spelled differently and
+		// setting GOFLAGS and GOPROXY as the accepted lines do: the step holds
+		// exactly one build of the gate, so no second build can rebuild the
+		// binary the root-owned hook runs with cgo on (issue #1063).
+		{
+			name:     "a second audit-gate build with a trailing slash on the package",
+			workflow: mutate(t, acceptedWorkflow, auditGateBuild, auditGateBuild+auditGateBuildSecondTrailingSlash),
+			wantIn:   "audit-gate",
+		},
+		{
+			name:     "a second audit-gate build naming the package by its module path",
+			workflow: mutate(t, acceptedWorkflow, auditGateBuild, auditGateBuild+auditGateBuildSecondModulePath),
+			wantIn:   "audit-gate",
+		},
+		// A build wrapped over a \ continuation is one logical line, so its
+		// go build and its -o value and package are read together, while the
+		// accepted line must still appear as one raw line (issue #1063, review
+		// round 3).
+		{
+			name:     "a second audit-gate build wrapped over a continuation",
+			workflow: mutate(t, acceptedWorkflow, auditGateBuild, auditGateBuild+auditGateBuildSecondWrapped),
+			wantIn:   "audit-gate",
+		},
+		{
+			name:     "the accepted audit-gate build wrapped over a continuation",
+			workflow: mutate(t, acceptedWorkflow, auditGateBuild, auditGateBuildWrapped),
+			wantIn:   "audit-gate",
+		},
+		// A line whose trimmed text starts with # still runs a command
+		// substitution inside a multi-line double-quoted string, so comment
+		// lines are counted too (issue #1063, review round 3).
+		{
+			name:     "a second audit-gate build on a # line inside a double-quoted string",
+			workflow: mutate(t, acceptedWorkflow, auditGateBuild, auditGateBuild+auditGateBuildCommented),
+			wantIn:   "audit-gate",
 		},
 
 		// Issue #944: the source scan's govulncheck loads the module with go/packages, and x/tools probes the go
