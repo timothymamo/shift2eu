@@ -274,22 +274,30 @@ Arrows are imports. They point inwards only:
   step's `id:` and the hardening step's `env:` are pinned exactly (issue #1067). The same step records
   `tools-sha256` for the three tools in `/srv/audit/tools`. The fetch step (`id: fetch`), before any
   sudo-capable step, records `digest-tools-sha256` for `/usr/bin/sha256sum` and `/usr/bin/cut`. The
-  hardening step checks the digest tools, then the bin digest, then the tools digest. Before that step,
-  the model job's lines call `sudo`, `install`, `chmod`, `id` and `grep` by their `/usr/bin` paths, and
-  none starts a background process (`&`, `nohup`, `setsid`, `disown`). The build step fails unless the
-  `go` it runs is `go.mod`'s (issue #1071). As defence in depth,
+  hardening step checks the digest tools, then the bin digest, then the tools digest. The digest tools'
+  check is a tripwire against an accidental or naive replacement (a package's postinst, for example), not
+  proof of integrity after a root compromise: the fresh digest is computed by the tools it checks, which
+  can see the recorded value, so a replacement made by root before the hardening step can print it, and
+  root has other ways to persist (a setuid binary, a systemd unit, cron). The guarantee is that the steps
+  before the hardening step are pinned line by line and reviewed. Every command the model job runs under
+  `sudo` is spelt by its path (`/usr/bin/...`, `/usr/sbin/apparmor_parser`), and so are `sudo`, `install`,
+  `chmod`, `id` and `grep`; its other commands (`curl`, `mkdir`, `find`, `jq`, ...) stay PATH-resolved.
+  Before the hardening step, no line of the model job starts a background process or hides one: an `&`
+  that ends a command, `nohup`, `setsid`, `disown`, `coproc`, `sudo -b` or `--background`, `systemd-run`,
+  `start-stop-daemon`, `at`, `batch`, `screen`, `tmux` and `daemon` are refused, the shell wrappers
+  `sh -c`, `bash -c`, `eval`, `source` and `.` are refused outright in sudo-capable steps, and so is a
+  line that ends with a quote still open; the hardening step's own lines before
+  `rm /etc/sudoers.d/runner` are pinned line by line instead. The build step fails unless the `go` it runs
+  is `go.mod`'s (issue #1071). As defence in depth,
   every model-job line that names `/srv/audit/bin` must be, in that step, one of its five lines (the
   directory, the two installs, the `chmod`, the digest's assignment) or, in the hardening step, its
   `owners=`/`want=` stat or its digest assignment (both steps assign the digest to `bin_sha256` before
   using it, so a failing `sha256sum` fails the step); the check reads a substring, so a path the line does
   not spell whole passes it, which the digest covers. The model job names on no line `$GITHUB_ENV`,
   `_runner_file_commands`, `ACTIONS_ALLOW_UNSECURE_COMMANDS` (an `env:` key included), `::set-env`,
-  `::add-path` or `${!` (issue #1067). Follow-ups: the job's commands found through `PATH` (`go`, from
-  the runner-writable hosted tool cache or a `GOTOOLCHAIN` download; `sudo`, `install`, `chmod` and `id`
-  in the build step; the bare `grep` of "Read the Claude Code pin" and "Decrypt the checks' results")
-  come from a `PATH` with directories the runner's user can write, so a program planted there by an
-  earlier step escapes these line checks; and `/srv/audit/tools` has the same spelling gaps as the
-  line check of `/srv/audit/bin`, which a digest check like this one would close.
+  `::add-path` or `${!` (issue #1067). The follow-ups issue #1067 left open, the commands found through
+  a runner-writable `PATH` and the spelling gaps of `/srv/audit/tools`, are done by the absolute commands,
+  the Go record and the tools digest above (issue #1071).
   `ci/auditpublish/internal/publish` is the scheduled audit's model-free publish core (PRD #175, ADR 0040,
   "The publish program's core"): it validates the model's result fail-closed, places each finding public
   or private, fingerprints it, escapes every model-written text, renders the report and the fixed

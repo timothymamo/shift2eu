@@ -3843,14 +3843,30 @@ func (a *auditReader) modelEnvChannels(num int, line, trimmed string) {
 var auditBackgroundWords = []string{"nohup", "setsid", "disown", "coproc"}
 
 // modelBackground refuses a line of a sudo-capable model job step, one before
-// the hardening step, that launches a background process: an & command
-// terminator or one of auditBackgroundWords, by its word or a path ending in
-// it (issue #1071 part 3a, ADR 0040). A process such a step starts as root
-// would outlive the removal of the runner user's sudo rule and reach the
-// model session's run; the steps need none. Single-quoted text and the
-// shell's arithmetic, (( ... )) and $(( ... )), hold no command, so an & there
-// is a bitwise and; &&, a redirection's >&, <& and &>, and |& are no
-// background launch.
+// the hardening step, that launches a background process or could hide one
+// (issue #1071 parts 3a and round 2, ADR 0040). A process such a step starts
+// as root would outlive the removal of the runner user's sudo rule and reach
+// the model session's run; the steps need none. It refuses:
+//   - an & that ends a command;
+//   - the launchers nohup, setsid, disown, coproc, sudo -b and
+//     sudo --background, systemd-run, start-stop-daemon, at, batch, screen,
+//     tmux and daemon, by their word or a path ending in it;
+//   - the shell wrappers sh -c, bash -c, eval, source and ., refused outright
+//     in sudo-capable steps, since their argument is a command this rule
+//     cannot read;
+//   - a line that ends with a quote still open, since the command would go on
+//     on a line read without that quote.
+//
+// Single-quoted text and $'...' hold no command. Arithmetic, (( ... )) and
+// $(( ... )), is skipped only when it is pure arithmetic, so its & is a
+// bitwise and; &&, a redirection's >&, <& and &>, and |& are no background
+// launch. Double-quoted text is read as code, so echo "a & b", echo nohup and
+// a # R&D comment are refused: these false refusals are kept on purpose,
+// because they fail closed. Do not "fix" them by stripping double-quoted
+// text, which may hold a $( ... ) that runs a command.
+//
+// The hardening step's own lines before rm /etc/sudoers.d/runner are not
+// checked by this rule: that step is pinned line by line.
 func (a *auditReader) modelBackground(num int, trimmed string) {
 	code := withoutArithmetic(withoutSingleQuoted(trimmed))
 
@@ -4017,15 +4033,18 @@ const (
 	auditToolsDigestLength  = `[ "${#AUDIT_TOOLS_SHA256}" -eq 64 ]`
 	auditToolsDigestCompare = `[ "${tools_sha256}" = "${AUDIT_TOOLS_SHA256}" ]`
 	// The digest tools' own digest (issue #1071 part 3b): the fetch step, the
-	// model job's first, runs before any step that can run sudo, so the
-	// /usr/bin/sha256sum and /usr/bin/cut it hashes are the image's; it
-	// records the digest as its output digest-tools-sha256, and the hardening
-	// step compares a fresh one before it trusts the two tools for the bin and
-	// tools digests. A sudo-capable step that replaced either tool fails the
-	// comparison, however the replacement hashes itself: the fresh digest is
-	// computed by the tools under test, and a tool that lies about its own
-	// digest must lie the same way about the other, a forgery the recorded
-	// value was taken before.
+	// model job's first, runs before any step that can run sudo, and records
+	// the digest of /usr/bin/sha256sum and /usr/bin/cut as its output
+	// digest-tools-sha256; the hardening step compares a fresh one before it
+	// uses the two tools for the bin and tools digests. It is a tripwire
+	// against an accidental or naive replacement, such as a package's
+	// postinst, not proof of integrity after a root compromise: the fresh
+	// digest is computed by the tools it checks, which can read the recorded
+	// value from the hardening step's environment, so a replacement made by
+	// root before the hardening step can print the recorded digest; and root
+	// has other ways to persist (a setuid binary, a systemd unit, cron). The
+	// guarantee against those is that every step before the hardening step is
+	// pinned line by line and reviewed.
 	auditDigestTools        = `$(/usr/bin/sha256sum /usr/bin/sha256sum /usr/bin/cut | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)`
 	auditDigestToolsAssign  = `digest_tools_sha256="` + auditDigestTools + `"`
 	auditDigestToolsRecord  = `echo "digest-tools-sha256=${digest_tools_sha256}" >> "${GITHUB_OUTPUT}"`

@@ -1699,7 +1699,13 @@ jobs:
       # No action here, so no post: step runs after the model session (issue #627, ADR 0040): git by its
       # absolute path makes the workspace a repository and fetches the commit the run started on, its
       # whole history (the audit's copy quotes it), from the public repository with no credential, so
-      # nothing is left in .git/config. The root-only PATH stays for the step's other programs.
+      # nothing is left in .git/config. The root-only PATH stays for the step's other programs. Before any
+      # sudo-capable step runs, it records the digest of /usr/bin/sha256sum and /usr/bin/cut as the step
+      # output digest-tools-sha256, which the hardening step compares once sudo is gone (issue #1071). That
+      # is a tripwire against an accidental or naive replacement, such as a package's postinst, not proof
+      # of integrity after a root compromise: the tools it checks compute the fresh digest and can see the
+      # recorded one, and root has other ways to persist (a setuid binary, a systemd unit, cron). The
+      # guarantee is that every step before the hardening step is pinned line by line and reviewed.
       - name: Fetch the audited commit
         id: fetch
         timeout-minutes: 5
@@ -1827,11 +1833,13 @@ jobs:
       # $GITHUB_PATH entry, and the checkout step and the steps after the model step run with a root-only
       # PATH. The image's default PATH, on the other steps, still holds directories the runner's user
       # can write (ADR 0040, issue #614). The gate binary's two checks call /usr/bin/grep by its path
-      # (issue #1067). Its last line records the digest of the two installed binaries in /srv/audit/bin as
-      # the step output bin-sha256, which the hardening step compares with a fresh digest once the
-      # runner's sudo rule is gone: what runs as the wrapper and the gate is what this step installed
-      # (issue #1067, ADR 0040). Only this step's install, chmod and digest lines may name /srv/audit/bin,
-      # besides the hardening step's stat and comparison.
+      # (issue #1067). It records the digest of the two installed binaries in /srv/audit/bin as the step
+      # output bin-sha256 and, last, the digest of the three tools in /srv/audit/tools as tools-sha256;
+      # the hardening step compares each with a fresh digest once the runner's sudo rule is gone, after
+      # checking the digest tools against the fetch step's digest-tools-sha256: what runs as the wrapper,
+      # the gate and the tools is what this step installed (issues #1067 and #1071, ADR 0040). Only this
+      # step's install, chmod and digest lines may name /srv/audit/bin, besides the hardening step's stat
+      # and comparison.
       - name: Build and install the audit's command wrapper
         id: wrapper
         timeout-minutes: 10
@@ -2381,9 +2389,11 @@ jobs:
       # four hardening commands record their own failure, so the step names the cause instead of ending
       # on set -e's own line. It then refuses a sudo that still works, a socket still there and, since the step removes
       # the file itself, a docker.service or docker.socket systemd still reports active. Once sudo is gone,
-      # nothing can change the root-owned wrapper and gate any more: the step then compares a fresh digest
-      # of the two with the one the wrapper build step recorded as its output bin-sha256, and set -e fails
-      # the step on a digest that is not 64 characters long or that differs (issue #1067, ADR 0040).
+      # nothing can change the root-owned wrapper, gate and tools any more: the step then compares fresh
+      # digests with the fetch step's output digest-tools-sha256 (the digest tools, a tripwire against a
+      # naive replacement, not proof after a root compromise) and the wrapper build step's outputs
+      # bin-sha256 and tools-sha256, in that order, and set -e fails the step on a digest that is not 64
+      # characters long or that differs (issues #1067 and #1071, ADR 0040).
       - name: Stop Docker and remove the runner user's sudo rule
         timeout-minutes: 5
         env:

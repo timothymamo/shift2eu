@@ -6841,7 +6841,8 @@ permission rules can say "every command but the wrapper".
   catches a wrapper or gate other than the one installed, not a build of other code by a fake `go`);
   (b) `/srv/audit/tools` has the same spelling gaps as `/srv/audit/bin` had: its allow list reads
   substrings, and a digest recorded at install and compared after the sudo removal, like this one, would
-  close them.
+  close them. Both follow-ups are closed by the amendment "The model job's commands by path, its Go, its
+  tools' digest and no background process" (issue #1071).
   The "No hooks" item of "How Claude Code runs in the model job" and its "nothing of the file runs a
   program" read as superseded for this one hook, and so does "Decision (#614): accept the class".
 - **G7. `onFailure` `block` is required.** A hook that fails to start, exits with another code or times
@@ -7101,16 +7102,24 @@ outlived the step.
 *Decision.*
 
 - **Commands by path.** The model job's sudo-capable steps call `/usr/bin/sudo`, `/usr/bin/install`,
-  `/usr/bin/chmod` and `/usr/bin/id`. The pin step and the decrypt step call `/usr/bin/grep`. Every
-  `install` and every guarded `sudo` line pinned in `check.AuditWorkflow` is spelt that way. Lines the
-  check does not pin (`dpkg -i`, `apparmor_parser`, the copy step's `cp`) keep their spelling.
+  `/usr/bin/chmod` and `/usr/bin/id`. The pin step and the decrypt step call `/usr/bin/grep`. No command
+  run under `sudo` stays bare: `dpkg`, `apparmor_parser`, `tar`, `systemctl`, `rm` and `cp` are spelt
+  `/usr/bin/dpkg`, `/usr/sbin/apparmor_parser`, `/usr/bin/tar`, `/usr/bin/systemctl`, `/usr/bin/rm` and
+  `/usr/bin/cp`. The model job's other commands that run without sudo, such as `curl`, `mkdir`, `find`
+  and `jq`, stay PATH-resolved.
+  - `TestScheduledSecurityAuditWorkflowModelJobUsesAbsoluteCommands` in `test/architecture` holds the
+    refusal of a bare word against the shipped workflow. `check.AuditWorkflow` pins the guarded lines'
+    spelling.
 - **The Go that builds.** The wrapper build step first records `goroot="$(go env GOROOT)"`,
-  `go_version="$(go version)"` and the go line of `go.mod` (`go list -m` under
-  `GOFLAGS=-mod=readonly GOPROXY=off`). It prints the first two with control characters replaced. It
-  fails unless `go version` reads `go version go<go.mod's go line> linux/amd64`.
-  - The check's rule that every go command carries `GOFLAGS=-mod=readonly GOPROXY=off` exempts exactly
-    the two lines `goroot="$(go env GOROOT)"` and `go_version="$(go version)"`. They read no module
-    and fetch nothing. This is the narrowest exemption: two whole lines, not a word or a pattern.
+  `go_version="$(go version)"` and the go line of `go.mod` (`go list -m`). It prints the first two with
+  control characters replaced. It fails unless `go version` reads
+  `go version go<go.mod's go line> linux/amd64`.
+  - The guard compares the Go the go command runs after toolchain selection, the toolchain that
+    "Download the Go modules" fetched under `GOTOOLCHAIN=auto`, with `go.mod`'s go line. That Go
+    reports itself, through the `go` PATH resolves: by the maintainer's decision, its path is not pinned
+    to a patch-specific directory of the tool cache. The record names what ran; it does not prove it.
+  - Both record lines carry `GOFLAGS=-mod=readonly GOPROXY=off`, like every go command of the job. The
+    check's rule has no exemption.
 - **The tools' digest.** The wrapper build step ends with `tools-sha256`, the SHA-256 of
   `/srv/audit/tools/age`, `auditrun` and `auditpublish`, recorded as bin-sha256 is.
   - The fetch step (`id: fetch`) is the model job's first step and runs before any sudo-capable step.
@@ -7118,20 +7127,35 @@ outlived the step.
   - After the hardening step refuses a `sudo` that still works, it reads both outputs (`AUDIT_TOOLS_SHA256`,
     `AUDIT_DIGEST_TOOLS_SHA256`). For each digest, the digest tools' first, then bin-sha256, then
     tools-sha256, it checks the length, assigns a fresh digest and compares the two.
-  - So the digest tools are the ones hashed before sudo ran, and the tools are the ones the pinned
-    install put in place. Both scripts, the fetch step's `id:` and the hardening step's three `env:`
+  - The digest tools' check is a tripwire against an accidental or naive replacement (a package's
+    postinst, for example), not proof of integrity after a root compromise. The hardening step recomputes
+    the digest with the tools it checks, and those tools can see the recorded value, so a replacement
+    made by root before the hardening step can print the recorded digest. Root also has other ways to
+    persist: a setuid binary, a systemd unit, cron. The guarantee is that the steps before the hardening
+    step are pinned line by line and reviewed.
+  - The tools are the ones the pinned install put in place. Both scripts, the fetch step's `id:` and the hardening step's three `env:`
     names are pinned exactly. The tools-directory allow list admits the tools digest's assignment only
     in those two steps.
 - **No background process.** Every model-job line before the hardening step's first line is refused
-  if it starts a background process:
+  if it starts a background process or could hide one:
   - an `&` that ends a command;
-  - `nohup`, `setsid`, `disown` or `coproc` as a word.
+  - `nohup`, `setsid`, `disown`, `coproc`, `sudo -b` and `sudo --background`, `systemd-run`,
+    `start-stop-daemon`, `at`, `batch`, `screen`, `tmux` and `daemon`, as a word or a path ending in it;
+  - the shell wrappers `sh -c`, `bash -c`, `eval`, `source` and `.`, refused outright in sudo-capable
+    steps, since their argument is a command the rule cannot read;
+  - a line that ends with a quote still open.
 
-  Each message names "background". `&&`, `2>&1`, `>&2`, `&>`, `|&` and `&` inside `(( ))`, single
-  quotes or `$'..'` are no background launch.
+  Each message names "background". `&&`, `2>&1`, `>&2`, `&>`, `|&` and an `&` inside single quotes or
+  `$'..'` are no background launch. Arithmetic, `(( ))` and `$(( ))`, is skipped only when it is pure
+  arithmetic. Double-quoted text is read as code, so `echo "a & b"`, `echo nohup` and a `# R&D` comment
+  are refused. These false refusals are kept on purpose, because they fail closed: stripping
+  double-quoted text would also strip a `$( )` that runs a command.
+  - The hardening step's own lines before `rm /etc/sudoers.d/runner` are not checked by this rule: that
+    step is pinned line by line.
 
 *Where it is held.* `test/architecture/internal/check/auditworkflow.go` (`auditSudo`, `auditRootInstall`,
-the digest constants, `modelBackground`, the go-record exemption in `run()`). Its fixtures `valid.yml`
-and `runner-ancestry-steps.yml` hold the new spellings. Its tests cover the background refusal, and
-`test/architecture`'s tests cover the shipped workflow's absolute commands, its Go record, the tools
-digest and the digest tools' hash.
+the digest constants, `modelBackground`). Its fixtures `valid.yml` and `runner-ancestry-steps.yml`
+hold the new spellings. Its tests cover the background refusal. `test/architecture`'s tests cover the
+shipped workflow's Go record, the tools digest and the digest tools' hash, and
+`TestScheduledSecurityAuditWorkflowModelJobUsesAbsoluteCommands` its absolute commands. This amendment
+closes the follow-ups (a) and (b) of the amendment of issue #1067.
