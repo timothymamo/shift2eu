@@ -1432,6 +1432,14 @@ func TestDuplicatePartsRefusedInOneRun(t *testing.T) {
 	binary.Check = "binary-vulnerabilities"
 	binary.Sink = "another_sink"
 
+	supplyA := finding("temporary-ruleset-bypass-unverified", sevLow, true, catSupplyChain)
+	supplyA.Check = "supply-chain"
+	supplyA.File = "docs/dev-environment.md"
+	supplyA.Anchor = "run"
+
+	supplyB := supplyA
+	supplyB.Rule = "temporary-bypass-actor"
+
 	for _, tc := range []struct {
 		name     string
 		findings []publish.Finding
@@ -1439,6 +1447,7 @@ func TestDuplicatePartsRefusedInOneRun(t *testing.T) {
 		{"two workflow findings with the same parts", []publish.Finding{workflowA, workflowB}},
 		{"two scorecard findings of one check citing different files", []publish.Finding{scorecardA, scorecardB}},
 		{"two dependency findings of one advisory citing different files", []publish.Finding{depA, depB}},
+		{"two supply-chain findings of different rules with the same anchor", []publish.Finding{supplyA, supplyB}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1472,6 +1481,32 @@ func TestDuplicatePartsRefusedInOneRun(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("two supply-chain findings of different rules with different anchors are two findings", func(t *testing.T) {
+		t.Parallel()
+
+		first := supplyA
+		second := supplyB
+		second.Anchor = "other"
+
+		if fingerprintOf(first) == fingerprintOf(second) {
+			t.Fatalf("the two supply-chain findings have the same fingerprint %q, want two", fingerprintOf(first))
+		}
+
+		body := renderReport(t, publish.ReportInput{
+			Result:  fixtureResult(first, second),
+			Run:     testRun(t, testDate, testRunID),
+			Private: publish.PrivateNone,
+		}).Body
+
+		rows := findingsTableOf(t, body)
+		if len(rows) != 3 {
+			t.Errorf("the findings table holds %d row(s), want the header and the two findings", len(rows))
+		}
+
+		rowHolding(t, rows, 0, fingerprintOf(first))
+		rowHolding(t, rows, 0, fingerprintOf(second))
+	})
 
 	t.Run("the same rule under two checks is two findings", func(t *testing.T) {
 		t.Parallel()

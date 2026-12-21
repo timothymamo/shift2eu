@@ -270,6 +270,214 @@ func TestFingerprintGlobalChecksIgnoreFileAndAnchor(t *testing.T) {
 	}
 }
 
+// TestFingerprintJudgedChecksIgnoreRule pins issue #1067: the eight checks no
+// tool stands behind are judged by the model, so the model's rule word is left
+// out of the v2 input (rule empty). Three findings that differ only in their
+// rule, the observed drift of one supply-chain finding across three runs,
+// therefore share one plain and one keyed fingerprint, and each check keeps the
+// v2 input with the rule empty.
+func TestFingerprintJudgedChecksIgnoreRule(t *testing.T) {
+	t.Parallel()
+
+	driftRules := []string{
+		"temporary-ruleset-bypass-unverified",
+		"temporary-bypass-actor",
+		"temporary-ruleset-bypass",
+	}
+
+	tests := []struct {
+		name      string
+		check     string
+		wantPlain publish.Fingerprint
+	}{
+		{"release-integrity", "release-integrity", "fp-6e060376a533"},
+		{"image-pull", "image-pull", "fp-0160e01047d5"},
+		{"image-runtime", "image-runtime", "fp-489bbefa95ea"},
+		{"hostile-inventories", "hostile-inventories", "fp-a8cafdff6ba0"},
+		{"fuzzing", "fuzzing", "fp-b19d633c8a31"},
+		{"supply-chain", "supply-chain", "fp-9f2f35201832"},
+		{"tree-review", "tree-review", "fp-38dbd62863cf"},
+		{"agent-surface", "agent-surface", "fp-fbd82d511ea4"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			key := testKey(t)
+			var wantKeyed publish.Fingerprint
+
+			for i, rule := range driftRules {
+				f := publish.Finding{
+					Check:  tc.check,
+					Rule:   rule,
+					File:   "docs/dev-environment.md",
+					Anchor: "",
+				}
+
+				plain := publish.PlainFingerprint(f)
+				if plain != tc.wantPlain {
+					t.Errorf("PlainFingerprint(%s with rule %q) = %q, want %q: a judged check omits the rule from the v2 input", tc.check, rule, plain, tc.wantPlain)
+				}
+
+				keyed, err := publish.KeyedFingerprint(key, f)
+				if err != nil {
+					t.Fatalf("KeyedFingerprint(%s with rule %q): %v", tc.check, rule, err)
+				}
+
+				if i == 0 {
+					wantKeyed = keyed
+
+					continue
+				}
+
+				if keyed != wantKeyed {
+					t.Errorf("KeyedFingerprint(%s with rule %q) = %q, want %q: a judged check omits the rule from the keyed digest too", tc.check, rule, keyed, wantKeyed)
+				}
+			}
+		})
+	}
+}
+
+// TestFingerprintToolBoundChecksKeepRule pins that a check a tool reports keeps
+// its rule in the v2 input (issue #1067): each tool-bound finding keeps its
+// exact plain and keyed fingerprint, and two rules of one check still differ.
+func TestFingerprintToolBoundChecksKeepRule(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		check      string
+		ruleA      string
+		ruleB      string
+		file       string
+		anchor     string
+		wantPlainA publish.Fingerprint
+		wantPlainB publish.Fingerprint
+		wantHMACA  publish.Fingerprint
+		wantHMACB  publish.Fingerprint
+	}{
+		{
+			name: "workflows", check: "workflows",
+			ruleA: "zizmor:dangerous-triggers", ruleB: "zizmor:cache-poisoning",
+			file: ".github/workflows/ci.yml", anchor: "jobs.release-tag-rule",
+			wantPlainA: "fp-a697cb71150f", wantPlainB: "fp-e9cfd0aa1bed",
+			wantHMACA: "fp-7e5baf232639", wantHMACB: "fp-42e05de71da9",
+		},
+		{
+			name: "scorecard", check: "scorecard",
+			ruleA: "scorecard:Contributors", ruleB: "scorecard:Fuzzing",
+			file: "README.md", anchor: "",
+			wantPlainA: "fp-7d8225bae440", wantPlainB: "fp-0316f33a7e76",
+			wantHMACA: "fp-d59d5600bfd6", wantHMACB: "fp-1313d83a1c79",
+		},
+		{
+			name: "dependencies", check: "dependencies",
+			ruleA: "GO-2024-0001", ruleB: "GO-2024-0002",
+			file: "go.mod", anchor: "",
+			wantPlainA: "fp-535111c941b6", wantPlainB: "fp-d2bd98da69d9",
+			wantHMACA: "fp-424eb5b13dc1", wantHMACB: "fp-0a48615fa809",
+		},
+		{
+			name: "history-secrets", check: "history-secrets",
+			ruleA: "gitleaks:a", ruleB: "gitleaks:b",
+			file: testCommit, anchor: "internal/cli/run.go",
+			wantPlainA: "fp-8051cb97a34f", wantPlainB: "fp-3c50c474c95c",
+			wantHMACA: "fp-80c6a46c5a05", wantHMACB: "fp-f016951d11f7",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			key := testKey(t)
+			first := publish.Finding{Check: tc.check, Rule: tc.ruleA, File: tc.file, Anchor: tc.anchor}
+			second := publish.Finding{Check: tc.check, Rule: tc.ruleB, File: tc.file, Anchor: tc.anchor}
+
+			if got := publish.PlainFingerprint(first); got != tc.wantPlainA {
+				t.Errorf("PlainFingerprint(%s, %q) = %q, want %q: a tool-bound check keeps its rule in the v2 input", tc.check, tc.ruleA, got, tc.wantPlainA)
+			}
+
+			if got := publish.PlainFingerprint(second); got != tc.wantPlainB {
+				t.Errorf("PlainFingerprint(%s, %q) = %q, want %q: a tool-bound check keeps its rule in the v2 input", tc.check, tc.ruleB, got, tc.wantPlainB)
+			}
+
+			firstKeyed, err := publish.KeyedFingerprint(key, first)
+			if err != nil {
+				t.Fatalf("KeyedFingerprint(%s, %q): %v", tc.check, tc.ruleA, err)
+			}
+
+			if firstKeyed != tc.wantHMACA {
+				t.Errorf("KeyedFingerprint(%s, %q) = %q, want %q: a tool-bound check keeps its rule in the keyed input", tc.check, tc.ruleA, firstKeyed, tc.wantHMACA)
+			}
+
+			secondKeyed, err := publish.KeyedFingerprint(key, second)
+			if err != nil {
+				t.Fatalf("KeyedFingerprint(%s, %q): %v", tc.check, tc.ruleB, err)
+			}
+
+			if secondKeyed != tc.wantHMACB {
+				t.Errorf("KeyedFingerprint(%s, %q) = %q, want %q: a tool-bound check keeps its rule in the keyed input", tc.check, tc.ruleB, secondKeyed, tc.wantHMACB)
+			}
+
+			if tc.wantPlainA == tc.wantPlainB {
+				t.Errorf("%s %q and %q share the plain fingerprint %q, want different: a tool-bound check keeps its rule", tc.check, tc.ruleA, tc.ruleB, tc.wantPlainA)
+			}
+
+			if tc.wantHMACA == tc.wantHMACB {
+				t.Errorf("%s %q and %q share the keyed fingerprint %q, want different: a tool-bound check keeps its rule", tc.check, tc.ruleA, tc.ruleB, tc.wantHMACA)
+			}
+		})
+	}
+}
+
+// TestFingerprintJudgedCheckKeepsFileAndAnchor pins that dropping a judged
+// check's rule from the input leaves its file and anchor in it (issue #1067).
+func TestFingerprintJudgedCheckKeepsFileAndAnchor(t *testing.T) {
+	t.Parallel()
+
+	key := testKey(t)
+	base := publish.Finding{
+		Check:  "supply-chain",
+		Rule:   "temporary-ruleset-bypass",
+		File:   "docs/dev-environment.md",
+		Anchor: "run",
+	}
+	basePlain := publish.PlainFingerprint(base)
+	baseKeyed, err := publish.KeyedFingerprint(key, base)
+	if err != nil {
+		t.Fatalf("KeyedFingerprint(base): %v", err)
+	}
+
+	tests := []struct {
+		name   string
+		mutate func(*publish.Finding)
+	}{
+		{"the file", func(f *publish.Finding) { f.File = "README.md" }},
+		{"the anchor", func(f *publish.Finding) { f.Anchor = "other" }},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := base
+			tc.mutate(&f)
+
+			if got := publish.PlainFingerprint(f); got == basePlain {
+				t.Errorf("PlainFingerprint with another %s = %q, want different: a judged check keeps its file and anchor in the v2 input", tc.name, got)
+			}
+
+			if got, err := publish.KeyedFingerprint(key, f); err != nil {
+				t.Fatalf("KeyedFingerprint with another %s: %v", tc.name, err)
+			} else if got == baseKeyed {
+				t.Errorf("KeyedFingerprint with another %s = %q, want different: a judged check keeps its file and anchor in the keyed input", tc.name, got)
+			}
+		})
+	}
+}
+
 // TestFingerprintInputIsNULSeparated pins the NUL separators: concatenating
 // the parts differently cannot land on another finding's fingerprint.
 func TestFingerprintInputIsNULSeparated(t *testing.T) {
