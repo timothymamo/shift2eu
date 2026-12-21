@@ -8578,12 +8578,28 @@ func auditFetchStepWith(t *testing.T, acceptedWorkflow, line string) string {
 // for the rule the case is about.
 func auditModulesStepWith(t *testing.T, acceptedWorkflow, line string) string {
 	t.Helper()
+
+	return auditModulesStepWithLines(t, acceptedWorkflow, line)
+}
+
+// auditModulesStepWithLines returns the accepted workflow with lines added to
+// the model job's Go modules download step, after its own command, each on its
+// own line: a case about a construct that spans lines adds both lines.
+func auditModulesStepWithLines(t *testing.T, acceptedWorkflow string, lines ...string) string {
+	t.Helper()
 	const (
 		modules = "          go mod download\n"
 		next    = "      - name: Read the Claude Code pin\n"
 	)
 
-	return mutate(t, acceptedWorkflow, modules+next, modules+"          "+line+"\n"+next)
+	var added strings.Builder
+	for _, line := range lines {
+		added.WriteString("          ")
+		added.WriteString(line)
+		added.WriteByte('\n')
+	}
+
+	return mutate(t, acceptedWorkflow, modules+next, modules+added.String()+next)
 }
 
 // auditModulesStepWithEnv returns the accepted workflow with the model job's
@@ -8605,11 +8621,12 @@ func auditModulesStepWithEnv(t *testing.T, acceptedWorkflow, env string) string 
 }
 
 // TestAuditWorkflowRefusesBackgroundLaunchesInTheModelJob pins issue #1071 part
-// 3a: every sudo-capable step of the model job - each step before the hardening
-// step that removes the runner user's sudo rule - refuses a background process:
-// an & command terminator (not &&, not 2>&1 or >&2), nohup, setsid and disown.
-// The accepted shape has none of them, and &&, 2>&1 and >&2 added to one of
-// those steps stay accepted.
+// 3a and round 2: every sudo-capable step of the model job - each step before
+// the hardening step that removes the runner user's sudo rule - refuses a
+// background process or a construct that could hide one. Each refusal names
+// "background". The accepted shape has none, and &&, 2>&1, >&2, &>, |&, pure
+// arithmetic, single-quoted text and a background launch after the hardening
+// step or in another job stay accepted.
 func TestAuditWorkflowRefusesBackgroundLaunchesInTheModelJob(t *testing.T) {
 	t.Parallel()
 
@@ -8617,24 +8634,51 @@ func TestAuditWorkflowRefusesBackgroundLaunchesInTheModelJob(t *testing.T) {
 	accepted := check.AuditWorkflow([]byte(acceptedWorkflow))
 
 	refused := []struct {
-		name string
-		line string
+		name  string
+		lines []string
 	}{
-		{name: "an ampersand command terminator", line: "sleep 1 &"},
-		{name: "an ampersand terminator after a redirect", line: "echo ok > /dev/null &"},
-		{name: "nohup starting a command", line: "nohup sleep 1"},
-		{name: "setsid starting a command", line: "setsid sleep 1"},
-		{name: "disown", line: "disown"},
+		{name: "an ampersand command terminator", lines: []string{"sleep 1 &"}},
+		{name: "an ampersand terminator after a redirect", lines: []string{"echo ok > /dev/null &"}},
+		{name: "nohup starting a command", lines: []string{"nohup sleep 1"}},
+		{name: "setsid starting a command", lines: []string{"setsid sleep 1"}},
+		{name: "disown", lines: []string{"disown"}},
+		{name: "bash -c running quoted code", lines: []string{"bash -c 'sleep 1 &'"}},
+		{name: "sh -c running quoted code", lines: []string{"sh -c 'sleep 1 &'"}},
+		{name: "a shell wrapper under sudo", lines: []string{"/usr/bin/sudo sh -c 'true'"}},
+		{name: "eval running quoted code", lines: []string{"eval 'sleep 1 &'"}},
+		{name: "eval running a bare word", lines: []string{"eval true"}},
+		{name: "source running a script", lines: []string{"source ./x.sh"}},
+		{name: "dot running a script", lines: []string{". ./x.sh"}},
+		{name: "an arithmetic command holding a subshell launch", lines: []string{"((true) ; sleep 1 & (true))"}},
+		{name: "an arithmetic assignment holding a subshell launch", lines: []string{"x=$((true) ; sleep 1 & (true))"}},
+		{name: "an arithmetic expansion with a command substitution launch", lines: []string{"x=$(( $(sleep 1 & echo 0) + 1 ))"}},
+		{name: "a single quote left open across lines", lines: []string{"echo 'open", "'; sleep 1 & echo '"}},
+		{name: "sudo -b launching a command", lines: []string{"/usr/bin/sudo -b true"}},
+		{name: "sudo --background launching a command", lines: []string{"/usr/bin/sudo --background true"}},
+		{name: "systemd-run launching a command", lines: []string{"systemd-run true"}},
+		{name: "start-stop-daemon launching a command", lines: []string{"start-stop-daemon --start --background --exec /bin/true"}},
+		{name: "at launching a queued command", lines: []string{"echo true | at now"}},
+		{name: "batch launching a queued command", lines: []string{"batch"}},
+		{name: "screen starting a detached session", lines: []string{"screen -dm true"}},
+		{name: "tmux starting a detached session", lines: []string{"tmux new -d true"}},
+		{name: "daemon launching a command", lines: []string{"daemon true"}},
+		{name: "coproc starting a command", lines: []string{"coproc true"}},
+		{name: "nohup by its absolute path", lines: []string{"/usr/bin/nohup true"}},
+		{name: "a split nohup keyword", lines: []string{"n'ohup' true"}},
+		{name: "an escaped nohup keyword", lines: []string{`\nohup true`}},
+		{name: "a double-quoted ampersand kept as a false refusal", lines: []string{`echo "a & b"`}},
+		{name: "a bare nohup word kept as a false refusal", lines: []string{"echo nohup"}},
+		{name: "a trailing comment holding an ampersand kept as a false refusal", lines: []string{"echo ok # R&D"}},
 	}
 
 	for _, tc := range refused {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			doc := auditModulesStepWith(t, acceptedWorkflow, tc.line)
+			doc := auditModulesStepWithLines(t, acceptedWorkflow, tc.lines...)
 
 			auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(doc)), []string{"background"},
-				"a model job step launching a background process with "+tc.line)
+				"a model job step launching or hiding a background process with "+strings.Join(tc.lines, " / "))
 		})
 	}
 
@@ -8645,11 +8689,25 @@ func TestAuditWorkflowRefusesBackgroundLaunchesInTheModelJob(t *testing.T) {
 		{name: "a chained &&", line: "echo ok && echo ok"},
 		{name: "a 2>&1 redirection", line: "echo ok 2>&1"},
 		{name: "a >&2 redirection", line: "echo err >&2"},
+		{name: "pure arithmetic with a bitwise and", line: "x=$(( 1 & 2 ))"},
+		{name: "a &> redirection", line: "echo ok &> /dev/null"},
+		{name: "a |& pipe", line: "echo ok |& cat"},
+		{name: "single-quoted text", line: "echo 'a b'"},
 	}
 
 	seen := make(map[string]bool, len(accepted))
 	for _, m := range accepted {
 		seen[auditLineNumber.ReplaceAllString(m, "(line)")] = true
+	}
+
+	requireNoNew := func(t *testing.T, doc, what string) {
+		t.Helper()
+
+		for _, m := range check.AuditWorkflow([]byte(doc)) {
+			if !seen[auditLineNumber.ReplaceAllString(m, "(line)")] {
+				t.Errorf("AuditWorkflow() = %q, want no new refusal for %s: &&, 2>&1, >&2, &>, |&, pure arithmetic, single-quoted text and a background launch outside a sudo-capable model job step are no background launch (issue #1071)", m, what)
+			}
+		}
 	}
 
 	for _, tc := range acceptedLines {
@@ -8658,11 +8716,40 @@ func TestAuditWorkflowRefusesBackgroundLaunchesInTheModelJob(t *testing.T) {
 
 			doc := auditModulesStepWith(t, acceptedWorkflow, tc.line)
 
-			for _, m := range check.AuditWorkflow([]byte(doc)) {
-				if !seen[auditLineNumber.ReplaceAllString(m, "(line)")] {
-					t.Errorf("AuditWorkflow() = %q, want no new refusal for a model job step line %q: &&, 2>&1 and >&2 are no background launch (issue #1071 part 3a)", m, tc.line)
-				}
-			}
+			requireNoNew(t, doc, "a model job step line "+tc.line)
+		})
+	}
+
+	// A launch in a model job step after the hardening step left its numbers
+	// behind is the hardening step's own pinned script, not this rule; and a
+	// launch in another job is never the model job's.
+	encryptAge := "          /srv/audit/tools/age --encrypt --recipient \"${AUDIT_PUBLISH_PUBLIC_KEY}\" --output \"${RUNNER_TEMP}/model-result.age\" \"${RUNNER_TEMP}/result.json\"\n"
+	publishDecrypt := "          printf '%s\\n' \"${AUDIT_PUBLISH_PRIVATE_KEY}\" | \"${RUNNER_TEMP}/bin/age\" --decrypt --identity - --output \"${RUNNER_TEMP}/result.json\" \"${RUNNER_TEMP}/model-result/model-result.age\"\n"
+
+	boundaries := []struct {
+		name string
+		old  string
+		new  string
+	}{
+		{
+			name: "a launch in a model job step after the hardening step",
+			old:  encryptAge,
+			new:  encryptAge + "          sleep 1 &\n",
+		},
+		{
+			name: "a launch in a step of another job",
+			old:  publishDecrypt,
+			new:  publishDecrypt + "          sleep 1 &\n",
+		},
+	}
+
+	for _, tc := range boundaries {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			doc := mutate(t, acceptedWorkflow, tc.old, tc.new)
+
+			requireNoNew(t, doc, tc.name)
 		})
 	}
 }
