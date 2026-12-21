@@ -983,10 +983,14 @@ func TestFalsePositives(t *testing.T) {
 // (issue #1071): when a dismissal in the previous report drops a finding in
 // this run, the report lists that finding, once per suppressed finding, with
 // its fingerprint and its check id only, in a table after False positives and
-// before Limits. A private finding is never dropped and never listed, and no
-// rule, file, anchor, scenario, fix or dismissal reason of a suppressed or
-// private finding appears in the section. When nothing is suppressed, the
-// report has no Suppressed findings section at all.
+// before Limits, sorted by fingerprint then check. A judged check leaves its
+// rule out of its fingerprint (issue #1067), so a dismissal for one rule also
+// drops and lists a finding of another rule at the same check, file and
+// anchor, with neither rule in the section; two findings with one fingerprint
+// in a single run are still refused. A private finding is never dropped and
+// never listed, and no rule, file, anchor, scenario, fix or dismissal reason
+// of a suppressed or private finding appears in the section. When nothing is
+// suppressed, the report has no Suppressed findings section at all.
 func TestSuppressedFindings(t *testing.T) {
 	t.Parallel()
 
@@ -1060,26 +1064,107 @@ func TestSuppressedFindings(t *testing.T) {
 		}
 	})
 
-	t.Run("one judged dismissal suppresses two findings with different rules at the same anchor and lists both", func(t *testing.T) {
+	t.Run("a judged dismissal suppresses a finding with another rule at the same check, file and anchor and lists it", func(t *testing.T) {
 		t.Parallel()
 
-		supplyA := finding("temporary-ruleset-bypass", sevLow, true, catSupplyChain)
-		supplyA.Check = "supply-chain"
-		supplyA.File = "docs/dev-environment.md"
-		supplyA.Anchor = "run"
+		ruleA := finding("temporary-ruleset-bypass", sevLow, true, catSupplyChain)
+		ruleA.Check = "supply-chain"
+		ruleA.File = "docs/dev-environment.md"
+		ruleA.Anchor = "run"
 
-		supplyB := supplyA
-		supplyB.Rule = "temporary-bypass-actor"
+		ruleB := ruleA
+		ruleB.Rule = "temporary-bypass-actor"
 
-		if fingerprintOf(supplyA) != fingerprintOf(supplyB) {
-			t.Fatalf("the supply-chain findings with different rules have fingerprints %q and %q, want one: a judged check leaves its rule out", fingerprintOf(supplyA), fingerprintOf(supplyB))
+		if fingerprintOf(ruleA) != fingerprintOf(ruleB) {
+			t.Fatalf("the supply-chain findings with different rules have fingerprints %q and %q, want one: a judged check leaves its rule out", fingerprintOf(ruleA), fingerprintOf(ruleB))
 		}
 
-		dismissed := withDismissal(supplyA, "the fixture is not a finding")
+		dismissed := withDismissal(ruleA, "the fixture is not a finding")
 		previous := previousReport(t, fixtureResult(dismissed), publish.PrivateNone, "2026-10-03", "18422000001")
 
 		body := renderReport(t, publish.ReportInput{
-			Result:   fixtureResult(supplyA, supplyB),
+			Result:   fixtureResult(ruleB),
+			Run:      testRun(t, testDate, testRunID),
+			Private:  publish.PrivateNone,
+			Previous: previous,
+		}).Body
+
+		rows := tableOf(t, body, "Suppressed findings")
+		wantRows := [][]string{{fingerprintOf(ruleB), "supply-chain"}}
+		if diff := cmp.Diff(wantRows, rows[1:]); diff != "" {
+			t.Errorf("the Suppressed findings table mismatch (-want +got):\n%s", diff)
+		}
+
+		if holdsRow(findingsTableOf(t, body), fingerprintOf(ruleB)) {
+			t.Errorf("the findings table holds the suppressed supply-chain finding %q, want none", fingerprintOf(ruleB))
+		}
+
+		section := sectionText(t, body, "Suppressed findings")
+		for _, rule := range []string{ruleA.Rule, ruleB.Rule} {
+			if strings.Contains(section, rule) {
+				t.Errorf("the Suppressed findings section holds the rule %q, want only the fingerprint and the check id:\n%s", rule, section)
+			}
+		}
+
+		if _, err := publish.ParsePreviousReport(path.Base(testReportPath), []byte(body)); err != nil {
+			t.Errorf("ParsePreviousReport on a report with a Suppressed findings section: %v", err)
+		}
+	})
+
+	t.Run("two same-fingerprint findings in one run are still refused", func(t *testing.T) {
+		t.Parallel()
+
+		first := finding("temporary-ruleset-bypass", sevLow, true, catSupplyChain)
+		first.Check = "supply-chain"
+		first.File = "docs/dev-environment.md"
+		first.Anchor = "run"
+
+		second := first
+		second.Rule = "temporary-bypass-actor"
+
+		if fingerprintOf(first) != fingerprintOf(second) {
+			t.Fatalf("the two supply-chain findings have fingerprints %q and %q, want one", fingerprintOf(first), fingerprintOf(second))
+		}
+
+		rendered, err := publish.RenderReport(publish.ReportInput{
+			Result:  fixtureResult(first, second),
+			Run:     testRun(t, testDate, testRunID),
+			Private: publish.PrivateNone,
+		})
+		if err == nil {
+			t.Fatalf("RenderReport returned %q, want the duplicate fingerprint refused", rendered.Body)
+		}
+
+		if !errors.Is(err, publish.ErrResultInvalid) {
+			t.Errorf("RenderReport: error %v does not wrap ErrResultInvalid", err)
+		}
+
+		want := "findings[1]: the same fingerprint as findings[0] (the same check, rule, file and anchor; check, file and anchor for a judged check; check and rule alone for a global check)"
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("RenderReport: error %q does not state %q", err.Error(), want)
+		}
+	})
+
+	t.Run("two suppressed findings are listed once each sorted by fingerprint then check", func(t *testing.T) {
+		t.Parallel()
+
+		a := withDismissal(vectorFinding("A"), "the fixture is not a finding")
+		d := withDismissal(vectorFinding("D"), "the fixture is not a finding")
+
+		previous := previousReport(t, fixtureResult(a, d), publish.PrivateNone, "2026-10-03", "18422000001")
+
+		inRunA := a
+		inRunA.Dismissal = ""
+		inRunD := d
+		inRunD.Dismissal = ""
+
+		first, second := inRunA, inRunD
+		if fingerprintOf(first) < fingerprintOf(second) {
+			first, second = second, first
+		}
+
+		body := renderReport(t, publish.ReportInput{
+			Result:   fixtureResult(first, second),
 			Run:      testRun(t, testDate, testRunID),
 			Private:  publish.PrivateNone,
 			Previous: previous,
@@ -1087,15 +1172,11 @@ func TestSuppressedFindings(t *testing.T) {
 
 		rows := tableOf(t, body, "Suppressed findings")
 		wantRows := [][]string{
-			{fingerprintOf(supplyA), "supply-chain"},
-			{fingerprintOf(supplyA), "supply-chain"},
+			{fingerprintOf(second), second.Check},
+			{fingerprintOf(first), first.Check},
 		}
 		if diff := cmp.Diff(wantRows, rows[1:]); diff != "" {
 			t.Errorf("the Suppressed findings table mismatch (-want +got):\n%s", diff)
-		}
-
-		if holdsRow(findingsTableOf(t, body), fingerprintOf(supplyA)) {
-			t.Errorf("the findings table holds the suppressed supply-chain finding %q, want none", fingerprintOf(supplyA))
 		}
 	})
 
