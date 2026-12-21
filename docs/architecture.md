@@ -271,7 +271,13 @@ Arrows are imports. They point inwards only:
   the two installed binaries as its output `bin-sha256`, and the hardening step reads it as
   `AUDIT_BIN_SHA256` and, after the runner's sudo rule is gone, fails (`set -euo pipefail`) unless it is
   64 characters long and equals a fresh digest of the same two files; both steps' scripts, the build
-  step's `id:` and the hardening step's `env:` are pinned exactly (issue #1067). As defence in depth,
+  step's `id:` and the hardening step's `env:` are pinned exactly (issue #1067). The same step records
+  `tools-sha256` for the three tools in `/srv/audit/tools`. The fetch step (`id: fetch`), before any
+  sudo-capable step, records `digest-tools-sha256` for `/usr/bin/sha256sum` and `/usr/bin/cut`. The
+  hardening step checks the digest tools, then the bin digest, then the tools digest. Before that step,
+  the model job's lines call `sudo`, `install`, `chmod`, `id` and `grep` by their `/usr/bin` paths, and
+  none starts a background process (`&`, `nohup`, `setsid`, `disown`). The build step fails unless the
+  `go` it runs is `go.mod`'s (issue #1071). As defence in depth,
   every model-job line that names `/srv/audit/bin` must be, in that step, one of its five lines (the
   directory, the two installs, the `chmod`, the digest's assignment) or, in the hardening step, its
   `owners=`/`want=` stat or its digest assignment (both steps assign the digest to `bin_sha256` before

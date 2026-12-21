@@ -7085,3 +7085,51 @@ every check, `TestFingerprintJudgedChecksIgnoreRule`,
 `TestDuplicatePartsRefusedInOneRun`); the skill's Triage rules; `docs/security/audits/TEMPLATE.md`. The
 earlier text of this record that names the rule as part of every finding's fingerprint reads, for the
 judged checks, as superseded by this amendment.
+
+## Amendment: the model job's commands by path, its Go, its tools' digest and no background process (issue #1071, 2026-12-21)
+
+*Problem.* Before the hardening step removes the runner user's sudo rule, the model job's steps still
+ran `sudo`, `install`, `chmod`, `id` and `grep` by the words PATH resolves, and the image's PATH puts
+directories the runner's user can write ahead of `/usr/bin`. The wrapper build step built with the
+first `go` on PATH without saying which one it was. The bin digest of issue #1067 covered
+`/srv/audit/bin` but not the three tools in `/srv/audit/tools`. It also trusted the `sha256sum` and
+`cut` it ran. Finally, a step that still had sudo could leave a process running in the background that
+outlived the step.
+
+*Decision.*
+
+- **Commands by path.** The model job's sudo-capable steps call `/usr/bin/sudo`, `/usr/bin/install`,
+  `/usr/bin/chmod` and `/usr/bin/id`. The pin step and the decrypt step call `/usr/bin/grep`. Every
+  `install` and every guarded `sudo` line pinned in `check.AuditWorkflow` is spelt that way. Lines the
+  check does not pin (`dpkg -i`, `apparmor_parser`, the copy step's `cp`) keep their spelling.
+- **The Go that builds.** The wrapper build step first records `goroot="$(go env GOROOT)"`,
+  `go_version="$(go version)"` and the go line of `go.mod` (`go list -m` under
+  `GOFLAGS=-mod=readonly GOPROXY=off`). It prints the first two with control characters replaced. It
+  fails unless `go version` reads `go version go<go.mod's go line> linux/amd64`.
+  - The check's rule that every go command carries `GOFLAGS=-mod=readonly GOPROXY=off` exempts exactly
+    the two lines `goroot="$(go env GOROOT)"` and `go_version="$(go version)"`. They read no module
+    and fetch nothing. This is the narrowest exemption: two whole lines, not a word or a pattern.
+- **The tools' digest.** The wrapper build step ends with `tools-sha256`, the SHA-256 of
+  `/srv/audit/tools/age`, `auditrun` and `auditpublish`, recorded as bin-sha256 is.
+  - The fetch step (`id: fetch`) is the model job's first step and runs before any sudo-capable step.
+    It records `digest-tools-sha256`, the SHA-256 of `/usr/bin/sha256sum` and `/usr/bin/cut`.
+  - After the hardening step refuses a `sudo` that still works, it reads both outputs (`AUDIT_TOOLS_SHA256`,
+    `AUDIT_DIGEST_TOOLS_SHA256`). For each digest, the digest tools' first, then bin-sha256, then
+    tools-sha256, it checks the length, assigns a fresh digest and compares the two.
+  - So the digest tools are the ones hashed before sudo ran, and the tools are the ones the pinned
+    install put in place. Both scripts, the fetch step's `id:` and the hardening step's three `env:`
+    names are pinned exactly. The tools-directory allow list admits the tools digest's assignment only
+    in those two steps.
+- **No background process.** Every model-job line before the hardening step's first line is refused
+  if it starts a background process:
+  - an `&` that ends a command;
+  - `nohup`, `setsid`, `disown` or `coproc` as a word.
+
+  Each message names "background". `&&`, `2>&1`, `>&2`, `&>`, `|&` and `&` inside `(( ))`, single
+  quotes or `$'..'` are no background launch.
+
+*Where it is held.* `test/architecture/internal/check/auditworkflow.go` (`auditSudo`, `auditRootInstall`,
+the digest constants, `modelBackground`, the go-record exemption in `run()`). Its fixtures `valid.yml`
+and `runner-ancestry-steps.yml` hold the new spellings. Its tests cover the background refusal, and
+`test/architecture`'s tests cover the shipped workflow's absolute commands, its Go record, the tools
+digest and the digest tools' hash.

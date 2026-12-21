@@ -671,7 +671,7 @@ var auditModelToolRuns = []auditModelToolRun{
 // pins the model job's half of finding M1 of issue #614's review: the step that
 // installs the job's tools is a step the model session does not control, and the
 // directory it installs them into is one the session cannot write. Every tool is
-// installed with `sudo install -o root -g root -m 0555 <source> /srv/audit/tools/<tool>`
+// installed with `/usr/bin/sudo /usr/bin/install -o root -g root -m 0555 <source> /srv/audit/tools/<tool>`
 // after the directory itself is made root-owned with mode 0555, is never installed
 // from a directory the runner's user can write, and is run by that absolute path
 // alone: not by the word the shell resolves through PATH, and not by a path under
@@ -685,7 +685,7 @@ func TestScheduledSecurityAuditWorkflowRunsTheModelToolsFromTheRootOwnedDirector
 	t.Run("the tools' directory is root-owned and read-only", func(t *testing.T) {
 		t.Parallel()
 
-		want := "sudo install -d -o root -g root -m 0555 " + auditModelToolsDir
+		want := "/usr/bin/sudo /usr/bin/install -d -o root -g root -m 0555 " + auditModelToolsDir
 
 		for _, line := range lines {
 			if strings.TrimSpace(line) == want {
@@ -704,12 +704,12 @@ func TestScheduledSecurityAuditWorkflowRunsTheModelToolsFromTheRootOwnedDirector
 
 			for _, line := range lines {
 				trimmed := strings.TrimSpace(line)
-				if strings.HasPrefix(trimmed, "sudo install -o root -g root -m 0555 ") && strings.HasSuffix(trimmed, " "+target) {
+				if strings.HasPrefix(trimmed, "/usr/bin/sudo /usr/bin/install -o root -g root -m 0555 ") && strings.HasSuffix(trimmed, " "+target) {
 					return
 				}
 			}
 
-			t.Errorf("%s's model job holds no \"sudo install -o root -g root -m 0555 <source> %s\" line: %s is installed root-owned with mode 0555 there, never into a directory the runner's user can write (ADR 0040, issue #614)", auditWorkflow, target, tool)
+			t.Errorf("%s's model job holds no \"/usr/bin/sudo /usr/bin/install -o root -g root -m 0555 <source> %s\" line: %s is installed root-owned with mode 0555 there, never into a directory the runner's user can write (ADR 0040, issue #614)", auditWorkflow, target, tool)
 		})
 
 		t.Run("run by its installed path: "+tool, func(t *testing.T) {
@@ -1121,7 +1121,7 @@ const auditToolSeparators = " \t\n\"';&|()<>=`"
 // compiles, and neither runs the tool.
 func auditToolUses(line, tool, want string) []string {
 	trimmed := strings.TrimSpace(line)
-	if strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "sudo install ") || strings.HasPrefix(trimmed, "install ") ||
+	if strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "/usr/bin/sudo /usr/bin/install ") || strings.HasPrefix(trimmed, "install ") ||
 		strings.HasPrefix(trimmed, "tar ") || strings.Contains(trimmed, "go build ") {
 		return nil
 	}

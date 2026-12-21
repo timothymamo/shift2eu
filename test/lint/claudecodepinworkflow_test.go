@@ -1412,8 +1412,8 @@ func TestClaudeCodeAuditWorkflowPinsOnlyWhereItReadsThem(t *testing.T) {
 			// like any other (review round 2, G2).
 			name: "an integrity on another line of the step that reads the pin",
 			rel:  claudeCodeAuditWorkflowPath,
-			src: rewrite(`          version="$(grep -E '^version: [0-9]+\.[0-9]+\.[0-9]+$' "${pin}" || true)"`,
-				`          version="$(grep -E '^version: [0-9]+\.[0-9]+\.[0-9]+$' "${pin}" || true)"`+"\n"+
+			src: rewrite(`          version="$(/usr/bin/grep -E '^version: [0-9]+\.[0-9]+\.[0-9]+$' "${pin}" || true)"`,
+				`          version="$(/usr/bin/grep -E '^version: [0-9]+\.[0-9]+\.[0-9]+$' "${pin}" || true)"`+"\n"+
 					`          integrity="integrity: `+integrity+`"`, 1),
 			wantIn: "sha512-",
 		},

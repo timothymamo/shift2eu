@@ -509,11 +509,11 @@ const (
 	// with mode 0555 beside the /srv/audit/tools directory its other tools live in
 	// (finding M1 of issue #614's review): the anchor of the cases that install a
 	// tool somewhere the runner's user can write.
-	auditWrapperInstall = "          sudo install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-exec\" /srv/audit/bin/audit-exec\n"
+	auditWrapperInstall = "          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-exec\" /srv/audit/bin/audit-exec\n"
 	// auditGateInstallLine is the exact allowed installation of the shell gate
 	// in the wrapper build step: the reviewer's case adds it to another step to
 	// show the allow list is scoped to that step (issue #1067).
-	auditGateInstallLine = "          sudo install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-gate\" /srv/audit/bin/audit-gate\n"
+	auditGateInstallLine = "          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-gate\" /srv/audit/bin/audit-gate\n"
 	// auditModelSocat is the model job's own dpkg line, the anchor of the case that
 	// writes a $GITHUB_PATH entry in the model job: the install step's lines are
 	// shared with the checks job, and this one is the model job's alone.
@@ -528,11 +528,11 @@ const (
 	// auditAgeInstall is the model job's installation of age, the line that puts
 	// the checksummed tarball's binary into the root-owned directory: the anchor of
 	// the cases that install it from anywhere else.
-	auditAgeInstall = "          sudo install -o root -g root -m 0555 \"${RUNNER_TEMP}/downloads/age/age\" /srv/audit/tools/age\n"
+	auditAgeInstall = "          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 \"${RUNNER_TEMP}/downloads/age/age\" /srv/audit/tools/age\n"
 	// auditRunnerInstall and auditPublisherInstall are that line for the two
 	// programs built from main, the go build -o outputs.
-	auditRunnerInstall    = "          sudo install -o root -g root -m 0555 \"${RUNNER_TEMP}/auditrun\" /srv/audit/tools/auditrun\n"
-	auditPublisherInstall = "          sudo install -o root -g root -m 0555 \"${RUNNER_TEMP}/auditpublish\" /srv/audit/tools/auditpublish\n"
+	auditRunnerInstall    = "          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 \"${RUNNER_TEMP}/auditrun\" /srv/audit/tools/auditrun\n"
+	auditPublisherInstall = "          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 \"${RUNNER_TEMP}/auditpublish\" /srv/audit/tools/auditpublish\n"
 	// auditModelPath is the one PATH the model job's steps carry once the model
 	// session has run, its fetch step included: the image's own PATH puts
 	// directories the runner's user can write (~/.local/bin, ~/.cargo/bin) ahead of
@@ -552,11 +552,13 @@ const (
 		"        timeout-minutes: 5\n" +
 		"        env:\n" +
 		"          AUDIT_BIN_SHA256: ${{ steps.wrapper.outputs.bin-sha256 }}\n" +
+		"          AUDIT_TOOLS_SHA256: ${{ steps.wrapper.outputs.tools-sha256 }}\n" +
+		"          AUDIT_DIGEST_TOOLS_SHA256: ${{ steps.fetch.outputs.digest-tools-sha256 }}\n" +
 		"        run: |\n" +
 		"          set -euo pipefail\n" +
 		"          rc=0\n" +
 		auditDockerStop +
-		"          sudo systemctl disable docker.service docker.socket || rc=$?\n" +
+		"          /usr/bin/sudo systemctl disable docker.service docker.socket || rc=$?\n" +
 		auditDockerSocketRemoval +
 		auditToolsDirOwners +
 		auditToolsDirWant +
@@ -566,25 +568,37 @@ const (
 		"            echo \"::error title=Audit model::the runner could not be hardened: see runbook step 10\"\n" +
 		"            exit 1\n" +
 		"          fi\n" +
-		"          if sudo -n true 2> /dev/null; then\n" +
+		"          if /usr/bin/sudo -n true 2> /dev/null; then\n" +
 		"            echo \"::error title=Audit model::sudo still works: see runbook step 10\"\n" +
 		"            exit 1\n" +
 		"          fi\n" +
+		auditDigestToolsCheck +
 		auditBinDigestLength +
 		auditBinDigestCompare +
+		auditToolsDigestCheck +
 		auditDockerSocketCheck +
 		auditDockerActiveCheck
 	// auditDockerStop is the hardening step's stopping of Docker, the line the
 	// case that moves the daemon check above the stop anchors on.
-	auditDockerStop = "          sudo systemctl stop docker.service docker.socket || rc=$?\n"
+	auditDockerStop = "          /usr/bin/sudo systemctl stop docker.service docker.socket || rc=$?\n"
 	// auditDockerSocketRemoval is the hardening step's removal of the stale
 	// Docker socket file, which stopping docker.socket leaves behind on the
 	// runner image, and auditSudoRuleRemoval the removal of the runner user's
 	// sudo rule that follows it (issue #574, ADR 0040). The socket file is
 	// removed while sudo still works, and the existence check after both is what
 	// still refuses a socket that is there.
-	auditDockerSocketRemoval = "          sudo rm -f /var/run/docker.sock || rc=$?\n"
-	auditSudoRuleRemoval     = "          sudo rm -f /etc/sudoers.d/runner || rc=$?\n"
+	auditDockerSocketRemoval = "          /usr/bin/sudo rm -f /var/run/docker.sock || rc=$?\n"
+	auditSudoRuleRemoval     = "          /usr/bin/sudo rm -f /etc/sudoers.d/runner || rc=$?\n"
+	// auditDigestToolsCheck and auditToolsDigestCheck are the hardening step's
+	// checks of the digest tools' digest, which the fetch step recorded before
+	// any step could run sudo, and of the tools' digest, which the wrapper
+	// build step recorded (issue #1071 parts 2 and 3b).
+	auditDigestToolsCheck = "          [ \"${#AUDIT_DIGEST_TOOLS_SHA256}\" -eq 64 ]\n" +
+		"          digest_tools_sha256=\"$(/usr/bin/sha256sum /usr/bin/sha256sum /usr/bin/cut | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)\"\n" +
+		"          [ \"${digest_tools_sha256}\" = \"${AUDIT_DIGEST_TOOLS_SHA256}\" ]\n"
+	auditToolsDigestCheck = "          [ \"${#AUDIT_TOOLS_SHA256}\" -eq 64 ]\n" +
+		"          tools_sha256=\"$(/usr/bin/sha256sum /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)\"\n" +
+		"          [ \"${tools_sha256}\" = \"${AUDIT_TOOLS_SHA256}\" ]\n"
 	// auditBinDigestLength and auditBinDigestCompare are the hardening step's
 	// three lines that check the two installed binaries are the ones the wrapper
 	// build step digested: the digest is 64 hex characters long, a fresh digest
@@ -3624,7 +3638,7 @@ func TestAuditWorkflow(t *testing.T) {
 		{
 			name: "the model job's artifact check installed without the root-owned mode",
 			workflow: mutate(t, acceptedWorkflow, auditWrapperInstall,
-				auditWrapperInstall+"          sudo install -o root -g root -m 0755 \"${RUNNER_TEMP}/auditpublish\" /srv/audit/tools/auditpublish\n"),
+				auditWrapperInstall+"          /usr/bin/sudo /usr/bin/install -o root -g root -m 0755 \"${RUNNER_TEMP}/auditpublish\" /srv/audit/tools/auditpublish\n"),
 			wantIn: "/srv/audit/tools/auditpublish",
 		},
 		// The scan reads a word, not a line: a tool named after a ;, a |, a &&, a
@@ -3701,17 +3715,17 @@ func TestAuditWorkflow(t *testing.T) {
 		// (round 2 of issue #614's review, ADR 0040).
 		{
 			name:     "the model job's age installed from the runner's own temporary directory",
-			workflow: mutate(t, acceptedWorkflow, auditAgeInstall, "          sudo install -o root -g root -m 0555 \"${RUNNER_TEMP}/age/age\" /srv/audit/tools/age\n"),
+			workflow: mutate(t, acceptedWorkflow, auditAgeInstall, "          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 \"${RUNNER_TEMP}/age/age\" /srv/audit/tools/age\n"),
 			wantIn:   `installs age from "${RUNNER_TEMP}/age/age"`,
 		},
 		{
 			name:     "the model job's launcher installed from the runner's own bin directory",
-			workflow: mutate(t, acceptedWorkflow, auditRunnerInstall, "          sudo install -o root -g root -m 0555 \"${RUNNER_TEMP}/bin/auditrun\" /srv/audit/tools/auditrun\n"),
+			workflow: mutate(t, acceptedWorkflow, auditRunnerInstall, "          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 \"${RUNNER_TEMP}/bin/auditrun\" /srv/audit/tools/auditrun\n"),
 			wantIn:   `installs auditrun from "${RUNNER_TEMP}/bin/auditrun"`,
 		},
 		{
 			name:     "the model job's artifact check installed from the checkout",
-			workflow: mutate(t, acceptedWorkflow, auditPublisherInstall, "          sudo install -o root -g root -m 0555 ci/auditpublish /srv/audit/tools/auditpublish\n"),
+			workflow: mutate(t, acceptedWorkflow, auditPublisherInstall, "          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 ci/auditpublish /srv/audit/tools/auditpublish\n"),
 			wantIn:   `installs auditpublish from "ci/auditpublish"`,
 		},
 		// The installed wrapper and shell gate in /srv/audit/bin are root-owned,
@@ -3942,17 +3956,17 @@ func TestAuditWorkflow(t *testing.T) {
 		{
 			name:     "no removal of the stale Docker socket file",
 			workflow: mutate(t, acceptedWorkflow, auditDockerSocketRemoval, ""),
-			wantIn:   "runs no sudo rm -f /var/run/docker.sock || rc=$?, on a line of its own, after Docker is stopped and disabled and before the runner user's sudo rule is removed",
+			wantIn:   "runs no /usr/bin/sudo rm -f /var/run/docker.sock || rc=$?, on a line of its own, after Docker is stopped and disabled and before the runner user's sudo rule is removed",
 		},
 		{
 			name:     "the stale Docker socket file removed after the runner user's sudo rule",
 			workflow: mutate(t, acceptedWorkflow, auditDockerSocketRemoval+auditToolsDirOwners+auditToolsDirWant+auditToolsDirCheck+auditSudoRuleRemoval, auditSudoRuleRemoval+auditDockerSocketRemoval+auditToolsDirOwners+auditToolsDirWant+auditToolsDirCheck),
-			wantIn:   "after sudo rm -f /etc/sudoers.d/runner || rc=$?, on a line of its own, want it before",
+			wantIn:   "after /usr/bin/sudo rm -f /etc/sudoers.d/runner || rc=$?, on a line of its own, want it before",
 		},
 		{
 			name:     "the stale Docker socket file removed without recording its exit",
-			workflow: mutate(t, acceptedWorkflow, auditDockerSocketRemoval, "          sudo rm -f /var/run/docker.sock\n"),
-			wantIn:   "runs no sudo rm -f /var/run/docker.sock || rc=$?, on a line of its own, after Docker is stopped and disabled and before the runner user's sudo rule is removed",
+			workflow: mutate(t, acceptedWorkflow, auditDockerSocketRemoval, "          /usr/bin/sudo rm -f /var/run/docker.sock\n"),
+			wantIn:   "runs no /usr/bin/sudo rm -f /var/run/docker.sock || rc=$?, on a line of its own, after Docker is stopped and disabled and before the runner user's sudo rule is removed",
 		},
 		// The step's own refusals of a socket still there and of a daemon still
 		// running: the removal of the file shows nothing about the daemon, so a
@@ -4610,13 +4624,13 @@ func TestAuditWorkflow(t *testing.T) {
 		{
 			name: "the checks decrypt with the type leg piped through cut",
 			workflow: mutate(t, acceptedWorkflow,
-				"          types=0\n          grep -v '^[-d]' \"${RUNNER_TEMP}/checks.types\" > /dev/null || types=$?\n"+
+				"          types=0\n          /usr/bin/grep -v '^[-d]' \"${RUNNER_TEMP}/checks.types\" > /dev/null || types=$?\n"+
 					"          [ \"${types}\" -le 1 ] || exit 1\n"+
 					"          paths=0\n"+
-					"          grep -v '^results/' \"${RUNNER_TEMP}/checks.names\" > /dev/null || paths=$?\n"+
+					"          /usr/bin/grep -v '^results/' \"${RUNNER_TEMP}/checks.names\" > /dev/null || paths=$?\n"+
 					"          [ \"${paths}\" -le 1 ] || exit 1\n"+
 					"          parents=0\n"+
-					"          grep -E '(^|/)\\.\\.(/|$)' \"${RUNNER_TEMP}/checks.names\" > /dev/null || parents=$?\n"+
+					"          /usr/bin/grep -E '(^|/)\\.\\.(/|$)' \"${RUNNER_TEMP}/checks.names\" > /dev/null || parents=$?\n"+
 					"          [ \"${parents}\" -le 1 ] || exit 1\n"+
 					"          if [ \"${types}\" -eq 0 ] || [ \"${paths}\" -eq 0 ] || [ \"${parents}\" -eq 0 ]; then\n"+
 					"            echo \"::error title=Audit model::the checks' results hold an entry outside results/ or one that is no file or directory: see runbook step 11\"\n"+
@@ -4633,9 +4647,9 @@ func TestAuditWorkflow(t *testing.T) {
 		{
 			name: "the checks decrypt without the type status check",
 			workflow: mutate(t, acceptedWorkflow,
-				"          grep -v '^[-d]' \"${RUNNER_TEMP}/checks.types\" > /dev/null || types=$?\n"+
+				"          /usr/bin/grep -v '^[-d]' \"${RUNNER_TEMP}/checks.types\" > /dev/null || types=$?\n"+
 					"          [ \"${types}\" -le 1 ] || exit 1\n",
-				"          grep -v '^[-d]' \"${RUNNER_TEMP}/checks.types\" > /dev/null || types=$?\n"),
+				"          /usr/bin/grep -v '^[-d]' \"${RUNNER_TEMP}/checks.types\" > /dev/null || types=$?\n"),
 			wantIn: "[ \"${types}\" -le 1 ] || exit 1",
 		},
 		{
@@ -4654,8 +4668,8 @@ func TestAuditWorkflow(t *testing.T) {
 			// F10: the archive is unpacked as root, so owners and modes are
 			// never the archive's.
 			name: "the extract without --no-same-owner",
-			workflow: mutate(t, acceptedWorkflow, "          sudo tar -C /srv/audit/checks --no-same-owner --no-same-permissions -xf \"${RUNNER_TEMP}/checks.tar\"\n",
-				"          sudo tar -C /srv/audit/checks -xf \"${RUNNER_TEMP}/checks.tar\"\n"),
+			workflow: mutate(t, acceptedWorkflow, "          /usr/bin/sudo tar -C /srv/audit/checks --no-same-owner --no-same-permissions -xf \"${RUNNER_TEMP}/checks.tar\"\n",
+				"          /usr/bin/sudo tar -C /srv/audit/checks -xf \"${RUNNER_TEMP}/checks.tar\"\n"),
 			wantIn: "--no-same-owner",
 		},
 		{
@@ -8037,9 +8051,9 @@ func TestAuditWorkflow(t *testing.T) {
 
 	wrapperStep := `step "` + auditWrapperStepName + `"`
 
-	wrapperGateInstall := "          sudo install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-gate\" /srv/audit/bin/audit-gate\n"
+	wrapperGateInstall := "          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-gate\" /srv/audit/bin/audit-gate\n"
 
-	wrapperAuditPublishInstall := "          sudo install -o root -g root -m 0555 \"${RUNNER_TEMP}/auditpublish\" /srv/audit/tools/auditpublish\n"
+	wrapperAuditPublishInstall := "          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 \"${RUNNER_TEMP}/auditpublish\" /srv/audit/tools/auditpublish\n"
 
 	tests = append(tests,
 		auditWorkflowCase{
@@ -8961,7 +8975,9 @@ func TestAuditWorkflowRefusesAModelJobGitRunOutsideTheFetchStep(t *testing.T) {
 func TestAuditWorkflowFindsTheFetchStepWhateverTheOrderOfItsKeys(t *testing.T) {
 	t.Parallel()
 
-	doc := mutate(t, string(auditWorkflowFixtureBytes(t)), "      - name: Fetch the audited commit\n",
+	// The fixture's fetch step carries id: fetch on the line after its name
+	// (issue #1071 part 3b): the case moves it ahead of name:.
+	doc := mutate(t, string(auditWorkflowFixtureBytes(t)), "      - name: Fetch the audited commit\n        id: fetch\n",
 		"      - id: fetch\n        name: Fetch the audited commit\n")
 
 	const phrase = "runs git outside its fetch step"
@@ -9426,7 +9442,7 @@ const (
 const (
 	auditModelTreeLinks   = "          links=\"$(find \"/home/runner/work/_actions/actions/upload-artifact\" -type l -print)\"\n"
 	auditModelTreeLine    = "          find \"/home/runner/work/_actions/actions/upload-artifact\" -printf '%y %p %l\\0' | LC_ALL=C sort -z > \"${RUNNER_TEMP}/actions.list\"\n"
-	auditModelTreeInstall = "          sudo install -o root -g root -m 0444 \"${RUNNER_TEMP}/actions.list\" /srv/audit/actions.list\n"
+	auditModelTreeInstall = "          /usr/bin/sudo /usr/bin/install -o root -g root -m 0444 \"${RUNNER_TEMP}/actions.list\" /srv/audit/actions.list\n"
 )
 
 // auditModelTreeLinkBranch is the record step's refusal of a link anywhere in the upload action's tree: the
@@ -9473,7 +9489,7 @@ const auditModelRecordDigests = "          trap unreadable ERR\n" +
 // (issue #847).
 const (
 	auditModelNodePathsWrite   = "          printf '%s\\n' \"${runner}\" \"${nodes[@]}\" > \"${RUNNER_TEMP}/node.paths\"\n"
-	auditModelNodePathsInstall = "          sudo install -o root -g root -m 0444 \"${RUNNER_TEMP}/node.paths\" /srv/audit/node.paths\n"
+	auditModelNodePathsInstall = "          /usr/bin/sudo /usr/bin/install -o root -g root -m 0444 \"${RUNNER_TEMP}/node.paths\" /srv/audit/node.paths\n"
 )
 
 // auditModelNoModulesBranch is the record and the verify step's refusal of a node_modules directory on the
@@ -9542,7 +9558,7 @@ const auditModelRecordBlock = "      - name: Record the upload action's digests\
 	auditModelRootLinkLoop +
 	auditModelRecordNodeChecks +
 	auditModelRecordDigests +
-	"          sudo install -o root -g root -m 0444 \"${manifest}\" /srv/audit/actions.sha256\n" +
+	"          /usr/bin/sudo /usr/bin/install -o root -g root -m 0444 \"${manifest}\" /srv/audit/actions.sha256\n" +
 	"          rm -f \"${manifest}\"\n" +
 	auditModelNodePathsWrite +
 	auditModelNodePathsInstall +
@@ -9746,8 +9762,8 @@ func TestAuditWorkflowRefusesAnActionAfterTheModelStep(t *testing.T) {
 		t.Parallel()
 
 		doc := mutate(t, acceptedWorkflow,
-			"          sudo install -o root -g root -m 0444 \"${manifest}\" /srv/audit/actions.sha256\n",
-			"          sudo install -o root -g root -m 0444 \"${manifest}\" \"${RUNNER_TEMP}/actions.sha256\"\n")
+			"          /usr/bin/sudo /usr/bin/install -o root -g root -m 0444 \"${manifest}\" /srv/audit/actions.sha256\n",
+			"          /usr/bin/sudo /usr/bin/install -o root -g root -m 0444 \"${manifest}\" \"${RUNNER_TEMP}/actions.sha256\"\n")
 
 		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"/srv/audit/actions.sha256"},
 			"the manifest installed in the runner user's $RUNNER_TEMP, where the session can rewrite it")
@@ -9757,8 +9773,8 @@ func TestAuditWorkflowRefusesAnActionAfterTheModelStep(t *testing.T) {
 		t.Parallel()
 
 		doc := mutate(t, acceptedWorkflow,
-			"          sudo install -o root -g root -m 0444 \"${manifest}\" /srv/audit/actions.sha256\n",
-			"          sudo install -o \"$(id -u)\" -g \"$(id -g)\" -m 0644 \"${manifest}\" /srv/audit/actions.sha256\n")
+			"          /usr/bin/sudo /usr/bin/install -o root -g root -m 0444 \"${manifest}\" /srv/audit/actions.sha256\n",
+			"          /usr/bin/sudo /usr/bin/install -o \"$(/usr/bin/id -u)\" -g \"$(/usr/bin/id -g)\" -m 0644 \"${manifest}\" /srv/audit/actions.sha256\n")
 
 		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"0444"},
 			"the manifest installed writable by the runner's user, whom the model session runs as")
@@ -9879,7 +9895,7 @@ func TestAuditWorkflowRefusesAnActionAfterTheModelStep(t *testing.T) {
 		t.Parallel()
 
 		doc := mutate(t, acceptedWorkflow, auditModelTreeInstall,
-			"          sudo install -o root -g root -m 0444 \"${RUNNER_TEMP}/actions.list\" \"${RUNNER_TEMP}/actions.list.kept\"\n")
+			"          /usr/bin/sudo /usr/bin/install -o root -g root -m 0444 \"${RUNNER_TEMP}/actions.list\" \"${RUNNER_TEMP}/actions.list.kept\"\n")
 
 		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"/srv/audit/actions.list"},
 			"the tree's list left in the runner user's $RUNNER_TEMP, where the model session can rewrite it")
@@ -9889,7 +9905,7 @@ func TestAuditWorkflowRefusesAnActionAfterTheModelStep(t *testing.T) {
 		t.Parallel()
 
 		doc := mutate(t, acceptedWorkflow, auditModelTreeInstall,
-			"          sudo install -o \"$(id -u)\" -g \"$(id -g)\" -m 0644 \"${RUNNER_TEMP}/actions.list\" /srv/audit/actions.list\n")
+			"          /usr/bin/sudo /usr/bin/install -o \"$(/usr/bin/id -u)\" -g \"$(/usr/bin/id -g)\" -m 0644 \"${RUNNER_TEMP}/actions.list\" /srv/audit/actions.list\n")
 
 		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"/srv/audit/actions.list"},
 			"the tree's list installed writable by the runner's user, whom the model session runs as")
@@ -10266,7 +10282,7 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 		{
 			name: "a node.paths install that is not root-owned with mode 0444",
 			doc: recordStep(t, mutate(t, auditModelRecordBlock, auditModelNodePathsInstall,
-				"          sudo install -o \"$(id -u)\" -g \"$(id -g)\" -m 0644 \"${RUNNER_TEMP}/node.paths\" /srv/audit/node.paths\n")),
+				"          /usr/bin/sudo /usr/bin/install -o \"$(/usr/bin/id -u)\" -g \"$(/usr/bin/id -g)\" -m 0644 \"${RUNNER_TEMP}/node.paths\" /srv/audit/node.paths\n")),
 			want: []string{wants["node paths"]},
 			what: "the record step that installs the runner root and the node set writable by the runner's " +
 				"user, whom the model session runs as, so the session can record a root and node set of its own",
