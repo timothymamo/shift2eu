@@ -37,18 +37,70 @@ func TestScheduledSecurityAuditWorkflow(t *testing.T) {
 	}
 }
 
+// auditGateBuildProblem reports whether line builds ./ci/auditgate with go
+// build, matching by the package argument so a benign flag reorder still
+// matches, and when it does, what is wrong with the env assignments before go
+// build. The accepted shape is exactly CGO_ENABLED=0 GOFLAGS=-mod=readonly
+// GOPROXY=off go build ... (issue #1063): the shell applies the last
+// assignment, so a second CGO_ENABLED=1 would build with cgo on, and any extra
+// or reordered assignment is refused.
+func auditGateBuildProblem(line string) (isBuild bool, problem string) {
+	fields := strings.Fields(strings.TrimSpace(line))
+
+	goAt := -1
+
+	for i := 0; i+1 < len(fields); i++ {
+		if fields[i] == "go" && fields[i+1] == "build" {
+			goAt = i
+
+			break
+		}
+	}
+
+	if goAt < 0 || !slices.Contains(fields[goAt+2:], "./ci/auditgate") {
+		return false, ""
+	}
+
+	prefix := fields[:goAt]
+
+	var cgo []string
+
+	for _, field := range prefix {
+		if strings.HasPrefix(field, "CGO_ENABLED=") {
+			cgo = append(cgo, field)
+		}
+	}
+
+	if len(cgo) != 1 {
+		return true, fmt.Sprintf("has %d CGO_ENABLED= assignments before go build (%q), want exactly one CGO_ENABLED=0 as the first assignment", len(cgo), cgo)
+	}
+
+	if cgo[0] != "CGO_ENABLED=0" {
+		return true, fmt.Sprintf("sets %s before go build, want CGO_ENABLED=0", cgo[0])
+	}
+
+	if len(prefix) == 0 || prefix[0] != "CGO_ENABLED=0" {
+		return true, fmt.Sprintf("puts the CGO_ENABLED=0 assignment %q before go build, want it as the first assignment: the accepted shape is exactly CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build ...", prefix)
+	}
+
+	wantPrefix := []string{"CGO_ENABLED=0", "GOFLAGS=-mod=readonly", "GOPROXY=off"}
+
+	if !slices.Equal(prefix, wantPrefix) {
+		return true, fmt.Sprintf("sets %q before go build, want exactly the CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off assignments in that order", prefix)
+	}
+
+	return true, ""
+}
+
 // TestScheduledSecurityAuditWorkflowBuildsAuditGateWithoutCGO pins issue #1063:
 // the audit shell gate is installed root-owned and runs unsandboxed as Claude
-// Code's one PreToolUse hook, so its go build sets CGO_ENABLED=0 as an env
-// assignment on the command itself, beside GOFLAGS and GOPROXY, and links no
-// host C library or cgo code into the binary.
+// Code's one PreToolUse hook, so its go build sets CGO_ENABLED=0 as the first
+// env assignment on the command itself, beside GOFLAGS and GOPROXY, and links
+// no host C library or cgo code into the binary.
 func TestScheduledSecurityAuditWorkflowBuildsAuditGateWithoutCGO(t *testing.T) {
 	t.Parallel()
 
-	const (
-		stepHead = "      - name: Build and install the audit's command wrapper"
-		build    = `go build -trimpath -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate`
-	)
+	const stepHead = "      - name: Build and install the audit's command wrapper"
 
 	lines := strings.Split(string(readRepositoryFile(t, auditWorkflow)), "\n")
 
@@ -65,22 +117,121 @@ func TestScheduledSecurityAuditWorkflowBuildsAuditGateWithoutCGO(t *testing.T) {
 			continue
 		}
 
-		if strings.HasSuffix(trimmed, build) {
+		if isBuild, _ := auditGateBuildProblem(line); isBuild {
 			found = append(found, start+1+i)
 		}
 	}
 
 	if len(found) != 1 {
-		t.Fatalf("%s's %q step holds %d lines building the audit gate (%q), want exactly one (issue #1063)",
-			auditWorkflow, strings.TrimSpace(stepHead), len(found), build)
+		t.Fatalf("%s's %q step holds %d lines building ./ci/auditgate with go build, want exactly one (issue #1063)",
+			auditWorkflow, strings.TrimSpace(stepHead), len(found))
 	}
 
 	line := strings.TrimSpace(lines[found[0]])
-	prefix := strings.TrimSpace(strings.TrimSuffix(line, build))
 
-	if !slices.Contains(strings.Fields(prefix), "CGO_ENABLED=0") {
-		t.Errorf("%s line %d builds the audit gate with %q, which sets no CGO_ENABLED=0 assignment on the command: the gate is installed root-owned and runs unsandboxed as Claude Code's PreToolUse hook, so its build must set CGO_ENABLED=0 (issue #1063, ADR 0040)",
-			auditWorkflow, found[0]+1, line)
+	if _, problem := auditGateBuildProblem(line); problem != "" {
+		t.Errorf("%s line %d builds the audit gate with %q, which %s: the gate is installed root-owned and runs unsandboxed as Claude Code's PreToolUse hook, so its build must set CGO_ENABLED=0 as the first assignment before GOFLAGS=-mod=readonly GOPROXY=off go build (issue #1063, ADR 0040)",
+			auditWorkflow, found[0]+1, line, problem)
+	}
+}
+
+// TestAuditGateBuildProblem pins the pure helper behind
+// TestScheduledSecurityAuditWorkflowBuildsAuditGateWithoutCGO: the accepted
+// shape and a benign go build flag reorder pass, while every spelling that
+// leaves cgo on or changes the accepted env prefix is refused with a message
+// naming CGO_ENABLED (issue #1063).
+func TestAuditGateBuildProblem(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		line        string
+		wantBuild   bool
+		wantProblem bool
+	}{
+		{
+			name:      "the accepted shape",
+			line:      `CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate`,
+			wantBuild: true,
+		},
+		{
+			name:      "a benign flag reorder after go build",
+			line:      `CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build -o "${RUNNER_TEMP}/audit-gate" -trimpath ./ci/auditgate`,
+			wantBuild: true,
+		},
+		{
+			name:      "another package's build is not the gate's",
+			line:      `CGO_ENABLED=1 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-exec" ./ci/auditexec`,
+			wantBuild: false,
+		},
+		{
+			name:        "no CGO_ENABLED assignment",
+			line:        `GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate`,
+			wantBuild:   true,
+			wantProblem: true,
+		},
+		{
+			name:        "CGO_ENABLED=1",
+			line:        `CGO_ENABLED=1 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate`,
+			wantBuild:   true,
+			wantProblem: true,
+		},
+		{
+			name:        "CGO_ENABLED=01",
+			line:        `CGO_ENABLED=01 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate`,
+			wantBuild:   true,
+			wantProblem: true,
+		},
+		{
+			name:        "a second CGO_ENABLED=1 after CGO_ENABLED=0",
+			line:        `CGO_ENABLED=0 CGO_ENABLED=1 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate`,
+			wantBuild:   true,
+			wantProblem: true,
+		},
+		{
+			name:        "CGO_ENABLED=0 not first",
+			line:        `GOFLAGS=-mod=readonly CGO_ENABLED=0 GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate`,
+			wantBuild:   true,
+			wantProblem: true,
+		},
+		{
+			name:        "an extra assignment after CGO_ENABLED=0",
+			line:        `CGO_ENABLED=0 CC=gcc GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate`,
+			wantBuild:   true,
+			wantProblem: true,
+		},
+		{
+			name:        "an extra assignment before CGO_ENABLED=0",
+			line:        `CC=gcc CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate`,
+			wantBuild:   true,
+			wantProblem: true,
+		},
+		{
+			name:        "without GOFLAGS",
+			line:        `CGO_ENABLED=0 GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate`,
+			wantBuild:   true,
+			wantProblem: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			isBuild, problem := auditGateBuildProblem(tc.line)
+
+			if isBuild != tc.wantBuild {
+				t.Fatalf("auditGateBuildProblem(%q) isBuild = %v, want %v", tc.line, isBuild, tc.wantBuild)
+			}
+
+			if (problem != "") != tc.wantProblem {
+				t.Fatalf("auditGateBuildProblem(%q) problem = %q, wantProblem = %v", tc.line, problem, tc.wantProblem)
+			}
+
+			if tc.wantProblem && !strings.Contains(problem, "CGO_ENABLED") {
+				t.Errorf("auditGateBuildProblem(%q) problem = %q, want it to name CGO_ENABLED", tc.line, problem)
+			}
+		})
 	}
 }
 

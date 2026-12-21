@@ -489,11 +489,90 @@ func TestAuditGateKnownPortsMatchToolchain(t *testing.T) {
 	}
 }
 
+// TestAuditGateSyslistMaps pins auditGateSyslistMaps: the map entries must be
+// the identifier true, so a key with any other value fails naming the key and
+// is not silently read as present (issue #1063).
+func TestAuditGateSyslistMaps(t *testing.T) {
+	t.Parallel()
+
+	const validArch = "var KnownArch = map[string]bool{\"amd64\": true}\n"
+
+	tests := []struct {
+		name    string
+		os      string
+		arch    string
+		wantErr string
+		wantKey string
+	}{
+		{
+			name: "all true entries",
+			os:   `var KnownOS = map[string]bool{"linux": true}`,
+		},
+		{
+			name:    "a false entry",
+			os:      `var KnownOS = map[string]bool{"linux": false}`,
+			wantErr: "not the identifier true",
+			wantKey: `"linux"`,
+		},
+		{
+			name:    "a non-identifier value",
+			os:      `var KnownOS = map[string]bool{"linux": 1}`,
+			wantErr: "not the identifier true",
+			wantKey: `"linux"`,
+		},
+		{
+			name:    "another identifier as value",
+			os:      `var KnownOS = map[string]bool{"linux": yes}`,
+			wantErr: "not the identifier true",
+			wantKey: `"linux"`,
+		},
+		{
+			name:    "a false entry in KnownArch",
+			os:      `var KnownOS = map[string]bool{"linux": true}`,
+			arch:    `var KnownArch = map[string]bool{"amd64": false}` + "\n",
+			wantErr: "not the identifier true",
+			wantKey: `"amd64"`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			arch := tc.arch
+			if arch == "" {
+				arch = validArch
+			}
+
+			knownOS, knownArch, err := auditGateSyslistMaps("syslist.go", []byte("package syslist\n\n"+tc.os+"\n"+arch))
+
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("auditGateSyslistMaps() error = %v, want nil", err)
+				}
+				if !knownOS["linux"] || !knownArch["amd64"] {
+					t.Errorf("auditGateSyslistMaps() = %v, %v; want linux and amd64", knownOS, knownArch)
+				}
+
+				return
+			}
+
+			if err == nil {
+				t.Fatalf("auditGateSyslistMaps() error = nil, want an error containing %q and %s", tc.wantErr, tc.wantKey)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) || !strings.Contains(err.Error(), tc.wantKey) {
+				t.Errorf("auditGateSyslistMaps() error = %q, want it to contain %q and name key %s", err.Error(), tc.wantErr, tc.wantKey)
+			}
+		})
+	}
+}
+
 // auditGateSyslistMaps parses src, the content of $GOROOT's
 // internal/syslist/syslist.go at syslistPath, and returns the string-key sets
 // of its KnownOS and KnownArch map variables. It fails when either map is not
-// found or is not a map literal with string literal keys, so a Go release that
-// moves or reshapes the table fails the test rather than passing it silently.
+// found or is not a map literal with string literal keys and the identifier
+// true as every value, so a Go release that moves or reshapes the table fails
+// the test rather than passing it silently.
 func auditGateSyslistMaps(syslistPath string, src []byte) (knownOS, knownArch map[string]bool, err error) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, syslistPath, src, parser.SkipObjectResolution)
@@ -536,6 +615,10 @@ func auditGateSyslistMaps(syslistPath string, src []byte) (knownOS, knownArch ma
 					value, err := strconv.Unquote(key.Value)
 					if err != nil {
 						return nil, nil, fmt.Errorf("%s: %s key %s: %w", syslistPath, name.Name, key.Value, err)
+					}
+					ident, ok := kv.Value.(*ast.Ident)
+					if !ok || ident.Name != "true" {
+						return nil, nil, fmt.Errorf("%s: %s key %q has a value that is not the identifier true: the map literal must hold only true entries", syslistPath, name.Name, value)
 					}
 					values[value] = true
 				}

@@ -419,8 +419,12 @@ const (
 	// CGO_ENABLED=0 is an env assignment on the command, beside GOFLAGS and
 	// GOPROXY, so the gate is installed root-owned with no host C library or cgo
 	// code linked into it (issue #1063, ADR 0040).
-	auditGateBuild           = "          CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate\n"
-	auditGateBuildWithoutCGO = "          GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate\n"
+	auditGateBuild             = "          CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate\n"
+	auditGateBuildWithoutCGO   = "          GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate\n"
+	auditGateBuildWithCGO      = "          CGO_ENABLED=1 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate\n"
+	auditGateBuildSecondCGO    = "          CGO_ENABLED=0 CGO_ENABLED=1 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate\n"
+	auditGateBuildCGOEnabled01 = "          CGO_ENABLED=01 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate\n"
+	auditGateBuildExtraAssign  = "          CGO_ENABLED=0 CC=gcc GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o \"${RUNNER_TEMP}/audit-gate\" ./ci/auditgate\n"
 	// auditWrapperInstall is the model job's installation of the wrapper, root-owned
 	// with mode 0555 beside the /srv/audit/tools directory its other tools live in
 	// (finding M1 of issue #614's review): the anchor of the cases that install a
@@ -3587,6 +3591,30 @@ func TestAuditWorkflow(t *testing.T) {
 		{
 			name:     "the audit-gate build without CGO_ENABLED=0",
 			workflow: mutate(t, acceptedWorkflow, auditGateBuild, auditGateBuildWithoutCGO),
+			wantIn:   "CGO_ENABLED",
+		},
+		{
+			name:     "the audit-gate build with a second CGO_ENABLED=1 after CGO_ENABLED=0",
+			workflow: mutate(t, acceptedWorkflow, auditGateBuild, auditGateBuildSecondCGO),
+			wantIn:   "CGO_ENABLED",
+		},
+		{
+			name:     "the audit-gate build with CGO_ENABLED=1",
+			workflow: mutate(t, acceptedWorkflow, auditGateBuild, auditGateBuildWithCGO),
+			wantIn:   "CGO_ENABLED",
+		},
+		{
+			name:     "the audit-gate build with CGO_ENABLED=01",
+			workflow: mutate(t, acceptedWorkflow, auditGateBuild, auditGateBuildCGOEnabled01),
+			wantIn:   "CGO_ENABLED",
+		},
+		// The accepted shape is exactly CGO_ENABLED=0 GOFLAGS=-mod=readonly
+		// GOPROXY=off go build ... (issue #1063); the existing offline check
+		// pins GOFLAGS and GOPROXY, so the message expectation here stays
+		// CGO_ENABLED.
+		{
+			name:     "the audit-gate build with an unexpected extra assignment between CGO_ENABLED=0 and go build",
+			workflow: mutate(t, acceptedWorkflow, auditGateBuild, auditGateBuildExtraAssign),
 			wantIn:   "CGO_ENABLED",
 		},
 

@@ -23,6 +23,22 @@ func refused() {
 
 	f := os.Stdin
 	_, _ = f.Write(nil) // want "audit-gate-os-file: "
+
+	mv := os.Stdin.Close // want "audit-gate-os-file: "
+	_ = mv
+	_ = (*os.File).Close // want "audit-gate-os-file: "
+}
+
+// knownGaps documents two spellings the group audit-gate-os-file does not
+// refuse: a promoted method through an embedded *os.File, and an interface
+// call through io.Closer. The syntactic check (test/lint/auditgateos_test.go),
+// and not this forbidigo group, is what covers them (issue #1063).
+func knownGaps() {
+	type wrapper struct{ *os.File }
+	_ = wrapper{os.Stdin}.Close()
+
+	var c io.Closer = os.Stdin
+	_ = c.Close()
 }
 
 // allowed uses only the os names the gate may use, none of them an *os.File
