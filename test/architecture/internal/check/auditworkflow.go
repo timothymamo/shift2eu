@@ -2912,6 +2912,7 @@ func AuditWorkflow(src []byte) []string {
 	a.lineRules()
 	a.containerStarts()
 	a.gateBuilds()
+	a.runScalars()
 
 	if err != nil {
 		r.fail("read the audit workflow: %v", err)
@@ -3060,6 +3061,62 @@ func (a *auditReader) gateBuilds() {
 	if got := strings.TrimRight(strings.TrimLeft(a.r.raw[num-1], " \t"), " \t"); got != auditGateBuildExact {
 		a.r.fail("line %d: %q builds the audit gate (audit-gate), want exactly %q (issue #1063, ADR 0040)", num, got, auditGateBuildExact)
 	}
+}
+
+// auditRunKey matches a run: key on its raw line, a step's dash and any
+// indentation before it, and captures its value.
+var auditRunKey = mustCompile(`^[ \t]*(?:-[ \t]+)?run:(?:[ \t]+(.*))?$`)
+
+// runScalars holds every run: key of the workflow to a scalar that keeps its
+// lines as written (issue #1067 part 3, ADR 0040): the line rules read raw
+// lines, and a folded block (>, >-, >+) joins its lines, while a quoted scalar
+// that does not close on its own line spans several, so either could split a
+// command, a second gate build among them, across lines no rule reads as one.
+// A literal block (|, |-) and a single-line plain or quoted scalar stay
+// allowed.
+func (a *auditReader) runScalars() {
+	for i, line := range a.r.raw {
+		m := auditRunKey.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+
+		value := strings.TrimRight(m[1], " \t")
+
+		switch {
+		case strings.HasPrefix(value, ">"):
+			indicator, _, _ := strings.Cut(value, " ")
+			a.r.fail("line %d: %q is a folded run: scalar (%s), which joins its lines so the line checks cannot see its commands as written; want a literal block (|) (issue #1067)",
+				i+1, strings.TrimSpace(line), indicator)
+		case strings.HasPrefix(value, `"`) || strings.HasPrefix(value, "'"):
+			if !quotedScalarCloses(value) {
+				a.r.fail("line %d: %q is a quoted run: scalar that does not close on its line, which spans lines the line checks read one by one; want a literal block (|) (issue #1067)",
+					i+1, strings.TrimSpace(line))
+			}
+		}
+	}
+}
+
+// quotedScalarCloses reports whether value, a YAML scalar that opens with a
+// double or single quote, closes on the same line: a double-quoted one at an
+// unescaped ", a single-quoted one at a single quote that is not doubled (two
+// single quotes stand for one).
+func quotedScalarCloses(value string) bool {
+	quote := value[0]
+
+	for i := 1; i < len(value); i++ {
+		switch {
+		case quote == '"' && value[i] == '\\':
+			i++
+		case value[i] != quote:
+		case quote == '\'' && i+1 < len(value) && value[i+1] == '\'':
+			i++
+		default:
+			return true
+		}
+	}
+
+	return false
 }
 
 // auditGateBuildLine reports whether line runs go build for the audit gate: an
