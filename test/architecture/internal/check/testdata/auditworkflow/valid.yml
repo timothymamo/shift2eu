@@ -1509,17 +1509,17 @@ jobs:
         timeout-minutes: 20
         env:
           # renovate: datasource=deb depName=bubblewrap
-          BUBBLEWRAP_VERSION: 0.9.0-1
+          BUBBLEWRAP_VERSION: 0.9.0-1ubuntu0.3
           # SHA-256 of the .deb the Ubuntu 24.04 archive serves for that version:
           # the archive carries no signature this step could check instead.
-          BUBBLEWRAP_DEB_SHA256: "1111111111111111111111111111111111111111111111111111111111111111"
+          BUBBLEWRAP_DEB_SHA256: "2461f1beee9cb04c8942739fe1a2b37e7b7c2a3d518f0779dc75f9245baa3094"
           # renovate: datasource=deb depName=socat
-          SOCAT_VERSION: 1.8.0.0-4
-          SOCAT_DEB_SHA256: "2222222222222222222222222222222222222222222222222222222222222222"
+          SOCAT_VERSION: 1.8.0.0-4ubuntu0.1
+          SOCAT_DEB_SHA256: "46e854289b6b1c97e28be5d9293bea61e8633d00d6a65d9513f019c7232696fe"
           # renovate: datasource=github-releases depName=FiloSottile/age
-          AGE_VERSION: v1.3.1
-          # renovate: datasource=github-release-attachments depName=FiloSottile/age digestVersion=v1.3.1
-          AGE_SHA256: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+          AGE_VERSION: v1.4.0
+          # renovate: datasource=github-release-attachments depName=FiloSottile/age digestVersion=v1.4.0
+          AGE_SHA256: "63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd"
           # The CLI's version and integrity come from the one pin file, read into
           # the outputs of the step above, never written here (ADR 0040).
           CLAUDE_CODE_PIN_VERSION: ${{ steps.claude-code-pin.outputs.version }}

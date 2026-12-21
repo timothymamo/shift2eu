@@ -2708,9 +2708,15 @@ func auditCommandsAfterSudo(line string) []string {
 			}
 
 			if strings.HasPrefix(word, "-") && word != "-" {
-				if slices.Contains([]string{"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-T", "-U", "-R"}, word) ||
-					(len(word) > 2 && strings.ContainsRune("ugCDhprtTUR", rune(word[len(word)-1]))) {
-					skipNext = true
+				letters := word[1:]
+				for j := 0; j < len(letters); j++ {
+					if strings.ContainsRune("ugCDhprtTUR", rune(letters[j])) {
+						if j == len(letters)-1 {
+							skipNext = true
+						}
+
+						break
+					}
 				}
 
 				continue
@@ -2791,6 +2797,7 @@ func TestAuditCommandsAfterSudo(t *testing.T) {
 		{name: "a command under sudo", line: "/usr/bin/sudo /usr/bin/install -d /x", want: []string{"/usr/bin/install"}},
 		{name: "a sudo option before its command", line: "/usr/bin/sudo -n /usr/bin/true", want: []string{"/usr/bin/true"}},
 		{name: "a sudo option taking a value", line: "/usr/bin/sudo -u root /usr/bin/true", want: []string{"/usr/bin/true"}},
+		{name: "a short sudo option with its value attached", line: "/usr/bin/sudo -uroot true", want: []string{"true"}},
 		{name: "a long sudo option taking a value", line: "/usr/bin/sudo --user root /usr/bin/true", want: []string{"/usr/bin/true"}},
 		{name: "two sudo options taking values", line: "/usr/bin/sudo -u root -g root /usr/bin/true", want: []string{"/usr/bin/true"}},
 		{name: "a command after a separator", line: "/usr/bin/sudo -u root /usr/bin/true; /usr/bin/false", want: []string{"/usr/bin/true"}},

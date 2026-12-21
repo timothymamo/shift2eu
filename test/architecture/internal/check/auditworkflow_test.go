@@ -8638,6 +8638,17 @@ func auditModulesStepWithEnv(t *testing.T, acceptedWorkflow, env string) string 
 	return mutate(t, acceptedWorkflow, head+script+next, head+"        env:\n"+env+script+next)
 }
 
+// auditInstallStepWithEnv returns the accepted workflow with the model job's
+// Install the pinned tools step given an extra env: entry ahead of its shipped
+// ones: the shipped entries stay as they are, so a case about a new name reads
+// the step's shipped values too.
+func auditInstallStepWithEnv(t *testing.T, acceptedWorkflow, env string) string {
+	t.Helper()
+	const head = "      - name: Install the pinned tools\n        timeout-minutes: 20\n        env:\n"
+
+	return mutate(t, acceptedWorkflow, head, head+env)
+}
+
 // TestAuditWorkflowRefusesAGoRecordWithoutTheOfflinePrefix pins issue #1071
 // round 2 part B: the wrapper build step's two records of the Go it runs are
 // go commands after the module download, so each carries GOFLAGS=-mod=readonly
@@ -8961,6 +8972,32 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 		{name: "a function defined with () hiding sudo", lines: []string{`echo() { /usr/bin/sudo -n /usr/bin/env id; }`, `echo`}},
 		{name: "a function defined with a space before () hiding bash", lines: []string{`true () { /usr/bin/bash -x; }`, `true`}},
 		{name: "a function defined with the function keyword", lines: []string{`function f { true; }`}},
+		{name: "sudo -n with no command", lines: []string{`/usr/bin/sudo -n`}},
+		{name: "sudo -n with no command after a pipe", lines: []string{`echo x | /usr/bin/sudo -n`}},
+		{name: "sudo with no command", lines: []string{`/usr/bin/sudo`}},
+		{name: "go build with a brace expansion argument", lines: []string{`go build {-toolexec=sh,./x}`}},
+		{name: "go build with a brace range argument", lines: []string{`go build {a..b}`}},
+		{name: "tar with a brace expansion argument", lines: []string{`tar -xf f {-I,/bin/sh}`}},
+		{name: "gh api with a brace expansion argument", lines: []string{`gh api {-X,DELETE,x}`}},
+		{name: "printf with a brace expansion argument", lines: []string{`printf {-v,PATH,x}`}},
+		{name: "curl with a brace expansion argument", lines: []string{`curl {-K,x}`}},
+		{name: "go with an unquoted expansion after a prefix", lines: []string{`go build x${IFS}-toolexec=sh`}},
+		{name: "go with an unquoted IFS expansion at the start", lines: []string{`go build ${IFS}-toolexec=sh`}},
+		{name: "go with an unquoted lower-case expansion after a prefix", lines: []string{`x=' -toolexec=sh'; go build x$x ./x`}},
+		{name: "gh api with an unquoted expansion after a prefix", lines: []string{`gh api x${IFS}-X`}},
+		{name: "tar with an unquoted expansion after a prefix", lines: []string{`tar -xf f x${m}`}},
+		{name: "printf with an unquoted expansion after a prefix", lines: []string{`printf %s x${v}`}},
+		{name: "printf with an unquoted IFS expansion at the start", lines: []string{`printf ${IFS}-v x`}},
+		{name: "curl with an unquoted expansion after a prefix", lines: []string{`curl -o x${y} https://example.com/x`}},
+		{name: "curl with an unquoted IFS expansion at the start", lines: []string{`curl ${IFS}-K x`}},
+		{name: "curl with an argument that starts with a lower-case expansion", lines: []string{`o=-K${RUNNER_TEMP}/cfg; curl -fsSLo "${RUNNER_TEMP}/x" "https://example.com/x" "${o}"`}},
+		{name: "git in the modules step with an alias override", lines: []string{`/usr/bin/git -c alias.x='!python3' x`}},
+		{name: "an assignment default in a braced expansion of GOFLAGS", lines: []string{`echo "${GOFLAGS:=-toolexec=sh}"`}},
+		{name: "an assignment in a braced expansion of TAR_OPTIONS", lines: []string{`: "${TAR_OPTIONS=--to-command=sh}"`}},
+		{name: "an assignment in a braced expansion of TAR_OPTIONS with echo", lines: []string{`echo "${TAR_OPTIONS=--to-command=sh}"`}},
+		{name: "an assignment default in a braced expansion of a lower-case name", lines: []string{`echo "${v:=x}"`}},
+		{name: "a required-value expansion of GOFLAGS", lines: []string{`echo "${GOFLAGS:?-toolexec=sh}"`}},
+		{name: "a required-value expansion of a lower-case name", lines: []string{`echo "${v?x}"`}},
 	}
 
 	for _, tc := range refused {
@@ -8992,6 +9029,78 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 
 			auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(doc)), []string{"allow list"},
 				"a GNU coreutils step line "+strings.Join(tc.lines, " / "))
+		})
+	}
+
+	const shippedCoreutilsLoop = "          for tool in base64 cat cut head od sha256sum sort tail tr uniq wc; do\n" +
+		"            \"/usr/bin/${tool}\" --version | /usr/bin/grep -q 'GNU coreutils'\n"
+
+	refusedCoreutilsLoops := []struct {
+		name string
+		old  string
+		new  string
+	}{
+		{
+			name: "the shipped coreutils loop over sh with a -c body",
+			old:  shippedCoreutilsLoop,
+			new: "          for tool in sh; do\n" +
+				"            \"/usr/bin/${tool}\" -c 'at now' | /usr/bin/grep -q 'GNU coreutils'\n",
+		},
+		{
+			name: "the shipped coreutils loop with a -c body",
+			old:  shippedCoreutilsLoop,
+			new: "          for tool in base64 cat cut head od sha256sum sort tail tr uniq wc; do\n" +
+				"            \"/usr/bin/${tool}\" -c x\n" +
+				"            \"/usr/bin/${tool}\" --version | /usr/bin/grep -q 'GNU coreutils'\n",
+		},
+	}
+
+	for _, tc := range refusedCoreutilsLoops {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			doc := mutate(t, acceptedWorkflow, tc.old, tc.new)
+
+			auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(doc)), []string{"allow list"},
+				"a GNU coreutils loop "+tc.name)
+		})
+	}
+
+	refusedModelEnv := []struct {
+		name string
+		doc  string
+		want []string
+	}{
+		{
+			name: "GOFLAGS in the modules step",
+			doc:  auditModulesStepWithEnv(t, acceptedWorkflow, "          GOFLAGS: -toolexec=sh\n"),
+			want: []string{"in its env:", "GOFLAGS"},
+		},
+		{
+			name: "TAR_OPTIONS in Install the pinned tools",
+			doc:  auditInstallStepWithEnv(t, acceptedWorkflow, "          TAR_OPTIONS: --to-command=sh\n"),
+			want: []string{"in its env:", "TAR_OPTIONS"},
+		},
+		{
+			name: "PATH in the modules step",
+			doc:  auditModulesStepWithEnv(t, acceptedWorkflow, "          PATH: /tmp\n"),
+			want: []string{"in its env:", "PATH"},
+		},
+		{
+			name: "BUBBLEWRAP_VERSION with a changed value",
+			doc: mutate(t, acceptedWorkflow,
+				"          BUBBLEWRAP_VERSION: 0.9.0-1ubuntu0.3\n",
+				"          BUBBLEWRAP_VERSION: 0.9.0-2\n"),
+			want: []string{"in its env:", "BUBBLEWRAP_VERSION"},
+		},
+	}
+
+	for _, tc := range refusedModelEnv {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(tc.doc)), tc.want,
+				"a model job step setting an env variable outside its allow list: "+tc.name)
 		})
 	}
 
