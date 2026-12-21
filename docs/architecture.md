@@ -266,12 +266,23 @@ Arrows are imports. They point inwards only:
   literal block's body, which they skip, the key must be exactly `run: |`, the form `yamlread.LiteralBlock`
   reads; a folded scalar, a `|-` or `|+` block, a single-line scalar and a quoted scalar are refused, so no
   command can be split across lines or hidden from the line checks (issue #1067). The two greps call
-  `/usr/bin/grep` by its path, never a `grep` found through PATH; every model-job line that names
-  `/srv/audit/bin` must be one of that step's four lines (the directory, the two installs, the `chmod`) or
-  the hardening step's `owners=`/`want=` stat, so no other step installs, copies or moves over the wrapper
-  or the gate; and the model job names `$GITHUB_ENV` on no line (issue #1067). The job's `go` still comes
-  from the runner-writable hosted tool cache or a `GOTOOLCHAIN` download, so a fake `go` planted by an
-  earlier step escapes these line checks: a follow-up.
+  `/usr/bin/grep` by its path, never a `grep` found through PATH. The guarantee that no later step
+  replaces the wrapper or the gate is a run-time digest: that step (`id: wrapper`) records the SHA-256 of
+  the two installed binaries as its output `bin-sha256`, and the hardening step reads it as
+  `AUDIT_BIN_SHA256` and, after the runner's sudo rule is gone, fails (`set -euo pipefail`) unless it is
+  64 characters long and equals a fresh digest of the same two files; both steps' scripts, the build
+  step's `id:` and the hardening step's `env:` are pinned exactly (issue #1067). As defence in depth,
+  every model-job line that names `/srv/audit/bin` must be, in that step, one of its five lines (the
+  directory, the two installs, the `chmod`, the digest's record) or, in the hardening step, its
+  `owners=`/`want=` stat or its digest comparison; the check reads a substring, so a path the line does
+  not spell whole passes it, which the digest covers. The model job names on no line `$GITHUB_ENV`,
+  `_runner_file_commands`, `ACTIONS_ALLOW_UNSECURE_COMMANDS` (an `env:` key included), `::set-env`,
+  `::add-path` or `${!` (issue #1067). Follow-ups: the job's commands found through `PATH` (`go`, from
+  the runner-writable hosted tool cache or a `GOTOOLCHAIN` download; `sudo`, `install`, `chmod` and `id`
+  in the build step; the bare `grep` of "Read the Claude Code pin" and "Decrypt the checks' results")
+  come from a `PATH` with directories the runner's user can write, so a program planted there by an
+  earlier step escapes these line checks; and `/srv/audit/tools` has the same spelling gaps as the
+  line check of `/srv/audit/bin`, which a digest check like this one would close.
   `ci/auditpublish/internal/publish` is the scheduled audit's model-free publish core (PRD #175, ADR 0040,
   "The publish program's core"): it validates the model's result fail-closed, places each finding public
   or private, fingerprints it, escapes every model-written text, renders the report and the fixed

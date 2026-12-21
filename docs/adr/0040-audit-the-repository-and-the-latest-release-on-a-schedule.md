@@ -6804,17 +6804,41 @@ permission rules can say "every command but the wrapper".
   absolute path, root-owned on the hosted image, and a bare `grep` there is refused, naming
   `/usr/bin/grep`: no PATH lookup stands another program in for them. The step carries no pinned `PATH`
   of its own, which would name the image's Go patch directory and break at an image bump, while that
-  directory is in the runner-writable tool cache anyway. Two ways around the pin outside the step are
-  closed as well. Every line of the model job that names `/srv/audit/bin` is held to an allow list, as
-  `/srv/audit/tools` is: the step's `sudo install -d -o root -g root -m 0755 /srv/audit/bin`, its two
-  installs `sudo install -o root -g root -m 0555 "${RUNNER_TEMP}/audit-exec" /srv/audit/bin/audit-exec`
-  and `... "${RUNNER_TEMP}/audit-gate" /srv/audit/bin/audit-gate`, its `sudo chmod 0555 /srv/audit/bin`,
-  and the hardening step's `owners=` stat and `want=` list; an install, `cp` or `mv` over the wrapper or
-  the gate in any other step is refused, whatever its verb. And the model job names `$GITHUB_ENV` on no
-  line, as it names no `$GITHUB_PATH`: a `PATH`, `GOENV` or `GOFLAGS` appended to it would reach the
-  build step and every later one. *Follow-up:* the model job's `go` still comes from the hosted image's
-  tool cache, which the runner's user can write, or from a `GOTOOLCHAIN` download, so a fake `go` planted
-  by an earlier step of the job is not caught by these line checks; pinning it is left to a follow-up.
+  directory is in the runner-writable tool cache anyway. A later step replacing the wrapper or the gate
+  is closed at run time, not by reading lines: the build step (`id: wrapper`) ends with
+  `echo "bin-sha256=$(/usr/bin/sha256sum /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)" >> "${GITHUB_OUTPUT}"`,
+  after every install, and the hardening step ("Stop Docker and remove the runner user's sudo rule")
+  reads that output as `AUDIT_BIN_SHA256` (its one `env:` name, `${{ steps.wrapper.outputs.bin-sha256 }}`
+  exactly) and, right after it refuses a `sudo` that still works, runs `[ "${#AUDIT_BIN_SHA256}" -eq 64 ]`
+  and the same digest compared with it. Its script starts with `set -euo pipefail`, so either failing
+  `[` fails the step before the model session. A later step cannot change an earlier step's outputs, and
+  once the runner's sudo rule is gone nothing can change the root-owned files, so what runs as the
+  wrapper and the gate is what the pinned build installed, however a line in between spelt the
+  directory. That digest is the guarantee; `test/architecture` pins both steps' whole scripts line by
+  line, the hardening step's `env:` exactly and the build step's `id:`, so the record can be neither
+  moved before an install nor dropped, and the comparison neither moved before the sudo removal, dropped,
+  nor preceded by a line (a function shadowing a command) the pin does not hold. Every line of the model
+  job that names `/srv/audit/bin` is still held to an allow list, now scoped by step, as defence in depth:
+  in the build step its `sudo install -d -o root -g root -m 0755 /srv/audit/bin`, its two installs
+  `sudo install -o root -g root -m 0555 "${RUNNER_TEMP}/audit-exec" /srv/audit/bin/audit-exec` and
+  `... "${RUNNER_TEMP}/audit-gate" /srv/audit/bin/audit-gate`, its `sudo chmod 0555 /srv/audit/bin` and
+  the digest's record; in the hardening step its `owners=` stat, `want=` list and digest comparison; the
+  same lines in any other step are refused. It reads a substring, so it holds only lines that spell the
+  path whole: a path built in pieces, held in a variable or reached by a `cd` passes it, which is why it
+  is not the guarantee (an earlier wording of this amendment said it held the path "whatever its verb";
+  read that as "whatever its verb, when the line spells the path"). The model job names `$GITHUB_ENV` on
+  no line, as it names no `$GITHUB_PATH`: a `PATH`, `GOENV` or `GOFLAGS` appended to it would reach the
+  build step and every later one; nor does it name the other ways to set a later step's environment,
+  `_runner_file_commands`, `ACTIONS_ALLOW_UNSECURE_COMMANDS` (on a script line or as an `env:` key),
+  `::set-env` and `::add-path`, or bash's indirect expansion `${!`. *Follow-ups:* (a) the model job's
+  commands found through `PATH` come from a `PATH` with directories the runner's user can write: its `go`
+  (the hosted image's tool cache, or a `GOTOOLCHAIN` download), and in the build step `sudo`, `install`,
+  `chmod` and `id`, and the bare `grep` of "Read the Claude Code pin" and "Decrypt the checks' results",
+  so a program planted there by an earlier step is not caught by the line checks (the digest still
+  catches a wrapper or gate other than the one installed, not a build of other code by a fake `go`);
+  (b) `/srv/audit/tools` has the same spelling gaps as `/srv/audit/bin` had: its allow list reads
+  substrings, and a digest recorded at install and compared after the sudo removal, like this one, would
+  close them.
   The "No hooks" item of "How Claude Code runs in the model job" and its "nothing of the file runs a
   program" read as superseded for this one hook, and so does "Decision (#614): accept the class".
 - **G7. `onFailure` `block` is required.** A hook that fails to start, exits with another code or times

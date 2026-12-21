@@ -911,6 +911,46 @@ var (
 		`sudo install -o root -g root -m 0555 "${RUNNER_TEMP}/auditpublish" /srv/audit/tools/auditpublish`,
 		`sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0755 /srv/audit/work /srv/audit/work/tmp /srv/audit/cwd-preflight /srv/audit/cwd-audit /srv/audit/state`,
 		`sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 /srv/audit/state/home /srv/audit/state/tmp /srv/audit/state/bin /srv/audit/state/out`,
+		auditBinDigestRecord,
+	}
+	// hardeningScript is the hardening step's whole script, line by line (issue
+	// #1067, ADR 0040): it compares a fresh digest of the installed wrapper and
+	// gate with the one the wrapper build step recorded, after the runner
+	// user's sudo rule is gone, so no line may sit before that comparison (a
+	// function shadowing a command it runs, a set +e) and the comparison can be
+	// neither moved before the removal nor dropped. set -euo pipefail, its
+	// first line, makes a failing [ fail the step.
+	hardeningScript = []string{
+		`set -euo pipefail`,
+		`rc=0`,
+		`sudo systemctl stop docker.service docker.socket || rc=$?`,
+		`sudo systemctl disable docker.service docker.socket || rc=$?`,
+		`sudo rm -f /var/run/docker.sock || rc=$?`,
+		`owners="$(stat -c '%U:%G %a %n' /srv /srv/audit /srv/audit/bin /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate /srv/audit/checks /srv/audit/tools /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish)"`,
+		`want="$(printf '%s\n' 'root:root 755 /srv' 'root:root 755 /srv/audit' 'root:root 555 /srv/audit/bin' 'root:root 555 /srv/audit/bin/audit-exec' 'root:root 555 /srv/audit/bin/audit-gate' 'root:root 555 /srv/audit/checks' 'root:root 555 /srv/audit/tools' 'root:root 555 /srv/audit/tools/age' 'root:root 555 /srv/audit/tools/auditrun' 'root:root 555 /srv/audit/tools/auditpublish')"`,
+		`if [ "${owners}" != "${want}" ]; then`,
+		`  echo "::error title=Audit model::the audit directory's owners or modes are not as laid out: see runbook step 10"`,
+		`  exit 1`,
+		`fi`,
+		`sudo rm -f /etc/sudoers.d/runner || rc=$?`,
+		`if [ "${rc}" -ne 0 ]; then`,
+		`  echo "::error title=Audit model::the runner could not be hardened: see runbook step 10"`,
+		`  exit 1`,
+		`fi`,
+		`if sudo -n true 2> /dev/null; then`,
+		`  echo "::error title=Audit model::sudo still works: see runbook step 10"`,
+		`  exit 1`,
+		`fi`,
+		auditBinDigestLength,
+		auditBinDigestCompare,
+		`if [ -e /var/run/docker.sock ]; then`,
+		`  echo "::error title=Audit model::the Docker socket is still there: see runbook step 10"`,
+		`  exit 1`,
+		`fi`,
+		`if systemctl is-active --quiet docker.service docker.socket; then`,
+		`  echo "::error title=Audit model::Docker is still running: see runbook step 10"`,
+		`  exit 1`,
+		`fi`,
 	}
 	// supplyChainScript is row 15's whole script, line by line (review round
 	// 2, D'): the secrets reader's token is in the step's environment, so no
@@ -2561,7 +2601,10 @@ var auditJobs = []auditJob{
 			},
 			{name: "Check the GNU coreutils", runs: []auditCommand{command(`GNU coreutils`, "a check for GNU coreutils")}},
 			{
-				name: "Build and install the audit's command wrapper",
+				name: auditWrapperStep,
+				// The hardening step reads its output bin-sha256 by this id
+				// (issue #1067).
+				id: "wrapper",
 				runs: []auditCommand{
 					command(`go build -trimpath .*\./ci/auditexec`, "go build -trimpath ./ci/auditexec"),
 					command(`install -o root -g root -m 0555 .*/srv/audit/bin/audit-exec`, "install -o root -g root -m 0555 ... /srv/audit/bin/audit-exec"),
@@ -2644,8 +2687,12 @@ var auditJobs = []auditJob{
 				},
 			},
 			{
-				name:    "Stop Docker and remove the runner user's sudo rule",
-				refuses: immutableUndone,
+				name: auditHardeningStep,
+				// The digest the wrapper build step recorded, read from no
+				// other output, and no other env: name (issue #1067).
+				env:      []auditRead{{key: "AUDIT_BIN_SHA256", value: "${{ steps.wrapper.outputs.bin-sha256 }}"}},
+				envNames: []string{"AUDIT_BIN_SHA256"},
+				refuses:  immutableUndone,
 				runs: append([]auditCommand{
 					command(`systemctl stop docker`, "systemctl stop docker"),
 					command(`rm -f /etc/sudoers\.d/runner`, "rm -f /etc/sudoers.d/runner"),
@@ -2658,6 +2705,10 @@ var auditJobs = []auditJob{
 				// comes after them, and the refusals of the socket and of the
 				// daemon ask only once the removals are done.
 				order: append(append([]auditCommand{}, hardeningCommands...), hardeningError, hardeningSocketCheck, hardeningActiveCheck),
+				// The whole script, line by line (issue #1067): the run-time
+				// digest comparison sits right after the sudo refusal, with no
+				// line before it the pin does not hold.
+				script: hardeningScript,
 			},
 			{
 				name:     "Run the audit in Claude Code's sandbox",
@@ -2984,6 +3035,8 @@ func (a *auditReader) lineRules() {
 	model := a.jobLines("model")
 	checks := a.jobLines("checks")
 	fetch := a.stepLines("model", auditFetchStep)
+	wrapper := a.stepLines("model", auditWrapperStep)
+	hardening := a.stepLines("model", auditHardeningStep)
 	inDocker := false
 
 	for i, line := range a.r.raw {
@@ -3014,7 +3067,7 @@ func (a *auditReader) lineRules() {
 				a.r.fail("line %d: the model job runs %s (%q): it runs no check, no container and no release code, which are the checks job's (ADR 0040)", num, m[1], trimmed)
 			}
 
-			a.modelToolRules(num, line, trimmed, fetch[num])
+			a.modelToolRules(num, line, trimmed, auditModelLineSteps{fetch: fetch[num], wrapper: wrapper[num], hardening: hardening[num]})
 
 			// The model job runs no container at all; its own rule refuses one.
 			inDocker = false
@@ -3227,7 +3280,7 @@ func runScalarRefusal(line, value string) string {
 	case (strings.HasPrefix(value, `"`) || strings.HasPrefix(value, "'")) && !quotedScalarCloses(value):
 		return fmt.Sprintf("%q is a quoted run: scalar that does not close on its line, which spans lines the line checks read one by one; want a literal block (|) (issue #1067)", line)
 	default:
-		return fmt.Sprintf("%q is a run: key whose value is %q, not a literal block with clip chomping: only that keeps its lines as written for the line checks; want a literal block (|) (issue #1067)", line, value)
+		return fmt.Sprintf("%q is a run: key whose value is %q, which is not exactly |: the line checks read only run: | as written, with nothing after the indicator; want a literal block (|), exactly run: | (issue #1067)", line, value)
 	}
 }
 
@@ -3637,8 +3690,8 @@ var auditInstallLine = mustCompile(`^(?:sudo\s+)?install\s`)
 // punctuation (shellWords), so a tool after a ;, in a $(...), between
 // backticks or as an assignment's value is a word like any other. Only the
 // directory's creation and the three installs write into /srv/audit/tools.
-// inFetch is a line of the fetch step, the one step that may run git.
-func (a *auditReader) modelToolRules(num int, line, trimmed string, inFetch bool) {
+// in says which of the steps the rules scope hold the line.
+func (a *auditReader) modelToolRules(num int, line, trimmed string, in auditModelLineSteps) {
 	if strings.Contains(line, "GITHUB_PATH") {
 		a.r.fail("line %d: the model job names $GITHUB_PATH (%q): want no PATH entry at all, every tool run by its path in %s, so no later step, the upload's included, resolves a program the model session could plant (ADR 0040, issue #614)", num, trimmed, auditToolsDir)
 	}
@@ -3651,6 +3704,8 @@ func (a *auditReader) modelToolRules(num int, line, trimmed string, inFetch bool
 		a.r.fail("line %d: the model job names $GITHUB_ENV (%q): want no environment entry at all, which would set a PATH, GOENV or GOFLAGS for every later step of the model job, the wrapper build step's included (ADR 0040, issue #1067)", num, trimmed)
 	}
 
+	a.modelEnvChannels(num, line, trimmed)
+
 	// GIT_CONFIG_COUNT with its GIT_CONFIG_KEY_n and GIT_CONFIG_VALUE_n, and
 	// GIT_CONFIG_PARAMETERS, settle a config with no option on a git line, as
 	// a prefix, an export or a $GITHUB_ENV entry alike (round 3's audit).
@@ -3661,9 +3716,9 @@ func (a *auditReader) modelToolRules(num int, line, trimmed string, inFetch bool
 	words := shellWords(line)
 
 	a.toolsDirLine(num, trimmed)
-	a.binDirLine(num, trimmed)
+	a.binDirLine(num, trimmed, in)
 	a.modelAction(num, trimmed)
-	a.modelGit(num, trimmed, words, inFetch)
+	a.modelGit(num, trimmed, words, in.fetch)
 
 	if auditInstallLine.MatchString(trimmed) && !strings.Contains(trimmed, " -d ") {
 		a.toolInstallLine(num, trimmed)
@@ -3687,6 +3742,29 @@ func (a *auditReader) modelToolRules(num int, line, trimmed string, inFetch bool
 			if word == tool || strings.HasSuffix(word, "/"+tool) {
 				a.r.fail("line %d: the model job runs %s as %q (%q): want %s, the tool installed root-owned where the model session cannot write it (ADR 0040, issue #614)", num, tool, word, trimmed, want)
 			}
+		}
+	}
+}
+
+// auditModelEnvChannels are the model job's refused channels that set a later
+// step's environment, or read a name no line spells, without naming
+// GITHUB_ENV or GITHUB_PATH (issue #1067's review), each with why: the line
+// rules read every raw line of the job, a step's env: keys included.
+var auditModelEnvChannels = []struct{ token, why string }{
+	{"_runner_file_commands", "the runner's file-command directory, which holds the files behind $GITHUB_ENV and $GITHUB_PATH"},
+	{"ACTIONS_ALLOW_UNSECURE_COMMANDS", "the switch that turns the set-env and add-path workflow commands back on, in a script or as an env: key"},
+	{"::set-env", "the workflow command that sets a later step's environment"},
+	{"::add-path", "the workflow command that adds a PATH entry for later steps"},
+	{"${!", "bash's indirect expansion, which reads a variable whose name, $GITHUB_ENV or $GITHUB_PATH among them, no line spells"},
+}
+
+// modelEnvChannels refuses a line of the model job that names one of
+// auditModelEnvChannels.
+func (a *auditReader) modelEnvChannels(num int, line, trimmed string) {
+	for _, c := range auditModelEnvChannels {
+		if strings.Contains(line, c.token) {
+			a.r.fail("line %d: the model job names %s (%q), %s: want none, so no step sets the environment or PATH of a later step of the model job, the wrapper build step's and the hardening step's included (ADR 0040, issue #1067)",
+				num, c.token, trimmed, c.why)
 		}
 	}
 }
@@ -3723,34 +3801,69 @@ func (a *auditReader) toolsDirLine(num int, trimmed string) {
 // build step alone builds and installs (issue #1067, ADR 0040).
 const auditBinDir = "/srv/audit/bin"
 
-// auditBinDirLines are the only lines of the model job that may name
-// auditBinDir besides the hardening step's stat of owners and modes
-// (auditToolsDirStat): the wrapper build step's creation of the directory,
-// its two installs and its chmod, each a line of wrapperBuildScript.
+// The run-time digest of the wrapper and the gate (issue #1067, ADR 0040):
+// the wrapper build step's last line records the digest of the two installed
+// binaries as its step output bin-sha256, and the hardening step, after the
+// runner user's sudo rule is gone, checks that the digest it reads is 64
+// characters long and equals a fresh one of the same two files. A later step
+// cannot change an earlier step's outputs, so what runs as the wrapper and the
+// gate is what the pinned build installed, however a line spells the
+// directory. Each tool is called by its absolute path.
+const (
+	auditBinDigest        = `$(/usr/bin/sha256sum ` + auditBinDir + `/audit-exec ` + auditBinDir + `/audit-gate | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)`
+	auditBinDigestRecord  = `echo "bin-sha256=` + auditBinDigest + `" >> "${GITHUB_OUTPUT}"`
+	auditBinDigestLength  = `[ "${#AUDIT_BIN_SHA256}" -eq 64 ]`
+	auditBinDigestCompare = `[ "` + auditBinDigest + `" = "${AUDIT_BIN_SHA256}" ]`
+	// auditWrapperStep and auditHardeningStep are the two steps whose lines
+	// may name auditBinDir (binDirLine).
+	auditWrapperStep   = "Build and install the audit's command wrapper"
+	auditHardeningStep = "Stop Docker and remove the runner user's sudo rule"
+)
+
+// auditBinDirLines are the only lines of the wrapper build step that may name
+// auditBinDir: the directory's creation, its two installs, its chmod and the
+// digest's record, each a line of wrapperBuildScript.
 var auditBinDirLines = []string{
 	"sudo install -d -o root -g root -m 0755 " + auditBinDir,
 	auditToolInstallPrefix + `"${RUNNER_TEMP}/audit-exec" ` + auditBinDir + "/audit-exec",
 	auditToolInstallPrefix + `"${RUNNER_TEMP}/audit-gate" ` + auditBinDir + "/audit-gate",
 	"sudo chmod 0555 " + auditBinDir,
+	auditBinDigestRecord,
+}
+
+// auditModelLineSteps says which of the model job's steps that the line
+// rules scope hold a line.
+type auditModelLineSteps struct {
+	// fetch is the fetch step, the one step that may run git.
+	fetch bool
+	// wrapper and hardening are the wrapper build step and the hardening step,
+	// the two whose lines may name auditBinDir.
+	wrapper, hardening bool
 }
 
 // binDirLine refuses a line of the model job that names auditBinDir unless it
-// is one of auditBinDirLines or the hardening step's stat and want lines
-// (issue #1067's review). As toolsDirLine does for auditToolsDir, it is an
-// allow list: an install, cp, mv, ln or tar there in any step outside the
-// pinned wrapper build step is refused, whatever its verb, so no later step
-// replaces the wrapper or the gate with a program the build never checked.
-func (a *auditReader) binDirLine(num int, trimmed string) {
-	if !strings.Contains(trimmed, auditBinDir) || slices.Contains(auditBinDirLines, trimmed) {
+// is, in the wrapper build step, one of auditBinDirLines or, in the hardening
+// step, its stat of owners and modes or its digest comparison (issue #1067's
+// review). It is defence in depth: the guarantee is the run-time digest the
+// hardening step compares (auditBinDigest), since a line can spell the
+// directory in a way no substring check reads ("/srv/audit/b"in, a variable,
+// a cd). The allow list is scoped to its two steps, so the exact install line
+// in any other step is refused.
+func (a *auditReader) binDirLine(num int, trimmed string, in auditModelLineSteps) {
+	if !strings.Contains(trimmed, auditBinDir) {
 		return
 	}
 
-	if slices.ContainsFunc(auditToolsDirStat, func(re *guardedRegexp) bool { return re.MatchString(trimmed) }) {
+	if in.wrapper && slices.Contains(auditBinDirLines, trimmed) {
 		return
 	}
 
-	a.r.fail("line %d: the model job writes into %s, or may, on a line that is none of the allowed ones that name it (%q): want only the wrapper build step's %s and the hardening step's stat of their owners and modes, so no step outside the pinned build replaces the command wrapper or the shell gate (ADR 0040, issue #1067)",
-		num, auditBinDir, trimmed, strings.Join(auditBinDirLines, "; "))
+	if in.hardening && (trimmed == auditBinDigestCompare || slices.ContainsFunc(auditToolsDirStat, func(re *guardedRegexp) bool { return re.MatchString(trimmed) })) {
+		return
+	}
+
+	a.r.fail("line %d: the model job names %s on a line that is none of the allowed ones (%q): want only the step %q's %s, and the step %q's stat of their owners and modes and its digest comparison, so no step outside the pinned build replaces the command wrapper or the shell gate (ADR 0040, issue #1067)",
+		num, auditBinDir, trimmed, auditWrapperStep, strings.Join(auditBinDirLines, "; "), auditHardeningStep)
 }
 
 // modelAction refuses a uses: line of the model job that runs any action but
