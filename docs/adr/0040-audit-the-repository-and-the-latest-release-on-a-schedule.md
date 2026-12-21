@@ -6962,3 +6962,64 @@ osv-scanner's `scan source --format json`, trivy's schema 2 and gitleaks' `--rep
 --redact`. They are to be confirmed against one run's decrypted results; a tool whose JSON changes shape
 after a version bump refuses every finding of its check until the reader follows it, which runbook step
 11 names.
+
+## Amendment: a judged finding's fingerprint leaves its rule out (issue #1067, 2026-12-21)
+
+*Problem.* The amendment of issue #1042 bound the rule of every tool's check to the tool's own id, but
+left the rule of a check the model judges a free kebab slug, and asked the model to keep an earlier
+report's name for the same weakness. It cannot: no report shows the rule (only a private advisory does),
+so each run names the weakness afresh. One unchanged `supply-chain` finding in `docs/dev-environment.md`,
+anchor empty, got three fingerprints in three v2 runs from three rules (`temporary-ruleset-bypass-unverified`,
+fp-7d08a93990d8; `temporary-bypass-actor`, fp-025489f94678; `temporary-ruleset-bypass`, fp-be16da84fc76),
+recomputed from the v2 input.
+
+*Decision.* For the judged checks, `release-integrity`, `image-pull`, `image-runtime`,
+`hostile-inventories`, `fuzzing`, `supply-chain`, `tree-review` and `agent-surface`, the rule enters the
+input as an empty field: the fingerprint is the check, the file and the anchor. The prefix stays
+`shift2eu-audit-fingerprint/v2` and the layout stays the same, so the input of every tool's check
+(`workflows`, `scorecard`, `scorecard-admin`, `dependencies`, `binary-vulnerabilities`, `image-scan`,
+`history-secrets`) is byte for byte what it was, and their fingerprints do not change. The rule is still
+validated by its shape, still bound by `CheckToolRules` where a tool binds it, and still shown in a
+private finding's advisory: it is a label, no part of the identity. `isJudgedCheck` in `vocabulary.go`
+is derived, not listed: a check id that is not one of `toolBoundChecks` (the named cases of `validRule`
+and `binds`), so a check added without a tool is judged, as `validRule`'s default slug branch already
+treats it. Two judged findings with the same check, file and anchor now share a fingerprint whatever
+their rules, and `keep` refuses the run, as it refuses any two findings with one fingerprint.
+
+*What the skill adds* (`.claude/skills/security-audit-run/SKILL.md`, Triage rules). The rule of a judged
+check is a label; the anchor alone tells two such findings in one file apart. A Markdown file's anchor is
+the GitHub slug of the nearest heading above the line (lowercase, only ASCII letters, digits, spaces,
+`-` and `_` kept, spaces as hyphens, leading hyphens dropped), so it is as deterministic as a function's
+name. A tool-derived slug that falls under a judged check (an advisory with neither alias, a
+`scorecard-<check>` outside the closed list, the `off-shape-id` placeholder) is also written as the
+anchor, so two such ids in one file stay apart now that their rules no longer split them. Two judged
+findings with the same check, file and anchor are one finding, written as one row naming each weakness:
+a run that writes both is refused, and a refused run publishes nothing.
+
+*The first run after it, once.* Every open judged finding gets a new fingerprint once: status `new`
+under its new id, and its old id `fixed`. In the report of 2026-12-21 (run 50794711800) those are
+fp-be16da84fc76 (`supply-chain`) and fp-2d16c7ddf92b (`agent-surface`); fp-932311626efa (`workflows`)
+and fp-2119abbb125a (`scorecard`) keep theirs. An open private judged finding gets one new draft
+advisory under its new keyed id. From the second run on an unchanged judged finding keeps its
+fingerprint however the model words its rule.
+
+*False positives.* The rows carry forward unchanged: the core reads them by fingerprint and reason only,
+and cannot translate them since it never sees their inputs. All five rows today (fp-ced5284f5366,
+fp-55236c7140bc, fp-7d9765147ce6, fp-912165251ea7, fp-9bc4fdf3ccc1) date from 2026-11-26 and are v1
+fingerprints, inert since the #1042 amendment; no v2 dismissal of a judged finding exists, so none is
+lost.
+
+*Trade-off.* A dismissal of a judged finding now covers every rule at its check, file and anchor: a later,
+different weakness the model judges at the same check, file and anchor is dropped with it. With an empty
+anchor that is the whole file for that check, which the #1042 amendment already accepted for one rule;
+it now holds across rules, which is why the skill's anchor rules above (a heading for Markdown, the slug
+for a tool-derived id) matter. The rejected alternative, showing the rule and anchor in the report for
+the model to copy, keeps dismissals narrow but still rests on the model's copying, changes the report's
+format, and a closed slug list would hold near-synonyms all the same.
+
+*Where it is held.* `ci/auditpublish/internal/publish`: `fingerprint.go` (`fingerprintInput`),
+`vocabulary.go` (`toolBoundChecks`, `isJudgedCheck`), their tests (`TestFingerprintJudgedChecksIgnoreRule`,
+`TestFingerprintToolBoundChecksKeepRule`, `TestFingerprintJudgedCheckKeepsFileAndAnchor`,
+`TestDuplicatePartsRefusedInOneRun`); the skill's Triage rules; `docs/security/audits/TEMPLATE.md`. The
+earlier text of this record that names the rule as part of every finding's fingerprint reads, for the
+judged checks, as superseded by this amendment.

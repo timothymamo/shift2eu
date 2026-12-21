@@ -9,7 +9,7 @@ import (
 
 // Fingerprint is a finding's identity across reports: fp- and 12 lowercase hex
 // characters, the first 6 bytes of a digest of its check, rule, file and
-// anchor.
+// anchor (no rule for a judged check, no file or anchor for a global one).
 type Fingerprint string
 
 // fingerprintPrefix versions the digest's input, so a later change of the
@@ -46,8 +46,9 @@ func (FingerprintKey) GoString() string { return "FingerprintKey(redacted)" }
 
 // PlainFingerprint returns the SHA-256 fingerprint of a public finding, and
 // the one every false-positive match compares. Its input is the finding's
-// check, rule, file and anchor (fingerprintInput); no other field counts, so
-// rewording a finding's sink, line or texts keeps its fingerprint.
+// check, rule, file and anchor (fingerprintInput, which drops the rule of a
+// judged check); no other field counts, so rewording a finding's sink, line
+// or texts keeps its fingerprint.
 func PlainFingerprint(f Finding) Fingerprint {
 	sum := sha256.Sum256(fingerprintInput(f))
 
@@ -70,18 +71,26 @@ func KeyedFingerprint(key FingerprintKey, f Finding) (Fingerprint, error) {
 	return toFingerprint(mac.Sum(nil)), nil
 }
 
-// fingerprintInput is the digest's input (ADR 0040, issue #1042): the
-// versioned prefix, then the check, the rule, the file and the anchor, each
-// after a NUL, which none of them may hold. A global check's finding is one
-// of the whole repository or release (a score, an advisory id), so its file
-// and anchor are left out: the file the model cites does not split it.
+// fingerprintInput is the digest's input (ADR 0040, issues #1042 and #1067):
+// the versioned prefix, then the check, the rule, the file and the anchor,
+// each after a NUL, which none of them may hold. A global check's finding is
+// one of the whole repository or release (a score, an advisory id), so its
+// file and anchor are left out: the file the model cites does not split it.
+// A judged check's rule is a label the model words afresh each run, so it is
+// left out as an empty field: the finding is its check, file and anchor, and
+// rewording the rule keeps its fingerprint. A tool-bound check keeps the
+// tool's rule id, its input unchanged.
 func fingerprintInput(f Finding) []byte {
-	file, anchor := f.File, f.Anchor
+	rule, file, anchor := f.Rule, f.File, f.Anchor
 	if globalChecks[f.Check] {
 		file, anchor = "", ""
 	}
 
-	return []byte(fingerprintPrefix + "\x00" + f.Check + "\x00" + f.Rule + "\x00" + file + "\x00" + anchor)
+	if isJudgedCheck(f.Check) {
+		rule = ""
+	}
+
+	return []byte(fingerprintPrefix + "\x00" + f.Check + "\x00" + rule + "\x00" + file + "\x00" + anchor)
 }
 
 func toFingerprint(digest []byte) Fingerprint {

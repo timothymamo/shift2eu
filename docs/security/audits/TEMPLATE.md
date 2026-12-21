@@ -73,7 +73,8 @@ report, "First report."
 ## False positives
 
 Every public finding dismissed as a false positive, this run's and every earlier report's. The publish
-script writes each row, with the fingerprint it computed from the finding's check, rule, file and anchor and the
+script writes each row, with the fingerprint it computed from the finding's check, rule, file and anchor (no rule for a check
+the model judges) and the
 model's one-line reason, and carries the last report's rows forward, so the newest report holds them
 all. The model never writes a fingerprint here. One row each:
 

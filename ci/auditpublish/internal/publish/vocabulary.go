@@ -60,6 +60,30 @@ var globalChecks = map[string]bool{
 	"image-scan":             true,
 }
 
+// toolBoundChecks are the checks whose rule is a tool's own id: the named
+// cases of validRule and binds. Every other check is judged by the model
+// (isJudgedCheck), its rule a free slug.
+var toolBoundChecks = map[string]bool{
+	"workflows":              true,
+	"scorecard":              true,
+	"scorecard-admin":        true,
+	"dependencies":           true,
+	"binary-vulnerabilities": true,
+	"image-scan":             true,
+	historySecretsCheck:      true,
+}
+
+// isJudgedCheck reports whether check is one the model judges, its rule a
+// label the model words afresh each run: release-integrity, image-pull,
+// image-runtime, hostile-inventories, fuzzing, supply-chain, tree-review and
+// agent-surface. Their fingerprint leaves the rule out (fingerprintInput,
+// issue #1067). It is derived from toolBoundChecks, so a check added to
+// checkNames without a tool is judged, as validRule's default slug branch
+// and binds' default already treat it.
+func isJudgedCheck(check string) bool {
+	return isCheckID(check) && !toolBoundChecks[check]
+}
+
 // scorecardChecks is the closed list of OpenSSF scorecard check names a
 // scorecard rule may carry, in scorecard's own letter case.
 var scorecardChecks = map[string]bool{

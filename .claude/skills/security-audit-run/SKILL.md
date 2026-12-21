@@ -153,9 +153,12 @@ root and with every leading dot kept (`.github/workflows/ci.yml`, `.dot-agent-de
 40 lowercase hex.
 
 **The rule and the anchor** identify a finding from run to run: the publish script computes its
-fingerprint from the check, the rule, the file and the anchor (ADR 0040, amendment of issue #1042), so
-write them the same way every run, copied from the tool's output or the file, never reworded. A rule
-outside its check's shape, or an anchor outside its shape, refuses the whole run.
+fingerprint from the check, the rule, the file and the anchor (ADR 0040, amendments of issues #1042 and
+#1067), so write them the same way every run, copied from the tool's output or the file, never reworded.
+For the checks you judge (every check of the "every other check" row) the rule is a label only: the
+fingerprint is the check, the file and the anchor, and the rule is left out of it, so the anchor alone
+tells two such findings in one file apart. A rule outside its check's shape, or an anchor outside its
+shape, refuses the whole run.
 
 | Check | Rule | Anchor |
 |---|---|---|
@@ -163,20 +166,26 @@ outside its check's shape, or an anchor outside its shape, refuses the whole run
 | `scorecard`, `scorecard-admin` | `scorecard:<Check>`, the check name exactly as scorecard's JSON writes it: one of `Binary-Artifacts`, `Branch-Protection`, `CI-Tests`, `CII-Best-Practices`, `Code-Review`, `Contributors`, `Dangerous-Workflow`, `Dependency-Update-Tool`, `Fuzzing`, `License`, `Maintained`, `Packaging`, `Pinned-Dependencies`, `SAST`, `SBOM`, `Security-Policy`, `Signed-Releases`, `Token-Permissions`, `Vulnerabilities`, `Webhooks`. One finding per scorecard check. | Empty. The fingerprint ignores the file and the anchor. |
 | `dependencies`, `binary-vulnerabilities`, `image-scan` | The advisory id: `GO-YYYY-NNNN`, else `CVE-YYYY-NNNN`, else the `GHSA-xxxx-xxxx-xxxx` id. One finding per advisory id per check, however many modules, binaries or packages it reaches. | Empty. The fingerprint ignores the file and the anchor. |
 | `history-secrets` | `gitleaks:<rule-id>`, gitleaks' own rule id (`gitleaks:generic-api-key`). | The path of the file in that commit, when it fits the anchor's shape; else empty. |
-| Every other check | A short lowercase kebab-case name of the weakness, 1 to 64 bytes of lowercase letters, digits and single hyphens (`pull-request-target`, `unbounded-read`, `path-traversal`, `g304` for gosec's G304). Keep the name an earlier report's finding used when it is the same weakness. | The smallest named unit that holds the finding, as the file writes it: a Go function or `Type.Method`, a workflow's `jobs.<job-id>`, a Makefile target, a shell function, a settings file's top-level key path (`permissions.allow`); empty when the finding concerns the file as a whole. |
+| Every other check | A short lowercase kebab-case name of the weakness, 1 to 64 bytes of lowercase letters, digits and single hyphens (`pull-request-target`, `unbounded-read`, `path-traversal`, `g304` for gosec's G304). A label: it is no part of the fingerprint, and rewording it changes nothing. | The smallest named unit that holds the finding, as the file writes it: a Go function or `Type.Method`, a workflow's `jobs.<job-id>`, a Makefile target, a shell function, a settings file's top-level key path (`permissions.allow`); in a Markdown file, the GitHub slug of the nearest heading above the line (the heading's text in lowercase, every character other than an ASCII letter, a digit, a space, `-` or `_` dropped, every space a hyphen, then any leading hyphens dropped: `## The scheduled security audit` gives `the-scheduled-security-audit`), cut to the anchor's 120 bytes, or empty above the first heading; for a tool-derived slug under these checks (below), that slug; empty when the finding concerns the file as a whole. |
 
 The anchor is empty or 1 to 120 bytes of letters, digits, `_`, `.`, `/` and `-`, starting with a letter,
 a digit or `_`: no space, no parenthesis, no colon. It is never shown in the report: it only tells two
-findings of one rule in one file apart. Two findings with the same check, rule, file and anchor (for the
-global checks above: the same check and rule) refuse the whole run: report them as one finding listing
-each line, or, when they sit in different units, give each its own anchor. The sink stays a short name
-of the call or property the input reaches; it is no part of the fingerprint.
+findings of one rule in one file apart, and for a judged check two findings in one file. Two findings
+with the same fingerprint refuse the whole run, and a refused run publishes nothing: the same check,
+rule, file and anchor for a tool's check, the same check and rule for the global checks above, and the
+same check, file and anchor for a judged check, whatever their rules. Report them as one finding (one
+row) listing each line and each weakness, or, when they sit in different units, give each its own
+anchor. The sink stays a short name of the call or property the input reaches; it is no part of the
+fingerprint.
 
 Outside the global checks, give a non-empty anchor whenever the file has any named unit that holds the
-finding (a job, a step's job, a function, a type, a Makefile target, a shell function, a top-level key).
-An empty anchor makes the fingerprint cover the whole file: once the maintainer dismisses such a finding,
-every later finding with the same check, rule and file and an empty anchor is dropped with it. Leave the
-anchor empty only when the finding concerns the file as a whole, or the file has no named unit.
+finding (a job, a step's job, a function, a type, a Makefile target, a shell function, a top-level key, a
+Markdown heading). An empty anchor makes the fingerprint cover the whole file: once the maintainer
+dismisses such a finding, every later finding with the same check, rule and file and an empty anchor is
+dropped with it, and for a judged check every later finding with the same check and file and an empty
+anchor, whatever its rule. A dismissal of a judged finding with an anchor likewise covers every later
+finding at that check, file and anchor. Leave the anchor empty only when the finding concerns the file as
+a whole, or the file has no named unit.
 
 **A tool id outside its check's shape.** When a tool reports an id the table does not accept for its
 check, never write it as the rule: it refuses the whole run. This covers image-scan's and osv-scanner's
@@ -198,8 +207,10 @@ long for it.
   the slug as the rule. The file and the anchor follow that check's row.
 - An advisory with neither alias, and a scorecard check outside the list: report it under check
   `supply-chain` with the slug as the rule; for a scorecard check, put `scorecard-` before the slug
-  (`New-Check` gives `scorecard-new-check`). The file and the anchor follow the "every other check" row.
-  If `supply-chain` did not run, the placeholder fallback below applies.
+  (`New-Check` gives `scorecard-new-check`). The file follows the "every other check" row; the anchor is
+  that rule, the same slug, since the rule of a judged check is no part of its fingerprint and the
+  anchor keeps two such ids in one file apart. If `supply-chain` did not run, the placeholder fallback
+  below applies.
 - The slug is at most 64 bytes: the part after `gitleaks:`, `zizmor:` or `actionlint:`, or the whole
   rule, `scorecard-` included, under `supply-chain`. When it is longer, keep its first 55 bytes, drop any
   hyphens at the end of what is left, and add a hyphen and the first 8 hex digits of the SHA-256 of the
@@ -220,7 +231,9 @@ long for it.
   that you mark private), never put it in `limits`: report it as a finding with a fixed rule,
   `gitleaks:off-shape-id` under `history-secrets`, `zizmor:off-shape-id` or `actionlint:off-shape-id`
   under `workflows`, and `off-shape-id` under `supply-chain`, or under `tree-review` when
-  `supply-chain` did not run. The file and the anchor follow that check's row. Name the tool, the
+  `supply-chain` did not run. The file and the anchor follow that check's row, except that under
+  `supply-chain` or `tree-review` the anchor is `off-shape-id`, so the placeholder stays apart from the
+  other findings in its file. Name the tool, the
   original id and why it got no rule only in that finding's own private fields (its description and
   evidence, which only its draft advisory carries; a `history-secrets` advisory shows the commit and
   the rule alone, so the maintainer reads the original id from gitleaks on that commit). Placeholder
