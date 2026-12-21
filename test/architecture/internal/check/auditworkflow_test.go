@@ -8965,6 +8965,8 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 		{name: "a [[ ]] greater-or-equal comparison", lines: []string{`[[ $v -ge 0 ]]`}},
 		{name: "a braced variable offset", lines: []string{`echo "${x:v}"`}},
 		{name: "a braced array subscript", lines: []string{`echo "${arr[v]}"`}},
+		{name: "an indirect expansion of a variable", lines: []string{`echo "${!v}"`}},
+		{name: "a [[ ]] -v subscript", lines: []string{`[[ -v a[0] ]]`}},
 		{name: "let", lines: []string{"let v"}},
 		{name: "an old-style arithmetic expansion", lines: []string{`echo $[v]`}},
 		{name: "an arithmetic command", lines: []string{"((v))"}},
@@ -9087,11 +9089,50 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 			want: []string{"in its env:", "PATH"},
 		},
 		{
-			name: "BUBBLEWRAP_VERSION with a changed value",
+			name: "BUBBLEWRAP_VERSION with a command separator",
 			doc: mutate(t, acceptedWorkflow,
 				"          BUBBLEWRAP_VERSION: 0.9.0-1ubuntu0.3\n",
-				"          BUBBLEWRAP_VERSION: 0.9.0-2\n"),
+				"          BUBBLEWRAP_VERSION: 0.9.0-2; sh\n"),
 			want: []string{"in its env:", "BUBBLEWRAP_VERSION"},
+		},
+		{
+			name: "BUBBLEWRAP_VERSION with a command substitution",
+			doc: mutate(t, acceptedWorkflow,
+				"          BUBBLEWRAP_VERSION: 0.9.0-1ubuntu0.3\n",
+				"          BUBBLEWRAP_VERSION: $(sh)\n"),
+			want: []string{"in its env:", "BUBBLEWRAP_VERSION"},
+		},
+		{
+			name: "BUBBLEWRAP_DEB_SHA256 with a non-hex value",
+			doc: mutate(t, acceptedWorkflow,
+				"          BUBBLEWRAP_DEB_SHA256: \"2461f1beee9cb04c8942739fe1a2b37e7b7c2a3d518f0779dc75f9245baa3094\"\n",
+				"          BUBBLEWRAP_DEB_SHA256: \"not-hex\"\n"),
+			want: []string{"in its env:", "BUBBLEWRAP_DEB_SHA256"},
+		},
+		{
+			name: "CLAUDE_CODE_PIN_VERSION with another expression",
+			doc: mutate(t, acceptedWorkflow,
+				"          CLAUDE_CODE_PIN_VERSION: ${{ steps.claude-code-pin.outputs.version }}\n"+
+					"          CLAUDE_CODE_PIN_INTEGRITY: ${{ steps.claude-code-pin.outputs.integrity }}\n",
+				"          CLAUDE_CODE_PIN_VERSION: ${{ steps.claude-code-pin.outputs.integrity }}\n"+
+					"          CLAUDE_CODE_PIN_INTEGRITY: ${{ steps.claude-code-pin.outputs.integrity }}\n"),
+			want: []string{"in its env:", "CLAUDE_CODE_PIN_VERSION"},
+		},
+		{
+			name: "CLAUDE_CODE_PIN_INTEGRITY with another expression",
+			doc: mutate(t, acceptedWorkflow,
+				"          CLAUDE_CODE_PIN_VERSION: ${{ steps.claude-code-pin.outputs.version }}\n"+
+					"          CLAUDE_CODE_PIN_INTEGRITY: ${{ steps.claude-code-pin.outputs.integrity }}\n",
+				"          CLAUDE_CODE_PIN_VERSION: ${{ steps.claude-code-pin.outputs.version }}\n"+
+					"          CLAUDE_CODE_PIN_INTEGRITY: ${{ steps.claude-code-pin.outputs.version }}\n"),
+			want: []string{"in its env:", "CLAUDE_CODE_PIN_INTEGRITY"},
+		},
+		{
+			name: "GH_TOKEN in the artifacts list step with another expression",
+			doc: mutate(t, acceptedWorkflow,
+				"      - name: List the run's artifacts and download the checks' ciphertext\n        timeout-minutes: 5\n        env:\n          GH_TOKEN: ${{ github.token }}\n",
+				"      - name: List the run's artifacts and download the checks' ciphertext\n        timeout-minutes: 5\n        env:\n          GH_TOKEN: ${{ github.sha }}\n"),
+			want: []string{"in its env:", "GH_TOKEN"},
 		},
 	}
 
@@ -9101,6 +9142,32 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 
 			auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(tc.doc)), tc.want,
 				"a model job step setting an env variable outside its allow list: "+tc.name)
+		})
+	}
+
+	acceptedModelEnv := []struct {
+		name string
+		doc  string
+	}{
+		{
+			name: "BUBBLEWRAP_VERSION with a plain bump",
+			doc: mutate(t, acceptedWorkflow,
+				"          BUBBLEWRAP_VERSION: 0.9.0-1ubuntu0.3\n",
+				"          BUBBLEWRAP_VERSION: 0.9.0-2\n"),
+		},
+		{
+			name: "BUBBLEWRAP_DEB_SHA256 with another 64-hex value",
+			doc: mutate(t, acceptedWorkflow,
+				"          BUBBLEWRAP_DEB_SHA256: \"2461f1beee9cb04c8942739fe1a2b37e7b7c2a3d518f0779dc75f9245baa3094\"\n",
+				"          BUBBLEWRAP_DEB_SHA256: \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"),
+		},
+	}
+
+	for _, tc := range acceptedModelEnv {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			requireNoNew(t, tc.doc, "a model job step env value of a safe shape: "+tc.name)
 		})
 	}
 
@@ -9121,7 +9188,6 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 		{name: "printf", lines: []string{`printf 'version=%s\n' "${version#version: }"`}},
 		{name: "a test command", lines: []string{`[ -z "${version}" ] || [ -z "${integrity}" ]`}},
 		{name: "an if block", lines: []string{`if [ -z "${version}" ]; then`, `echo "no version"`, `fi`}},
-		{name: "sudo running an absolute install", lines: []string{`/usr/bin/sudo /usr/bin/install -d -o "$(/usr/bin/id -u)" -g "$(/usr/bin/id -g)" -m 0755 /srv/audit/checkout`}},
 		{name: "an assignment with a command substitution", lines: []string{`version="$(/usr/bin/grep -E '^version: [0-9]+\.[0-9]+\.[0-9]+$' "${pin}" || true)"`}},
 		{name: "a 2>&1 redirection", lines: []string{`echo ok 2>&1`}},
 		{name: "a &> redirection", lines: []string{`echo ok &> /dev/null`}},
@@ -9180,6 +9246,40 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 			doc := mutate(t, acceptedWorkflow, tc.anchor, tc.anchor+"          "+tc.line+"\n")
 
 			requireNoNew(t, doc, "the shipped sudo line "+tc.line)
+		})
+	}
+
+	refusedSudoSteps := []struct {
+		name string
+		doc  string
+	}{
+		{
+			name: "the shipped checkout install line in Download the Go modules",
+			doc: auditModulesStepWithLines(t, acceptedWorkflow,
+				`/usr/bin/sudo /usr/bin/install -d -o "$(/usr/bin/id -u)" -g "$(/usr/bin/id -g)" -m 0755 /srv/audit/checkout`),
+		},
+		{
+			name: "the shipped dpkg line in Load the AppArmor profile for bubblewrap",
+			doc: mutate(t, acceptedWorkflow,
+				"          /usr/bin/sudo /usr/sbin/apparmor_parser -r .github/security-audit/bwrap.apparmor\n",
+				"          /usr/bin/sudo /usr/sbin/apparmor_parser -r .github/security-audit/bwrap.apparmor\n"+
+					"          /usr/bin/sudo /usr/bin/dpkg -i \"${dl}/bubblewrap.deb\" \"${dl}/socat.deb\"\n"),
+		},
+		{
+			name: "the shipped apparmor_parser line in Install the pinned tools",
+			doc: mutate(t, acceptedWorkflow,
+				"          /usr/bin/sudo /usr/bin/dpkg -i \"${dl}/bubblewrap.deb\" \"${dl}/socat.deb\"\n",
+				"          /usr/bin/sudo /usr/bin/dpkg -i \"${dl}/bubblewrap.deb\" \"${dl}/socat.deb\"\n"+
+					"          /usr/bin/sudo /usr/sbin/apparmor_parser -r .github/security-audit/bwrap.apparmor\n"),
+		},
+	}
+
+	for _, tc := range refusedSudoSteps {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(tc.doc)), []string{"allow list"},
+				"a shipped sudo line in the wrong model job step: "+tc.name)
 		})
 	}
 
