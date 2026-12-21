@@ -481,11 +481,13 @@ const (
 	// auditWrapperID is the wrapper build step's id:, the name the hardening
 	// step reads the step output bin-sha256 by (issue #1067).
 	auditWrapperID = "        id: wrapper\n"
-	// auditWrapperDigest is the wrapper build step's last script line: it
-	// records the digest of the two installed binaries in /srv/audit/bin as the
-	// step output bin-sha256, which the hardening step compares with a fresh
-	// digest after the runner user's sudo rule is gone (issue #1067).
-	auditWrapperDigest = "          echo \"bin-sha256=$(/usr/bin/sha256sum /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)\" >> \"${GITHUB_OUTPUT}\"\n"
+	// auditWrapperDigest is the wrapper build step's last two script lines: the
+	// first assigns the digest of the two installed binaries in /srv/audit/bin to
+	// a variable, so a failing sha256sum fails the step, and the second records
+	// it as the step output bin-sha256, which the hardening step compares with a
+	// fresh digest after the runner user's sudo rule is gone (issue #1067).
+	auditWrapperDigest = "          bin_sha256=\"$(/usr/bin/sha256sum /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)\"\n" +
+		"          echo \"bin-sha256=${bin_sha256}\" >> \"${GITHUB_OUTPUT}\"\n"
 	// auditGateCGOCheckOne is a check that runs go version -m but looks for
 	// CGO_ENABLED=1: it tests for the wrong build setting and is refused.
 	auditGateCGOCheckOne = "          /usr/bin/grep -qxF $'\\tbuild\\tCGO_ENABLED=1' \"${RUNNER_TEMP}/audit-gate.version\"\n"
@@ -584,12 +586,19 @@ const (
 	auditDockerSocketRemoval = "          sudo rm -f /var/run/docker.sock || rc=$?\n"
 	auditSudoRuleRemoval     = "          sudo rm -f /etc/sudoers.d/runner || rc=$?\n"
 	// auditBinDigestLength and auditBinDigestCompare are the hardening step's
-	// two checks that the two installed binaries are the ones the wrapper build
-	// step digested: the digest is 64 hex characters and a fresh digest of the
-	// same two files equals it, after the runner user's sudo rule is gone so
-	// nothing can change the root-owned files any more (issue #1067).
+	// three lines that check the two installed binaries are the ones the wrapper
+	// build step digested: the digest is 64 hex characters long, a fresh digest
+	// of the same two files is assigned first (so a failing sha256sum fails the
+	// step) and equals it, after the runner user's sudo rule is gone so nothing
+	// can change the root-owned files any more (issue #1067).
 	auditBinDigestLength  = "          [ \"${#AUDIT_BIN_SHA256}\" -eq 64 ]\n"
-	auditBinDigestCompare = "          [ \"$(/usr/bin/sha256sum /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)\" = \"${AUDIT_BIN_SHA256}\" ]\n"
+	auditBinDigestCompare = "          bin_sha256=\"$(/usr/bin/sha256sum /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)\"\n" +
+		"          [ \"${bin_sha256}\" = \"${AUDIT_BIN_SHA256}\" ]\n"
+	// auditBinDigestCompareInline is the old single-line comparison, whose
+	// failing command substitution set -e never sees inside the test's argument:
+	// the hardening step that holds it instead of the assignment and comparison
+	// is refused (issue #1067).
+	auditBinDigestCompareInline = "          [ \"$(/usr/bin/sha256sum /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)\" = \"${AUDIT_BIN_SHA256}\" ]\n"
 	// auditToolsDirOwners and auditToolsDirWant are the hardening step's stat of
 	// the audit directory's owners and modes and the list it compares them with
 	// (round L of issue #614's review): the two lines of the model job that name
@@ -4167,8 +4176,9 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 
 		// Issue #1067 part 3: a run: scalar keeps its lines as written: a
-		// literal block (| or |-) is accepted, while a folded scalar or a
-		// quoted scalar that does not close on its line is refused.
+		// literal block (|) is accepted, while a literal block stripping its
+		// final newline (|-), a folded scalar or a quoted scalar that does not
+		// close on its line is refused.
 		{
 			name: "the AppArmor step's run scalar stripping its final newline",
 			workflow: mutate(t, acceptedWorkflow, auditAppArmorStep,
@@ -8069,20 +8079,20 @@ func TestAuditWorkflow(t *testing.T) {
 			workflow: mutate(t, acceptedWorkflow, wrapperAuditPublishInstall, ""),
 			wantAll:  []string{"drops its pinned script's line", wrapperStep},
 		},
-		// The wrapper build step records the digest of the installed binaries as
-		// its last script line, after every install, as the step output
+		// The wrapper build step records the digest of the installed binaries in
+		// its last two script lines, after every install, as the step output
 		// bin-sha256 (issue #1067). A later step cannot change an earlier step's
 		// outputs, so the digest is the one the pinned build installed.
 		auditWorkflowCase{
 			name:     "the wrapper step without its bin digest output",
 			workflow: mutate(t, acceptedWorkflow, auditWrapperDigest, ""),
-			wantAll:  []string{"drops its pinned script's line", "bin-sha256=", wrapperStep},
+			wantAll:  []string{"drops its pinned script's line", "bin_sha256=", wrapperStep},
 		},
 		auditWorkflowCase{
 			name: "the wrapper step with its bin digest output before an install",
 			workflow: mutate(t, mutate(t, acceptedWorkflow, auditWrapperDigest, ""),
 				wrapperGateInstall, auditWrapperDigest+wrapperGateInstall),
-			wantAll: []string{"holds a line its pinned script does not", "bin-sha256=", wrapperStep},
+			wantAll: []string{"holds a line its pinned script does not", "bin_sha256=", wrapperStep},
 		},
 		auditWorkflowCase{
 			name:     "the wrapper step without its id",
@@ -8130,6 +8140,11 @@ func TestAuditWorkflow(t *testing.T) {
 			workflow: mutate(t, mutate(t, acceptedWorkflow, auditBinDigestCompare, ""), auditSudoRuleRemoval,
 				auditBinDigestCompare+auditSudoRuleRemoval),
 			wantAll: []string{"holds a line its pinned script does not", "sha256sum /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate", hardeningStep},
+		},
+		auditWorkflowCase{
+			name:     "the hardening step with the old single-line bin digest comparison",
+			workflow: mutate(t, acceptedWorkflow, auditBinDigestCompare, auditBinDigestCompareInline),
+			wantAll:  []string{"holds a line its pinned script does not", "sha256sum /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate", hardeningStep},
 		},
 		auditWorkflowCase{
 			name:     "the hardening step with an extra line before its bin digest length check",
