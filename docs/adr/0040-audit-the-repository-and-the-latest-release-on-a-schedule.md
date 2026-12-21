@@ -6806,12 +6806,15 @@ permission rules can say "every command but the wrapper".
   of its own, which would name the image's Go patch directory and break at an image bump, while that
   directory is in the runner-writable tool cache anyway. A later step replacing the wrapper or the gate
   is closed at run time, not by reading lines: the build step (`id: wrapper`) ends with
-  `echo "bin-sha256=$(/usr/bin/sha256sum /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)" >> "${GITHUB_OUTPUT}"`,
-  after every install, and the hardening step ("Stop Docker and remove the runner user's sudo rule")
-  reads that output as `AUDIT_BIN_SHA256` (its one `env:` name, `${{ steps.wrapper.outputs.bin-sha256 }}`
-  exactly) and, right after it refuses a `sudo` that still works, runs `[ "${#AUDIT_BIN_SHA256}" -eq 64 ]`
-  and the same digest compared with it. Its script starts with `set -euo pipefail`, so either failing
-  `[` fails the step before the model session. A later step cannot change an earlier step's outputs, and
+  `bin_sha256="$(/usr/bin/sha256sum /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)"`
+  and `echo "bin-sha256=${bin_sha256}" >> "${GITHUB_OUTPUT}"`, after every install, and the hardening
+  step ("Stop Docker and remove the runner user's sudo rule") reads that output as `AUDIT_BIN_SHA256`
+  (its one `env:` name, `${{ steps.wrapper.outputs.bin-sha256 }}` exactly) and, right after it refuses a
+  `sudo` that still works, runs `[ "${#AUDIT_BIN_SHA256}" -eq 64 ]`, assigns the same digest to
+  `bin_sha256` and runs `[ "${bin_sha256}" = "${AUDIT_BIN_SHA256}" ]`. Both scripts start with
+  `set -euo pipefail`, and both steps assign the digest before using it, so a failing `sha256sum` fails
+  the step: inside an `echo`'s or a `[`'s argument, a failing command substitution goes unseen by
+  `set -e` (the audit's finding F3). Either failing `[` fails the step before the model session. A later step cannot change an earlier step's outputs, and
   once the runner's sudo rule is gone nothing can change the root-owned files, so what runs as the
   wrapper and the gate is what the pinned build installed, however a line in between spelt the
   directory. That digest is the guarantee; `test/architecture` pins both steps' whole scripts line by
@@ -6822,7 +6825,7 @@ permission rules can say "every command but the wrapper".
   in the build step its `sudo install -d -o root -g root -m 0755 /srv/audit/bin`, its two installs
   `sudo install -o root -g root -m 0555 "${RUNNER_TEMP}/audit-exec" /srv/audit/bin/audit-exec` and
   `... "${RUNNER_TEMP}/audit-gate" /srv/audit/bin/audit-gate`, its `sudo chmod 0555 /srv/audit/bin` and
-  the digest's record; in the hardening step its `owners=` stat, `want=` list and digest comparison; the
+  the digest's assignment; in the hardening step its `owners=` stat, `want=` list and digest assignment; the
   same lines in any other step are refused. It reads a substring, so it holds only lines that spell the
   path whole: a path built in pieces, held in a variable or reached by a `cd` passes it, which is why it
   is not the guarantee (an earlier wording of this amendment said it held the path "whatever its verb";

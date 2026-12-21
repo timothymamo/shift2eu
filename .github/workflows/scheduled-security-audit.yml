@@ -1852,7 +1852,8 @@ jobs:
           sudo install -o root -g root -m 0555 "${RUNNER_TEMP}/auditpublish" /srv/audit/tools/auditpublish
           sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0755 /srv/audit/work /srv/audit/work/tmp /srv/audit/cwd-preflight /srv/audit/cwd-audit /srv/audit/state
           sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 /srv/audit/state/home /srv/audit/state/tmp /srv/audit/state/bin /srv/audit/state/out
-          echo "bin-sha256=$(/usr/bin/sha256sum /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)" >> "${GITHUB_OUTPUT}"
+          bin_sha256="$(/usr/bin/sha256sum /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)"
+          echo "bin-sha256=${bin_sha256}" >> "${GITHUB_OUTPUT}"
       # The artifact check fails closed on an extra, a duplicate, a missing or an expired artifact, and
       # writes the checked artifact's ID and SHA-256 digest to artifact.json: the download is bound to
       # exactly those, and nothing lists the run's artifacts a second time.
@@ -2396,7 +2397,8 @@ jobs:
             exit 1
           fi
           [ "${#AUDIT_BIN_SHA256}" -eq 64 ]
-          [ "$(/usr/bin/sha256sum /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)" = "${AUDIT_BIN_SHA256}" ]
+          bin_sha256="$(/usr/bin/sha256sum /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)"
+          [ "${bin_sha256}" = "${AUDIT_BIN_SHA256}" ]
           if [ -e /var/run/docker.sock ]; then
             echo "::error title=Audit model::the Docker socket is still there: see runbook step 10"
             exit 1

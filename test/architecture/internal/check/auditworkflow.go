@@ -911,6 +911,7 @@ var (
 		`sudo install -o root -g root -m 0555 "${RUNNER_TEMP}/auditpublish" /srv/audit/tools/auditpublish`,
 		`sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0755 /srv/audit/work /srv/audit/work/tmp /srv/audit/cwd-preflight /srv/audit/cwd-audit /srv/audit/state`,
 		`sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 /srv/audit/state/home /srv/audit/state/tmp /srv/audit/state/bin /srv/audit/state/out`,
+		auditBinDigestAssign,
 		auditBinDigestRecord,
 	}
 	// hardeningScript is the hardening step's whole script, line by line (issue
@@ -942,6 +943,7 @@ var (
 		`  exit 1`,
 		`fi`,
 		auditBinDigestLength,
+		auditBinDigestAssign,
 		auditBinDigestCompare,
 		`if [ -e /var/run/docker.sock ]; then`,
 		`  echo "::error title=Audit model::the Docker socket is still there: see runbook step 10"`,
@@ -3802,18 +3804,22 @@ func (a *auditReader) toolsDirLine(num int, trimmed string) {
 const auditBinDir = "/srv/audit/bin"
 
 // The run-time digest of the wrapper and the gate (issue #1067, ADR 0040):
-// the wrapper build step's last line records the digest of the two installed
-// binaries as its step output bin-sha256, and the hardening step, after the
-// runner user's sudo rule is gone, checks that the digest it reads is 64
-// characters long and equals a fresh one of the same two files. A later step
-// cannot change an earlier step's outputs, so what runs as the wrapper and the
-// gate is what the pinned build installed, however a line spells the
-// directory. Each tool is called by its absolute path.
+// the wrapper build step's last two lines assign the digest of the two
+// installed binaries to bin_sha256 and record it as the step output
+// bin-sha256, and the hardening step, after the runner user's sudo rule is
+// gone, checks that the digest it reads is 64 characters long, assigns a fresh
+// one of the same two files to bin_sha256 and checks that they are equal. The
+// digest is assigned before it is used, so a failing sha256sum fails the step
+// under set -euo pipefail: inside an echo's or a ['s argument, set -e never
+// sees it. A later step cannot change an earlier step's outputs, so what runs
+// as the wrapper and the gate is what the pinned build installed, however a
+// line spells the directory. Each tool is called by its absolute path.
 const (
 	auditBinDigest        = `$(/usr/bin/sha256sum ` + auditBinDir + `/audit-exec ` + auditBinDir + `/audit-gate | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)`
-	auditBinDigestRecord  = `echo "bin-sha256=` + auditBinDigest + `" >> "${GITHUB_OUTPUT}"`
+	auditBinDigestAssign  = `bin_sha256="` + auditBinDigest + `"`
+	auditBinDigestRecord  = `echo "bin-sha256=${bin_sha256}" >> "${GITHUB_OUTPUT}"`
 	auditBinDigestLength  = `[ "${#AUDIT_BIN_SHA256}" -eq 64 ]`
-	auditBinDigestCompare = `[ "` + auditBinDigest + `" = "${AUDIT_BIN_SHA256}" ]`
+	auditBinDigestCompare = `[ "${bin_sha256}" = "${AUDIT_BIN_SHA256}" ]`
 	// auditWrapperStep and auditHardeningStep are the two steps whose lines
 	// may name auditBinDir (binDirLine).
 	auditWrapperStep   = "Build and install the audit's command wrapper"
@@ -3822,13 +3828,13 @@ const (
 
 // auditBinDirLines are the only lines of the wrapper build step that may name
 // auditBinDir: the directory's creation, its two installs, its chmod and the
-// digest's record, each a line of wrapperBuildScript.
+// digest's assignment, each a line of wrapperBuildScript.
 var auditBinDirLines = []string{
 	"sudo install -d -o root -g root -m 0755 " + auditBinDir,
 	auditToolInstallPrefix + `"${RUNNER_TEMP}/audit-exec" ` + auditBinDir + "/audit-exec",
 	auditToolInstallPrefix + `"${RUNNER_TEMP}/audit-gate" ` + auditBinDir + "/audit-gate",
 	"sudo chmod 0555 " + auditBinDir,
-	auditBinDigestRecord,
+	auditBinDigestAssign,
 }
 
 // auditModelLineSteps says which of the model job's steps that the line
@@ -3843,7 +3849,7 @@ type auditModelLineSteps struct {
 
 // binDirLine refuses a line of the model job that names auditBinDir unless it
 // is, in the wrapper build step, one of auditBinDirLines or, in the hardening
-// step, its stat of owners and modes or its digest comparison (issue #1067's
+// step, its stat of owners and modes or its digest assignment (issue #1067's
 // review). It is defence in depth: the guarantee is the run-time digest the
 // hardening step compares (auditBinDigest), since a line can spell the
 // directory in a way no substring check reads ("/srv/audit/b"in, a variable,
@@ -3858,11 +3864,11 @@ func (a *auditReader) binDirLine(num int, trimmed string, in auditModelLineSteps
 		return
 	}
 
-	if in.hardening && (trimmed == auditBinDigestCompare || slices.ContainsFunc(auditToolsDirStat, func(re *guardedRegexp) bool { return re.MatchString(trimmed) })) {
+	if in.hardening && (trimmed == auditBinDigestAssign || slices.ContainsFunc(auditToolsDirStat, func(re *guardedRegexp) bool { return re.MatchString(trimmed) })) {
 		return
 	}
 
-	a.r.fail("line %d: the model job names %s on a line that is none of the allowed ones (%q): want only the step %q's %s, and the step %q's stat of their owners and modes and its digest comparison, so no step outside the pinned build replaces the command wrapper or the shell gate (ADR 0040, issue #1067)",
+	a.r.fail("line %d: the model job names %s on a line that is none of the allowed ones (%q): want only the step %q's %s, and the step %q's stat of their owners and modes and its digest assignment, so no step outside the pinned build replaces the command wrapper or the shell gate (ADR 0040, issue #1067)",
 		num, auditBinDir, trimmed, auditWrapperStep, strings.Join(auditBinDirLines, "; "), auditHardeningStep)
 }
 

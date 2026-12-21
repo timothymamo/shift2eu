@@ -273,8 +273,9 @@ Arrows are imports. They point inwards only:
   64 characters long and equals a fresh digest of the same two files; both steps' scripts, the build
   step's `id:` and the hardening step's `env:` are pinned exactly (issue #1067). As defence in depth,
   every model-job line that names `/srv/audit/bin` must be, in that step, one of its five lines (the
-  directory, the two installs, the `chmod`, the digest's record) or, in the hardening step, its
-  `owners=`/`want=` stat or its digest comparison; the check reads a substring, so a path the line does
+  directory, the two installs, the `chmod`, the digest's assignment) or, in the hardening step, its
+  `owners=`/`want=` stat or its digest assignment (both steps assign the digest to `bin_sha256` before
+  using it, so a failing `sha256sum` fails the step); the check reads a substring, so a path the line does
   not spell whole passes it, which the digest covers. The model job names on no line `$GITHUB_ENV`,
   `_runner_file_commands`, `ACTIONS_ALLOW_UNSECURE_COMMANDS` (an `env:` key included), `::set-env`,
   `::add-path` or `${!` (issue #1067). Follow-ups: the job's commands found through `PATH` (`go`, from
