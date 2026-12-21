@@ -6767,11 +6767,19 @@ permission rules can say "every command but the wrapper".
   call methods of the same two streams.
   *Amended (issue #1063, 2026-12-21):* the check above stays syntactic; the forbidigo group
   `audit-gate-os-file` adds the type-aware second layer. With `analyze-types`, one entry
-  (`^os\.File\.[A-Z]\w*$`, package `os`) refuses every call of an `*os.File` method in every file under
-  `ci/auditgate` and `ci/internal/shellgate`, test files included, on `os.Stdin`, `os.Stderr` or any
-  other expression that yields a file; its exclusion rule drops it everywhere else. `test/lint` pins its
-  entries and probes its scope, and also compares the check's fixed GOOS and GOARCH lists with the pinned
-  toolchain's `go tool dist list`, so a new port fails `make check` until the lists follow. The model job
+  (`^os\.File\.[A-Z]\w*$`, package `os`) refuses, in every file under `ci/auditgate` and
+  `ci/internal/shellgate`, test files included, every selector whose method resolves to `*os.File`
+  itself: a call, a method value or a method expression on any expression of static type `*os.File`,
+  `os.Stdin` and `os.Stderr` among them. It does not match a method promoted through an embedded field,
+  nor one reached through an interface (`io.Closer`, `io.Reader`): that is matched against the interface,
+  which is how `io.ReadAll(os.Stdin)` stays allowed. In `ci/auditgate`'s non-test files the syntactic
+  check of `test/lint/auditgateos_test.go` above covers those. Its exclusion rule drops the group
+  everywhere else. `test/lint` pins its entries and probes its scope, and also compares the check's fixed
+  GOOS and GOARCH lists with `KnownOS` and `KnownArch` of the pinned toolchain's
+  `$GOROOT/src/internal/syslist/syslist.go`, the list the go command matches file-name suffixes against,
+  so a new port fails `make check` until the lists follow. `go tool dist list` was rejected: it names only
+  the supported ports, a subset of that list (no `zos`, `hurd`, `sparc64`, ...), so a file such as
+  `x_zos.go`, which the go command excludes, would pass unseen. The model job
   builds the gate with `CGO_ENABLED=0` on its `go build` line, so the root-owned, unsandboxed hook is a
   static binary that links no C, whatever the runner image provides; `test/architecture` refuses that
   build line without it.

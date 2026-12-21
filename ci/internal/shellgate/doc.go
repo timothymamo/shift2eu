@@ -24,7 +24,12 @@
 // any can turn the gate's os.Stdin or os.Stderr back into an *os.File:
 // test/lint/auditgateos_test.go refuses the rest, syntactically, and Go's
 // typing does the remainder (issue #1049); the forbidigo group
-// audit-gate-os-file refuses every *os.File method call here too, type-aware
-// (issue #1063). It is no part of the product: Go's
+// audit-gate-os-file also refuses here, type-aware, every selector whose
+// method resolves to *os.File itself: a call, a method value or a method
+// expression on any expression of static type *os.File (issue #1063). A
+// method promoted through an embedded field or reached through an interface
+// (io.Closer, io.Reader) is matched against that type instead, not refused;
+// in ci/auditgate's non-test files the syntactic check of
+// test/lint/auditgateos_test.go covers those. It is no part of the product: Go's
 // internal rule keeps it under ci/.
 package shellgate

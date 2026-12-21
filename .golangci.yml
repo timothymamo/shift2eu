@@ -3220,10 +3220,15 @@ linters:
         # amendment): the type-aware second layer behind test/lint's
         # syntactic check (auditgateos_test.go). The gate passes os.Stdin and
         # os.Stderr on as an io.Reader and an io.Writer and calls no method of
-        # *os.File, on those streams or on any other file value it reaches:
-        # analyze-types renders such a call os.File.<Method>, the pointer
-        # receiver dropped (docs/architecture.md, How forbidigo renders a
-        # name), whatever expression yields the file. Scope: every file under
+        # *os.File: analyze-types renders a selector whose method resolves to
+        # *os.File itself as os.File.<Method>, the pointer receiver dropped
+        # (docs/architecture.md, How forbidigo renders a name), so the entry
+        # refuses a call, a method value or a method expression on any
+        # expression of static type *os.File. A method promoted through an
+        # embedded field, or reached through an interface (io.Closer,
+        # io.Reader, rendered as the interface's: io.ReadAll(os.Stdin) stays
+        # allowed), is not matched; in ci/auditgate's non-test files the
+        # syntactic check covers those. Scope: every file under
         # ci/auditgate/ and ci/internal/shellgate/, _test.go files included;
         # its exclusion rule drops it everywhere else.
         - pattern: '^os\.File\.[A-Z]\w*$'

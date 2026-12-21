@@ -251,9 +251,12 @@ Arrows are imports. They point inwards only:
   (over-refusal, chosen), and a callee is matched by name, which holds because the checked files are one
   package that the go command builds whole and that declares each function name once. depguard and
   forbidigo are the second layer: the forbidigo group `audit-gate-os-file` (issue #1063) refuses, type-aware,
-  every call of an `*os.File` method (`os.File.<Method>`, the pointer receiver dropped) in every file
-  under `ci/auditgate` and `ci/internal/shellgate`, test files included, whatever expression yields the
-  file. The scheduled audit builds the gate with `CGO_ENABLED=0`, so the root-owned hook links no C
+  in every file under `ci/auditgate` and `ci/internal/shellgate`, test files included, every selector
+  whose method resolves to `*os.File` itself (`os.File.<Method>`, the pointer receiver dropped): a call,
+  a method value or a method expression on any expression of static type `*os.File`. A method promoted
+  through an embedded field, or reached through an interface (`io.Closer`, `io.Reader`: matched against
+  the interface, which is how `io.ReadAll(os.Stdin)` stays allowed), is not matched; in `ci/auditgate`'s
+  non-test files the syntactic check of `test/lint/auditgateos_test.go` covers those. The scheduled audit builds the gate with `CGO_ENABLED=0`, so the root-owned hook links no C
   whatever the runner image provides, and `test/architecture` checks that build line (issue #1063).
   `ci/auditpublish/internal/publish` is the scheduled audit's model-free publish core (PRD #175, ADR 0040,
   "The publish program's core"): it validates the model's result fail-closed, places each finding public

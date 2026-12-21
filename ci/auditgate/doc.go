@@ -70,7 +70,12 @@
 // call methods of the same two streams. The forbidigo group
 // audit-gate-os-file is the type-aware second layer (issue #1063): in
 // ci/auditgate and ci/internal/shellgate, test files included, it refuses
-// every call of an *os.File method, whatever expression yields the file.
+// every selector whose method resolves to *os.File itself: a call, a method
+// value or a method expression on any expression of static type *os.File.
+// A method promoted through an embedded field, or reached through an
+// interface (io.Closer, io.Reader: matched against the interface, which is
+// how io.ReadAll(os.Stdin) stays allowed), is not matched; in this
+// package's non-test files the syntactic check above covers those.
 //
 // The model job builds it with CGO_ENABLED=0 (issue #1063), so the
 // root-owned hook is a static binary that links no C, whatever the runner

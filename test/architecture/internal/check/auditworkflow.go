@@ -2541,9 +2541,13 @@ var auditJobs = []auditJob{
 					// The shell gate, the CLI's PreToolUse hook (issue #1047),
 					// installed beside the wrapper the same way, built with
 					// CGO_ENABLED=0 on the command itself, so the root-owned,
-					// unsandboxed hook links no C (issue #1063, ADR 0040).
-					command(`(?m)^[ \t]*CGO_ENABLED=0 (?:[A-Z_]+=\S* )*go build -trimpath .*\./ci/auditgate`,
-						"CGO_ENABLED=0 ... go build -trimpath ./ci/auditgate: the audit gate is a static binary that links no C (issue #1063)"),
+					// unsandboxed hook links no C (issue #1063, ADR 0040). The
+					// prefix assignments are exactly these three, in this order:
+					// the shell applies the last of repeated assignments, so a
+					// later CGO_ENABLED=1, or any other variable (CC, CGO_LDFLAGS,
+					// ...), would undo or bend the cgo-off build.
+					command(`(?m)^[ \t]*CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "\$\{RUNNER_TEMP\}/audit-gate" \./ci/auditgate[ \t]*$`,
+						`CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate, exactly: the audit gate is a static binary that links no C (issue #1063)`),
 					command(`install -o root -g root -m 0555 .*/srv/audit/bin/audit-gate`, "install -o root -g root -m 0555 ... /srv/audit/bin/audit-gate"),
 					// The job's own tools, root-owned in a directory the runner's
 					// user cannot write (finding M1 of issue #614's review).
