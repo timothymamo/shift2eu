@@ -64,7 +64,7 @@ VERAPDF_IMAGE := verapdf/cli:v1.30.4@sha256:63368707c56282f201d51c04b6697e0f25ba
 # The Python make pdf-fonts runs the font subset generator in (PRD #891 milestone 3), pinned by tag and digest;
 # Renovate updates both through the comment above it. The generator's other pins are in dev/pdf-fonts/pins.sh.
 # renovate: datasource=docker depName=python
-PDF_FONTS_PYTHON_IMAGE := python:3.14.11-slim-trixie@sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76
+PDF_FONTS_PYTHON_IMAGE := python:3.15.3-slim-trixie@sha256:614f36057c9e5cc2d5e0f537d9e6986170e27bc010d05aefe969ab3e11da9f5f
 
 ##@ shift2eu
 
