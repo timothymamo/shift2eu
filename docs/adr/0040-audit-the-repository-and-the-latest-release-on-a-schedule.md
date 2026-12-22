@@ -7249,18 +7249,18 @@ outlived the step.
   user-level config file that a listed command reads later (go's `go env` file, `.gitconfig`,
   `.curlrc`, gh's config), which the allow list does not follow. With round 5's pins no such line can be
   added to any pre-hardening step, so the gap is closed there for every line but the pinned ones, which
-  review reads. What remains: the two model-job steps after the hardening step that are not pinned, the
-  model step (Run the audit in Claude Code's sandbox) and the encrypt step, run as the runner's user
-  with no sudo; a line added there could still write such a file for the steps after it (the verify step,
-  pinned, and the upload action), and only review and the line rules hold them. The amendment of issue
-  #1077 adds a write hold to those two steps.
+  review reads. What remained: the two model-job steps after the hardening step, the model step (Run
+  the audit in Claude Code's sandbox) and the encrypt step, run as the runner's user with no sudo; a
+  line added there could still write such a file for the steps after it (the verify step, pinned, and
+  the upload action). The amendment of issue #1077 pins both steps line by line, so no such line can be
+  added there either (a write hold was tried first and dropped: see that amendment).
 
   *Correction of an earlier claim (round 5).* The amendment of issue #1067 says the model job names
   `_runner_file_commands` on no line. The rule reads a substring, so a glob (`_runner_file_comm*`) or a
   quote-split name (`_runner_file_"commands"`) gets past it. With round 5's pins the claim holds for every
-  pinned step (all twelve pre-hardening steps, the hardening step and the verify step) because no line
-  can be added there, not because the substring rule reads every spelling; in the model and encrypt
-  steps, not pinned, the substring rule is the only line check.
+  pinned step (all twelve pre-hardening steps, the hardening step and the verify step, and since issue
+  #1077 the model and encrypt steps too) because no line can be added there, not because the substring
+  rule reads every spelling; there the substring rule is a second layer behind the pins.
 - **No background process.** The second layer: every model-job line before the hardening step's first
   line is refused if it starts a background process or could hide one:
   - an `&` that ends a command;
@@ -7329,8 +7329,6 @@ silently, on `readFalsePositives` running first.
     would only suggest a guarantee it does not give.
   - The allow list and the background rule stay off the steps after hardening: they hold the
     sudo-capable steps, and an added line in the encrypt step is now refused by its pin alone.
-  - The workflow's encrypt step lost its last line, `echo "finished"`, so that the workflow and the
-    check's fixture hold the same pinned script.
 - **curl's short option clusters (part 3).** A cluster is read in order (`curlClusterTakesValue`).
   `-f`, `-s`, `-S` and `-L` take no value. `o` takes the rest of the cluster when any is left, and the
   next argument only when it is the cluster's last letter. Any other letter ends the read with no
@@ -7346,7 +7344,11 @@ silently, on `readFalsePositives` running first.
     `${#name}` (`${u:--v}`, `${x#a}`, `"$@"`), in `test`, `[` and `[[ ]]`. In `test` and `[`, a word
     with an unquoted expansion, brace or glob character is refused (`{-v,a}`, `$x`, `a[0]`): it can
     split, brace-expand or match a file named `-v`, so the word count would not be the operand count.
-    With every word one operand, the check reads the positions as `test` does by their count
+    An unquoted leading tilde (`~`, `~+`, `~-`, `~user`) counts as such an expansion, since it becomes
+    a directory such as `$HOME`, `$PWD` or `$OLDPWD`; `"~"` stays a literal. `[`'s closing bracket is
+    read after quote removal, so `"]"` closes it as `]` does and is not counted as an operand. The
+    expansion rule reads the raw word, so it also refuses a single-quoted `'${x:-y}'` or `'$@'` that
+    bash would not expand: it fails closed, and no line of the model job holds one. With every word one operand, the check reads the positions as `test` does by their count
     (`testOperands`): with two operands the first is the operator, with three a literal binary
     operator in the middle (`=`, `!=`, `-eq`, `-a`, ...) makes both sides operands and a literal `!`
     first leaves two, and with four or more any word can be an operator. An expansion is refused

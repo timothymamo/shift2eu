@@ -864,6 +864,7 @@ var (
 	modelEncryptScript = []string{
 		`set -euo pipefail`,
 		`/srv/audit/tools/age --encrypt --recipient "${AUDIT_PUBLISH_PUBLIC_KEY}" --output "${RUNNER_TEMP}/model-result.age" "${RUNNER_TEMP}/result.json"`,
+		`echo "finished"`,
 	}
 	// toolsDecryptScript is the publish job's tool outputs' decrypt step's
 	// whole script, line by line (issue #1044, decision B0a): the private key

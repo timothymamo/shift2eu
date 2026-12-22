@@ -506,7 +506,10 @@ func (s *commandScan) testWord(tok shellToken, where string) {
 
 	// ${u:--v}, ${x#a}, "$@": an expansion other than a plain $name,
 	// ${name} or ${#name} can yield a word, or words, no reading of the
-	// script sees.
+	// script sees. auditTestExpansion matches the raw token text, quotes
+	// and all, so it fails closed on a single-quoted literal such as
+	// '${x:-y}' or '$@', which bash would not expand, as it refuses $?,
+	// which could yield no -v; no line of the model job's steps holds one.
 	if m := auditTestExpansion.FindAllString(tok.text, -1); slices.ContainsFunc(m, func(e string) bool { return !auditPlainExpansion.MatchString(e) }) {
 		s.refuse(tok, "tests with %q%s, an expansion other than a plain $name, ${name} or ${#name}, which could yield -v, so not on the allow list of the model job's sudo-capable steps", tok.text, where)
 	}
@@ -530,9 +533,15 @@ var (
 // one outside any quotes, or an unquoted brace or glob character: a word the
 // shell splits, brace-expands or matches against file names, so that the
 // number of operands test sees, and which of them is its operator, is no
-// longer the word count. It fails closed: an unmatched quote leaves the rest
-// read as quoted only as far as it can tell.
+// longer the word count. An unquoted leading tilde (~, ~+, ~-, ~user) is an
+// unquoted expansion too: bash replaces it with a directory, $HOME, $PWD,
+// $OLDPWD or a user's home, any of which could be -v. It fails closed: an
+// unmatched quote leaves the rest read as quoted only as far as it can tell.
 func testWordExpansions(w string) (expands, unquoted bool) {
+	if strings.HasPrefix(w, "~") {
+		expands, unquoted = true, true
+	}
+
 	single, double := false, false
 
 	for i := 0; i < len(w); i++ {
@@ -666,14 +675,24 @@ func (s *commandScan) testOperands(args []shellToken) {
 		return
 	}
 
+	// [ reads its closing bracket after quote removal: "]" and ']' close it
+	// as ] does, so the operand count is the words before it.
 	ops := args[1:]
-	if args[0].text == "[" && len(ops) > 0 && ops[len(ops)-1].text == "]" {
+	if args[0].text == "[" && len(ops) > 0 && closingBracket(ops[len(ops)-1]) {
 		ops = ops[:len(ops)-1]
 	}
 
 	if tok, ok := testOperator(ops); !ok {
 		s.refuse(tok, "tests with %q where test or [ can read its operator, an expansion that could yield -v, so not on the allow list of the model job's sudo-capable steps", tok.text)
 	}
+}
+
+// closingBracket reports whether a word is ['s closing bracket: ] after quote
+// removal, with no expansion that could make it another word.
+func closingBracket(t shellToken) bool {
+	expands, _ := testWordExpansions(t.text)
+
+	return !expands && auditQuoteRemover.Replace(t.text) == "]"
 }
 
 // testOperator reports whether no expansion of ops stands where test reads
