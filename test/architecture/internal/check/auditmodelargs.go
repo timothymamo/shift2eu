@@ -463,8 +463,13 @@ func (s *commandScan) curlArgs(_ shellToken, args []shellToken) {
 }
 
 // auditModelCurlValued are the curl options the steps write with their value
-// in the next argument; a short cluster ending in o takes one too.
+// in the next argument; a short cluster whose o is its last letter takes one
+// too (curlClusterTakesValue).
 var auditModelCurlValued = []string{"-o", "--output", "--proto", "--connect-timeout", "--max-time"}
+
+// auditModelCurlFlags are the short curl options the steps cluster before an
+// o that take no value: -f, -s, -S and -L.
+const auditModelCurlFlags = "fsSL"
 
 // curlTakesValue reports whether a curl argument, read whole, is an option
 // whose value is the next argument.
@@ -477,7 +482,33 @@ func curlTakesValue(a shellArg) bool {
 		return true
 	}
 
-	return strings.HasPrefix(a.known, "-") && !strings.HasPrefix(a.known, "--") && strings.HasSuffix(a.known, "o")
+	if !strings.HasPrefix(a.known, "-") || strings.HasPrefix(a.known, "--") {
+		return false
+	}
+
+	return curlClusterTakesValue(a.known[1:])
+}
+
+// curlClusterTakesValue reads a short option cluster's letters in order, as
+// curl does (issue #1077 part 3): a flag of auditModelCurlFlags takes no value
+// and the cluster goes on; o takes the rest of the cluster as its value when
+// any is left, which ends the cluster, and the next argument only when it is
+// the last letter. Any other letter could take a value of its own, the rest
+// of the cluster or the next argument, so a cluster that holds one takes no
+// next argument this check exempts: it fails closed.
+func curlClusterTakesValue(cluster string) bool {
+	for i := 0; i < len(cluster); i++ {
+		switch c := cluster[i]; {
+		case c == 'o':
+			return i == len(cluster)-1
+		case strings.IndexByte(auditModelCurlFlags, c) >= 0:
+			continue
+		default:
+			return false
+		}
+	}
+
+	return false
 }
 
 // printfArgs refuses printf with an option (printf -v sets a variable,

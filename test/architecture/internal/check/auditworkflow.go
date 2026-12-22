@@ -152,6 +152,19 @@ type auditStep struct {
 	// other line, a comment included, is refused (issue #627, round 2's audit
 	// and review), so no spelling a deny list misses settles anything in it.
 	script []string
+	// closed is a step whose shape is closed, not only its script (issue
+	// #1077 part 1): its id: is exactly id, none when id is "", its
+	// timeout-minutes exactly minutes, which it must name, and no blank line
+	// stands in it or right after its last line, so no trailing blank line
+	// follows its pinned run: script. The model job's pre-hardening steps,
+	// its hardening step, the two steps after it and the verify step are
+	// closed, and so is the publish job's tool outputs' decrypt step.
+	closed bool
+	// privilegedShell is a sudo-capable step of the model job, one before the
+	// hardening step or the hardening step itself (issue #1077 part 4): its
+	// shell: is exactly auditPrivilegedShell, so no BASH_ENV or ENV file and
+	// no function from the environment runs while sudo still works.
+	privilegedShell bool
 	// verbatim, when not "", is the step's script as code, pinned verbatim:
 	// its comment lines and blank lines aside, any other line, or any line
 	// changed, missing or added, is refused (round 8 of issue #1016,
@@ -252,6 +265,11 @@ type auditJob struct {
 	// no env: name of the job or of any of its steps starts with GIT_, the
 	// variables git reads a config, a directory or a program from.
 	gitStep string
+	// privilegedShells is the model job (issue #1077 part 4): its steps may
+	// hold a shell: key, which privilegedShell holds to auditPrivilegedShell
+	// on its sudo-capable steps and refuses on the others. Every other job's
+	// step holds no shell:.
+	privilegedShells bool
 }
 
 // auditFetchStep is the model job's one git step, whose script is pinned.
@@ -822,6 +840,31 @@ var (
 		`  gitleaks/history.json)`,
 		`"${RUNNER_TEMP}/bin/age" --encrypt --recipient "${AUDIT_PUBLISH_PUBLIC_KEY}" --output "${RUNNER_TEMP}/checks-publish.age" "${RUNNER_TEMP}/checks-publish.tar"`,
 		`rm -f "${RUNNER_TEMP}/checks-publish.tar"`,
+	}
+	// modelRunScript is the model step's whole script, line by line, its
+	// comments included (issue #1077 part 2, ADR 0040): the run's own canary,
+	// and the launcher by its root-owned path, which writes the result bytes
+	// it checked to -result-out, and whose failure the step names in one
+	// constant line.
+	modelRunScript = []string{
+		`set -euo pipefail`,
+		`SHIFT2EU_AUDIT_CANARY="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"`,
+		`export SHIFT2EU_AUDIT_CANARY`,
+		`# The launcher prints one line, a constant class: an expired or revoked token, the subscription's`,
+		`# usage limit, a failed preflight or a managed-settings path read alike here, so the step names`,
+		`# what the maintainer recovers from and names no secret and no finding.`,
+		`if ! /srv/audit/tools/auditrun -claude-tarball "${RUNNER_TEMP}/claude-code/claude-code.tgz" -claude-integrity "${CLAUDE_CODE_PIN_INTEGRITY}" -result-out "${RUNNER_TEMP}/result.json"; then`,
+		`  echo "::error title=Audit model::the audit did not run: see runbook step 10"`,
+		`  exit 1`,
+		`fi`,
+	}
+	// modelEncryptScript is the model job's encrypt step's whole script, line
+	// by line (issue #1077 part 2, ADR 0040): the root-owned age encrypts the
+	// launcher's checked bytes to the publish key, and nothing else runs.
+	modelEncryptScript = []string{
+		`set -euo pipefail`,
+		`/srv/audit/tools/age --encrypt --recipient "${AUDIT_PUBLISH_PUBLIC_KEY}" --output "${RUNNER_TEMP}/model-result.age" "${RUNNER_TEMP}/result.json"`,
+		`echo "finished"`,
 	}
 	// toolsDecryptScript is the publish job's tool outputs' decrypt step's
 	// whole script, line by line (issue #1044, decision B0a): the private key
@@ -2713,15 +2756,23 @@ var auditJobs = []auditJob{
 		// Its steps' timeouts, with the set-up and post steps, stay within the
 		// job's, as the checks job's do (issue #836).
 		stepsWithinJob: true,
+		// Its sudo-capable steps run under the privileged shell, its other
+		// steps under GitHub's default (issue #1077 part 4).
+		privilegedShells: true,
 		steps: []auditStep{
 			// No checkout action (issue #627): /usr/bin/git fetches the commit
 			// the run started on, with no credential. The job's one action is
 			// the upload, its last step (issue #813, item 10).
 			{
-				name: auditFetchStep,
+				name:            auditFetchStep,
+				privilegedShell: true,
 				// The hardening step reads its output digest-tools-sha256 by
 				// this id (issue #1071 part 3b).
-				id:       "fetch",
+				id: "fetch",
+				// Every sudo-capable step's shape is closed (issue #1077
+				// part 1).
+				closed:   true,
+				minutes:  5,
 				env:      []auditRead{auditRootPath, {key: "AUDIT_SHA", value: "${{ github.sha }}"}},
 				envNames: []string{"PATH", "AUDIT_SHA"},
 				runs:     []auditCommand{modelGitInit, modelGitFetch, modelGitCheckout},
@@ -2745,17 +2796,25 @@ var auditJobs = []auditJob{
 			// shape (envShaped, round 4): a variable the environment's commands
 			// read (GOFLAGS, TAR_OPTIONS, PATH, ...) is no step's. Every other
 			// step of the job names its env: exactly too.
-			{name: "Download the Go modules", runs: []auditCommand{modDownload}, envNames: []string{}, envShaped: true, script: modulesScript},
+			{
+				name: "Download the Go modules", closed: true, minutes: 10, privilegedShell: true,
+				runs: []auditCommand{modDownload}, envNames: []string{}, envShaped: true, script: modulesScript,
+			},
 			// The step that reads the Claude Code pin file into its outputs, for
 			// the install step's env: (test/lint, issue #277 round J).
 			{
-				name:     "Read the Claude Code pin",
+				name: "Read the Claude Code pin",
+				// The install step and the model step read its outputs by this
+				// id (issue #1077 part 1: a closed step's id is exact).
+				id:     "claude-code-pin",
+				closed: true, minutes: 5, privilegedShell: true,
 				runs:     []auditCommand{command(`\.github/claude-code\.yaml`, ".github/claude-code.yaml")},
 				envNames: []string{}, envShaped: true,
 				script: claudeCodePinScript,
 			},
 			{
-				name:            "Install the pinned tools",
+				name:   "Install the pinned tools",
+				closed: true, minutes: 20, privilegedShell: true,
 				runs:            []auditCommand{checksumCheck, command(`dpkg -i `, "dpkg -i"), installError},
 				guardsChecksums: true,
 				envNames: []string{
@@ -2766,24 +2825,33 @@ var auditJobs = []auditJob{
 				script:    installToolsScript,
 			},
 			{
-				name:      "Load the AppArmor profile for bubblewrap",
-				runs:      []auditCommand{command(`apparmor_parser -r \.github/security-audit/bwrap\.apparmor`, "apparmor_parser -r .github/security-audit/bwrap.apparmor")},
-				envNames:  []string{},
-				envShaped: true,
-				script:    appArmorScript,
+				name:            "Load the AppArmor profile for bubblewrap",
+				privilegedShell: true,
+				closed:          true,
+				minutes:         5,
+				runs:            []auditCommand{command(`apparmor_parser -r \.github/security-audit/bwrap\.apparmor`, "apparmor_parser -r .github/security-audit/bwrap.apparmor")},
+				envNames:        []string{},
+				envShaped:       true,
+				script:          appArmorScript,
 			},
 			{
-				name:     "Check the GNU coreutils",
-				runs:     []auditCommand{command(`GNU coreutils`, "a check for GNU coreutils")},
-				envNames: []string{}, envShaped: true,
+				name:            "Check the GNU coreutils",
+				privilegedShell: true,
+				closed:          true,
+				minutes:         5,
+				runs:            []auditCommand{command(`GNU coreutils`, "a check for GNU coreutils")},
+				envNames:        []string{}, envShaped: true,
 				script: coreutilsScript,
 			},
 			{
 				name: auditWrapperStep,
 				// The hardening step reads its output bin-sha256 by this id
 				// (issue #1067).
-				id:       "wrapper",
-				envNames: []string{},
+				id:              "wrapper",
+				privilegedShell: true,
+				closed:          true,
+				minutes:         10,
+				envNames:        []string{},
 				runs: []auditCommand{
 					command(`go build -trimpath .*\./ci/auditexec`, "go build -trimpath ./ci/auditexec"),
 					command(`install -o root -g root -m 0555 .*/srv/audit/bin/audit-exec`, "install -o root -g root -m 0555 ... /srv/audit/bin/audit-exec"),
@@ -2811,6 +2879,7 @@ var auditJobs = []auditJob{
 			},
 			{
 				name: "List the run's artifacts and download the checks' ciphertext", githubToken: true,
+				closed: true, minutes: 5, privilegedShell: true,
 				envNames: []string{"GH_TOKEN"}, envShaped: true,
 				runs: slices.Concat([]auditCommand{artifactsModel, modelArtifactError, artifactFile}, modelDownload),
 				// The model job accepts checks-publish in the listing but never
@@ -2822,9 +2891,12 @@ var auditJobs = []auditJob{
 				script: checksDownloadScript,
 			},
 			{
-				name:     "Decrypt the checks' results into the audit directory",
-				env:      []auditRead{{key: "AUDIT_MODEL_PRIVATE_KEY", value: secretValue("AUDIT_MODEL_PRIVATE_KEY")}},
-				envNames: []string{"AUDIT_MODEL_PRIVATE_KEY"},
+				name:            "Decrypt the checks' results into the audit directory",
+				privilegedShell: true,
+				closed:          true,
+				minutes:         5,
+				env:             []auditRead{{key: "AUDIT_MODEL_PRIVATE_KEY", value: secretValue("AUDIT_MODEL_PRIVATE_KEY")}},
+				envNames:        []string{"AUDIT_MODEL_PRIVATE_KEY"},
 				runs: []auditCommand{
 					modelIdentity,
 					command(`tar -tvf "\$\{RUNNER_TEMP\}/checks\.tar"`, "tar -tvf of the archive, whose entries' types are checked before it is unpacked"),
@@ -2838,9 +2910,12 @@ var auditJobs = []auditJob{
 				script: checksDecryptScript,
 			},
 			{
-				name:     "Copy the checkout into the audit directory",
-				runs:     []auditCommand{command(`/srv/audit/checkout`, "/srv/audit/checkout")},
-				envNames: []string{}, envShaped: true,
+				name:            "Copy the checkout into the audit directory",
+				privilegedShell: true,
+				closed:          true,
+				minutes:         10,
+				runs:            []auditCommand{command(`/srv/audit/checkout`, "/srv/audit/checkout")},
+				envNames:        []string{}, envShaped: true,
 				script: checkoutCopyScript,
 			},
 			// Model-free, while sudo still works and before the record step
@@ -2853,15 +2928,19 @@ var auditJobs = []auditJob{
 			// cache (amendment of 2026-12-05). Its script is pinned line by
 			// line, as the record and the verify step's are.
 			{
-				name:     auditImmutableStep,
-				minutes:  5,
-				envNames: []string{},
-				script:   immutableScript,
+				name:            auditImmutableStep,
+				privilegedShell: true,
+				closed:          true,
+				minutes:         5,
+				envNames:        []string{},
+				script:          immutableScript,
 			},
 			{
-				name:     "Record the upload action's digests",
-				minutes:  5,
-				envNames: []string{},
+				name:            "Record the upload action's digests",
+				privilegedShell: true,
+				closed:          true,
+				minutes:         5,
+				envNames:        []string{},
 				runs: []auditCommand{
 					recordFd3, recordUnreadable, recordRoot, rootNone, rootPlace, rootLink, externalsResolved, externalsRule, cacheAncestorRule, node24Required, nodeLinkRefused, nodeRegular,
 					nodeRealPath, nodeLibLink, recordLibNode, recordActionTree, recordNode, recordDigestsTrapped, recordInstall,
@@ -2876,7 +2955,10 @@ var auditJobs = []auditJob{
 				},
 			},
 			{
-				name: auditHardeningStep,
+				name:            auditHardeningStep,
+				privilegedShell: true,
+				closed:          true,
+				minutes:         5,
 				// The digests the wrapper build step and the fetch step
 				// recorded, each read from no other output, and no other env:
 				// name (issues #1067 and #1071).
@@ -2904,8 +2986,19 @@ var auditJobs = []auditJob{
 				// line before it the pin does not hold.
 				script: hardeningScript,
 			},
+			// The two steps between the hardening step and the verify step run
+			// with no sudo, but a line added there could still write what the
+			// verify step, the upload action or the runner reads:
+			// ${GITHUB_OUTPUT}, ${GITHUB_ENV}, ${GITHUB_PATH}, the user's
+			// config, the action's tree. Each is pinned line by line, as the
+			// steps before them are, and its shape is closed (issue #1077 part
+			// 2): a deny list over their writes was found bypassable in many
+			// ways (round 1's review and audit).
 			{
-				name: "Run the audit in Claude Code's sandbox",
+				name:    "Run the audit in Claude Code's sandbox",
+				closed:  true,
+				minutes: 90,
+				script:  modelRunScript,
 				env: []auditRead{
 					{key: "CLAUDE_CODE_OAUTH_TOKEN", value: secretValue("CLAUDE_CODE_OAUTH_TOKEN")},
 					{key: "CLAUDE_CODE_PIN_INTEGRITY", value: "${{ steps.claude-code-pin.outputs.integrity }}"},
@@ -2922,6 +3015,9 @@ var auditJobs = []auditJob{
 			},
 			{
 				name:     "Encrypt the audit's result to the publish key",
+				closed:   true,
+				minutes:  5,
+				script:   modelEncryptScript,
 				env:      []auditRead{auditRootPath, {key: "AUDIT_PUBLISH_PUBLIC_KEY", value: varValue("AUDIT_PUBLISH_PUBLIC_KEY")}},
 				envNames: []string{"PATH", "AUDIT_PUBLISH_PUBLIC_KEY"},
 				runs: []auditCommand{
@@ -2936,6 +3032,8 @@ var auditJobs = []auditJob{
 			// 10): no guardsChecksums, which wants the download steps' form.
 			{
 				name:     "Verify the upload action's digests",
+				closed:   true,
+				minutes:  5,
 				env:      []auditRead{auditRootPath},
 				envNames: []string{"PATH"},
 				runs: []auditCommand{
@@ -2983,10 +3081,12 @@ var auditJobs = []auditJob{
 			// -tools, before the image check, which runs before the App's
 			// token is minted (issue #1044, decisions B0a and B8).
 			{
-				name:   "Decrypt the tool outputs",
-				env:    []auditRead{{key: "AUDIT_PUBLISH_PRIVATE_KEY", value: secretValue("AUDIT_PUBLISH_PRIVATE_KEY")}},
-				runs:   []auditCommand{publishIdentity},
-				script: toolsDecryptScript,
+				name:    "Decrypt the tool outputs",
+				closed:  true,
+				minutes: 2,
+				env:     []auditRead{{key: "AUDIT_PUBLISH_PRIVATE_KEY", value: secretValue("AUDIT_PUBLISH_PRIVATE_KEY")}},
+				runs:    []auditCommand{publishIdentity},
+				script:  toolsDecryptScript,
 			},
 			{
 				name: "Check the image digest and its release", githubToken: true,
@@ -3980,10 +4080,10 @@ func (a *auditReader) modelToolRules(num int, line, trimmed string, in auditMode
 // GITHUB_ENV or GITHUB_PATH (issue #1067's review), each with why: the line
 // rules read every raw line of the job, a step's env: keys included. They read
 // a substring, so a glob or a quote-split name gets past them: in a step whose
-// script is pinned line by line (every pre-hardening step, the hardening step
-// and the verify step) no such line can be added at all, and in the model and
-// encrypt steps, not pinned, this rule is the only line check (issue #1071
-// round 5).
+// script is pinned line by line (every pre-hardening step, the hardening step,
+// the model and encrypt steps since issue #1077, and the verify step) no such
+// line can be added at all, and this rule is a second layer behind those pins
+// (issue #1071 round 5).
 var auditModelEnvChannels = []struct{ token, why string }{
 	{"_runner_file_commands", "the runner's file-command directory, which holds the files behind $GITHUB_ENV and $GITHUB_PATH"},
 	{"ACTIONS_ALLOW_UNSECURE_COMMANDS", "the switch that turns the set-env and add-path workflow commands back on, in a script or as an env: key"},
@@ -5412,6 +5512,8 @@ func (a *auditReader) permissions(e yamlread.Entry, path string, want []string) 
 type auditParsedStep struct {
 	name string
 	num  int
+	// last is the line number of the step's last content line.
+	last int
 	keys map[string]yamlread.Entry
 }
 
@@ -5432,10 +5534,18 @@ func (a *auditReader) steps(e yamlread.Entry, path string, spec auditJob) []audi
 
 	parsed := make([]auditParsedStep, 0, len(items))
 
+	// Only the model job's steps may name their shell: (issue #1077 part 4):
+	// step holds its sudo-capable steps to the privileged shell and its other
+	// steps to none. Every other job's step runs GitHub's default shell.
+	stepKeys := []string{"name", "id", "if", "uses", "with", "env", "run", "timeout-minutes", "continue-on-error"}
+	if spec.privilegedShells {
+		stepKeys = append(stepKeys, "shell")
+	}
+
 	for i, it := range items {
 		stepPath := fmt.Sprintf("%s: step %d (line %d)", path, i+1, it.Num)
 
-		keys := a.keys(it.Lines, stepPath, []string{"name", "id", "if", "uses", "with", "env", "run", "timeout-minutes", "continue-on-error"}, []string{"name"})
+		keys := a.keys(it.Lines, stepPath, stepKeys, []string{"name"})
 		if keys == nil {
 			continue
 		}
@@ -5450,7 +5560,12 @@ func (a *auditReader) steps(e yamlread.Entry, path string, spec auditJob) []audi
 			name = value
 		}
 
-		parsed = append(parsed, auditParsedStep{name: name, num: it.Num, keys: keys})
+		last := it.Num
+		if n := len(it.Lines); n > 0 {
+			last = it.Lines[n-1].Num
+		}
+
+		parsed = append(parsed, auditParsedStep{name: name, num: it.Num, last: last, keys: keys})
 	}
 
 	a.stepOrder(path, parsed, spec)
@@ -5467,6 +5582,10 @@ func (a *auditReader) steps(e yamlread.Entry, path string, spec auditJob) []audi
 		}
 
 		a.step(s, fmt.Sprintf("%s: step %q (line %d)", path, s.name, s.num), want, downloaded)
+
+		if spec.privilegedShells {
+			a.privilegedShell(s, fmt.Sprintf("%s: step %q (line %d)", path, s.name, s.num), want)
+		}
 
 		if e, ok := s.keys["env"]; ok && spec.gitStep != "" {
 			a.gitEnv(e, fmt.Sprintf("%s: step %q (line %d)", path, s.name, s.num))
@@ -5586,9 +5705,16 @@ func (a *auditReader) step(s auditParsedStep, path string, want *auditStep, down
 		a.r.fail("%s holds %s, want exactly one of uses: and run:", path, map[bool]string{true: "both uses: and run:", false: "neither uses: nor run:"}[hasUses])
 	}
 
+	// with: gives an action its inputs; on a run: step it sets nothing GitHub
+	// reads, so it is no shape a step takes (issue #1077 part 1).
+	if w, ok := s.keys["with"]; ok && hasRun {
+		a.r.fail("line %d: %s holds with: on a run: step, which gives no action an input: want no with: on a run: step (ADR 0040, issue #1077)", w.Num, path)
+	}
+
 	env := a.env(s, path)
 
 	a.stepID(s, path, want)
+	a.closedShape(s, path, want, minutes)
 	a.condition(s, path, want)
 	a.continueOnError(s, path, want)
 
@@ -5607,6 +5733,70 @@ func (a *auditReader) step(s auditParsedStep, path string, want *auditStep, down
 	if hasRun {
 		a.run(run, path, want, env, downloaded, minutes)
 	}
+}
+
+// closedShape holds a closed step (auditStep.closed, issue #1077 part 1) to
+// its shape: an id: only where its spec names one, which stepID holds
+// exactly, a timeout-minutes, which step holds to its spec's exactly, and no
+// blank line in it or right after its last line, which would add a trailing
+// blank line to its pinned run: script that the script's reader drops.
+func (a *auditReader) closedShape(s auditParsedStep, path string, want *auditStep, minutes int) {
+	if want == nil || !want.closed {
+		return
+	}
+
+	if e, ok := s.keys["id"]; ok && want.id == "" {
+		a.r.fail("line %d: %s holds an id:, want none: its shape is closed, and no step reads its outputs (ADR 0040, issue #1077)", e.Num, path)
+	}
+
+	if want.minutes == 0 || minutes == 0 {
+		a.r.fail("%s: timeout-minutes is %d, want exactly %d: its shape is closed (ADR 0040, issue #1077)", path, minutes, want.minutes)
+	}
+
+	// Line n (1-based, as s.num and s.last are) is a.r.raw[n-1]. The element
+	// after the file's final newline is no line, so lines stops before it.
+	lines := len(a.r.raw)
+	if lines > 0 && a.r.raw[lines-1] == "" {
+		lines--
+	}
+
+	// The step's own lines, then the one line right after its last, where a
+	// blank line would add a trailing blank line to its pinned run: script.
+	for n := s.num; n <= s.last+1 && n <= lines; n++ {
+		if strings.TrimSpace(a.r.raw[n-1]) == "" {
+			a.r.fail("line %d: %s holds a blank line, want none in it or right after it: its shape is closed, and a trailing blank line its run: script's reader drops is still no line of its pin (ADR 0040, issue #1077)", n, path)
+		}
+	}
+}
+
+// auditPrivilegedShell is the shell: of each sudo-capable model job step
+// (issue #1077 part 4, ADR 0040): bash by its absolute path, so no directory
+// earlier on PATH picks the shell, with GitHub's default bash options, so set
+// -e and pipefail still hold from the first line, and -p, so bash reads no
+// BASH_ENV or ENV file and imports no function from the environment.
+const auditPrivilegedShell = "/usr/bin/bash --noprofile --norc -p -eo pipefail {0}"
+
+// privilegedShell holds a model job step's shell: (issue #1077 part 4): a
+// sudo-capable step (auditStep.privilegedShell) names exactly
+// auditPrivilegedShell, and every other step of the job names none.
+func (a *auditReader) privilegedShell(s auditParsedStep, path string, want *auditStep) {
+	e, ok := s.keys["shell"]
+
+	if want == nil || !want.privilegedShell {
+		if ok {
+			a.r.fail("line %d: %s holds a shell:, want none: only the model job's sudo-capable steps name their shell, the privileged one (ADR 0040, issue #1077)", e.Num, path)
+		}
+
+		return
+	}
+
+	if !ok {
+		a.r.fail("%s has no shell:, want shell: %s: a sudo-capable step runs under a bash that reads no BASH_ENV or ENV file and imports no function, with -e and pipefail kept (ADR 0040, issue #1077)", path, auditPrivilegedShell)
+
+		return
+	}
+
+	a.exact(e, path+": shell:", auditPrivilegedShell, ": a sudo-capable step runs under a bash that reads no BASH_ENV or ENV file and imports no function, with -e and pipefail kept (ADR 0040, issue #1077)")
 }
 
 // stepID checks the id: of a step whose spec names one: exactly that id, the

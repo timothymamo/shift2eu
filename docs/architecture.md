@@ -282,9 +282,14 @@ Arrows are imports. They point inwards only:
   together: all twelve pre-hardening steps and the hardening step have their `run:` scripts pinned line
   by line, so no line of their `run:` scripts can be added, removed or changed (issue #1071 round 5; no
   pinned line holds a version or a digest, which reach the steps through `env:`, so a Renovate bump
-  touches no pin; the pins cover the script lines only, so an added `id:`, an inert `with:` on a run
-  step, a `timeout-minutes` within range, or trailing blank lines at a script's end are not refused by
-  the pins (the step specs still hold the immutable and record steps' exact `timeout-minutes`): each is inert, and refusing them is a follow-up); every model-job step's `env:` names are closed to
+  touches no pin; their shape is closed too, issue #1077: an exact `timeout-minutes`, an `id:` only
+  where a later step reads its outputs, no blank line in or right after a step, and no `with:` on a run
+  step; each runs under `shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}`, bash by its
+  absolute path in privileged mode, so no `BASH_ENV` or `ENV` file and no imported function runs while
+  sudo still works, and no other step of the workflow names a `shell:`); the model and encrypt steps
+  after the hardening step are pinned line by line too, comments included, and their shape is closed,
+  as the verify step's and the publish job's tool outputs' decrypt step's are (issue #1077);
+  every model-job step's `env:` names are closed to
   the step's list (an empty one for a step with no `env:`), each value held by shape (`*_VERSION`,
   `*_SHA256`), by exact expression, or by the step's exact read; and the closed
   step list, the command allow list as the second layer, the absolute-command rule, the background rule
@@ -324,10 +329,9 @@ Arrows are imports. They point inwards only:
   `CLAUDE_CODE_PIN_INTEGRITY` and `GH_TOKEN` their exact expressions), not pinned, so a Renovate bump
   passes. A redirection or `/usr/bin/cp` can write a user-level config file a listed command reads later
   (go's env file, `.gitconfig`, `.curlrc`, gh's config), which the allow list does not follow; the pins
-  close that for every pre-hardening step, as no line can be added there. What remains: the model step
-  and the encrypt step, after the hardening step and not pinned, run without sudo, and a line added there
-  could still write such a file for the verify step and the upload action, held only by review and the
-  line rules. The
+  close that for every pre-hardening step, as no line can be added there. The model step and the
+  encrypt step, after the hardening step and without sudo, are pinned line by line too (issue #1077),
+  which closes that write route for the verify step and the upload action. The
   lists, `auditModelCommands` and `auditModelSudoLines` in
   `test/architecture/internal/check/auditmodelcommands.go` and the argument lists in `auditmodelargs.go`
   beside it, are spelt out in ADR 0040; the one
@@ -347,8 +351,8 @@ Arrows are imports. They point inwards only:
   `_runner_file_commands`, `ACTIONS_ALLOW_UNSECURE_COMMANDS` (an `env:` key included), `::set-env`,
   `::add-path` or `${!` (issue #1067); that rule reads a substring, which a glob or a quote-split name
   gets past, so the claim holds in every pinned step (the twelve pre-hardening steps, the hardening and
-  the verify step) because no line can be added there, and in the model and encrypt steps the substring
-  rule alone holds it (issue #1071 round 5). The follow-ups issue #1067 left open, the commands found through
+  the verify step, and since issue #1077 the model and encrypt steps) because no line can be added
+  there; the substring rule is a second layer behind those pins (issue #1071 round 5). The follow-ups issue #1067 left open, the commands found through
   a runner-writable `PATH` and the spelling gaps of `/srv/audit/tools`, are done by the absolute commands,
   the Go record and the tools digest above (issue #1071).
   `ci/auditpublish/internal/publish` is the scheduled audit's model-free publish core (PRD #175, ADR 0040,

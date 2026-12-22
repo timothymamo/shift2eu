@@ -1471,6 +1471,7 @@ jobs:
       # /usr/bin/git by its absolute path fetches the commit the run started on,
       # its whole history, from the public repository with no credential.
       - name: Fetch the audited commit
+        shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
         id: fetch
         timeout-minutes: 5
         env:
@@ -1484,11 +1485,13 @@ jobs:
           /usr/bin/git -C "${GITHUB_WORKSPACE}" fetch --quiet --no-tags "https://github.com/${GITHUB_REPOSITORY}" "${AUDIT_SHA}"
           /usr/bin/git -C "${GITHUB_WORKSPACE}" checkout --quiet --detach "${AUDIT_SHA}"
       - name: Download the Go modules
+        shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
         timeout-minutes: 10
         run: |
           set -euo pipefail
           go mod download
       - name: Read the Claude Code pin
+        shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
         id: claude-code-pin
         timeout-minutes: 5
         run: |
@@ -1506,6 +1509,7 @@ jobs:
             printf 'integrity=%s\n' "${integrity#integrity: }"
           } >> "${GITHUB_OUTPUT}"
       - name: Install the pinned tools
+        shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
         timeout-minutes: 20
         env:
           # renovate: datasource=deb depName=bubblewrap
@@ -1558,11 +1562,13 @@ jobs:
             exit 1
           fi
       - name: Load the AppArmor profile for bubblewrap
+        shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
         timeout-minutes: 5
         run: |
           set -euo pipefail
           /usr/bin/sudo /usr/sbin/apparmor_parser -r .github/security-audit/bwrap.apparmor
       - name: Check the GNU coreutils
+        shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
         timeout-minutes: 5
         run: |
           set -euo pipefail
@@ -1577,6 +1583,7 @@ jobs:
             esac
           done
       - name: Build and install the audit's command wrapper
+        shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
         id: wrapper
         timeout-minutes: 10
         run: |
@@ -1612,6 +1619,7 @@ jobs:
           tools_sha256="$(/usr/bin/sha256sum /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)"
           echo "tools-sha256=${tools_sha256}" >> "${GITHUB_OUTPUT}"
       - name: List the run's artifacts and download the checks' ciphertext
+        shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
         timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1641,6 +1649,7 @@ jobs:
             exit 1
           fi
       - name: Decrypt the checks' results into the audit directory
+        shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
         timeout-minutes: 5
         env:
           # The model key's private half, in the step that decrypts and nowhere
@@ -1674,6 +1683,7 @@ jobs:
           rm -f "${RUNNER_TEMP}/checks.tar" "${RUNNER_TEMP}/checks.types" "${RUNNER_TEMP}/checks.names"
           echo "finished"
       - name: Copy the checkout into the audit directory
+        shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
         timeout-minutes: 10
         run: |
           set -euo pipefail
@@ -1693,6 +1703,7 @@ jobs:
       # check's ::error line and not a tool's stderr; each tree and each directory prints the owner, the mode
       # and the flags it was given, so the maintainer's first hosted run reads what the step set.
       - name: Make the upload action's tree and the runner's node immutable
+        shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
         timeout-minutes: 5
         run: |
           set -euo pipefail
@@ -1872,6 +1883,7 @@ jobs:
       # on a cold first run and keeps a stalled one from eating the session's
       # budget.
       - name: Record the upload action's digests
+        shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
         timeout-minutes: 5
         run: |
           set -euo pipefail
@@ -2034,6 +2046,7 @@ jobs:
       # socket file and no sudo rule for the runner's user. Each command records its own failure, so the
       # step can name the cause instead of ending on set -e's own line.
       - name: Stop Docker and remove the runner user's sudo rule
+        shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
         timeout-minutes: 5
         env:
           AUDIT_BIN_SHA256: ${{ steps.wrapper.outputs.bin-sha256 }}
@@ -2106,6 +2119,7 @@ jobs:
         run: |
           set -euo pipefail
           /srv/audit/tools/age --encrypt --recipient "${AUDIT_PUBLISH_PUBLIC_KEY}" --output "${RUNNER_TEMP}/model-result.age" "${RUNNER_TEMP}/result.json"
+          echo "finished"
       # The one action the job keeps runs only if its code, the node that runs it
       # and the tree's every entry are the ones the step before the session
       # recorded: a mismatch in any of them names runbook step 10 and fails the

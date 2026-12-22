@@ -297,8 +297,11 @@ func (s *commandScan) commands(term byte) {
 	// whole at the operator or end that ends it.
 	var cmd *argCommand
 
-	// testing is set while the words read are the arguments of test or [.
+	// testing is set while the words read are the arguments of test or [,
+	// which testArgs collects for testOperands.
 	testing := false
+
+	var testArgs []shellToken
 
 	for {
 		tok := s.next()
@@ -306,6 +309,7 @@ func (s *commandScan) commands(term byte) {
 		switch tok.kind {
 		case tokEnd:
 			s.checkArgs(cmd)
+			s.testOperands(testArgs)
 
 			return
 		case tokRedir:
@@ -314,8 +318,10 @@ func (s *commandScan) commands(term byte) {
 			}
 		case tokOp:
 			s.checkArgs(cmd)
+			s.testOperands(testArgs)
 			cmd = nil
 			testing = false
+			testArgs = nil
 
 			if tok.text == ")" && state != inPattern && depth == 0 && term == ')' {
 				return
@@ -329,8 +335,11 @@ func (s *commandScan) commands(term byte) {
 
 			state, depth = operatorState(tok.text, state, depth)
 		case tokWord:
-			if testing && state == inArgs && auditQuoteRemover.Replace(tok.text) == "-v" {
-				s.refuse(tok, "tests with %q, which evaluates an array subscript as arithmetic, whose array subscripts run commands, so not on the allow list of the model job's sudo-capable steps", "-v")
+			if testing && state == inArgs {
+				s.testWord(tok, "")
+				s.testUnquoted(tok)
+
+				testArgs = append(testArgs, tok)
 			}
 
 			if cmd != nil && state == inArgs {
@@ -350,6 +359,10 @@ func (s *commandScan) commands(term byte) {
 
 			if state == atCommand && next == inArgs && (tok.text == "test" || tok.text == "[") {
 				testing = true
+				// [ takes its closing ] as its last word, no operand; test
+				// takes none, so a ] there is an operand. The marker
+				// stands first in testArgs.
+				testArgs = []shellToken{tok}
 			}
 
 			state = next
@@ -401,13 +414,11 @@ func (s *commandScan) word(tok shellToken, state int) int {
 			return inArgs
 		}
 
-		if slices.Contains(auditArithmeticTests, w) {
+		if slices.Contains(auditArithmeticTests, auditQuoteRemover.Replace(w)) {
 			s.refuse(tok, "compares with %q in [[ ]], which evaluates its operands as arithmetic, whose array subscripts run commands, so not on the allow list of the model job's sudo-capable steps", w)
 		}
 
-		if w == "-v" {
-			s.refuse(tok, "tests with %q in [[ ]], which evaluates an array subscript as arithmetic, whose array subscripts run commands, so not on the allow list of the model job's sudo-capable steps", w)
-		}
+		s.testWord(tok, " in [[ ]]")
 
 		return inTest
 	case inCaseHead:
@@ -464,6 +475,261 @@ func (s *commandScan) word(tok shellToken, state int) int {
 	}
 
 	return inArgs
+}
+
+// testWord refuses a word of test, [ or [[ ]] (where says which) that is -v
+// however it is quoted or escaped, and one with ANSI-C ($'...') or locale
+// ($"...") quoting, whose escapes (\055v, \x2dv) can spell -v in ways no
+// quote removal reads: no test word of the model job's steps needs either
+// (issue #1077 part 5). It also refuses a word that starts with - and holds
+// an expansion (-$x), which can spell -v, and an expansion other than a plain
+// $name, ${name} or ${#name} (${u:--v}, ${x#a}, "$@"). For test and [,
+// testUnquoted and testOperands hold the rest: no word that splits, and no
+// expansion where test reads its operator.
+func (s *commandScan) testWord(tok shellToken, where string) {
+	if strings.Contains(tok.text, "$'") || strings.Contains(tok.text, `$"`) {
+		s.refuse(tok, "tests with %q%s, an ANSI-C or locale quoted word whose escapes could spell -v, which evaluates an array subscript as arithmetic, so not on the allow list of the model job's sudo-capable steps", tok.text, where)
+
+		return
+	}
+
+	if auditQuoteRemover.Replace(tok.text) == "-v" {
+		s.refuse(tok, "tests with %q%s, which evaluates an array subscript as arithmetic, whose array subscripts run commands, so not on the allow list of the model job's sudo-capable steps", "-v", where)
+	}
+
+	expands, _ := testWordExpansions(tok.text)
+
+	// -$x, "-${x}": an option spelled in part by an expansion.
+	if expands && strings.HasPrefix(auditQuoteRemover.Replace(tok.text), "-") {
+		s.refuse(tok, "tests with %q%s, an option spelled in part by an expansion, which could be -v, so not on the allow list of the model job's sudo-capable steps", tok.text, where)
+	}
+
+	// ${u:--v}, ${x#a}, "$@": an expansion other than a plain $name,
+	// ${name} or ${#name} can yield a word, or words, no reading of the
+	// script sees. auditTestExpansion matches the raw token text, quotes
+	// and all, so it fails closed on a single-quoted literal such as
+	// '${x:-y}' or '$@', which bash would not expand, as it refuses $?,
+	// which could yield no -v; no line of the model job's steps holds one.
+	if m := auditTestExpansion.FindAllString(tok.text, -1); slices.ContainsFunc(m, func(e string) bool { return !auditPlainExpansion.MatchString(e) }) {
+		s.refuse(tok, "tests with %q%s, an expansion other than a plain $name, ${name} or ${#name}, which could yield -v, so not on the allow list of the model job's sudo-capable steps", tok.text, where)
+	}
+}
+
+var (
+	// auditTestExpansion finds the parameter expansions of a test word: $
+	// and what follows it up to the end of a ${ ... }, a name, or the one
+	// special character.
+	auditTestExpansion = mustCompile(`\$(?:\{[^}]*\}?|[A-Za-z_][A-Za-z0-9_]*|[^A-Za-z_({'"])`)
+	// auditPlainExpansion is the expansion a test word may hold: a name,
+	// braced or not, or a braced name's length.
+	auditPlainExpansion = mustCompile(`^\$(?:[A-Za-z_][A-Za-z0-9_]*|\{#?[A-Za-z_][A-Za-z0-9_]*\})$`)
+	// auditTestBinaryOperators are the words test and [ read as a binary
+	// operator, -a and -o included, in their middle of three operands.
+	auditTestBinaryOperators = []string{"=", "==", "!=", "<", ">", "-nt", "-ot", "-ef", "-eq", "-ne", "-lt", "-le", "-gt", "-ge", "-a", "-o"}
+)
+
+// testWordExpansions reports whether a word of test, [ or [[ ]] holds an
+// expansion, a $ or a backtick outside single quotes, and whether it holds
+// one outside any quotes, or an unquoted brace or glob character: a word the
+// shell splits, brace-expands or matches against file names, so that the
+// number of operands test sees, and which of them is its operator, is no
+// longer the word count. An unquoted leading tilde (~, ~+, ~-, ~user) is an
+// unquoted expansion too: bash replaces it with a directory, $HOME, $PWD,
+// $OLDPWD or a user's home, any of which could be -v. It fails closed: an
+// unmatched quote leaves the rest read as quoted only as far as it can tell.
+func testWordExpansions(w string) (expands, unquoted bool) {
+	if strings.HasPrefix(w, "~") {
+		expands, unquoted = true, true
+	}
+
+	single, double := false, false
+
+	for i := 0; i < len(w); i++ {
+		c := w[i]
+
+		switch {
+		case single:
+			single = c != '\''
+		case c == '\\':
+			i++
+		case c == '\'' && !double:
+			single = true
+		case c == '"':
+			double = !double
+		case c == '$' || c == '`':
+			expands = true
+			unquoted = unquoted || !double
+			i = skipSubstitution(w, i)
+		case !double && strings.IndexByte("{*?[", c) >= 0:
+			unquoted = true
+		}
+	}
+
+	return expands, unquoted
+}
+
+// skipSubstitution returns the index of the last byte of the substitution or
+// expansion that starts at w[i], a $ or a backtick: the ) that closes a $(
+// with its nested quotes and substitutions, the } that closes a ${, the
+// backtick that closes one, or i itself for $name, whose name holds no
+// quote, brace or glob character. An unclosed one runs to the end of w.
+func skipSubstitution(w string, i int) int {
+	switch {
+	case w[i] == '`':
+		return closingByte(w, i+1, '`')
+	case strings.HasPrefix(w[i:], "$("):
+		return closingParen(w, i+2)
+	case strings.HasPrefix(w[i:], "${"):
+		return closingByte(w, i+2, '}')
+	}
+
+	return i
+}
+
+// closingByte returns the index of the first c in w from j on, past
+// backslash escapes, or the last index of w when there is none.
+func closingByte(w string, j int, c byte) int {
+	for ; j < len(w); j++ {
+		switch w[j] {
+		case '\\':
+			j++
+		case c:
+			return j
+		}
+	}
+
+	return len(w) - 1
+}
+
+// closingParen returns the index of the ) that closes a $( whose body starts
+// at w[j], past nested parentheses, quotes and substitutions, or the last
+// index of w when there is none.
+func closingParen(w string, j int) int {
+	depth := 0
+
+	for ; j < len(w); j++ {
+		switch w[j] {
+		case '\\':
+			j++
+		case '\'':
+			j = closingByte(w, j+1, '\'')
+		case '"':
+			j = closingDouble(w, j+1)
+		case '$', '`':
+			j = skipSubstitution(w, j)
+		case '(':
+			depth++
+		case ')':
+			if depth == 0 {
+				return j
+			}
+
+			depth--
+		}
+	}
+
+	return len(w) - 1
+}
+
+// closingDouble returns the index of the " that closes a double-quoted
+// string whose body starts at w[j], past its substitutions.
+func closingDouble(w string, j int) int {
+	for ; j < len(w); j++ {
+		switch w[j] {
+		case '\\':
+			j++
+		case '"':
+			return j
+		case '$', '`':
+			j = skipSubstitution(w, j)
+		}
+	}
+
+	return len(w) - 1
+}
+
+// testUnquoted refuses a word of test or [ that holds an unquoted expansion,
+// brace or glob character (testWordExpansions): such a word can become no
+// word, several words or a file's name, -v among them, so the operand
+// positions testOperands reads would not be test's.
+func (s *commandScan) testUnquoted(tok shellToken) {
+	if _, unquoted := testWordExpansions(tok.text); unquoted {
+		s.refuse(tok, "tests with %q, a word with an unquoted expansion, brace or glob character that can split, brace-expand or match a file named -v, so not on the allow list of the model job's sudo-capable steps", tok.text)
+	}
+}
+
+// testOperands refuses an expansion that test or [ could read as its
+// operator (issue #1077 part 5): args is the command word, test or [, then
+// its words. test chooses by its operand count: with two, the first is the
+// operator (or !); with three, the middle one is a binary operator when it is
+// one, else a leading ! negates the two after it; with four or more it parses
+// an expression in which any word can be an operator. An expansion is
+// accepted only where test reads no operator: with two operands the second,
+// with three around a literal binary operator either side, and after a
+// literal ! as with two. Anywhere else a value such as -v, set by an
+// assignment or by a command substitution this check does not follow, would
+// make test evaluate the next word's array subscript, whose commands run.
+// Every word is already one word: testUnquoted refuses those that split.
+func (s *commandScan) testOperands(args []shellToken) {
+	if len(args) == 0 {
+		return
+	}
+
+	// [ reads its closing bracket after quote removal: "]" and ']' close it
+	// as ] does, so the operand count is the words before it.
+	ops := args[1:]
+	if args[0].text == "[" && len(ops) > 0 && closingBracket(ops[len(ops)-1]) {
+		ops = ops[:len(ops)-1]
+	}
+
+	if tok, ok := testOperator(ops); !ok {
+		s.refuse(tok, "tests with %q where test or [ can read its operator, an expansion that could yield -v, so not on the allow list of the model job's sudo-capable steps", tok.text)
+	}
+}
+
+// closingBracket reports whether a word is ['s closing bracket: ] after quote
+// removal, with no expansion that could make it another word. The quote
+// remover strips more than bash does (a backslash inside single quotes, so
+// '\]' and \\] read as ]): such an over-strip is harmless, because bash's [
+// then fails with "missing ]" before it evaluates any operand.
+func closingBracket(t shellToken) bool {
+	expands, _ := testWordExpansions(t.text)
+
+	return !expands && auditQuoteRemover.Replace(t.text) == "]"
+}
+
+// testOperator reports whether no expansion of ops stands where test reads
+// an operator, and if one does, the first such word.
+func testOperator(ops []shellToken) (shellToken, bool) {
+	dynamic := func(t shellToken) bool {
+		expands, _ := testWordExpansions(t.text)
+
+		return expands
+	}
+	literal := func(t shellToken, words ...string) bool {
+		return !dynamic(t) && slices.Contains(words, auditQuoteRemover.Replace(t.text))
+	}
+
+	switch len(ops) {
+	case 0, 1:
+		return shellToken{}, true
+	case 2:
+		return ops[0], !dynamic(ops[0])
+	case 3:
+		if literal(ops[1], auditTestBinaryOperators...) {
+			return shellToken{}, true
+		}
+
+		if literal(ops[0], "!") {
+			return testOperator(ops[1:])
+		}
+	}
+
+	if i := slices.IndexFunc(ops, dynamic); i >= 0 {
+		return ops[i], false
+	}
+
+	return shellToken{}, true
 }
 
 // auditSudoLineList names each sudo line on the allow list with its step.

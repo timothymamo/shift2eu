@@ -154,6 +154,11 @@ func ParsePreviousReport(name string, data []byte) (Previous, error) {
 		return Previous{}, err
 	}
 
+	// readSuppressed checks each fingerprint against prev.falsePositives, which
+	// only readFalsePositives above fills: it must run after it, or every
+	// Suppressed findings row would read as absent from False positives
+	// (issue #1077 part 6, held by
+	// TestParsePreviousReportReadsFalsePositivesBeforeSuppressed).
 	if section, ok := sections[headingSuppressed]; ok {
 		if err := prev.readSuppressed(section); err != nil {
 			return Previous{}, err

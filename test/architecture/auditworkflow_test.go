@@ -3336,3 +3336,109 @@ func TestScheduledSecurityAuditWorkflowModelJobHashesDigestTools(t *testing.T) {
 		}
 	}
 }
+
+// TestModelJobSudoCapableStepsRunUnderAPrivilegedShell pins issue #1077 part
+// 4: each sudo-capable step of the model job - the twelve steps before the
+// hardening step and the hardening step itself - runs its script under a bash
+// that reads no BASH_ENV or other shell start-up file, as defence in depth
+// against a start-up file racing the sudo rule's removal. The spelling is
+// exactly `/usr/bin/bash --noprofile --norc -p -eo pipefail {0}`: GitHub's default bash
+// options plus -p, so -p does not drop -e or -o pipefail. The test is scoped to
+// the model job, whose "Download the Go modules" step shares its name with the
+// checks job's, and holds every other model job step to no shell: line.
+func TestModelJobSudoCapableStepsRunUnderAPrivilegedShell(t *testing.T) {
+	t.Parallel()
+
+	const privilegedShell = "/usr/bin/bash --noprofile --norc -p -eo pipefail {0}"
+
+	lines := strings.Split(string(readRepositoryFile(t, auditWorkflow)), "\n")
+
+	modelStart := slices.Index(lines, "  model:")
+	if modelStart < 0 {
+		t.Fatalf("%s holds no model job, want the job whose sudo-capable steps run under the privileged shell (issue #1077 part 4)", auditWorkflow)
+	}
+
+	modelEnd := slices.Index(lines, "  publish:")
+	if modelEnd <= modelStart {
+		t.Fatalf("%s holds no publish job after its model job, want the model job's bounds (issue #1077 part 4)", auditWorkflow)
+	}
+
+	model := lines[modelStart+1 : modelEnd]
+
+	steps := []struct {
+		name        string
+		sudoCapable bool
+	}{
+		{name: "Fetch the audited commit", sudoCapable: true},
+		{name: "Download the Go modules", sudoCapable: true},
+		{name: "Read the Claude Code pin", sudoCapable: true},
+		{name: "Install the pinned tools", sudoCapable: true},
+		{name: "Load the AppArmor profile for bubblewrap", sudoCapable: true},
+		{name: "Check the GNU coreutils", sudoCapable: true},
+		{name: "Build and install the audit's command wrapper", sudoCapable: true},
+		{name: "List the run's artifacts and download the checks' ciphertext", sudoCapable: true},
+		{name: "Decrypt the checks' results into the audit directory", sudoCapable: true},
+		{name: "Copy the checkout into the audit directory", sudoCapable: true},
+		{name: "Make the upload action's tree and the runner's node immutable", sudoCapable: true},
+		{name: "Record the upload action's digests", sudoCapable: true},
+		{name: "Stop Docker and remove the runner user's sudo rule", sudoCapable: true},
+		{name: "Run the audit in Claude Code's sandbox"},
+		{name: "Encrypt the audit's result to the publish key"},
+		{name: "Verify the upload action's digests"},
+		{name: "Upload the model's ciphertext"},
+	}
+
+	var gotNames, wantNames []string
+	for _, line := range model {
+		if name, ok := strings.CutPrefix(line, "      - name: "); ok {
+			gotNames = append(gotNames, strings.TrimSpace(name))
+		}
+	}
+
+	for _, step := range steps {
+		wantNames = append(wantNames, step.name)
+	}
+
+	if !slices.Equal(gotNames, wantNames) {
+		t.Fatalf("%s's model job holds steps %q, want %q: every sudo-capable step and each other model job step is accounted for (issue #1077 part 4)", auditWorkflow, gotNames, wantNames)
+	}
+
+	for _, step := range steps {
+		t.Run(step.name, func(t *testing.T) {
+			t.Parallel()
+
+			head := "      - name: " + step.name
+			start := auditStepStart(model, head)
+			if start < 0 {
+				t.Fatalf("%s's model job holds no step named %q, want the step the case reads (issue #1077 part 4)", auditWorkflow, step.name)
+			}
+
+			var shells []string
+
+			for _, line := range model[start+1 : auditStepEnd(model, start)] {
+				trimmed := strings.TrimSpace(line)
+				if strings.HasPrefix(trimmed, "#") {
+					continue
+				}
+
+				if value, ok := strings.CutPrefix(trimmed, "shell:"); ok {
+					shells = append(shells, strings.TrimSpace(value))
+				}
+			}
+
+			if step.sudoCapable {
+				if len(shells) != 1 || shells[0] != privilegedShell {
+					t.Errorf("%s's model job step %q has shell: entries %q, want exactly one `shell: %s`: a privileged bash that keeps -e and -o pipefail (issue #1077 part 4)",
+						auditWorkflow, step.name, shells, privilegedShell)
+				}
+
+				return
+			}
+
+			if len(shells) != 0 {
+				t.Errorf("%s's model job step %q has shell: entries %q, want none: only the thirteen sudo-capable steps run under the privileged shell (issue #1077 part 4)",
+					auditWorkflow, step.name, shells)
+			}
+		})
+	}
+}

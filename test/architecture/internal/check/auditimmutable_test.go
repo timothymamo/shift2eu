@@ -40,6 +40,7 @@ const auditModelImmutableStep = "Make the upload action's tree and the runner's 
 // auditModelImmutableBlock is the new step, whole, as the accepted shape writes it: its head, its
 // timeout-minutes and its script, line by line.
 const auditModelImmutableBlock = "      - name: " + auditModelImmutableStep + "\n" +
+	auditPrivilegedShellLine +
 	"        timeout-minutes: 5\n" +
 	"        run: |\n" +
 	auditModelImmutableScript
