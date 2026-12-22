@@ -134,6 +134,65 @@ func TestParsePreviousReportRoundTrips(t *testing.T) {
 	}
 }
 
+// TestParsePreviousReportReadsFalsePositivesBeforeSuppressed pins issue #1077
+// part 6: readSuppressed checks every Suppressed findings row against the same
+// report's False positives rows, so ParsePreviousReport must read False
+// positives first. A report whose Suppressed findings section names the
+// fingerprint of its False positives row is valid only when that order holds;
+// reversing the two reads makes ParsePreviousReport refuse it.
+func TestParsePreviousReportReadsFalsePositivesBeforeSuppressed(t *testing.T) {
+	t.Parallel()
+
+	public := withDismissal(vectorFinding("A"), "the fixture is not a finding")
+	previous := previousReport(t, fixtureResult(public), publish.PrivateNone, "2026-10-03", "18422000001")
+
+	inRun := public
+	inRun.Dismissal = ""
+
+	rendered := renderReport(t, publish.ReportInput{
+		Result:   fixtureResult(inRun),
+		Run:      testRun(t, testDate, testRunID),
+		Private:  publish.PrivateNone,
+		Previous: previous,
+	})
+
+	name := path.Base(rendered.Path)
+	fingerprint := fingerprintOf(public)
+
+	suppressedRows := tableDataLines(t, rendered.Body, "Suppressed findings")
+	if len(suppressedRows) != 1 || !strings.Contains(suppressedRows[0], fingerprint) {
+		t.Fatalf("the rendered report holds Suppressed findings rows %q, want one holding %q:\n%s", suppressedRows, fingerprint, rendered.Body)
+	}
+
+	falsePositiveRows := tableDataLines(t, rendered.Body, "False positives")
+	if len(falsePositiveRows) != 1 || !strings.Contains(falsePositiveRows[0], fingerprint) {
+		t.Fatalf("the rendered report holds False positives rows %q, want one holding %q:\n%s", falsePositiveRows, fingerprint, rendered.Body)
+	}
+
+	previousOut, err := publish.ParsePreviousReport(name, []byte(rendered.Body))
+	if err != nil {
+		t.Fatalf("ParsePreviousReport(%q) = %v, want no error: a Suppressed findings row whose fingerprint its report's False positives row holds is valid only when ParsePreviousReport reads False positives before Suppressed findings (issue #1077 part 6)", name, err)
+	}
+
+	if _, ok := publish.NewestReport([]string{name, "TEMPLATE.md"}); !ok {
+		t.Fatalf("NewestReport([%q, TEMPLATE.md]) found no report, want %q", name, name)
+	}
+
+	next, err := publish.RenderReport(publish.ReportInput{
+		Result:   fixtureResult(),
+		Run:      testRun(t, "2026-12-03", "18422000002"),
+		Private:  publish.PrivateNone,
+		Previous: &previousOut,
+	})
+	if err != nil {
+		t.Fatalf("RenderReport on the parsed previous report: %v", err)
+	}
+
+	if changes := sectionText(t, next.Body, "Changes since the last audit"); strings.Contains(changes, "First report.") {
+		t.Errorf("a run rendered from the parsed previous report reads First report. in Changes, want the previous report's lines:\n%s", changes)
+	}
+}
+
 // TestParsePreviousReportRefuses pins fail-closed reading: a report the core
 // cannot read exactly as it renders one, however it was tampered with, is an
 // error wrapping ErrPreviousReport, and the run stops rather than forget its
