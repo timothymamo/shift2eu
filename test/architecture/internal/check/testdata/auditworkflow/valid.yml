@@ -2119,6 +2119,7 @@ jobs:
         run: |
           set -euo pipefail
           /srv/audit/tools/age --encrypt --recipient "${AUDIT_PUBLISH_PUBLIC_KEY}" --output "${RUNNER_TEMP}/model-result.age" "${RUNNER_TEMP}/result.json"
+          echo "finished"
       # The one action the job keeps runs only if its code, the node that runs it
       # and the tree's every entry are the ones the step before the session
       # recorded: a mismatch in any of them names runbook step 10 and fails the

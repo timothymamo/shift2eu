@@ -3428,7 +3428,7 @@ func TestModelJobSudoCapableStepsRunUnderAPrivilegedShell(t *testing.T) {
 
 			if step.sudoCapable {
 				if len(shells) != 1 || shells[0] != privilegedShell {
-					t.Errorf("%s's model job step %q has shell: entries %q, want exactly one `shell: %s`: a sudo-capable step runs under a non-privileged bash that drops no shell option (issue #1077 part 4)",
+					t.Errorf("%s's model job step %q has shell: entries %q, want exactly one `shell: %s`: a privileged bash that keeps -e and -o pipefail (issue #1077 part 4)",
 						auditWorkflow, step.name, shells, privilegedShell)
 				}
 

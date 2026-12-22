@@ -9236,6 +9236,10 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 		{name: "[[ ]] -v hidden in a default expansion", lines: []string{`[[ "${u:--v}" a[0] ]]`}},
 		{name: "[ -v from a variable assigned a word starting with -", lines: []string{`x=-v; [ "$x" 'a[0]' ]`}},
 		{name: "[[ ]] -v from a variable expansion inside the option", lines: []string{`x=v; [[ -$x a[0] ]]`}},
+		{name: "[ with a tilde where test reads its operator", lines: []string{`[ ~ 'a[0]' ]`}},
+		{name: "test with ~+ where test reads its operator", lines: []string{`test ~+ 'a[0]'`}},
+		{name: "test with ~- where test reads its operator", lines: []string{`test ~- 'a[0]'`}},
+		{name: "[ with an expansion where test reads its operator before a quoted closing bracket", lines: []string{`[ "$x" = "]"`}},
 		{name: "let", lines: []string{"let v"}},
 		{name: "an old-style arithmetic expansion", lines: []string{`echo $[v]`}},
 		{name: "an arithmetic command", lines: []string{"((v))"}},
@@ -9485,6 +9489,8 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 		{name: "printf", lines: []string{`printf 'version=%s\n' "${version#version: }"`}},
 		{name: "a test command", lines: []string{`[ -z "${version}" ] || [ -z "${integrity}" ]`}},
 		{name: "a test word comparing expansions", lines: []string{`[ "${owners}" != "${want}" ]`}},
+		{name: "a test word with a quoted tilde", lines: []string{`[ "~" 'a[0]' ]`}},
+		{name: "[ with a quoted closing bracket after a binary operator", lines: []string{`[ 'a[0]' = "$x" "]"`}},
 		{name: "an if block", lines: []string{`if [ -z "${version}" ]; then`, `echo "no version"`, `fi`}},
 		{name: "an assignment with a command substitution", lines: []string{`version="$(/usr/bin/grep -E '^version: [0-9]+\.[0-9]+\.[0-9]+$' "${pin}" || true)"`}},
 		{name: "a 2>&1 redirection", lines: []string{`echo ok 2>&1`}},
@@ -10374,14 +10380,15 @@ func TestAuditWorkflowRequiresThePrivilegedShellOnTheModelJobsSudoCapableSteps(t
 	}
 }
 
-// TestAuditWorkflowHoldsTheModelJobStepsAfterHardening pins issue #1077 part 2:
-// the model step and the encrypt step after the hardening step are not pinned,
-// so a line added there could write a file the verify step or the upload action
-// reads. Each mutation adds to one of those steps a write outside its allowed
-// outputs - a redirect into a user config file, tee, cp, an append to the
-// runner's file commands, or a write under a path the verify step or the upload
-// action reads - and must be refused. The unmutated workflow still passes.
-func TestAuditWorkflowHoldsTheModelJobStepsAfterHardening(t *testing.T) {
+// TestAuditWorkflowRefusesWriteLinesInTheModelJobStepsAfterHardening pins issue
+// #1077 part 2: the model step and the encrypt step after the hardening step
+// are pinned line by line, so a line added there must be refused. Each mutation
+// adds to one of those steps a write outside its allowed outputs - a redirect
+// into a user config file, tee, cp, an append to the runner's file commands, or
+// a write under a path the verify step or the upload action reads - including
+// every round-1 bypass, and the pin must refuse it. The unmutated workflow
+// still passes.
+func TestAuditWorkflowRefusesWriteLinesInTheModelJobStepsAfterHardening(t *testing.T) {
 	t.Parallel()
 
 	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
@@ -10607,7 +10614,7 @@ func TestAuditWorkflowPinsTheModelJobStepsAfterHardening(t *testing.T) {
 		},
 		{
 			name:    "Encrypt the audit's result to the publish key",
-			removed: `set -euo pipefail`,
+			removed: `echo "finished"`,
 			oldLine: `/srv/audit/tools/age --encrypt --recipient "${AUDIT_PUBLISH_PUBLIC_KEY}" --output "${RUNNER_TEMP}/model-result.age" "${RUNNER_TEMP}/result.json"`,
 			newLine: `/srv/audit/tools/age --encrypt --recipient "${AUDIT_PUBLISH_PUBLIC_KEY}" --output "${RUNNER_TEMP}/result.age" "${RUNNER_TEMP}/result.json"`,
 		},
