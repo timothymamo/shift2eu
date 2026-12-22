@@ -285,6 +285,15 @@ import (
 // scheduled-security-audit.yml to.
 const auditWorkflowFixture = "testdata/auditworkflow/valid.yml"
 
+// auditPrivilegedShell is the shell: value issue #1077 part 4 gives each of the
+// thirteen sudo-capable model job steps: GitHub's default bash options with -p,
+// so no start-up file runs while sudo still works. The line sits directly after
+// the step's - name: line, before id:, timeout-minutes:, env: and run:.
+const (
+	auditPrivilegedShell     = "bash --noprofile --norc -p -eo pipefail {0}"
+	auditPrivilegedShellLine = "        shell: " + auditPrivilegedShell + "\n"
+)
+
 // auditGuard is the one guard condition: main only, a run's first attempt only,
 // the schedule or the owner.
 const auditGuard = "github.ref == 'refs/heads/main' && github.run_attempt == 1 && (github.event_name == 'schedule' || github.triggering_actor == github.repository_owner)"
@@ -501,6 +510,7 @@ const (
 	// auditAppArmorStep is the model job's step whose run: block the cases that
 	// change a run scalar's style use: it is one literal block of two lines.
 	auditAppArmorStep = "      - name: Load the AppArmor profile for bubblewrap\n" +
+		auditPrivilegedShellLine +
 		"        timeout-minutes: 5\n" +
 		"        run: |\n" +
 		"          set -euo pipefail\n" +
@@ -549,6 +559,7 @@ const (
 	// removes the stale Docker socket file while sudo still works: stopping
 	// docker.socket leaves the file on the runner image (issue #574).
 	auditHardeningStep = "      - name: Stop Docker and remove the runner user's sudo rule\n" +
+		auditPrivilegedShellLine +
 		"        timeout-minutes: 5\n" +
 		"        env:\n" +
 		"          AUDIT_BIN_SHA256: ${{ steps.wrapper.outputs.bin-sha256 }}\n" +
@@ -937,6 +948,7 @@ const (
 	// install check requires it wherever the CLI is installed (issue #277,
 	// round J), so the audit's workflow holds it too.
 	auditClaudeCodePinStep = "      - name: Read the Claude Code pin\n" +
+		auditPrivilegedShellLine +
 		"        id: claude-code-pin\n" +
 		"        timeout-minutes: 5\n" +
 		"        run: |\n" +
@@ -3323,7 +3335,7 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "the model key's private half outside its decrypt step",
-			workflow: mutate(t, acceptedWorkflow, "      - name: Copy the checkout into the audit directory\n        timeout-minutes: 10\n", "      - name: Copy the checkout into the audit directory\n        timeout-minutes: 10\n        env:\n          AUDIT_MODEL_PRIVATE_KEY: ${{ secrets.AUDIT_MODEL_PRIVATE_KEY }}\n"),
+			workflow: mutate(t, acceptedWorkflow, "      - name: Copy the checkout into the audit directory\n"+auditPrivilegedShellLine+"        timeout-minutes: 10\n", "      - name: Copy the checkout into the audit directory\n"+auditPrivilegedShellLine+"        timeout-minutes: 10\n        env:\n          AUDIT_MODEL_PRIVATE_KEY: ${{ secrets.AUDIT_MODEL_PRIVATE_KEY }}\n"),
 			wantIn:   "AUDIT_MODEL_PRIVATE_KEY",
 		},
 		{
@@ -8643,7 +8655,7 @@ func auditModulesStepWithLines(t *testing.T, acceptedWorkflow string, lines ...s
 // line outside the loop reads them there.
 func auditCoreutilsStepWithLines(t *testing.T, acceptedWorkflow string, lines ...string) string {
 	t.Helper()
-	const setup = "      - name: Check the GNU coreutils\n        timeout-minutes: 5\n        run: |\n          set -euo pipefail\n"
+	const setup = "      - name: Check the GNU coreutils\n" + auditPrivilegedShellLine + "        timeout-minutes: 5\n        run: |\n          set -euo pipefail\n"
 
 	var added strings.Builder
 	for _, line := range lines {
@@ -8665,7 +8677,7 @@ func auditCoreutilsStepWithLines(t *testing.T, acceptedWorkflow string, lines ..
 func auditModulesStepWithEnv(t *testing.T, acceptedWorkflow, env string) string {
 	t.Helper()
 	const (
-		head   = "      - name: Download the Go modules\n        timeout-minutes: 10\n"
+		head   = "      - name: Download the Go modules\n" + auditPrivilegedShellLine + "        timeout-minutes: 10\n"
 		script = "        run: |\n          set -euo pipefail\n          go mod download\n"
 		next   = "      - name: Read the Claude Code pin\n"
 	)
@@ -8679,7 +8691,7 @@ func auditModulesStepWithEnv(t *testing.T, acceptedWorkflow, env string) string 
 // the step's shipped values too.
 func auditInstallStepWithEnv(t *testing.T, acceptedWorkflow, env string) string {
 	t.Helper()
-	const head = "      - name: Install the pinned tools\n        timeout-minutes: 20\n        env:\n"
+	const head = "      - name: Install the pinned tools\n" + auditPrivilegedShellLine + "        timeout-minutes: 20\n        env:\n"
 
 	return mutate(t, acceptedWorkflow, head, head+env)
 }
@@ -9376,8 +9388,8 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 		{
 			name: "GH_TOKEN in the artifacts list step with another expression",
 			doc: mutate(t, acceptedWorkflow,
-				"      - name: List the run's artifacts and download the checks' ciphertext\n        timeout-minutes: 5\n        env:\n          GH_TOKEN: ${{ github.token }}\n",
-				"      - name: List the run's artifacts and download the checks' ciphertext\n        timeout-minutes: 5\n        env:\n          GH_TOKEN: ${{ github.sha }}\n"),
+				"      - name: List the run's artifacts and download the checks' ciphertext\n"+auditPrivilegedShellLine+"        timeout-minutes: 5\n        env:\n          GH_TOKEN: ${{ github.token }}\n",
+				"      - name: List the run's artifacts and download the checks' ciphertext\n"+auditPrivilegedShellLine+"        timeout-minutes: 5\n        env:\n          GH_TOKEN: ${{ github.sha }}\n"),
 			want: []string{"in its env:", "GH_TOKEN"},
 		},
 	}
@@ -10014,6 +10026,136 @@ func TestAuditWorkflowClosesThePinnedModelJobStepsShape(t *testing.T) {
 	}
 }
 
+// TestAuditWorkflowRequiresThePrivilegedShellOnTheModelJobsSudoCapableSteps
+// pins issue #1077 part 4: the twelve pre-hardening model job steps and the
+// hardening step each carry exactly `shell: bash --noprofile --norc -p -eo
+// pipefail {0}`, directly after their name: line, and the model job's other
+// steps carry none. A sudo-capable step whose shell: is missing, is
+// `bash {0}`, is `bash -p {0}` (which drops -e and -o pipefail), or is doubled
+// is refused; so is a shell: on the model or encrypt step after hardening.
+func TestAuditWorkflowRequiresThePrivilegedShellOnTheModelJobsSudoCapableSteps(t *testing.T) {
+	t.Parallel()
+
+	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+	accepted := check.AuditWorkflow([]byte(acceptedWorkflow))
+
+	if len(accepted) != 0 {
+		t.Errorf("AuditWorkflow(the unmutated accepted shape) = %q, want no message: the accepted shape carries the privileged shell on the thirteen sudo-capable steps (issue #1077 part 4)", accepted)
+	}
+
+	sudoSteps := []string{
+		"Fetch the audited commit",
+		"Download the Go modules",
+		"Read the Claude Code pin",
+		"Install the pinned tools",
+		"Load the AppArmor profile for bubblewrap",
+		"Check the GNU coreutils",
+		"Build and install the audit's command wrapper",
+		"List the run's artifacts and download the checks' ciphertext",
+		"Decrypt the checks' results into the audit directory",
+		"Copy the checkout into the audit directory",
+		"Make the upload action's tree and the runner's node immutable",
+		"Record the upload action's digests",
+		"Stop Docker and remove the runner user's sudo rule",
+	}
+
+	shellLine := "        shell: " + auditPrivilegedShell
+
+	// replaceShell returns doc with the step's shell: line replaced by want.
+	replaceShell := func(t *testing.T, doc, step, want string) string {
+		t.Helper()
+
+		return auditEditModelStep(t, doc, step, func(lines []string, start, end int) []string {
+			for i := start + 1; i < end; i++ {
+				if lines[i] == shellLine {
+					out := slices.Clone(lines)
+					out[i] = "        shell: " + want
+
+					return out
+				}
+			}
+
+			t.Fatalf("the model job step %q holds no line %q, want one to change", step, shellLine)
+
+			return nil
+		})
+	}
+
+	for _, step := range sudoSteps {
+		t.Run(step+": missing shell", func(t *testing.T) {
+			t.Parallel()
+
+			doc := auditEditModelStep(t, acceptedWorkflow, step, func(lines []string, start, end int) []string {
+				for i := start + 1; i < end; i++ {
+					if lines[i] == shellLine {
+						return slices.Concat(lines[:i], lines[i+1:])
+					}
+				}
+
+				t.Fatalf("the model job step %q holds no line %q, want one to remove", step, shellLine)
+
+				return nil
+			})
+
+			auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)),
+				[]string{`"` + step + `"`, "shell:", auditPrivilegedShell},
+				"the sudo-capable model job step "+step+" without its shell:")
+		})
+
+		for _, bad := range []struct{ name, value string }{
+			{name: "bash {0}", value: "bash {0}"},
+			{name: "bash -p {0} dropping -e and pipefail", value: "bash -p {0}"},
+		} {
+			t.Run(step+": shell "+bad.name, func(t *testing.T) {
+				t.Parallel()
+
+				doc := replaceShell(t, acceptedWorkflow, step, bad.value)
+
+				auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)),
+					[]string{`"` + step + `"`, "shell:", auditPrivilegedShell},
+					"the sudo-capable model job step "+step+" with shell: "+bad.value)
+			})
+		}
+
+		t.Run(step+": doubled shell", func(t *testing.T) {
+			t.Parallel()
+
+			doc := auditEditModelStep(t, acceptedWorkflow, step, func(lines []string, start, end int) []string {
+				for i := start + 1; i < end; i++ {
+					if lines[i] == shellLine {
+						return auditInsertLines(lines, i+1, shellLine)
+					}
+				}
+
+				t.Fatalf("the model job step %q holds no line %q, want one to double", step, shellLine)
+
+				return nil
+			})
+
+			auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)),
+				[]string{"shell", "repeated"},
+				"the sudo-capable model job step "+step+" with a doubled shell:")
+		})
+	}
+
+	for _, step := range []string{
+		"Run the audit in Claude Code's sandbox",
+		"Encrypt the audit's result to the publish key",
+	} {
+		t.Run(step+": shell after hardening", func(t *testing.T) {
+			t.Parallel()
+
+			doc := auditEditModelStep(t, acceptedWorkflow, step, func(lines []string, start, _ int) []string {
+				return auditInsertLines(lines, start+1, shellLine)
+			})
+
+			auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)),
+				[]string{`"` + step + `"`, "shell:", "sudo-capable"},
+				"the model job step "+step+" after hardening with a shell:")
+		})
+	}
+}
+
 // TestAuditWorkflowHoldsTheModelJobStepsAfterHardening pins issue #1077 part 2:
 // the model step and the encrypt step after the hardening step are not pinned,
 // so a line added there could write a file the verify step or the upload action
@@ -10464,10 +10606,10 @@ func TestAuditWorkflowRefusesAModelJobGitRunOutsideTheFetchStep(t *testing.T) {
 func TestAuditWorkflowFindsTheFetchStepWhateverTheOrderOfItsKeys(t *testing.T) {
 	t.Parallel()
 
-	// The fixture's fetch step carries id: fetch on the line after its name
-	// (issue #1071 part 3b): the case moves it ahead of name:.
-	doc := mutate(t, string(auditWorkflowFixtureBytes(t)), "      - name: Fetch the audited commit\n        id: fetch\n",
-		"      - id: fetch\n        name: Fetch the audited commit\n")
+	// The fixture's fetch step carries id: fetch after its shell: line (issues
+	// #1071 part 3b and #1077 part 4): the case moves it ahead of name:.
+	doc := mutate(t, string(auditWorkflowFixtureBytes(t)), "      - name: Fetch the audited commit\n"+auditPrivilegedShellLine+"        id: fetch\n",
+		"      - id: fetch\n        name: Fetch the audited commit\n"+auditPrivilegedShellLine)
 
 	const phrase = "runs git outside its fetch step"
 
@@ -11034,6 +11176,7 @@ const (
 // -e's bare exit; its several-roots refusal renders the paths it found with their control characters as ?,
 // as every other refusal does (issue #813, item 10, issues #836 and #847).
 const auditModelRecordBlock = "      - name: Record the upload action's digests\n" +
+	auditPrivilegedShellLine +
 	"        timeout-minutes: 5\n" +
 	"        run: |\n" +
 	"          set -euo pipefail\n" +
