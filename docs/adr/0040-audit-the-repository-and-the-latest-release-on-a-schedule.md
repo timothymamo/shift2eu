@@ -7287,7 +7287,7 @@ shipped workflow's Go record, the tools digest and the digest tools' hash, and
 `TestScheduledSecurityAuditWorkflowModelJobUsesAbsoluteCommands` its absolute commands. This amendment
 closes the follow-ups (a) and (b) of the amendment of issue #1067.
 
-## Amendment: the model job's closed step shape, the write hold after hardening, and the privileged shell (issue #1077, 2026-12-22)
+## Amendment: the model job's closed step shape, the pins after hardening, and the privileged shell (issue #1077, 2026-12-22)
 
 *Problem.* The issue lists PR #1072's follow-ups (issue #1071). The line-by-line pins covered the
 `run:` scripts of the twelve pre-hardening steps and the hardening step, but not the rest of each
@@ -7300,8 +7300,9 @@ silently, on `readFalsePositives` running first.
 
 *Decision.*
 
-- **Closed step shape (part 1).** The twelve pre-hardening steps, the hardening step, the model step
-  and the encrypt step are closed (`auditStep.closed`, `closedShape`):
+- **Closed step shape (part 1).** The twelve pre-hardening steps, the hardening step, the model step,
+  the encrypt step and the verify step of the model job, and the publish job's Decrypt the tool
+  outputs step, are closed (`auditStep.closed`, `closedShape`):
   - each step's `timeout-minutes` is exact, as its spec names it;
   - its `id:` is exactly the one its spec names (`fetch`, `claude-code-pin`, `wrapper`), and a step
     whose spec names none holds none;
@@ -7309,28 +7310,27 @@ silently, on `readFalsePositives` running first.
     follows its pinned script.
 
   A `with:` on any run step of the audit workflow is refused: it gives no action an input.
-- **The write hold after hardening (part 2).** The model step and the encrypt step hold their writes
-  (`auditStep.holdsWrites`, `writeHold` in `test/architecture/internal/check/auditwritehold.go`). No line
-  of either:
-  - redirects output to a file other than `/dev/null`. Every `>` outside single quotes counts, including
-    one inside double quotes, in arithmetic or in `[[ ]]`, so the rule fails closed. A `>&` to a file
-    descriptor is allowed;
-  - runs a command that writes the files it names (`tee`, `cp`, `mv`, `install`, `ln`, `dd`, `rsync`,
-    `touch`, `truncate`, `mkdir`, `sed`, `chmod`, `chown`);
-  - names the runner's file commands (`GITHUB_OUTPUT`, `GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_STATE`,
-    `GITHUB_STEP_SUMMARY`), the user's home (`$HOME`, `~/`) or `.config/`, or the upload action's
-    `_actions` tree;
-  - names a `/srv/audit` path outside `/srv/audit/tools/`, so none of the records the verify step
-    reads (`actions.list`, `actions.sha256`, `node.paths`).
-
-  Each step's own outputs (`-result-out`, `age --output`) are options, not the shell's redirections,
-  and stay allowed.
-  - *Decision (pin rejected for now).* The issue offered pinning the two steps instead. That would be
-    stronger, but the existing tests use the encrypt step as the carrier of a post-hardening line that
-    the allow list and the background rule must not read (`python3 -c x`, `sleep 1 &`,
-    `x=$(( 1 & 2 ))`), and a pin would refuse those lines. The hold is a deny list over an unpinned
-    script: an interpreter the step runs could still write a file. The recommendation is to pin both
-    steps once a tester round moves those carrier cases to another place.
+- **The steps after hardening are pinned (part 2).** The model step ("Run the audit in Claude Code's
+  sandbox") and the encrypt step ("Encrypt the audit's result to the publish key") are pinned line by
+  line, comments included (`modelRunScript`, `modelEncryptScript`), as the pre-hardening steps are: no
+  line can be added, removed or changed, and their shape is closed (part 1).
+  - *History.* A first round held the two steps to a deny list of writes instead (`writeHold`): no
+    redirection but to `/dev/null`, no `tee`, `cp` or other writing command, no runner file command,
+    home, `.config/`, `_actions` or `/srv/audit` record named. Round 1's review and audit found it
+    bypassable in many ways: a trailing `\` continuation splitting a word, `$'...'` quoting hiding a
+    redirect, a `#`-led line inside an open quote whose `$(...)` still runs, writers it did not list
+    (`tar -x`, `awk`, `gh run download -D`, `python3`, `perl`, `node`), a command word built at run time,
+    a literal `/home/runner` path and `~runner`. A deny list over an open script cannot be closed, so
+    the steps are pinned.
+  - *writeHold is removed, not kept as a second layer.* Behind an exact pin it can only ever read the
+    pinned lines, so it refuses nothing the pin lets through; unlike the command allow list, which stays
+    behind the pre-hardening pins because it fails closed for a step renamed out of its pin, a renamed
+    post-hardening step already fails the closed step list. Keeping a deny list known to be incomplete
+    would only suggest a guarantee it does not give.
+  - The allow list and the background rule stay off the steps after hardening: they hold the
+    sudo-capable steps, and an added line in the encrypt step is now refused by its pin alone.
+  - The workflow's encrypt step lost its last line, `echo "finished"`, so that the workflow and the
+    check's fixture hold the same pinned script.
 - **curl's short option clusters (part 3).** A cluster is read in order (`curlClusterTakesValue`).
   `-f`, `-s`, `-S` and `-L` take no value. `o` takes the rest of the cluster when any is left, and the
   next argument only when it is the cluster's last letter. Any other letter ends the read with no
@@ -7341,9 +7341,24 @@ silently, on `readFalsePositives` running first.
   test word with ANSI-C (`$'...'`) or locale (`$"..."`) quoting is refused outright, because its
   escapes (`$'\055v'`) can spell `-v` in ways no quote removal reads. The coreutils step's
   `${version%%$'\n'*}` is no test word and stays.
+  - Round 1's review found `-v` reachable through an expansion. A test word that starts with `-` and
+    holds an expansion (`-$x`) is refused, and so is any expansion but a plain `$name`, `${name}` or
+    `${#name}` (`${u:--v}`, `${x#a}`, `"$@"`), in `test`, `[` and `[[ ]]`. In `test` and `[`, a word
+    with an unquoted expansion, brace or glob character is refused (`{-v,a}`, `$x`, `a[0]`): it can
+    split, brace-expand or match a file named `-v`, so the word count would not be the operand count.
+    With every word one operand, the check reads the positions as `test` does by their count
+    (`testOperands`): with two operands the first is the operator, with three a literal binary
+    operator in the middle (`=`, `!=`, `-eq`, `-a`, ...) makes both sides operands and a literal `!`
+    first leaves two, and with four or more any word can be an operator. An expansion is refused
+    where `test` could read it as the operator, so `x=-v; test "$x" 'a[0]'` is refused while
+    `[ "${owners}" != "${want}" ]` and `[ -z "${version}" ]` stay. In `[[ ]]` operators are parsed
+    before expansion, so the two word rules above are enough there.
 - **The privileged shell (part 4).** The thirteen sudo-capable steps of the model job, the twelve
   before the hardening step and the hardening step itself, each carry
-  `shell: bash --noprofile --norc -p -eo pipefail {0}`, exactly, directly after their `- name:` line.
+  `shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}`, exactly, in the step (the check does
+  not hold the order of a step's keys; the workflow puts it after the `- name:` line).
+  - bash is named by its absolute path, so no directory earlier on the runner's `PATH` can pick the
+    shell a sudo-capable step runs under (round 1's audit).
   - The spelling is the command line GitHub gives `shell: bash` with privileged mode (`-p`) added.
     `-p` is added, not substituted: `bash -p {0}` would drop `-e` and `-o pipefail`, so a script would
     run without them until its own `set -euo pipefail`. `--noprofile --norc` are kept because they are
@@ -7361,6 +7376,8 @@ silently, on `readFalsePositives` running first.
     `BASHOPTS`, because every step's `env:` names are closed (issue #1071), and the job's `env:` names
     none. `-p` still keeps a start-up file or an exported function, should either ever reach the
     environment, from running while sudo still works.
+  - `-p` covers the step's own shell. A child bash would not inherit `-p`; none of the thirteen
+    scripts starts one, and sudo's `env_reset` removes `BASH_ENV` for children run under sudo.
   - The check admits the `shell` key on the model job's steps alone (`auditJob.privilegedShells`).
     It requires the exact value on each step whose spec is `privilegedShell` and refuses any `shell:`
     on the model job's other steps, the model and encrypt steps included. Every other job's step holds
@@ -7370,7 +7387,7 @@ silently, on `readFalsePositives` running first.
   holds it, and a comment at the call site in `ci/auditpublish/internal/publish/previous.go` names the
   dependency.
 
-*Where it is held.* `test/architecture/internal/check/auditworkflow.go` (`closed`, `holdsWrites`, `closedShape`,
-`privilegedShell`),
-`auditwritehold.go`, `auditmodelargs.go` (`curlClusterTakesValue`) and `auditmodelcommands.go`
-(`testWord`), each with the tests of issue #1077.
+*Where it is held.* `test/architecture/internal/check/auditworkflow.go` (`closed`, `closedShape`,
+`modelRunScript`, `modelEncryptScript`, `privilegedShell`), `auditmodelargs.go`
+(`curlClusterTakesValue`) and `auditmodelcommands.go` (`testWord`, `testUnquoted`, `testOperands`),
+each with the tests of issue #1077.

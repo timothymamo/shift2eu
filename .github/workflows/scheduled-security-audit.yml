@@ -1709,15 +1709,17 @@ jobs:
       # pinned line by line (test/architecture, issue #1071), so no line of their run: scripts can be
       # added, removed or changed, and their shape is closed too: an exact timeout-minutes, an id: only
       # where a later step reads its outputs, no blank line in or right after a step and no with: on a run
-      # step (issue #1077); each of those thirteen steps runs under shell: bash --noprofile --norc -p -eo
-      # pipefail {0}, GitHub's bash with privileged mode added, so no BASH_ENV or ENV file and no function
-      # from the environment runs while sudo still works (issue #1077 part 4, defence in depth: no env:
-      # here can name those variables); every step of this job sets only the env: names it ships, closed to
+      # step (issue #1077); each of those thirteen steps runs under shell: /usr/bin/bash --noprofile
+      # --norc -p -eo pipefail {0}, GitHub's bash options with privileged mode added and bash by its
+      # absolute path, so no PATH entry picks the shell and no BASH_ENV or ENV file and no function from
+      # the environment runs while sudo still works (issue #1077 part 4, defence in depth: no env: here
+      # can name those variables); the model and encrypt steps after the hardening step are pinned line
+      # by line too and their shape is closed, as the verify step's is (issue #1077 part 2); every step of this job sets only the env: names it ships, closed to
       # the step's list, each value held by shape (*_VERSION, *_SHA256), by exact expression or by the
       # step's exact read, so a Renovate bump touches no pin; and the closed step list, the command allow list as the second layer, the absolute-command rule, the
       # background rule and review.
       - name: Fetch the audited commit
-        shell: bash --noprofile --norc -p -eo pipefail {0}
+        shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
         id: fetch
         timeout-minutes: 5
         env:
@@ -1733,7 +1735,7 @@ jobs:
       # Fetches go.mod's Go (GOTOOLCHAIN, checksum-verified) and the modules: every Go command after this
       # step runs offline.
       - name: Download the Go modules
-        shell: bash --noprofile --norc -p -eo pipefail {0}
+        shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
         timeout-minutes: 10
         run: |
           set -euo pipefail
@@ -1742,7 +1744,7 @@ jobs:
       # ci/claudecodepin holds to the registry (ADR 0040); they reach the install step and the model step
       # as this step's outputs, through env: only.
       - name: Read the Claude Code pin
-        shell: bash --noprofile --norc -p -eo pipefail {0}
+        shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
         id: claude-code-pin
         timeout-minutes: 5
         run: |
@@ -1764,7 +1766,7 @@ jobs:
       # bumps the version (its deb datasource, .github/renovate.json5); the digest is replaced by hand in
       # the same PR from that index. age decrypts the checks' results and encrypts the result.
       - name: Install the pinned tools
-        shell: bash --noprofile --norc -p -eo pipefail {0}
+        shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
         timeout-minutes: 20
         env:
           # renovate: datasource=deb depName=bubblewrap
@@ -1817,7 +1819,7 @@ jobs:
       # The runner sets kernel.apparmor_restrict_unprivileged_userns=1: this profile grants userns to
       # /usr/bin/bwrap alone (ADR 0040, The runner's user-namespace restriction), while sudo still works.
       - name: Load the AppArmor profile for bubblewrap
-        shell: bash --noprofile --norc -p -eo pipefail {0}
+        shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
         timeout-minutes: 5
         run: |
           set -euo pipefail
@@ -1825,7 +1827,7 @@ jobs:
       # The wrapper's option analysis assumes GNU coreutils (ADR 0040, round J): every coreutil it runs
       # must be the GNU one.
       - name: Check the GNU coreutils
-        shell: bash --noprofile --norc -p -eo pipefail {0}
+        shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
         timeout-minutes: 5
         run: |
           set -euo pipefail
@@ -1857,7 +1859,7 @@ jobs:
       # step's install, chmod and digest lines may name /srv/audit/bin, besides the hardening step's stat
       # and comparison.
       - name: Build and install the audit's command wrapper
-        shell: bash --noprofile --norc -p -eo pipefail {0}
+        shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
         id: wrapper
         timeout-minutes: 10
         run: |
@@ -1896,7 +1898,7 @@ jobs:
       # writes the checked artifact's ID and SHA-256 digest to artifact.json: the download is bound to
       # exactly those, and nothing lists the run's artifacts a second time.
       - name: List the run's artifacts and download the checks' ciphertext
-        shell: bash --noprofile --norc -p -eo pipefail {0}
+        shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
         timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1929,7 +1931,7 @@ jobs:
       # may hold only directories and regular files under results/, none with a .. element, and it is
       # unpacked into a root-owned directory with every write bit removed.
       - name: Decrypt the checks' results into the audit directory
-        shell: bash --noprofile --norc -p -eo pipefail {0}
+        shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
         timeout-minutes: 5
         env:
           AUDIT_MODEL_PRIVATE_KEY: ${{ secrets.AUDIT_MODEL_PRIVATE_KEY }}
@@ -1963,7 +1965,7 @@ jobs:
       # repository another user owns, and the sandbox's write allow list, which names neither tree, is
       # what holds it against its owner (round L).
       - name: Copy the checkout into the audit directory
-        shell: bash --noprofile --norc -p -eo pipefail {0}
+        shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
         timeout-minutes: 10
         run: |
           set -euo pipefail
@@ -2030,7 +2032,7 @@ jobs:
       # a link, not root's or still writable by group or world, and prints its owner and mode as it prints
       # each chain directory; the record and verify steps then check that walk, /opt included, unchanged.
       - name: Make the upload action's tree and the runner's node immutable
-        shell: bash --noprofile --norc -p -eo pipefail {0}
+        shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
         timeout-minutes: 5
         run: |
           set -euo pipefail
@@ -2245,7 +2247,7 @@ jobs:
       # sends fd 1 to the manifest), never set -e's bare exit. The timeout of 5 minutes covers the searches
       # on a cold first run and keeps a stalled one from eating the session's budget.
       - name: Record the upload action's digests
-        shell: bash --noprofile --norc -p -eo pipefail {0}
+        shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
         timeout-minutes: 5
         run: |
           set -euo pipefail
@@ -2417,7 +2419,7 @@ jobs:
       # bin-sha256 and tools-sha256, in that order, and set -e fails the step on a digest that is not 64
       # characters long or that differs (issues #1067 and #1071, ADR 0040).
       - name: Stop Docker and remove the runner user's sudo rule
-        shell: bash --noprofile --norc -p -eo pipefail {0}
+        shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
         timeout-minutes: 5
         env:
           AUDIT_BIN_SHA256: ${{ steps.wrapper.outputs.bin-sha256 }}
@@ -2496,7 +2498,6 @@ jobs:
         run: |
           set -euo pipefail
           /srv/audit/tools/age --encrypt --recipient "${AUDIT_PUBLISH_PUBLIC_KEY}" --output "${RUNNER_TEMP}/model-result.age" "${RUNNER_TEMP}/result.json"
-          echo "finished"
       # The job's one action, its last step, runs only if its code and the runner's node are the ones the
       # step before the session recorded, its tree lists the same entries, and no node_modules directory is
       # on its path or in node's global folders: a mismatch names runbook step 10 and fails the step

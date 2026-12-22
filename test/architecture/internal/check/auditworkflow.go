@@ -157,18 +157,14 @@ type auditStep struct {
 	// timeout-minutes exactly minutes, which it must name, and no blank line
 	// stands in it or right after its last line, so no trailing blank line
 	// follows its pinned run: script. The model job's pre-hardening steps,
-	// its hardening step and the two steps after it that run before the
-	// verify step are closed.
+	// its hardening step, the two steps after it and the verify step are
+	// closed, and so is the publish job's tool outputs' decrypt step.
 	closed bool
 	// privilegedShell is a sudo-capable step of the model job, one before the
 	// hardening step or the hardening step itself (issue #1077 part 4): its
 	// shell: is exactly auditPrivilegedShell, so no BASH_ENV or ENV file and
 	// no function from the environment runs while sudo still works.
 	privilegedShell bool
-	// holdsWrites is a step after the model job's hardening step whose script
-	// is not pinned (issue #1077 part 2): no line of it writes a file the
-	// verify step, the upload action or the runner reads (writeHold).
-	holdsWrites bool
 	// verbatim, when not "", is the step's script as code, pinned verbatim:
 	// its comment lines and blank lines aside, any other line, or any line
 	// changed, missing or added, is refused (round 8 of issue #1016,
@@ -844,6 +840,30 @@ var (
 		`  gitleaks/history.json)`,
 		`"${RUNNER_TEMP}/bin/age" --encrypt --recipient "${AUDIT_PUBLISH_PUBLIC_KEY}" --output "${RUNNER_TEMP}/checks-publish.age" "${RUNNER_TEMP}/checks-publish.tar"`,
 		`rm -f "${RUNNER_TEMP}/checks-publish.tar"`,
+	}
+	// modelRunScript is the model step's whole script, line by line, its
+	// comments included (issue #1077 part 2, ADR 0040): the run's own canary,
+	// and the launcher by its root-owned path, which writes the result bytes
+	// it checked to -result-out, and whose failure the step names in one
+	// constant line.
+	modelRunScript = []string{
+		`set -euo pipefail`,
+		`SHIFT2EU_AUDIT_CANARY="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"`,
+		`export SHIFT2EU_AUDIT_CANARY`,
+		`# The launcher prints one line, a constant class: an expired or revoked token, the subscription's`,
+		`# usage limit, a failed preflight or a managed-settings path read alike here, so the step names`,
+		`# what the maintainer recovers from and names no secret and no finding.`,
+		`if ! /srv/audit/tools/auditrun -claude-tarball "${RUNNER_TEMP}/claude-code/claude-code.tgz" -claude-integrity "${CLAUDE_CODE_PIN_INTEGRITY}" -result-out "${RUNNER_TEMP}/result.json"; then`,
+		`  echo "::error title=Audit model::the audit did not run: see runbook step 10"`,
+		`  exit 1`,
+		`fi`,
+	}
+	// modelEncryptScript is the model job's encrypt step's whole script, line
+	// by line (issue #1077 part 2, ADR 0040): the root-owned age encrypts the
+	// launcher's checked bytes to the publish key, and nothing else runs.
+	modelEncryptScript = []string{
+		`set -euo pipefail`,
+		`/srv/audit/tools/age --encrypt --recipient "${AUDIT_PUBLISH_PUBLIC_KEY}" --output "${RUNNER_TEMP}/model-result.age" "${RUNNER_TEMP}/result.json"`,
 	}
 	// toolsDecryptScript is the publish job's tool outputs' decrypt step's
 	// whole script, line by line (issue #1044, decision B0a): the private key
@@ -2966,16 +2986,18 @@ var auditJobs = []auditJob{
 				script: hardeningScript,
 			},
 			// The two steps between the hardening step and the verify step run
-			// with no sudo and are not pinned, but a line added there could
-			// still write what the verify step, the upload action or the runner
-			// reads: ${GITHUB_OUTPUT}, ${GITHUB_ENV}, ${GITHUB_PATH}, the user's
-			// config, the action's tree, /srv/audit's records. Each holds its
-			// writes (holdsWrites, issue #1077 part 2) and its shape is closed.
+			// with no sudo, but a line added there could still write what the
+			// verify step, the upload action or the runner reads:
+			// ${GITHUB_OUTPUT}, ${GITHUB_ENV}, ${GITHUB_PATH}, the user's
+			// config, the action's tree. Each is pinned line by line, as the
+			// steps before them are, and its shape is closed (issue #1077 part
+			// 2): a deny list over their writes was found bypassable in many
+			// ways (round 1's review and audit).
 			{
-				name:        "Run the audit in Claude Code's sandbox",
-				closed:      true,
-				minutes:     90,
-				holdsWrites: true,
+				name:    "Run the audit in Claude Code's sandbox",
+				closed:  true,
+				minutes: 90,
+				script:  modelRunScript,
 				env: []auditRead{
 					{key: "CLAUDE_CODE_OAUTH_TOKEN", value: secretValue("CLAUDE_CODE_OAUTH_TOKEN")},
 					{key: "CLAUDE_CODE_PIN_INTEGRITY", value: "${{ steps.claude-code-pin.outputs.integrity }}"},
@@ -2991,12 +3013,12 @@ var auditJobs = []auditJob{
 				refuses: immutableUndone,
 			},
 			{
-				name:        "Encrypt the audit's result to the publish key",
-				closed:      true,
-				minutes:     5,
-				holdsWrites: true,
-				env:         []auditRead{auditRootPath, {key: "AUDIT_PUBLISH_PUBLIC_KEY", value: varValue("AUDIT_PUBLISH_PUBLIC_KEY")}},
-				envNames:    []string{"PATH", "AUDIT_PUBLISH_PUBLIC_KEY"},
+				name:     "Encrypt the audit's result to the publish key",
+				closed:   true,
+				minutes:  5,
+				script:   modelEncryptScript,
+				env:      []auditRead{auditRootPath, {key: "AUDIT_PUBLISH_PUBLIC_KEY", value: varValue("AUDIT_PUBLISH_PUBLIC_KEY")}},
+				envNames: []string{"PATH", "AUDIT_PUBLISH_PUBLIC_KEY"},
 				runs: []auditCommand{
 					command(`(?m)^[ \t]*/srv/audit/tools/age --encrypt --recipient "\$\{AUDIT_PUBLISH_PUBLIC_KEY\}" --output "\$\{RUNNER_TEMP\}/model-result\.age" "\$\{RUNNER_TEMP\}/result\.json"`,
 						`/srv/audit/tools/age --encrypt --recipient "${AUDIT_PUBLISH_PUBLIC_KEY}" --output "${RUNNER_TEMP}/model-result.age" "${RUNNER_TEMP}/result.json", the root-owned age and the launcher's checked bytes`),
@@ -3009,6 +3031,8 @@ var auditJobs = []auditJob{
 			// 10): no guardsChecksums, which wants the download steps' form.
 			{
 				name:     "Verify the upload action's digests",
+				closed:   true,
+				minutes:  5,
 				env:      []auditRead{auditRootPath},
 				envNames: []string{"PATH"},
 				runs: []auditCommand{
@@ -3056,10 +3080,12 @@ var auditJobs = []auditJob{
 			// -tools, before the image check, which runs before the App's
 			// token is minted (issue #1044, decisions B0a and B8).
 			{
-				name:   "Decrypt the tool outputs",
-				env:    []auditRead{{key: "AUDIT_PUBLISH_PRIVATE_KEY", value: secretValue("AUDIT_PUBLISH_PRIVATE_KEY")}},
-				runs:   []auditCommand{publishIdentity},
-				script: toolsDecryptScript,
+				name:    "Decrypt the tool outputs",
+				closed:  true,
+				minutes: 2,
+				env:     []auditRead{{key: "AUDIT_PUBLISH_PRIVATE_KEY", value: secretValue("AUDIT_PUBLISH_PRIVATE_KEY")}},
+				runs:    []auditCommand{publishIdentity},
+				script:  toolsDecryptScript,
 			},
 			{
 				name: "Check the image digest and its release", githubToken: true,
@@ -5734,10 +5760,11 @@ func (a *auditReader) closedShape(s auditParsedStep, path string, want *auditSte
 }
 
 // auditPrivilegedShell is the shell: of each sudo-capable model job step
-// (issue #1077 part 4, ADR 0040): GitHub's default bash options, so set -e and
-// pipefail still hold from the first line, with -p, so bash reads no BASH_ENV
-// or ENV file and imports no function from the environment.
-const auditPrivilegedShell = "bash --noprofile --norc -p -eo pipefail {0}"
+// (issue #1077 part 4, ADR 0040): bash by its absolute path, so no directory
+// earlier on PATH picks the shell, with GitHub's default bash options, so set
+// -e and pipefail still hold from the first line, and -p, so bash reads no
+// BASH_ENV or ENV file and imports no function from the environment.
+const auditPrivilegedShell = "/usr/bin/bash --noprofile --norc -p -eo pipefail {0}"
 
 // privilegedShell holds a model job step's shell: (issue #1077 part 4): a
 // sudo-capable step (auditStep.privilegedShell) names exactly
@@ -6342,10 +6369,6 @@ func (a *auditReader) run(e yamlread.Entry, path string, want *auditStep, env []
 
 	if want.script != nil {
 		a.pinnedScript(e.Num+1, path, lines, want.script)
-	}
-
-	if want.holdsWrites {
-		a.writeHold(e.Num+1, path, lines)
 	}
 
 	if want.name == toolsEncryptStep {
