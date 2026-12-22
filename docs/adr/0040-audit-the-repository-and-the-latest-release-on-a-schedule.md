@@ -7198,8 +7198,8 @@ outlived the step.
   `GH_TOKEN`; the fetch step `PATH` and `AUDIT_SHA`; the decrypt step `AUDIT_MODEL_PRIVATE_KEY`; the
   hardening step its three digests; the model step `CLAUDE_CODE_OAUTH_TOKEN` and
   `CLAUDE_CODE_PIN_INTEGRITY` (the canary, `SHIFT2EU_AUDIT_CANARY`, is made and exported by its
-  run script, which is not pinned, not set in its `env:`, round 6); the encrypt step `PATH` and `AUDIT_PUBLISH_PUBLIC_KEY`; the verify
-  and upload steps `PATH`; the others (the modules, pin, AppArmor, coreutils, wrapper build, checkout,
+  run script, which the issue #1077 amendment pins line by line, not set in its `env:`, round 6); the
+  encrypt step `PATH` and `AUDIT_PUBLISH_PUBLIC_KEY`; the verify and upload steps `PATH`; the others (the modules, pin, AppArmor, coreutils, wrapper build, checkout,
   immutable and record steps) none. So no `GOFLAGS`, `TAR_OPTIONS`, `LD_PRELOAD` or `PATH` a step does
   not ship reaches a command through `env:`. The names are closed to each step's list; each value is
   held by shape, by exact expression, or by the step's exact read: on
@@ -7348,8 +7348,8 @@ silently, on `readFalsePositives` running first.
     a directory such as `$HOME`, `$PWD` or `$OLDPWD`; `"~"` stays a literal. `[`'s closing bracket is
     read after quote removal, so `"]"` closes it as `]` does and is not counted as an operand. The
     expansion rule reads the raw word, so it also refuses a single-quoted `'${x:-y}'` or `'$@'` that
-    bash would not expand: it fails closed, and no line of the model job holds one. With every word one operand, the check reads the positions as `test` does by their count
-    (`testOperands`): with two operands the first is the operator, with three a literal binary
+    bash would not expand: it fails closed, and no line of the model job holds one. With every word
+    one operand, the check reads the positions as `test` does by their count (`testOperands`): with two operands the first is the operator, with three a literal binary
     operator in the middle (`=`, `!=`, `-eq`, `-a`, ...) makes both sides operands and a literal `!`
     first leaves two, and with four or more any word can be an operator. An expansion is refused
     where `test` could read it as the operator, so `x=-v; test "$x" 'a[0]'` is refused while

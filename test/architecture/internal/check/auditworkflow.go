@@ -4080,10 +4080,10 @@ func (a *auditReader) modelToolRules(num int, line, trimmed string, in auditMode
 // GITHUB_ENV or GITHUB_PATH (issue #1067's review), each with why: the line
 // rules read every raw line of the job, a step's env: keys included. They read
 // a substring, so a glob or a quote-split name gets past them: in a step whose
-// script is pinned line by line (every pre-hardening step, the hardening step
-// and the verify step) no such line can be added at all, and in the model and
-// encrypt steps, not pinned, this rule is the only line check (issue #1071
-// round 5).
+// script is pinned line by line (every pre-hardening step, the hardening step,
+// the model and encrypt steps since issue #1077, and the verify step) no such
+// line can be added at all, and this rule is a second layer behind those pins
+// (issue #1071 round 5).
 var auditModelEnvChannels = []struct{ token, why string }{
 	{"_runner_file_commands", "the runner's file-command directory, which holds the files behind $GITHUB_ENV and $GITHUB_PATH"},
 	{"ACTIONS_ALLOW_UNSECURE_COMMANDS", "the switch that turns the set-env and add-path workflow commands back on, in a script or as an env: key"},
@@ -5753,9 +5753,18 @@ func (a *auditReader) closedShape(s auditParsedStep, path string, want *auditSte
 		a.r.fail("%s: timeout-minutes is %d, want exactly %d: its shape is closed (ADR 0040, issue #1077)", path, minutes, want.minutes)
 	}
 
-	for i := s.num; i <= s.last && i < len(a.r.raw); i++ {
-		if strings.TrimSpace(a.r.raw[i]) == "" {
-			a.r.fail("line %d: %s holds a blank line, want none in it or right after it: its shape is closed, and a trailing blank line its run: script's reader drops is still no line of its pin (ADR 0040, issue #1077)", i+1, path)
+	// Line n (1-based, as s.num and s.last are) is a.r.raw[n-1]. The element
+	// after the file's final newline is no line, so lines stops before it.
+	lines := len(a.r.raw)
+	if lines > 0 && a.r.raw[lines-1] == "" {
+		lines--
+	}
+
+	// The step's own lines, then the one line right after its last, where a
+	// blank line would add a trailing blank line to its pinned run: script.
+	for n := s.num; n <= s.last+1 && n <= lines; n++ {
+		if strings.TrimSpace(a.r.raw[n-1]) == "" {
+			a.r.fail("line %d: %s holds a blank line, want none in it or right after it: its shape is closed, and a trailing blank line its run: script's reader drops is still no line of its pin (ADR 0040, issue #1077)", n, path)
 		}
 	}
 }

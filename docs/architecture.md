@@ -329,10 +329,9 @@ Arrows are imports. They point inwards only:
   `CLAUDE_CODE_PIN_INTEGRITY` and `GH_TOKEN` their exact expressions), not pinned, so a Renovate bump
   passes. A redirection or `/usr/bin/cp` can write a user-level config file a listed command reads later
   (go's env file, `.gitconfig`, `.curlrc`, gh's config), which the allow list does not follow; the pins
-  close that for every pre-hardening step, as no line can be added there. What remains: the model step
-  and the encrypt step, after the hardening step and not pinned, run without sudo, and a line added there
-  could still write such a file for the verify step and the upload action, held only by review and the
-  line rules. The
+  close that for every pre-hardening step, as no line can be added there. The model step and the
+  encrypt step, after the hardening step and without sudo, are pinned line by line too (issue #1077),
+  which closes that write route for the verify step and the upload action. The
   lists, `auditModelCommands` and `auditModelSudoLines` in
   `test/architecture/internal/check/auditmodelcommands.go` and the argument lists in `auditmodelargs.go`
   beside it, are spelt out in ADR 0040; the one
@@ -352,8 +351,8 @@ Arrows are imports. They point inwards only:
   `_runner_file_commands`, `ACTIONS_ALLOW_UNSECURE_COMMANDS` (an `env:` key included), `::set-env`,
   `::add-path` or `${!` (issue #1067); that rule reads a substring, which a glob or a quote-split name
   gets past, so the claim holds in every pinned step (the twelve pre-hardening steps, the hardening and
-  the verify step) because no line can be added there, and in the model and encrypt steps the substring
-  rule alone holds it (issue #1071 round 5). The follow-ups issue #1067 left open, the commands found through
+  the verify step, and since issue #1077 the model and encrypt steps) because no line can be added
+  there; the substring rule is a second layer behind those pins (issue #1071 round 5). The follow-ups issue #1067 left open, the commands found through
   a runner-writable `PATH` and the spelling gaps of `/srv/audit/tools`, are done by the absolute commands,
   the Go record and the tools digest above (issue #1071).
   `ci/auditpublish/internal/publish` is the scheduled audit's model-free publish core (PRD #175, ADR 0040,

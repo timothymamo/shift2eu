@@ -688,7 +688,10 @@ func (s *commandScan) testOperands(args []shellToken) {
 }
 
 // closingBracket reports whether a word is ['s closing bracket: ] after quote
-// removal, with no expansion that could make it another word.
+// removal, with no expansion that could make it another word. The quote
+// remover strips more than bash does (a backslash inside single quotes, so
+// '\]' and \\] read as ]): such an over-strip is harmless, because bash's [
+// then fails with "missing ]" before it evaluates any operand.
 func closingBracket(t shellToken) bool {
 	expands, _ := testWordExpansions(t.text)
 
