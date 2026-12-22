@@ -90,6 +90,16 @@ matches such a row exactly **and** the finding is low or informational in a cate
 private. A private finding's false positive is never listed here; it stays with its advisory. "None."
 when there are none.
 
+## Suppressed findings
+
+Only when a False positives row of the previous report dropped a finding of this run: one row per dropped
+finding, its fingerprint and check id and nothing else, sorted by fingerprint, so a dismissal that hides a
+new weakness shows (issue #1071). A later run never reads these rows as dismissals.
+
+| Fingerprint | Check |
+|---|---|
+| `fp-` and 12 lowercase hex characters | the check id, such as `supply-chain` |
+
 ## Limits
 
 Every check that did not run or did not finish, every step the model declined or was refused, and every

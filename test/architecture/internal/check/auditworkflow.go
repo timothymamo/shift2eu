@@ -129,8 +129,15 @@ type auditStep struct {
 	// githubToken is a step that reads GitHub's API with the job's token, as
 	// GH_TOKEN in its step-level env:.
 	githubToken bool
-	// envNames, when not nil, are the only names its env: may set.
+	// envNames, when not nil, are the only names its env: may set; an empty
+	// list refuses every name. Every model job step has one (issue #1071
+	// round 5).
 	envNames []string
+	// envShaped is a model job step that runs while sudo still works and
+	// whose env: no read of its spec pins: each env: value it sets is held to
+	// its name's shape (modelEnvShape, issue #1071 round 4), since its pinned
+	// script holds no value.
+	envShaped bool
 	// minutes, when not 0, is the step's timeout-minutes, exactly: a step
 	// whose short timeout keeps a stalled command from spending the job's
 	// budget (issue #836).
@@ -866,21 +873,21 @@ var (
 		`tar -tvf "${RUNNER_TEMP}/checks.tar" > "${RUNNER_TEMP}/checks.types"`,
 		`tar -tf "${RUNNER_TEMP}/checks.tar" > "${RUNNER_TEMP}/checks.names"`,
 		`types=0`,
-		`grep -v '^[-d]' "${RUNNER_TEMP}/checks.types" > /dev/null || types=$?`,
+		`/usr/bin/grep -v '^[-d]' "${RUNNER_TEMP}/checks.types" > /dev/null || types=$?`,
 		`[ "${types}" -le 1 ] || exit 1`,
 		`paths=0`,
-		`grep -v '^results/' "${RUNNER_TEMP}/checks.names" > /dev/null || paths=$?`,
+		`/usr/bin/grep -v '^results/' "${RUNNER_TEMP}/checks.names" > /dev/null || paths=$?`,
 		`[ "${paths}" -le 1 ] || exit 1`,
 		`parents=0`,
-		`grep -E '(^|/)\.\.(/|$)' "${RUNNER_TEMP}/checks.names" > /dev/null || parents=$?`,
+		`/usr/bin/grep -E '(^|/)\.\.(/|$)' "${RUNNER_TEMP}/checks.names" > /dev/null || parents=$?`,
 		`[ "${parents}" -le 1 ] || exit 1`,
 		`if [ "${types}" -eq 0 ] || [ "${paths}" -eq 0 ] || [ "${parents}" -eq 0 ]; then`,
 		`  echo "::error title=Audit model::the checks' results hold an entry outside results/ or one that is no file or directory: see runbook step 11"`,
 		`  exit 1`,
 		`fi`,
-		`sudo install -d -o root -g root -m 0755 /srv/audit/checks`,
-		`sudo tar -C /srv/audit/checks --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/checks.tar"`,
-		`sudo chmod -R a-w,a+rX /srv/audit/checks`,
+		auditRootInstallDir + `-m 0755 /srv/audit/checks`,
+		auditSudo + `/usr/bin/tar -C /srv/audit/checks --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/checks.tar"`,
+		auditSudo + `/usr/bin/chmod -R a-w,a+rX /srv/audit/checks`,
 		`# The decrypted archive and its listings live in the audit directory alone.`,
 		`rm -f "${RUNNER_TEMP}/checks.tar" "${RUNNER_TEMP}/checks.types" "${RUNNER_TEMP}/checks.names"`,
 		`echo "finished"`,
@@ -891,8 +898,22 @@ var (
 	// not hold may sit among them: a second gate build however spelt, a go
 	// install or cp over the installed gate, another install source, a set +e,
 	// or a function or alias shadowing grep before the gate binary's checks.
+	// sudo, install, chmod, id and grep are called by their paths in /usr/bin,
+	// never through the PATH the runner's tool cache is on; go stays
+	// PATH-resolved, so its first lines record its GOROOT and version and fail
+	// the step on a go that is not go.mod's go line, before any build (issue
+	// #1071 part 1). The last lines record the tools' digest beside the bin
+	// digest (issue #1071 part 2).
 	wrapperBuildScript = []string{
 		`set -euo pipefail`,
+		auditGoRootRecord,
+		auditGoVersionRecord,
+		auditGoModRead,
+		`echo "the Go that builds: ${go_version//[[:cntrl:]%]/?}, GOROOT ${goroot//[[:cntrl:]%]/?}"`,
+		`if [ -z "${gomod_go}" ] || [ "${go_version}" != "go version go${gomod_go} linux/amd64" ]; then`,
+		`  echo "::error title=Audit model::the Go that builds is not go.mod's go${gomod_go//[[:cntrl:]%]/?}: see runbook step 11"`,
+		`  exit 1`,
+		`fi`,
 		`GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-exec" ./ci/auditexec`,
 		auditGateBuildExact,
 		auditGateVersionExact,
@@ -900,19 +921,133 @@ var (
 		auditGatePathExact,
 		`GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/auditrun" ./ci/auditrun`,
 		`GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/auditpublish" ./ci/auditpublish`,
-		`sudo install -d -o root -g root -m 0755 /srv /srv/audit`,
-		`sudo install -d -o root -g root -m 0755 /srv/audit/bin`,
-		`sudo install -o root -g root -m 0555 "${RUNNER_TEMP}/audit-exec" /srv/audit/bin/audit-exec`,
-		`sudo install -o root -g root -m 0555 "${RUNNER_TEMP}/audit-gate" /srv/audit/bin/audit-gate`,
-		`sudo chmod 0555 /srv/audit/bin`,
-		`sudo install -d -o root -g root -m 0555 /srv/audit/tools`,
-		`sudo install -o root -g root -m 0555 "${RUNNER_TEMP}/downloads/age/age" /srv/audit/tools/age`,
-		`sudo install -o root -g root -m 0555 "${RUNNER_TEMP}/auditrun" /srv/audit/tools/auditrun`,
-		`sudo install -o root -g root -m 0555 "${RUNNER_TEMP}/auditpublish" /srv/audit/tools/auditpublish`,
-		`sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0755 /srv/audit/work /srv/audit/work/tmp /srv/audit/cwd-preflight /srv/audit/cwd-audit /srv/audit/state`,
-		`sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 /srv/audit/state/home /srv/audit/state/tmp /srv/audit/state/bin /srv/audit/state/out`,
+		auditRootInstallDir + `-m 0755 /srv /srv/audit`,
+		auditBinDirLines[0],
+		auditBinDirLines[1],
+		auditBinDirLines[2],
+		auditBinDirLines[3],
+		auditToolsDirLines[0],
+		auditToolsDirLines[1],
+		auditToolsDirLines[2],
+		auditToolsDirLines[3],
+		auditSudo + `/usr/bin/install -d -o "$(/usr/bin/id -u)" -g "$(/usr/bin/id -g)" -m 0755 /srv/audit/work /srv/audit/work/tmp /srv/audit/cwd-preflight /srv/audit/cwd-audit /srv/audit/state`,
+		auditSudo + `/usr/bin/install -d -o "$(/usr/bin/id -u)" -g "$(/usr/bin/id -g)" -m 0700 /srv/audit/state/home /srv/audit/state/tmp /srv/audit/state/bin /srv/audit/state/out`,
 		auditBinDigestAssign,
 		auditBinDigestRecord,
+		auditToolsDigestAssign,
+		auditToolsDigestRecord,
+	}
+	// The seven other pre-hardening steps' whole scripts, line by line (issue
+	// #1071 round 5, ADR 0040): with the five pins above and the hardening
+	// step's, every step that runs while the runner's user can still sudo is
+	// pinned, so no line its pin does not hold can sit in one, however it is
+	// spelt (a glob or a quote-split name of the runner's file commands, a
+	// write to a config file a later command reads, a copy over a file before
+	// the line that installs or loads it). No line holds a version or a
+	// digest: those reach the steps through env:, which Renovate bumps, so a
+	// bump never touches a pin. The command allow list stays the second layer
+	// on these seven (modelCommands).
+	modulesScript = []string{
+		`set -euo pipefail`,
+		`go mod download`,
+	}
+	claudeCodePinScript = []string{
+		`set -euo pipefail`,
+		`pin=.github/claude-code.yaml`,
+		`version="$(/usr/bin/grep -E '^version: [0-9]+\.[0-9]+\.[0-9]+$' "${pin}" || true)"`,
+		`integrity="$(/usr/bin/grep -E '^integrity: sha512-[A-Za-z0-9+/]{86}==$' "${pin}" || true)"`,
+		`if [ "$(/usr/bin/grep -c '^version:' "${pin}")" != 1 ] || [ "$(/usr/bin/grep -c '^integrity:' "${pin}")" != 1 ] ||`,
+		`  [ -z "${version}" ] || [ -z "${integrity}" ]; then`,
+		`  echo "::error title=Claude Code pin::${pin} holds no single exact version: line and sha512 integrity: line"`,
+		`  exit 1`,
+		`fi`,
+		`{`,
+		`  printf 'version=%s\n' "${version#version: }"`,
+		`  printf 'integrity=%s\n' "${integrity#integrity: }"`,
+		`} >> "${GITHUB_OUTPUT}"`,
+	}
+	installToolsScript = []string{
+		`set -euo pipefail`,
+		`dl="${RUNNER_TEMP}/downloads"`,
+		`mkdir -p "${dl}"`,
+		`curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 -o "${dl}/bubblewrap.deb" "https://archive.ubuntu.com/ubuntu/pool/main/b/bubblewrap/bubblewrap_${BUBBLEWRAP_VERSION}_amd64.deb"`,
+		`# Each download's checksum check names the tool whose pin it fails and the runbook step that`,
+		`# puts it right, so a failed run says why: sha256sum's own line names no cause.`,
+		`if ! echo "${BUBBLEWRAP_DEB_SHA256}  ${dl}/bubblewrap.deb" | sha256sum --check --strict -; then`,
+		`  echo "::error title=Audit model::bubblewrap's checksum differs from its pin: see runbook step 11"`,
+		`  exit 1`,
+		`fi`,
+		`curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 -o "${dl}/socat.deb" "https://archive.ubuntu.com/ubuntu/pool/main/s/socat/socat_${SOCAT_VERSION}_amd64.deb"`,
+		`if ! echo "${SOCAT_DEB_SHA256}  ${dl}/socat.deb" | sha256sum --check --strict -; then`,
+		`  echo "::error title=Audit model::socat's checksum differs from its pin: see runbook step 11"`,
+		`  exit 1`,
+		`fi`,
+		`/usr/bin/sudo /usr/bin/dpkg -i "${dl}/bubblewrap.deb" "${dl}/socat.deb"`,
+		`test -x /usr/bin/bwrap && test -x /usr/bin/socat`,
+		`curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 -o "${dl}/age.tar.gz" "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz"`,
+		`if ! echo "${AGE_SHA256}  ${dl}/age.tar.gz" | sha256sum --check --strict -; then`,
+		`  echo "::error title=Audit model::age's checksum differs from its pin: see runbook step 11"`,
+		`  exit 1`,
+		`fi`,
+		`# Unpacked here and installed root-owned into /srv/audit/tools by the wrapper's step, once`,
+		`# /srv/audit is made: every later step runs age from there, by its path.`,
+		`tar -C "${dl}" -xzf "${dl}/age.tar.gz" age/age`,
+		`# The script is generic (the AI reviewer ran it too until issue #949) and its own errors name no runbook step, so the`,
+		`# workflow wraps it: a CLI that does not install is a pin the pin check holds to the registry's`,
+		`# integrity, or a managed policy on the runner image (runbook step 11, the CLI's two lines).`,
+		`if ! .github/scripts/install-claude-code.sh "${RUNNER_TEMP}/claude-code" "@anthropic-ai/claude-code-linux-x64@${CLAUDE_CODE_PIN_VERSION}" "${CLAUDE_CODE_PIN_INTEGRITY}"; then`,
+		`  echo "::error title=Audit model::the Claude Code CLI did not install: see runbook step 11"`,
+		`  exit 1`,
+		`fi`,
+	}
+	appArmorScript = []string{
+		`set -euo pipefail`,
+		`/usr/bin/sudo /usr/sbin/apparmor_parser -r .github/security-audit/bwrap.apparmor`,
+	}
+	coreutilsScript = []string{
+		`set -euo pipefail`,
+		auditCoreutilsLoop,
+		`  version="$("/usr/bin/${tool}" --version)"`,
+		`  case "${version%%$'\n'*}" in`,
+		`    *"(GNU coreutils)"*) ;;`,
+		`    *)`,
+		`      echo "::error title=Audit model::/usr/bin/${tool} is not GNU coreutils' (ADR 0040, round J): see runbook step 11"`,
+		`      exit 1`,
+		`      ;;`,
+		`  esac`,
+		`done`,
+	}
+	checksDownloadScript = []string{
+		`set -euo pipefail`,
+		`# The artifact check refuses an artifact the job does not expect, a name twice, one missing, one`,
+		`# expired or a second page: the step names that kind and no artifact's name or content.`,
+		`if ! /srv/audit/tools/auditpublish artifacts -job model -gh /usr/bin/gh -tmp "${RUNNER_TEMP}"; then`,
+		`  echo "::error title=Audit model::the run's artifacts are unexpected: see runbook step 11"`,
+		`  exit 1`,
+		`fi`,
+		`artifact="${RUNNER_TEMP}/artifact.json"`,
+		`# artifact.json lists the downloads the check bound, by name: this job's is checks-result alone,`,
+		`# and checks-publish, which the listing also holds, is the publish job's.`,
+		`id="$(jq -er '.[] | select(.name == "checks-result") | .id' "${artifact}")"`,
+		`digest="$(jq -er '.[] | select(.name == "checks-result") | .digest' "${artifact}")"`,
+		`if [[ ! "${id}" =~ ^[0-9]+$ ]] || [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then`,
+		`  echo "::error title=Audit model::checks-result has no artifact ID and SHA-256 digest: see runbook step 11"`,
+		`  exit 1`,
+		`fi`,
+		`gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip" > "${RUNNER_TEMP}/checks-result.zip"`,
+		`echo "${digest#sha256:}  ${RUNNER_TEMP}/checks-result.zip" | sha256sum --check --strict -`,
+		`mkdir "${RUNNER_TEMP}/checks-result"`,
+		`unzip -q "${RUNNER_TEMP}/checks-result.zip" -d "${RUNNER_TEMP}/checks-result"`,
+		`if [ "$(ls -A "${RUNNER_TEMP}/checks-result")" != checks-result.age ]; then`,
+		`  echo "::error title=Audit model::checks-result holds more than its ciphertext: see runbook step 11"`,
+		`  exit 1`,
+		`fi`,
+	}
+	checkoutCopyScript = []string{
+		`set -euo pipefail`,
+		`/usr/bin/sudo /usr/bin/install -d -o "$(/usr/bin/id -u)" -g "$(/usr/bin/id -g)" -m 0755 /srv/audit/checkout`,
+		`/usr/bin/cp -a "${GITHUB_WORKSPACE}/." /srv/audit/checkout/`,
+		`/usr/bin/chmod -R a-w /srv/audit/checkout`,
 	}
 	// hardeningScript is the hardening step's whole script, line by line (issue
 	// #1067, ADR 0040): it compares a fresh digest of the installed wrapper and
@@ -920,36 +1055,46 @@ var (
 	// user's sudo rule is gone, so no line may sit before that comparison (a
 	// function shadowing a command it runs, a set +e) and the comparison can be
 	// neither moved before the removal nor dropped. set -euo pipefail, its
-	// first line, makes a failing [ fail the step.
+	// first line, makes a failing [ fail the step. Before it trusts
+	// /usr/bin/sha256sum and /usr/bin/cut for the bin and tools digests, it
+	// compares their own digest with the one the job's first step recorded
+	// before any step could run sudo, and it compares the tools' digest as it
+	// compares the bin digest (issue #1071 parts 2 and 3b).
 	hardeningScript = []string{
 		`set -euo pipefail`,
 		`rc=0`,
-		`sudo systemctl stop docker.service docker.socket || rc=$?`,
-		`sudo systemctl disable docker.service docker.socket || rc=$?`,
-		`sudo rm -f /var/run/docker.sock || rc=$?`,
-		`owners="$(stat -c '%U:%G %a %n' /srv /srv/audit /srv/audit/bin /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate /srv/audit/checks /srv/audit/tools /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish)"`,
+		auditSudo + `/usr/bin/systemctl stop docker.service docker.socket || rc=$?`,
+		auditSudo + `/usr/bin/systemctl disable docker.service docker.socket || rc=$?`,
+		auditSudo + `/usr/bin/rm -f /var/run/docker.sock || rc=$?`,
+		`owners="$(/usr/bin/stat -c '%U:%G %a %n' /srv /srv/audit /srv/audit/bin /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate /srv/audit/checks /srv/audit/tools /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish)"`,
 		`want="$(printf '%s\n' 'root:root 755 /srv' 'root:root 755 /srv/audit' 'root:root 555 /srv/audit/bin' 'root:root 555 /srv/audit/bin/audit-exec' 'root:root 555 /srv/audit/bin/audit-gate' 'root:root 555 /srv/audit/checks' 'root:root 555 /srv/audit/tools' 'root:root 555 /srv/audit/tools/age' 'root:root 555 /srv/audit/tools/auditrun' 'root:root 555 /srv/audit/tools/auditpublish')"`,
 		`if [ "${owners}" != "${want}" ]; then`,
 		`  echo "::error title=Audit model::the audit directory's owners or modes are not as laid out: see runbook step 10"`,
 		`  exit 1`,
 		`fi`,
-		`sudo rm -f /etc/sudoers.d/runner || rc=$?`,
+		auditSudo + `/usr/bin/rm -f /etc/sudoers.d/runner || rc=$?`,
 		`if [ "${rc}" -ne 0 ]; then`,
 		`  echo "::error title=Audit model::the runner could not be hardened: see runbook step 10"`,
 		`  exit 1`,
 		`fi`,
-		`if sudo -n true 2> /dev/null; then`,
+		`if ` + auditSudo + `-n /usr/bin/true 2> /dev/null; then`,
 		`  echo "::error title=Audit model::sudo still works: see runbook step 10"`,
 		`  exit 1`,
 		`fi`,
+		auditDigestToolsLength,
+		auditDigestToolsAssign,
+		auditDigestToolsCompare,
 		auditBinDigestLength,
 		auditBinDigestAssign,
 		auditBinDigestCompare,
+		auditToolsDigestLength,
+		auditToolsDigestAssign,
+		auditToolsDigestCompare,
 		`if [ -e /var/run/docker.sock ]; then`,
 		`  echo "::error title=Audit model::the Docker socket is still there: see runbook step 10"`,
 		`  exit 1`,
 		`fi`,
-		`if systemctl is-active --quiet docker.service docker.socket; then`,
+		`if /usr/bin/systemctl is-active --quiet docker.service docker.socket; then`,
 		`  echo "::error title=Audit model::Docker is still running: see runbook step 10"`,
 		`  exit 1`,
 		`fi`,
@@ -1291,12 +1436,12 @@ var (
 	// stopping and disabling Docker and before the runner user's sudo rule,
 	// while sudo still works (issue #574, ADR 0040).
 	hardeningCommands = []auditCommand{
-		command(wholeLine(`sudo systemctl stop docker.service docker.socket || rc=$?`), `sudo systemctl stop docker.service docker.socket || rc=$?, on a line of its own`),
-		command(wholeLine(`sudo systemctl disable docker.service docker.socket || rc=$?`), `sudo systemctl disable docker.service docker.socket || rc=$?, on a line of its own`),
-		command(wholeLine(`sudo rm -f /var/run/docker.sock || rc=$?`),
-			`sudo rm -f /var/run/docker.sock || rc=$?, on a line of its own, after Docker is stopped and disabled and before the runner user's sudo rule is removed: `+
+		command(wholeLine(auditSudo+`/usr/bin/systemctl stop docker.service docker.socket || rc=$?`), auditSudo+`/usr/bin/systemctl stop docker.service docker.socket || rc=$?, on a line of its own`),
+		command(wholeLine(auditSudo+`/usr/bin/systemctl disable docker.service docker.socket || rc=$?`), auditSudo+`/usr/bin/systemctl disable docker.service docker.socket || rc=$?, on a line of its own`),
+		command(wholeLine(auditSudo+`/usr/bin/rm -f /var/run/docker.sock || rc=$?`),
+			auditSudo+`/usr/bin/rm -f /var/run/docker.sock || rc=$?, on a line of its own, after Docker is stopped and disabled and before the runner user's sudo rule is removed: `+
 				`stopping docker.socket leaves the stale socket file behind (issue #574)`),
-		command(wholeLine(`sudo rm -f /etc/sudoers.d/runner || rc=$?`), `sudo rm -f /etc/sudoers.d/runner || rc=$?, on a line of its own`),
+		command(wholeLine(auditSudo+`/usr/bin/rm -f /etc/sudoers.d/runner || rc=$?`), auditSudo+`/usr/bin/rm -f /etc/sudoers.d/runner || rc=$?, on a line of its own`),
 	}
 	hardeningError = failureBranch(`(?m)^[ \t]*if \[ "\$\{rc\}" -ne 0 \]`, `if [ "${rc}" -ne 0 ]`,
 		"::error title=Audit model::the runner could not be hardened: see runbook step 10")
@@ -1306,8 +1451,8 @@ var (
 	// docker.socket systemd still reports active (issue #574, ADR 0040).
 	hardeningSocketCheck = failureBranch(`(?m)^[ \t]*if \[ -e /var/run/docker\.sock \]`, `if [ -e /var/run/docker.sock ]`,
 		"::error title=Audit model::the Docker socket is still there: see runbook step 10")
-	hardeningActiveCheck = failureBranch(`(?m)^[ \t]*if systemctl is-active --quiet docker\.service docker\.socket`,
-		`if systemctl is-active --quiet docker.service docker.socket`,
+	hardeningActiveCheck = failureBranch(`(?m)^[ \t]*if /usr/bin/systemctl is-active --quiet docker\.service docker\.socket`,
+		`if /usr/bin/systemctl is-active --quiet docker.service docker.socket`,
 		"::error title=Audit model::Docker is still running: see runbook step 10")
 	// The upload is the model job's one action, so it runs last, from code
 	// the runner unpacked under _actions/, which the runner's user owns, by
@@ -1325,8 +1470,8 @@ var (
 	// actions-runner/cached/<version>/externals (issue #847).
 	recordNode = command(wholeLine(nodeDigests),
 		nodeDigests+`, on a line of its own: the runner's node binaries, one of which runs the upload action, by the paths the node checks accepted (issue #847)`)
-	recordInstall = command(wholeLine(`sudo install -o root -g root -m 0444 "${manifest}" /srv/audit/actions.sha256`),
-		`sudo install -o root -g root -m 0444 "${manifest}" /srv/audit/actions.sha256, on a line of its own: the manifest root-owned with mode 0444 in /srv/audit, where the session cannot rewrite it`)
+	recordInstall = command(wholeLine(auditRootInstall+`-m 0444 "${manifest}" /srv/audit/actions.sha256`),
+		auditRootInstall+`-m 0444 "${manifest}" /srv/audit/actions.sha256, on a line of its own: the manifest root-owned with mode 0444 in /srv/audit, where the session cannot rewrite it`)
 	// The runner root and the node set go into a second root-owned, read-only
 	// file the verify step re-locates and compares them with (issue #847).
 	recordNodePaths = command(`(?m)^`+wholeLines(nodePathsWrite, nodePathsInstall, `rm -f "${RUNNER_TEMP}/node.paths"`)+`$`,
@@ -1392,8 +1537,8 @@ var (
 	// the root-only PATH's /usr/bin/cmp; both refuse a node_modules directory.
 	recordTree = command(`(?m)^`+wholeLines(slices.Concat([]string{actionLinksFind, actionTreeList, `trap - ERR`}, scriptBranch("", actionLinkCond, actionLinkMsg))...)+`$`,
 		actionLinksFind+` and `+actionTreeList+`, then after trap - ERR `+actionLinkCond+`; then, echo "`+actionLinkMsg+`", exit 1 and fi, each on a line of its own: every entry of the action's tree with its type and a link's target, NUL-terminated and sorted with sort -z in byte order, since a path or a link target holding a newline prints two lines that stand in for two entries' lines, and any link in the tree refused, since a blank separates a path from its link target and two links whose names and targets hold blanks print the same entry (issue #847)`)
-	recordTreeInstall = command(wholeLine(`sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list`),
-		`sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list, on a line of its own: the tree's list root-owned with mode 0444 in /srv/audit, where the session cannot rewrite it`)
+	recordTreeInstall = command(wholeLine(auditRootInstall+`-m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list`),
+		auditRootInstall+`-m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list, on a line of its own: the tree's list root-owned with mode 0444 in /srv/audit, where the session cannot rewrite it`)
 	// Node's third global folder, $PREFIX/lib/node, is refused by each node's
 	// own check, which names it (issue #847), so this refusal holds the
 	// node_modules directories on the action's path and the runner's two
@@ -1555,7 +1700,7 @@ const (
 	nodePathsWrite  = `printf '%s\n' "${runner}" "${nodes[@]}" > "${RUNNER_TEMP}/node.paths"`
 	// nodePathsInstall is the record step's one line that names
 	// /srv/audit/node.paths.
-	nodePathsInstall = `sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/node.paths" /srv/audit/node.paths`
+	nodePathsInstall = auditRootInstall + `-m 0444 "${RUNNER_TEMP}/node.paths" /srv/audit/node.paths`
 	// oldRootSearch is the record step's search issue #853 replaced, named
 	// by the refusal of any find for bin/Runner.Worker.
 	oldRootSearch = `workers="$(find "/home/runner" -maxdepth 5 -path "/home/runner/work" -prune -o -path "/home/runner/*/bin/Runner.Worker" -type f -print)"`
@@ -1934,7 +2079,7 @@ var (
 			"  " + nodeDigests,
 			`} > "${manifest}"`,
 			"trap - ERR",
-			`sudo install -o root -g root -m 0444 "${manifest}" /srv/audit/actions.sha256`,
+			auditRootInstall + `-m 0444 "${manifest}" /srv/audit/actions.sha256`,
 			`rm -f "${manifest}"`,
 			nodePathsWrite,
 			nodePathsInstall,
@@ -1946,7 +2091,7 @@ var (
 		},
 		scriptBranch("", actionLinkCond, actionLinkMsg),
 		[]string{
-			`sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list`,
+			auditRootInstall + `-m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list`,
 			`rm -f "${RUNNER_TEMP}/actions.list"`,
 		},
 		scriptBranch("", noModulesCond, noModulesMsg),
@@ -2045,7 +2190,7 @@ var (
 	immutableNode24Msg  = "::error title=Audit model::the immutability check found no regular file at ${externals//[[:cntrl:]%]/?}/node24/bin/node, the node the upload action runs on: see runbook step 10"
 	immutableOptCond    = `if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ]`
 	immutableOptMsg     = "::error title=Audit model::the immutability check found ${ancestor//[[:cntrl:]%]/?} with owner ${aowner} and mode ${amode}, the directory the cache chain it locks hangs from, want no link, root's ownership and a mode it reads as octal, before it takes the group and world write bits off: see runbook step 10"
-	immutableOptChmod   = `if ! sudo /usr/bin/chmod go-w -- /opt`
+	immutableOptChmod   = `if ! ` + auditSudo + `/usr/bin/chmod go-w -- /opt`
 	immutableOptChmodE  = "::error title=Audit model::the immutability check could not take the group and world write bits off /opt: see runbook step 10"
 	immutableOptLockMsg = "::error title=Audit model::the immutability check found ${ancestor//[[:cntrl:]%]/?} with owner ${aowner} and mode ${amode}, the directory the cache chain it locks hangs from, still a link, not root's or writable by group or world after the step took the write bits off, want no link, root's ownership and no group or world write: see runbook step 10"
 	// immutableOptLockLines is the locking part's /opt block, in the cache
@@ -2134,9 +2279,9 @@ var (
 		immutableOptLockLines,
 		[]string{`for dir in "${cache[@]}"; do`},
 		scriptBranch("  ", `if [ -L "${dir}" ]`, immutableChainLinkMsg),
-		scriptBranch("  ", `if ! sudo /usr/bin/chown -h root:root -- "${dir}"`,
+		scriptBranch("  ", `if ! `+auditSudo+`/usr/bin/chown -h root:root -- "${dir}"`,
 			"::error title=Audit model::the immutability check could not make ${dir//[[:cntrl:]%]/?} root-owned: see runbook step 10"),
-		scriptBranch("  ", `if ! sudo /usr/bin/chmod go-w -- "${dir}"`,
+		scriptBranch("  ", `if ! `+auditSudo+`/usr/bin/chmod go-w -- "${dir}"`,
 			"::error title=Audit model::the immutability check could not take the group and world write bits off ${dir//[[:cntrl:]%]/?}: see runbook step 10"),
 		scriptBranch("  ", immutableChainSwapCond, immutableChainSwapMsg),
 		[]string{
@@ -2145,9 +2290,9 @@ var (
 			"done",
 			`for tree in "${trees[@]}"; do`,
 		},
-		scriptBranch("  ", `if ! sudo /usr/bin/chown -R root:root -- "${tree}"`,
+		scriptBranch("  ", `if ! `+auditSudo+`/usr/bin/chown -R root:root -- "${tree}"`,
 			"::error title=Audit model::the immutability check could not make ${tree//[[:cntrl:]%]/?} root-owned: see runbook step 10"),
-		scriptBranch("  ", `if ! sudo /usr/bin/chmod -R a-w,go+rX -- "${tree}"`,
+		scriptBranch("  ", `if ! `+auditSudo+`/usr/bin/chmod -R a-w,go+rX -- "${tree}"`,
 			"::error title=Audit model::the immutability check could not make ${tree//[[:cntrl:]%]/?} read-only: see runbook step 10"),
 		[]string{
 			"  " + immutableInfo,
@@ -2155,7 +2300,7 @@ var (
 			"done",
 			`for parent in "${parents[@]}"; do`,
 		},
-		scriptBranch("  ", `if ! sudo /usr/bin/chattr +i -- "${parent}"`,
+		scriptBranch("  ", `if ! `+auditSudo+`/usr/bin/chattr +i -- "${parent}"`,
 			"::error title=Audit model::the immutability check could not set the i flag on ${parent//[[:cntrl:]%]/?}: see runbook step 10"),
 		scriptBranch("  ", `if ! flags="$(/usr/bin/lsattr -d -- "${parent}")"`,
 			"::error title=Audit model::the immutability check could not read the flags of ${parent//[[:cntrl:]%]/?}: see runbook step 10"),
@@ -2573,7 +2718,10 @@ var auditJobs = []auditJob{
 			// the run started on, with no credential. The job's one action is
 			// the upload, its last step (issue #813, item 10).
 			{
-				name:     auditFetchStep,
+				name: auditFetchStep,
+				// The hardening step reads its output digest-tools-sha256 by
+				// this id (issue #1071 part 3b).
+				id:       "fetch",
 				env:      []auditRead{auditRootPath, {key: "AUDIT_SHA", value: "${{ github.sha }}"}},
 				envNames: []string{"PATH", "AUDIT_SHA"},
 				runs:     []auditCommand{modelGitInit, modelGitFetch, modelGitCheckout},
@@ -2581,32 +2729,61 @@ var auditJobs = []auditJob{
 				// The script exactly (issue #627, round 2's audit and review):
 				// a shell line that writes .git/config or .git/hooks names no
 				// git, and a git option no deny list names yet would pass one.
+				// Its first lines hash the digest tools, before any step of the
+				// job can run sudo (issue #1071 part 3b).
 				script: []string{
 					"set -euo pipefail",
+					auditDigestToolsAssign,
+					auditDigestToolsRecord,
 					`/usr/bin/git init --quiet "${GITHUB_WORKSPACE}"`,
 					`/usr/bin/git -C "${GITHUB_WORKSPACE}" fetch --quiet --no-tags "https://github.com/${GITHUB_REPOSITORY}" "${AUDIT_SHA}"`,
 					`/usr/bin/git -C "${GITHUB_WORKSPACE}" checkout --quiet --detach "${AUDIT_SHA}"`,
 				},
 			},
-			{name: "Download the Go modules", runs: []auditCommand{modDownload}},
+			// The seven sudo-capable steps pinned in round 5 (issue #1071) set
+			// only the env: names they ship, each value held to its name's
+			// shape (envShaped, round 4): a variable the environment's commands
+			// read (GOFLAGS, TAR_OPTIONS, PATH, ...) is no step's. Every other
+			// step of the job names its env: exactly too.
+			{name: "Download the Go modules", runs: []auditCommand{modDownload}, envNames: []string{}, envShaped: true, script: modulesScript},
 			// The step that reads the Claude Code pin file into its outputs, for
 			// the install step's env: (test/lint, issue #277 round J).
-			{name: "Read the Claude Code pin", runs: []auditCommand{command(`\.github/claude-code\.yaml`, ".github/claude-code.yaml")}},
+			{
+				name:     "Read the Claude Code pin",
+				runs:     []auditCommand{command(`\.github/claude-code\.yaml`, ".github/claude-code.yaml")},
+				envNames: []string{}, envShaped: true,
+				script: claudeCodePinScript,
+			},
 			{
 				name:            "Install the pinned tools",
 				runs:            []auditCommand{checksumCheck, command(`dpkg -i `, "dpkg -i"), installError},
 				guardsChecksums: true,
+				envNames: []string{
+					"BUBBLEWRAP_VERSION", "BUBBLEWRAP_DEB_SHA256", "SOCAT_VERSION", "SOCAT_DEB_SHA256", "AGE_VERSION", "AGE_SHA256",
+					"CLAUDE_CODE_PIN_VERSION", "CLAUDE_CODE_PIN_INTEGRITY",
+				},
+				envShaped: true,
+				script:    installToolsScript,
 			},
 			{
-				name: "Load the AppArmor profile for bubblewrap",
-				runs: []auditCommand{command(`apparmor_parser -r \.github/security-audit/bwrap\.apparmor`, "apparmor_parser -r .github/security-audit/bwrap.apparmor")},
+				name:      "Load the AppArmor profile for bubblewrap",
+				runs:      []auditCommand{command(`apparmor_parser -r \.github/security-audit/bwrap\.apparmor`, "apparmor_parser -r .github/security-audit/bwrap.apparmor")},
+				envNames:  []string{},
+				envShaped: true,
+				script:    appArmorScript,
 			},
-			{name: "Check the GNU coreutils", runs: []auditCommand{command(`GNU coreutils`, "a check for GNU coreutils")}},
+			{
+				name:     "Check the GNU coreutils",
+				runs:     []auditCommand{command(`GNU coreutils`, "a check for GNU coreutils")},
+				envNames: []string{}, envShaped: true,
+				script: coreutilsScript,
+			},
 			{
 				name: auditWrapperStep,
 				// The hardening step reads its output bin-sha256 by this id
 				// (issue #1067).
-				id: "wrapper",
+				id:       "wrapper",
+				envNames: []string{},
 				runs: []auditCommand{
 					command(`go build -trimpath .*\./ci/auditexec`, "go build -trimpath ./ci/auditexec"),
 					command(`install -o root -g root -m 0555 .*/srv/audit/bin/audit-exec`, "install -o root -g root -m 0555 ... /srv/audit/bin/audit-exec"),
@@ -2623,7 +2800,7 @@ var auditJobs = []auditJob{
 					command(`install -o root -g root -m 0555 .*/srv/audit/bin/audit-gate`, "install -o root -g root -m 0555 ... /srv/audit/bin/audit-gate"),
 					// The job's own tools, root-owned in a directory the runner's
 					// user cannot write (finding M1 of issue #614's review).
-					command(wholeLine(`sudo install -d -o root -g root -m 0555 `+auditToolsDir), `sudo install -d -o root -g root -m 0555 `+auditToolsDir+`, on a line of its own`),
+					command(wholeLine(auditToolsDirLines[0]), auditToolsDirLines[0]+`, on a line of its own`),
 					toolInstall("age"), toolInstall("auditrun"), toolInstall("auditpublish"),
 				},
 				// The whole script, line by line (issue #1067's review): the
@@ -2634,17 +2811,20 @@ var auditJobs = []auditJob{
 			},
 			{
 				name: "List the run's artifacts and download the checks' ciphertext", githubToken: true,
+				envNames: []string{"GH_TOKEN"}, envShaped: true,
 				runs: slices.Concat([]auditCommand{artifactsModel, modelArtifactError, artifactFile}, modelDownload),
 				// The model job accepts checks-publish in the listing but never
 				// downloads it: the tool outputs reach the publish job from the
 				// checks job alone (issue #1044, decision B0a).
 				refuses: []auditCommand{secondListing, command(auditToolsArtifact,
 					auditToolsArtifact+", the tool outputs' artifact, which only the publish job downloads (issue #1044, decision B0a)")},
-				order: slices.Concat([]auditCommand{artifactsModel, artifactFile}, modelDownload),
+				order:  slices.Concat([]auditCommand{artifactsModel, artifactFile}, modelDownload),
+				script: checksDownloadScript,
 			},
 			{
-				name: "Decrypt the checks' results into the audit directory",
-				env:  []auditRead{{key: "AUDIT_MODEL_PRIVATE_KEY", value: secretValue("AUDIT_MODEL_PRIVATE_KEY")}},
+				name:     "Decrypt the checks' results into the audit directory",
+				env:      []auditRead{{key: "AUDIT_MODEL_PRIVATE_KEY", value: secretValue("AUDIT_MODEL_PRIVATE_KEY")}},
+				envNames: []string{"AUDIT_MODEL_PRIVATE_KEY"},
 				runs: []auditCommand{
 					modelIdentity,
 					command(`tar -tvf "\$\{RUNNER_TEMP\}/checks\.tar"`, "tar -tvf of the archive, whose entries' types are checked before it is unpacked"),
@@ -2657,7 +2837,12 @@ var auditJobs = []auditJob{
 				// before root unpacks the archive (issue #1044's final review).
 				script: checksDecryptScript,
 			},
-			{name: "Copy the checkout into the audit directory", runs: []auditCommand{command(`/srv/audit/checkout`, "/srv/audit/checkout")}},
+			{
+				name:     "Copy the checkout into the audit directory",
+				runs:     []auditCommand{command(`/srv/audit/checkout`, "/srv/audit/checkout")},
+				envNames: []string{}, envShaped: true,
+				script: checkoutCopyScript,
+			},
 			// Model-free, while sudo still works and before the record step
 			// and the session: the upload action's tree and the runner's node
 			// directories become root's and read-only, the externals target
@@ -2668,13 +2853,15 @@ var auditJobs = []auditJob{
 			// cache (amendment of 2026-12-05). Its script is pinned line by
 			// line, as the record and the verify step's are.
 			{
-				name:    auditImmutableStep,
-				minutes: 5,
-				script:  immutableScript,
+				name:     auditImmutableStep,
+				minutes:  5,
+				envNames: []string{},
+				script:   immutableScript,
 			},
 			{
-				name:    "Record the upload action's digests",
-				minutes: 5,
+				name:     "Record the upload action's digests",
+				minutes:  5,
+				envNames: []string{},
 				runs: []auditCommand{
 					recordFd3, recordUnreadable, recordRoot, rootNone, rootPlace, rootLink, externalsResolved, externalsRule, cacheAncestorRule, node24Required, nodeLinkRefused, nodeRegular,
 					nodeRealPath, nodeLibLink, recordLibNode, recordActionTree, recordNode, recordDigestsTrapped, recordInstall,
@@ -2690,15 +2877,20 @@ var auditJobs = []auditJob{
 			},
 			{
 				name: auditHardeningStep,
-				// The digest the wrapper build step recorded, read from no
-				// other output, and no other env: name (issue #1067).
-				env:      []auditRead{{key: "AUDIT_BIN_SHA256", value: "${{ steps.wrapper.outputs.bin-sha256 }}"}},
-				envNames: []string{"AUDIT_BIN_SHA256"},
+				// The digests the wrapper build step and the fetch step
+				// recorded, each read from no other output, and no other env:
+				// name (issues #1067 and #1071).
+				env: []auditRead{
+					{key: "AUDIT_BIN_SHA256", value: "${{ steps.wrapper.outputs.bin-sha256 }}"},
+					{key: "AUDIT_TOOLS_SHA256", value: "${{ steps.wrapper.outputs.tools-sha256 }}"},
+					{key: "AUDIT_DIGEST_TOOLS_SHA256", value: "${{ steps.fetch.outputs.digest-tools-sha256 }}"},
+				},
+				envNames: []string{"AUDIT_BIN_SHA256", "AUDIT_TOOLS_SHA256", "AUDIT_DIGEST_TOOLS_SHA256"},
 				refuses:  immutableUndone,
 				runs: append([]auditCommand{
-					command(`systemctl stop docker`, "systemctl stop docker"),
-					command(`rm -f /etc/sudoers\.d/runner`, "rm -f /etc/sudoers.d/runner"),
-					command(`sudo -n true`, "a check that sudo -n true fails"),
+					command(`/usr/bin/systemctl stop docker`, "/usr/bin/systemctl stop docker"),
+					command(`/usr/bin/rm -f /etc/sudoers\.d/runner`, "/usr/bin/rm -f /etc/sudoers.d/runner"),
+					command(`/usr/bin/sudo -n /usr/bin/true`, "a check that /usr/bin/sudo -n /usr/bin/true fails"),
 					hardeningError,
 					hardeningSocketCheck,
 					hardeningActiveCheck,
@@ -2713,9 +2905,12 @@ var auditJobs = []auditJob{
 				script: hardeningScript,
 			},
 			{
-				name:     "Run the audit in Claude Code's sandbox",
-				env:      []auditRead{{key: "CLAUDE_CODE_OAUTH_TOKEN", value: secretValue("CLAUDE_CODE_OAUTH_TOKEN")}},
-				envNames: []string{"CLAUDE_CODE_OAUTH_TOKEN", "SHIFT2EU_AUDIT_CANARY", "CLAUDE_CODE_PIN_INTEGRITY"},
+				name: "Run the audit in Claude Code's sandbox",
+				env: []auditRead{
+					{key: "CLAUDE_CODE_OAUTH_TOKEN", value: secretValue("CLAUDE_CODE_OAUTH_TOKEN")},
+					{key: "CLAUDE_CODE_PIN_INTEGRITY", value: "${{ steps.claude-code-pin.outputs.integrity }}"},
+				},
+				envNames: []string{"CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_PIN_INTEGRITY"},
 				runs: []auditCommand{
 					command(`auditrun"? -claude-tarball \S+ -claude-integrity \S+`, "auditrun -claude-tarball <path> -claude-integrity <integrity>"),
 					// The launcher writes the result bytes it checked, and only
@@ -2726,8 +2921,9 @@ var auditJobs = []auditJob{
 				refuses: immutableUndone,
 			},
 			{
-				name: "Encrypt the audit's result to the publish key",
-				env:  []auditRead{auditRootPath, {key: "AUDIT_PUBLISH_PUBLIC_KEY", value: varValue("AUDIT_PUBLISH_PUBLIC_KEY")}},
+				name:     "Encrypt the audit's result to the publish key",
+				env:      []auditRead{auditRootPath, {key: "AUDIT_PUBLISH_PUBLIC_KEY", value: varValue("AUDIT_PUBLISH_PUBLIC_KEY")}},
+				envNames: []string{"PATH", "AUDIT_PUBLISH_PUBLIC_KEY"},
 				runs: []auditCommand{
 					command(`(?m)^[ \t]*/srv/audit/tools/age --encrypt --recipient "\$\{AUDIT_PUBLISH_PUBLIC_KEY\}" --output "\$\{RUNNER_TEMP\}/model-result\.age" "\$\{RUNNER_TEMP\}/result\.json"`,
 						`/srv/audit/tools/age --encrypt --recipient "${AUDIT_PUBLISH_PUBLIC_KEY}" --output "${RUNNER_TEMP}/model-result.age" "${RUNNER_TEMP}/result.json", the root-owned age and the launcher's checked bytes`),
@@ -2739,8 +2935,9 @@ var auditJobs = []auditJob{
 			// Directly before the upload, the job's last step (issue #813, item
 			// 10): no guardsChecksums, which wants the download steps' form.
 			{
-				name: "Verify the upload action's digests",
-				env:  []auditRead{auditRootPath},
+				name:     "Verify the upload action's digests",
+				env:      []auditRead{auditRootPath},
+				envNames: []string{"PATH"},
 				runs: []auditCommand{
 					verifyRecordedRead, verifyRoot, verifyRootNone, verifyRootPlace, verifyRootLink, verifyRootRecorded, verifyExternalsResolved, verifyExternalsRule, verifyCacheAncestorRule,
 					externalsRecorded, node24Required, verifyNodesFound, verifyNodeSet, nodeLinkRefused, nodeRegular, nodeRealPath, nodeLibLink, verifyLibNode, verifyTreeCompared,
@@ -2757,7 +2954,7 @@ var auditJobs = []auditJob{
 				},
 				script: verifyScript,
 			},
-			{name: "Upload the model's ciphertext", uses: auditUpload, artifact: auditModelArtifact, env: []auditRead{auditRootPath}},
+			{name: "Upload the model's ciphertext", uses: auditUpload, artifact: auditModelArtifact, env: []auditRead{auditRootPath}, envNames: []string{"PATH"}},
 		},
 	},
 	{
@@ -2985,7 +3182,7 @@ func AuditWorkflow(src []byte) []string {
 
 	r := &schemaReader{raw: rawLines(src)}
 
-	// The document is split once: the line rules' stepLines and the schema
+	// The document is split once: the line rules' modelStepLines and the schema
 	// read the same lines.
 	lines, err := yamlread.SplitLines(src)
 	a := &auditReader{r: r, allowed: map[int][]string{}}
@@ -3036,9 +3233,20 @@ type auditReader struct {
 func (a *auditReader) lineRules() {
 	model := a.jobLines("model")
 	checks := a.jobLines("checks")
-	fetch := a.stepLines("model", auditFetchStep)
-	wrapper := a.stepLines("model", auditWrapperStep)
-	hardening := a.stepLines("model", auditHardeningStep)
+	fetch := a.modelStepLines(auditFetchStep)
+	wrapper := a.modelStepLines(auditWrapperStep)
+	hardening := a.modelStepLines(auditHardeningStep)
+	modelRun := a.runLines("model")
+	// The model job's steps before the hardening step can run sudo: the
+	// first line of the hardening step ends them. With no hardening step the
+	// whole job is sudo-capable, and its own pin refuses the missing step.
+	hardeningStart := len(a.r.raw) + 1
+	for num, in := range hardening {
+		if in {
+			hardeningStart = min(hardeningStart, num)
+		}
+	}
+
 	inDocker := false
 
 	for i, line := range a.r.raw {
@@ -3071,6 +3279,10 @@ func (a *auditReader) lineRules() {
 
 			a.modelToolRules(num, line, trimmed, auditModelLineSteps{fetch: fetch[num], wrapper: wrapper[num], hardening: hardening[num]})
 
+			if num < hardeningStart {
+				a.modelBackground(num, trimmed, modelRun[num])
+			}
+
 			// The model job runs no container at all; its own rule refuses one.
 			inDocker = false
 
@@ -3079,6 +3291,8 @@ func (a *auditReader) lineRules() {
 
 		inDocker = a.containerRules(num, line, inDocker)
 	}
+
+	a.modelCommands(modelRun, hardeningStart)
 }
 
 // auditGateBuildExact is the one line, past its indentation and any trailing
@@ -3592,8 +3806,21 @@ const auditToolsDir = "/srv/audit/tools"
 // auditToolsDir and runs by that path alone.
 var auditToolsInstalled = []string{"age", "auditrun", "auditpublish"}
 
+// auditSudo is the one spelling of sudo in the model job, its absolute path
+// with the space that follows it: a bare sudo is resolved through a PATH that
+// holds directories the runner's user can write (issue #1071 part 1).
+const auditSudo = "/usr/bin/sudo "
+
+// auditRootInstall and auditRootInstallDir are the model job's root-owned
+// installs of a file and of a directory, install called by its absolute path
+// under sudo, each followed by its -m mode.
+const (
+	auditRootInstall    = auditSudo + "/usr/bin/install -o root -g root "
+	auditRootInstallDir = auditSudo + "/usr/bin/install -d -o root -g root "
+)
+
 // auditToolInstallPrefix is the one form of a tool's installation.
-const auditToolInstallPrefix = "sudo install -o root -g root -m 0555 "
+const auditToolInstallPrefix = auditRootInstall + "-m 0555 "
 
 // auditToolSources are the one file each tool is installed from, as the
 // workflow writes it: age from the checksummed tarball's binary, the launcher
@@ -3608,7 +3835,7 @@ var auditToolSources = map[string]string{
 // auditToolsDirLines are the only lines of the model job that write into
 // auditToolsDir: its creation and the three installs.
 var auditToolsDirLines = []string{
-	"sudo install -d -o root -g root -m 0555 " + auditToolsDir,
+	auditRootInstallDir + "-m 0555 " + auditToolsDir,
 	auditToolInstallPrefix + auditToolSources["age"] + " " + auditToolsDir + "/age",
 	auditToolInstallPrefix + auditToolSources["auditrun"] + " " + auditToolsDir + "/auditrun",
 	auditToolInstallPrefix + auditToolSources["auditpublish"] + " " + auditToolsDir + "/auditpublish",
@@ -3631,7 +3858,7 @@ var auditToolsDirUses = []*guardedRegexp{
 // auditToolsDir and its tools more than once: the stat of their owners and
 // modes, and the list of what they must be.
 var auditToolsDirStat = []*guardedRegexp{
-	mustCompile(`^owners="\$\(stat -c '%U:%G %a %n'(?: /[a-z/-]+)+\)"$`),
+	mustCompile(`^owners="\$\(/usr/bin/stat -c '%U:%G %a %n'(?: /[a-z/-]+)+\)"$`),
 	mustCompile(`^want="\$\(printf '%s\\n'(?: 'root:root [0-7]{3} /[a-z/-]+')+\)"$`),
 }
 
@@ -3680,7 +3907,7 @@ func toolInstall(tool string) auditCommand {
 
 // auditInstallLine matches an install of a file, plain or under sudo, never
 // install -d, which makes a directory.
-var auditInstallLine = mustCompile(`^(?:sudo\s+)?install\s`)
+var auditInstallLine = mustCompile(`^(?:(?:/usr/bin/)?sudo\s+)?(?:/usr/bin/)?install\s`)
 
 // modelToolRules holds one code line of the model job to its tools' rules
 // (finding M1 of issue #614's review, ADR 0040): no $GITHUB_PATH entry in any
@@ -3717,7 +3944,7 @@ func (a *auditReader) modelToolRules(num int, line, trimmed string, in auditMode
 
 	words := shellWords(line)
 
-	a.toolsDirLine(num, trimmed)
+	a.toolsDirLine(num, trimmed, in)
 	a.binDirLine(num, trimmed, in)
 	a.modelAction(num, trimmed)
 	a.modelGit(num, trimmed, words, in.fetch)
@@ -3751,7 +3978,12 @@ func (a *auditReader) modelToolRules(num int, line, trimmed string, in auditMode
 // auditModelEnvChannels are the model job's refused channels that set a later
 // step's environment, or read a name no line spells, without naming
 // GITHUB_ENV or GITHUB_PATH (issue #1067's review), each with why: the line
-// rules read every raw line of the job, a step's env: keys included.
+// rules read every raw line of the job, a step's env: keys included. They read
+// a substring, so a glob or a quote-split name gets past them: in a step whose
+// script is pinned line by line (every pre-hardening step, the hardening step
+// and the verify step) no such line can be added at all, and in the model and
+// encrypt steps, not pinned, this rule is the only line check (issue #1071
+// round 5).
 var auditModelEnvChannels = []struct{ token, why string }{
 	{"_runner_file_commands", "the runner's file-command directory, which holds the files behind $GITHUB_ENV and $GITHUB_PATH"},
 	{"ACTIONS_ALLOW_UNSECURE_COMMANDS", "the switch that turns the set-env and add-path workflow commands back on, in a script or as an env: key"},
@@ -3771,15 +4003,388 @@ func (a *auditReader) modelEnvChannels(num int, line, trimmed string) {
 	}
 }
 
+// auditBackgroundWords are the commands that start or keep a process past the
+// command that runs them, matched as a word or a path ending in it, on the
+// line as written and with its quotes and backslashes taken out: nohup and
+// setsid detach it from the step's shell, disown drops it from the shell's
+// jobs, coproc starts a command in the background (issue #1071 part 3a);
+// systemd-run and start-stop-daemon hand it to systemd or start a daemon, at
+// and batch queue it for atd, screen and tmux keep it in a detached session,
+// and daemon runs it as one (round 2). sudo -b and sudo --background are
+// read by backgroundCommand, since sudo alone is no launch.
+//
+// at, batch and daemon are English words the step's ::error messages use, so
+// auditBackgroundCommands matches them as a command word alone
+// (backgroundCommand), after a separator, a prefix or sudo; the others are
+// matched as any word of the line, fail-closed.
+var (
+	auditBackgroundWords    = []string{"nohup", "setsid", "disown", "coproc", "systemd-run", "start-stop-daemon", "screen", "tmux"}
+	auditBackgroundCommands = []string{"at", "batch", "daemon"}
+)
+
+// auditEvalWrappers and auditShellWrappers are the commands whose argument is
+// a command this rule cannot read: eval, source and ., refused as a command
+// whatever follows (. as itself alone, since a word ending in /. is a
+// directory), and the shells sh and bash, refused with a -c option (issue
+// #1071 round 2).
+var (
+	auditEvalWrappers  = []string{"eval", "source", "."}
+	auditShellWrappers = []string{"sh", "bash"}
+)
+
+// auditSudoArgOptions are sudo's short options that take the next word as
+// their value, so the command sudo runs starts after it.
+var auditSudoArgOptions = []string{"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-T", "-U", "-R"}
+
+// modelBackground refuses a line of a sudo-capable model job step, one before
+// the hardening step, that launches a background process or could hide one
+// (issue #1071 parts 3a and round 2, ADR 0040). A process such a step starts
+// as root would outlive the removal of the runner user's sudo rule and reach
+// the model session's run; the steps need none. Every such step's script is
+// pinned line by line (issue #1071 round 5), and this rule, like the command
+// allow list, is a further layer behind the pins. It refuses:
+//   - an & that ends a command;
+//   - the words nohup, setsid, disown, coproc, systemd-run,
+//     start-stop-daemon, screen and tmux anywhere on the line, or as a path
+//     ending in them, read also with the line's quotes and backslashes taken
+//     out (n'ohup', \nohup), so a launcher word in single quotes is refused
+//     too, failing closed, as echo 'nohup' is;
+//   - the command words at, batch, daemon, eval, source and ., and a shell's
+//     -c (sh -c, bash -c), since their argument is a command this rule cannot
+//     read;
+//   - the sudo options -b and --background;
+//   - a line that ends with a quote still open, since the command would go on
+//     on a line read without that quote.
+//
+// Single-quoted text and $'...' hold no command, but for the launcher words
+// above. Arithmetic, (( ... )) and
+// $(( ... )), is skipped only when it is pure arithmetic, so its & is a
+// bitwise and; &&, a redirection's >&, <& and &>, and |& are no background
+// launch. Double-quoted text is read as code, so echo "a & b", echo nohup and
+// a # R&D comment are refused: these false refusals are kept on purpose,
+// because they fail closed. Do not "fix" them by stripping double-quoted
+// text, which may hold a $( ... ) that runs a command.
+//
+// The hardening step's own lines before rm /etc/sudoers.d/runner are not
+// checked by this rule: that step is pinned line by line.
+func (a *auditReader) modelBackground(num int, trimmed string, script bool) {
+	const why = "want no background process before the step %q, since one started while sudo works outlives the sudo rule's removal and reaches the model session (ADR 0040, issue #1071)"
+
+	code := withoutArithmetic(withoutSingleQuoted(trimmed))
+
+	// The words as written and as the shell runs them: n'ohup' and \nohup
+	// run nohup.
+	words := slices.Concat(shellWords(code), shellWords(unquoted(trimmed)))
+	reported := map[string]bool{}
+
+	for _, word := range words {
+		for _, bg := range auditBackgroundWords {
+			if (word == bg || strings.HasSuffix(word, "/"+bg)) && !reported[word] {
+				reported[word] = true
+
+				a.r.fail("line %d: a sudo-capable step of the model job runs %s (%q), a background launcher: "+why,
+					num, word, trimmed, auditHardeningStep)
+			}
+		}
+	}
+
+	for _, fields := range commandFields(trimmed) {
+		if what := backgroundCommand(fields); what != "" {
+			a.r.fail("line %d: a sudo-capable step of the model job runs %s (%q), a background launcher or a command whose own commands this check cannot read: "+why,
+				num, what, trimmed, auditHardeningStep)
+		}
+	}
+
+	if backgroundAmpersand(code) {
+		a.r.fail("line %d: a sudo-capable step of the model job runs a command in the background with an & terminator (%q): "+why,
+			num, trimmed, auditHardeningStep)
+	}
+
+	if script && openQuote(trimmed) {
+		a.r.fail("line %d: a sudo-capable step of the model job leaves a quote open at the end of a line (%q), so the command goes on on a line this check reads without it and could hide a background process: "+why,
+			num, trimmed, auditHardeningStep)
+	}
+}
+
+// commandFields returns the fields of each simple command of a line, unquoted,
+// from its command word on: as commandWords reads them, past the prefixes of
+// auditCommandPrefixes and any assignment.
+func commandFields(line string) [][]string {
+	var out [][]string
+
+	separator := func(r rune) bool { return strings.ContainsRune(auditCommandSeparators, r) }
+
+	for _, seg := range strings.FieldsFunc(unquoted(line), separator) {
+		fields := strings.Fields(seg)
+		for len(fields) > 0 && (slices.Contains(auditCommandPrefixes, fields[0]) || auditAssignWord.MatchString(fields[0])) {
+			fields = fields[1:]
+		}
+
+		if len(fields) > 0 {
+			out = append(out, fields)
+		}
+	}
+
+	return out
+}
+
+// commandIs reports whether word runs name: the word itself or a path ending
+// in it.
+func commandIs(word, name string) bool {
+	return word == name || strings.HasSuffix(word, "/"+name)
+}
+
+// backgroundCommand returns what a simple command's fields run that the
+// background rule refuses as a command (issue #1071 round 2): a launcher of
+// auditBackgroundCommands, a shell wrapper, eval, source or ., sh -c or bash
+// -c, or sudo -b or sudo --background; and, for sudo, the same of the command
+// it runs. It returns "" for any other command.
+func backgroundCommand(fields []string) string {
+	if len(fields) == 0 {
+		return ""
+	}
+
+	cmd := fields[0]
+
+	for _, w := range auditBackgroundCommands {
+		if commandIs(cmd, w) {
+			return w
+		}
+	}
+
+	for _, w := range auditEvalWrappers {
+		if cmd == w || (w != "." && commandIs(cmd, w)) {
+			return w
+		}
+	}
+
+	for _, sh := range auditShellWrappers {
+		if commandIs(cmd, sh) && slices.ContainsFunc(fields[1:], shellCommandOption) {
+			return sh + " -c"
+		}
+	}
+
+	if !commandIs(cmd, "sudo") {
+		return ""
+	}
+
+	i := 1
+	for ; i < len(fields); i++ {
+		opt := fields[i]
+		if opt == "--" {
+			i++
+
+			break
+		}
+
+		if !strings.HasPrefix(opt, "-") {
+			break
+		}
+
+		if opt == "--background" || (!strings.HasPrefix(opt, "--") && strings.ContainsRune(opt[1:], 'b')) {
+			return "sudo " + opt
+		}
+
+		if slices.Contains(auditSudoArgOptions, opt) {
+			i++
+		}
+	}
+
+	for i < len(fields) && auditAssignWord.MatchString(fields[i]) {
+		i++
+	}
+
+	if i >= len(fields) {
+		return ""
+	}
+
+	if what := backgroundCommand(fields[i:]); what != "" {
+		return "sudo " + what
+	}
+
+	return ""
+}
+
+// shellCommandOption reports whether a shell's argument is an option group
+// that holds -c, so the shell runs its next argument as a command.
+func shellCommandOption(arg string) bool {
+	return strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && strings.ContainsRune(arg[1:], 'c')
+}
+
+// openQuote reports whether a script line leaves a single or double quote
+// open at its end: the shell then reads the next line as part of the quoted
+// text, which this rule reads line by line. A backslash escapes the next
+// character outside single quotes, a single quote between double quotes is
+// literal, and a $'...' string ends at its first unescaped single quote.
+func openQuote(line string) bool {
+	var single, double, ansi bool
+
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+
+		switch {
+		case single:
+			if ansi && c == '\\' {
+				i++
+			} else if c == '\'' {
+				single, ansi = false, false
+			}
+		case c == '\\':
+			i++
+		case c == '"':
+			double = !double
+		case c == '\'' && !double:
+			single = true
+			ansi = i > 0 && line[i-1] == '$'
+		}
+	}
+
+	return single || double
+}
+
+// withoutSingleQuoted returns line with the text between single quotes, and
+// of a $'...' string, dropped: the shell runs none of it. A single quote
+// between double quotes is literal, so it opens nothing.
+func withoutSingleQuoted(line string) string {
+	var out strings.Builder
+
+	inDouble := false
+
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+
+		switch {
+		case c == '\\' && i+1 < len(line):
+			out.WriteByte(c)
+			out.WriteByte(line[i+1])
+			i++
+		case c == '"':
+			inDouble = !inDouble
+
+			out.WriteByte(c)
+		case c == '\'' && !inDouble:
+			ansi := i > 0 && line[i-1] == '$'
+
+			for i++; i < len(line) && line[i] != '\''; i++ {
+				if ansi && line[i] == '\\' {
+					i++
+				}
+			}
+		default:
+			out.WriteByte(c)
+		}
+	}
+
+	return out.String()
+}
+
+// withoutArithmetic returns line with each pure (( ... )) dropped, the
+// $(( ... )) form's included: an & there is a bitwise and, no command
+// terminator. One that is not pure arithmetic (pureArithmetic), such as
+// ((true) ; sleep 1 & (true)), which the shell may read as two subshells, or
+// one holding a $( ... ) command substitution, is kept, so its & is read as
+// code; so is an opening (( with no closing )).
+func withoutArithmetic(line string) string {
+	from := 0
+
+	for {
+		start := strings.Index(line[from:], "((")
+		if start < 0 {
+			return line
+		}
+
+		start += from
+
+		end := strings.Index(line[start+2:], "))")
+		if end < 0 {
+			return line
+		}
+
+		if !pureArithmetic(line[start+2 : start+2+end]) {
+			from = start + 2
+
+			continue
+		}
+
+		line = line[:start] + " " + line[start+2+end+2:]
+		from = start
+	}
+}
+
+// pureArithmetic reports whether the text between (( and )) is arithmetic
+// alone: no ;, no $( or backtick command substitution and no two words in a
+// row, as a command and its argument would be. A word is a field that starts
+// with a letter, digit, _, $ or { and ends with a letter, digit, _ or }: 1, x,
+// ${n} and 8#022 are words, &, + and (true) are not.
+func pureArithmetic(expr string) bool {
+	if strings.Contains(expr, ";") || strings.Contains(expr, "$(") || strings.Contains(expr, "`") {
+		return false
+	}
+
+	isWord := func(f string) bool {
+		first, last := rune(f[0]), rune(f[len(f)-1])
+
+		return (unicode.IsLetter(first) || unicode.IsDigit(first) || strings.ContainsRune("_${", first)) &&
+			(unicode.IsLetter(last) || unicode.IsDigit(last) || strings.ContainsRune("_}", last))
+	}
+
+	prev := false
+
+	for _, f := range strings.Fields(expr) {
+		word := isWord(f)
+		if word && prev {
+			return false
+		}
+
+		prev = word
+	}
+
+	return true
+}
+
+// backgroundAmpersand reports whether code holds an & that ends a command:
+// one that is no half of &&, no part of a redirection (>&, <&, &>) and no |&.
+func backgroundAmpersand(code string) bool {
+	for i := 0; i < len(code); i++ {
+		if code[i] != '&' {
+			continue
+		}
+
+		if i+1 < len(code) && code[i+1] == '&' {
+			i++
+
+			continue
+		}
+
+		if i > 0 && strings.ContainsRune("><|", rune(code[i-1])) {
+			continue
+		}
+
+		if i+1 < len(code) && code[i+1] == '>' {
+			continue
+		}
+
+		return true
+	}
+
+	return false
+}
+
 // toolsDirLine refuses a line of the model job that names auditToolsDir unless
 // it is the directory's creation, one of the three installs, one of the four
 // pinned runs of its tools (each naming the directory once) or one of the
 // hardening step's two stat lines (round 2 of issue #614's review; the third
 // review finding of issue #627). It is an allow list: a write by tar -C,
 // unzip -d, dd of=, rsync, sed -i, truncate, sh -c or a cd there is refused
-// like a cp, without a list of the verbs that write.
-func (a *auditReader) toolsDirLine(num int, trimmed string) {
+// like a cp, without a list of the verbs that write. The tools' digest
+// assignment, which only reads the three programs, is allowed in the wrapper
+// build step and the hardening step alone (issue #1071 part 2).
+func (a *auditReader) toolsDirLine(num int, trimmed string, in auditModelLineSteps) {
 	if !strings.Contains(trimmed, auditToolsDir) || slices.Contains(auditToolsDirLines, trimmed) {
+		return
+	}
+
+	if (in.wrapper || in.hardening) && trimmed == auditToolsDigestAssign {
 		return
 	}
 
@@ -3820,6 +4425,42 @@ const (
 	auditBinDigestRecord  = `echo "bin-sha256=${bin_sha256}" >> "${GITHUB_OUTPUT}"`
 	auditBinDigestLength  = `[ "${#AUDIT_BIN_SHA256}" -eq 64 ]`
 	auditBinDigestCompare = `[ "${bin_sha256}" = "${AUDIT_BIN_SHA256}" ]`
+	// The tools' digest (issue #1071 part 2), the same shape over the three
+	// programs in auditToolsDir: recorded as the wrapper build step's output
+	// tools-sha256 after their installs, compared by the hardening step once
+	// sudo is gone.
+	auditToolsDigest        = `$(/usr/bin/sha256sum ` + auditToolsDir + `/age ` + auditToolsDir + `/auditrun ` + auditToolsDir + `/auditpublish | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)`
+	auditToolsDigestAssign  = `tools_sha256="` + auditToolsDigest + `"`
+	auditToolsDigestRecord  = `echo "tools-sha256=${tools_sha256}" >> "${GITHUB_OUTPUT}"`
+	auditToolsDigestLength  = `[ "${#AUDIT_TOOLS_SHA256}" -eq 64 ]`
+	auditToolsDigestCompare = `[ "${tools_sha256}" = "${AUDIT_TOOLS_SHA256}" ]`
+	// The digest tools' own digest (issue #1071 part 3b): the fetch step, the
+	// model job's first, runs before any step that can run sudo, and records
+	// the digest of /usr/bin/sha256sum and /usr/bin/cut as its output
+	// digest-tools-sha256; the hardening step compares a fresh one before it
+	// uses the two tools for the bin and tools digests. It is a tripwire
+	// against an accidental or naive replacement, such as a package's
+	// postinst, not proof of integrity after a root compromise: the fresh
+	// digest is computed by the tools it checks, which can read the recorded
+	// value from the hardening step's environment, so a replacement made by
+	// root before the hardening step can print the recorded digest; and root
+	// has other ways to persist (a setuid binary, a systemd unit, cron). The
+	// guarantee against those rests on these together: all twelve
+	// pre-hardening steps and the hardening step are pinned line by line
+	// (issue #1071 round 5), every model job step's env: names are closed,
+	// and the closed step list, the command allow list as the second layer,
+	// the absolute-command rule, the background rule and review.
+	auditDigestTools        = `$(/usr/bin/sha256sum /usr/bin/sha256sum /usr/bin/cut | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)`
+	auditDigestToolsAssign  = `digest_tools_sha256="` + auditDigestTools + `"`
+	auditDigestToolsRecord  = `echo "digest-tools-sha256=${digest_tools_sha256}" >> "${GITHUB_OUTPUT}"`
+	auditDigestToolsLength  = `[ "${#AUDIT_DIGEST_TOOLS_SHA256}" -eq 64 ]`
+	auditDigestToolsCompare = `[ "${digest_tools_sha256}" = "${AUDIT_DIGEST_TOOLS_SHA256}" ]`
+	// The wrapper build step's go records and version guard (issue #1071 part
+	// 1): go is the tool cache's, found through PATH, so the step records
+	// what it runs and checks its version against go.mod's go line.
+	auditGoRootRecord    = `goroot="$(GOFLAGS=-mod=readonly GOPROXY=off go env GOROOT)"`
+	auditGoVersionRecord = `go_version="$(GOFLAGS=-mod=readonly GOPROXY=off go version)"`
+	auditGoModRead       = `gomod_go="$(GOWORK=off GOFLAGS=-mod=readonly GOPROXY=off go list -m -f '{{.GoVersion}}')" || gomod_go=""`
 	// auditWrapperStep and auditHardeningStep are the two steps whose lines
 	// may name auditBinDir (binDirLine).
 	auditWrapperStep   = "Build and install the audit's command wrapper"
@@ -3830,10 +4471,10 @@ const (
 // auditBinDir: the directory's creation, its two installs, its chmod and the
 // digest's assignment, each a line of wrapperBuildScript.
 var auditBinDirLines = []string{
-	"sudo install -d -o root -g root -m 0755 " + auditBinDir,
+	auditRootInstallDir + "-m 0755 " + auditBinDir,
 	auditToolInstallPrefix + `"${RUNNER_TEMP}/audit-exec" ` + auditBinDir + "/audit-exec",
 	auditToolInstallPrefix + `"${RUNNER_TEMP}/audit-gate" ` + auditBinDir + "/audit-gate",
-	"sudo chmod 0555 " + auditBinDir,
+	auditSudo + "/usr/bin/chmod 0555 " + auditBinDir,
 	auditBinDigestAssign,
 }
 
@@ -4293,23 +4934,23 @@ func (a *auditReader) jobLines(key string) map[int]bool {
 	return lines
 }
 
-// stepLines returns the line numbers of the step named name in the job key,
-// read from the parsed step list (round 4's audit of issues #625 and #627):
-// the entry of jobs.<key>.steps that has a name: key equal to name, wherever
+// modelStepLines returns the line numbers of the step named name in the model
+// job, read from the parsed step list (round 4's audit of issues #625 and
+// #627): the entry of jobs.model.steps that has a name: key equal to name, wherever
 // that key stands among the entry's keys, from its dash line to its block's
 // last line. A "- name:" line inside another step's run: literal block belongs
 // to that step and opens no step of its own. It fails closed: when the
 // document could not be split, or the job's steps or the entry cannot be
 // read, or when no entry or more than one has that name, it returns no line,
 // so a rule that admits only that step's lines refuses every line.
-func (a *auditReader) stepLines(key, name string) map[int]bool {
+func (a *auditReader) modelStepLines(name string) map[int]bool {
 	lines := map[int]bool{}
 
 	if a.lines == nil {
 		return lines
 	}
 
-	block, err := yamlread.Walk(a.lines, "jobs", key, "steps")
+	block, err := yamlread.Walk(a.lines, "jobs", "model", "steps")
 	if err != nil {
 		return lines
 	}
@@ -4349,6 +4990,53 @@ func (a *auditReader) stepLines(key, name string) map[int]bool {
 
 	for num := found[0].Num; num <= last; num++ {
 		lines[num] = true
+	}
+
+	return lines
+}
+
+// runLines returns the line numbers of the run: scripts of the job key's
+// steps, from the line below each run: key to its block's last line, so a
+// step's name or another key, whose text is no shell, is none of them. It
+// returns no line when the document or the job's steps cannot be read; the
+// rules that read them refuse that document already.
+func (a *auditReader) runLines(key string) map[int]bool {
+	lines := map[int]bool{}
+
+	if a.lines == nil {
+		return lines
+	}
+
+	block, err := yamlread.Walk(a.lines, "jobs", key, "steps")
+	if err != nil {
+		return lines
+	}
+
+	items, err := yamlread.Sequence(block)
+	if err != nil {
+		return lines
+	}
+
+	for _, it := range items {
+		entries, err := yamlread.Mapping(it.Lines)
+		if err != nil {
+			continue
+		}
+
+		for _, e := range entries {
+			if e.Key != "run" || len(e.Block) == 0 {
+				continue
+			}
+
+			last := e.Num
+			for _, l := range e.Block {
+				last = max(last, l.Num)
+			}
+
+			for num := e.Num + 1; num <= last; num++ {
+				lines[num] = true
+			}
+		}
 	}
 
 	return lines
@@ -5074,12 +5762,81 @@ func (a *auditReader) reads(path string, want *auditStep, env []auditVar) {
 			a.allow(v.num, v.value)
 		}
 
-		if want.envNames != nil && len(want.envNames) == 0 {
+		switch {
+		case want.envNames != nil && len(want.envNames) == 0:
 			a.r.fail("line %d: %s sets %s in its env:, want no env: at all", v.num, path, v.name)
-		} else if want.envNames != nil && !slices.Contains(want.envNames, v.name) {
+		case want.envNames != nil && !slices.Contains(want.envNames, v.name):
 			a.r.fail("line %d: %s sets %s in its env:, want only %s", v.num, path, v.name, strings.Join(want.envNames, ", "))
+		case want.envShaped:
+			a.modelEnvShape(path, v)
 		}
 	}
+}
+
+// auditModelEnvExact are the env: values of the seven pinned sudo-capable
+// steps whose env: values their pins do not hold that are one expression,
+// each exactly that expression.
+var auditModelEnvExact = map[string]string{
+	"CLAUDE_CODE_PIN_VERSION":   "${{ steps.claude-code-pin.outputs.version }}",
+	"CLAUDE_CODE_PIN_INTEGRITY": "${{ steps.claude-code-pin.outputs.integrity }}",
+	"GH_TOKEN":                  "${{ " + auditGitHubToken + " }}",
+}
+
+// auditModelEnvVersionShape is the shape of a *_VERSION pin: a version a
+// Renovate bump writes, with no blank, quote, $ or shell operator.
+// auditModelEnvSHA256Shape is the shape of a *_SHA256 pin.
+const (
+	auditModelEnvVersionShape = `^v?[0-9][0-9A-Za-z.+~-]*$`
+	auditModelEnvSHA256Shape  = `^[0-9a-f]{64}$`
+)
+
+var (
+	auditModelEnvVersion = mustCompile(auditModelEnvVersionShape)
+	auditModelEnvSHA256  = mustCompile(auditModelEnvSHA256Shape)
+)
+
+// modelEnvShape holds an env: value of one of the seven pinned sudo-capable
+// steps whose env: values their pins do not hold to its name's shape
+// (issue #1071 round 4): a *_VERSION to auditModelEnvVersion, a *_SHA256 to 64 hex, and
+// auditModelEnvExact's names to their one expression. The values are shapes,
+// not pins, so a Renovate bump of a version or a digest still passes; a value
+// a script expands unquoted, or into a command, then holds nothing the shell
+// reads as code.
+func (a *auditReader) modelEnvShape(path string, v auditVar) {
+	want, shape := "", ""
+
+	switch exact, ok := auditModelEnvExact[v.name]; {
+	case ok:
+		if v.value == exact {
+			return
+		}
+
+		want = exact
+	case strings.HasSuffix(v.name, "_VERSION"):
+		if auditModelEnvVersion.MatchString(v.value) {
+			return
+		}
+
+		want, shape = auditModelEnvVersionShape, "a version"
+	case strings.HasSuffix(v.name, "_SHA256"):
+		if auditModelEnvSHA256.MatchString(v.value) {
+			return
+		}
+
+		want, shape = auditModelEnvSHA256Shape, "64 lower-case hex"
+	default:
+		a.r.fail("line %d: %s sets %s in its env:, a name with no shape this check holds it to, want only names whose value is a version, a SHA-256 or one listed expression (ADR 0040, issue #1071)", v.num, path, v.name)
+
+		return
+	}
+
+	if shape == "" {
+		a.r.fail("line %d: %s sets %s in its env: to %q, want exactly %s: the step runs while sudo still works, and its script's pin holds no env: value (ADR 0040, issue #1071)", v.num, path, v.name, v.value, want)
+
+		return
+	}
+
+	a.r.fail("line %d: %s sets %s in its env: to %q, want %s (%s): the step runs while sudo still works and its script's pin holds no env: value, so a value its script expands holds nothing the shell reads as code (ADR 0040, issue #1071)", v.num, path, v.name, v.value, shape, want)
 }
 
 // allow records that the references in value are read on line num where the
@@ -5408,6 +6165,9 @@ func (a *auditReader) run(e yamlread.Entry, path string, want *auditStep, env []
 			a.r.fail("line %d: %s names a path under %s (%q): no file of the audit lives under /tmp or /run, which the sandbox's Bash can read (ADR 0040)", num, path, m[1], trimmed)
 		}
 
+		// The wrapper build step's two records of the go it runs carry
+		// GOFLAGS and GOPROXY like every other go command (issue #1071 round
+		// 2): no line is exempt.
 		if downloaded && !offline && auditGoCommand.MatchString(line) {
 			if !strings.Contains(line, "GOFLAGS=-mod=readonly") {
 				a.r.fail("line %d: %s runs a Go command after the module download without GOFLAGS=-mod=readonly (%q)", num, path, trimmed)

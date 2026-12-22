@@ -1596,16 +1596,14 @@ jobs:
       - name: Run the audit in Claude Code's sandbox
         timeout-minutes: 90
         env:
-          # The subscription token, in this step alone: the launcher scrubs the
-          # environment it gives the CLI, and the sandbox preflight proves no tool
-          # call can read it.
+          # The subscription token, in this step alone: the launcher hands the CLI an environment of its
+          # own, and the preflight proves no tool call can read it.
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # A dummy canary, which the preflight's probe 5 looks for: never a secret.
-          SHIFT2EU_AUDIT_CANARY: "8f14e45fceea167a5a36dedd4bea2543f0e1a2b3c4d5e6f708192a3b4c5d6e7f"
-          # The integrity the pin step read, never a value of the workflow's own.
           CLAUDE_CODE_PIN_INTEGRITY: ${{ steps.claude-code-pin.outputs.integrity }}
         run: |
           set -euo pipefail
+          SHIFT2EU_AUDIT_CANARY="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+          export SHIFT2EU_AUDIT_CANARY
           # The launcher prints one line, a constant class: an expired or revoked token, the subscription's
           # usage limit, a failed preflight or a managed-settings path read alike here, so the step names
           # what the maintainer recovers from and names no secret and no finding.

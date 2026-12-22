@@ -13,7 +13,8 @@
 // plain for a public finding and an HMAC with the fingerprint key for a
 // private one, refuses two findings with one fingerprint, derives each public
 // finding's status and drops a recorded false positive from the previous
-// merged report, keeps the public row of a finding that turns private,
+// merged report, lists each finding a dismissal dropped by its fingerprint and
+// check id alone (the Suppressed findings section, issue #1071), keeps the public row of a finding that turns private,
 // derives the per-check coverage from a fixed vocabulary,
 // escapes every model-written text into a code span or a fenced code block,
 // renders the report and the fixed branch, pull request and commit templates,

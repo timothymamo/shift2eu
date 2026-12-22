@@ -6841,7 +6841,8 @@ permission rules can say "every command but the wrapper".
   catches a wrapper or gate other than the one installed, not a build of other code by a fake `go`);
   (b) `/srv/audit/tools` has the same spelling gaps as `/srv/audit/bin` had: its allow list reads
   substrings, and a digest recorded at install and compared after the sudo removal, like this one, would
-  close them.
+  close them. Both follow-ups are closed by the amendment "The model job's commands by path, its Go, its
+  tools' digest and no background process" (issue #1071).
   The "No hooks" item of "How Claude Code runs in the model job" and its "nothing of the file runs a
   program" read as superseded for this one hook, and so does "Decision (#614): accept the class".
 - **G7. `onFailure` `block` is required.** A hook that fails to start, exits with another code or times
@@ -7074,7 +7075,9 @@ dismissal of a judged finding exists among them, v1 or v2, so none is lost.
 different weakness the model judges at the same check, file and anchor is dropped with it. With an empty
 anchor that is the whole file for that check, which the #1042 amendment already accepted for one rule;
 it now holds across rules, which is why the skill's anchor rules above (a heading for Markdown, the slug
-for a tool-derived id) matter. The rejected alternative, showing the rule and anchor in the report for
+for a tool-derived id) matter. To keep that drop visible, each report lists every finding a dismissal
+dropped in its run by fingerprint and check id alone, in a Suppressed findings section after False
+positives, which a later run never reads as a dismissal (issue #1071). The rejected alternative, showing the rule and anchor in the report for
 the model to copy, keeps dismissals narrow but still rests on the model's copying, changes the report's
 format, and a closed slug list would hold near-synonyms all the same.
 
@@ -7085,3 +7088,199 @@ every check, `TestFingerprintJudgedChecksIgnoreRule`,
 `TestDuplicatePartsRefusedInOneRun`); the skill's Triage rules; `docs/security/audits/TEMPLATE.md`. The
 earlier text of this record that names the rule as part of every finding's fingerprint reads, for the
 judged checks, as superseded by this amendment.
+
+## Amendment: the model job's commands by path, its Go, its tools' digest and no background process (issue #1071, 2026-12-21)
+
+*Problem.* Before the hardening step removes the runner user's sudo rule, the model job's steps still
+ran `sudo`, `install`, `chmod`, `id` and `grep` by the words PATH resolves, and the image's PATH puts
+directories the runner's user can write ahead of `/usr/bin`. The wrapper build step built with the
+first `go` on PATH without saying which one it was. The bin digest of issue #1067 covered
+`/srv/audit/bin` but not the three tools in `/srv/audit/tools`. It also trusted the `sha256sum` and
+`cut` it ran. Finally, a step that still had sudo could leave a process running in the background that
+outlived the step.
+
+*Decision.*
+
+- **Commands by path.** The model job's sudo-capable steps call `/usr/bin/sudo`, `/usr/bin/install`,
+  `/usr/bin/chmod` and `/usr/bin/id`. The pin step and the decrypt step call `/usr/bin/grep`. No command
+  run under `sudo` stays bare: `dpkg`, `apparmor_parser`, `tar`, `systemctl`, `rm` and `cp` are spelt
+  `/usr/bin/dpkg`, `/usr/sbin/apparmor_parser`, `/usr/bin/tar`, `/usr/bin/systemctl`, `/usr/bin/rm` and
+  `/usr/bin/cp`. The model job's other commands that run without sudo, such as `curl`, `mkdir`, `find`
+  and `jq`, stay PATH-resolved.
+  - `TestScheduledSecurityAuditWorkflowModelJobUsesAbsoluteCommands` in `test/architecture` holds the
+    refusal of a bare word against the shipped workflow. `check.AuditWorkflow` pins the guarded lines'
+    spelling.
+- **The Go that builds.** The wrapper build step first records `goroot="$(go env GOROOT)"`,
+  `go_version="$(go version)"` and the go line of `go.mod` (`go list -m`). It prints the first two with
+  control characters replaced. It fails unless `go version` reads
+  `go version go<go.mod's go line> linux/amd64`.
+  - The guard compares the Go the go command runs after toolchain selection, the toolchain that
+    "Download the Go modules" fetched under `GOTOOLCHAIN=auto`, with `go.mod`'s go line. That Go
+    reports itself, through the `go` PATH resolves: by the maintainer's decision, its path is not pinned
+    to a patch-specific directory of the tool cache. The record names what ran; it does not prove it.
+  - Both record lines carry `GOFLAGS=-mod=readonly GOPROXY=off`, like every go command of the job. The
+    check's rule has no exemption.
+- **The tools' digest.** The wrapper build step ends with `tools-sha256`, the SHA-256 of
+  `/srv/audit/tools/age`, `auditrun` and `auditpublish`, recorded as bin-sha256 is.
+  - The fetch step (`id: fetch`) is the model job's first step and runs before any sudo-capable step.
+    It records `digest-tools-sha256`, the SHA-256 of `/usr/bin/sha256sum` and `/usr/bin/cut`.
+  - After the hardening step refuses a `sudo` that still works, it reads both outputs (`AUDIT_TOOLS_SHA256`,
+    `AUDIT_DIGEST_TOOLS_SHA256`). For each digest, the digest tools' first, then bin-sha256, then
+    tools-sha256, it checks the length, assigns a fresh digest and compares the two.
+  - The digest tools' check is a tripwire against an accidental or naive replacement (a package's
+    postinst, for example), not proof of integrity after a root compromise. The hardening step recomputes
+    the digest with the tools it checks, and those tools can see the recorded value, so a replacement
+    made by root before the hardening step can print the recorded digest. Root also has other ways to
+    persist: a setuid binary, a systemd unit, cron. The guarantee rests on these together: all twelve
+    pre-hardening steps and the hardening step have their `run:` scripts pinned line by line (round 5),
+    every model-job step's `env:` names are closed and their values held, the closed step list, the command allow list as the second layer, the
+    absolute-command rule, the background rule and review.
+  - The tools are the ones the pinned install put in place. Both scripts, the fetch step's `id:` and the hardening step's three `env:`
+    names are pinned exactly. The tools-directory allow list admits the tools digest's assignment only
+    in those two steps.
+- **Every pre-hardening step pinned (round 5).** The seven model-job steps that run while sudo still
+  works and were held by the allow list alone until round 4 (Download the Go modules, Read the Claude
+  Code pin, Install the pinned tools, Load the AppArmor profile, Check the GNU coreutils, List the run's
+  artifacts and download the checks' ciphertext, and Copy the checkout) are pinned line by line too, as
+  the fetch, wrapper build, decrypt, immutable, record and hardening steps are (`auditStep.script`,
+  `pinnedScript`): no line of their `run:` scripts can be added, removed or changed, however it is
+  spelt. All twelve pre-hardening steps and the hardening step now have their scripts pinned. No line
+  of the seven holds a version or a digest: those reach the steps through `env:`, which Renovate bumps,
+  so a bump never touches a pin. The pins cover the `run:` script lines only. An added `id:`, an inert
+  `with:` on a run step, a `timeout-minutes` within range, or trailing blank lines at a script's end are
+  not refused by the pins (the step specs still hold the immutable and record steps' exact
+  `timeout-minutes`): each is inert, and refusing them is a follow-up.
+- **A command allow list, the second layer.** The seven steps above may run only the command words on
+  a short allow list of the commands they run today. It was the primary rule there until round 5's
+  pins; it stays as the second layer, so a change to a pin in review still meets it. The fetch step is
+  pinned line by line by its step spec (round 4), so git is on no list: a git line in any of the seven
+  is refused. It fails closed for the constructs listed here; it is no full shell parser:
+  - leading redirections and assignments are skipped, and continuation lines are joined before the
+    check;
+  - a command word that is a variable, quoted or escaped is refused;
+  - shells and interpreters (`sh`, `bash`, `dash`, `python3`, `perl` and others), wrappers that run
+    their argument (`env`, `timeout`, `nice`, `xargs`, `exec`, `command`, `builtin`), `trap` and
+    `find -exec` are not on the list;
+  - `/usr/bin/sudo` runs only on the three shipped sudo lines, each whole, verbatim and only in its own
+    step (round 4): the `dpkg -i` of the two pinned packages in Install the pinned tools, the
+    `apparmor_parser -r` in Load the AppArmor profile, and the `install -d` of `/srv/audit/checkout` in
+    Copy the checkout;
+  - arithmetic, whose array subscripts run commands, is refused in these forms: `$(( ))`, `$[ ]`,
+    `let`, the `[[ ]]` operators `-eq`, `-ne`, `-lt`, `-le`, `-gt`, `-ge` and `-v`, `${name:` offsets,
+    `${name[` subscripts and the indirect expansion `${!` (round 4); `((` in any position, `for ((`
+    included; an assignment to an array element (`a[x]=`, `a[x]+=`, whatever the name's case); and
+    `-v` as an argument of `test` and `[` (round 5). Round 4's wording, "refused outright", overclaimed:
+    `for ((`, `arr[x]=` and `test -v` got past it. The list is of the forms the check reads, not a
+    proof that no other form evaluates arithmetic; the pins are what refuse a line no form names;
+  - a function definition (`name()`, `name ()`, `function name`), whose body would run under a listed
+    command's name, is refused (round 4);
+  - an expansion that assigns or requires a name, `${name:=`, `${name=`, `${name:?` and `${name?`, is
+    refused (round 4): it assigns, to an upper-case name the environment's commands read among them,
+    with no line spelling an assignment.
+
+  Every command position counts: after `;`, `&&`, `||`, `|`, a newline, `(`, `{`, `!`, `if`, `then`,
+  `do` and a `case` pattern's `)`, and inside `$( ... )`, backticks, `${ ... }` and `$(( ... ))`. The
+  lists live in `test/architecture/internal/check/auditmodelcommands.go`. The commands
+  (`auditModelCommands`): `set`, `echo`, `printf`, `exit`, `true`, `test`, `[`, `go`, `curl`,
+  `sha256sum`, `mkdir`, `tar`, `jq`, `gh`, `unzip`, `ls`, `cat`, `/usr/bin/sha256sum`,
+  `/usr/bin/cut`, `/usr/bin/grep`, `/usr/bin/id`, `/usr/bin/cp`, `/usr/bin/chmod`,
+  `/srv/audit/tools/auditpublish` and `.github/scripts/install-claude-code.sh`, with the reserved words
+  `if`, `then`, `fi`, `for`, `do`, `done`, `case`, `esac`, `{`, `}`, `!` and `[[`. sudo is
+  `/usr/bin/sudo` alone, on the three lines above (`auditModelSudoLines`). `cat` is the background
+  rule's accepted `|&` pipe's. The coreutils step's one loop is held to its exact `for tool in ...; do`
+  header (round 4), so the loop variable cannot name another program.
+
+  Every model-job step sets only the `env:` names it ships, an exact list per step (`envNames`; the
+  seven steps above since round 4, every other step since round 5); a step with no `env:` has an empty
+  list, so any name is refused. The names: Install the pinned tools the three `*_VERSION` and three
+  `*_SHA256` pins, `CLAUDE_CODE_PIN_VERSION` and `CLAUDE_CODE_PIN_INTEGRITY`; the artifacts step
+  `GH_TOKEN`; the fetch step `PATH` and `AUDIT_SHA`; the decrypt step `AUDIT_MODEL_PRIVATE_KEY`; the
+  hardening step its three digests; the model step `CLAUDE_CODE_OAUTH_TOKEN` and
+  `CLAUDE_CODE_PIN_INTEGRITY` (the canary, `SHIFT2EU_AUDIT_CANARY`, is made and exported by its
+  run script, which is not pinned, not set in its `env:`, round 6); the encrypt step `PATH` and `AUDIT_PUBLISH_PUBLIC_KEY`; the verify
+  and upload steps `PATH`; the others (the modules, pin, AppArmor, coreutils, wrapper build, checkout,
+  immutable and record steps) none. So no `GOFLAGS`, `TAR_OPTIONS`, `LD_PRELOAD` or `PATH` a step does
+  not ship reaches a command through `env:`. The names are closed to each step's list; each value is
+  held by shape, by exact expression, or by the step's exact read: on
+  the seven steps a `*_VERSION` matches `^v?[0-9][0-9A-Za-z.+~-]*$`, a `*_SHA256` is 64 lower-case hex,
+  so a Renovate bump still passes, and `CLAUDE_CODE_PIN_VERSION`, `CLAUDE_CODE_PIN_INTEGRITY` and
+  `GH_TOKEN` are exactly their shipped `${{ ... }}` expressions; on the other steps each value is the
+  exact secret, variable, expression or root-only `PATH` the step's spec reads. A value the script
+  expands thus holds nothing the shell reads as code.
+
+  A listed command that can run a program it is given, read its options from a file or set a variable
+  has its arguments held too (round 3b, `test/architecture/internal/check/auditmodelargs.go`):
+  - `go`: only the subcommands `mod download`, `env`, `version`, `list` and `build`, each with only
+    the options the steps pass (`version -m`; `list -m`, `-f`, `-e`; `build -trimpath`, `-o`; none for
+    `mod download` and `env`, so no `go env -w`). `-exec`, `-toolexec`, `-vettool` and `-overlay` are
+    refused by name anywhere on a go command, as `-flag x`, `-flag=x` or `--flag`;
+  - `tar`: only the short options `-x`, `-z`, `-t`, `-v`, `-f` and `-C`, no long option and no
+    old-style first argument. `--to-command`, `--use-compress-program`, `--checkpoint-action`,
+    `--info-script`, `--new-volume-script`, `--rsh-command` and `--rmt-command` are refused by name, and
+    by any abbreviation GNU tar would expand, in the `=` and separate-value forms; `-I` and `-F` are
+    refused in any short cluster (`-xIf`);
+  - `gh`: only the subcommand `api`, with no option, so no extension, alias or `gh alias set`;
+  - `curl`: `-K` and `--config` (in a short cluster too) are refused when the command line spells
+    them, besides the download rule's own refusal. That is no "curl never reads a config": curl reads a
+    default `.curlrc` with no option at all, which no allow-list rule follows (see the residual gap
+    below);
+  - `printf`: no option, so no `printf -v`, which would set a variable such as `PATH`;
+  - an argument of `go`, `tar`, `gh` or `curl` (or `printf`'s first) that an expansion starts could
+    expand to an option, so it is refused unless it is an option's value or starts with an upper-case
+    variable (`"${RUNNER_TEMP}/..."`), which the step cannot set; `IFS`, which the shell sets for itself,
+    is never exempt (round 4);
+  - no argument of `go`, `tar`, `gh`, `curl` or `printf` may hold an unquoted `{a,b}` or `{a..b}` brace
+    expansion or an unquoted expansion, which the shell splits or expands into more words, options among
+    them, than the check reads (round 4);
+  - an assignment to an upper-case name, the environment's (`PATH`, `GOFLAGS`, `TAR_OPTIONS`, `CC`,
+    `GOENV`, ...), is allowed only as `GOFLAGS=-mod=readonly`, `GOPROXY=off`, `GOWORK=off` and
+    `CGO_ENABLED=0` exactly, so `GOFLAGS=-toolexec=x go build` cannot reach past the go list.
+
+  One command word may hold a `$`:
+  `"/usr/bin/${tool}"`, in Check the GNU coreutils alone, whose one `for tool in` loop runs over plain
+  names and which names `tool` nowhere else but as `${tool}`.
+
+  The five other pre-hardening steps (the fetch, the wrapper build, the checks' decrypt, the immutable
+  tree and the record) and the hardening step are pinned line by line and are not read by the allow
+  list.
+
+  *The config-file gap (round 4's residual gap, round 5).* A redirection or `/usr/bin/cp` can write a
+  user-level config file that a listed command reads later (go's `go env` file, `.gitconfig`,
+  `.curlrc`, gh's config), which the allow list does not follow. With round 5's pins no such line can be
+  added to any pre-hardening step, so the gap is closed there for every line but the pinned ones, which
+  review reads. What remains: the two model-job steps after the hardening step that are not pinned, the
+  model step (Run the audit in Claude Code's sandbox) and the encrypt step, run as the runner's user
+  with no sudo; a line added there could still write such a file for the steps after it (the verify step,
+  pinned, and the upload action), and only review and the line rules hold them.
+
+  *Correction of an earlier claim (round 5).* The amendment of issue #1067 says the model job names
+  `_runner_file_commands` on no line. The rule reads a substring, so a glob (`_runner_file_comm*`) or a
+  quote-split name (`_runner_file_"commands"`) gets past it. With round 5's pins the claim holds for every
+  pinned step (all twelve pre-hardening steps, the hardening step and the verify step) because no line
+  can be added there, not because the substring rule reads every spelling; in the model and encrypt
+  steps, not pinned, the substring rule is the only line check.
+- **No background process.** The second layer: every model-job line before the hardening step's first
+  line is refused if it starts a background process or could hide one:
+  - an `&` that ends a command;
+  - the words `nohup`, `setsid`, `disown`, `coproc`, `systemd-run`, `start-stop-daemon`, `screen` and
+    `tmux` anywhere on the line, or as a path ending in them; a launcher word in single quotes is
+    refused too, failing closed, as `echo 'nohup'` is;
+  - the command words `at`, `batch`, `daemon`, `eval`, `source` and `.`, and a shell's `-c`, since its
+    argument is a command the rule cannot read;
+  - the sudo options `-b` and `--background`;
+  - a line that ends with a quote still open.
+
+  Each message names "background". `&&`, `2>&1`, `>&2`, `&>`, `|&` and an `&` inside single quotes or
+  `$'..'` are no background launch. Arithmetic, `(( ))` and `$(( ))`, is skipped only when it is pure
+  arithmetic. Double-quoted text is read as code, so `echo "a & b"`, `echo nohup` and a `# R&D` comment
+  are refused. These false refusals are kept on purpose, because they fail closed: stripping
+  double-quoted text would also strip a `$( )` that runs a command.
+  - The hardening step's own lines before `rm /etc/sudoers.d/runner` are not checked by this rule: that
+    step is pinned line by line.
+
+*Where it is held.* `test/architecture/internal/check/auditworkflow.go` (`auditSudo`, `auditRootInstall`,
+the digest constants, `modelBackground`). Its fixtures `valid.yml` and `runner-ancestry-steps.yml`
+hold the new spellings. Its tests cover the background refusal. `test/architecture`'s tests cover the
+shipped workflow's Go record, the tools digest and the digest tools' hash, and
+`TestScheduledSecurityAuditWorkflowModelJobUsesAbsoluteCommands` its absolute commands. This amendment
+closes the follow-ups (a) and (b) of the amendment of issue #1067.

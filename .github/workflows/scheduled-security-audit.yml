@@ -1699,14 +1699,31 @@ jobs:
       # No action here, so no post: step runs after the model session (issue #627, ADR 0040): git by its
       # absolute path makes the workspace a repository and fetches the commit the run started on, its
       # whole history (the audit's copy quotes it), from the public repository with no credential, so
-      # nothing is left in .git/config. The root-only PATH stays for the step's other programs.
+      # nothing is left in .git/config. The root-only PATH stays for the step's other programs. Before any
+      # sudo-capable step runs, it records the digest of /usr/bin/sha256sum and /usr/bin/cut as the step
+      # output digest-tools-sha256, which the hardening step compares once sudo is gone (issue #1071). That
+      # is a tripwire against an accidental or naive replacement, such as a package's postinst, not proof
+      # of integrity after a root compromise: the tools it checks compute the fresh digest and can see the
+      # recorded one, and root has other ways to persist (a setuid binary, a systemd unit, cron). The
+      # guarantee rests on these together: all twelve pre-hardening steps and the hardening step are
+      # pinned line by line (test/architecture, issue #1071), so no line of their run: scripts can be
+      # added, removed or changed (the pins cover the script lines only: an added id:, an inert with: on a
+      # run step, a timeout-minutes within range or trailing blank lines at a script's end are inert and
+      # not refused by the pins, though the step specs still hold the immutable and record steps' exact
+      # timeout-minutes; a follow-up); every step of this job sets only the env: names it ships, closed to
+      # the step's list, each value held by shape (*_VERSION, *_SHA256), by exact expression or by the
+      # step's exact read, so a Renovate bump touches no pin; and the closed step list, the command allow list as the second layer, the absolute-command rule, the
+      # background rule and review.
       - name: Fetch the audited commit
+        id: fetch
         timeout-minutes: 5
         env:
           PATH: /usr/sbin:/usr/bin:/sbin:/bin
           AUDIT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+          digest_tools_sha256="$(/usr/bin/sha256sum /usr/bin/sha256sum /usr/bin/cut | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)"
+          echo "digest-tools-sha256=${digest_tools_sha256}" >> "${GITHUB_OUTPUT}"
           /usr/bin/git init --quiet "${GITHUB_WORKSPACE}"
           /usr/bin/git -C "${GITHUB_WORKSPACE}" fetch --quiet --no-tags "https://github.com/${GITHUB_REPOSITORY}" "${AUDIT_SHA}"
           /usr/bin/git -C "${GITHUB_WORKSPACE}" checkout --quiet --detach "${AUDIT_SHA}"
@@ -1726,9 +1743,9 @@ jobs:
         run: |
           set -euo pipefail
           pin=.github/claude-code.yaml
-          version="$(grep -E '^version: [0-9]+\.[0-9]+\.[0-9]+$' "${pin}" || true)"
-          integrity="$(grep -E '^integrity: sha512-[A-Za-z0-9+/]{86}==$' "${pin}" || true)"
-          if [ "$(grep -c '^version:' "${pin}")" != 1 ] || [ "$(grep -c '^integrity:' "${pin}")" != 1 ] ||
+          version="$(/usr/bin/grep -E '^version: [0-9]+\.[0-9]+\.[0-9]+$' "${pin}" || true)"
+          integrity="$(/usr/bin/grep -E '^integrity: sha512-[A-Za-z0-9+/]{86}==$' "${pin}" || true)"
+          if [ "$(/usr/bin/grep -c '^version:' "${pin}")" != 1 ] || [ "$(/usr/bin/grep -c '^integrity:' "${pin}")" != 1 ] ||
             [ -z "${version}" ] || [ -z "${integrity}" ]; then
             echo "::error title=Claude Code pin::${pin} holds no single exact version: line and sha512 integrity: line"
             exit 1
@@ -1774,7 +1791,7 @@ jobs:
             echo "::error title=Audit model::socat's checksum differs from its pin: see runbook step 11"
             exit 1
           fi
-          sudo dpkg -i "${dl}/bubblewrap.deb" "${dl}/socat.deb"
+          /usr/bin/sudo /usr/bin/dpkg -i "${dl}/bubblewrap.deb" "${dl}/socat.deb"
           test -x /usr/bin/bwrap && test -x /usr/bin/socat
           curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 -o "${dl}/age.tar.gz" "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz"
           if ! echo "${AGE_SHA256}  ${dl}/age.tar.gz" | sha256sum --check --strict -; then
@@ -1797,7 +1814,7 @@ jobs:
         timeout-minutes: 5
         run: |
           set -euo pipefail
-          sudo apparmor_parser -r .github/security-audit/bwrap.apparmor
+          /usr/bin/sudo /usr/sbin/apparmor_parser -r .github/security-audit/bwrap.apparmor
       # The wrapper's option analysis assumes GNU coreutils (ADR 0040, round J): every coreutil it runs
       # must be the GNU one.
       - name: Check the GNU coreutils
@@ -1824,16 +1841,26 @@ jobs:
       # $GITHUB_PATH entry, and the checkout step and the steps after the model step run with a root-only
       # PATH. The image's default PATH, on the other steps, still holds directories the runner's user
       # can write (ADR 0040, issue #614). The gate binary's two checks call /usr/bin/grep by its path
-      # (issue #1067). Its last line records the digest of the two installed binaries in /srv/audit/bin as
-      # the step output bin-sha256, which the hardening step compares with a fresh digest once the
-      # runner's sudo rule is gone: what runs as the wrapper and the gate is what this step installed
-      # (issue #1067, ADR 0040). Only this step's install, chmod and digest lines may name /srv/audit/bin,
-      # besides the hardening step's stat and comparison.
+      # (issue #1067). It records the digest of the two installed binaries in /srv/audit/bin as the step
+      # output bin-sha256 and, last, the digest of the three tools in /srv/audit/tools as tools-sha256;
+      # the hardening step compares each with a fresh digest once the runner's sudo rule is gone, after
+      # checking the digest tools against the fetch step's digest-tools-sha256: what runs as the wrapper,
+      # the gate and the tools is what this step installed (issues #1067 and #1071, ADR 0040). Only this
+      # step's install, chmod and digest lines may name /srv/audit/bin, besides the hardening step's stat
+      # and comparison.
       - name: Build and install the audit's command wrapper
         id: wrapper
         timeout-minutes: 10
         run: |
           set -euo pipefail
+          goroot="$(GOFLAGS=-mod=readonly GOPROXY=off go env GOROOT)"
+          go_version="$(GOFLAGS=-mod=readonly GOPROXY=off go version)"
+          gomod_go="$(GOWORK=off GOFLAGS=-mod=readonly GOPROXY=off go list -m -f '{{.GoVersion}}')" || gomod_go=""
+          echo "the Go that builds: ${go_version//[[:cntrl:]%]/?}, GOROOT ${goroot//[[:cntrl:]%]/?}"
+          if [ -z "${gomod_go}" ] || [ "${go_version}" != "go version go${gomod_go} linux/amd64" ]; then
+            echo "::error title=Audit model::the Go that builds is not go.mod's go${gomod_go//[[:cntrl:]%]/?}: see runbook step 11"
+            exit 1
+          fi
           GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-exec" ./ci/auditexec
           CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/audit-gate" ./ci/auditgate
           GOFLAGS=-mod=readonly GOPROXY=off go version -m "${RUNNER_TEMP}/audit-gate" > "${RUNNER_TEMP}/audit-gate.version"
@@ -1841,19 +1868,21 @@ jobs:
           /usr/bin/grep -qxF $'\tpath\tgithub.com/timothymamo/shift2eu/ci/auditgate' "${RUNNER_TEMP}/audit-gate.version"
           GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/auditrun" ./ci/auditrun
           GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/auditpublish" ./ci/auditpublish
-          sudo install -d -o root -g root -m 0755 /srv /srv/audit
-          sudo install -d -o root -g root -m 0755 /srv/audit/bin
-          sudo install -o root -g root -m 0555 "${RUNNER_TEMP}/audit-exec" /srv/audit/bin/audit-exec
-          sudo install -o root -g root -m 0555 "${RUNNER_TEMP}/audit-gate" /srv/audit/bin/audit-gate
-          sudo chmod 0555 /srv/audit/bin
-          sudo install -d -o root -g root -m 0555 /srv/audit/tools
-          sudo install -o root -g root -m 0555 "${RUNNER_TEMP}/downloads/age/age" /srv/audit/tools/age
-          sudo install -o root -g root -m 0555 "${RUNNER_TEMP}/auditrun" /srv/audit/tools/auditrun
-          sudo install -o root -g root -m 0555 "${RUNNER_TEMP}/auditpublish" /srv/audit/tools/auditpublish
-          sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0755 /srv/audit/work /srv/audit/work/tmp /srv/audit/cwd-preflight /srv/audit/cwd-audit /srv/audit/state
-          sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 /srv/audit/state/home /srv/audit/state/tmp /srv/audit/state/bin /srv/audit/state/out
+          /usr/bin/sudo /usr/bin/install -d -o root -g root -m 0755 /srv /srv/audit
+          /usr/bin/sudo /usr/bin/install -d -o root -g root -m 0755 /srv/audit/bin
+          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 "${RUNNER_TEMP}/audit-exec" /srv/audit/bin/audit-exec
+          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 "${RUNNER_TEMP}/audit-gate" /srv/audit/bin/audit-gate
+          /usr/bin/sudo /usr/bin/chmod 0555 /srv/audit/bin
+          /usr/bin/sudo /usr/bin/install -d -o root -g root -m 0555 /srv/audit/tools
+          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 "${RUNNER_TEMP}/downloads/age/age" /srv/audit/tools/age
+          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 "${RUNNER_TEMP}/auditrun" /srv/audit/tools/auditrun
+          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 "${RUNNER_TEMP}/auditpublish" /srv/audit/tools/auditpublish
+          /usr/bin/sudo /usr/bin/install -d -o "$(/usr/bin/id -u)" -g "$(/usr/bin/id -g)" -m 0755 /srv/audit/work /srv/audit/work/tmp /srv/audit/cwd-preflight /srv/audit/cwd-audit /srv/audit/state
+          /usr/bin/sudo /usr/bin/install -d -o "$(/usr/bin/id -u)" -g "$(/usr/bin/id -g)" -m 0700 /srv/audit/state/home /srv/audit/state/tmp /srv/audit/state/bin /srv/audit/state/out
           bin_sha256="$(/usr/bin/sha256sum /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)"
           echo "bin-sha256=${bin_sha256}" >> "${GITHUB_OUTPUT}"
+          tools_sha256="$(/usr/bin/sha256sum /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)"
+          echo "tools-sha256=${tools_sha256}" >> "${GITHUB_OUTPUT}"
       # The artifact check fails closed on an extra, a duplicate, a missing or an expired artifact, and
       # writes the checked artifact's ID and SHA-256 digest to artifact.json: the download is bound to
       # exactly those, and nothing lists the run's artifacts a second time.
@@ -1901,21 +1930,21 @@ jobs:
           tar -tvf "${RUNNER_TEMP}/checks.tar" > "${RUNNER_TEMP}/checks.types"
           tar -tf "${RUNNER_TEMP}/checks.tar" > "${RUNNER_TEMP}/checks.names"
           types=0
-          grep -v '^[-d]' "${RUNNER_TEMP}/checks.types" > /dev/null || types=$?
+          /usr/bin/grep -v '^[-d]' "${RUNNER_TEMP}/checks.types" > /dev/null || types=$?
           [ "${types}" -le 1 ] || exit 1
           paths=0
-          grep -v '^results/' "${RUNNER_TEMP}/checks.names" > /dev/null || paths=$?
+          /usr/bin/grep -v '^results/' "${RUNNER_TEMP}/checks.names" > /dev/null || paths=$?
           [ "${paths}" -le 1 ] || exit 1
           parents=0
-          grep -E '(^|/)\.\.(/|$)' "${RUNNER_TEMP}/checks.names" > /dev/null || parents=$?
+          /usr/bin/grep -E '(^|/)\.\.(/|$)' "${RUNNER_TEMP}/checks.names" > /dev/null || parents=$?
           [ "${parents}" -le 1 ] || exit 1
           if [ "${types}" -eq 0 ] || [ "${paths}" -eq 0 ] || [ "${parents}" -eq 0 ]; then
             echo "::error title=Audit model::the checks' results hold an entry outside results/ or one that is no file or directory: see runbook step 11"
             exit 1
           fi
-          sudo install -d -o root -g root -m 0755 /srv/audit/checks
-          sudo tar -C /srv/audit/checks --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/checks.tar"
-          sudo chmod -R a-w,a+rX /srv/audit/checks
+          /usr/bin/sudo /usr/bin/install -d -o root -g root -m 0755 /srv/audit/checks
+          /usr/bin/sudo /usr/bin/tar -C /srv/audit/checks --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/checks.tar"
+          /usr/bin/sudo /usr/bin/chmod -R a-w,a+rX /srv/audit/checks
           # The decrypted archive and its listings live in the audit directory alone.
           rm -f "${RUNNER_TEMP}/checks.tar" "${RUNNER_TEMP}/checks.types" "${RUNNER_TEMP}/checks.names"
           echo "finished"
@@ -1926,9 +1955,9 @@ jobs:
         timeout-minutes: 10
         run: |
           set -euo pipefail
-          sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0755 /srv/audit/checkout
-          cp -a "${GITHUB_WORKSPACE}/." /srv/audit/checkout/
-          chmod -R a-w /srv/audit/checkout
+          /usr/bin/sudo /usr/bin/install -d -o "$(/usr/bin/id -u)" -g "$(/usr/bin/id -g)" -m 0755 /srv/audit/checkout
+          /usr/bin/cp -a "${GITHUB_WORKSPACE}/." /srv/audit/checkout/
+          /usr/bin/chmod -R a-w /srv/audit/checkout
       # Model-free, while sudo still works, before the record step and the session (issue #863, ADR 0040,
       # issue #853 item 11, amendment of 2026-12-05): the upload action's tree and the runner's node
       # directories, the code the upload runs, become root's and read-only, still readable and searchable
@@ -2082,7 +2111,7 @@ jobs:
           parents=("/home/runner/work" "/home/runner/work/_actions" "/home/runner/work/_actions/actions" "/home/runner/work/_actions/actions/upload-artifact")
           parents+=("${externals}" "${runner}" "${runner%/*}" "/home/runner/actions-runner")
           if [ "${#cache[@]}" -ne 0 ]; then
-            if ! sudo /usr/bin/chmod go-w -- /opt; then
+            if ! /usr/bin/sudo /usr/bin/chmod go-w -- /opt; then
               echo "::error title=Audit model::the immutability check could not take the group and world write bits off /opt: see runbook step 10"
               exit 1
             fi
@@ -2102,11 +2131,11 @@ jobs:
               echo "::error title=Audit model::the immutability check found a link at ${dir//[[:cntrl:]%]/?}, on the way from the externals target ${externals//[[:cntrl:]%]/?} up to /opt/runner-cache: see runbook step 10"
               exit 1
             fi
-            if ! sudo /usr/bin/chown -h root:root -- "${dir}"; then
+            if ! /usr/bin/sudo /usr/bin/chown -h root:root -- "${dir}"; then
               echo "::error title=Audit model::the immutability check could not make ${dir//[[:cntrl:]%]/?} root-owned: see runbook step 10"
               exit 1
             fi
-            if ! sudo /usr/bin/chmod go-w -- "${dir}"; then
+            if ! /usr/bin/sudo /usr/bin/chmod go-w -- "${dir}"; then
               echo "::error title=Audit model::the immutability check could not take the group and world write bits off ${dir//[[:cntrl:]%]/?}: see runbook step 10"
               exit 1
             fi
@@ -2118,11 +2147,11 @@ jobs:
             echo "the root-owned directory ${dir//[[:cntrl:]%]/?}: ${info}"
           done
           for tree in "${trees[@]}"; do
-            if ! sudo /usr/bin/chown -R root:root -- "${tree}"; then
+            if ! /usr/bin/sudo /usr/bin/chown -R root:root -- "${tree}"; then
               echo "::error title=Audit model::the immutability check could not make ${tree//[[:cntrl:]%]/?} root-owned: see runbook step 10"
               exit 1
             fi
-            if ! sudo /usr/bin/chmod -R a-w,go+rX -- "${tree}"; then
+            if ! /usr/bin/sudo /usr/bin/chmod -R a-w,go+rX -- "${tree}"; then
               echo "::error title=Audit model::the immutability check could not make ${tree//[[:cntrl:]%]/?} read-only: see runbook step 10"
               exit 1
             fi
@@ -2130,7 +2159,7 @@ jobs:
             echo "the immutable tree ${tree//[[:cntrl:]%]/?}: ${info}"
           done
           for parent in "${parents[@]}"; do
-            if ! sudo /usr/bin/chattr +i -- "${parent}"; then
+            if ! /usr/bin/sudo /usr/bin/chattr +i -- "${parent}"; then
               echo "::error title=Audit model::the immutability check could not set the i flag on ${parent//[[:cntrl:]%]/?}: see runbook step 10"
               exit 1
             fi
@@ -2332,10 +2361,10 @@ jobs:
             sha256sum -- "${nodes[@]}"
           } > "${manifest}"
           trap - ERR
-          sudo install -o root -g root -m 0444 "${manifest}" /srv/audit/actions.sha256
+          /usr/bin/sudo /usr/bin/install -o root -g root -m 0444 "${manifest}" /srv/audit/actions.sha256
           rm -f "${manifest}"
           printf '%s\n' "${runner}" "${nodes[@]}" > "${RUNNER_TEMP}/node.paths"
-          sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/node.paths" /srv/audit/node.paths
+          /usr/bin/sudo /usr/bin/install -o root -g root -m 0444 "${RUNNER_TEMP}/node.paths" /srv/audit/node.paths
           rm -f "${RUNNER_TEMP}/node.paths"
           trap unreadable ERR
           links="$(find "/home/runner/work/_actions/actions/upload-artifact" -type l -print)"
@@ -2345,7 +2374,7 @@ jobs:
             echo "::error title=Audit model::the upload action's tree check found a link at ${links//[[:cntrl:]%]/?}: see runbook step 10"
             exit 1
           fi
-          sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list
+          /usr/bin/sudo /usr/bin/install -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list
           rm -f "${RUNNER_TEMP}/actions.list"
           if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ]; then
             echo "::error title=Audit model::a node_modules directory is on the upload action's path or in the runner's global folders: see runbook step 10"
@@ -2368,42 +2397,52 @@ jobs:
       # four hardening commands record their own failure, so the step names the cause instead of ending
       # on set -e's own line. It then refuses a sudo that still works, a socket still there and, since the step removes
       # the file itself, a docker.service or docker.socket systemd still reports active. Once sudo is gone,
-      # nothing can change the root-owned wrapper and gate any more: the step then compares a fresh digest
-      # of the two with the one the wrapper build step recorded as its output bin-sha256, and set -e fails
-      # the step on a digest that is not 64 characters long or that differs (issue #1067, ADR 0040).
+      # nothing can change the root-owned wrapper, gate and tools any more: the step then compares fresh
+      # digests with the fetch step's output digest-tools-sha256 (the digest tools, a tripwire against a
+      # naive replacement, not proof after a root compromise) and the wrapper build step's outputs
+      # bin-sha256 and tools-sha256, in that order, and set -e fails the step on a digest that is not 64
+      # characters long or that differs (issues #1067 and #1071, ADR 0040).
       - name: Stop Docker and remove the runner user's sudo rule
         timeout-minutes: 5
         env:
           AUDIT_BIN_SHA256: ${{ steps.wrapper.outputs.bin-sha256 }}
+          AUDIT_TOOLS_SHA256: ${{ steps.wrapper.outputs.tools-sha256 }}
+          AUDIT_DIGEST_TOOLS_SHA256: ${{ steps.fetch.outputs.digest-tools-sha256 }}
         run: |
           set -euo pipefail
           rc=0
-          sudo systemctl stop docker.service docker.socket || rc=$?
-          sudo systemctl disable docker.service docker.socket || rc=$?
-          sudo rm -f /var/run/docker.sock || rc=$?
-          owners="$(stat -c '%U:%G %a %n' /srv /srv/audit /srv/audit/bin /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate /srv/audit/checks /srv/audit/tools /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish)"
+          /usr/bin/sudo /usr/bin/systemctl stop docker.service docker.socket || rc=$?
+          /usr/bin/sudo /usr/bin/systemctl disable docker.service docker.socket || rc=$?
+          /usr/bin/sudo /usr/bin/rm -f /var/run/docker.sock || rc=$?
+          owners="$(/usr/bin/stat -c '%U:%G %a %n' /srv /srv/audit /srv/audit/bin /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate /srv/audit/checks /srv/audit/tools /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish)"
           want="$(printf '%s\n' 'root:root 755 /srv' 'root:root 755 /srv/audit' 'root:root 555 /srv/audit/bin' 'root:root 555 /srv/audit/bin/audit-exec' 'root:root 555 /srv/audit/bin/audit-gate' 'root:root 555 /srv/audit/checks' 'root:root 555 /srv/audit/tools' 'root:root 555 /srv/audit/tools/age' 'root:root 555 /srv/audit/tools/auditrun' 'root:root 555 /srv/audit/tools/auditpublish')"
           if [ "${owners}" != "${want}" ]; then
             echo "::error title=Audit model::the audit directory's owners or modes are not as laid out: see runbook step 10"
             exit 1
           fi
-          sudo rm -f /etc/sudoers.d/runner || rc=$?
+          /usr/bin/sudo /usr/bin/rm -f /etc/sudoers.d/runner || rc=$?
           if [ "${rc}" -ne 0 ]; then
             echo "::error title=Audit model::the runner could not be hardened: see runbook step 10"
             exit 1
           fi
-          if sudo -n true 2> /dev/null; then
+          if /usr/bin/sudo -n /usr/bin/true 2> /dev/null; then
             echo "::error title=Audit model::sudo still works: see runbook step 10"
             exit 1
           fi
+          [ "${#AUDIT_DIGEST_TOOLS_SHA256}" -eq 64 ]
+          digest_tools_sha256="$(/usr/bin/sha256sum /usr/bin/sha256sum /usr/bin/cut | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)"
+          [ "${digest_tools_sha256}" = "${AUDIT_DIGEST_TOOLS_SHA256}" ]
           [ "${#AUDIT_BIN_SHA256}" -eq 64 ]
           bin_sha256="$(/usr/bin/sha256sum /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)"
           [ "${bin_sha256}" = "${AUDIT_BIN_SHA256}" ]
+          [ "${#AUDIT_TOOLS_SHA256}" -eq 64 ]
+          tools_sha256="$(/usr/bin/sha256sum /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)"
+          [ "${tools_sha256}" = "${AUDIT_TOOLS_SHA256}" ]
           if [ -e /var/run/docker.sock ]; then
             echo "::error title=Audit model::the Docker socket is still there: see runbook step 10"
             exit 1
           fi
-          if systemctl is-active --quiet docker.service docker.socket; then
+          if /usr/bin/systemctl is-active --quiet docker.service docker.socket; then
             echo "::error title=Audit model::Docker is still running: see runbook step 10"
             exit 1
           fi

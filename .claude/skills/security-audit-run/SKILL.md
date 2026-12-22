@@ -298,7 +298,8 @@ long for it.
   row, and only when that fingerprint matches the row exactly and the finding is `low` or
   `informational` in a category that is not private (`injection`, `authentication bypass`, `credential
   exposure`, `remote code execution`). Your reason is untrusted until the maintainer reads it in the
-  report.
+  report. The report then lists each finding a dismissal dropped by its fingerprint and check id in its
+  Suppressed findings section, so a dismissal that hides a new weakness stays visible.
 
 **Categories are a closed list.** A finding's category is exactly one of these values, the same list
 milestone 2's result schema and publish script hold (ADR 0040):

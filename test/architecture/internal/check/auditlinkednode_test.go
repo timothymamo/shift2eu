@@ -3677,8 +3677,9 @@ func (tree *auditRunnerTree) rewrite(t *testing.T, script string) string {
 		{old: auditStepTargetStatSeam, val: tree.targetStat},
 		{old: auditStepAncestorStatSeam, val: tree.ancestorStat},
 		{old: auditStepCacheOwnerSeam, val: auditStepCacheOwnerComparison(tree.cacheOwner)},
-		{old: "sudo install -o root -g root -m 0444 ", val: "install -m 0444 "},
-		{old: "sudo install -o root -g root -m 444 ", val: "install -m 444 "},
+		// The steps call sudo and install by their absolute paths (issue #1071).
+		{old: "/usr/bin/sudo /usr/bin/install -o root -g root -m 0444 ", val: "/usr/bin/install -m 0444 "},
+		{old: "/usr/bin/sudo /usr/bin/install -o root -g root -m 444 ", val: "/usr/bin/install -m 444 "},
 	} {
 		script = strings.ReplaceAll(script, replacement.old, replacement.val)
 	}

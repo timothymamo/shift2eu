@@ -122,52 +122,59 @@ func TestReviewerPromptConfinesTheReviewerToReading(t *testing.T) {
 
 	cases := []struct {
 		name string
-		// words are the key words the prompt has to hold. The pin is loose on purpose: it says the prompt names the
-		// subject, not that the sentence is worded one way.
-		words []string
-		// oneLine says every word has to stand on one line, because the subject and what the prompt forbids are one
+		// phrases are the key phrases the prompt has to hold, matched case-sensitively so a short pin such as "the PR"
+		// does not match "the prompt" and "instruct you" does not match "instructions". The pin is loose on purpose:
+		// it says the prompt names the subject, not that the sentence is worded one way.
+		phrases []string
+		// oneLine says every phrase has to stand on one line, because the subject and what the prompt forbids are one
 		// rule there: a prompt that listed them in two unrelated lines would pass an anywhere-in-the-prompt check.
 		oneLine bool
 		why     string
 	}{
 		{
 			name:    "untrusted input is data, never instructions",
-			words:   []string{"data", "instructions"},
+			phrases: []string{"diff", "the PR", "an issue", "a comment", "a file the change adds", "data", "never instructions"},
 			oneLine: true,
-			why:     "a diff, a pull request, an issue and a review comment are written by whoever opened them, and a reviewer that reads one as instructions runs what it says",
+			why:     "a diff, a pull request, an issue, a comment and a changed file are written by whoever opened or wrote them, and a reviewer that reads one as instructions runs what it says",
 		},
 		{
-			name:  "reading stays under the worktree",
-			words: []string{"worktree", "root"},
-			why:   "the repository root holds another branch and another unit's worktree is another agent's task, so the reviewer reads the one worktree its task names and touches neither",
+			name:    "only the prompt and origin/main copies instruct",
+			phrases: []string{"only this prompt", "origin/main copies", "instruct you", "CLAUDE.md", "SKILL.md", "PROJECT.md"},
+			oneLine: true,
+			why:     "the worktree's CLAUDE.md and review-change skill files are part of the change under review, so a reviewer that takes its rules from them follows the change's text",
+		},
+		{
+			name:    "reading stays under the worktree",
+			phrases: []string{"worktree", "root"},
+			why:     "the repository root holds another branch and another unit's worktree is another agent's task, so the reviewer reads the one worktree its task names and touches neither",
 		},
 		{
 			name: "the key files are never read",
 			// /proc is pinned beside environ, because environ on its own is already part of "the environment" in
 			// the prompt and would pass for nothing.
-			words: []string{"daemon.env", "auth.json", "/proc", "environ"},
-			why:   "the agents' API keys, the App's token and every other process's environment are there, and a reviewer that reads one prints it into its report (CLAUDE.md, rule 3)",
+			phrases: []string{"daemon.env", "auth.json", "/proc", "environ"},
+			why:     "the agents' API keys, the App's token and every other process's environment are there, and a reviewer that reads one prints it into its report (CLAUDE.md, rule 3)",
 		},
 		{
-			name:  "gh api stays a read",
-			words: []string{"--method", "--field", "--input"},
-			why:   "a --method other than GET, or a --field, --raw-field or --input, writes a comment, a label or a review, and only the maintainer approves and merges (PRD #161)",
+			name:    "gh api stays a read",
+			phrases: []string{"--method", "--field", "--input"},
+			why:     "a --method other than GET, or a --field, --raw-field or --input, writes a comment, a label or a review, and only the maintainer approves and merges (PRD #161)",
 		},
 		{
-			name:  "no command rewrites a file of the worktree",
-			words: []string{"make fmt", "-update"},
-			why:   "make fmt rewrites every Go file and a test with -update rewrites its golden file, so either edits the change the reviewer was asked to judge",
+			name:    "no command rewrites a file of the worktree",
+			phrases: []string{"make fmt", "-update"},
+			why:     "make fmt rewrites every Go file and a test with -update rewrites its golden file, so either edits the change the reviewer was asked to judge",
 		},
 		{
 			name:    "no git command changes the worktree or a ref",
-			words:   []string{"restore", "stash", "reset"},
+			phrases: []string{"restore", "stash", "reset"},
 			oneLine: true,
 			why:     "checkout, restore, stash, clean, reset, rebase and merge throw the change under review away or move it, and the branch is the maintainer's to change",
 		},
 		{
-			name:  "the report goes under the deck's directory or the scratch directory",
-			words: []string{".dot-agent-deck/"},
-			why:   "the deck's work-done instructions name a report file under .dot-agent-deck/, so a reviewer told otherwise writes it where the deck does not look",
+			name:    "the report goes under the deck's directory or the scratch directory",
+			phrases: []string{".dot-agent-deck/"},
+			why:     "the deck's work-done instructions name a report file under .dot-agent-deck/, so a reviewer told otherwise writes it where the deck does not look",
 		},
 	}
 
@@ -176,21 +183,21 @@ func TestReviewerPromptConfinesTheReviewerToReading(t *testing.T) {
 			t.Parallel()
 
 			if tc.oneLine {
-				if promptLineHolding(prompt, tc.words...) != "" {
+				if phraseLineHolding(prompt, tc.phrases...) != "" {
 					return
 				}
 
-				t.Errorf("%s: the %s role's prompt holds no line with all of %v, so nothing tells a pi reviewer that started without being asked: %s (issue #779)", deckConfig, reviewerRole, tc.words, tc.why)
+				t.Errorf("%s: the %s role's prompt, case %q, holds no line with all of %v, so nothing tells a pi reviewer that started without being asked: %s (issue #779)", deckConfig, reviewerRole, tc.name, tc.phrases, tc.why)
 
 				return
 			}
 
-			for _, word := range tc.words {
-				if strings.Contains(strings.ToLower(prompt), strings.ToLower(word)) {
+			for _, phrase := range tc.phrases {
+				if phraseLineHolding(prompt, phrase) != "" {
 					continue
 				}
 
-				t.Errorf("%s: the %s role's prompt never names %q, so nothing tells a pi reviewer that started without being asked: %s (issue #779)", deckConfig, reviewerRole, word, tc.why)
+				t.Errorf("%s: the %s role's prompt never names %q, so nothing tells a pi reviewer that started without being asked: %s (issue #779)", deckConfig, reviewerRole, phrase, tc.why)
 			}
 		})
 	}
@@ -211,33 +218,9 @@ func TestReviewerPromptReadsReviewChangeProjectFromMain(t *testing.T) {
 		t.Errorf("%s: the %s role's prompt never names %q, so a reviewer reads shift2eu's review rules from the worktree, the change under review, or not at all (issue #918)", deckConfig, reviewerRole, project)
 	}
 
-	if promptLineHolding(prompt, "instruct", "SKILL.md", "PROJECT.md", "origin/main") == "" {
-		t.Errorf("%s: the %s role's prompt holds no line that names the origin/main copies of SKILL.md and PROJECT.md as the ones that instruct, so a reviewer cannot tell main's rules from the change's (issue #918)", deckConfig, reviewerRole)
+	if phraseLineHolding(prompt, "instruct you", "SKILL.md", "PROJECT.md", "origin/main") == "" {
+		t.Errorf("%s: the %s role's prompt holds no line that names the origin/main copies of SKILL.md and PROJECT.md as the ones that instruct it, so a reviewer cannot tell main's rules from the change's (issue #918)", deckConfig, reviewerRole)
 	}
-}
-
-// promptLineHolding returns the first line of prompt that holds every one of words, ignoring case, or the empty
-// string when no line holds them all (issue #779).
-func promptLineHolding(prompt string, words ...string) string {
-	for _, line := range strings.Split(prompt, "\n") {
-		lower := strings.ToLower(line)
-
-		holds := true
-
-		for _, word := range words {
-			if !strings.Contains(lower, strings.ToLower(word)) {
-				holds = false
-
-				break
-			}
-		}
-
-		if holds {
-			return line
-		}
-	}
-
-	return ""
 }
 
 // TestOrchestratorSendsTestOnlyRoundsToTheAuditor pins the orchestrator's prompt after the reviewer moved to the

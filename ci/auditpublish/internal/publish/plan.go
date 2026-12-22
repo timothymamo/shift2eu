@@ -75,6 +75,16 @@ type falsePositive struct {
 	reason      string
 }
 
+// suppressedRow is one row of the Suppressed findings table: the fingerprint
+// of a finding of the run a previous dismissal dropped, and its check id, one
+// of the fixed vocabulary's. Nothing else of the finding reaches the report
+// (issue #1071): a judged check's fingerprint leaves its rule out, so the row
+// shows that a dismissal hid a finding without showing what it was.
+type suppressedRow struct {
+	fingerprint Fingerprint
+	check       string
+}
+
 // plan is everything a run's public texts state, derived once from the input
 // and rendered by RenderReport and RenderTemplates alike.
 type plan struct {
@@ -85,6 +95,9 @@ type plan struct {
 	investigation  []tableRow
 	changeLines    []string
 	falsePositives []falsePositive
+	// suppressed lists the public findings of the run a False positives row
+	// of the previous report dropped, by fingerprint then check.
+	suppressed []suppressedRow
 	// carried holds the fingerprints of the public rows carried open from
 	// the previous report for a finding this run places private.
 	carried  map[Fingerprint]bool
@@ -147,7 +160,7 @@ func newPlan(in ReportInput) (plan, error) {
 		p.gapDays = int(gap / secondsPerDay)
 	}
 
-	kept, found, private, err := keep(in.Result.Findings, in.Previous)
+	kept, found, private, err := keep(in.Result.Findings, in.Previous, &p.suppressed)
 	if err != nil {
 		return plan{}, err
 	}
@@ -180,8 +193,11 @@ const secondsPerDay = 24 * 60 * 60
 // ones included: a finding the run found is no fixed one), and the check of
 // each finding placed private, by its plain fingerprint. Two findings with one
 // fingerprint (one check, rule, file and anchor; one check and rule for a
-// global check) are refused: one fingerprint is one finding.
-func keep(findings []Finding, previous *Previous) ([]keptFinding, map[Fingerprint]bool, map[Fingerprint]string, error) {
+// global check) are refused: one fingerprint is one finding. Each public
+// finding a False positives row of the previous report drops is appended to
+// suppressed, which keep sorts by fingerprint then check; a private finding is
+// never dropped, so never listed.
+func keep(findings []Finding, previous *Previous, suppressed *[]suppressedRow) ([]keptFinding, map[Fingerprint]bool, map[Fingerprint]string, error) {
 	var kept []keptFinding
 
 	found := make(map[Fingerprint]bool, len(findings))
@@ -209,11 +225,21 @@ func keep(findings []Finding, previous *Previous) ([]keptFinding, map[Fingerprin
 		}
 
 		if previous != nil && previous.isFalsePositive(fp) {
+			*suppressed = append(*suppressed, suppressedRow{fingerprint: fp, check: f.Check})
+
 			continue
 		}
 
 		kept = append(kept, keptFinding{finding: f, fingerprint: fp, placement: placement})
 	}
+
+	slices.SortFunc(*suppressed, func(a, b suppressedRow) int {
+		if c := strings.Compare(string(a.fingerprint), string(b.fingerprint)); c != 0 {
+			return c
+		}
+
+		return strings.Compare(a.check, b.check)
+	})
 
 	slices.SortFunc(kept, func(a, b keptFinding) int {
 		return tableOrder(a.finding.Severity, a.fingerprint, b.finding.Severity, b.fingerprint)

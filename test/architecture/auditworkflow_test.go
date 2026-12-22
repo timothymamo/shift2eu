@@ -671,7 +671,7 @@ var auditModelToolRuns = []auditModelToolRun{
 // pins the model job's half of finding M1 of issue #614's review: the step that
 // installs the job's tools is a step the model session does not control, and the
 // directory it installs them into is one the session cannot write. Every tool is
-// installed with `sudo install -o root -g root -m 0555 <source> /srv/audit/tools/<tool>`
+// installed with `/usr/bin/sudo /usr/bin/install -o root -g root -m 0555 <source> /srv/audit/tools/<tool>`
 // after the directory itself is made root-owned with mode 0555, is never installed
 // from a directory the runner's user can write, and is run by that absolute path
 // alone: not by the word the shell resolves through PATH, and not by a path under
@@ -685,7 +685,7 @@ func TestScheduledSecurityAuditWorkflowRunsTheModelToolsFromTheRootOwnedDirector
 	t.Run("the tools' directory is root-owned and read-only", func(t *testing.T) {
 		t.Parallel()
 
-		want := "sudo install -d -o root -g root -m 0555 " + auditModelToolsDir
+		want := "/usr/bin/sudo /usr/bin/install -d -o root -g root -m 0555 " + auditModelToolsDir
 
 		for _, line := range lines {
 			if strings.TrimSpace(line) == want {
@@ -704,12 +704,12 @@ func TestScheduledSecurityAuditWorkflowRunsTheModelToolsFromTheRootOwnedDirector
 
 			for _, line := range lines {
 				trimmed := strings.TrimSpace(line)
-				if strings.HasPrefix(trimmed, "sudo install -o root -g root -m 0555 ") && strings.HasSuffix(trimmed, " "+target) {
+				if strings.HasPrefix(trimmed, "/usr/bin/sudo /usr/bin/install -o root -g root -m 0555 ") && strings.HasSuffix(trimmed, " "+target) {
 					return
 				}
 			}
 
-			t.Errorf("%s's model job holds no \"sudo install -o root -g root -m 0555 <source> %s\" line: %s is installed root-owned with mode 0555 there, never into a directory the runner's user can write (ADR 0040, issue #614)", auditWorkflow, target, tool)
+			t.Errorf("%s's model job holds no \"/usr/bin/sudo /usr/bin/install -o root -g root -m 0555 <source> %s\" line: %s is installed root-owned with mode 0555 there, never into a directory the runner's user can write (ADR 0040, issue #614)", auditWorkflow, target, tool)
 		})
 
 		t.Run("run by its installed path: "+tool, func(t *testing.T) {
@@ -1121,7 +1121,7 @@ const auditToolSeparators = " \t\n\"';&|()<>=`"
 // compiles, and neither runs the tool.
 func auditToolUses(line, tool, want string) []string {
 	trimmed := strings.TrimSpace(line)
-	if strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "sudo install ") || strings.HasPrefix(trimmed, "install ") ||
+	if strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "/usr/bin/sudo /usr/bin/install ") || strings.HasPrefix(trimmed, "install ") ||
 		strings.HasPrefix(trimmed, "tar ") || strings.Contains(trimmed, "go build ") {
 		return nil
 	}
@@ -2132,7 +2132,7 @@ func TestScheduledSecurityAuditWorkflowPinsTheChecksResultsDecryptCheck(t *testi
 		`[ "${parents}" -le 1 ] || exit 1`,
 		`if [ "${types}" -eq 0 ] || [ "${paths}" -eq 0 ] || [ "${parents}" -eq 0 ]; then`,
 		`echo "::error title=Audit model::the checks' results hold an entry outside results/ or one that is no file or directory: see runbook step 11"`,
-		`sudo tar -C /srv/audit/checks --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/checks.tar"`,
+		`/usr/bin/sudo /usr/bin/tar -C /srv/audit/checks --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/checks.tar"`,
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("%s's %q step holds no %q line: the checks' archive's member checks capture each grep status without cut or a pipe, and refuse a bad member before root unpacks it (issue #1044)", auditWorkflow, strings.TrimPrefix(heading, "      - name: "), want)
@@ -2234,5 +2234,1105 @@ func TestScheduledSecurityAuditWorkflowChecksTheChecksResultsMembers(t *testing.
 				t.Errorf("the checks' results decrypt check printed no %q\n%s", tc.wantError, out)
 			}
 		})
+	}
+}
+
+// auditStepByName returns the step of a job named name, failing when the job
+// holds none: a case that reads a step by its name cannot pass over its
+// absence.
+func auditStepByName(t *testing.T, steps []auditJobStep, name string) auditJobStep {
+	t.Helper()
+
+	for _, step := range steps {
+		if step.name == name {
+			return step
+		}
+	}
+
+	t.Fatalf("%s's model job holds no step %q: the step is the one this check pins (issue #1071)", auditWorkflow, name)
+
+	return auditJobStep{}
+}
+
+// auditStepRunLines returns the script lines of a step's run: | block, comments
+// aside: a comment names no command, and the YAML keys around the block name no
+// command either.
+func auditStepRunLines(step auditJobStep) []string {
+	start := -1
+	runIndent := 0
+
+	for i, line := range step.lines {
+		if strings.TrimSpace(line) != "run: |" {
+			continue
+		}
+
+		start = i
+		runIndent = len(line) - len(strings.TrimLeft(line, " \t"))
+
+		break
+	}
+
+	if start < 0 {
+		return nil
+	}
+
+	var lines []string
+
+	for _, line := range step.lines[start+1:] {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+
+		if len(line)-len(strings.TrimLeft(line, " \t")) <= runIndent {
+			break
+		}
+
+		if strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+
+		lines = append(lines, line)
+	}
+
+	return lines
+}
+
+// auditStepID returns the id: a step declares, or "" when it declares none.
+func auditStepID(step auditJobStep) string {
+	for _, line := range step.lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+
+		if id, ok := strings.CutPrefix(trimmed, "id:"); ok {
+			return strings.TrimSpace(id)
+		}
+	}
+
+	return ""
+}
+
+// auditBalancedCommandSubstitution returns the body of the command
+// substitution whose ( is just before start, and the index after its matching
+// ), skipping single- and double-quoted text as the shell does.
+func auditBalancedCommandSubstitution(s string, start int) (string, int, bool) {
+	depth := 0
+
+	for i := start; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth == 0 {
+				return s[start:i], i + 1, true
+			}
+
+			depth--
+		case '\'':
+			j := strings.IndexByte(s[i+1:], '\'')
+			if j < 0 {
+				return "", len(s), false
+			}
+
+			i += j + 1
+		case '"':
+			i++
+			for i < len(s) && s[i] != '"' {
+				if s[i] == '\\' && i+1 < len(s) {
+					i++
+				}
+
+				i++
+			}
+		}
+	}
+
+	return "", len(s), false
+}
+
+// auditStripLiteralShellText returns line with literal single- and
+// double-quoted text dropped and every command substitution, $(...) or the
+// backticked form, kept between command separators: a word in a quoted
+// message is no command, while a grep or id inside a substitution is one.
+func auditStripLiteralShellText(line string) string {
+	var out strings.Builder
+
+	for i := 0; i < len(line); {
+		switch line[i] {
+		case '\'':
+			j := strings.IndexByte(line[i+1:], '\'')
+			if j < 0 {
+				return out.String()
+			}
+
+			i += j + 2
+		case '"':
+			if j := strings.IndexByte(line[i+1:], '"'); j >= 0 {
+				content := line[i+1 : i+1+j]
+				if auditSimpleQuotedWord(content) {
+					out.WriteString(content)
+					i += j + 2
+
+					continue
+				}
+			}
+
+			i++
+			for i < len(line) && line[i] != '"' {
+				if line[i] == '\\' && i+1 < len(line) {
+					i += 2
+
+					continue
+				}
+
+				if line[i] == '$' && i+1 < len(line) && line[i+1] == '(' {
+					if sub, next, ok := auditBalancedCommandSubstitution(line, i+2); ok {
+						out.WriteString(" ; " + auditStripLiteralShellText(sub) + " ; ")
+						i = next
+
+						continue
+					}
+				}
+
+				if line[i] == '`' {
+					if j := strings.IndexByte(line[i+1:], '`'); j >= 0 {
+						out.WriteString(" ; " + auditStripLiteralShellText(line[i+1:i+1+j]) + " ; ")
+						i += j + 2
+
+						continue
+					}
+				}
+
+				i++
+			}
+
+			if i < len(line) {
+				i++
+			}
+		case '\\':
+			if i+1 < len(line) {
+				out.WriteByte(line[i+1])
+				i += 2
+			} else {
+				i++
+			}
+		case '`':
+			if j := strings.IndexByte(line[i+1:], '`'); j >= 0 {
+				out.WriteString(" ; " + auditStripLiteralShellText(line[i+1:i+1+j]) + " ; ")
+				i += j + 2
+
+				continue
+			}
+
+			out.WriteByte(line[i])
+			i++
+		case '$':
+			if i+1 < len(line) && line[i+1] == '(' {
+				if sub, next, ok := auditBalancedCommandSubstitution(line, i+2); ok {
+					out.WriteString(" ; " + auditStripLiteralShellText(sub) + " ; ")
+					i = next
+
+					continue
+				}
+			}
+
+			if i+1 < len(line) && line[i+1] == '\'' {
+				i += 2
+				for i < len(line) {
+					if line[i] == '\\' && i+1 < len(line) {
+						i += 2
+
+						continue
+					}
+
+					if line[i] == '\'' {
+						i++
+
+						break
+					}
+
+					i++
+				}
+
+				continue
+			}
+
+			out.WriteByte(line[i])
+			i++
+		default:
+			out.WriteByte(line[i])
+			i++
+		}
+	}
+
+	return out.String()
+}
+
+// auditSimpleQuotedWord reports whether a double-quoted string's content is a
+// single shell word a command can be named by, so "sudo" counts as the command
+// sudo while "an error naming sudo" stays literal text: no blank, no shell
+// separator or expansion, no quote and no backslash.
+func auditSimpleQuotedWord(content string) bool {
+	if content == "" {
+		return false
+	}
+
+	for _, r := range content {
+		if unicode.IsSpace(r) || strings.ContainsRune(";|&()<>$`'\"\\", r) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// auditShellCommandUses returns the words of line that run one of tools as a
+// command word: the first word of a command or of a command substitution, the
+// word after sudo, xargs, env, nice, timeout or a shell keyword, and a
+// double-quoted command word or a backtick substitution outside double quotes.
+// Quoted text that is no command substitution and no simple command word is
+// dropped first, so an error message naming sudo is no use of it.
+func auditShellCommandUses(line string, tools []string) []string {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+		return nil
+	}
+
+	processed := auditStripLiteralShellText(trimmed)
+
+	var uses []string
+
+	commandStart := true
+	skipOptions := false
+	skipAssignments := false
+	skipNext := false
+	wrapper := ""
+	timeoutDuration := false
+
+	optionTakesValue := func(word string) bool {
+		switch wrapper {
+		case "env":
+			return slices.Contains([]string{"-u", "--unset", "-C", "--chdir", "-S", "--split-string"}, word)
+		case "nice":
+			return slices.Contains([]string{"-n", "--adjustment"}, word)
+		case "timeout":
+			return slices.Contains([]string{"-k", "--kill-after", "-s", "--signal"}, word)
+		case "sudo":
+			return slices.Contains([]string{"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-T", "-U", "-R", "--user", "--group"}, word)
+		default:
+			return false
+		}
+	}
+
+	for i := 0; i < len(processed); {
+		c := processed[i]
+		if unicode.IsSpace(rune(c)) {
+			i++
+
+			continue
+		}
+
+		if strings.ContainsRune(";|&()<>", rune(c)) {
+			commandStart = true
+			skipOptions = false
+			skipAssignments = false
+			skipNext = false
+			wrapper = ""
+			timeoutDuration = false
+			i++
+
+			continue
+		}
+
+		start := i
+		for i < len(processed) && !unicode.IsSpace(rune(processed[i])) && !strings.ContainsRune(";|&()<>", rune(processed[i])) {
+			i++
+		}
+
+		word := processed[start:i]
+		if skipNext {
+			skipNext = false
+
+			continue
+		}
+
+		if !commandStart {
+			continue
+		}
+
+		if timeoutDuration {
+			if strings.HasPrefix(word, "-") {
+				if optionTakesValue(word) {
+					skipNext = true
+				}
+
+				continue
+			}
+
+			timeoutDuration = false
+
+			continue
+		}
+
+		if skipAssignments && auditGoModGoAssignment.MatchString(word) {
+			continue
+		}
+
+		if skipOptions && strings.HasPrefix(word, "-") {
+			if optionTakesValue(word) {
+				skipNext = true
+			}
+
+			continue
+		}
+
+		skipOptions = false
+		skipAssignments = false
+
+		if auditGoModGoAssignment.MatchString(word) {
+			continue
+		}
+
+		if slices.Contains(tools, word) {
+			uses = append(uses, word)
+		}
+
+		is := func(name string) bool {
+			return word == name || word == "/usr/bin/"+name || strings.HasSuffix(word, "/"+name)
+		}
+
+		switch {
+		case is("sudo"):
+			commandStart = true
+			skipOptions = true
+			wrapper = "sudo"
+		case is("xargs"):
+			commandStart = true
+			skipOptions = true
+			wrapper = "xargs"
+		case is("env"):
+			commandStart = true
+			skipOptions = true
+			skipAssignments = true
+			wrapper = "env"
+		case is("nice"):
+			commandStart = true
+			skipOptions = true
+			wrapper = "nice"
+		case is("timeout"):
+			commandStart = true
+			skipOptions = true
+			timeoutDuration = true
+			wrapper = "timeout"
+		case slices.Contains(tools, word):
+			commandStart = false
+			wrapper = ""
+		case word == "if" || word == "then" || word == "elif" || word == "else" || word == "do" || word == "while" || word == "until" || word == "!" || word == "time" || word == "{":
+			commandStart = true
+			wrapper = ""
+		default:
+			commandStart = false
+			wrapper = ""
+		}
+	}
+
+	return uses
+}
+
+// auditScriptRunsWord reports whether the script lines run word as a command
+// word, at a command position or after sudo.
+func auditScriptRunsWord(lines []string, word string) bool {
+	for _, line := range lines {
+		if slices.Contains(auditShellCommandUses(line, []string{word}), word) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// auditCommandsAfterSudo returns the command words line runs under sudo, for
+// each sudo word after the options it carries and their arguments (sudo -n
+// true runs true, sudo -u root true runs true): the absolute-command rule reads
+// every command a modelled step places under root.
+func auditCommandsAfterSudo(line string) []string {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+		return nil
+	}
+
+	processed := auditStripLiteralShellText(trimmed)
+
+	var commands []string
+
+	afterSudo := false
+	skipNext := false
+
+	for i := 0; i < len(processed); {
+		c := processed[i]
+		if unicode.IsSpace(rune(c)) {
+			i++
+
+			continue
+		}
+
+		if strings.ContainsRune(";|&()<>", rune(c)) {
+			afterSudo = false
+			skipNext = false
+			i++
+
+			continue
+		}
+
+		start := i
+		for i < len(processed) && !unicode.IsSpace(rune(processed[i])) && !strings.ContainsRune(";|&()<>", rune(processed[i])) {
+			i++
+		}
+
+		word := processed[start:i]
+		if skipNext {
+			skipNext = false
+
+			continue
+		}
+
+		if afterSudo {
+			if strings.HasPrefix(word, "--") {
+				if !strings.Contains(word, "=") && slices.Contains([]string{"--user", "--group", "--close-from", "--chdir", "--host", "--prompt", "--role", "--type", "--command-timeout", "--other-user", "--chroot"}, word) {
+					skipNext = true
+				}
+
+				continue
+			}
+
+			if strings.HasPrefix(word, "-") && word != "-" {
+				letters := word[1:]
+				for j := 0; j < len(letters); j++ {
+					if strings.ContainsRune("ugCDhprtTUR", rune(letters[j])) {
+						if j == len(letters)-1 {
+							skipNext = true
+						}
+
+						break
+					}
+				}
+
+				continue
+			}
+
+			commands = append(commands, word)
+			afterSudo = false
+
+			continue
+		}
+
+		if word == "sudo" || word == "/usr/bin/sudo" || strings.HasSuffix(word, "/sudo") {
+			afterSudo = true
+		}
+	}
+
+	return commands
+}
+
+// TestAuditShellCommandUses pins the word scanner the model job's tests read:
+// a double-quoted command word counts as a command while a double-quoted
+// literal argument stays text, a backtick substitution outside double quotes
+// is scanned, and xargs' command is scanned after its options belong to xargs.
+func TestAuditShellCommandUses(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name  string
+		line  string
+		tools []string
+		want  []string
+	}{
+		{name: "a plain command", line: "sudo true", tools: []string{"sudo"}, want: []string{"sudo"}},
+		{name: "a command under sudo", line: "/usr/bin/sudo grep x", tools: []string{"grep"}, want: []string{"grep"}},
+		{name: "a sudo option before its command", line: "/usr/bin/sudo -n grep x", tools: []string{"grep"}, want: []string{"grep"}},
+		{name: "a double-quoted command word", line: `"sudo" true`, tools: []string{"sudo"}, want: []string{"sudo"}},
+		{name: "a double-quoted literal argument", line: `echo "sudo"`, tools: []string{"sudo"}},
+		{name: "a double-quoted literal with an operator", line: `echo "hi; sudo true"`, tools: []string{"sudo"}},
+		{name: "a command substitution", line: `echo "$(grep x)"`, tools: []string{"grep"}, want: []string{"grep"}},
+		{name: "a backtick substitution outside double quotes", line: "echo `sudo true`", tools: []string{"sudo"}, want: []string{"sudo"}},
+		{name: "a backtick substitution inside double quotes", line: `echo "` + "`sudo true`" + `"`, tools: []string{"sudo"}, want: []string{"sudo"}},
+		{name: "a command after xargs", line: "find . | xargs grep x", tools: []string{"grep"}, want: []string{"grep"}},
+		{name: "a command after xargs with an option", line: "find . | xargs -0 grep x", tools: []string{"grep"}, want: []string{"grep"}},
+		{name: "a command after env", line: "env grep x", tools: []string{"grep"}, want: []string{"grep"}},
+		{name: "a command after env with an assignment", line: "/usr/bin/env FOO=1 grep x", tools: []string{"grep"}, want: []string{"grep"}},
+		{name: "a command after nice", line: "nice grep x", tools: []string{"grep"}, want: []string{"grep"}},
+		{name: "a command after nice with an option value", line: "nice -n 10 grep x", tools: []string{"grep"}, want: []string{"grep"}},
+		{name: "a command after timeout", line: "timeout 5 grep x", tools: []string{"grep"}, want: []string{"grep"}},
+		{name: "a command after timeout with its options", line: "timeout -k 5 10 grep x", tools: []string{"grep"}, want: []string{"grep"}},
+		{name: "a command after a shell keyword", line: "if grep x; then true; fi", tools: []string{"grep"}, want: []string{"grep"}},
+		{name: "a command after a separator", line: "true; grep x", tools: []string{"grep"}, want: []string{"grep"}},
+		{name: "a comment line", line: "# sudo true", tools: []string{"sudo"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := auditShellCommandUses(tc.line, tc.tools)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("auditShellCommandUses(%q, %q) = %q, want %q", tc.line, tc.tools, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestAuditCommandsAfterSudo pins the scanner the model job's absolute-command
+// test reads: a sudo option that takes a value skips that value so it is never
+// read as the command sudo runs, and a bare option skips itself alone.
+func TestAuditCommandsAfterSudo(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		line string
+		want []string
+	}{
+		{name: "a command under sudo", line: "/usr/bin/sudo /usr/bin/install -d /x", want: []string{"/usr/bin/install"}},
+		{name: "a sudo option before its command", line: "/usr/bin/sudo -n /usr/bin/true", want: []string{"/usr/bin/true"}},
+		{name: "a sudo option taking a value", line: "/usr/bin/sudo -u root /usr/bin/true", want: []string{"/usr/bin/true"}},
+		{name: "a short sudo option with its value attached", line: "/usr/bin/sudo -uroot true", want: []string{"true"}},
+		{name: "a long sudo option taking a value", line: "/usr/bin/sudo --user root /usr/bin/true", want: []string{"/usr/bin/true"}},
+		{name: "two sudo options taking values", line: "/usr/bin/sudo -u root -g root /usr/bin/true", want: []string{"/usr/bin/true"}},
+		{name: "a command after a separator", line: "/usr/bin/sudo -u root /usr/bin/true; /usr/bin/false", want: []string{"/usr/bin/true"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := auditCommandsAfterSudo(tc.line)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("auditCommandsAfterSudo(%q) = %q, want %q", tc.line, got, tc.want)
+			}
+		})
+	}
+}
+
+// auditExactTrimmedLine returns the index of the first line whose trimmed
+// text is want, or -1.
+func auditExactTrimmedLine(lines []string, want string) int {
+	for i, line := range lines {
+		if strings.TrimSpace(line) == want {
+			return i
+		}
+	}
+
+	return -1
+}
+
+// TestScheduledSecurityAuditWorkflowModelJobUsesAbsoluteCommands pins issue
+// #1071 part 1 and round 2 part C: the model job's sudo-capable steps call
+// sudo, install, chmod, id and grep by their absolute paths in /usr/bin, never
+// by a bare word the step's shell resolves through PATH; every command run
+// under /usr/bin/sudo is an absolute path, with dpkg, apparmor_parser, tar,
+// systemctl, rm and true among them; the hardening step's external commands
+// (sudo, systemctl, rm, stat, sha256sum, cut and true) are absolute; and the
+// copy step calls cp as /usr/bin/cp.
+func TestScheduledSecurityAuditWorkflowModelJobUsesAbsoluteCommands(t *testing.T) {
+	t.Parallel()
+
+	steps := auditJobSteps(auditJobLines(t, "model"))
+	bare := []string{"sudo", "install", "chmod", "id", "grep"}
+
+	for _, step := range steps {
+		for _, line := range auditStepRunLines(step) {
+			for _, use := range auditShellCommandUses(line, bare) {
+				t.Errorf("%s's model job step %q runs %s by its bare word (%q): want /usr/bin/%s, the absolute path no PATH lookup can stand another program in for (issue #1071, ADR 0040)",
+					auditWorkflow, step.name, use, strings.TrimSpace(line), use)
+			}
+
+			for _, command := range auditCommandsAfterSudo(line) {
+				if !strings.HasPrefix(command, "/") {
+					t.Errorf("%s's model job step %q runs %s under /usr/bin/sudo (%q): want an absolute path, so no PATH lookup can stand another program in for it (issue #1071, ADR 0040)",
+						auditWorkflow, step.name, command, strings.TrimSpace(line))
+				}
+			}
+		}
+	}
+
+	wrapper := auditStepByName(t, steps, "Build and install the audit's command wrapper")
+	wrapperLines := auditStepRunLines(wrapper)
+
+	for _, command := range []string{"sudo", "install", "chmod", "id"} {
+		if want := "/usr/bin/" + command; !auditScriptRunsWord(wrapperLines, want) {
+			t.Errorf("%s's model job step %q never runs %s: the wrapper build step must call %s by its absolute path, so no directory the runner's user can write stands another program in for it (issue #1071, ADR 0040)",
+				auditWorkflow, wrapper.name, want, command)
+		}
+	}
+
+	for _, name := range []string{"Read the Claude Code pin", "Decrypt the checks' results into the audit directory"} {
+		step := auditStepByName(t, steps, name)
+		if !auditScriptRunsWord(auditStepRunLines(step), "/usr/bin/grep") {
+			t.Errorf("%s's model job step %q never runs /usr/bin/grep: the step must call grep by its absolute path, never a bare grep the shell resolves through PATH (issue #1071, ADR 0040)",
+				auditWorkflow, name)
+		}
+	}
+
+	// The exact spellings the model job's commands take by their paths: each
+	// command the model job runs under sudo, stat and cp.
+	absolute := []struct {
+		step     string
+		commands []string
+	}{
+		{step: "Install the pinned tools", commands: []string{"/usr/bin/dpkg"}},
+		{step: "Load the AppArmor profile for bubblewrap", commands: []string{"/usr/sbin/apparmor_parser"}},
+		{step: "Decrypt the checks' results into the audit directory", commands: []string{"/usr/bin/tar"}},
+		{step: "Copy the checkout into the audit directory", commands: []string{"/usr/bin/cp"}},
+		{
+			step: "Stop Docker and remove the runner user's sudo rule",
+			commands: []string{
+				"/usr/bin/sudo", "/usr/bin/systemctl", "/usr/bin/rm", "/usr/bin/stat", "/usr/bin/sha256sum", "/usr/bin/cut", "/usr/bin/true",
+			},
+		},
+	}
+
+	for _, tc := range absolute {
+		step := auditStepByName(t, steps, tc.step)
+		lines := auditStepRunLines(step)
+
+		for _, command := range tc.commands {
+			if !auditScriptRunsWord(lines, command) {
+				t.Errorf("%s's model job step %q never runs %s: the step must call it by that absolute path, never a bare word the shell resolves through PATH (issue #1071, ADR 0040)",
+					auditWorkflow, tc.step, command)
+			}
+		}
+	}
+
+	// Every external command of the hardening step is absolute: these are the
+	// commands it runs, the shell builtins echo, printf, [, exit and set aside.
+	hardening := auditStepByName(t, steps, "Stop Docker and remove the runner user's sudo rule")
+	hardeningLines := auditStepRunLines(hardening)
+	hardeningBare := []string{"sudo", "systemctl", "rm", "stat", "sha256sum", "cut", "true"}
+
+	for _, line := range hardeningLines {
+		for _, use := range auditShellCommandUses(line, hardeningBare) {
+			t.Errorf("%s's model job hardening step %q runs %s by its bare word (%q): want its absolute path, so no PATH lookup can stand another program in for it (issue #1071, ADR 0040)",
+				auditWorkflow, hardening.name, use, strings.TrimSpace(line))
+		}
+	}
+
+	copyStep := auditStepByName(t, steps, "Copy the checkout into the audit directory")
+	for _, line := range auditStepRunLines(copyStep) {
+		for _, use := range auditShellCommandUses(line, []string{"cp"}) {
+			t.Errorf("%s's model job step %q runs %s by its bare word (%q): want /usr/bin/cp, the absolute path no PATH lookup can stand another program in for (issue #1071, ADR 0040)",
+				auditWorkflow, copyStep.name, use, strings.TrimSpace(line))
+		}
+	}
+}
+
+// TestScheduledSecurityAuditWorkflowModelJobRecordsItsGo pins the second half
+// of issue #1071 part 1 and round 2 part B: go stays PATH-resolved (it lives
+// in the runner's tool cache, so no patch-specific path is pinned), but the
+// wrapper build step that builds with it records what it ran - go env GOROOT
+// and go version, both after the module download and both carrying
+// GOFLAGS=-mod=readonly GOPROXY=off like every other go command, with no
+// exemption - and checks go version against go.mod's go line (the pinned
+// toolchain) in a guard before the first go build, failing the run with an
+// ::error and exit 1 on a mismatch.
+func TestScheduledSecurityAuditWorkflowModelJobRecordsItsGo(t *testing.T) {
+	t.Parallel()
+
+	steps := auditJobSteps(auditJobLines(t, "model"))
+	wrapper := auditStepByName(t, steps, "Build and install the audit's command wrapper")
+	script := auditStepRunLines(wrapper)
+
+	firstBuild := -1
+
+	for i, line := range script {
+		if strings.Contains(line, "go build ") {
+			firstBuild = i
+
+			break
+		}
+	}
+
+	if firstBuild < 0 {
+		t.Fatalf("%s's model job wrapper build step holds no go build line: the step the check reads builds the wrapper, gate, launcher and artifact check (issue #1071)", auditWorkflow)
+	}
+
+	const gorootRecord = `goroot="$(GOFLAGS=-mod=readonly GOPROXY=off go env GOROOT)"`
+	gorootAt := auditExactTrimmedLine(script, gorootRecord)
+
+	if gorootAt < 0 {
+		t.Errorf("%s's model job wrapper build step holds no %q line: the step that builds with go must record the Go it ran with GOFLAGS=-mod=readonly GOPROXY=off, before its first go build (issue #1071, ADR 0040)", auditWorkflow, gorootRecord)
+	} else if gorootAt > firstBuild {
+		t.Errorf("%s's model job wrapper build step runs go env GOROOT at line %d of its script, after its first go build at line %d: the Go it ran is recorded before any build (issue #1071, ADR 0040)",
+			auditWorkflow, gorootAt+1, firstBuild+1)
+	}
+
+	versionPattern := regexp.MustCompile(`^\s*([A-Za-z_][A-Za-z0-9_]*)="\$\(GOFLAGS=-mod=readonly GOPROXY=off go version\)"$`)
+	goVersionAt, goVersionVar := -1, ""
+
+	for i, line := range script {
+		if strings.Contains(line, "go version -m") {
+			continue
+		}
+
+		if m := versionPattern.FindStringSubmatch(line); m != nil {
+			goVersionAt, goVersionVar = i, m[1]
+
+			break
+		}
+	}
+
+	if goVersionAt < 0 {
+		t.Errorf("%s's model job wrapper build step records no go version in a variable of its own, go_version=\"$(GOFLAGS=-mod=readonly GOPROXY=off go version)\": the step must record the Go it ran with GOFLAGS=-mod=readonly GOPROXY=off and check that version against go.mod's go line before its first go build (issue #1071, ADR 0040)", auditWorkflow)
+	} else if goVersionAt > firstBuild {
+		t.Errorf("%s's model job wrapper build step runs go version at line %d of its script, after its first go build at line %d: the version is recorded and checked before any build (issue #1071, ADR 0040)",
+			auditWorkflow, goVersionAt+1, firstBuild+1)
+	}
+
+	modAt, modVar := -1, ""
+
+	for i, line := range script {
+		if i >= firstBuild {
+			break
+		}
+
+		if name, ok := auditGoModReadAssignment(line); ok {
+			modAt, modVar = i, name
+
+			break
+		}
+	}
+
+	if modAt < 0 {
+		t.Errorf("%s's model job wrapper build step reads no go.mod go line into a variable before its first go build (for example GOWORK=off go list -m -f '{{.GoVersion}}'): go.mod holds the one Go version the build must check against (issue #1071, ADR 0040)", auditWorkflow)
+	}
+
+	if goVersionVar != "" && modVar != "" {
+		guard := -1
+
+		for _, block := range auditShellIfBlocks(script) {
+			if block.open >= firstBuild {
+				continue
+			}
+
+			condition := auditIfBlockCondition(block.body)
+			if auditComparesVariables(condition, goVersionVar, modVar) {
+				guard = block.open
+
+				body := strings.Join(block.body, "\n")
+				if !strings.Contains(body, "::error") {
+					t.Errorf("%s's model job wrapper build step's go version guard (line %d of its script) holds no ::error: a go that is not go.mod's must fail with a message naming the mismatch (issue #1071, ADR 0040)", auditWorkflow, block.open+1)
+				}
+
+				if !auditBlockExitsOne(block.body) {
+					t.Errorf("%s's model job wrapper build step's go version guard (line %d of its script) holds no exit 1: a go that is not go.mod's must stop the build rather than only warn (issue #1071, ADR 0040)", auditWorkflow, block.open+1)
+				}
+
+				break
+			}
+		}
+
+		if guard < 0 {
+			t.Errorf("%s's model job wrapper build step holds no if block before its first go build comparing %s (go version) with %s (go.mod's go line): the build must fail on a go version other than go.mod's pinned toolchain (issue #1071, ADR 0040)",
+				auditWorkflow, goVersionVar, modVar)
+		}
+	}
+
+	if strings.Contains(strings.Join(script, "\n"), "/opt/hostedtoolcache") {
+		t.Errorf("%s's model job wrapper build step pins a patch-specific hostedtoolcache path for go: go stays PATH-resolved from the tool cache, and its version is checked against go.mod's go line instead (issue #1071, ADR 0040)", auditWorkflow)
+	}
+}
+
+// TestScheduledSecurityAuditWorkflowModelJobRecordsAndChecksToolsDigest pins
+// issue #1071 part 2: the step that installs the model job's three tools in
+// /srv/audit/tools records their SHA-256 digest as the step output tools-sha256
+// after the installs, and the hardening step carries it as AUDIT_TOOLS_SHA256,
+// checks it is 64 characters long, computes a fresh digest and compares the two
+// after the runner user's sudo rule is gone - the same shape as the bin-sha256
+// digest of /srv/audit/bin.
+func TestScheduledSecurityAuditWorkflowModelJobRecordsAndChecksToolsDigest(t *testing.T) {
+	t.Parallel()
+
+	steps := auditJobSteps(auditJobLines(t, "model"))
+	tools := []string{"/srv/audit/tools/age", "/srv/audit/tools/auditrun", "/srv/audit/tools/auditpublish"}
+
+	var toolsStep auditJobStep
+
+	foundToolsStep := false
+
+	for _, step := range steps {
+		lines := auditStepRunLines(step)
+
+		installed := 0
+		for _, target := range tools {
+			for _, line := range lines {
+				if strings.Contains(line, target) && strings.Contains(line, "install ") {
+					installed++
+
+					break
+				}
+			}
+		}
+
+		if installed == len(tools) {
+			toolsStep, foundToolsStep = step, true
+
+			break
+		}
+	}
+
+	if !foundToolsStep {
+		t.Fatalf("%s's model job holds no step installs all of %q: the step that installs /srv/audit/tools records their digest (issue #1071)", auditWorkflow, tools)
+	}
+
+	stepID := auditStepID(toolsStep)
+	if stepID == "" {
+		t.Errorf("%s's model job step %q has no id:, want the id the hardening step reads tools-sha256 from (issue #1071)", auditWorkflow, toolsStep.name)
+	}
+
+	const (
+		toolsDigest = `tools_sha256="$(/usr/bin/sha256sum /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)"`
+		toolsRecord = `echo "tools-sha256=${tools_sha256}" >> "${GITHUB_OUTPUT}"`
+	)
+
+	script := auditStepRunLines(toolsStep)
+	digestAt := auditExactTrimmedLine(script, toolsDigest)
+	recordAt := auditExactTrimmedLine(script, toolsRecord)
+
+	if digestAt < 0 {
+		t.Errorf("%s's model job step %q holds no %q line: the step records the digest of the three /srv/audit/tools binaries in tools_sha256 before recording it as the step output (issue #1071, ADR 0040)",
+			auditWorkflow, toolsStep.name, toolsDigest)
+	}
+
+	if recordAt < 0 {
+		t.Errorf("%s's model job step %q holds no %q line: the step records the digest of /srv/audit/tools as the step output tools-sha256, as it records bin-sha256 for /srv/audit/bin (issue #1071, ADR 0040)",
+			auditWorkflow, toolsStep.name, toolsRecord)
+	}
+
+	if digestAt >= 0 && recordAt >= 0 && recordAt < digestAt {
+		t.Errorf("%s's model job step %q records tools-sha256 at line %d of its script, before assigning tools_sha256 at line %d: the digest is assigned before it is recorded, so a failing sha256sum fails the step (issue #1071, ADR 0040)",
+			auditWorkflow, toolsStep.name, recordAt+1, digestAt+1)
+	}
+
+	if digestAt >= 0 {
+		for _, target := range tools {
+			installAt := -1
+
+			for i, line := range script {
+				if strings.Contains(line, target) && strings.Contains(line, "install ") {
+					installAt = i
+
+					break
+				}
+			}
+
+			if installAt >= 0 && digestAt < installAt {
+				t.Errorf("%s's model job step %q assigns tools_sha256 at line %d of its script, before installing %s at line %d: the digest covers what the step installed there (issue #1071, ADR 0040)",
+					auditWorkflow, toolsStep.name, digestAt+1, target, installAt+1)
+			}
+		}
+	}
+
+	hardening := auditStepByName(t, steps, "Stop Docker and remove the runner user's sudo rule")
+
+	wantEnv := fmt.Sprintf("AUDIT_TOOLS_SHA256: ${{ steps.%s.outputs.tools-sha256 }}", stepID)
+	if stepID == "" {
+		wantEnv = "AUDIT_TOOLS_SHA256: ${{ steps.<id>.outputs.tools-sha256 }}"
+	}
+
+	if auditExactTrimmedLine(hardening.lines, wantEnv) < 0 {
+		t.Errorf("%s's model job hardening step holds no %q env line: it reads the tools digest the install step recorded as its step output tools-sha256, as it reads bin-sha256 (issue #1071, ADR 0040)",
+			auditWorkflow, wantEnv)
+	}
+
+	if auditExactTrimmedLine(hardening.lines, "AUDIT_BIN_SHA256: ${{ steps.wrapper.outputs.bin-sha256 }}") < 0 {
+		t.Errorf("%s's model job hardening step holds no %q env line: the bin digest the wrapper step recorded stays pinned beside the tools digest (issue #1071, ADR 0040)",
+			auditWorkflow, "AUDIT_BIN_SHA256: ${{ steps.wrapper.outputs.bin-sha256 }}")
+	}
+
+	hardeningScript := auditStepRunLines(hardening)
+
+	const (
+		toolsLength  = `[ "${#AUDIT_TOOLS_SHA256}" -eq 64 ]`
+		toolsCompare = `[ "${tools_sha256}" = "${AUDIT_TOOLS_SHA256}" ]`
+	)
+
+	lengthAt := auditExactTrimmedLine(hardeningScript, toolsLength)
+	freshAt := auditExactTrimmedLine(hardeningScript, toolsDigest)
+	compareAt := auditExactTrimmedLine(hardeningScript, toolsCompare)
+
+	if lengthAt < 0 {
+		t.Errorf("%s's model job hardening step holds no %q line: the tools digest it reads must be 64 characters long (issue #1071, ADR 0040)", auditWorkflow, toolsLength)
+	}
+
+	if freshAt < 0 {
+		t.Errorf("%s's model job hardening step holds no %q line: it computes a fresh digest of the three /srv/audit/tools binaries to compare (issue #1071, ADR 0040)", auditWorkflow, toolsDigest)
+	}
+
+	if compareAt < 0 {
+		t.Errorf("%s's model job hardening step holds no %q line: it compares the fresh tools digest with the recorded AUDIT_TOOLS_SHA256 (issue #1071, ADR 0040)", auditWorkflow, toolsCompare)
+	}
+
+	sudoRuleAt := -1
+	sudoCheckAt := -1
+
+	for i, line := range hardeningScript {
+		if strings.Contains(line, "/etc/sudoers.d/runner") && strings.Contains(line, "rm ") && sudoRuleAt < 0 {
+			sudoRuleAt = i
+		}
+
+		if strings.Contains(line, "-n /usr/bin/true") && sudoCheckAt < 0 {
+			sudoCheckAt = i
+		}
+	}
+
+	if sudoRuleAt < 0 {
+		t.Errorf("%s's model job hardening step holds no line removing /etc/sudoers.d/runner with rm: the tools digest is compared once the runner user's sudo rule is gone (issue #1071, ADR 0040)", auditWorkflow)
+	}
+
+	if sudoCheckAt < 0 {
+		t.Errorf("%s's model job hardening step holds no sudo -n true refusal: the tools digest is compared once sudo is gone (issue #1071, ADR 0040)", auditWorkflow)
+	}
+
+	for _, check := range []struct {
+		name string
+		at   int
+	}{{"the tools digest length check", lengthAt}, {"the fresh tools digest", freshAt}, {"the tools digest comparison", compareAt}} {
+		if check.at < 0 {
+			continue
+		}
+
+		if sudoRuleAt >= 0 && check.at < sudoRuleAt {
+			t.Errorf("%s's model job hardening step runs %s at line %d of its script, before removing /etc/sudoers.d/runner at line %d: the comparison runs once sudo is gone, as bin-sha256's does (issue #1071, ADR 0040)",
+				auditWorkflow, check.name, check.at+1, sudoRuleAt+1)
+		}
+
+		if sudoCheckAt >= 0 && check.at < sudoCheckAt {
+			t.Errorf("%s's model job hardening step runs %s at line %d of its script, before refusing a still-working sudo at line %d: the comparison runs once sudo is gone, as bin-sha256's does (issue #1071, ADR 0040)",
+				auditWorkflow, check.name, check.at+1, sudoCheckAt+1)
+		}
+	}
+}
+
+// TestScheduledSecurityAuditWorkflowModelJobHashesDigestTools pins issue #1071
+// part 3b: the digest tools the hardening step trusts - /usr/bin/sha256sum and
+// /usr/bin/cut - are hashed in the model job's first step, before any
+// sudo-capable step runs, recorded as the step output digest-tools-sha256, and
+// checked again by the hardening step before it trusts them for the bin and
+// tools digests.
+func TestScheduledSecurityAuditWorkflowModelJobHashesDigestTools(t *testing.T) {
+	t.Parallel()
+
+	steps := auditJobSteps(auditJobLines(t, "model"))
+	if len(steps) == 0 {
+		t.Fatalf("%s's model job holds no steps: the job's first step hashes the digest tools (issue #1071)", auditWorkflow)
+	}
+
+	first := steps[0]
+	firstID := auditStepID(first)
+	firstScript := auditStepRunLines(first)
+
+	const (
+		digestTools = `digest_tools_sha256="$(/usr/bin/sha256sum /usr/bin/sha256sum /usr/bin/cut | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)"`
+		record      = `echo "digest-tools-sha256=${digest_tools_sha256}" >> "${GITHUB_OUTPUT}"`
+	)
+
+	assignAt := auditExactTrimmedLine(firstScript, digestTools)
+	recordAt := auditExactTrimmedLine(firstScript, record)
+
+	if firstID == "" {
+		t.Errorf("%s's model job first step %q has no id:, want the id the hardening step reads digest-tools-sha256 from (issue #1071, ADR 0040)", auditWorkflow, first.name)
+	}
+
+	if assignAt < 0 {
+		t.Errorf("%s's model job first step %q holds no %q line: the first step hashes /usr/bin/sha256sum and /usr/bin/cut before any sudo-capable step runs (issue #1071, ADR 0040)",
+			auditWorkflow, first.name, digestTools)
+	}
+
+	if recordAt < 0 {
+		t.Errorf("%s's model job first step %q holds no %q line: the first step records the digest tools' digest as the step output digest-tools-sha256 (issue #1071, ADR 0040)",
+			auditWorkflow, first.name, record)
+	}
+
+	if assignAt >= 0 && recordAt >= 0 && recordAt < assignAt {
+		t.Errorf("%s's model job first step %q records digest-tools-sha256 at line %d of its script, before assigning digest_tools_sha256 at line %d: the digest is assigned before it is recorded (issue #1071, ADR 0040)",
+			auditWorkflow, first.name, recordAt+1, assignAt+1)
+	}
+
+	var sudoUses []string
+
+	for _, line := range firstScript {
+		sudoUses = append(sudoUses, auditShellCommandUses(line, []string{"sudo", "/usr/bin/sudo"})...)
+	}
+
+	if len(sudoUses) > 0 {
+		t.Errorf("%s's model job first step %q runs sudo (%q): the digest tools are hashed in the first step, before any sudo-capable step runs (issue #1071, ADR 0040)",
+			auditWorkflow, first.name, sudoUses)
+	}
+
+	hardening := auditStepByName(t, steps, "Stop Docker and remove the runner user's sudo rule")
+
+	wantEnv := fmt.Sprintf("AUDIT_DIGEST_TOOLS_SHA256: ${{ steps.%s.outputs.digest-tools-sha256 }}", firstID)
+	if firstID == "" {
+		wantEnv = "AUDIT_DIGEST_TOOLS_SHA256: ${{ steps.<id>.outputs.digest-tools-sha256 }}"
+	}
+
+	if auditExactTrimmedLine(hardening.lines, wantEnv) < 0 {
+		t.Errorf("%s's model job hardening step holds no %q env line: it reads the digest tools' digest the first step recorded (issue #1071, ADR 0040)",
+			auditWorkflow, wantEnv)
+	}
+
+	hardeningScript := auditStepRunLines(hardening)
+
+	const (
+		digestToolsLength  = `[ "${#AUDIT_DIGEST_TOOLS_SHA256}" -eq 64 ]`
+		digestToolsCompare = `[ "${digest_tools_sha256}" = "${AUDIT_DIGEST_TOOLS_SHA256}" ]`
+	)
+
+	lengthAt := auditExactTrimmedLine(hardeningScript, digestToolsLength)
+	freshAt := auditExactTrimmedLine(hardeningScript, digestTools)
+	compareAt := auditExactTrimmedLine(hardeningScript, digestToolsCompare)
+
+	if lengthAt < 0 {
+		t.Errorf("%s's model job hardening step holds no %q line: the digest tools' digest it reads must be 64 characters long (issue #1071, ADR 0040)", auditWorkflow, digestToolsLength)
+	}
+
+	if freshAt < 0 {
+		t.Errorf("%s's model job hardening step holds no %q line: it recomputes the digest of /usr/bin/sha256sum and /usr/bin/cut to compare (issue #1071, ADR 0040)", auditWorkflow, digestTools)
+	}
+
+	if compareAt < 0 {
+		t.Errorf("%s's model job hardening step holds no %q line: it compares the fresh digest tools digest with the recorded AUDIT_DIGEST_TOOLS_SHA256 (issue #1071, ADR 0040)", auditWorkflow, digestToolsCompare)
+	}
+
+	binDigestAt, toolsDigestAt := -1, -1
+
+	for i, line := range hardeningScript {
+		if strings.Contains(line, `bin_sha256="$(/usr/bin/sha256sum /srv/audit/bin/audit-exec`) && binDigestAt < 0 {
+			binDigestAt = i
+		}
+
+		if strings.Contains(line, `tools_sha256="$(/usr/bin/sha256sum /srv/audit/tools/age`) && toolsDigestAt < 0 {
+			toolsDigestAt = i
+		}
+	}
+
+	for _, check := range []struct {
+		name string
+		at   int
+	}{{"the digest tools length check", lengthAt}, {"the fresh digest tools digest", freshAt}, {"the digest tools comparison", compareAt}} {
+		if check.at < 0 {
+			continue
+		}
+
+		for _, trusted := range []struct {
+			name string
+			at   int
+		}{{"the bin digest assignment", binDigestAt}, {"the tools digest assignment", toolsDigestAt}} {
+			if trusted.at >= 0 && check.at > trusted.at {
+				t.Errorf("%s's model job hardening step runs %s at line %d of its script, after %s at line %d: the digest tools are checked again before the hardening step trusts them (issue #1071, ADR 0040)",
+					auditWorkflow, check.name, check.at+1, trusted.name, trusted.at+1)
+			}
+		}
 	}
 }
