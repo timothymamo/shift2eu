@@ -152,6 +152,18 @@ type auditStep struct {
 	// other line, a comment included, is refused (issue #627, round 2's audit
 	// and review), so no spelling a deny list misses settles anything in it.
 	script []string
+	// closed is a step whose shape is closed, not only its script (issue
+	// #1077 part 1): its id: is exactly id, none when id is "", its
+	// timeout-minutes exactly minutes, which it must name, and no blank line
+	// stands in it or right after its last line, so no trailing blank line
+	// follows its pinned run: script. The model job's pre-hardening steps,
+	// its hardening step and the two steps after it that run before the
+	// verify step are closed.
+	closed bool
+	// holdsWrites is a step after the model job's hardening step whose script
+	// is not pinned (issue #1077 part 2): no line of it writes a file the
+	// verify step, the upload action or the runner reads (writeHold).
+	holdsWrites bool
 	// verbatim, when not "", is the step's script as code, pinned verbatim:
 	// its comment lines and blank lines aside, any other line, or any line
 	// changed, missing or added, is refused (round 8 of issue #1016,
@@ -2721,7 +2733,11 @@ var auditJobs = []auditJob{
 				name: auditFetchStep,
 				// The hardening step reads its output digest-tools-sha256 by
 				// this id (issue #1071 part 3b).
-				id:       "fetch",
+				id: "fetch",
+				// Every sudo-capable step's shape is closed (issue #1077
+				// part 1).
+				closed:   true,
+				minutes:  5,
 				env:      []auditRead{auditRootPath, {key: "AUDIT_SHA", value: "${{ github.sha }}"}},
 				envNames: []string{"PATH", "AUDIT_SHA"},
 				runs:     []auditCommand{modelGitInit, modelGitFetch, modelGitCheckout},
@@ -2745,17 +2761,25 @@ var auditJobs = []auditJob{
 			// shape (envShaped, round 4): a variable the environment's commands
 			// read (GOFLAGS, TAR_OPTIONS, PATH, ...) is no step's. Every other
 			// step of the job names its env: exactly too.
-			{name: "Download the Go modules", runs: []auditCommand{modDownload}, envNames: []string{}, envShaped: true, script: modulesScript},
+			{
+				name: "Download the Go modules", closed: true, minutes: 10,
+				runs: []auditCommand{modDownload}, envNames: []string{}, envShaped: true, script: modulesScript,
+			},
 			// The step that reads the Claude Code pin file into its outputs, for
 			// the install step's env: (test/lint, issue #277 round J).
 			{
-				name:     "Read the Claude Code pin",
+				name: "Read the Claude Code pin",
+				// The install step and the model step read its outputs by this
+				// id (issue #1077 part 1: a closed step's id is exact).
+				id:     "claude-code-pin",
+				closed: true, minutes: 5,
 				runs:     []auditCommand{command(`\.github/claude-code\.yaml`, ".github/claude-code.yaml")},
 				envNames: []string{}, envShaped: true,
 				script: claudeCodePinScript,
 			},
 			{
-				name:            "Install the pinned tools",
+				name:   "Install the pinned tools",
+				closed: true, minutes: 20,
 				runs:            []auditCommand{checksumCheck, command(`dpkg -i `, "dpkg -i"), installError},
 				guardsChecksums: true,
 				envNames: []string{
@@ -2767,6 +2791,8 @@ var auditJobs = []auditJob{
 			},
 			{
 				name:      "Load the AppArmor profile for bubblewrap",
+				closed:    true,
+				minutes:   5,
 				runs:      []auditCommand{command(`apparmor_parser -r \.github/security-audit/bwrap\.apparmor`, "apparmor_parser -r .github/security-audit/bwrap.apparmor")},
 				envNames:  []string{},
 				envShaped: true,
@@ -2774,6 +2800,8 @@ var auditJobs = []auditJob{
 			},
 			{
 				name:     "Check the GNU coreutils",
+				closed:   true,
+				minutes:  5,
 				runs:     []auditCommand{command(`GNU coreutils`, "a check for GNU coreutils")},
 				envNames: []string{}, envShaped: true,
 				script: coreutilsScript,
@@ -2783,6 +2811,8 @@ var auditJobs = []auditJob{
 				// The hardening step reads its output bin-sha256 by this id
 				// (issue #1067).
 				id:       "wrapper",
+				closed:   true,
+				minutes:  10,
 				envNames: []string{},
 				runs: []auditCommand{
 					command(`go build -trimpath .*\./ci/auditexec`, "go build -trimpath ./ci/auditexec"),
@@ -2811,6 +2841,7 @@ var auditJobs = []auditJob{
 			},
 			{
 				name: "List the run's artifacts and download the checks' ciphertext", githubToken: true,
+				closed: true, minutes: 5,
 				envNames: []string{"GH_TOKEN"}, envShaped: true,
 				runs: slices.Concat([]auditCommand{artifactsModel, modelArtifactError, artifactFile}, modelDownload),
 				// The model job accepts checks-publish in the listing but never
@@ -2823,6 +2854,8 @@ var auditJobs = []auditJob{
 			},
 			{
 				name:     "Decrypt the checks' results into the audit directory",
+				closed:   true,
+				minutes:  5,
 				env:      []auditRead{{key: "AUDIT_MODEL_PRIVATE_KEY", value: secretValue("AUDIT_MODEL_PRIVATE_KEY")}},
 				envNames: []string{"AUDIT_MODEL_PRIVATE_KEY"},
 				runs: []auditCommand{
@@ -2839,6 +2872,8 @@ var auditJobs = []auditJob{
 			},
 			{
 				name:     "Copy the checkout into the audit directory",
+				closed:   true,
+				minutes:  10,
 				runs:     []auditCommand{command(`/srv/audit/checkout`, "/srv/audit/checkout")},
 				envNames: []string{}, envShaped: true,
 				script: checkoutCopyScript,
@@ -2854,12 +2889,14 @@ var auditJobs = []auditJob{
 			// line, as the record and the verify step's are.
 			{
 				name:     auditImmutableStep,
+				closed:   true,
 				minutes:  5,
 				envNames: []string{},
 				script:   immutableScript,
 			},
 			{
 				name:     "Record the upload action's digests",
+				closed:   true,
 				minutes:  5,
 				envNames: []string{},
 				runs: []auditCommand{
@@ -2876,7 +2913,9 @@ var auditJobs = []auditJob{
 				},
 			},
 			{
-				name: auditHardeningStep,
+				name:    auditHardeningStep,
+				closed:  true,
+				minutes: 5,
 				// The digests the wrapper build step and the fetch step
 				// recorded, each read from no other output, and no other env:
 				// name (issues #1067 and #1071).
@@ -2904,8 +2943,17 @@ var auditJobs = []auditJob{
 				// line before it the pin does not hold.
 				script: hardeningScript,
 			},
+			// The two steps between the hardening step and the verify step run
+			// with no sudo and are not pinned, but a line added there could
+			// still write what the verify step, the upload action or the runner
+			// reads: ${GITHUB_OUTPUT}, ${GITHUB_ENV}, ${GITHUB_PATH}, the user's
+			// config, the action's tree, /srv/audit's records. Each holds its
+			// writes (holdsWrites, issue #1077 part 2) and its shape is closed.
 			{
-				name: "Run the audit in Claude Code's sandbox",
+				name:        "Run the audit in Claude Code's sandbox",
+				closed:      true,
+				minutes:     90,
+				holdsWrites: true,
 				env: []auditRead{
 					{key: "CLAUDE_CODE_OAUTH_TOKEN", value: secretValue("CLAUDE_CODE_OAUTH_TOKEN")},
 					{key: "CLAUDE_CODE_PIN_INTEGRITY", value: "${{ steps.claude-code-pin.outputs.integrity }}"},
@@ -2921,9 +2969,12 @@ var auditJobs = []auditJob{
 				refuses: immutableUndone,
 			},
 			{
-				name:     "Encrypt the audit's result to the publish key",
-				env:      []auditRead{auditRootPath, {key: "AUDIT_PUBLISH_PUBLIC_KEY", value: varValue("AUDIT_PUBLISH_PUBLIC_KEY")}},
-				envNames: []string{"PATH", "AUDIT_PUBLISH_PUBLIC_KEY"},
+				name:        "Encrypt the audit's result to the publish key",
+				closed:      true,
+				minutes:     5,
+				holdsWrites: true,
+				env:         []auditRead{auditRootPath, {key: "AUDIT_PUBLISH_PUBLIC_KEY", value: varValue("AUDIT_PUBLISH_PUBLIC_KEY")}},
+				envNames:    []string{"PATH", "AUDIT_PUBLISH_PUBLIC_KEY"},
 				runs: []auditCommand{
 					command(`(?m)^[ \t]*/srv/audit/tools/age --encrypt --recipient "\$\{AUDIT_PUBLISH_PUBLIC_KEY\}" --output "\$\{RUNNER_TEMP\}/model-result\.age" "\$\{RUNNER_TEMP\}/result\.json"`,
 						`/srv/audit/tools/age --encrypt --recipient "${AUDIT_PUBLISH_PUBLIC_KEY}" --output "${RUNNER_TEMP}/model-result.age" "${RUNNER_TEMP}/result.json", the root-owned age and the launcher's checked bytes`),
@@ -5412,6 +5463,8 @@ func (a *auditReader) permissions(e yamlread.Entry, path string, want []string) 
 type auditParsedStep struct {
 	name string
 	num  int
+	// last is the line number of the step's last content line.
+	last int
 	keys map[string]yamlread.Entry
 }
 
@@ -5450,7 +5503,12 @@ func (a *auditReader) steps(e yamlread.Entry, path string, spec auditJob) []audi
 			name = value
 		}
 
-		parsed = append(parsed, auditParsedStep{name: name, num: it.Num, keys: keys})
+		last := it.Num
+		if n := len(it.Lines); n > 0 {
+			last = it.Lines[n-1].Num
+		}
+
+		parsed = append(parsed, auditParsedStep{name: name, num: it.Num, last: last, keys: keys})
 	}
 
 	a.stepOrder(path, parsed, spec)
@@ -5586,9 +5644,16 @@ func (a *auditReader) step(s auditParsedStep, path string, want *auditStep, down
 		a.r.fail("%s holds %s, want exactly one of uses: and run:", path, map[bool]string{true: "both uses: and run:", false: "neither uses: nor run:"}[hasUses])
 	}
 
+	// with: gives an action its inputs; on a run: step it sets nothing GitHub
+	// reads, so it is no shape a step takes (issue #1077 part 1).
+	if w, ok := s.keys["with"]; ok && hasRun {
+		a.r.fail("line %d: %s holds with: on a run: step, which gives no action an input: want no with: on a run: step (ADR 0040, issue #1077)", w.Num, path)
+	}
+
 	env := a.env(s, path)
 
 	a.stepID(s, path, want)
+	a.closedShape(s, path, want, minutes)
 	a.condition(s, path, want)
 	a.continueOnError(s, path, want)
 
@@ -5606,6 +5671,31 @@ func (a *auditReader) step(s auditParsedStep, path string, want *auditStep, down
 
 	if hasRun {
 		a.run(run, path, want, env, downloaded, minutes)
+	}
+}
+
+// closedShape holds a closed step (auditStep.closed, issue #1077 part 1) to
+// its shape: an id: only where its spec names one, which stepID holds
+// exactly, a timeout-minutes, which step holds to its spec's exactly, and no
+// blank line in it or right after its last line, which would add a trailing
+// blank line to its pinned run: script that the script's reader drops.
+func (a *auditReader) closedShape(s auditParsedStep, path string, want *auditStep, minutes int) {
+	if want == nil || !want.closed {
+		return
+	}
+
+	if e, ok := s.keys["id"]; ok && want.id == "" {
+		a.r.fail("line %d: %s holds an id:, want none: its shape is closed, and no step reads its outputs (ADR 0040, issue #1077)", e.Num, path)
+	}
+
+	if want.minutes == 0 || minutes == 0 {
+		a.r.fail("%s: timeout-minutes is %d, want exactly %d: its shape is closed (ADR 0040, issue #1077)", path, minutes, want.minutes)
+	}
+
+	for i := s.num; i <= s.last && i < len(a.r.raw); i++ {
+		if strings.TrimSpace(a.r.raw[i]) == "" {
+			a.r.fail("line %d: %s holds a blank line, want none in it or right after it: its shape is closed, and a trailing blank line its run: script's reader drops is still no line of its pin (ADR 0040, issue #1077)", i+1, path)
+		}
 	}
 }
 
@@ -6189,6 +6279,10 @@ func (a *auditReader) run(e yamlread.Entry, path string, want *auditStep, env []
 
 	if want.script != nil {
 		a.pinnedScript(e.Num+1, path, lines, want.script)
+	}
+
+	if want.holdsWrites {
+		a.writeHold(e.Num+1, path, lines)
 	}
 
 	if want.name == toolsEncryptStep {

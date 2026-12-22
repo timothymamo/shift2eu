@@ -329,8 +329,8 @@ func (s *commandScan) commands(term byte) {
 
 			state, depth = operatorState(tok.text, state, depth)
 		case tokWord:
-			if testing && state == inArgs && auditQuoteRemover.Replace(tok.text) == "-v" {
-				s.refuse(tok, "tests with %q, which evaluates an array subscript as arithmetic, whose array subscripts run commands, so not on the allow list of the model job's sudo-capable steps", "-v")
+			if testing && state == inArgs {
+				s.testWord(tok, "")
 			}
 
 			if cmd != nil && state == inArgs {
@@ -401,13 +401,11 @@ func (s *commandScan) word(tok shellToken, state int) int {
 			return inArgs
 		}
 
-		if slices.Contains(auditArithmeticTests, w) {
+		if slices.Contains(auditArithmeticTests, auditQuoteRemover.Replace(w)) {
 			s.refuse(tok, "compares with %q in [[ ]], which evaluates its operands as arithmetic, whose array subscripts run commands, so not on the allow list of the model job's sudo-capable steps", w)
 		}
 
-		if w == "-v" {
-			s.refuse(tok, "tests with %q in [[ ]], which evaluates an array subscript as arithmetic, whose array subscripts run commands, so not on the allow list of the model job's sudo-capable steps", w)
-		}
+		s.testWord(tok, " in [[ ]]")
 
 		return inTest
 	case inCaseHead:
@@ -464,6 +462,23 @@ func (s *commandScan) word(tok shellToken, state int) int {
 	}
 
 	return inArgs
+}
+
+// testWord refuses a word of test, [ or [[ ]] (where says which) that is -v
+// however it is quoted or escaped, and one with ANSI-C ($'...') or locale
+// ($"...") quoting, whose escapes (\055v, \x2dv) can spell -v in ways no
+// quote removal reads: no test word of the model job's steps needs either
+// (issue #1077 part 5).
+func (s *commandScan) testWord(tok shellToken, where string) {
+	if strings.Contains(tok.text, "$'") || strings.Contains(tok.text, `$"`) {
+		s.refuse(tok, "tests with %q%s, an ANSI-C or locale quoted word whose escapes could spell -v, which evaluates an array subscript as arithmetic, so not on the allow list of the model job's sudo-capable steps", tok.text, where)
+
+		return
+	}
+
+	if auditQuoteRemover.Replace(tok.text) == "-v" {
+		s.refuse(tok, "tests with %q%s, which evaluates an array subscript as arithmetic, whose array subscripts run commands, so not on the allow list of the model job's sudo-capable steps", "-v", where)
+	}
 }
 
 // auditSudoLineList names each sudo line on the allow list with its step.
