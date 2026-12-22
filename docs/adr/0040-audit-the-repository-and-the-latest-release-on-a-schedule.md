@@ -7287,7 +7287,7 @@ shipped workflow's Go record, the tools digest and the digest tools' hash, and
 `TestScheduledSecurityAuditWorkflowModelJobUsesAbsoluteCommands` its absolute commands. This amendment
 closes the follow-ups (a) and (b) of the amendment of issue #1067.
 
-## Amendment: the model job's closed step shape, the write hold after hardening, and `bash -p` deferred (issue #1077, 2026-12-22)
+## Amendment: the model job's closed step shape, the write hold after hardening, and the privileged shell (issue #1077, 2026-12-22)
 
 *Problem.* The issue lists PR #1072's follow-ups (issue #1071). The line-by-line pins covered the
 `run:` scripts of the twelve pre-hardening steps and the hardening step, but not the rest of each
@@ -7341,27 +7341,36 @@ silently, on `readFalsePositives` running first.
   test word with ANSI-C (`$'...'`) or locale (`$"..."`) quoting is refused outright, because its
   escapes (`$'\055v'`) can spell `-v` in ways no quote removal reads. The coreutils step's
   `${version%%$'\n'*}` is no test word and stays.
-- **`bash -p` deferred (part 4).** Running the thirteen sudo-capable steps under
-  `shell: bash --noprofile --norc -p -eo pipefail {0}` works on the runner:
-  - it is GitHub's own bash command line plus privileged mode;
-  - bash then reads no `BASH_ENV` or `ENV` file, imports no function from the environment, and ignores
-    `SHELLOPTS`, `BASHOPTS`, `CDPATH` and `GLOBIGNORE` there, whatever the user ids;
-  - `-e` and `-o pipefail` stay.
-
-  It is not taken in this change. Existing tests anchor on the whole text of three of the thirteen
-  steps, so no `shell:` line fits them without changing those tests: Download the Go modules from its
-  name to the next step's, and the immutable and hardening steps from their name through their script,
-  with lines appended at their tail. The new test also read the checks job's same-named Download the
-  Go modules step. Its function, `TestModelJobSudoCapableStepsRunUnderAPrivilegedShell`, is dropped
-  alone, as the issue allows.
-  - What stands without it: no model-job step can set `BASH_ENV`, `ENV`, `SHELLOPTS` or `BASHOPTS`,
-    because every step's `env:` names are closed (issue #1071). So `-p` would be defence in depth only.
-  - The recommendation is a follow-up in which a tester round carries a `shell:` line in those anchors
-    and scopes the test to the model job. The step schema then admits `shell:` on exactly these steps.
+- **The privileged shell (part 4).** The thirteen sudo-capable steps of the model job, the twelve
+  before the hardening step and the hardening step itself, each carry
+  `shell: bash --noprofile --norc -p -eo pipefail {0}`, exactly, directly after their `- name:` line.
+  - The spelling is the command line GitHub gives `shell: bash` with privileged mode (`-p`) added.
+    `-p` is added, not substituted: `bash -p {0}` would drop `-e` and `-o pipefail`, so a script would
+    run without them until its own `set -euo pipefail`. `--noprofile --norc` are kept because they are
+    GitHub's own and cost nothing in a non-interactive shell. Without a `shell:` the steps ran
+    `bash -e {0}`; every one of their pinned scripts sets `-euo pipefail` on its first line, so the
+    added `pipefail` changes no step's outcome.
+  - In privileged mode bash reads no `BASH_ENV` or `ENV` file, imports no function from the
+    environment, and ignores `SHELLOPTS`, `BASHOPTS`, `CDPATH` and `GLOBIGNORE` there. When the real
+    and effective ids are equal, as on the runner, `-p` has no other effect. None of the thirteen
+    scripts sources a file, starts another bash, uses `shopt` or `cd`, or calls a function it does not
+    define, so none depends on what `-p` turns off. The runner starts the named `bash` itself, as it
+    does the default one, so the record and verify steps' walk from `$PPID` to the `Runner.Worker`
+    that executes them is unchanged.
+  - It is defence in depth only. No model-job step can set `BASH_ENV`, `ENV`, `SHELLOPTS` or
+    `BASHOPTS`, because every step's `env:` names are closed (issue #1071), and the job's `env:` names
+    none. `-p` still keeps a start-up file or an exported function, should either ever reach the
+    environment, from running while sudo still works.
+  - The check admits the `shell` key on the model job's steps alone (`auditJob.privilegedShells`).
+    It requires the exact value on each step whose spec is `privilegedShell` and refuses any `shell:`
+    on the model job's other steps, the model and encrypt steps included. Every other job's step holds
+    no `shell:`, as before. `TestModelJobSudoCapableStepsRunUnderAPrivilegedShell` reads the model job
+    alone, so the checks job's same-named Download the Go modules step is not counted.
 - **The order the previous report is read in (part 6).** `TestParsePreviousReportReadsFalsePositivesBeforeSuppressed`
   holds it, and a comment at the call site in `ci/auditpublish/internal/publish/previous.go` names the
   dependency.
 
-*Where it is held.* `test/architecture/internal/check/auditworkflow.go` (`closed`, `holdsWrites`, `closedShape`),
+*Where it is held.* `test/architecture/internal/check/auditworkflow.go` (`closed`, `holdsWrites`, `closedShape`,
+`privilegedShell`),
 `auditwritehold.go`, `auditmodelargs.go` (`curlClusterTakesValue`) and `auditmodelcommands.go`
 (`testWord`), each with the tests of issue #1077.

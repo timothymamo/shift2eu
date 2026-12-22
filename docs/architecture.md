@@ -284,7 +284,9 @@ Arrows are imports. They point inwards only:
   pinned line holds a version or a digest, which reach the steps through `env:`, so a Renovate bump
   touches no pin; their shape is closed too, issue #1077: an exact `timeout-minutes`, an `id:` only
   where a later step reads its outputs, no blank line in or right after a step, and no `with:` on a run
-  step); the model and encrypt steps after the hardening step, not pinned, hold their writes (no
+  step; each runs under `shell: bash --noprofile --norc -p -eo pipefail {0}`, privileged mode, so no
+  `BASH_ENV` or `ENV` file and no imported function runs while sudo still works, and no other step of
+  the workflow names a `shell:`); the model and encrypt steps after the hardening step, not pinned, hold their writes (no
   redirection but to `/dev/null`, no `tee`, `cp` or other writing command, no `GITHUB_OUTPUT`,
   `GITHUB_ENV`, `GITHUB_PATH`, home, `.config/`, `_actions` or `/srv/audit` record named, issue #1077);
   every model-job step's `env:` names are closed to
