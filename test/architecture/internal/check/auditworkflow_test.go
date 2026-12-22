@@ -290,7 +290,7 @@ const auditWorkflowFixture = "testdata/auditworkflow/valid.yml"
 // so no start-up file runs while sudo still works. The line sits directly after
 // the step's - name: line, before id:, timeout-minutes:, env: and run:.
 const (
-	auditPrivilegedShell     = "bash --noprofile --norc -p -eo pipefail {0}"
+	auditPrivilegedShell     = "/usr/bin/bash --noprofile --norc -p -eo pipefail {0}"
 	auditPrivilegedShellLine = "        shell: " + auditPrivilegedShell + "\n"
 )
 
@@ -8489,12 +8489,10 @@ func auditRequireNoWordOf(t *testing.T, messages, want, wantNot []string, what s
 	}
 }
 
-// auditFreshNewMessages returns the messages got draws that accepted does not, compared without their line
-// numbers, and fails when got draws none: the comparison auditRequireNewRefusal and
-// auditRequireNewRefusalOf share, with the sentence each of them names the case in.
-func auditFreshNewMessages(tb testing.TB, accepted, got, wantAny []string, what string) []string {
-	tb.Helper()
-
+// auditFreshMessages returns the messages got draws that accepted does not,
+// compared without their line numbers: the fresh difference shared by the
+// helpers and by cases that assert what a fresh refusal must not say.
+func auditFreshMessages(accepted, got []string) []string {
 	seen := make(map[string]bool, len(accepted))
 
 	for _, m := range accepted {
@@ -8508,6 +8506,17 @@ func auditFreshNewMessages(tb testing.TB, accepted, got, wantAny []string, what 
 			fresh = append(fresh, m)
 		}
 	}
+
+	return fresh
+}
+
+// auditFreshNewMessages returns the messages got draws that accepted does not, compared without their line
+// numbers, and fails when got draws none: the comparison auditRequireNewRefusal and
+// auditRequireNewRefusalOf share, with the sentence each of them names the case in.
+func auditFreshNewMessages(tb testing.TB, accepted, got, wantAny []string, what string) []string {
+	tb.Helper()
+
+	fresh := auditFreshMessages(accepted, got)
 
 	if len(fresh) == 0 {
 		tb.Fatalf("AuditWorkflow() draws no message the accepted shape does not, want one naming %v: %s is no shape the audit's workflow takes (ADR 0040, issue #836)", wantAny, what)
@@ -9004,16 +9013,19 @@ func TestAuditWorkflowRefusesBackgroundLaunchesInTheModelJob(t *testing.T) {
 		name string
 		old  string
 		new  string
+		step string
 	}{
 		{
 			name: "a launch in a model job step after the hardening step",
 			old:  encryptAge,
 			new:  encryptAge + "          sleep 1 &\n",
+			step: "Encrypt the audit's result to the publish key",
 		},
 		{
 			name: "pure arithmetic with a bitwise and in a model job step after the hardening step",
 			old:  encryptAge,
 			new:  encryptAge + "          x=$(( 1 & 2 ))\n",
+			step: "Encrypt the audit's result to the publish key",
 		},
 		{
 			name: "a launch in a step of another job",
@@ -9027,8 +9039,24 @@ func TestAuditWorkflowRefusesBackgroundLaunchesInTheModelJob(t *testing.T) {
 			t.Parallel()
 
 			doc := mutate(t, acceptedWorkflow, tc.old, tc.new)
+			got := check.AuditWorkflow([]byte(doc))
 
-			requireNoNew(t, doc, tc.name)
+			if tc.step == "" {
+				requireNoNew(t, doc, tc.name)
+
+				return
+			}
+
+			// The added line is now refused by its step's pinned script; the
+			// background rule stays the second layer and must not name a
+			// background launch on that fresh refusal.
+			auditRequireNewRefusal(t, accepted, got, []string{tc.step}, tc.name)
+
+			for _, m := range auditFreshMessages(accepted, got) {
+				if strings.Contains(m, "background") {
+					t.Errorf("AuditWorkflow() = %q, want no fresh refusal naming a background launch for %s: the pinned script refuses the added line (issue #1077 part 2)", m, tc.name)
+				}
+			}
 		})
 	}
 }
@@ -9200,6 +9228,14 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 		{name: "[[ ]] -v with split quotes", lines: []string{`[[ -""v a[0] ]]`}},
 		{name: "[[ ]] -v with the whole option quoted", lines: []string{`[[ "-v" a[0] ]]`}},
 		{name: "[[ ]] -v with an ANSI-C-quoted option", lines: []string{`[[ $'-v' a[0] ]]`}},
+		{name: "test -v hidden in an unquoted brace list", lines: []string{`test {-v,'a[$(id)]'}`}},
+		{name: "test -v hidden in a default expansion", lines: []string{`test "${u:--v}" 'a[$(id)]'`}},
+		{name: "test -v from a variable assigned a word starting with -", lines: []string{`x=-v; test "$x" 'a[0]'`}},
+		{name: "test -v from a variable expansion inside the option", lines: []string{`x=v; test -$x 'a[0]'`}},
+		{name: "[ -v hidden in an unquoted brace list", lines: []string{`[ {-v,'a[$(id)]'} ]`}},
+		{name: "[[ ]] -v hidden in a default expansion", lines: []string{`[[ "${u:--v}" a[0] ]]`}},
+		{name: "[ -v from a variable assigned a word starting with -", lines: []string{`x=-v; [ "$x" 'a[0]' ]`}},
+		{name: "[[ ]] -v from a variable expansion inside the option", lines: []string{`x=v; [[ -$x a[0] ]]`}},
 		{name: "let", lines: []string{"let v"}},
 		{name: "an old-style arithmetic expansion", lines: []string{`echo $[v]`}},
 		{name: "an arithmetic command", lines: []string{"((v))"}},
@@ -9448,6 +9484,7 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 		{name: "echo", lines: []string{`echo "finished"`}},
 		{name: "printf", lines: []string{`printf 'version=%s\n' "${version#version: }"`}},
 		{name: "a test command", lines: []string{`[ -z "${version}" ] || [ -z "${integrity}" ]`}},
+		{name: "a test word comparing expansions", lines: []string{`[ "${owners}" != "${want}" ]`}},
 		{name: "an if block", lines: []string{`if [ -z "${version}" ]; then`, `echo "no version"`, `fi`}},
 		{name: "an assignment with a command substitution", lines: []string{`version="$(/usr/bin/grep -E '^version: [0-9]+\.[0-9]+\.[0-9]+$' "${pin}" || true)"`}},
 		{name: "a 2>&1 redirection", lines: []string{`echo ok 2>&1`}},
@@ -9555,16 +9592,19 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 		name string
 		old  string
 		new  string
+		step string
 	}{
 		{
 			name: "an unlisted command in a model job step after the hardening step",
 			old:  encryptAge,
 			new:  encryptAge + "          python3 -c x\n",
+			step: "Encrypt the audit's result to the publish key",
 		},
 		{
 			name: "pure arithmetic with a bitwise and in a model job step after the hardening step",
 			old:  encryptAge,
 			new:  encryptAge + "          x=$(( 1 & 2 ))\n",
+			step: "Encrypt the audit's result to the publish key",
 		},
 		{
 			name: "an unlisted command in a step of another job",
@@ -9578,8 +9618,24 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 			t.Parallel()
 
 			doc := mutate(t, acceptedWorkflow, tc.old, tc.new)
+			got := check.AuditWorkflow([]byte(doc))
 
-			requireNoNew(t, doc, tc.name)
+			if tc.step == "" {
+				requireNoNew(t, doc, tc.name)
+
+				return
+			}
+
+			// The added line is now refused by its step's pinned script; the
+			// allow list stays the second layer and must not name it on that
+			// fresh refusal.
+			auditRequireNewRefusal(t, accepted, got, []string{tc.step}, tc.name)
+
+			for _, m := range auditFreshMessages(accepted, got) {
+				if strings.Contains(m, "allow list") {
+					t.Errorf("AuditWorkflow() = %q, want no fresh refusal naming the allow list for %s: the pinned script refuses the added line (issue #1077 part 2)", m, tc.name)
+				}
+			}
 		})
 	}
 }
@@ -9895,11 +9951,12 @@ func TestAuditWorkflowPinsTheRemainingModelJobSteps(t *testing.T) {
 }
 
 // TestAuditWorkflowClosesThePinnedModelJobStepsShape pins issue #1077 part 1:
-// the twelve pre-hardening model job steps and the hardening step have their
-// shape closed, not only their run: scripts. An added id: key, a with: on a
-// run step, a changed timeout-minutes still within the allowed range, and a
-// trailing blank line at the end of a pinned run: script are each refused, and
-// the unmutated workflow still draws no message.
+// the twelve pre-hardening model job steps, the hardening step and the model
+// job's remaining closed-shape steps have their shape closed, not only their
+// run: scripts. An added id: key, a with: on a run step, a changed
+// timeout-minutes still within the allowed range, and a trailing blank line at
+// the end of a pinned run: script are each refused, and the unmutated workflow
+// still draws no message.
 func TestAuditWorkflowClosesThePinnedModelJobStepsShape(t *testing.T) {
 	t.Parallel()
 
@@ -9927,6 +9984,9 @@ func TestAuditWorkflowClosesThePinnedModelJobStepsShape(t *testing.T) {
 		{name: "Make the upload action's tree and the runner's node immutable"},
 		{name: "Record the upload action's digests"},
 		{name: "Stop Docker and remove the runner user's sudo rule"},
+		{name: "Run the audit in Claude Code's sandbox"},
+		{name: "Encrypt the audit's result to the publish key"},
+		{name: "Verify the upload action's digests"},
 	}
 
 	mutations := []struct {
@@ -10026,13 +10086,170 @@ func TestAuditWorkflowClosesThePinnedModelJobStepsShape(t *testing.T) {
 	}
 }
 
+// TestAuditWorkflowClosesThePinnedPublishToolOutputsStepShape pins issue #1077
+// part 1 for the publish job's pinned tool outputs decrypt step: its shape is
+// closed too, so an added id: key, a with: on its run step, a changed
+// timeout-minutes still within range, and a trailing blank line are each
+// refused.
+func TestAuditWorkflowClosesThePinnedPublishToolOutputsStepShape(t *testing.T) {
+	t.Parallel()
+
+	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+	accepted := check.AuditWorkflow([]byte(acceptedWorkflow))
+
+	const step = "Decrypt the tool outputs"
+
+	editPublishStep := func(t *testing.T, doc string, edit func([]string, int, int) []string) string {
+		t.Helper()
+
+		lines := strings.Split(doc, "\n")
+		publish := slices.Index(lines, "  publish:")
+		if publish < 0 {
+			t.Fatalf("the workflow holds no publish job, want the publish job's step %q", step)
+		}
+
+		head := "      - name: " + step
+		start := -1
+
+		for i := publish + 1; i < len(lines); i++ {
+			if lines[i] == head {
+				if start >= 0 {
+					t.Fatalf("the publish job holds the step %q more than once, want exactly once", step)
+				}
+
+				start = i
+			}
+		}
+
+		if start < 0 {
+			t.Fatalf("the publish job holds no step %q, want the step's block", step)
+		}
+
+		end := len(lines)
+		for i := start + 1; i < len(lines); i++ {
+			if strings.HasPrefix(lines[i], "      - name: ") {
+				end = i
+
+				break
+			}
+		}
+
+		return strings.Join(edit(lines, start, end), "\n")
+	}
+
+	mutations := []struct {
+		name string
+		run  func(t *testing.T, doc string) string
+	}{
+		{
+			name: "an added id: key",
+			run: func(t *testing.T, doc string) string {
+				t.Helper()
+
+				return editPublishStep(t, doc, func(lines []string, start, _ int) []string {
+					return auditInsertLines(lines, start+1, "        id: added")
+				})
+			},
+		},
+		{
+			name: "a with: on the run step",
+			run: func(t *testing.T, doc string) string {
+				t.Helper()
+
+				return editPublishStep(t, doc, func(lines []string, start, end int) []string {
+					for i := start + 1; i < end; i++ {
+						if strings.HasPrefix(strings.TrimSpace(lines[i]), "timeout-minutes:") {
+							return auditInsertLines(lines, i+1, "        with:", "          value: x")
+						}
+					}
+
+					t.Fatalf("the step %q holds no timeout-minutes line, want one to place the with: after", step)
+
+					return nil
+				})
+			},
+		},
+		{
+			name: "a changed timeout-minutes within range",
+			run: func(t *testing.T, doc string) string {
+				t.Helper()
+
+				return editPublishStep(t, doc, func(lines []string, start, end int) []string {
+					for i := start + 1; i < end; i++ {
+						trimmed := strings.TrimSpace(lines[i])
+						rest, ok := strings.CutPrefix(trimmed, "timeout-minutes:")
+						if !ok {
+							continue
+						}
+
+						n, err := strconv.Atoi(strings.TrimSpace(rest))
+						if err != nil {
+							t.Fatalf("the step %q holds timeout-minutes %q, want a whole number", step, rest)
+						}
+
+						out := slices.Clone(lines)
+						out[i] = "        timeout-minutes: " + strconv.Itoa(n+1)
+
+						return out
+					}
+
+					t.Fatalf("the step %q holds no timeout-minutes line, want one to change", step)
+
+					return nil
+				})
+			},
+		},
+		{
+			name: "a trailing blank line at the end of the run: script",
+			run: func(t *testing.T, doc string) string {
+				t.Helper()
+
+				return editPublishStep(t, doc, func(lines []string, start, end int) []string {
+					last := auditLastCodeLine(lines, start, end)
+
+					return auditInsertLines(lines, last+1, "")
+				})
+			},
+		},
+	}
+
+	for _, mutation := range mutations {
+		t.Run(step+": "+mutation.name, func(t *testing.T) {
+			t.Parallel()
+
+			doc := mutation.run(t, acceptedWorkflow)
+
+			auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(doc)), []string{step},
+				"the publish job step "+step+" with "+mutation.name)
+		})
+	}
+}
+
+// TestAuditWorkflowRefusesWithOnARunStepOfAnotherJob pins that a with: on a
+// run: step is refused in every job, not only the model job's closed steps
+// (issue #1077 part 1).
+func TestAuditWorkflowRefusesWithOnARunStepOfAnotherJob(t *testing.T) {
+	t.Parallel()
+
+	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+	accepted := check.AuditWorkflow([]byte(acceptedWorkflow))
+
+	const head = "      - name: Record the audited commit and the latest release tag\n        timeout-minutes: 5\n"
+
+	doc := mutate(t, acceptedWorkflow, head, head+"        with:\n          value: x\n")
+
+	auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(doc)), []string{"with: on a run: step"},
+		"a with: on a run step of the checks job")
+}
+
 // TestAuditWorkflowRequiresThePrivilegedShellOnTheModelJobsSudoCapableSteps
 // pins issue #1077 part 4: the twelve pre-hardening model job steps and the
-// hardening step each carry exactly `shell: bash --noprofile --norc -p -eo
+// hardening step each carry exactly `/usr/bin/bash --noprofile --norc -p -eo
 // pipefail {0}`, directly after their name: line, and the model job's other
-// steps carry none. A sudo-capable step whose shell: is missing, is
-// `bash {0}`, is `bash -p {0}` (which drops -e and -o pipefail), or is doubled
-// is refused; so is a shell: on the model or encrypt step after hardening.
+// steps carry none. A sudo-capable step whose shell: is missing, is the
+// PATH-resolved `bash --noprofile --norc -p -eo pipefail {0}`, is `bash {0}`,
+// is `bash -p {0}` (which drops -e and -o pipefail), or is doubled is refused;
+// so is a shell: on the model or encrypt step after hardening.
 func TestAuditWorkflowRequiresThePrivilegedShellOnTheModelJobsSudoCapableSteps(t *testing.T) {
 	t.Parallel()
 
@@ -10103,6 +10320,7 @@ func TestAuditWorkflowRequiresThePrivilegedShellOnTheModelJobsSudoCapableSteps(t
 		})
 
 		for _, bad := range []struct{ name, value string }{
+			{name: "the PATH-resolved bash", value: "bash --noprofile --norc -p -eo pipefail {0}"},
 			{name: "bash {0}", value: "bash {0}"},
 			{name: "bash -p {0} dropping -e and pipefail", value: "bash -p {0}"},
 		} {
@@ -10294,6 +10512,173 @@ func TestAuditWorkflowHoldsTheModelJobStepsAfterHardening(t *testing.T) {
 
 			auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(doc)), []string{tc.want, tc.step},
 				"the "+tc.step+" step with "+tc.line)
+		})
+	}
+
+	// Every bypass a review and audit of issue #1077's part 2 found in the
+	// deny list: a line split by a trailing \ continuation, ANSI-C quoting
+	// hiding a redirect, a #-led line inside an open double quote whose $( )
+	// runs, writers outside the list, a command word built at run time, the
+	// literal runner home and ~runner paths, the runner file-commands path and
+	// a ../ traversal out of /srv/audit/tools. Each step is now pinned line by
+	// line, so each added line must draw a fresh refusal naming the step or
+	// the added line (ADR 0040, issue #1077).
+	bypasses := []struct {
+		name  string
+		lines []string
+		want  string
+	}{
+		{name: "a trailing continuation joining tee", lines: []string{`te\`, `e /home/runner/.bashrc`}},
+		{name: "a trailing continuation joining GITHUB_OUTPUT", lines: []string{`node -e x "${GITHUB_OU\`, `TPUT}"`}},
+		{name: "a trailing continuation joining /srv/audit/actions.list", lines: []string{`node -e x /srv/au\`, `dit/actions.list`}},
+		{name: "ANSI-C quoting hiding a redirect", lines: []string{`echo x $'a\'b' > /home/runner/.bashrc`}},
+		{name: "a #-led line inside an open double quote", lines: []string{`x="`, `# $(echo x > "${HOME}/.config/go/env")`, ` "`}},
+		{name: "age --output writing a user file", lines: []string{`age --output /home/runner/.bashrc x`}},
+		{name: "curl -o writing a user file", lines: []string{`curl -o "${HOME}/.curlrc" https://example.com`}},
+		{name: "tar -x writing files", lines: []string{`tar -x`}},
+		{name: "awk redirecting output", lines: []string{`awk '{print > f}'`}},
+		{name: "gh run download -D writing a directory", lines: []string{`gh run download -D /home/runner/artifact`}},
+		{name: "python3 writing a file", lines: []string{`python3 -c x`}},
+		{name: "perl writing a file", lines: []string{`perl -e x`}},
+		{name: "node writing a file", lines: []string{`node -e x`}},
+		{name: "a run-time command word", lines: []string{`"$(printf c)p" a b`}},
+		{name: "a literal path under /home/runner", lines: []string{`node -e x /home/runner/.bashrc`}},
+		{name: "a ~runner path", lines: []string{`node -e x ~runner/.bashrc`}},
+		{name: "the runner file commands path", lines: []string{`node -e x "${RUNNER_TEMP}/_runner_file_commands/set_env_*"`}, want: "_runner_file_commands"},
+		{name: "a path traversal out of the tools directory", lines: []string{`node -e x /srv/audit/tools/../actions.list`}},
+	}
+
+	for _, step := range []string{modelStep, encryptStep} {
+		for _, tc := range bypasses {
+			t.Run(step+": "+tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				doc := auditEditModelStep(t, acceptedWorkflow, step, func(lines []string, start, end int) []string {
+					last := auditLastCodeLine(lines, start, end)
+					added := make([]string, len(tc.lines))
+
+					for i, line := range tc.lines {
+						added[i] = "          " + line
+					}
+
+					return auditInsertLines(lines, last+1, added...)
+				})
+
+				wantAny := []string{step}
+				if tc.want != "" {
+					wantAny = append(wantAny, tc.want)
+				}
+
+				for _, line := range tc.lines {
+					if trimmed := strings.TrimSpace(line); trimmed != "" {
+						wantAny = append(wantAny, trimmed)
+					}
+				}
+
+				auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(doc)), wantAny,
+					"the "+step+" step with "+strings.Join(tc.lines, " / "))
+			})
+		}
+	}
+}
+
+// TestAuditWorkflowPinsTheModelJobStepsAfterHardening pins issue #1077's
+// decision to hold the two steps after the hardening step - the model step and
+// the encrypt step - line by line as the pre-hardening steps are: a harmless
+// added line, a removed line, a changed line and a trailing blank line are
+// each refused by the pin naming the step.
+func TestAuditWorkflowPinsTheModelJobStepsAfterHardening(t *testing.T) {
+	t.Parallel()
+
+	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+	accepted := check.AuditWorkflow([]byte(acceptedWorkflow))
+
+	steps := []struct {
+		name    string
+		removed string
+		oldLine string
+		newLine string
+	}{
+		{
+			name:    "Run the audit in Claude Code's sandbox",
+			removed: `export SHIFT2EU_AUDIT_CANARY`,
+			oldLine: `export SHIFT2EU_AUDIT_CANARY`,
+			newLine: `export SHIFT2EU_AUDIT_CANARY=1`,
+		},
+		{
+			name:    "Encrypt the audit's result to the publish key",
+			removed: `set -euo pipefail`,
+			oldLine: `/srv/audit/tools/age --encrypt --recipient "${AUDIT_PUBLISH_PUBLIC_KEY}" --output "${RUNNER_TEMP}/model-result.age" "${RUNNER_TEMP}/result.json"`,
+			newLine: `/srv/audit/tools/age --encrypt --recipient "${AUDIT_PUBLISH_PUBLIC_KEY}" --output "${RUNNER_TEMP}/result.age" "${RUNNER_TEMP}/result.json"`,
+		},
+	}
+
+	for _, step := range steps {
+		t.Run(step.name+": an added harmless line", func(t *testing.T) {
+			t.Parallel()
+
+			doc := auditEditModelStep(t, acceptedWorkflow, step.name, func(lines []string, start, end int) []string {
+				last := auditLastCodeLine(lines, start, end)
+
+				return auditInsertLines(lines, last+1, "          true")
+			})
+
+			auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(doc)), []string{step.name},
+				"the "+step.name+" step with a harmless added line")
+		})
+
+		t.Run(step.name+": a removed line", func(t *testing.T) {
+			t.Parallel()
+
+			doc := auditEditModelStep(t, acceptedWorkflow, step.name, func(lines []string, start, end int) []string {
+				for i := start + 1; i < end; i++ {
+					if strings.TrimSpace(lines[i]) == step.removed {
+						return slices.Concat(lines[:i], lines[i+1:])
+					}
+				}
+
+				t.Fatalf("the step %q holds no line %q, want one to remove", step.name, step.removed)
+
+				return nil
+			})
+
+			auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(doc)), []string{step.name},
+				"the "+step.name+" step without "+step.removed)
+		})
+
+		t.Run(step.name+": a changed line", func(t *testing.T) {
+			t.Parallel()
+
+			doc := auditEditModelStep(t, acceptedWorkflow, step.name, func(lines []string, start, end int) []string {
+				for i := start + 1; i < end; i++ {
+					if strings.TrimSpace(lines[i]) == step.oldLine {
+						out := slices.Clone(lines)
+						out[i] = "          " + step.newLine
+
+						return out
+					}
+				}
+
+				t.Fatalf("the step %q holds no line %q, want one to change", step.name, step.oldLine)
+
+				return nil
+			})
+
+			auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(doc)), []string{step.name},
+				"the "+step.name+" step with a changed line")
+		})
+
+		t.Run(step.name+": a trailing blank line", func(t *testing.T) {
+			t.Parallel()
+
+			doc := auditEditModelStep(t, acceptedWorkflow, step.name, func(lines []string, start, end int) []string {
+				last := auditLastCodeLine(lines, start, end)
+
+				return auditInsertLines(lines, last+1, "")
+			})
+
+			auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(doc)), []string{step.name},
+				"the "+step.name+" step with a trailing blank line")
 		})
 	}
 }

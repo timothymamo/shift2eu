@@ -3342,14 +3342,14 @@ func TestScheduledSecurityAuditWorkflowModelJobHashesDigestTools(t *testing.T) {
 // hardening step and the hardening step itself - runs its script under a bash
 // that reads no BASH_ENV or other shell start-up file, as defence in depth
 // against a start-up file racing the sudo rule's removal. The spelling is
-// exactly `bash --noprofile --norc -p -eo pipefail {0}`: GitHub's default bash
+// exactly `/usr/bin/bash --noprofile --norc -p -eo pipefail {0}`: GitHub's default bash
 // options plus -p, so -p does not drop -e or -o pipefail. The test is scoped to
 // the model job, whose "Download the Go modules" step shares its name with the
 // checks job's, and holds every other model job step to no shell: line.
 func TestModelJobSudoCapableStepsRunUnderAPrivilegedShell(t *testing.T) {
 	t.Parallel()
 
-	const privilegedShell = "bash --noprofile --norc -p -eo pipefail {0}"
+	const privilegedShell = "/usr/bin/bash --noprofile --norc -p -eo pipefail {0}"
 
 	lines := strings.Split(string(readRepositoryFile(t, auditWorkflow)), "\n")
 

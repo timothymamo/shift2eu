@@ -26,7 +26,7 @@
 # the action's tree list and its link refusal, the node_modules refusal and the manifest coverage guards are
 # issue #847's and are untouched here.
       - name: Record the upload action's digests
-        shell: bash --noprofile --norc -p -eo pipefail {0}
+        shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
         timeout-minutes: 5
         run: |
           set -euo pipefail
