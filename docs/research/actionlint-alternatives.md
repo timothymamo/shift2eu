@@ -107,11 +107,11 @@ against the release's checksums file, and its build provenance checked with `gh 
 
 | Candidate | Archive and SHA-256 | Checksums file | Provenance (signer workflow) | SBOM | Renovate |
 |---|---|---|---|---|---|
-| rhysd v1.7.12 | `actionlint_1.7.12_linux_arm64.tar.gz` `325e971b…0c6`, equal to `dev/actionlint.sh`'s pin | `actionlint_1.7.12_checksums.txt` | `rhysd/actionlint/.github/workflows/release.yaml@refs/tags/v1.7.12` | No | Yes (today's pin) |
+| rhysd v1.7.12 | `actionlint_1.7.12_linux_arm64.tar.gz` `325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6`, equal to `dev/actionlint.sh`'s pin | `actionlint_1.7.12_checksums.txt` | `rhysd/actionlint/.github/workflows/release.yaml@refs/tags/v1.7.12` | No | Yes (today's pin) |
 | kjanat v1.17.1 | `actionlint_1.17.1_linux_arm64.tar.gz` `81fa498f30f5dfadcc87fff0ff073281703fc56e9b50bc523b415c69aef0cccc` | `actionlint_1.17.1_checksums.txt` | `kjanat/actionlint/.github/workflows/release.yml@refs/tags/v1.17.1` | Yes, one `.sbom.json` per archive | Yes: `github-releases` and `github-release-attachments`, same asset names as rhysd's |
 | arbitre v3.1.0 | `arbitre_3.1.0_linux_arm64.tar.gz` `e0adaa491c40591e6220c27c305124bcf9dde8d0c8dfd9264965a92e7b893156` | `arbitre_3.1.0_checksums.txt` | `jdx/arbitre/.github/workflows/release-v3.yaml@refs/heads/main`: built from the **branch**, not the tag | `packslip.sigstore.json` | Yes |
-| dhawton v1.9.0 | `5dce8f7377798e21f4c248b2b06f90398e65c43f5054a2de294ab8e6f82ebeaf` | Yes | `release.yaml@refs/tags/v1.9.0` | No | Yes |
-| matcra587 v1.9.1 | `a1da4259fe8573deab3d85c6b4de2cb7a0e301b30dec5dd276d57652bc62dad7` | Yes | `release.yaml@refs/tags/v1.9.1` | No | Yes |
+| dhawton v1.9.0 | `actionlint_1.9.0_linux_arm64.tar.gz` `5dce8f7377798e21f4c248b2b06f90398e65c43f5054a2de294ab8e6f82ebeaf` | Yes | `release.yaml@refs/tags/v1.9.0` | No | Yes |
+| matcra587 v1.9.1 | `actionlint_1.9.1_linux_arm64.tar.gz` `a1da4259fe8573deab3d85c6b4de2cb7a0e301b30dec5dd276d57652bc62dad7` | Yes | `release.yaml@refs/tags/v1.9.1` | No | Yes |
 | zew1me v1.8.1 | `actionlint-zew1me_1.8.1_linux_arm64.tar.gz` `70b45ee118e005892a93a583dcc0e8ee9aff7bccbad6174e5bf647346c324ac0` | Yes | `release.yaml@refs/tags/v1.8.1` | No | Yes |
 | zizmor v1.33.1 | `zizmor-aarch64-unknown-linux-gnu.tar.gz` `aa487c792a7cbbe86e4f8dccd3b66de33b3b51813c090aaa0842d7ea08a3fc35` | **None** | `zizmorcore/zizmor/.github/workflows/release-binaries.yml@refs/tags/v1.33.1` | No | Yes, by download: Renovate's `github-release-attachments` reads a checksums asset when there is one and otherwise downloads and hashes the asset ([`index.ts`](https://github.com/renovatebot/renovate/blob/a6acb300edb320e80a29a400dc1fc16217268a35/lib/modules/datasource/github-release-attachments/index.ts), lines 151-185) |
 
@@ -141,8 +141,8 @@ ADR 0040.
 1. It accepts `ubuntu-26.04` and `ubuntu-26.04-arm` without a file, so ADR 0022's "no actionlint config"
    stands, where the baseline gives it up for a tool whose author has said he has no time for it.
 2. It is the same checker with the same CLI, asset names, `--norc` shellcheck run and config file names:
-   the switch is an owner, a version and five digests, and its documented coverage is a superset of
-   v1.7.12's. Of the forks it is the one with a sustained release record (13 releases since August), the
+   the switch is an owner, a version and five digests, and its coverage is, by its documentation, a
+   superset of v1.7.12's (not yet measured by a run: step 1 of the re-scope). Of the forks it is the one with a sustained release record (13 releases since August), the
    first one named in the upstream thread, and the one with tag-built SLSA provenance, a checksums file
    and SBOMs.
 3. arbitre may be the stronger project long-term, but today it is a Rust port that went through two major
@@ -161,7 +161,8 @@ zizmor stays what it is: a complement the scheduled audit already runs, not a re
 One PR, before #577 and #578:
 
 1. Run kjanat v1.17.1 (checksum- and provenance-checked) on the workflows and record every finding not
-   in v1.7.12's output; fix them in the PR (expected: the default-on cache safety policies).
+   in v1.7.12's output; fix them in the PR (expected: the default-on cache safety policies). Re-run
+   `git grep -l rhysd` then too: the file list under point 5 is of 2026-12-23.
 2. `dev/actionlint.sh`: owner `kjanat/actionlint`, version v1.17.1, the four digests from
    `actionlint_1.17.1_checksums.txt`, the `# renovate:` comments' `depName`; update the comments that cite
    v1.7.12's `rule_shellcheck.go` and `project.go` to kjanat's files at v1.17.1. The config file refusal
