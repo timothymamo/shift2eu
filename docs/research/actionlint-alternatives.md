@@ -50,8 +50,17 @@ assets). astral-sh/actionlint carries the label on `main` but publishes no relea
 ### 1. ubuntu-26.04 accepted, without a configuration file
 
 The evidence is the runner label list in the source at each release tag (`gh api
-repos/<repo>/contents/<file>?ref=<tag>`). A run of the released binaries on a sample workflow (below) was
-prepared but not executed: see [What was not measured](#what-was-not-measured).
+repos/<repo>/contents/<file>?ref=<tag>`) and a run of each checked release binary (linux_arm64, no
+configuration file, shellcheck 0.11.0) on a sample workflow in a scratch repository. The sample has three
+jobs, `runs-on: ubuntu-26.04`, `ubuntu-26.04-arm` and the typo `ubuntu-26.4`, under `permissions: {}`:
+
+| Binary (`-version`) | Findings on the sample | Exit |
+|---|---|---|
+| rhysd `1.7.12` | `label "ubuntu-26.04" is unknown` (line 6), `label "ubuntu-26.04-arm" is unknown` (line 11), `label "ubuntu-26.4" is unknown` (line 16), all `[runner-label]` | 1 |
+| kjanat `actionlint.kjanat.dev 1.17.1` | Only `label "ubuntu-26.4" is unknown` (line 16) `[runner-label]`; the list of known labels names `ubuntu-26.04` and `ubuntu-26.04-arm` | 1 |
+| dhawton `1.9.0`, matcra587 `1.9.1`, zew1me `1.8.1` | The same single typo finding as kjanat | 1 |
+| arbitre `3.1.0` | The typo, as `[unknown-runner-label]`, and, from its `default` profile, `workflow has no "concurrency:"` `[concurrency-limits]` at line 2 | 1 |
+| zizmor `1.33.1` (`--offline`) | `No findings to report` (4 suppressed): it does not look at labels | 0 |
 
 | Candidate | Release | Evidence |
 |---|---|---|
@@ -80,10 +89,8 @@ workflow syntax, `${{ }}` expressions and contexts, runner labels, shellcheck on
 #### What was not measured
 
 The issue asks for a run of each release on a copy of `.github/workflows/` and the differences from
-v1.7.12's output. The releases are downloaded and checked (point 4), and the copy and a sample
-workflow (`ubuntu-26.04`, `ubuntu-26.04-arm` and the typo `ubuntu-26.4`, `permissions: {}`) are ready
-under the worktree's git-ignored `scratch/`, but running the downloaded binaries was refused by this
-session's permission check, so no finding count is given here. The documented differences above say
+v1.7.12's output. The releases are downloaded and checked (point 4), and the sample run under point 1
+was approved and done. The run on a copy of the workflows was not, so no finding count is given here. The documented differences above say
 where to look: kjanat's default-on cache policies and arbitre's `default` profile are the two sources of
 new findings. The first step of #576's re-scope ([below](#outline-of-576s-re-scope)) runs the chosen
 release on the workflows before anything else changes.
