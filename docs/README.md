@@ -24,6 +24,11 @@ security, the contributor guide, the architecture and the architecture decision 
 findings are disclosed, and its dated reports. That page is a sub-index: it lists the reports, so this
 index does not.
 
+## Research
+
+[Research](research/README.md): comparisons and recommendations written for a decision the maintainer
+takes, one note per issue. That page is a sub-index: it lists the notes, so this index does not.
+
 ## Contributor guide
 
 1. [Development](contributing/development.md): requirements, make targets and how a change reaches

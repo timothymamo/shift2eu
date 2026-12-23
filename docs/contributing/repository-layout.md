@@ -36,6 +36,7 @@ test/examples/                The sample inventories stay valid, sanitised and c
 testdata/                     Shared, sanitised fixtures
 examples/                     Dummy sample inventories, one per source, to try shift2eu (docs/guide/try-it.md)
 docs/                         User and contributor guides, architecture, ADRs (index: docs/README.md)
+docs/research/                Research notes for the maintainer's decisions, one per issue (index: its README.md)
 prds/                         Product requirements, one per feature
 Dockerfile, .dockerignore     The container image (make image)
 .golangci.yml                 golangci-lint's linters, formatters and depguard rules (make lint, make fmt)
