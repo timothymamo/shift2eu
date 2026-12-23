@@ -86,14 +86,24 @@ workflow syntax, `${{ }}` expressions and contexts, runner labels, shellcheck on
 | dhawton v1.9.0, matcra587 v1.9.1, zew1me v1.8.1 | Same checker, 77, 23 and 24 commits ahead of rhysd `main` (`compare` API) | Yes (unchanged upstream code) | Small: matcra587's v1.9.1 notes list configuration, parsing and script-injection fixes; zew1me adds `cache-mode`. Not measured further, given point 3 |
 | zizmor v1.33.1 | No syntax, expression-type, label or input checks (audit list above) | No | A security auditor, not a linter. The scheduled audit already runs it (`test/examples/fixtures_check_test.go`, the audit's pinned tools): a complement we have, not a replacement |
 
-#### What was not measured
+#### Measured on a copy of the workflows
 
-The issue asks for a run of each release on a copy of `.github/workflows/` and the differences from
-v1.7.12's output. The releases are downloaded and checked (point 4), and the sample run under point 1
-was approved and done. The run on a copy of the workflows was not, so no finding count is given here. The documented differences above say
-where to look: kjanat's default-on cache policies and arbitre's `default` profile are the two sources of
-new findings. The first step of #576's re-scope ([below](#outline-of-576s-re-scope)) runs the chosen
-release on the workflows before anything else changes.
+The two releases that matter for the decision, rhysd v1.7.12 (today's pin) and kjanat v1.17.1 (the
+recommendation), ran on a copy of `.github/` (all 14 workflows, at this branch's base `09967966`) in a
+scratch repository, with no configuration file and the same shellcheck 0.11.0 `-shellcheck=` hands them,
+as `dev/actionlint.sh` does:
+
+| Binary | Findings | Exit |
+|---|---|---|
+| rhysd `1.7.12` | None | 0 |
+| kjanat `actionlint.kjanat.dev 1.17.1` | One: `.github/workflows/ai-review.yml:31:11`, `reusable workflow call "timothymamo/agent-ci/.github/workflows/ai-review.yml@c247fc5f…" has no explicit cache access limit for low-trust trigger(s) "pull_request_target". the callee can request writes despite the trigger's read-only default. set "cache-mode: read" or "cache-mode: none" on this job or workflow [cache-call-unrestricted]` | 1 |
+
+So the only difference is one finding from the cache safety policies that v1.17.0 turned on by default.
+There are no new shellcheck, expression, syntax or input findings, and nothing v1.7.12 reports that kjanat
+does not. The finding is on the AI review caller, which runs on `pull_request_target`: the fix is
+`cache-mode: read` or `none` on that job, or a reviewed inline exception. Whether `cache-mode` is a key
+GitHub honours, beyond one that kjanat knows, is checked in #576's PR before choosing between the two.
+arbitre and the three small forks were run on the sample only (point 1), not on the workflows.
 
 ### 3. Maintenance
 
@@ -148,8 +158,8 @@ ADR 0040.
 1. It accepts `ubuntu-26.04` and `ubuntu-26.04-arm` without a file, so ADR 0022's "no actionlint config"
    stands, where the baseline gives it up for a tool whose author has said he has no time for it.
 2. It is the same checker with the same CLI, asset names, `--norc` shellcheck run and config file names:
-   the switch is an owner, a version and five digests, and its coverage is, by its documentation, a
-   superset of v1.7.12's (not yet measured by a run: step 1 of the re-scope). Of the forks it is the one with a sustained release record (13 releases since August), the
+   the switch is an owner, a version and five digests. On our workflows it reports everything v1.7.12
+   does (nothing) plus one cache policy finding on `ai-review.yml`, fixed in the same PR. Of the forks it is the one with a sustained release record (13 releases since August), the
    first one named in the upstream thread, and the one with tag-built SLSA provenance, a checksums file
    and SBOMs.
 3. arbitre may be the stronger project long-term, but today it is a Rust port that went through two major
@@ -167,8 +177,9 @@ zizmor stays what it is: a complement the scheduled audit already runs, not a re
 
 One PR, before #577 and #578:
 
-1. Run kjanat v1.17.1 (checksum- and provenance-checked) on the workflows and record every finding not
-   in v1.7.12's output; fix them in the PR (expected: the default-on cache safety policies). Re-run
+1. Re-run kjanat v1.17.1 (checksum- and provenance-checked) on the workflows as they then are, and fix
+   every finding not in v1.7.12's output in the PR. On 2026-12-23 that was one: `cache-call-unrestricted`
+   on `ai-review.yml` (see [Measured on a copy of the workflows](#measured-on-a-copy-of-the-workflows)). Re-run
    `git grep -l rhysd` then too: the file list under point 5 is of 2026-12-23.
 2. `dev/actionlint.sh`: owner `kjanat/actionlint`, version v1.17.1, the four digests from
    `actionlint_1.17.1_checksums.txt`, the `# renovate:` comments' `depName`; update the comments that cite
