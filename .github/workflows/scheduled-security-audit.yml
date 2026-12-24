@@ -212,7 +212,7 @@ jobs:
           /usr/bin/gnumkdir -p "${bin}" "${dl}"
           curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 60 -o "${dl}/gitleaks.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION#v}_linux_x64.tar.gz"
           # Each download's checksum check names the tool whose pin it fails and the runbook step that
-          # puts it right, so a failed run says why: sha256sum's own line names no cause.
+          # puts it right, so a failed run says why: gnusha256sum's own line names no cause.
           if ! echo "${GITLEAKS_SHA256}  ${dl}/gitleaks.tar.gz" | /usr/bin/gnusha256sum --check --strict -; then
             echo "::error title=Audit checks::gitleaks's checksum differs from its pin: see runbook step 11"
             exit 1
@@ -556,7 +556,7 @@ jobs:
             rel_ok=0
           fi
           if [ "${rel_ok}" -eq 1 ]; then
-            # checksums.txt is the release's: only its well-formed lines reach sha256sum, each one a
+            # checksums.txt is the release's: only its well-formed lines reach gnusha256sum, each one a
             # "<64 lower-case hex>  <name>" pair, and a line of any other shape - a /dev/zero it lists -
             # is data for the model, never an argument. The filtered list is the results directory's, not
             # the release's, so neither the release's own listing below nor its attestations ever see it.
@@ -573,7 +573,7 @@ jobs:
             fi
             # Every file against checksums.txt's well-formed lines, and checksums.txt against the release's
             # files: a file it does not list, or one it lists that the release lacks, is data for the model
-            # too, and a sha256sum a hostile line makes wait ends in the check's own timeout. A mismatch
+            # too, and a gnusha256sum a hostile line makes wait ends in the check's own timeout. A mismatch
             # (rc 1) is a finding about the release, not a check that did not run, and only when the
             # filtered list held well-formed lines: over an empty one it is no verification at all.
             rc=0
@@ -1426,7 +1426,7 @@ jobs:
             rc=0
             # -s KILL: docker start has no --sig-proxy flag, and an attached start without a TTY forwards a
             # SIGTERM to the container's sh, which ignores it, so the CLI might not end; SIGKILL ends the CLI
-            # at the deadline, and the docker kill below then stops the container. GNU timeout exits 137,
+            # at the deadline, and the docker kill below then stops the container. /usr/bin/gnutimeout exits 137,
             # not 124, when its SIGKILL ends the command (coreutils 8.26 and later), and an OOM kill under
             # --memory exits 137 too: the elapsed time tells them apart, a 137 at or past the deadline being
             # the timeout. The elapsed time is taken on the line right after the start, so a slow inspect
@@ -1867,7 +1867,7 @@ jobs:
           /usr/bin/gnumkdir -p "${dl}"
           curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 -o "${dl}/bubblewrap.deb" "https://archive.ubuntu.com/ubuntu/pool/main/b/bubblewrap/bubblewrap_${BUBBLEWRAP_VERSION}_amd64.deb"
           # Each download's checksum check names the tool whose pin it fails and the runbook step that
-          # puts it right, so a failed run says why: sha256sum's own line names no cause.
+          # puts it right, so a failed run says why: gnusha256sum's own line names no cause.
           if ! echo "${BUBBLEWRAP_DEB_SHA256}  ${dl}/bubblewrap.deb" | /usr/bin/gnusha256sum --check --strict -; then
             echo "::error title=Audit model::bubblewrap's checksum differs from its pin: see runbook step 11"
             exit 1
@@ -2349,7 +2349,7 @@ jobs:
       # resolved real path. The nodes are every node*/bin/node under that externals directory, node24
       # (the action's runs.using) required, and each is checked before it is digested: no link from
       # /home/runner down to it or at its lib or lib/node, since node derives $PREFIX from its real path;
-      # a regular file that is its own readlink -f path, so a FIFO never reaches sha256sum; and no
+      # a regular file that is its own readlink -f path, so a FIFO never reaches gnusha256sum; and no
       # lib/node, node's third global folder. Each node accepted is printed on a plain line with its
       # owner and mode from stat, control characters and % as ?, so the next layout change is read from one
       # run (issue #869). The release's bin/npm, bin/npx and bin/corepack links are
@@ -2664,13 +2664,13 @@ jobs:
       # The job's one action, its last step, runs only if its code and the runner's node are the ones the
       # step before the session recorded, its tree lists the same entries, and no node_modules directory is
       # on its path or in node's global folders: a mismatch names runbook step 10 and fails the step
-      # (issue #813, item 10). The root-only PATH keeps the checks on /usr/bin's sha256sum and cmp. The
+      # (issue #813, item 10). The root-only PATH keeps the checks on /usr/bin's gnusha256sum and cmp. The
       # tree is listed and compared through one pipe, so the step writes no file of its own under
       # $RUNNER_TEMP, which the model session could have written; under pipefail a tree it cannot read
       # fails the pipeline and so reaches the same runbook line (issue #836). The list, entry types and
-      # link targets, reads no file's bytes, so it is compared before sha256sum --check, which a FIFO in a
+      # link targets, reads no file's bytes, so it is compared before gnusha256sum --check, which a FIFO in a
       # file's place would stop at its open; the digest check itself runs under /usr/bin/gnutimeout
-      # --kill-after=5 60, absolute as gnusha256sum and cmp are, so a FIFO swapped in after the compare costs a
+      # --kill-after=5 60, absolute as /usr/bin/gnusha256sum and /usr/bin/cmp are, so a FIFO swapped in after the compare costs a
       # bounded wait (65 seconds at most) and the check's own line. Its find sends its own stderr to
       # /dev/null, since find's "Permission denied" line names a path the session chose: a refusal line
       # alone names the check (issue #847). The record step refused any link in the action's tree, so no
@@ -2957,7 +2957,7 @@ jobs:
           /usr/bin/gnumkdir -p "${bin}" "${dl}"
           curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 -o "${dl}/gitleaks.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION#v}_linux_x64.tar.gz"
           # Each download's checksum check names the tool whose pin it fails and the runbook step that
-          # puts it right, so a failed run says why: sha256sum's own line names no cause.
+          # puts it right, so a failed run says why: gnusha256sum's own line names no cause.
           if ! echo "${GITLEAKS_SHA256}  ${dl}/gitleaks.tar.gz" | /usr/bin/gnusha256sum --check --strict -; then
             echo "::error title=Audit publish::gitleaks's checksum differs from its pin: see runbook step 11"
             exit 1

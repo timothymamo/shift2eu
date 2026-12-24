@@ -47,11 +47,31 @@ func actionlintDirectiveProblems(path string, src []byte) []string {
 	return problems
 }
 
+// checkActionlintDirectiveLine checks every comment of line that is a
+// directive. A # inside a quoted string starts no comment (issue #1096): a
+// single or double quote opens a string only where a word starts (the line's
+// start, a delimiter of startsComment or =), a double-quoted string skips
+// backslash escapes, and a string ends at its closing quote. A quote with no
+// closing quote on the line opens nothing, and once a comment has started its
+// quotes open nothing: both keep a directive after a stray quote checked, so
+// the scan still fails closed.
 func checkActionlintDirectiveLine(line string) string {
-	for i := range len(line) {
+	inComment := false
+
+	for i := 0; i < len(line); i++ {
+		if !inComment {
+			if end := quotedStringEnd(line, i); end > i {
+				i = end
+
+				continue
+			}
+		}
+
 		if !startsComment(line, i) {
 			continue
 		}
+
+		inComment = true
 
 		comment := strings.TrimSpace(line[i+1:])
 		word, rest := comment, ""
@@ -68,6 +88,30 @@ func checkActionlintDirectiveLine(line string) string {
 	}
 
 	return ""
+}
+
+// quotedStringEnd returns the index of the quote that closes the quoted
+// string opening at line[i], or -1 when none opens there: line[i] is no
+// quote, starts no word, or is never closed on the line.
+func quotedStringEnd(line string, i int) int {
+	q := line[i]
+	if q != '"' && q != '\'' {
+		return -1
+	}
+	if i > 0 && strings.IndexByte(" \t;&|()=", line[i-1]) < 0 {
+		return -1
+	}
+
+	for j := i + 1; j < len(line); j++ {
+		switch {
+		case q == '"' && line[j] == '\\':
+			j++
+		case line[j] == q:
+			return j
+		}
+	}
+
+	return -1
 }
 
 func startsComment(line string, i int) bool {

@@ -431,15 +431,22 @@ const (
 	sudoAssignUnknown
 )
 
+// auditSudoAssignWord is the only environment assignment this check reads
+// past before sudo's command: NAME=value, NAME a shell name. sudo has no
+// shell's += or name[i]= forms (issue #1096).
+var auditSudoAssignWord = mustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+
 // sudoAssignment classifies a quote-removed word before sudo's command.
-// Any word that holds = and is no shell name's assignment is refused, even
+// Only NAME=value, NAME a shell name, is an assignment (auditSudoAssignWord):
+// FOO+=bar and a[0]=x are none for sudo, so they are refused (issue #1096).
+// Any word that holds = and is no such assignment is refused, even
 // one starting with /: the classic sudo takes such a word as the command,
 // but whether sudo-rs, Ubuntu 26.04's sudo, keeps that rule is unconfirmed,
 // and no pinned script runs a command whose path holds =, so the scan fails
 // closed rather than rest on one implementation's rule.
 func sudoAssignment(word string) sudoAssignKind {
 	switch {
-	case auditAssignWord.MatchString(word):
+	case auditSudoAssignWord.MatchString(word):
 		return sudoAssigns
 	case strings.Contains(word, "="):
 		return sudoAssignUnknown
@@ -456,9 +463,9 @@ func sudoAssignment(word string) sudoAssignKind {
 // (auditSudoOptions, auditXargsOptions), and an option's value whether it is
 // joined to it (-uroot, --user=root, -I{}) or the next word (-u root, --user
 // root, -I {}), past -- that ends them, and past sudo's VAR=value
-// assignments, quoted or not and before or after its --; a word there that
-// holds = but names no shell variable (FOO-1=x, /x=y) is returned in
-// refused; it reads past timeout's options,
+// assignments, quoted or not and before or after its --, after which sudo
+// reads no option; a word there that holds = but is no NAME=value
+// (FOO-1=x, /x=y, FOO+=bar, a[0]=x) is returned in refused; it reads past timeout's options,
 // -s, -k, --signal and --kill-after with their values, and its duration. An
 // option of sudo or xargs it does not know is returned in refused, as the
 // wrapper's word and the option, since the word after it might be its value
@@ -559,8 +566,16 @@ func shellCommandWords(src string) (words, refused []string) {
 			opt := auditQuoteRemover.Replace(w)
 			if !strings.HasPrefix(opt, "-") {
 				// sudo VAR=value sets the command's environment: the
-				// command is the word after it.
+				// command is the word after it. sudo's grammar is
+				// [options] [VAR=value ...] command: its options end at
+				// the first word that is no option, so past an
+				// assignment only assignments and the command follow,
+				// and a dash word there is the command (issue #1096).
 				if wrapper == afterSudo && sudoWord(w) {
+					if wrapper == afterSudo {
+						wrapper = afterSudoEndOfOptions
+					}
+
 					continue
 				}
 

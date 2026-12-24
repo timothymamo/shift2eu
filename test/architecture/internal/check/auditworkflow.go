@@ -1018,7 +1018,7 @@ var (
 		`/usr/bin/gnumkdir -p "${dl}"`,
 		`curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 -o "${dl}/bubblewrap.deb" "https://archive.ubuntu.com/ubuntu/pool/main/b/bubblewrap/bubblewrap_${BUBBLEWRAP_VERSION}_amd64.deb"`,
 		`# Each download's checksum check names the tool whose pin it fails and the runbook step that`,
-		`# puts it right, so a failed run says why: sha256sum's own line names no cause.`,
+		`# puts it right, so a failed run says why: gnusha256sum's own line names no cause.`,
 		`if ! echo "${BUBBLEWRAP_DEB_SHA256}  ${dl}/bubblewrap.deb" | /usr/bin/gnusha256sum --check --strict -; then`,
 		`  echo "::error title=Audit model::bubblewrap's checksum differs from its pin: see runbook step 11"`,
 		`  exit 1`,
