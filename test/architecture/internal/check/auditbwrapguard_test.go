@@ -9,35 +9,50 @@ import (
 	"testing"
 )
 
+const (
+	auditBwrapGuardLoadStep     = "Load the AppArmor profile for bubblewrap"
+	auditBwrapGuardReassertStep = "Re-assert the bubblewrap AppArmor guard"
+
+	// auditBwrapGuardStart is the first line of the guard in both workflow
+	// steps: the load step's profile installation precedes it, and the
+	// re-assert step runs nothing else. It is the stable marker the test slices
+	// each copy by.
+	auditBwrapGuardStart = `if ! profiles="$(/usr/bin/sudo /usr/bin/gnucat /sys/kernel/security/apparmor/profiles)"; then`
+)
+
+// auditBwrapGuardSystemPaths are the workflow's absolute paths the guard reads
+// or runs. The guard keeps them literal: there is no environment hook in the
+// production workflow, because an earlier step that wrote a guard root to
+// $GITHUB_ENV would point the security guard at planted files. The test alone
+// rewrites each of them under t.TempDir() before running the guard.
+var auditBwrapGuardSystemPaths = []string{
+	"/usr/bin/sudo",
+	"/usr/bin/gnucat",
+	"/usr/bin/bwrap",
+	"/sys/kernel/security/apparmor/profiles",
+	"/proc/sys/kernel/apparmor_restrict_unprivileged_userns",
+	"/proc/self/attr/apparmor/current",
+}
+
 // TestAuditWorkflowBwrapGuardBehaviour pins the behaviour of the bubblewrap
 // AppArmor guard in both workflow steps that run it (issue #1095, ADR 0040):
-// the guard is extracted from the shipped workflow and run by bash against a
-// private input root under t.TempDir(), so no root, sudo, AppArmor or real
-// bwrap is needed.
+// the guard is extracted from the shipped workflow and its absolute production
+// paths are rewritten in the test itself to a private root under t.TempDir(),
+// so no root, sudo, AppArmor or real bwrap is needed and the test never touches
+// the host's real paths.
 //
-// The guard's input root is the optional environment variable
-// AUDIT_BWRAP_GUARD_ROOT, empty in production:
-//
-//	guard_root="${AUDIT_BWRAP_GUARD_ROOT:-}"
-//
-// With it empty every path is the workflow's absolute production path; with it
-// set every path the guard reads or runs is under the root:
-//
-//	${guard_root}/usr/bin/sudo
-//	${guard_root}/usr/bin/gnucat
-//	${guard_root}/usr/bin/bwrap
-//	${guard_root}/sys/kernel/security/apparmor/profiles
-//	${guard_root}/proc/sys/kernel/apparmor_restrict_unprivileged_userns
-//	${guard_root}/proc/self/attr/apparmor/current
-//
-// (The `--ro-bind / /` arguments stay as they are; the test's stand-in bwrap
-// ignores them.) The guard reads the loaded profiles through the sudo/gnucat
-// pair, the label through bwrap and the sysctl through the sudo/gnucat pair, so
-// the test lays out a fake filesystem with executable stand-ins:
+// The guard reads the loaded profiles through the sudo/gnucat pair, the label
+// through bwrap and the sysctl through the sudo/gnucat pair, so the test lays
+// out a fake filesystem under the rewritten root with executable stand-ins:
 //
 //	root/usr/bin/sudo  -> exec "$@"
 //	root/usr/bin/gnucat -> /bin/cat "$1"
 //	root/usr/bin/bwrap -> prints root/proc/self/attr/apparmor/current
+//
+// (The `--ro-bind / /` arguments stay as they are; the test's stand-in bwrap
+// ignores them.) After the substitution the test fails if the script still
+// names any absolute path outside the temp root, so a path it forgot to
+// rewrite cannot reach the real system.
 //
 // The guard must keep failing closed on every refusal, not merely exit
 // non-zero for another reason, so each refusal row checks the guard's own
@@ -53,9 +68,6 @@ func TestAuditWorkflowBwrapGuardBehaviour(t *testing.T) {
 	scripts := auditBwrapGuardScripts(t, string(workflow))
 
 	const (
-		loadStep     = "Load the AppArmor profile for bubblewrap"
-		reassertStep = "Re-assert the bubblewrap AppArmor guard"
-
 		goodProfiles = ":glycin:bwrap (enforce)\nshift2eu-audit-bwrap (unconfined)\n"
 		goodLabel    = "shift2eu-audit-bwrap (unconfined)"
 		goodSysctl   = "1"
@@ -158,30 +170,23 @@ func TestAuditWorkflowBwrapGuardBehaviour(t *testing.T) {
 		}
 	}
 
-	for _, step := range []string{loadStep, reassertStep} {
+	for _, step := range []string{auditBwrapGuardLoadStep, auditBwrapGuardReassertStep} {
 		script := scripts[step]
-
-		// Pin the input-root interface before running anything: without it the
-		// guard would reach the host's /usr/bin/sudo and real AppArmor state.
-		for _, want := range []string{
-			`guard_root="${AUDIT_BWRAP_GUARD_ROOT:-}"`,
-			"${guard_root}/usr/bin/sudo",
-			"${guard_root}/usr/bin/gnucat",
-			"${guard_root}/usr/bin/bwrap",
-			"${guard_root}/sys/kernel/security/apparmor/profiles",
-			"${guard_root}/proc/sys/kernel/apparmor_restrict_unprivileged_userns",
-			"${guard_root}/proc/self/attr/apparmor/current",
-		} {
-			if !strings.Contains(script, want) {
-				t.Fatalf("the %q step's guard does not hold %q: the guard must take the optional input root AUDIT_BWRAP_GUARD_ROOT (guard_root=\"${AUDIT_BWRAP_GUARD_ROOT:-}\") and prefix every path it reads or runs with ${guard_root}, so the test can observe its refusals under t.TempDir() with no root, sudo or AppArmor (issue #1095)", step, want)
-			}
-		}
 
 		for _, row := range rows {
 			t.Run(step+": "+row.name, func(t *testing.T) {
 				t.Parallel()
 
 				root := t.TempDir()
+
+				local := script
+				for _, path := range auditBwrapGuardSystemPaths {
+					local = strings.ReplaceAll(local, path, root+path)
+				}
+
+				if bad := auditUnrootedAbsolutePath(local, root); bad != "" {
+					t.Fatalf("after rewriting the guard's paths under %s the script still names the absolute path %q outside the temp root, so the test must fail instead of touching the real system:\n%s", root, bad, local)
+				}
 
 				for _, dir := range []string{
 					"usr/bin",
@@ -206,8 +211,8 @@ func TestAuditWorkflowBwrapGuardBehaviour(t *testing.T) {
 				writeFile(t, filepath.Join(root, "proc/self/attr/apparmor/current"), row.label+"\n")
 				writeFile(t, filepath.Join(root, "proc/sys/kernel/apparmor_restrict_unprivileged_userns"), row.sysctl+"\n")
 
-				cmd := exec.Command("bash", "-c", script)
-				cmd.Env = []string{"AUDIT_BWRAP_GUARD_ROOT=" + root}
+				cmd := exec.Command("bash", "-c", local)
+				cmd.Env = []string{}
 
 				out, err := cmd.CombinedOutput()
 
@@ -235,19 +240,66 @@ func TestAuditWorkflowBwrapGuardBehaviour(t *testing.T) {
 	}
 }
 
+// auditUnrootedAbsolutePath returns the first absolute path token in script
+// that is neither the temp root, under it, nor a bare "/" (the `--ro-bind / /`
+// mount points). It fails the test's promise that the rewritten guard names no
+// path outside t.TempDir() that it would execute or read.
+func auditUnrootedAbsolutePath(script, root string) string {
+	isPathStart := func(b byte) bool {
+		switch b {
+		case ' ', '\t', '\n', '\r', '"', '\'', '=', '(', '<', '>', '|', '&', ';':
+			return true
+		}
+
+		return false
+	}
+
+	isPathEnd := func(b byte) bool {
+		switch b {
+		case ' ', '\t', '\n', '\r', '"', '\'', '(', ')', '<', '>', '|', '&', ';':
+			return true
+		}
+
+		return false
+	}
+
+	for i := 0; i < len(script); i++ {
+		if script[i] != '/' {
+			continue
+		}
+
+		if i > 0 && !isPathStart(script[i-1]) {
+			continue
+		}
+
+		end := i + 1
+		for end < len(script) && !isPathEnd(script[end]) {
+			end++
+		}
+
+		token := script[i:end]
+		if token == "/" || token == root || strings.HasPrefix(token, root+"/") {
+			continue
+		}
+
+		return token
+	}
+
+	return ""
+}
+
 // auditBwrapGuardScripts extracts the guard from each workflow step that runs
-// it, as the bash script the step runs from the guard_root binding to the end
-// of the step's run: block. It pins that both steps hold the same guard input
-// shape and fails when the guard is not there.
+// it, as the bash script the step runs from the guard's first line to the end
+// of the step's run: block. It slices by stable markers so a missing marker
+// fails clearly instead of running an empty or partial guard, and it pins that
+// every expected absolute path is present so a renamed path cannot silently
+// skip the test's substitution.
 func auditBwrapGuardScripts(t *testing.T, workflow string) map[string]string {
 	t.Helper()
 
 	scripts := map[string]string{}
 
-	for _, name := range []string{
-		"Load the AppArmor profile for bubblewrap",
-		"Re-assert the bubblewrap AppArmor guard",
-	} {
+	for _, name := range []string{auditBwrapGuardLoadStep, auditBwrapGuardReassertStep} {
 		block := auditStepBlock(t, workflow, "      - name: "+name)
 
 		lines := strings.Split(block, "\n")
@@ -271,12 +323,20 @@ func auditBwrapGuardScripts(t *testing.T, workflow string) map[string]string {
 			body = append(body, strings.TrimPrefix(line, "          "))
 		}
 
-		guardAt := slices.Index(body, `guard_root="${AUDIT_BWRAP_GUARD_ROOT:-}"`)
+		guardAt := slices.Index(body, auditBwrapGuardStart)
 		if guardAt < 0 {
-			t.Fatalf("the step %q holds no guard_root=\"${AUDIT_BWRAP_GUARD_ROOT:-}\" line: the guard must take the optional input root so the behavioural test can run it without root, sudo or AppArmor (issue #1095)", name)
+			t.Fatalf("the step %q holds no guard start line %q: the test slices each copy by that stable marker and fails clearly when it changes (issue #1095)", name, auditBwrapGuardStart)
 		}
 
-		scripts[name] = "set -euo pipefail\n" + strings.Join(body[guardAt:], "\n") + "\n"
+		script := "set -euo pipefail\n" + strings.Join(body[guardAt:], "\n") + "\n"
+
+		for _, path := range auditBwrapGuardSystemPaths {
+			if !strings.Contains(script, path) {
+				t.Fatalf("the step %q's guard does not name the expected absolute path %q: the test rewrites every path the guard reads or runs under t.TempDir() and fails when one is renamed, so it cannot silently skip the substitution and reach the real system (issue #1095)", name, path)
+			}
+		}
+
+		scripts[name] = script
 	}
 
 	return scripts
