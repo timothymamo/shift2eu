@@ -1441,9 +1441,11 @@ The model job's errors that point here are titled `Audit model`. What each means
   bubblewrap AppArmor guard` just before the sudo rule goes, issue #577), each `see runbook step 10`:
   `the loaded AppArmor profiles could not be read` and `no AppArmor profile is loaded, want
   shift2eu-audit-bwrap alone` (the root read of `/sys/kernel/security/apparmor/profiles` failed or gave
-  nothing), `the AppArmor profile <name> is still loaded` (`<name>` is `bwrap` or `unpriv_bwrap`, ends
-  in `//bwrap` or `//unpriv_bwrap`, or is one of them in an AppArmor sub-namespace, `:<ns>:bwrap` or
-  `:<ns>:unpriv_bwrap`), `more than one shift2eu-audit-bwrap profile is loaded`, `no
+  nothing), `the AppArmor profile <name> is still loaded` (`<name>` is `bwrap` or `unpriv_bwrap`, or ends
+  in `//bwrap` or `//unpriv_bwrap`; `:glycin:bwrap` passes on purpose: a profile in another AppArmor
+  namespace is not refused by name, because glycin's is always loaded, and the label check, which wants
+  bubblewrap's own label to be `shift2eu-audit-bwrap (unconfined)`, catches one that would confine
+  bubblewrap), `more than one shift2eu-audit-bwrap profile is loaded`, `no
   shift2eu-audit-bwrap profile is loaded, want exactly one`, `bubblewrap runs under AppArmor label
   <label>, want shift2eu-audit-bwrap (unconfined)` (bubblewrap, run as the runner user, reads its own
   label from `/proc/self/attr/apparmor/current`) and `kernel.apparmor_restrict_unprivileged_userns is not

@@ -127,8 +127,10 @@ func gnuCheckStep(title string, tools []string, privileged bool) auditStep {
 // by behaviour, not by the profiles' attach files, which the 26.04 kernel
 // (7.0) prints as <unknown>: the loaded profiles' list, read as root, names
 // shift2eu-audit-bwrap exactly once and no bwrap or unpriv_bwrap, in the
-// root policy, as any profile's child (parent//child) or in an AppArmor
-// sub-namespace (:ns:bwrap), whole names only;
+// root policy or as any profile's child (parent//child), whole names only
+// (a profile in another namespace, such as Ubuntu's always-loaded
+// :glycin:bwrap, passes: the label check catches one that would confine
+// bubblewrap);
 // bubblewrap run as the runner user reports its own AppArmor label as
 // shift2eu-audit-bwrap (unconfined), the mode our profile's
 // flags=(unconfined) gives; and the kernel still restricts unprivileged user
@@ -142,7 +144,7 @@ const (
 	// one "name (mode)" line each, a child as parent//child.
 	auditBwrapProfilesPath      = `/sys/kernel/security/apparmor/profiles`
 	auditBwrapProfilesRead      = `if ! profiles="$(/usr/bin/sudo /usr/bin/gnucat ` + auditBwrapProfilesPath + `)"; then`
-	auditBwrapRefusedNames      = `bwrap|unpriv_bwrap|*//unpriv_bwrap|*//bwrap|:*:bwrap|:*:unpriv_bwrap)`
+	auditBwrapRefusedNames      = `bwrap|unpriv_bwrap|*//unpriv_bwrap|*//bwrap)`
 	auditBwrapNameCheck         = `if [ "${name}" = "shift2eu-audit-bwrap" ]; then`
 	auditBwrapLabel             = `label="$(/usr/bin/bwrap --unshare-all --die-with-parent --ro-bind / / /usr/bin/gnucat /proc/self/attr/apparmor/current)"`
 	auditBwrapLabelCheck        = `if [ "${label}" != "shift2eu-audit-bwrap (unconfined)" ]; then`
@@ -212,7 +214,7 @@ var (
 		command(wholeLine(auditBwrapProfilesRead), `the bubblewrap AppArmor guard's read of the loaded profiles' names, as root (`+auditBwrapProfilesRead+`): exactly one profile named shift2eu-audit-bwrap, none named bwrap or unpriv_bwrap (issue #577 section 3)`),
 		command(wholeLine(`seen=""`), `the guard's loop over the loaded profiles' names (seen="" and while IFS= read -r line; do ... done <<< "${profiles}")`),
 		command(wholeLine(auditBwrapNameCheck), `the guard's whole-name check that exactly one loaded profile is shift2eu-audit-bwrap (`+auditBwrapNameCheck+`)`),
-		command(wholeLine(auditBwrapRefusedNames), `the guard's refusal of a loaded bwrap or unpriv_bwrap, in the root policy, as a child or in a sub-namespace (`+auditBwrapRefusedNames+`)`),
+		command(wholeLine(auditBwrapRefusedNames), `the guard's refusal of a loaded bwrap or unpriv_bwrap, in the root policy or as a child (`+auditBwrapRefusedNames+`)`),
 		command(wholeLine(auditBwrapLabel), `the guard's behavioural check, as the runner user: `+auditBwrapLabel),
 		command(wholeLine(auditBwrapLabelCheck), `the guard's check that bubblewrap runs under the label shift2eu-audit-bwrap (unconfined) (`+auditBwrapLabelCheck+`)`),
 		command(wholeLine(auditBwrapSysctl), `the guard's check that kernel.apparmor_restrict_unprivileged_userns is 1`),

@@ -7468,9 +7468,11 @@ guard now requires:
   /usr/bin/gnucat` (one `name (mode)` line per profile, a child as `parent//child`), readable and not
   empty;
 - exactly one name in it equal to `shift2eu-audit-bwrap`;
-- no name equal to `bwrap` or `unpriv_bwrap`, ending in `//bwrap` or `//unpriv_bwrap` (a child of any
-  profile), or matching `:*:bwrap` or `:*:unpriv_bwrap` (either one in an AppArmor sub-namespace, such as
-  `:glycin:bwrap`), compared as whole names, so a name that merely contains `bwrap` passes;
+- no name equal to `bwrap` or `unpriv_bwrap`, or ending in `//bwrap` or `//unpriv_bwrap` (a child of any
+  profile), compared as whole names, so `:glycin:bwrap` or a name that merely contains `bwrap` passes.
+  A profile in another AppArmor namespace is not refused by name, because Ubuntu 26.04's `:glycin:bwrap`
+  is always loaded; the label check below, which wants bubblewrap's own label to be
+  `shift2eu-audit-bwrap (unconfined)`, catches one that would confine bubblewrap;
 - `/usr/bin/bwrap --unshare-all --die-with-parent --ro-bind / / /usr/bin/gnucat
   /proc/self/attr/apparmor/current`, run as the runner user without sudo, printing exactly
   `shift2eu-audit-bwrap (unconfined)`: bubblewrap itself runs under our profile, in the mode its
