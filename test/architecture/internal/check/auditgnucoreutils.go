@@ -307,6 +307,8 @@ func (a *auditReader) gnuCoreutils(path string, steps []auditParsedStep, key str
 
 				continue
 			case refusedUnknownOption:
+				// Deliberately empty: it leaves the switch for the unknown-option
+				// refusal below, which also fails closed on any kind not named here.
 			}
 
 			a.r.fail("%s runs %s, an option this check does not know, so it cannot tell whether the next word is the option's value or the command it runs: want only the options it reads past (shellCommandWords), so every coreutil a job runs is read (issue #577, ADR 0040)",
