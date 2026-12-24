@@ -417,6 +417,34 @@ func (o auditWrapperOptions) wrapperOption(w string) (takesNext, known bool) {
 	return false, cluster != ""
 }
 
+// sudoAssignKind is how sudo reads a word before its command.
+type sudoAssignKind int
+
+const (
+	// sudoNotAssign is no assignment: the word is the command.
+	sudoNotAssign sudoAssignKind = iota
+	// sudoAssigns is a VAR=value assignment the scanner reads past.
+	sudoAssigns
+	// sudoAssignUnknown is a word sudo takes as an assignment, holding =
+	// and not starting with /, that is no shell name's assignment: the
+	// scan fails closed there.
+	sudoAssignUnknown
+)
+
+// sudoAssignment classifies a quote-removed word before sudo's command:
+// sudo takes any word that holds = and does not start with / as an
+// environment assignment.
+func sudoAssignment(word string) sudoAssignKind {
+	switch {
+	case auditAssignWord.MatchString(word):
+		return sudoAssigns
+	case strings.Contains(word, "=") && !strings.HasPrefix(word, "/"):
+		return sudoAssignUnknown
+	}
+
+	return sudoNotAssign
+}
+
 // shellCommandWords returns the words a script runs as commands: at a line's
 // start, after ;, &, &&, ||, |, (, ), a newline, $( and a backtick, after the
 // reserved words that start a command list (if, then, else, elif, do, while,
@@ -425,7 +453,9 @@ func (o auditWrapperOptions) wrapperOption(w string) (takesNext, known bool) {
 // (auditSudoOptions, auditXargsOptions), and an option's value whether it is
 // joined to it (-uroot, --user=root, -I{}) or the next word (-u root, --user
 // root, -I {}), past -- that ends them, and past sudo's VAR=value
-// assignments; it reads past timeout's options,
+// assignments, quoted or not and before or after its --; a word sudo takes
+// as an assignment that names no shell variable (FOO-1=x) is returned in
+// refused; it reads past timeout's options,
 // -s, -k, --signal and --kill-after with their values, and its duration. An
 // option of sudo or xargs it does not know is returned in refused, as the
 // wrapper's word and the option, since the word after it might be its value
@@ -446,6 +476,9 @@ func shellCommandWords(src string) (words, refused []string) {
 		// afterEndOfOptions follows a wrapper's --: the next word is the
 		// command.
 		afterEndOfOptions
+		// afterSudoEndOfOptions follows sudo's --: VAR=value assignments
+		// may still come before the command.
+		afterSudoEndOfOptions
 	)
 
 	atCmd, wrapper, find, redirect := true, plain, false, false
@@ -495,20 +528,50 @@ func shellCommandWords(src string) (words, refused []string) {
 			wrapper = valueOf
 
 			continue
+		case afterSudoEndOfOptions:
+			// Past sudo's --, sudo still reads VAR=value assignments
+			// before the command.
+			switch sudoAssignment(auditQuoteRemover.Replace(w)) {
+			case sudoAssigns:
+				continue
+			case sudoAssignUnknown:
+				refused = append(refused, wrapperWord+" "+w)
+				atCmd, wrapper = false, plain
+
+				continue
+			case sudoNotAssign:
+				// The command.
+			}
 		case afterSudo, afterXargs:
 			opt := auditQuoteRemover.Replace(w)
 			if !strings.HasPrefix(opt, "-") {
-				// sudo VAR=value sets the command's environment: the
-				// command is the word after it.
-				if wrapper == afterSudo && auditAssignWord.MatchString(w) {
-					continue
+				if wrapper == afterSudo {
+					// sudo VAR=value sets the command's environment: the
+					// command is the word after it.
+					switch sudoAssignment(opt) {
+					case sudoAssigns:
+						continue
+					case sudoAssignUnknown:
+						refused = append(refused, wrapperWord+" "+w)
+						atCmd, wrapper = false, plain
+
+						continue
+					case sudoNotAssign:
+						// The command.
+					}
 				}
 
 				break
 			}
 
 			if opt == "--" {
-				wrapper = afterEndOfOptions
+				// xargs runs the word after its -- as the command; sudo
+				// still reads assignments there.
+				if wrapper == afterSudo {
+					wrapper = afterSudoEndOfOptions
+				} else {
+					wrapper = afterEndOfOptions
+				}
 
 				continue
 			}
