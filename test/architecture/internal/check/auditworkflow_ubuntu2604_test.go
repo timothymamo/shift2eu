@@ -187,6 +187,10 @@ func TestAuditWorkflowRequiresGNUCoreutilPathsAndLists(t *testing.T) {
 		{"xargs -I{} mkdir {}", "xargs -I{} mkdir {}", []string{"mkdir", "/usr/bin/gnu"}},
 		{"sudo -Eu root mkdir x", "sudo -Eu root mkdir x", []string{"mkdir", "/usr/bin/gnu"}},
 		{"sudo -- mkdir x", "sudo -- mkdir x", []string{"mkdir", "/usr/bin/gnu"}},
+		{"sudo \"FOO=bar\" mkdir x", "sudo \"FOO=bar\" mkdir x", []string{"mkdir", "/usr/bin/gnu"}},
+		{"sudo 'FOO=bar' mkdir x", "sudo 'FOO=bar' mkdir x", []string{"mkdir", "/usr/bin/gnu"}},
+		{"sudo -- FOO=bar mkdir x", "sudo -- FOO=bar mkdir x", []string{"mkdir", "/usr/bin/gnu"}},
+		{"xargs -- mkdir", "xargs -- mkdir", []string{"mkdir", "/usr/bin/gnu"}},
 	} {
 		t.Run("command option value: "+tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -207,6 +211,7 @@ func TestAuditWorkflowRequiresGNUCoreutilPathsAndLists(t *testing.T) {
 		{"an unrecognised xargs option", "xargs --frobnicate 1 mkdir", []string{"xargs", "--frobnicate"}},
 		{"sudo -h fails closed", "sudo -h mkdir x", []string{"sudo", "-h"}},
 		{"sudo --host=x fails closed", "sudo --host=x mkdir y", []string{"sudo", "--host=x"}},
+		{"sudo FOO-1=x mkdir x", "sudo FOO-1=x mkdir x", []string{"sudo"}},
 	} {
 		t.Run(tc.name+" fails closed", func(t *testing.T) {
 			t.Parallel()
