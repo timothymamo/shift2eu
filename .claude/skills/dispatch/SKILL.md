@@ -188,6 +188,11 @@ Everything the maintainer needs to read (runbooks, reviews, branch lists, issue 
 
 ## Notify the maintainer
 
+This section holds only while the notifier is installed, which is the maintainer's choice for the project and
+can change while you run. Before each call below, run `test -x /usr/local/lib/shift2eu/notify/notify.sh`. When
+that fails, the project has no Telegram: make no call, here or in "Restart and rebuild", and report nothing.
+That is no error, and installing the notifier is the maintainer's.
+
 The maintainer's Telegram digest is the current state of what waits on
 them, not a log: one entry per PR waiting to be merged and one per open decision, which the notifier sends at
 the weekday slots 10:00, 12:00, 14:00, 16:00 and 18:00 Europe/Amsterdam, plus the immediate entries, sent
