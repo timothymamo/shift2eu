@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -38,69 +37,35 @@ var actionlintIgnoreRules = []string{"cache-call-unrestricted", "cache-operation
 func actionlintDirectiveProblems(path string, src []byte) []string {
 	var problems []string
 
-	// blockIndent is the indent of the open block scalar's header, -1 when
-	// no block scalar is open.
-	blockIndent := -1
-
 	for i, line := range strings.Split(string(src), "\n") {
 		line = strings.TrimSuffix(line, "\r")
 
-		indent := len(line) - len(strings.TrimLeft(line, " "))
-		blank := strings.TrimSpace(line) == ""
-
-		if blockIndent >= 0 && !blank && indent <= blockIndent {
-			blockIndent = -1
-		}
-
-		inBlock := blockIndent >= 0
-		if why := checkActionlintDirectiveLine(line, inBlock); why != "" {
+		if why := checkActionlintDirectiveLine(line); why != "" {
 			problems = append(problems, fmt.Sprintf("%s:%d: %s", path, i+1, why))
-		}
-
-		if !inBlock && yamlBlockScalarHeader.MatchString(line) {
-			blockIndent = indent
 		}
 	}
 
 	return problems
 }
 
-// yamlBlockScalarHeader matches a line that opens a YAML block scalar: a
-// value of | or >, with optional chomping and indentation indicators (|-,
-// >+, |2), after a key's colon, a sequence's dash or alone, and an optional
-// comment after it.
-var yamlBlockScalarHeader = regexp.MustCompile(`(?:^[ \t]*|:[ \t]+|-[ \t]+)[|>][1-9+-]{0,2}[ \t]*(?:#.*)?$`)
-
 // checkActionlintDirectiveLine checks every comment of line that is a
-// directive. Only on a line of a YAML block scalar's body, a shell script,
-// does a # inside a quoted string start no comment (issue #1096): there a
-// single or double quote opens a string only where a word starts (the line's
-// start, a delimiter of startsComment or =), a double-quoted string skips
-// backslash escapes, and a string ends at its closing quote. A quote with no
-// closing quote on the line opens nothing, and once a comment has started its
-// quotes open nothing: both keep a directive after a stray quote checked, so
-// the scan still fails closed. Everywhere else, a plain or quoted YAML scalar
-// on one line, a # after whitespace starts a comment, quotes or not. A
-// comment whose first word only starts with actionlint:ignore (such as
-// actionlint:ignore" left by a closing quote) is refused as a malformed
-// directive.
-func checkActionlintDirectiveLine(line string, inBlock bool) string {
-	inComment := false
-
+// directive. The scan is plain and fails closed (issue #1096): every line is
+// scanned on its own, and every # at the line's start or after a delimiter of
+// startsComment starts a comment, whatever the quotes around it, even on a
+// line of a run: | block scalar's body. go.mod holds no YAML parser, and a
+// line scanner cannot know the YAML context a line sits in (a block scalar's
+// body, a sibling key, a decoy comment that looks like a header), so any
+// attempt to skip quoted strings can hide a malformed directive that YAML
+// reads as a comment. Refusing more is safe: a quoted "# actionlint:ignore"
+// in a script is refused as a malformed directive, and a real script line can
+// move its # out of the quotes. A comment whose first word only starts with
+// actionlint:ignore (such as actionlint:ignore" left by a closing quote) is
+// refused as a malformed directive.
+func checkActionlintDirectiveLine(line string) string {
 	for i := 0; i < len(line); i++ {
-		if inBlock && !inComment {
-			if end := quotedStringEnd(line, i); end > i {
-				i = end
-
-				continue
-			}
-		}
-
 		if !startsComment(line, i) {
 			continue
 		}
-
-		inComment = true
 
 		comment := strings.TrimSpace(line[i+1:])
 		word, rest := comment, ""
@@ -121,30 +86,6 @@ func checkActionlintDirectiveLine(line string, inBlock bool) string {
 	}
 
 	return ""
-}
-
-// quotedStringEnd returns the index of the quote that closes the quoted
-// string opening at line[i], or -1 when none opens there: line[i] is no
-// quote, starts no word, or is never closed on the line.
-func quotedStringEnd(line string, i int) int {
-	q := line[i]
-	if q != '"' && q != '\'' {
-		return -1
-	}
-	if i > 0 && strings.IndexByte(" \t;&|()=", line[i-1]) < 0 {
-		return -1
-	}
-
-	for j := i + 1; j < len(line); j++ {
-		switch {
-		case q == '"' && line[j] == '\\':
-			j++
-		case line[j] == q:
-			return j
-		}
-	}
-
-	return -1
 }
 
 func startsComment(line string, i int) bool {

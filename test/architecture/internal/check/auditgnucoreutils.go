@@ -295,8 +295,15 @@ func (a *auditReader) gnuCoreutils(path string, steps []auditParsedStep, key str
 		words, refused := shellCommandWords(text)
 
 		for _, opt := range refused {
+			if opt.sudoDash {
+				a.r.fail("%s runs %s, a dash word after sudo's -- or an assignment, where sudo-rs's grammar is unconfirmed, so it cannot tell whether it is an option or the command it runs: want no dash word after sudo's -- or an assignment in the audit's run: scripts, so every coreutil a job runs is read (issue #1096, ADR 0040)",
+					stepPath, opt.word)
+
+				continue
+			}
+
 			a.r.fail("%s runs %s, an option this check does not know, so it cannot tell whether the next word is the option's value or the command it runs: want only the options it reads past (shellCommandWords), so every coreutil a job runs is read (issue #577, ADR 0040)",
-				stepPath, opt)
+				stepPath, opt.word)
 		}
 
 		for _, word := range words {
@@ -455,6 +462,14 @@ func sudoAssignment(word string) sudoAssignKind {
 	return sudoNotAssign
 }
 
+// shellRefusal is a word shellCommandWords cannot read past: the wrapper's
+// word and the word refused after it, and sudoDash when it is a dash word
+// after sudo's -- or an assignment rather than an option it does not know.
+type shellRefusal struct {
+	word     string
+	sudoDash bool
+}
+
 // shellCommandWords returns the words a script runs as commands: at a line's
 // start, after ;, &, &&, ||, |, (, ), a newline, $( and a backtick, after the
 // reserved words that start a command list (if, then, else, elif, do, while,
@@ -463,9 +478,10 @@ func sudoAssignment(word string) sudoAssignKind {
 // (auditSudoOptions, auditXargsOptions), and an option's value whether it is
 // joined to it (-uroot, --user=root, -I{}) or the next word (-u root, --user
 // root, -I {}), past -- that ends them, and past sudo's VAR=value
-// assignments, quoted or not and before or after its --; after its -- or an
-// assignment a dash word (an option, or -- after an assignment) is returned
-// in refused, since sudo-rs's reading of it is unconfirmed, and so is a word
+// assignments, quoted or not and before or after its --; a dash word after
+// sudo's -- or an assignment (an option, or -- after an assignment) is
+// returned in refused with sudoDash set, since sudo-rs's reading of it is
+// unconfirmed, and so, without sudoDash, is a word
 // there that holds = but is no NAME=value (FOO-1=x, /x=y, FOO+=bar,
 // a[0]=x); it reads past timeout's options,
 // -s, -k, --signal and --kill-after with their values, and its duration. An
@@ -475,7 +491,7 @@ func sudoAssignment(word string) sudoAssignKind {
 // nothing, and double-quoted text only inside its $( ... ). It is no full
 // shell parser: it reads the run: scripts of the audit's jobs, which the pins
 // hold.
-func shellCommandWords(src string) (words, refused []string) {
+func shellCommandWords(src string) (words []string, refused []shellRefusal) {
 	toks := shellTokens(src)
 
 	const (
@@ -507,7 +523,7 @@ func shellCommandWords(src string) (words, refused []string) {
 		case sudoAssigns:
 			return true
 		case sudoAssignUnknown:
-			refused = append(refused, wrapperWord+" "+w)
+			refused = append(refused, shellRefusal{word: wrapperWord + " " + w})
 			atCmd, wrapper = false, plain
 
 			return true
@@ -566,7 +582,7 @@ func shellCommandWords(src string) (words, refused []string) {
 			// 26.04's sudo, reads such a word as an option or as the
 			// command is unconfirmed (issue #1096).
 			if strings.HasPrefix(auditQuoteRemover.Replace(w), "-") {
-				refused = append(refused, wrapperWord+" "+w)
+				refused = append(refused, shellRefusal{word: wrapperWord + " " + w, sudoDash: true})
 				atCmd, wrapper = false, plain
 
 				continue
@@ -616,7 +632,7 @@ func shellCommandWords(src string) (words, refused []string) {
 
 			takesNext, known := opts.wrapperOption(opt)
 			if !known {
-				refused = append(refused, wrapperWord+" "+w)
+				refused = append(refused, shellRefusal{word: wrapperWord + " " + w})
 				atCmd, wrapper = false, plain
 
 				continue
