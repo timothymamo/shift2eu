@@ -313,16 +313,38 @@ func TestActionlintDirectiveChecker(t *testing.T) {
 			want: true,
 		},
 		{
-			name: "a hash inside a double-quoted string in a block scalar body is no comment",
+			name: "a hash inside a double-quoted string in a block scalar body is read as a comment, failing closed",
 			src:  "run: |\n  echo \"see # actionlint:ignore -- reviewed exception\"\n",
+			want: true,
 		},
 		{
-			name: "a hash inside a single-quoted string in a block scalar body is no comment",
+			name: "a hash inside a single-quoted string in a block scalar body is read as a comment, failing closed",
 			src:  "run: |\n  echo 'see # actionlint:ignore -- reviewed exception'\n",
+			want: true,
 		},
 		{
 			name: "a real directive after a quoted hash in a block scalar body is still checked",
 			src:  "run: |\n  echo \"a # b\" # actionlint:ignore\n",
+			want: true,
+		},
+		{
+			name: "a decoy comment that looks like a block scalar header fails closed",
+			src:  "# example: |\n  run: echo \"x # actionlint:ignore\"\n",
+			want: true,
+		},
+		{
+			name: "a sibling key after a sequence item's block scalar header fails closed",
+			src:  "- run: |\n  shell: a ' # actionlint:ignore x'\n",
+			want: true,
+		},
+		{
+			name: "a continuation line after a non-header run line fails closed",
+			src:  "run: echo - >\n  \"a # actionlint:ignore\"\n",
+			want: true,
+		},
+		{
+			name: "a block scalar header with a trailing comment still checks its body, failing closed",
+			src:  "run: | # note\n  echo \"a # actionlint:ignore\"\n",
 			want: true,
 		},
 	}

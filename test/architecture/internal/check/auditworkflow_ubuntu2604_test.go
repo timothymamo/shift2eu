@@ -253,27 +253,52 @@ func TestAuditWorkflowRequiresGNUCoreutilPathsAndLists(t *testing.T) {
 	}
 
 	// Ubuntu 26.04's sudo is sudo-rs, whose grammar around an assignment is
-	// unconfirmed, so a dash word after an assignment word is refused as an
-	// option this check does not know rather than taken as the command (issue
-	// #1096, issue #1097's review). The injected line still draws its step's
-	// pinned-script refusal, so each row pins that the coreutil scanner itself
-	// refuses the dash word.
+	// unconfirmed, so a dash word after an assignment word or sudo's -- is
+	// refused with its own message rather than taken as the command, not as
+	// an option this check does not know (issues #1096 and #1097). The
+	// injected line still draws its step's pinned-script refusal, so each row
+	// pins that the coreutil scanner itself refuses the dash word.
 	for _, tc := range []struct {
-		name string
-		cmd  string
-		want []string
+		name    string
+		cmd     string
+		want    []string
+		notWant []string
 	}{
-		{"sudo FOO=bar -u root mkdir x", "sudo FOO=bar -u root mkdir x", []string{"sudo -u", "an option this check does not know"}},
-		{"sudo FOO=x -u root sha256sum f", "sudo FOO=x -u root sha256sum f", []string{"sudo -u", "an option this check does not know"}},
-		{"sudo FOO=x -- mkdir x", "sudo FOO=x -- mkdir x", []string{"sudo --", "an option this check does not know"}},
+		{
+			name:    "sudo FOO=bar -u root mkdir x",
+			cmd:     "sudo FOO=bar -u root mkdir x",
+			want:    []string{"sudo -u", "a dash word after sudo's -- or an assignment, where sudo-rs's grammar is unconfirmed"},
+			notWant: []string{"an option this check does not know"},
+		},
+		{
+			name:    "sudo FOO=x -u root sha256sum f",
+			cmd:     "sudo FOO=x -u root sha256sum f",
+			want:    []string{"sudo -u", "a dash word after sudo's -- or an assignment, where sudo-rs's grammar is unconfirmed"},
+			notWant: []string{"an option this check does not know"},
+		},
+		{
+			name:    "sudo FOO=x -- mkdir x",
+			cmd:     "sudo FOO=x -- mkdir x",
+			want:    []string{"sudo --", "a dash word after sudo's -- or an assignment, where sudo-rs's grammar is unconfirmed"},
+			notWant: []string{"an option this check does not know"},
+		},
 	} {
 		t.Run("a sudo dash word after an assignment fails closed: "+tc.name, func(t *testing.T) {
 			t.Parallel()
 
 			doc := mutate(t, acceptedWorkflow, govulncheckMkdir, "          "+tc.cmd+"\n")
+			got := check.AuditWorkflow([]byte(doc))
 
-			auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)), tc.want,
+			auditRequireNewRefusalOf(t, accepted, got, tc.want,
 				"the scanner refusing "+tc.cmd+" after its assignment rather than passing it")
+
+			fresh := strings.Join(auditFreshNewMessages(t, accepted, got, tc.want,
+				"the scanner refusing "+tc.cmd+" after its assignment rather than passing it"), "\n")
+			for _, unwanted := range tc.notWant {
+				if strings.Contains(fresh, unwanted) {
+					t.Errorf("AuditWorkflow() = %q, want no message holding %q: a dash word after sudo's -- or an assignment needs its own message, not the unknown-option one (issue #1096)", fresh, unwanted)
+				}
+			}
 		})
 	}
 }
