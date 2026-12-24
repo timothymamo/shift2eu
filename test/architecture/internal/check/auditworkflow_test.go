@@ -10109,6 +10109,14 @@ func TestAuditWorkflowClosesThePinnedModelJobStepsShape(t *testing.T) {
 // not, N counted from 1 as the check counts lines: the first line at which the
 // two documents differ, which must be blank, the mutated document being
 // accepted with one line more (issue #1089 part 2).
+//
+// It assumes the first differing line is the inserted one. That holds only
+// when the blank line is inserted next to no other blank line: beside one, the
+// two identical lines would make the first difference fall one line away from
+// the inserted line. The mutations here insert it right after a closed step's
+// last code line, and the accepted workflow holds no blank line in or right
+// after a closed step, or the check would refuse it and accepted would draw a
+// message.
 func auditInsertedBlankLine(t *testing.T, accepted, mutated string) string {
 	t.Helper()
 
