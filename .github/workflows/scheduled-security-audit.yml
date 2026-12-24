@@ -1723,10 +1723,11 @@ jobs:
     runs-on: ubuntu-26.04
     # The job's own timeout is the ceiling its steps stay under: their timeout-minutes add up to 205
     # (the immutable step's 5 included, issue #863, and the bubblewrap guard's re-assertion's 5, issue
-    # #577), and the job's 5 minutes of set-up and post steps make 210 (test/architecture holds the sum):
-    # the job's 210, so a step's own timeout always fires before the job's (issues #836, #847, #863 and
-    # #577). Raising a step's timeout, or adding a step, needs this limit raised in the same change.
-    timeout-minutes: 210
+    # #577), and the job's 5 minutes of set-up and post steps make 210 (test/architecture holds the sum),
+    # within the job's 215, so a step's own timeout always fires before the job's, with 5 minutes to spare
+    # (issues #836, #847, #863 and #577). Raising a step's timeout, or adding a step, needs this limit
+    # raised in the same change.
+    timeout-minutes: 215
     if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == 1 && (github.event_name == 'schedule' || github.triggering_actor == github.repository_owner) }}
     environment: security-audit
     # GITHUB_TOKEN reads only actions, for the artifact listing and the download.
@@ -1753,7 +1754,7 @@ jobs:
               exit 1
               ;;
           esac
-          for tool in base64 cat chmod chown cp cut head id install ls mkdir od readlink rm sha256sum sort stat tail timeout tr true uniq wc; do
+          for tool in base64 cat chmod chown cp cut head id install ln ls mkdir od readlink rm sha256sum sort stat tail timeout tr true uniq wc; do
             /usr/bin/dpkg-query -S "/usr/bin/gnu${tool}" | /usr/bin/grep -qx "gnu-coreutils: /usr/bin/gnu${tool}"
             resolved="$(/usr/bin/gnureadlink -f "/usr/bin/gnu${tool}")"
             if [ "${resolved}" != "/usr/bin/gnu${tool}" ]; then
@@ -1878,6 +1879,7 @@ jobs:
           fi
           /usr/bin/sudo /usr/bin/dpkg -i "${dl}/bubblewrap.deb" "${dl}/socat.deb"
           [ "$(/usr/bin/dpkg-query -W -f='${Version}' bubblewrap)" = "${BUBBLEWRAP_VERSION}" ]
+          [ "$(/usr/bin/dpkg-query -W -f='${Version}' socat)" = "${SOCAT_VERSION}" ]
           test -x /usr/bin/bwrap && test -x /usr/bin/socat
           curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 -o "${dl}/age.tar.gz" "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz"
           if ! echo "${AGE_SHA256}  ${dl}/age.tar.gz" | /usr/bin/gnusha256sum --check --strict -; then
@@ -1897,44 +1899,57 @@ jobs:
       # The runner sets kernel.apparmor_restrict_unprivileged_userns=1: this profile grants userns to
       # /usr/bin/bwrap alone (ADR 0040, The runner's user-namespace restriction), while sudo still works.
       # Ubuntu 26.04 ships its own profile for bwrap, bwrap-userns-restrict, whose unpriv_bwrap child
-      # would confine bwrap past ours, so it is removed first, then ours is loaded, and the guard checks
-      # what the kernel now holds (issue #577 section 3): exactly one loaded profile, ours, attaches to
-      # /usr/bin/bwrap in the root policy and in every AppArmor namespace, neither bwrap nor unpriv_bwrap
-      # is loaded, and the restriction is still 1. A profile's name and attach files are root-only, read
-      # through sudo. The step "Re-assert the bubblewrap AppArmor guard" runs the guard again right before
-      # the runner's sudo rule goes, after the last step that could have changed the policy.
+      # would confine bwrap past ours, so it is removed first and disabled (its link in
+      # /etc/apparmor.d/disable, which keeps it out of any later reload of the policy), then ours is
+      # loaded, and the guard checks what the kernel now holds (issue #577 section 3), by name and by
+      # behaviour: the loaded profiles' list (root-only, read through sudo; one "name (mode)" line each, a
+      # child as parent//child) names shift2eu-audit-bwrap exactly once and no bwrap or unpriv_bwrap, as
+      # a whole name or a child's; bubblewrap, run as the runner user, reports its own AppArmor label as
+      # "shift2eu-audit-bwrap (unconfined)", the mode our profile's flags=(unconfined) gives; and the
+      # restriction is still 1. The guard reads no profile's attach file: the 26.04 kernel prints every
+      # attachment as <unknown>. The step "Re-assert the bubblewrap AppArmor guard" runs the guard again
+      # right before the runner's sudo rule goes, after the last step that could have changed the policy.
       - name: Load the AppArmor profile for bubblewrap
         shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
         timeout-minutes: 5
         run: |
           set -euo pipefail
           /usr/bin/sudo /usr/sbin/apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
+          /usr/bin/sudo /usr/bin/gnuln -sf /etc/apparmor.d/bwrap-userns-restrict /etc/apparmor.d/disable/bwrap-userns-restrict
           /usr/bin/sudo /usr/sbin/apparmor_parser -r .github/security-audit/bwrap.apparmor
+          if ! profiles="$(/usr/bin/sudo /usr/bin/gnucat /sys/kernel/security/apparmor/profiles)"; then
+            echo "::error title=Audit model::the loaded AppArmor profiles could not be read: see runbook step 10"
+            exit 1
+          fi
+          if [ -z "${profiles}" ]; then
+            echo "::error title=Audit model::no AppArmor profile is loaded, want shift2eu-audit-bwrap alone: see runbook step 10"
+            exit 1
+          fi
           seen=""
-          for attach in /sys/kernel/security/apparmor/policy/profiles/*/attach /sys/kernel/security/apparmor/policy/namespaces/*/profiles/*/attach; do
-            [ -e "${attach}" ] || continue
-            name="$(/usr/bin/sudo /usr/bin/gnucat "${attach%/*}/name")"
-            loaded="$(/usr/bin/sudo /usr/bin/gnucat "${attach}")"
-            case "${loaded}" in
-              /usr/bin/bwrap)
-                if [ -n "${seen}" ]; then
-                  echo "::error title=Audit model::more than one profile attaches to /usr/bin/bwrap: see runbook step 10"
-                  exit 1
-                fi
-                seen="${name}"
-                if [ "${name}" != "shift2eu-audit-bwrap" ]; then
-                  echo "::error title=Audit model::/usr/bin/bwrap is attached by profile ${name}, want shift2eu-audit-bwrap alone: see runbook step 10"
-                  exit 1
-                fi
+          while IFS= read -r line; do
+            [ -n "${line}" ] || continue
+            name="${line%% *}"
+            case "${name}" in
+              bwrap|unpriv_bwrap|*//unpriv_bwrap|*//bwrap)
+                echo "::error title=Audit model::the AppArmor profile ${name} is still loaded: see runbook step 10"
+                exit 1
                 ;;
             esac
-            if [ "${name}" = "bwrap" ] || [ "${name}" = "unpriv_bwrap" ]; then
-              echo "::error title=Audit model::the profile ${name} is still loaded: see runbook step 10"
-              exit 1
+            if [ "${name}" = "shift2eu-audit-bwrap" ]; then
+              if [ -n "${seen}" ]; then
+                echo "::error title=Audit model::more than one shift2eu-audit-bwrap profile is loaded: see runbook step 10"
+                exit 1
+              fi
+              seen="${name}"
             fi
-          done
+          done <<< "${profiles}"
           if [ -z "${seen}" ]; then
-            echo "::error title=Audit model::no profile attaches to /usr/bin/bwrap, want exactly one (shift2eu-audit-bwrap): see runbook step 10"
+            echo "::error title=Audit model::no shift2eu-audit-bwrap profile is loaded, want exactly one: see runbook step 10"
+            exit 1
+          fi
+          label="$(/usr/bin/bwrap --unshare-all --die-with-parent --ro-bind / / /usr/bin/gnucat /proc/self/attr/apparmor/current)"
+          if [ "${label}" != "shift2eu-audit-bwrap (unconfined)" ]; then
+            echo "::error title=Audit model::bubblewrap runs under AppArmor label ${label}, want shift2eu-audit-bwrap (unconfined): see runbook step 10"
             exit 1
           fi
           if [ "$(/usr/bin/sudo /usr/bin/gnucat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" != "1" ]; then
@@ -2514,31 +2529,39 @@ jobs:
         timeout-minutes: 5
         run: |
           set -euo pipefail
+          if ! profiles="$(/usr/bin/sudo /usr/bin/gnucat /sys/kernel/security/apparmor/profiles)"; then
+            echo "::error title=Audit model::the loaded AppArmor profiles could not be read: see runbook step 10"
+            exit 1
+          fi
+          if [ -z "${profiles}" ]; then
+            echo "::error title=Audit model::no AppArmor profile is loaded, want shift2eu-audit-bwrap alone: see runbook step 10"
+            exit 1
+          fi
           seen=""
-          for attach in /sys/kernel/security/apparmor/policy/profiles/*/attach /sys/kernel/security/apparmor/policy/namespaces/*/profiles/*/attach; do
-            [ -e "${attach}" ] || continue
-            name="$(/usr/bin/sudo /usr/bin/gnucat "${attach%/*}/name")"
-            loaded="$(/usr/bin/sudo /usr/bin/gnucat "${attach}")"
-            case "${loaded}" in
-              /usr/bin/bwrap)
-                if [ -n "${seen}" ]; then
-                  echo "::error title=Audit model::more than one profile attaches to /usr/bin/bwrap: see runbook step 10"
-                  exit 1
-                fi
-                seen="${name}"
-                if [ "${name}" != "shift2eu-audit-bwrap" ]; then
-                  echo "::error title=Audit model::/usr/bin/bwrap is attached by profile ${name}, want shift2eu-audit-bwrap alone: see runbook step 10"
-                  exit 1
-                fi
+          while IFS= read -r line; do
+            [ -n "${line}" ] || continue
+            name="${line%% *}"
+            case "${name}" in
+              bwrap|unpriv_bwrap|*//unpriv_bwrap|*//bwrap)
+                echo "::error title=Audit model::the AppArmor profile ${name} is still loaded: see runbook step 10"
+                exit 1
                 ;;
             esac
-            if [ "${name}" = "bwrap" ] || [ "${name}" = "unpriv_bwrap" ]; then
-              echo "::error title=Audit model::the profile ${name} is still loaded: see runbook step 10"
-              exit 1
+            if [ "${name}" = "shift2eu-audit-bwrap" ]; then
+              if [ -n "${seen}" ]; then
+                echo "::error title=Audit model::more than one shift2eu-audit-bwrap profile is loaded: see runbook step 10"
+                exit 1
+              fi
+              seen="${name}"
             fi
-          done
+          done <<< "${profiles}"
           if [ -z "${seen}" ]; then
-            echo "::error title=Audit model::no profile attaches to /usr/bin/bwrap, want exactly one (shift2eu-audit-bwrap): see runbook step 10"
+            echo "::error title=Audit model::no shift2eu-audit-bwrap profile is loaded, want exactly one: see runbook step 10"
+            exit 1
+          fi
+          label="$(/usr/bin/bwrap --unshare-all --die-with-parent --ro-bind / / /usr/bin/gnucat /proc/self/attr/apparmor/current)"
+          if [ "${label}" != "shift2eu-audit-bwrap (unconfined)" ]; then
+            echo "::error title=Audit model::bubblewrap runs under AppArmor label ${label}, want shift2eu-audit-bwrap (unconfined): see runbook step 10"
             exit 1
           fi
           if [ "$(/usr/bin/sudo /usr/bin/gnucat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" != "1" ]; then
@@ -2646,8 +2669,8 @@ jobs:
       # $RUNNER_TEMP, which the model session could have written; under pipefail a tree it cannot read
       # fails the pipeline and so reaches the same runbook line (issue #836). The list, entry types and
       # link targets, reads no file's bytes, so it is compared before sha256sum --check, which a FIFO in a
-      # file's place would stop at its open; the digest check itself runs under /usr/bin/timeout
-      # --kill-after=5 60, absolute as sha256sum and cmp are, so a FIFO swapped in after the compare costs a
+      # file's place would stop at its open; the digest check itself runs under /usr/bin/gnutimeout
+      # --kill-after=5 60, absolute as gnusha256sum and cmp are, so a FIFO swapped in after the compare costs a
       # bounded wait (65 seconds at most) and the check's own line. Its find sends its own stderr to
       # /dev/null, since find's "Permission denied" line names a path the session chose: a refusal line
       # alone names the check (issue #847). The record step refused any link in the action's tree, so no

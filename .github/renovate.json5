@@ -134,7 +134,7 @@
       matchDepNames: ['kjanat/actionlint', 'gitleaks/gitleaks'],
       groupName: '{{depName}} in dev/ and the scheduled audit',
       prBodyNotes: [
-        '**Before merging:** every `digestVersion` in the `dev/` script and beside `ACTIONLINT_SHA256` or `GITLEAKS_SHA256` in `.github/workflows/scheduled-security-audit.yml` must equal the new version, and the "Lint" check must be green: its lint-shell job runs the script, which downloads the new release and checks it against the pinned digest for the runner\'s platform. Compare the other platforms\' digests, and the audit\'s linux_amd64 one, with those in the release\'s checksums file; for actionlint, also run `gh attestation verify <archive> --repo kjanat/actionlint` on one archive. New findings the version reports are fixed in this PR.',
+        '**Before merging:** every `digestVersion` in the `dev/` script and beside `ACTIONLINT_SHA256` or `GITLEAKS_SHA256` in `.github/workflows/scheduled-security-audit.yml` must equal the new version, and the "Lint" check must be green: its lint-shell job runs the script, which downloads the new release and checks it against the pinned digest for the runner\'s platform. Compare the other platforms\' digests, and the audit\'s linux_amd64 one, with those in the release\'s checksums file; for actionlint, also run `gh attestation verify <archive> --repo kjanat/actionlint --signer-workflow kjanat/actionlint/.github/workflows/release.yml --source-ref refs/tags/<version>` on one archive. New findings the version reports are fixed in this PR.',
       ],
     },
     {

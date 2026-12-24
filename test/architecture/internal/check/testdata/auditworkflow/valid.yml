@@ -1487,7 +1487,7 @@ jobs:
     name: Model
     needs: checks
     runs-on: ubuntu-26.04
-    timeout-minutes: 210
+    timeout-minutes: 215
     if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == 1 && (github.event_name == 'schedule' || github.triggering_actor == github.repository_owner) }}
     environment: security-audit
     # GITHUB_TOKEN reads only actions, for the artifact listing and the download.

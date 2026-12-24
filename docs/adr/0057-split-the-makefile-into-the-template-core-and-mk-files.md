@@ -126,14 +126,29 @@ What changes is the owner, the version and the digests; the rest of this record 
 - kjanat's release runs shellcheck as rhysd's did, with `--norc` and its own `-f json1` output
   (`rule_shellcheck.go`, `runShellcheck`), and still reads `.github/actionlint.y*ml` when it finds the
   project (`project.go`'s `findProject`, `config.go`'s `loadRepoConfig`), so the script's
-  `SHELLCHECK_OPTS` unset and its config refusal stay as they are. Its exit codes are rhysd's (0, 1 on a
+  `SHELLCHECK_OPTS` unset and its config refusal stay as they are. The config lookup was read at the
+  v1.17.1 tag for any other file name or any environment variable (the security audit's finding F5 on
+  issue #576's pull request): `project.go:24-39` (`findProject`, which stats `.github/workflows` and `.git`
+  alone) and `project.go:43-49` (`NewProject`) call only `config.go:490-504` (`loadRepoConfig`, the two
+  names `.github/actionlint.yaml` and `.github/actionlint.yml`, in that order), which calls
+  `config.go:476-486` (`ReadConfigFile`, `os.ReadFile` of that path) and `config.go:461-473`
+  (`ParseConfig`, YAML only). None of them reads an environment variable (no XDG directory, no
+  `ACTIONLINT_*`) or a third name; the one other way to a config is the `-config-file` flag, which the
+  script never passes. So `dev/actionlint.sh`'s refusal of the two names is the whole of the lookup, and
+  it is not extended. Its exit codes are rhysd's (0, 1 on a
   problem found, 2 on a bad option, 3 on a failure; `command.go`), which ADR 0040's row 5 reads.
 - It adds default-on cache rules (`rule_cache_policy.go`). On this repository's workflows the one finding
   was `cache-call-unrestricted` on `.github/workflows/ai-review.yml`: a job that calls a reusable workflow
   under `pull_request_target` without a cache mode. The fix is `cache-mode: read` on that job, which GitHub
   honours on a caller job and which caps the called workflow at reading the Actions cache, so a run on a
   pull request's code cannot write an entry main's runs restore. `test/lint`'s AI review shape test holds
-  the key and its value.
+  the key and its value. GitHub documents the key in its changelog of 2026-09-10, "Control GitHub Actions
+  cache access with cache-mode"
+  (https://github.blog/changelog/2026-09-10-control-github-actions-cache-access-with-cache-mode), and in
+  the workflow syntax reference (`jobs.<job_id>.cache-mode`) and the reusing-workflows guide, which give
+  a caller job's mode as the called workflow's ceiling. No run of this repository has used it yet: the
+  first AI review run on issue #576's pull request, once it is marked ready, exercises it, and a run that
+  GitHub refused for the key would show there.
 - `.github/renovate.json5` names `kjanat/actionlint` wherever it named `rhysd/actionlint`, the scheduled
   audit's copy of the pin moves with it, and `test/architecture` refuses any other actionlint owner in that
   workflow. An `actionlint:ignore` comment names its rule and a reason (`test/lint`).

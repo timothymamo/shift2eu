@@ -3220,9 +3220,10 @@ func TestScheduledSecurityAuditWorkflowModelJobRecordsAndChecksToolsDigest(t *te
 }
 
 // TestScheduledSecurityAuditWorkflowModelJobHashesDigestTools pins issue #1071
-// part 3b: the digest tools the hardening step trusts - /usr/bin/sha256sum and
-// /usr/bin/cut - are hashed in the model job's first step, before any
-// sudo-capable step runs, recorded as the step output digest-tools-sha256, and
+// part 3b: the digest tools the hardening step trusts - /usr/bin/gnusha256sum
+// and /usr/bin/gnucut - are hashed in the model job's fetch step, the first
+// after the read-only GNU coreutils check (issue #577), before any
+// sudo-capable step runs sudo, recorded as the step output digest-tools-sha256, and
 // checked again by the hardening step before it trusts them for the bin and
 // tools digests.
 func TestScheduledSecurityAuditWorkflowModelJobHashesDigestTools(t *testing.T) {
@@ -3230,7 +3231,7 @@ func TestScheduledSecurityAuditWorkflowModelJobHashesDigestTools(t *testing.T) {
 
 	steps := auditJobSteps(auditJobLines(t, "model"))
 	if len(steps) == 0 {
-		t.Fatalf("%s's model job holds no steps: the job's first step hashes the digest tools (issue #1071)", auditWorkflow)
+		t.Fatalf("%s's model job holds no steps: the job's fetch step, after the GNU coreutils check, hashes the digest tools (issues #1071 and #577)", auditWorkflow)
 	}
 
 	// The GNU coreutils check runs before it since issue #577: a check that only reads, which runs no
@@ -3265,7 +3266,7 @@ func TestScheduledSecurityAuditWorkflowModelJobHashesDigestTools(t *testing.T) {
 	}
 
 	if assignAt < 0 {
-		t.Errorf("%s's model job first step %q holds no %q line: the first step hashes /usr/bin/sha256sum and /usr/bin/cut before any sudo-capable step runs (issue #1071, ADR 0040)",
+		t.Errorf("%s's model job first step %q holds no %q line: the fetch step hashes /usr/bin/gnusha256sum and /usr/bin/gnucut before any step runs sudo (issues #1071 and #577, ADR 0040)",
 			auditWorkflow, first.name, digestTools)
 	}
 
@@ -3318,7 +3319,7 @@ func TestScheduledSecurityAuditWorkflowModelJobHashesDigestTools(t *testing.T) {
 	}
 
 	if freshAt < 0 {
-		t.Errorf("%s's model job hardening step holds no %q line: it recomputes the digest of /usr/bin/sha256sum and /usr/bin/cut to compare (issue #1071, ADR 0040)", auditWorkflow, digestTools)
+		t.Errorf("%s's model job hardening step holds no %q line: it recomputes the digest of /usr/bin/gnusha256sum and /usr/bin/gnucut to compare (issue #1071, ADR 0040)", auditWorkflow, digestTools)
 	}
 
 	if compareAt < 0 {
@@ -3358,7 +3359,7 @@ func TestScheduledSecurityAuditWorkflowModelJobHashesDigestTools(t *testing.T) {
 }
 
 // TestModelJobSudoCapableStepsRunUnderAPrivilegedShell pins issue #1077 part
-// 4: each sudo-capable step of the model job - the twelve steps before the
+// 4: each sudo-capable step of the model job - the thirteen steps before the
 // hardening step and the hardening step itself - runs its script under a bash
 // that reads no BASH_ENV or other shell start-up file, as defence in depth
 // against a start-up file racing the sudo rule's removal. The spelling is
@@ -3460,7 +3461,7 @@ func TestModelJobSudoCapableStepsRunUnderAPrivilegedShell(t *testing.T) {
 			}
 
 			if len(shells) != 0 {
-				t.Errorf("%s's model job step %q has shell: entries %q, want none: only the thirteen sudo-capable steps run under the privileged shell (issue #1077 part 4)",
+				t.Errorf("%s's model job step %q has shell: entries %q, want none: only the fourteen sudo-capable steps run under the privileged shell (issue #1077 part 4)",
 					auditWorkflow, step.name, shells)
 			}
 		})

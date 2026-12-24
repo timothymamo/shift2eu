@@ -54,7 +54,17 @@ var (
 		"GOPROXY":     "off",
 		"GOWORK":      "off",
 		"CGO_ENABLED": "0",
+		// IFS= before the bubblewrap guard's read, which keeps each line of
+		// the loaded profiles whole (issue #577 section 3).
+		"IFS": "",
 	}
+	// auditModelBwrapArgs are the one argument list the bubblewrap guard runs
+	// /usr/bin/bwrap with: bwrap runs the program it is given, so its
+	// arguments are held whole (issue #577 section 3).
+	auditModelBwrapArgs = strings.Fields("--unshare-all --die-with-parent --ro-bind / / /usr/bin/gnucat /proc/self/attr/apparmor/current")
+	// auditModelReadName is the variable read may set: a plain lower-case
+	// name, no array element, whose subscript the shell would evaluate.
+	auditModelReadName = mustCompile(`^[a-z_][a-z0-9_]*$`)
 )
 
 // auditModelArgCommands are the commands whose arguments are checked, each
@@ -65,6 +75,10 @@ var auditModelArgCommands = map[string]func(*commandScan, shellToken, []shellTok
 	"gh":     (*commandScan).ghArgs,
 	"curl":   (*commandScan).curlArgs,
 	"printf": (*commandScan).printfArgs,
+	"read":   (*commandScan).readArgs,
+	// /usr/bin/bwrap runs the program it is given, so it takes the guard's
+	// one argument list alone.
+	"/usr/bin/bwrap": (*commandScan).bwrapArgs,
 	// auditCoreutilsWord runs whichever coreutil the loop names, so it takes
 	// --version alone.
 	auditCoreutilsWord: (*commandScan).coreutilsArgs,
@@ -539,6 +553,41 @@ func (s *commandScan) coreutilsArgs(word shellToken, args []shellToken) {
 	s.refuse(word, "runs %s with %q: only --version is on its allow list of the model job's sudo-capable steps", auditCoreutilsWord, strings.Join(words, " "))
 }
 
+// readArgs holds read to -r and one plain lower-case name: read -a, or a name
+// with a subscript, sets an array element, whose subscript the shell
+// evaluates as arithmetic, whose array subscripts run commands.
+func (s *commandScan) readArgs(word shellToken, args []shellToken) {
+	if len(args) == 2 && args[0].text == "-r" && auditModelReadName.MatchString(args[1].text) {
+		return
+	}
+
+	s.refuse(word, "runs read with %q: only read -r with one plain lower-case name is on its allow list of the model job's sudo-capable steps", joinTokens(args))
+}
+
+// bwrapArgs holds /usr/bin/bwrap to auditModelBwrapArgs, whole and in order.
+func (s *commandScan) bwrapArgs(word shellToken, args []shellToken) {
+	got := make([]string, 0, len(args))
+	for _, tok := range args {
+		got = append(got, tok.text)
+	}
+
+	if slices.Equal(got, auditModelBwrapArgs) {
+		return
+	}
+
+	s.refuse(word, "runs /usr/bin/bwrap with %q: only %q is on its allow list of the model job's sudo-capable steps, since bwrap runs the program it is given", strings.Join(got, " "), strings.Join(auditModelBwrapArgs, " "))
+}
+
+// joinTokens returns the tokens' text, space-separated.
+func joinTokens(toks []shellToken) string {
+	words := make([]string, 0, len(toks))
+	for _, tok := range toks {
+		words = append(words, tok.text)
+	}
+
+	return strings.Join(words, " ")
+}
+
 // assignment refuses an assignment to an array element, whatever its name's
 // case, and holds an assignment to an upper-case name to
 // auditModelAssignments.
@@ -559,6 +608,6 @@ func (s *commandScan) assignment(tok shellToken) {
 	}
 
 	if want, ok := auditModelAssignments[lhs]; !ok || appends || want != value {
-		s.refuse(tok, "sets %q, an upper-case variable the environment's commands read, not on the assignment allow list of the model job's sudo-capable steps (GOFLAGS=-mod=readonly, GOPROXY=off, GOWORK=off, CGO_ENABLED=0)", tok.text)
+		s.refuse(tok, "sets %q, an upper-case variable the environment's commands read, not on the assignment allow list of the model job's sudo-capable steps (GOFLAGS=-mod=readonly, GOPROXY=off, GOWORK=off, CGO_ENABLED=0, IFS=)", tok.text)
 	}
 }

@@ -286,7 +286,7 @@ import (
 const auditWorkflowFixture = "testdata/auditworkflow/valid.yml"
 
 // auditPrivilegedShell is the shell: value issue #1077 part 4 gives each of the
-// thirteen sudo-capable model job steps: GitHub's default bash options with -p,
+// fourteen sudo-capable model job steps: GitHub's default bash options with -p,
 // so no start-up file runs while sudo still works. The line sits directly after
 // the step's - name: line, before id:, timeout-minutes:, env: and run:.
 const (
@@ -320,7 +320,7 @@ const (
 	auditNoCredentials  = "          persist-credentials: false\n"
 	auditArtifactUpload = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2"
 	auditChecksIf       = "    timeout-minutes: 359\n    if: ${{ " + auditGuard + " }}\n"
-	auditModelIf        = "    timeout-minutes: 210\n    if: ${{ " + auditGuard + " }}\n"
+	auditModelIf        = "    timeout-minutes: 215\n    if: ${{ " + auditGuard + " }}\n"
 	auditPublishIf      = "    timeout-minutes: 90\n    if: ${{ " + auditGuard + " }}\n"
 	// auditChecksPermissions is the checks job's permissions block, whose comment
 	// no other job shares: the five read scopes rows 6 to 15 read GitHub with
@@ -477,7 +477,7 @@ const (
 	// whole-line greps require the lines <TAB>build<TAB>CGO_ENABLED=0 and
 	// <TAB>path<TAB>github.com/timothymamo/shift2eu/ci/auditgate, failing the
 	// step (set -e) when either line is absent. The greps call grep by its
-	// absolute path /usr/bin/grep, root-owned on ubuntu-24.04, so no PATH
+	// absolute path /usr/bin/grep, root-owned on ubuntu-26.04, so no PATH
 	// lookup can stand another program in for it. The check refuses a missing
 	// check (naming go version -m and audit-gate), a check before the gate's
 	// build (naming go version -m and that it comes before), and a check that
@@ -3140,7 +3140,7 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "another guard in the model job",
-			workflow: mutate(t, acceptedWorkflow, auditModelIf, "    timeout-minutes: 210\n    if: ${{ github.ref == 'refs/heads/main' }}\n"),
+			workflow: mutate(t, acceptedWorkflow, auditModelIf, "    timeout-minutes: 215\n    if: ${{ github.ref == 'refs/heads/main' }}\n"),
 			wantIn:   "guard",
 		},
 		{
@@ -9027,7 +9027,7 @@ func TestAuditWorkflowRefusesBackgroundLaunchesInTheModelJob(t *testing.T) {
 		}
 	}
 
-	// A row that adds a line to one of the twelve pinned pre-hardening steps
+	// A row that adds a line to one of the thirteen pinned pre-hardening steps
 	// also draws the pinned-script refusal; the background rule stays its
 	// second layer, so such a row asserts no new message naming a background
 	// launch alone.
@@ -9140,7 +9140,7 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 		}
 	}
 
-	// A row that adds a line to one of the seven pinned steps also draws the
+	// A row that adds a line to one of the eight pinned steps also draws the
 	// pinned-script refusal; the allow list stays its second layer, so such a
 	// row asserts no new message naming the allow list alone.
 	requireNoNewAllowList := func(t *testing.T, doc, what string) {
@@ -9825,7 +9825,7 @@ func TestAuditWorkflowClosesEveryModelJobStepsEnv(t *testing.T) {
 }
 
 // TestAuditWorkflowPinsTheRemainingModelJobSteps pins issue #1071 round 5: the
-// seven pre-hardening model job steps the allow list held alone are pinned line
+// eight pre-hardening model job steps the allow list held alone are pinned line
 // by line, as the fetch, wrapper, decrypt, immutable, record and hardening
 // steps are, so a line added, removed or changed in any of them is refused by
 // the pin naming the step. The allow list stays as the second layer.
@@ -10013,7 +10013,7 @@ func TestAuditWorkflowPinsTheRemainingModelJobSteps(t *testing.T) {
 }
 
 // TestAuditWorkflowClosesThePinnedModelJobStepsShape pins issue #1077 part 1:
-// the twelve pre-hardening model job steps, the hardening step and the model
+// the thirteen pre-hardening model job steps, the hardening step and the model
 // job's remaining closed-shape steps have their shape closed, not only their
 // run: scripts. An added id: key, a with: on a run step, a changed
 // timeout-minutes still within the allowed range, and a trailing blank line at
@@ -10367,7 +10367,7 @@ func TestAuditWorkflowRefusesWithOnARunStepOfAnotherJob(t *testing.T) {
 }
 
 // TestAuditWorkflowRequiresThePrivilegedShellOnTheModelJobsSudoCapableSteps
-// pins issue #1077 part 4: the twelve pre-hardening model job steps and the
+// pins issue #1077 part 4: the thirteen pre-hardening model job steps and the
 // hardening step each carry exactly `/usr/bin/bash --noprofile --norc -p -eo
 // pipefail {0}`, directly after their name: line, and the model job's other
 // steps carry none. A sudo-capable step whose shell: is missing, is the
@@ -10381,7 +10381,7 @@ func TestAuditWorkflowRequiresThePrivilegedShellOnTheModelJobsSudoCapableSteps(t
 	accepted := check.AuditWorkflow([]byte(acceptedWorkflow))
 
 	if len(accepted) != 0 {
-		t.Errorf("AuditWorkflow(the unmutated accepted shape) = %q, want no message: the accepted shape carries the privileged shell on the thirteen sudo-capable steps (issue #1077 part 4)", accepted)
+		t.Errorf("AuditWorkflow(the unmutated accepted shape) = %q, want no message: the accepted shape carries the privileged shell on the fourteen sudo-capable steps (issue #1077 part 4)", accepted)
 	}
 
 	sudoSteps := []string{

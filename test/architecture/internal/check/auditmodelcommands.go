@@ -8,48 +8,51 @@ import (
 
 // The model job's command allow list (issue #1071 rounds 3 to 5, ADR 0040).
 // The model job's steps before the hardening step run while the runner's user
-// can still sudo; all twelve and the hardening step are pinned line by line
-// (round 5). Seven of them (Download the Go modules, Read the Claude Code pin,
-// Install the pinned tools, Load the AppArmor profile for bubblewrap, Check
-// the GNU coreutils, List the run's artifacts and download the checks'
-// ciphertext, and Copy the checkout into the audit directory) are also held
-// to the command words below, the second layer behind their pins; the other
-// five (auditModelPinnedSteps) are left to their pins alone. The lists hold
+// can still sudo; all thirteen and the hardening step are pinned line by line
+// (round 5). Eight of them (Check the GNU coreutils, Download the Go modules,
+// Read the Claude Code pin, Install the pinned tools, Load the AppArmor
+// profile for bubblewrap, List the run's artifacts and download the checks'
+// ciphertext, Copy the checkout into the audit directory, and Re-assert the
+// bubblewrap AppArmor guard, issue #577) are also held to the command words
+// below, the second layer behind their pins; the other five
+// (auditModelPinnedSteps) are left to their pins alone. The lists hold
 // what those steps run today, in the shipped workflow and in the check's
 // accepted fixture, and nothing more: a step that needs another command adds
 // it here, in review.
 var (
-	// auditModelCommands are the command words the seven steps may run, by
+	// auditModelCommands are the command words the eight steps may run, by
 	// name or by path exactly as written. No shell, interpreter or wrapper
 	// that runs its argument as a command (eval, source, ., exec, command,
 	// builtin, trap, env, timeout, nice, xargs, find, sh, bash, python3, ...)
 	// is on it, nor git, which runs only in the pinned fetch step. sudo and
 	// grep are on it by path alone. cat is no step's: the background rule's
-	// accepted |& pipe reads into it. go, tar, gh, curl and printf have their
-	// arguments held too (auditModelArgCommands).
+	// accepted |& pipe reads into it. go, tar, gh, curl, printf, read and
+	// /usr/bin/bwrap have their arguments held too (auditModelArgCommands).
 	auditModelCommands = []string{
-		"set", "echo", "printf", "exit", "true", "test", "[", "continue",
+		"set", "echo", "printf", "exit", "true", "test", "[", "continue", "read",
+		"/usr/bin/bwrap",
 		"go", "curl", "tar", "jq", "gh", "unzip",
 		"/usr/bin/gnusha256sum", "/usr/bin/gnumkdir", "/usr/bin/gnuls", "/usr/bin/gnucut", "/usr/bin/grep",
 		"/usr/bin/gnuid", "/usr/bin/gnucp", "/usr/bin/gnuchmod", "/usr/bin/gnureadlink", "/usr/bin/dpkg-query",
 		"/srv/audit/tools/auditpublish", ".github/scripts/install-claude-code.sh",
 	}
-	// auditModelSudoLines are the only lines that may run sudo in the seven
+	// auditModelSudoLines are the only lines that may run sudo in the eight
 	// steps, each whole and verbatim and each only in its own step: the pinned
-	// packages' install, Ubuntu's bwrap profile's removal and ours' load, the
-	// bubblewrap guard's reads of the loaded profiles and of the user namespace
-	// restriction (in the load step and in its re-assertion, issue #577
+	// packages' install, Ubuntu's bwrap profile's removal, its disable link and
+	// ours' load, the bubblewrap guard's reads of the loaded profiles' list and
+	// of the user namespace restriction (in the load step and in its re-assertion, issue #577
 	// section 3) and the audit checkout directory's creation. sudo with other
 	// arguments could install a setuid program or a sudoers file that outlives
 	// the sudo rule's removal.
 	auditModelSudoLines = slices.Concat([]struct{ step, line string }{
 		{step: "Install the pinned tools", line: `/usr/bin/sudo /usr/bin/dpkg -i "${dl}/bubblewrap.deb" "${dl}/socat.deb"`},
 		{step: auditBwrapLoadStep, line: auditBwrapRemove},
+		{step: auditBwrapLoadStep, line: auditBwrapDisable},
 		{step: auditBwrapLoadStep, line: auditBwrapLoad},
 		{step: "Copy the checkout into the audit directory", line: auditCheckoutDirLine},
 	}, auditBwrapGuardSudoLines(auditBwrapLoadStep), auditBwrapGuardSudoLines(auditBwrapReassertStep))
 	// auditModelPinnedSteps are the model job's pre-hardening steps the allow
-	// list leaves to their line-by-line pins alone; the seven others are
+	// list leaves to their line-by-line pins alone; the eight others are
 	// pinned too, and read by the allow list as well.
 	auditModelPinnedSteps = []string{
 		auditFetchStep,
@@ -63,8 +66,7 @@ var (
 // auditBwrapGuardSudoLines are the bubblewrap guard's sudo lines in one step.
 func auditBwrapGuardSudoLines(step string) []struct{ step, line string } {
 	return []struct{ step, line string }{
-		{step: step, line: auditBwrapNameRead},
-		{step: step, line: auditBwrapAttachRead},
+		{step: step, line: auditBwrapProfilesRead},
 		{step: step, line: auditBwrapSysctl},
 	}
 }
@@ -456,7 +458,7 @@ func (s *commandScan) word(tok shellToken, state int) int {
 	}
 
 	switch w {
-	case "if", "then", "do", "!", "{":
+	case "if", "then", "do", "while", "!", "{":
 		return atCommand
 	case "fi", "done", "esac", "}", "for":
 		return inArgs

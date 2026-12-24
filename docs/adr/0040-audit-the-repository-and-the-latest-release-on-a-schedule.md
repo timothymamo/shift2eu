@@ -7407,8 +7407,10 @@ trigger and the decision to stay on 24.04 until it fired are **dropped**. The mo
 route, "The move's route", its steps 1 to 4, unchanged in substance. What follows is what this
 repository now does, the timeouts the move cost, and what only the first real run (#578) can show.
 
-**1. Coreutils by GNU's paths.** On 26.04 `/usr/bin/<tool>` is uutils 0.10.0; GNU 9.7 is installed beside
-it as `/usr/bin/gnu<tool>` (package `gnu-coreutils`).
+**1. Coreutils by GNU's paths.** On 26.04 `/usr/bin/<tool>` is uutils 0.10.0 for every tool the route's
+probe listed but `cp`, `rm` and `true`, which still resolve to GNU's; GNU 9.7 is installed beside them all
+as `/usr/bin/gnu<tool>` (package `gnu-coreutils`). The jobs call even those three by `/usr/bin/gnu<tool>`,
+so the one GNU check holds every tool they run, whatever the image's links do next.
 
 - Every coreutil a `run:` script of the three jobs calls is `/usr/bin/gnu<tool>`. That covers a tool
   another program runs on its behalf too (`/usr/bin/gnutimeout ... /usr/bin/gnusha256sum`,
@@ -7428,7 +7430,7 @@ The lists, derived from the workflow as it stands (the check's own `readlink` in
 | Job | GNU tools |
 |---|---|
 | checks | `basename` `cat` `chmod` `cp` `cut` `dirname` `head` `install` `ln` `mkdir` `readlink` `rm` `seq` `sha256sum` `sort` `tail` `timeout` `touch` `tr` `wc` |
-| model | the steps' own `cat` `chmod` `chown` `cp` `cut` `id` `install` `ls` `mkdir` `od` `readlink` `rm` `sha256sum` `sort` `stat` `timeout` `tr` `true` `wc`, plus the wrapper's `base64` `head` `tail` `uniq` |
+| model | the steps' own `cat` `chmod` `chown` `cp` `cut` `id` `install` `ln` `ls` `mkdir` `od` `readlink` `rm` `sha256sum` `sort` `stat` `timeout` `tr` `true` `wc`, plus the wrapper's `base64` `head` `tail` `uniq` |
 | publish | `install` `ls` `mkdir` `readlink` `rm` `sha256sum` |
 
 `test/architecture` holds these lines:
@@ -7442,22 +7444,52 @@ The lists, derived from the workflow as it stands (the check's own `readlink` in
   (issue #949), the audit's model job is the only one that runs the script; the pin check only watches
   its path. A later change may move the body to GNU's paths too.
 
-**2. bwrap: Ubuntu's profiles removed, ours loaded, with a guard and its re-assertion.** The load step
-runs `sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict`, then `-r
-.github/security-audit/bwrap.apparmor`. The profile is unchanged; only its comment now names Ubuntu
-26.04 runners.
+**2. bwrap: Ubuntu's profiles removed and disabled, ours loaded, with a guard and its re-assertion.** The
+load step runs `sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict`, then `sudo
+/usr/bin/gnuln -sf /etc/apparmor.d/bwrap-userns-restrict /etc/apparmor.d/disable/bwrap-userns-restrict`,
+then `-r .github/security-audit/bwrap.apparmor`. The profile is unchanged; only its comment now names
+Ubuntu 26.04 runners.
 
-The guard reads, through sudo, every `attach` and its `name` in the root policy and in every AppArmor
-namespace. It requires:
+The disable link is AppArmor's own way to keep a profile out of the policy: `apparmor.service`'s reload
+and a package's `dh_apparmor` postinst skip a profile linked in `/etc/apparmor.d/disable`, so a reload
+between the load step and the hardening step (an apt-daily or unattended-upgrades run that upgrades
+AppArmor's packages, for one) leaves Ubuntu's profile out, and the guard's re-assertion still finds what the load
+step left. Stopping the `apt-daily` and `unattended-upgrades` timers for the job was considered and not
+done: it is a wider change to the runner than this needs, and the link covers the reload path, which is
+the one way those timers could bring the profile back.
 
-- exactly one profile attaching to `/usr/bin/bwrap`, named `shift2eu-audit-bwrap`;
-- no profile named exactly `bwrap` or `unpriv_bwrap`;
+The guard holds **by name and by behaviour**, not by the profiles' `attach` files. The first guard read
+every profile's `attach` and `name` under `/sys/kernel/security/apparmor/policy`; on Ubuntu 26.04.1
+(kernel 7.0.0-48-generic, this repository's VM) every attached profile's `attach` reads `<unknown>`,
+as root too (the auditor's evidence, PR review of 2026-12-24), so an attachment cannot be read at all. The
+guard now requires:
+
+- the loaded profiles' list, `/sys/kernel/security/apparmor/profiles`, read as root through `/usr/bin/sudo
+  /usr/bin/gnucat` (one `name (mode)` line per profile, a child as `parent//child`), readable and not
+  empty;
+- exactly one name in it equal to `shift2eu-audit-bwrap`;
+- no name equal to `bwrap` or `unpriv_bwrap`, or ending in `//bwrap` or `//unpriv_bwrap` (a child of any
+  profile), compared as whole names, so `:glycin:bwrap` or a name that merely contains `bwrap` passes;
+- `/usr/bin/bwrap --unshare-all --die-with-parent --ro-bind / / /usr/bin/gnucat
+  /proc/self/attr/apparmor/current`, run as the runner user without sudo, printing exactly
+  `shift2eu-audit-bwrap (unconfined)`: bubblewrap itself runs under our profile, in the mode its
+  `flags=(unconfined)` gives, whatever the attachments say;
 - `/proc/sys/kernel/apparmor_restrict_unprivileged_userns` reading exactly `1`.
+
+This replaces issue #577 section 3's attach count and the route's exact-set fallback: the names say which
+profiles are loaded, and bubblewrap's own label says which one confines it, which is what the attach
+count stood for. Since the list is read in one read and compared as data, the guard no longer expands a
+glob in the runner user's shell, which could skip a directory that user cannot list (the reviewer's
+finding on the first guard).
 
 A new step, `Re-assert the bubblewrap AppArmor guard`, runs the same guard with sudo. It comes after
 `Record the upload action's digests`, the last step that could change the policy, and right before
 `Stop Docker and remove the runner user's sudo rule`. The optional non-root re-check in the launcher's
 preflight is not built.
+
+**For the maintainer:** the guard's shape changed from what issue #577 section 3 set (an attach count,
+with an exact-set fallback) to the name set plus bubblewrap's label, on the auditor's evidence that the
+26.04 kernel prints `<unknown>` for every attachment. Issue #577's text still describes the attach count.
 
 **The trade, as section 2 of the route states it, is taken.** We get parity with the reviewed 24.04
 sandbox and a profile this repository owns and reviews. We give up Ubuntu's `unpriv_bwrap` capability
@@ -7474,7 +7506,8 @@ were set (issue #577), each digest was checked against its `.deb`, downloaded fr
 The `Packages` indexes were read over HTTP without checking their `InRelease` signature. A Renovate bump
 checks that signature (its PR notes).
 
-After `dpkg -i`, the step checks that `dpkg-query -W -f='${Version}' bubblewrap` prints exactly the pin.
+After `dpkg -i`, the step checks that `dpkg-query -W -f='${Version}' bubblewrap` and `dpkg-query -W
+-f='${Version}' socat` each print exactly their pin.
 Renovate's deb rule reads `suite=resolute-updates`. The pinned `.deb` is kept over the image's bubblewrap
 0.11.1 so that the version moves only by a reviewed pull request; the trade is that `dpkg -i` replaces the
 image's package of the same upstream version.
@@ -7488,7 +7521,8 @@ re-reads it.
 - **checks:** the GNU check's 5 minutes came out of govulncheck's step, 20 to 15. The other candidate,
   the download step, cannot give up 5: its curls and bounded commands already need 1470 s of its
   1500 s.
-- **model:** the re-assert step's 5 minutes bring the sum to exactly the job's 210, with no slack left.
+- **model:** the re-assert step's 5 minutes bring the steps to 205 and, with set-up, the sum to 210; the
+  job goes from 210 to 215 minutes, keeping the 5 minutes of slack it had.
 - **publish:** the job goes from 90 to 95 minutes, keeping its 3 minutes of slack. Its download step's
   10 minutes cover two curls of 120 s and unbounded `go mod download` and `go build`, so they were not cut.
 
@@ -7505,16 +7539,16 @@ re-reads it.
 
 **Open points for #578's first run on 26.04.** Each check fails closed if it does not hold.
 
-- Does root read `/usr/bin/bwrap` from `bwrap`'s `attach`? If it reads `<unknown>`, the guard finds no
-  attachment and fails. The step then takes the route's exact-set fallback, with the gap it records.
+- Does the runner's kernel print the profiles' list and bubblewrap's label as the VM's does? A
+  different list format, or a label without ` (unconfined)`, fails the guard.
 - Is `bwrap-userns-restrict` loaded on 24.04? This no longer decides anything for the audit. CI's other
   workflows still run `ubuntu-latest`.
 - Does `install-claude-code.sh`'s body run under uutils (`mktemp -d`, `mkdir -p`, `base64 -w0`, `cp --`,
   `rm -rf --`)? A failure fails the install step.
 - The state-6 run: does Claude Code's real sandbox, with its socat proxy, work under Ubuntu's profile
   alone?
-- Can a non-root read give the loaded profiles' names? Only that decides whether the preflight's
-  optional re-check can be built.
+- Can a non-root read give the loaded profiles' names (the guard reads them as root)? Only that decides
+  whether the preflight's optional re-check can be built.
 - The runtime half of the "What assumes the 24.04 image" table's re-verifications, which only a runner
   shows:
   - Docker 29's flags and unit names;
@@ -7532,7 +7566,9 @@ The code:
 
 - `ci/auditexec/run.go` and `ci/internal/audit/bubblewrap.go`;
 - in `test/architecture/internal/check`: `auditworkflow.go` (`auditRunner`, `actionlintOwner`) and
-  `auditgnucoreutils.go` (the lists, the GNU check, the bwrap guard specs, `gnuCoreutils`), with their
-  tests.
+  `auditgnucoreutils.go` (the lists, the GNU check, the bwrap guard specs, `gnuCoreutils` and its scanner
+  `shellCommandWords`, which reads past sudo's and xargs' options and their values and refuses an option
+  it does not know), `auditmodelcommands.go` and `auditmodelargs.go` (the guard's sudo lines, and `read`
+  and `/usr/bin/bwrap` held to their one argument list), with their tests.
 
 The runbook's step 10 (the guard's errors) and step 11 (the GNU check's) are in `docs/dev-environment.md`.

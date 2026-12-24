@@ -982,7 +982,7 @@ var (
 		auditToolsDigestAssign,
 		auditToolsDigestRecord,
 	}
-	// The seven other pre-hardening steps' whole scripts, line by line (issue
+	// The eight other pre-hardening steps' whole scripts, line by line (issue
 	// #1071 round 5, ADR 0040): with the five pins above and the hardening
 	// step's, every step that runs while the runner's user can still sudo is
 	// pinned, so no line its pin does not hold can sit in one, however it is
@@ -991,7 +991,8 @@ var (
 	// the line that installs or loads it). No line holds a version or a
 	// digest: those reach the steps through env:, which Renovate bumps, so a
 	// bump never touches a pin. The command allow list stays the second layer
-	// on these seven (modelCommands).
+	// on these eight (modelCommands); the GNU check's and the bubblewrap
+	// steps' scripts are in auditgnucoreutils.go.
 	modulesScript = []string{
 		`set -euo pipefail`,
 		`go mod download`,
@@ -1029,6 +1030,7 @@ var (
 		`fi`,
 		`/usr/bin/sudo /usr/bin/dpkg -i "${dl}/bubblewrap.deb" "${dl}/socat.deb"`,
 		auditBubblewrapVersionCheck,
+		auditSocatVersionCheck,
 		`test -x /usr/bin/bwrap && test -x /usr/bin/socat`,
 		`curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 -o "${dl}/age.tar.gz" "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz"`,
 		`if ! echo "${AGE_SHA256}  ${dl}/age.tar.gz" | /usr/bin/gnusha256sum --check --strict -; then`,
@@ -1047,11 +1049,12 @@ var (
 		`fi`,
 	}
 	// appArmorScript is the AppArmor step's whole script (issue #577 section
-	// 3, ADR 0040): Ubuntu's bwrap-userns-restrict removed, then ours loaded
-	// unchanged, then the guard (auditBwrapGuard).
+	// 3, ADR 0040): Ubuntu's bwrap-userns-restrict removed and disabled,
+	// then ours loaded unchanged, then the guard (auditBwrapGuard).
 	appArmorScript = slices.Concat([]string{
 		`set -euo pipefail`,
 		auditBwrapRemove,
+		auditBwrapDisable,
 		auditBwrapLoad,
 	}, auditBwrapGuard)
 	// bwrapReassertScript is the guard alone, re-asserted just before the
@@ -1097,8 +1100,8 @@ var (
 	// function shadowing a command it runs, a set +e) and the comparison can be
 	// neither moved before the removal nor dropped. set -euo pipefail, its
 	// first line, makes a failing [ fail the step. Before it trusts
-	// /usr/bin/sha256sum and /usr/bin/cut for the bin and tools digests, it
-	// compares their own digest with the one the job's first step recorded
+	// /usr/bin/gnusha256sum and /usr/bin/gnucut for the bin and tools digests,
+	// it compares their own digest with the one the fetch step recorded
 	// before any step could run sudo, and it compares the tools' digest as it
 	// compares the bin digest (issue #1071 parts 2 and 3b).
 	hardeningScript = []string{
@@ -2795,7 +2798,8 @@ var auditJobs = []auditJob{
 					`/usr/bin/git -C "${GITHUB_WORKSPACE}" checkout --quiet --detach "${AUDIT_SHA}"`,
 				},
 			},
-			// The seven sudo-capable steps pinned in round 5 (issue #1071) set
+			// The eight sudo-capable steps the allow list reads (issues #1071
+			// round 5 and #577) set
 			// only the env: names they ship, each value held to its name's
 			// shape (envShaped, round 4): a variable the environment's commands
 			// read (GOFLAGS, TAR_OPTIONS, PATH, ...) is no step's. Every other
@@ -4541,7 +4545,7 @@ const (
 	// value from the hardening step's environment, so a replacement made by
 	// root before the hardening step can print the recorded digest; and root
 	// has other ways to persist (a setuid binary, a systemd unit, cron). The
-	// guarantee against those rests on these together: all twelve
+	// guarantee against those rests on these together: all thirteen
 	// pre-hardening steps and the hardening step are pinned line by line
 	// (issue #1071 round 5), every model job step's env: names are closed,
 	// and the closed step list, the command allow list as the second layer,
@@ -5339,7 +5343,7 @@ func (a *auditReader) job(e yamlread.Entry, spec auditJob) {
 	}
 
 	if v, ok := keys["runs-on"]; ok {
-		a.exact(v, path+": runs-on", auditRunner, ", never a moving image: the wrapper's option analysis assumes its GNU coreutils (ADR 0040)")
+		a.exact(v, path+": runs-on", auditRunner, ", never a moving image: the jobs run GNU's coreutils by their /usr/bin/gnu<tool> paths, which ubuntu-26.04 installs beside uutils', and the wrapper's option analysis assumes them (issue #577, ADR 0040)")
 	}
 
 	if v, ok := keys["timeout-minutes"]; ok {
@@ -5960,7 +5964,7 @@ func (a *auditReader) reads(path string, want *auditStep, env []auditVar) {
 	}
 }
 
-// auditModelEnvExact are the env: values of the seven pinned sudo-capable
+// auditModelEnvExact are the env: values of the eight pinned sudo-capable
 // steps whose env: values their pins do not hold that are one expression,
 // each exactly that expression.
 var auditModelEnvExact = map[string]string{
@@ -5982,7 +5986,7 @@ var (
 	auditModelEnvSHA256  = mustCompile(auditModelEnvSHA256Shape)
 )
 
-// modelEnvShape holds an env: value of one of the seven pinned sudo-capable
+// modelEnvShape holds an env: value of one of the eight pinned sudo-capable
 // steps whose env: values their pins do not hold to its name's shape
 // (issue #1071 round 4): a *_VERSION to auditModelEnvVersion, a *_SHA256 to 64 hex, and
 // auditModelEnvExact's names to their one expression. The values are shapes,
