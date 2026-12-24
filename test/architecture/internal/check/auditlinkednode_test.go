@@ -2619,6 +2619,198 @@ func TestAuditRecordAndVerifyStepsRefuseTheRunnerCacheExternalsLink(t *testing.T
 	}
 }
 
+// TestAuditRecordAndVerifyStepsAcceptTheExtractedRunner pins issue #1097's second accepted worker layout: the
+// runner root R is /home/runner/actions-runner/extracted, so R/bin/Runner.Worker is the literal
+// /home/runner/actions-runner/extracted/bin/Runner.Worker, whichever externals layout the image leaves: R/externals
+// a real directory, a link to R/externals.<version>, or a link into the image's cache below /opt/runner-cache.
+// Both steps bind R to that worker, record it as node.paths' first line, digest each node by its real path and pass.
+func TestAuditRecordAndVerifyStepsAcceptTheExtractedRunner(t *testing.T) {
+	t.Parallel()
+
+	realExternals := func(t *testing.T, tree *auditRunnerTree) string {
+		t.Helper()
+
+		auditStepExtractedRunner(t, tree)
+
+		return filepath.Join(tree.runner, "externals")
+	}
+	runnerLink := func(t *testing.T, tree *auditRunnerTree) string {
+		t.Helper()
+
+		auditStepExtractedRunner(t, tree)
+
+		target := filepath.Join(tree.runner, "externals."+auditStepExternalsVersion)
+
+		return auditStepExternalsLink(t, tree, target, target)
+	}
+	cacheLink := func(t *testing.T, tree *auditRunnerTree) string {
+		t.Helper()
+
+		auditStepExtractedRunner(t, tree)
+
+		return auditStepRunnerCacheLink(t, tree, filepath.Join(tree.cache, "externals"))
+	}
+
+	for _, tc := range []struct {
+		name   string
+		layout func(t *testing.T, tree *auditRunnerTree) string
+	}{
+		{name: "R/externals a real directory", layout: realExternals},
+		{name: "R/externals a link to R/externals.<version>", layout: runnerLink},
+		{name: "R/externals a link below /opt/runner-cache", layout: cacheLink},
+	} {
+		t.Run("both steps read the node set behind "+tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			tree := newAuditRunnerTree(t)
+			real := tc.layout(t, tree)
+			nodes := tree.nodesUnder(real)
+			record := tree.stepCode(t, auditModelRecordStep)
+			verify := tree.stepCode(t, auditModelVerifyStep)
+
+			out, err := tree.run(t, record)
+			if err != nil {
+				t.Fatalf("the record step over the extracted runner layout, R = %q, %s, failed: %v, output %q: the runner root is /home/runner/actions-runner/extracted, whose bin/Runner.Worker is the literal worker path the step accepts (issue #1097)", tree.runner, tc.name, err, out)
+			}
+
+			digests := tree.digests(t)
+
+			var digested []string
+
+			for path := range digests {
+				if strings.Contains(path, "/externals") {
+					digested = append(digested, path)
+				}
+			}
+
+			slices.Sort(digested)
+			slices.Sort(nodes)
+
+			if diff := cmp.Diff(nodes, digested); diff != "" {
+				t.Errorf("the manifest's node digest lines differ from the nodes under the extracted runner (-want +got):\n%s\nthe record step digests each node by its readlink -f path under R/externals from the extracted root %s (issue #1097)", diff, real)
+			}
+
+			tree.requireNodePaths(t, nodes)
+
+			if out, err := tree.run(t, verify); err != nil {
+				t.Fatalf("the verify step over the extracted runner layout %s failed: %v, output %q: it binds the same extracted root and compares the same real paths (issue #1097)", tc.name, err, out)
+			}
+		})
+	}
+}
+
+// TestAuditRecordAndVerifyStepsRefuseWorkerPathsOutsideTheTwoLayouts pins issue #1097's refused worker paths in
+// both layouts: only /home/runner/actions-runner/cached/<version>/bin/Runner.Worker and the literal
+// /home/runner/actions-runner/extracted/bin/Runner.Worker bind a root. The refusal names both accepted places.
+func TestAuditRecordAndVerifyStepsRefuseWorkerPathsOutsideTheTwoLayouts(t *testing.T) {
+	t.Parallel()
+
+	for _, layout := range []struct {
+		name  string
+		setup func(t *testing.T, tree *auditRunnerTree)
+	}{
+		{name: "cached", setup: func(*testing.T, *auditRunnerTree) {}},
+		{name: "extracted", setup: auditStepExtractedRunner},
+	} {
+		for _, path := range auditRefusedWorkerPaths {
+			t.Run(layout.name+" record step refuses "+path, func(t *testing.T) {
+				t.Parallel()
+
+				tree := newAuditRunnerTree(t)
+				layout.setup(t, tree)
+
+				at := tree.expand(path)
+				drift := auditTreeDrift{kind: auditDriftWorkerMoved, at: path, worker: path}
+				drift.apply(t, tree)
+
+				out, err := tree.runAs(t, at, tree.stepCode(t, auditModelRecordStep), auditStepLimit)
+				if strings.HasSuffix(path, "/bin/Runner.Worker") {
+					requireOneRefusalLineHoldingEvery(t, "the record step", out, err, []string{
+						"the runner root check found the step's Runner.Worker at",
+						auditTwoWorkerPlaces(tree),
+					})
+				} else {
+					requireOneRefusalLineHoldingEvery(t, "the record step", out, err, []string{
+						"the runner root check found no Runner.Worker among the step's ancestor processes",
+					})
+				}
+			})
+
+			t.Run(layout.name+" verify step refuses "+path, func(t *testing.T) {
+				t.Parallel()
+
+				tree := newAuditRunnerTree(t)
+				layout.setup(t, tree)
+
+				if out, err := tree.run(t, tree.stepCode(t, auditModelRecordStep)); err != nil {
+					t.Fatalf("the record step over the %s layout failed before the case moved the worker to %q: %v, output %q (issue #1097)", layout.name, path, err, out)
+				}
+
+				at := tree.expand(path)
+				drift := auditTreeDrift{kind: auditDriftWorkerMoved, at: path, worker: path}
+				drift.apply(t, tree)
+
+				out, err := tree.runAs(t, at, tree.stepCode(t, auditModelVerifyStep), auditStepLimit)
+				if strings.HasSuffix(path, "/bin/Runner.Worker") {
+					requireOneRefusalLineHoldingEvery(t, "the verify step", out, err, []string{
+						"the runner root check found no executing Runner.Worker at",
+						auditTwoWorkerPlaces(tree),
+					})
+				} else {
+					requireOneRefusalLineHoldingEvery(t, "the verify step", out, err, []string{
+						"the runner root check found no Runner.Worker among the step's ancestor processes",
+					})
+				}
+			})
+		}
+	}
+}
+
+// TestAuditRecordAndVerifyStepsRefuseLinksOnTheExtractedPath pins issue #1097's link rule for the extracted
+// layout: a link at the extracted root or at /home/runner's actions-runner directory moves the worker off the
+// accepted path, so both steps refuse it and name both accepted places.
+func TestAuditRecordAndVerifyStepsRefuseLinksOnTheExtractedPath(t *testing.T) {
+	t.Parallel()
+
+	for _, at := range []string{"{R}", "{actions-runner}"} {
+		t.Run("the record step refuses a link at "+at, func(t *testing.T) {
+			t.Parallel()
+
+			tree := newAuditRunnerTree(t)
+			auditStepExtractedRunner(t, tree)
+
+			drift := auditTreeDrift{kind: auditDriftLink, at: at}
+			drift.apply(t, tree)
+
+			out, err := tree.run(t, tree.stepCode(t, auditModelRecordStep))
+			requireOneRefusalLineHoldingEvery(t, "the record step", out, err, []string{
+				"the runner root check found the step's Runner.Worker at",
+				auditTwoWorkerPlaces(tree),
+			})
+		})
+
+		t.Run("the verify step refuses a link at "+at, func(t *testing.T) {
+			t.Parallel()
+
+			tree := newAuditRunnerTree(t)
+			auditStepExtractedRunner(t, tree)
+
+			if out, err := tree.run(t, tree.stepCode(t, auditModelRecordStep)); err != nil {
+				t.Fatalf("the record step over the extracted layout failed before the case linked %s: %v, output %q (issue #1097)", at, err, out)
+			}
+
+			drift := auditTreeDrift{kind: auditDriftLink, at: at}
+			drift.apply(t, tree)
+
+			out, err := tree.run(t, tree.stepCode(t, auditModelVerifyStep))
+			requireOneRefusalLineHoldingEvery(t, "the verify step", out, err, []string{
+				"the runner root check found no executing Runner.Worker at",
+				auditTwoWorkerPlaces(tree),
+			})
+		})
+	}
+}
+
 // auditStepRunnerCacheNodeLink lays the image's cache layout out and makes path, a component below the target
 // down to a node, a link to the directory it was, as an image that keeps a node's directory behind a link
 // would: away is where the component moves to, relative to the target directory (issue #869).
@@ -2704,6 +2896,39 @@ func auditRequireOneRefusalLine(t *testing.T, step, out string, err error) strin
 	}
 
 	return lines[0]
+}
+
+// auditStepExtractedRunner moves the tree's runner root R from actions-runner/cached/2.338.2 to
+// actions-runner/extracted, the layout GitHub's hosted provisioning may leave instead (issue #1097), and
+// points the tree's worker at it.
+func auditStepExtractedRunner(t *testing.T, tree *auditRunnerTree) {
+	t.Helper()
+
+	extracted := filepath.Join(tree.root, "actions-runner", "extracted")
+
+	if err := os.Rename(tree.runner, extracted); err != nil {
+		t.Fatalf("os.Rename(%q, %q) = %v, want the runner root at actions-runner/extracted, the layout GitHub's hosted provisioning may leave (issue #1097)", tree.runner, extracted, err)
+	}
+
+	tree.runner = extracted
+	tree.worker = filepath.Join(extracted, "bin", "Runner.Worker")
+}
+
+// auditTwoWorkerPlaces is the refusal text naming both accepted worker places, with the tree's root rewritten
+// as the behavioral tests rewrite it (issue #1097).
+func auditTwoWorkerPlaces(tree *auditRunnerTree) string {
+	return tree.expand("{root}/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached, or {root}/actions-runner/extracted/bin/Runner.Worker")
+}
+
+// auditRefusedWorkerPaths are the worker paths neither accepted layout matches, with the tree's placeholders:
+// the record, verify and immutable steps refuse every one of them and name both accepted places (issue #1097).
+var auditRefusedWorkerPaths = []string{
+	"{root}/actions-runner/bin/Runner.Worker",
+	"{root}/actions-runner/2.338.2/bin/Runner.Worker",
+	"{root}/actions-runner/extracted/x/bin/Runner.Worker",
+	"{root}/actions-runner/cached/bin/Runner.Worker",
+	"{root}/extracted/bin/Runner.Worker",
+	"{R}/bin.2.338.2/Runner.Worker",
 }
 
 // auditStepCachedRunner puts another cached runner version under the runner image's cached directory, the

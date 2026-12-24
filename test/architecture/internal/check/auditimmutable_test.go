@@ -93,7 +93,7 @@ const (
 // prints every path with its control characters and % replaced by ?, and ends with runbook step 10.
 const (
 	auditModelImmutableNone       = `            echo "::error title=Audit model::the immutability check found no Runner.Worker among the step's ancestor processes, want the one that runs this step: see runbook step 10"`
-	auditModelImmutablePlace      = `            echo "::error title=Audit model::the immutability check found the step's Runner.Worker at ${worker//[[:cntrl:]%]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached: see runbook step 10"`
+	auditModelImmutablePlace      = `            echo "::error title=Audit model::the immutability check found the step's Runner.Worker at ${worker//[[:cntrl:]%]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached, or /home/runner/actions-runner/extracted/bin/Runner.Worker: see runbook step 10"`
 	auditModelImmutableWorkerLink = `              echo "::error title=Audit model::the immutability check found a link at ${part//[[:cntrl:]%]/?}, on the path of the step's Runner.Worker: see runbook step 10"`
 	auditModelImmutableLink       = `              echo "::error title=Audit model::the immutability check found a link at ${dir//[[:cntrl:]%]/?}, on the way from the externals target ${externals//[[:cntrl:]%]/?} up to /opt/runner-cache: see runbook step 10"`
 	auditModelImmutableExternals  = `              echo "::error title=Audit model::the immutability check found the externals link ${runner//[[:cntrl:]%]/?}/externals with the text ${text//[[:cntrl:]%]/?}, resolving to ${target//[[:cntrl:]%]/?}, want a directory, itself no link, that the link's text names directly, ${runner//[[:cntrl:]%]/?}/externals.<version> or below /opt/runner-cache/: see runbook step 10"`
@@ -209,6 +209,7 @@ const auditModelImmutableScript = "          set -euo pipefail\n" +
 	"          fi\n" +
 	"          case \"${worker}\" in\n" +
 	"            /home/runner/actions-runner/cached/*/bin/Runner.Worker) version=\"${worker#/home/runner/actions-runner/cached/}\" && version=\"${version%/bin/Runner.Worker}\" ;;\n" +
+	"            /home/runner/actions-runner/extracted/bin/Runner.Worker) version=\"extracted\" ;;\n" +
 	"            *) version=\"\" ;;\n" +
 	"          esac\n" +
 	"          if [ -z \"${version}\" ] || [ \"${version}\" != \"${version%%/*}\" ] || [ \"${version}\" = \".\" ] || [ \"${version}\" = \"..\" ] || [ \"${version}\" != \"${version//[[:cntrl:]]/}\" ] || [ ! -f \"${worker}\" ]; then\n" +
@@ -265,7 +266,11 @@ const auditModelImmutableScript = "          set -euo pipefail\n" +
 	auditModelImmutableTreeLink + "\n" +
 	"          done\n" +
 	"          parents=(\"/home/runner/work\" \"/home/runner/work/_actions\" \"/home/runner/work/_actions/actions\" \"/home/runner/work/_actions/actions/upload-artifact\")\n" +
-	"          parents+=(\"${externals}\" \"${runner}\" \"${runner%/*}\" \"/home/runner/actions-runner\")\n" +
+	"          if [ \"${runner%/*}\" = \"/home/runner/actions-runner\" ]; then\n" +
+	"            parents+=(\"${externals}\" \"${runner}\" \"/home/runner/actions-runner\")\n" +
+	"          else\n" +
+	"            parents+=(\"${externals}\" \"${runner}\" \"${runner%/*}\" \"/home/runner/actions-runner\")\n" +
+	"          fi\n" +
 	auditModelImmutableOptLock + "\n" +
 	"          for dir in \"${cache[@]}\"; do\n" +
 	"            if [ -L \"${dir}\" ]; then\n" +
@@ -332,7 +337,11 @@ const auditModelVerifyImmutableChecks = "          trees=(\"/home/runner/work/_a
 	"            echo \"the immutable tree ${tree//[[:cntrl:]%]/?}: ${info}\"\n" +
 	"          done\n" +
 	"          parents=(\"/home/runner/work\" \"/home/runner/work/_actions\" \"/home/runner/work/_actions/actions\" \"/home/runner/work/_actions/actions/upload-artifact\")\n" +
-	"          parents+=(\"${externals}\" \"${runner}\" \"${runner%/*}\" \"/home/runner/actions-runner\")\n" +
+	"          if [ \"${runner%/*}\" = \"/home/runner/actions-runner\" ]; then\n" +
+	"            parents+=(\"${externals}\" \"${runner}\" \"/home/runner/actions-runner\")\n" +
+	"          else\n" +
+	"            parents+=(\"${externals}\" \"${runner}\" \"${runner%/*}\" \"/home/runner/actions-runner\")\n" +
+	"          fi\n" +
 	"          for parent in \"${parents[@]}\"; do\n" +
 	"            flags=\"$(/usr/bin/lsattr -d -- \"${parent}\" 2>/dev/null)\" || flags=\"\"\n" +
 	"            flags=\"${flags%%[[:space:]]*}\"\n" +
@@ -1264,6 +1273,17 @@ func TestTheImmutableStepLocksTheUploadActionTreeAndEachNodesDirectory(t *testin
 
 		return auditStepRunnerCacheLink(t, tree, filepath.Join(tree.cache, "externals"))
 	}
+	// extracted wraps one layout with the runner root at actions-runner/extracted, the other layout GitHub's
+	// hosted provisioning may leave (issue #1097).
+	extracted := func(layout func(t *testing.T, tree *auditRunnerTree) string) func(t *testing.T, tree *auditRunnerTree) string {
+		return func(t *testing.T, tree *auditRunnerTree) string {
+			t.Helper()
+
+			auditStepExtractedRunner(t, tree)
+
+			return layout(t, tree)
+		}
+	}
 
 	for _, tc := range []struct {
 		name   string
@@ -1298,6 +1318,22 @@ func TestTheImmutableStepLocksTheUploadActionTreeAndEachNodesDirectory(t *testin
 		{
 			name:   "two nodes behind the image's cache link",
 			layout: cacheLink,
+			kept:   []string{"node20", "node24"},
+			chain:  true,
+		},
+		{
+			name:   "one node behind R/externals of the extracted runner",
+			layout: extracted(realExternals),
+			kept:   []string{"node24"},
+		},
+		{
+			name:   "two nodes behind the extracted runner's externals link",
+			layout: extracted(runnerLink),
+			kept:   []string{"node20", "node24"},
+		},
+		{
+			name:   "two nodes behind the image's cache link from the extracted runner",
+			layout: extracted(cacheLink),
 			kept:   []string{"node20", "node24"},
 			chain:  true,
 		},
@@ -1686,6 +1722,69 @@ func TestTheImmutableStepRefusesAPathItCannotLock(t *testing.T) {
 	}
 }
 
+// TestTheImmutableStepRefusesWorkerPathsOutsideTheTwoLayoutsAndLinksOnTheExtractedPath pins issue #1097 in
+// the immutable step: only the cached <version> worker and the literal actions-runner/extracted/bin/Runner.Worker
+// bind a root, every other worker path and a link at the extracted root or at actions-runner are refused with
+// both accepted places named, and no chown, chmod or chattr call follows.
+func TestTheImmutableStepRefusesWorkerPathsOutsideTheTwoLayoutsAndLinksOnTheExtractedPath(t *testing.T) {
+	t.Parallel()
+
+	for _, path := range auditRefusedWorkerPaths {
+		t.Run("the immutable step refuses "+path, func(t *testing.T) {
+			t.Parallel()
+
+			tree := newAuditRunnerTree(t)
+			auditStepExtractedRunner(t, tree)
+
+			at := tree.expand(path)
+			drift := auditTreeDrift{kind: auditDriftWorkerMoved, at: path, worker: path}
+			drift.apply(t, tree)
+
+			code, log := auditImmutableStubWith(t, tree, "", true)
+
+			out, err := tree.runAs(t, at, code, auditStepLimit)
+			if strings.HasSuffix(path, "/bin/Runner.Worker") {
+				requireOneRefusalLineHoldingEvery(t, "the immutable step", out, err, []string{
+					"the immutability check found the step's Runner.Worker at",
+					auditTwoWorkerPlaces(tree),
+				})
+			} else {
+				requireOneRefusalLineHoldingEvery(t, "the immutable step", out, err, []string{
+					"the immutability check found no Runner.Worker among the step's ancestor processes",
+				})
+			}
+
+			if calls := auditImmutableCallsMade(t, log); len(calls) != 0 {
+				t.Errorf("the immutable step made the calls %q over the refused worker path %q, want none: it refuses the worker before any sudo call (issue #1097)", calls, path)
+			}
+		})
+	}
+
+	for _, at := range []string{"{R}", "{actions-runner}"} {
+		t.Run("the immutable step refuses a link at "+at, func(t *testing.T) {
+			t.Parallel()
+
+			tree := newAuditRunnerTree(t)
+			auditStepExtractedRunner(t, tree)
+
+			drift := auditTreeDrift{kind: auditDriftLink, at: at}
+			drift.apply(t, tree)
+
+			code, log := auditImmutableStubWith(t, tree, "", true)
+
+			out, err := tree.run(t, code)
+			requireOneRefusalLineHoldingEvery(t, "the immutable step", out, err, []string{
+				"the immutability check found the step's Runner.Worker at",
+				auditTwoWorkerPlaces(tree),
+			})
+
+			if calls := auditImmutableCallsMade(t, log); len(calls) != 0 {
+				t.Errorf("the immutable step made the calls %q over the link at %s, want none: it refuses the worker before any sudo call (issue #1097)", calls, at)
+			}
+		})
+	}
+}
+
 // auditImmutableRequireTheOptOwnerSeam fails unless the lock step's /opt rule compares the owner it read with
 // the rule's own `"${aowner}" != 0` (auditStepCacheOwnerSeam), the literal the tree's rewrite puts the test's
 // own uid in place of, since no directory the tree holds is root's, and that a case about a /opt another user
@@ -1964,9 +2063,13 @@ func auditImmutableCalls(t *testing.T, tree *auditRunnerTree, recorded []string,
 		action,
 		externals,
 		tree.runner,
-		filepath.Dir(tree.runner),
-		filepath.Join(tree.root, "actions-runner"),
 	}
+	// The cached layout locks R's parent too, its cached directory; the extracted layout's R sits directly under
+	// /home/runner/actions-runner, so that directory is named once, no duplicate entry (issue #1097).
+	if parent := filepath.Dir(tree.runner); parent != filepath.Join(tree.root, "actions-runner") {
+		parents = append(parents, parent)
+	}
+	parents = append(parents, filepath.Join(tree.root, "actions-runner"))
 
 	for _, parent := range parents {
 		calls = append(calls,
