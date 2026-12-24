@@ -9996,9 +9996,10 @@ func TestAuditWorkflowClosesThePinnedModelJobStepsShape(t *testing.T) {
 	}
 
 	mutations := []struct {
-		name string
-		skip func(hasID bool) bool
-		run  func(t *testing.T, doc, step string) string
+		name  string
+		skip  func(hasID bool) bool
+		run   func(t *testing.T, doc, step string) string
+		blank bool
 	}{
 		{
 			name: "an added id: key",
@@ -10061,7 +10062,8 @@ func TestAuditWorkflowClosesThePinnedModelJobStepsShape(t *testing.T) {
 			},
 		},
 		{
-			name: "a trailing blank line at the end of the run: script",
+			name:  "a trailing blank line at the end of the run: script",
+			blank: true,
 			run: func(t *testing.T, doc, step string) string {
 				t.Helper()
 
@@ -10084,12 +10086,61 @@ func TestAuditWorkflowClosesThePinnedModelJobStepsShape(t *testing.T) {
 				t.Parallel()
 
 				doc := mutation.run(t, acceptedWorkflow, step.name)
+				got := check.AuditWorkflow([]byte(doc))
+				what := "the model job step " + step.name + " with " + mutation.name
 
-				auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(doc)), []string{step.name},
-					"the model job step "+step.name+" with "+mutation.name)
+				if mutation.blank {
+					// The refusal names the inserted blank line itself, so one
+					// that reports another line fails (issue #1089 part 2).
+					auditRequireNewRefusalOf(t, accepted, got,
+						[]string{step.name, auditInsertedBlankLine(t, acceptedWorkflow, doc), "holds a blank line"}, what)
+
+					return
+				}
+
+				auditRequireNewRefusal(t, accepted, got, []string{step.name}, what)
 			})
 		}
 	}
+}
+
+// auditInsertedBlankLine returns "line N: ", the prefix the closed shape's
+// blank-line refusal gives the one blank line mutated holds and accepted does
+// not, N counted from 1 as the check counts lines: the first line at which the
+// two documents differ, which must be blank, the mutated document being
+// accepted with one line more (issue #1089 part 2).
+//
+// It assumes the first differing line is the inserted one. That holds only
+// when the blank line is inserted next to no other blank line: beside one, the
+// two identical lines would make the first difference fall one line away from
+// the inserted line. The mutations here insert it right after a closed step's
+// last code line, and the accepted workflow holds no blank line in or right
+// after a closed step, or the check would refuse it and accepted would draw a
+// message.
+func auditInsertedBlankLine(t *testing.T, accepted, mutated string) string {
+	t.Helper()
+
+	before := strings.Split(accepted, "\n")
+	after := strings.Split(mutated, "\n")
+
+	if len(after) != len(before)+1 {
+		t.Fatalf("the mutated workflow holds %d lines, want %d: one blank line inserted into the accepted workflow's %d", len(after), len(before)+1, len(before))
+	}
+
+	at := len(before)
+	for i := range before {
+		if before[i] != after[i] {
+			at = i
+
+			break
+		}
+	}
+
+	if after[at] != "" || !slices.Equal(after[at+1:], before[at:]) {
+		t.Fatalf("the mutated workflow's line %d is %q, want the one blank line inserted into the accepted workflow", at+1, after[at])
+	}
+
+	return fmt.Sprintf("line %d: ", at+1)
 }
 
 // TestAuditWorkflowClosesThePinnedPublishToolOutputsStepShape pins issue #1077
@@ -10144,8 +10195,9 @@ func TestAuditWorkflowClosesThePinnedPublishToolOutputsStepShape(t *testing.T) {
 	}
 
 	mutations := []struct {
-		name string
-		run  func(t *testing.T, doc string) string
+		name  string
+		run   func(t *testing.T, doc string) string
+		blank bool
 	}{
 		{
 			name: "an added id: key",
@@ -10206,7 +10258,8 @@ func TestAuditWorkflowClosesThePinnedPublishToolOutputsStepShape(t *testing.T) {
 			},
 		},
 		{
-			name: "a trailing blank line at the end of the run: script",
+			name:  "a trailing blank line at the end of the run: script",
+			blank: true,
 			run: func(t *testing.T, doc string) string {
 				t.Helper()
 
@@ -10224,9 +10277,18 @@ func TestAuditWorkflowClosesThePinnedPublishToolOutputsStepShape(t *testing.T) {
 			t.Parallel()
 
 			doc := mutation.run(t, acceptedWorkflow)
+			got := check.AuditWorkflow([]byte(doc))
+			what := "the publish job step " + step + " with " + mutation.name
 
-			auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(doc)), []string{step},
-				"the publish job step "+step+" with "+mutation.name)
+			if mutation.blank {
+				// The refusal names the inserted blank line itself (issue #1089 part 2).
+				auditRequireNewRefusalOf(t, accepted, got,
+					[]string{step, auditInsertedBlankLine(t, acceptedWorkflow, doc), "holds a blank line"}, what)
+
+				return
+			}
+
+			auditRequireNewRefusal(t, accepted, got, []string{step}, what)
 		})
 	}
 }
