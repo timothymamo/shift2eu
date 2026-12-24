@@ -157,7 +157,7 @@ func TestAuditWorkflowBwrapGuardBehaviour(t *testing.T) {
 	writeScript := func(t *testing.T, path, content string) {
 		t.Helper()
 
-		if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+		if err := os.WriteFile(path, []byte(content), 0o700); err != nil { //nolint:gosec // fake executable stand-in needs the owner execute bit
 			t.Fatalf("write fake %s: %v", path, err)
 		}
 	}
@@ -165,7 +165,7 @@ func TestAuditWorkflowBwrapGuardBehaviour(t *testing.T) {
 	writeFile := func(t *testing.T, path, content string) {
 		t.Helper()
 
-		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 			t.Fatalf("write %s: %v", path, err)
 		}
 	}
@@ -194,7 +194,7 @@ func TestAuditWorkflowBwrapGuardBehaviour(t *testing.T) {
 					"proc/sys/kernel",
 					"proc/self/attr/apparmor",
 				} {
-					if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(dir)), 0o755); err != nil {
+					if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(dir)), 0o700); err != nil {
 						t.Fatalf("mkdir %s: %v", dir, err)
 					}
 				}
