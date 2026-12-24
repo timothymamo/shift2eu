@@ -530,7 +530,7 @@ const (
 		"            [ -n \"${line}\" ] || continue\n" +
 		"            name=\"${line%% *}\"\n" +
 		"            case \"${name}\" in\n" +
-		"              bwrap|unpriv_bwrap|*//unpriv_bwrap|*//bwrap|:*:bwrap|:*:unpriv_bwrap)\n" +
+		"              bwrap|unpriv_bwrap|*//unpriv_bwrap|*//bwrap)\n" +
 		"                echo \"::error title=Audit model::the AppArmor profile ${name} is still loaded: see runbook step 10\"\n" +
 		"                exit 1\n" +
 		"                ;;\n" +

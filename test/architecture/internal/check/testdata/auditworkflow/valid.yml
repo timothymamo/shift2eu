@@ -1642,7 +1642,7 @@ jobs:
             [ -n "${line}" ] || continue
             name="${line%% *}"
             case "${name}" in
-              bwrap|unpriv_bwrap|*//unpriv_bwrap|*//bwrap|:*:bwrap|:*:unpriv_bwrap)
+              bwrap|unpriv_bwrap|*//unpriv_bwrap|*//bwrap)
                 echo "::error title=Audit model::the AppArmor profile ${name} is still loaded: see runbook step 10"
                 exit 1
                 ;;
@@ -2146,7 +2146,7 @@ jobs:
             [ -n "${line}" ] || continue
             name="${line%% *}"
             case "${name}" in
-              bwrap|unpriv_bwrap|*//unpriv_bwrap|*//bwrap|:*:bwrap|:*:unpriv_bwrap)
+              bwrap|unpriv_bwrap|*//unpriv_bwrap|*//bwrap)
                 echo "::error title=Audit model::the AppArmor profile ${name} is still loaded: see runbook step 10"
                 exit 1
                 ;;

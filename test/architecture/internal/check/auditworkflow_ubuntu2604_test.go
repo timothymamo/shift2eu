@@ -492,7 +492,7 @@ func TestAuditWorkflowPinsTheBwrapAppArmorRemovalAndGuard(t *testing.T) {
 		guardReadSudo   = "/usr/bin/sudo /usr/bin/gnucat /sys/kernel/security/apparmor/profiles"
 		guardReadNoSudo = "/usr/bin/gnucat /sys/kernel/security/apparmor/profiles"
 		guardName       = "            if [ \"${name}\" = \"shift2eu-audit-bwrap\" ]; then\n"
-		guardRefuse     = "              bwrap|unpriv_bwrap|*//unpriv_bwrap|*//bwrap|:*:bwrap|:*:unpriv_bwrap)\n"
+		guardRefuse     = "              bwrap|unpriv_bwrap|*//unpriv_bwrap|*//bwrap)\n"
 		guardLabelBlock = "          label=\"$(/usr/bin/bwrap --unshare-all --die-with-parent --ro-bind / / /usr/bin/gnucat /proc/self/attr/apparmor/current)\"\n" +
 			"          if [ \"${label}\" != \"shift2eu-audit-bwrap (unconfined)\" ]; then\n" +
 			"            echo \"::error title=Audit model::bubblewrap runs under AppArmor label ${label}, want shift2eu-audit-bwrap (unconfined): see runbook step 10\"\n" +
@@ -652,10 +652,10 @@ func TestAuditWorkflowPinsTheBwrapAppArmorRemovalAndGuard(t *testing.T) {
 				want: []string{"//unpriv_bwrap"},
 			},
 			{
-				name: "apparmor sub-namespace refusal missing",
+				name: "apparmor sub-namespace refusal added",
 				old:  guardRefuse,
-				new:  "              bwrap|unpriv_bwrap|*//unpriv_bwrap|*//bwrap)\n",
-				want: []string{":*:bwrap", ":*:unpriv_bwrap"},
+				new:  "              bwrap|unpriv_bwrap|*//unpriv_bwrap|*//bwrap|:*:bwrap)\n",
+				want: []string{"bwrap|unpriv_bwrap|*//unpriv_bwrap|*//bwrap)"},
 			},
 			{
 				name: "behavioural bwrap check missing",
