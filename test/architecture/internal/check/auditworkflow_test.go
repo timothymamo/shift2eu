@@ -42,7 +42,7 @@ import (
 //     id-token. The checks job's are contents, attestations, actions and
 //     issues, each read; the model job's are contents and actions, the publish
 //     job's contents, actions and attestations.
-//   - Each job runs in the security-audit environment on ubuntu-24.04, with a
+//   - Each job runs in the security-audit environment on ubuntu-26.04, with a
 //     timeout-minutes below 360 and every step's timeout-minutes set. The model
 //     job needs checks, the publish job needs model. The checks job refuses a
 //     latest release tag that is no vMAJOR.MINOR.PATCH before it records it, as
@@ -377,22 +377,22 @@ const (
 	// auditActionlint is row 5's actionlint run, the pinned release the
 	// download step checked, under its own timeout and with its exit recorded:
 	// the anchor the cases that put a later Go command in its place use.
-	auditActionlint = "timeout 5m actionlint -format '{{json .}}' > \"${out}/actionlint.json\" 2> \"${out}/actionlint.stderr\" || rc=$?\n"
+	auditActionlint = "/usr/bin/gnutimeout 5m actionlint -format '{{json .}}' > \"${out}/actionlint.json\" 2> \"${out}/actionlint.stderr\" || rc=$?\n"
 	// auditChecksActionlintDigest is the download step's actionlint SHA-256 pin as
 	// the accepted shape writes it, with the Renovate comment above it: the release
 	// the step downloads, compares with it and puts on PATH for row 5 to run by the
 	// word the shell resolves (issue #918, item 1). A case drops that pin alone and
 	// pins() refuses the version it leaves behind; the version pin alone is no shape
 	// the check refuses, so no constant holds it.
-	auditChecksActionlintDigest = "          # renovate: datasource=github-release-attachments depName=rhysd/actionlint digestVersion=v1.7.11\n" +
+	auditChecksActionlintDigest = "          # renovate: datasource=github-release-attachments depName=kjanat/actionlint digestVersion=v1.17.1\n" +
 		"          ACTIONLINT_SHA256: \"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\"\n"
 	// auditChecksActionlintDownload and auditChecksActionlintGuard are that
 	// download: the curl of the release, and the guard that compares the archive
 	// with the pin before the tar puts the binary on PATH. A download step without
 	// either fetches an actionlint no pin covers, or fails with sha256sum's own
 	// line, and row 5 runs whatever actionlint PATH then holds.
-	auditChecksActionlintDownload = "          curl -fsSLo \"${RUNNER_TEMP}/actionlint.tar.gz\" \"https://github.com/rhysd/actionlint/releases/download/${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION#v}_linux_amd64.tar.gz\"\n"
-	auditChecksActionlintGuard    = "          if ! echo \"${ACTIONLINT_SHA256}  ${RUNNER_TEMP}/actionlint.tar.gz\" | sha256sum --check --strict -; then\n" +
+	auditChecksActionlintDownload = "          curl -fsSLo \"${RUNNER_TEMP}/actionlint.tar.gz\" \"https://github.com/kjanat/actionlint/releases/download/${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION#v}_linux_amd64.tar.gz\"\n"
+	auditChecksActionlintGuard    = "          if ! echo \"${ACTIONLINT_SHA256}  ${RUNNER_TEMP}/actionlint.tar.gz\" | /usr/bin/gnusha256sum --check --strict -; then\n" +
 		"            echo \"::error title=Audit checks::actionlint's checksum differs from its pin: see runbook step 11\"\n" +
 		"            exit 1\n" +
 		"          fi\n"
@@ -407,18 +407,18 @@ const (
 	// the checks job's other two downloads, each written in one place of the
 	// fixture.
 	auditChecksGitleaksCurl  = "          curl -fsSLo \"${RUNNER_TEMP}/gitleaks.tar.gz\" \"https://github.com/gitleaks/gitleaks/releases/download/${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION#v}_linux_x64.tar.gz\"\n"
-	auditChecksGitleaksGuard = "          if ! echo \"${GITLEAKS_SHA256}  ${RUNNER_TEMP}/gitleaks.tar.gz\" | sha256sum --check --strict -; then\n" +
+	auditChecksGitleaksGuard = "          if ! echo \"${GITLEAKS_SHA256}  ${RUNNER_TEMP}/gitleaks.tar.gz\" | /usr/bin/gnusha256sum --check --strict -; then\n" +
 		"            echo \"::error title=Audit checks::gitleaks's checksum differs from its pin: see runbook step 11\"\n" +
 		"            exit 1\n" +
 		"          fi\n"
 	auditChecksGitleaksDownload   = auditChecksGitleaksCurl + auditChecksGitleaksGuard
 	auditChecksOsvScannerDownload = "          curl -fsSLo \"${RUNNER_TEMP}/osv-scanner\" \"https://github.com/google/osv-scanner/releases/download/${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64\"\n"
-	auditChecksOsvScannerGuard    = "          if ! echo \"${OSV_SCANNER_SHA256}  ${RUNNER_TEMP}/osv-scanner\" | sha256sum --check --strict -; then\n" +
+	auditChecksOsvScannerGuard    = "          if ! echo \"${OSV_SCANNER_SHA256}  ${RUNNER_TEMP}/osv-scanner\" | /usr/bin/gnusha256sum --check --strict -; then\n" +
 		"            echo \"::error title=Audit checks::osv-scanner's checksum differs from its pin: see runbook step 11\"\n" +
 		"            exit 1\n" +
 		"          fi\n"
 	auditChecksZizmorDownload = "          curl -fsSLo \"${RUNNER_TEMP}/zizmor.tar.gz\" \"https://github.com/zizmorcore/zizmor/releases/download/${ZIZMOR_VERSION}/zizmor-x86_64-unknown-linux-gnu.tar.gz\"\n"
-	auditChecksZizmorGuard    = "          if ! echo \"${ZIZMOR_SHA256}  ${RUNNER_TEMP}/zizmor.tar.gz\" | sha256sum --check --strict -; then\n" +
+	auditChecksZizmorGuard    = "          if ! echo \"${ZIZMOR_SHA256}  ${RUNNER_TEMP}/zizmor.tar.gz\" | /usr/bin/gnusha256sum --check --strict -; then\n" +
 		"            echo \"::error title=Audit checks::zizmor's checksum differs from its pin: see runbook step 11\"\n" +
 		"            exit 1\n" +
 		"          fi\n"
@@ -495,7 +495,7 @@ const (
 	// a variable, so a failing sha256sum fails the step, and the second records
 	// it as the step output bin-sha256, which the hardening step compares with a
 	// fresh digest after the runner user's sudo rule is gone (issue #1067).
-	auditWrapperDigest = "          bin_sha256=\"$(/usr/bin/sha256sum /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)\"\n" +
+	auditWrapperDigest = "          bin_sha256=\"$(/usr/bin/gnusha256sum /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate | /usr/bin/gnusha256sum | /usr/bin/gnucut -d ' ' -f 1)\"\n" +
 		"          echo \"bin-sha256=${bin_sha256}\" >> \"${GITHUB_OUTPUT}\"\n"
 	// auditGateCGOCheckOne is a check that runs go version -m but looks for
 	// CGO_ENABLED=1: it tests for the wrong build setting and is refused.
@@ -514,16 +514,48 @@ const (
 		"        timeout-minutes: 5\n" +
 		"        run: |\n" +
 		"          set -euo pipefail\n" +
-		"          /usr/bin/sudo /usr/sbin/apparmor_parser -r .github/security-audit/bwrap.apparmor\n"
+		"          /usr/bin/sudo /usr/sbin/apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict\n" +
+		"          /usr/bin/sudo /usr/sbin/apparmor_parser -r .github/security-audit/bwrap.apparmor\n" +
+		"          seen=\"\"\n" +
+		"          for attach in /sys/kernel/security/apparmor/policy/profiles/*/attach /sys/kernel/security/apparmor/policy/namespaces/*/profiles/*/attach; do\n" +
+		"            [ -e \"${attach}\" ] || continue\n" +
+		"            name=\"$(/usr/bin/sudo /usr/bin/gnucat \"${attach%/*}/name\")\"\n" +
+		"            loaded=\"$(/usr/bin/sudo /usr/bin/gnucat \"${attach}\")\"\n" +
+		"            case \"${loaded}\" in\n" +
+		"              /usr/bin/bwrap)\n" +
+		"                if [ -n \"${seen}\" ]; then\n" +
+		"                  echo \"::error title=Audit model::more than one profile attaches to /usr/bin/bwrap: see runbook step 10\"\n" +
+		"                  exit 1\n" +
+		"                fi\n" +
+		"                seen=\"${name}\"\n" +
+		"                if [ \"${name}\" != \"shift2eu-audit-bwrap\" ]; then\n" +
+		"                  echo \"::error title=Audit model::/usr/bin/bwrap is attached by profile ${name}, want shift2eu-audit-bwrap alone: see runbook step 10\"\n" +
+		"                  exit 1\n" +
+		"                fi\n" +
+		"                ;;\n" +
+		"            esac\n" +
+		"            if [ \"${name}\" = \"bwrap\" ] || [ \"${name}\" = \"unpriv_bwrap\" ]; then\n" +
+		"              echo \"::error title=Audit model::the profile ${name} is still loaded: see runbook step 10\"\n" +
+		"              exit 1\n" +
+		"            fi\n" +
+		"          done\n" +
+		"          if [ -z \"${seen}\" ]; then\n" +
+		"            echo \"::error title=Audit model::no profile attaches to /usr/bin/bwrap, want exactly one (shift2eu-audit-bwrap): see runbook step 10\"\n" +
+		"            exit 1\n" +
+		"          fi\n" +
+		"          if [ \"$(/usr/bin/sudo /usr/bin/gnucat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)\" != \"1\" ]; then\n" +
+		"            echo \"::error title=Audit model::kernel.apparmor_restrict_unprivileged_userns is not 1: see runbook step 10\"\n" +
+		"            exit 1\n" +
+		"          fi\n"
 	// auditWrapperInstall is the model job's installation of the wrapper, root-owned
 	// with mode 0555 beside the /srv/audit/tools directory its other tools live in
 	// (finding M1 of issue #614's review): the anchor of the cases that install a
 	// tool somewhere the runner's user can write.
-	auditWrapperInstall = "          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-exec\" /srv/audit/bin/audit-exec\n"
+	auditWrapperInstall = "          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-exec\" /srv/audit/bin/audit-exec\n"
 	// auditGateInstallLine is the exact allowed installation of the shell gate
 	// in the wrapper build step: the reviewer's case adds it to another step to
 	// show the allow list is scoped to that step (issue #1067).
-	auditGateInstallLine = "          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-gate\" /srv/audit/bin/audit-gate\n"
+	auditGateInstallLine = "          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-gate\" /srv/audit/bin/audit-gate\n"
 	// auditModelSocat is the model job's own dpkg line, the anchor of the case that
 	// writes a $GITHUB_PATH entry in the model job: the install step's lines are
 	// shared with the checks job, and this one is the model job's alone.
@@ -538,11 +570,11 @@ const (
 	// auditAgeInstall is the model job's installation of age, the line that puts
 	// the checksummed tarball's binary into the root-owned directory: the anchor of
 	// the cases that install it from anywhere else.
-	auditAgeInstall = "          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 \"${RUNNER_TEMP}/downloads/age/age\" /srv/audit/tools/age\n"
+	auditAgeInstall = "          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0555 \"${RUNNER_TEMP}/downloads/age/age\" /srv/audit/tools/age\n"
 	// auditRunnerInstall and auditPublisherInstall are that line for the two
 	// programs built from main, the go build -o outputs.
-	auditRunnerInstall    = "          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 \"${RUNNER_TEMP}/auditrun\" /srv/audit/tools/auditrun\n"
-	auditPublisherInstall = "          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 \"${RUNNER_TEMP}/auditpublish\" /srv/audit/tools/auditpublish\n"
+	auditRunnerInstall    = "          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0555 \"${RUNNER_TEMP}/auditrun\" /srv/audit/tools/auditrun\n"
+	auditPublisherInstall = "          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0555 \"${RUNNER_TEMP}/auditpublish\" /srv/audit/tools/auditpublish\n"
 	// auditModelPath is the one PATH the model job's steps carry once the model
 	// session has run, its fetch step included: the image's own PATH puts
 	// directories the runner's user can write (~/.local/bin, ~/.cargo/bin) ahead of
@@ -579,7 +611,7 @@ const (
 		"            echo \"::error title=Audit model::the runner could not be hardened: see runbook step 10\"\n" +
 		"            exit 1\n" +
 		"          fi\n" +
-		"          if /usr/bin/sudo -n /usr/bin/true 2> /dev/null; then\n" +
+		"          if /usr/bin/sudo -n /usr/bin/gnutrue 2> /dev/null; then\n" +
 		"            echo \"::error title=Audit model::sudo still works: see runbook step 10\"\n" +
 		"            exit 1\n" +
 		"          fi\n" +
@@ -598,17 +630,17 @@ const (
 	// sudo rule that follows it (issue #574, ADR 0040). The socket file is
 	// removed while sudo still works, and the existence check after both is what
 	// still refuses a socket that is there.
-	auditDockerSocketRemoval = "          /usr/bin/sudo /usr/bin/rm -f /var/run/docker.sock || rc=$?\n"
-	auditSudoRuleRemoval     = "          /usr/bin/sudo /usr/bin/rm -f /etc/sudoers.d/runner || rc=$?\n"
+	auditDockerSocketRemoval = "          /usr/bin/sudo /usr/bin/gnurm -f /var/run/docker.sock || rc=$?\n"
+	auditSudoRuleRemoval     = "          /usr/bin/sudo /usr/bin/gnurm -f /etc/sudoers.d/runner || rc=$?\n"
 	// auditDigestToolsCheck and auditToolsDigestCheck are the hardening step's
 	// checks of the digest tools' digest, which the fetch step recorded before
 	// any step could run sudo, and of the tools' digest, which the wrapper
 	// build step recorded (issue #1071 parts 2 and 3b).
 	auditDigestToolsCheck = "          [ \"${#AUDIT_DIGEST_TOOLS_SHA256}\" -eq 64 ]\n" +
-		"          digest_tools_sha256=\"$(/usr/bin/sha256sum /usr/bin/sha256sum /usr/bin/cut | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)\"\n" +
+		"          digest_tools_sha256=\"$(/usr/bin/gnusha256sum /usr/bin/gnusha256sum /usr/bin/gnucut | /usr/bin/gnusha256sum | /usr/bin/gnucut -d ' ' -f 1)\"\n" +
 		"          [ \"${digest_tools_sha256}\" = \"${AUDIT_DIGEST_TOOLS_SHA256}\" ]\n"
 	auditToolsDigestCheck = "          [ \"${#AUDIT_TOOLS_SHA256}\" -eq 64 ]\n" +
-		"          tools_sha256=\"$(/usr/bin/sha256sum /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)\"\n" +
+		"          tools_sha256=\"$(/usr/bin/gnusha256sum /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish | /usr/bin/gnusha256sum | /usr/bin/gnucut -d ' ' -f 1)\"\n" +
 		"          [ \"${tools_sha256}\" = \"${AUDIT_TOOLS_SHA256}\" ]\n"
 	// auditBinDigestLength and auditBinDigestCompare are the hardening step's
 	// three lines that check the two installed binaries are the ones the wrapper
@@ -617,19 +649,19 @@ const (
 	// step) and equals it, after the runner user's sudo rule is gone so nothing
 	// can change the root-owned files any more (issue #1067).
 	auditBinDigestLength  = "          [ \"${#AUDIT_BIN_SHA256}\" -eq 64 ]\n"
-	auditBinDigestCompare = "          bin_sha256=\"$(/usr/bin/sha256sum /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)\"\n" +
+	auditBinDigestCompare = "          bin_sha256=\"$(/usr/bin/gnusha256sum /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate | /usr/bin/gnusha256sum | /usr/bin/gnucut -d ' ' -f 1)\"\n" +
 		"          [ \"${bin_sha256}\" = \"${AUDIT_BIN_SHA256}\" ]\n"
 	// auditBinDigestCompareInline is the old single-line comparison, whose
 	// failing command substitution set -e never sees inside the test's argument:
 	// the hardening step that holds it instead of the assignment and comparison
 	// is refused (issue #1067).
-	auditBinDigestCompareInline = "          [ \"$(/usr/bin/sha256sum /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)\" = \"${AUDIT_BIN_SHA256}\" ]\n"
+	auditBinDigestCompareInline = "          [ \"$(/usr/bin/gnusha256sum /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate | /usr/bin/gnusha256sum | /usr/bin/gnucut -d ' ' -f 1)\" = \"${AUDIT_BIN_SHA256}\" ]\n"
 	// auditToolsDirOwners and auditToolsDirWant are the hardening step's stat of
 	// the audit directory's owners and modes and the list it compares them with
 	// (round L of issue #614's review): the two lines of the model job that name
 	// /srv/audit/tools more than once and are allowed to, and the anchor of the
 	// case that writes that stat in another shape.
-	auditToolsDirOwners = "          owners=\"$(/usr/bin/stat -c '%U:%G %a %n' /srv /srv/audit /srv/audit/bin /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate /srv/audit/checks /srv/audit/tools /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish)\"\n"
+	auditToolsDirOwners = "          owners=\"$(/usr/bin/gnustat -c '%U:%G %a %n' /srv /srv/audit /srv/audit/bin /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate /srv/audit/checks /srv/audit/tools /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish)\"\n"
 	auditToolsDirWant   = "          want=\"$(printf '%s\\n' 'root:root 755 /srv' 'root:root 755 /srv/audit' 'root:root 555 /srv/audit/bin' 'root:root 555 /srv/audit/bin/audit-exec' 'root:root 555 /srv/audit/bin/audit-gate' 'root:root 555 /srv/audit/checks' 'root:root 555 /srv/audit/tools' 'root:root 555 /srv/audit/tools/age' 'root:root 555 /srv/audit/tools/auditrun' 'root:root 555 /srv/audit/tools/auditpublish')\"\n"
 	auditToolsDirCheck  = "          if [ \"${owners}\" != \"${want}\" ]; then\n" +
 		"            echo \"::error title=Audit model::the audit directory's owners or modes are not as laid out: see runbook step 10\"\n" +
@@ -689,7 +721,7 @@ const (
 	// auditZipDigestLine is the model job's download step's check of the zip
 	// against the digest of artifact.json, the step the case that comments it out
 	// reads no longer.
-	auditZipDigestLine = "          echo \"${digest#sha256:}  ${RUNNER_TEMP}/checks-result.zip\" | sha256sum --check --strict -\n"
+	auditZipDigestLine = "          echo \"${digest#sha256:}  ${RUNNER_TEMP}/checks-result.zip\" | /usr/bin/gnusha256sum --check --strict -\n"
 	// auditChecksArtifactDownloadLine is the line right before it, the code line
 	// the case that hides the zip's sha256sum in a trailing comment hangs it on:
 	// the comment then stands where the check stood, so the only difference the
@@ -749,11 +781,11 @@ const (
 	// auditChecksSingleFileCheck and auditPublishSingleFileCheck are the two
 	// download steps' single-file checks: the unzipped directory holds the one
 	// ciphertext and nothing else, and the branch that refuses anything more.
-	auditChecksSingleFileCheck = "          if [ \"$(ls -A \"${RUNNER_TEMP}/checks-result\")\" != checks-result.age ]; then\n" +
+	auditChecksSingleFileCheck = "          if [ \"$(/usr/bin/gnuls -A \"${RUNNER_TEMP}/checks-result\")\" != checks-result.age ]; then\n" +
 		"            echo \"::error title=Audit model::checks-result holds more than its ciphertext: see runbook step 11\"\n" +
 		"            exit 1\n" +
 		"          fi\n"
-	auditPublishSingleFileCheck = "          if [ \"$(ls -A \"${RUNNER_TEMP}/model-result\")\" != model-result.age ]; then\n" +
+	auditPublishSingleFileCheck = "          if [ \"$(/usr/bin/gnuls -A \"${RUNNER_TEMP}/model-result\")\" != model-result.age ]; then\n" +
 		"            echo \"::error title=Audit publish::model-result holds more than its ciphertext: see runbook step 11\"\n" +
 		"            exit 1\n" +
 		"          fi\n"
@@ -892,9 +924,9 @@ const (
 		"          set -euo pipefail\n" +
 		"          results=\"${RUNNER_TEMP}/results\"\n" +
 		"          out=\"${results}/workflows\"\n" +
-		"          mkdir -p \"${out}\"\n" +
+		"          /usr/bin/gnumkdir -p \"${out}\"\n" +
 		"          rc=0\n" +
-		"          timeout 4m zizmor --format json .github/workflows > \"${out}/zizmor.json\" 2> \"${out}/zizmor.stderr\" || rc=$?\n" +
+		"          /usr/bin/gnutimeout 4m zizmor --format json .github/workflows > \"${out}/zizmor.json\" 2> \"${out}/zizmor.stderr\" || rc=$?\n" +
 		"          echo \"${rc}\" > \"${out}/zizmor.exit\"\n" +
 		"          if [ \"${rc}\" -eq 124 ]; then\n" +
 		"            echo \"workflows timed-out\" >> \"${results}/not-run.txt\"\n" +
@@ -908,7 +940,7 @@ const (
 		"          set -euo pipefail\n" +
 		"          results=\"${RUNNER_TEMP}/results\"\n" +
 		"          out=\"${results}/workflows\"\n" +
-		"          mkdir -p \"${out}\"\n" +
+		"          /usr/bin/gnumkdir -p \"${out}\"\n" +
 		"          rc=0\n" +
 		"          # The release dev/actionlint.sh pins, as the download step checked it, which finds .github/workflows itself.\n" +
 		"          " + auditActionlint +
@@ -1007,7 +1039,7 @@ const (
 		"            image-scan/sbom.json \\\n" +
 		"            gitleaks/history.json)\n" +
 		"          \"${RUNNER_TEMP}/bin/age\" --encrypt --recipient \"${AUDIT_PUBLISH_PUBLIC_KEY}\" --output \"${RUNNER_TEMP}/checks-publish.age\" \"${RUNNER_TEMP}/checks-publish.tar\"\n" +
-		"          rm -f \"${RUNNER_TEMP}/checks-publish.tar\"\n"
+		"          /usr/bin/gnurm -f \"${RUNNER_TEMP}/checks-publish.tar\"\n"
 	auditToolsUploadStep = "      - name: Upload the tool outputs' ciphertext\n" +
 		"        timeout-minutes: 1\n" +
 		"        if: ${{ !cancelled() && (success() || steps.fuzz.outcome == 'failure') }}\n" +
@@ -1039,9 +1071,9 @@ const (
 		"            echo \"::error title=Audit publish::the tool outputs hold an entry outside the nine tool outputs or one that is no regular file: see runbook step 11\"\n" +
 		"            exit 1\n" +
 		"          fi\n" +
-		"          mkdir \"${RUNNER_TEMP}/tools\"\n" +
+		"          /usr/bin/gnumkdir \"${RUNNER_TEMP}/tools\"\n" +
 		"          tar -C \"${RUNNER_TEMP}/tools\" --no-same-owner --no-same-permissions -xf \"${RUNNER_TEMP}/tools.tar\"\n" +
-		"          rm -f \"${RUNNER_TEMP}/tools.tar\" \"${RUNNER_TEMP}/tools.types\" \"${RUNNER_TEMP}/tools.names\"\n"
+		"          /usr/bin/gnurm -f \"${RUNNER_TEMP}/tools.tar\" \"${RUNNER_TEMP}/tools.types\" \"${RUNNER_TEMP}/tools.names\"\n"
 	// auditScorecardStep is the checks job's row 6 step, the shortest of the nine
 	// PR 5c adds and the one the cases that remove, rename and reorder a step
 	// anchor on.
@@ -1054,10 +1086,10 @@ const (
 		"          set -euo pipefail\n" +
 		"          results=\"${RUNNER_TEMP}/results\"\n" +
 		"          out=\"${results}/scorecard\"\n" +
-		"          mkdir -p \"${out}\"\n" +
+		"          /usr/bin/gnumkdir -p \"${out}\"\n" +
 		"          checks=\"Binary-Artifacts,CI-Tests,CII-Best-Practices,Code-Review,Contributors,Dangerous-Workflow,Dependency-Update-Tool,Fuzzing,License,Maintained,Packaging,Pinned-Dependencies,SAST,Security-Policy,Signed-Releases,Token-Permissions,Vulnerabilities\"\n" +
 		"          rc=0\n" +
-		"          timeout 15m scorecard --repo \"github.com/${GH_REPO}\" --checks \"${checks}\" --format json --show-details > \"${out}/scorecard.json\" 2> \"${out}/scorecard.stderr\" || rc=$?\n" +
+		"          /usr/bin/gnutimeout 15m scorecard --repo \"github.com/${GH_REPO}\" --checks \"${checks}\" --format json --show-details > \"${out}/scorecard.json\" 2> \"${out}/scorecard.stderr\" || rc=$?\n" +
 		"          echo \"${rc}\" > \"${out}/scorecard.exit\"\n" +
 		"          if [ \"${rc}\" -eq 124 ]; then\n" +
 		"            echo \"scorecard timed-out\" >> \"${results}/not-run.txt\"\n" +
@@ -1071,7 +1103,7 @@ const (
 	// auditScorecardCommand is that step's scorecard command: the CLI, its report
 	// in the results directory, and no --publish, which would put the result
 	// somewhere the run does not keep it.
-	auditScorecardCommand = "          timeout 15m scorecard --repo \"github.com/${GH_REPO}\" --checks \"${checks}\" --format json --show-details > \"${out}/scorecard.json\" 2> \"${out}/scorecard.stderr\" || rc=$?\n"
+	auditScorecardCommand = "          /usr/bin/gnutimeout 15m scorecard --repo \"github.com/${GH_REPO}\" --checks \"${checks}\" --format json --show-details > \"${out}/scorecard.json\" 2> \"${out}/scorecard.stderr\" || rc=$?\n"
 	// auditContainerFlags are the flags every container the checks job creates
 	// carries (PR 5c): a read-only root filesystem, no network, no capability
 	// and no new privilege.
@@ -1080,7 +1112,7 @@ const (
 	// row 14's own docker create lines, each unique to its row: the anchors of
 	// the cases that take a flag out of one row alone, since the four flags are
 	// the same text in all three.
-	auditRow11Create = "cid=\"$(timeout 2m docker create --read-only --network none --cap-drop ALL --security-opt no-new-privileges --memory 512m --pids-limit 64 \"${image}@${digest}\" version)\" || rc=$?"
+	auditRow11Create = "cid=\"$(/usr/bin/gnutimeout 2m docker create --read-only --network none --cap-drop ALL --security-opt no-new-privileges --memory 512m --pids-limit 64 \"${image}@${digest}\" version)\" || rc=$?"
 	auditRow13Create = " --security-opt no-new-privileges --memory 512m --pids-limit 64 \"audit-hostile:${GITHUB_RUN_ID}\" assess "
 	auditRow14Create = " --network none --cap-drop ALL --security-opt no-new-privileges --memory 10g --pids-limit 512 --user 65534:65534"
 	// auditHostileCreateFlags is row 13's container's own limits and the image it
@@ -1094,11 +1126,11 @@ const (
 	auditGoImage = "          GO_IMAGE: \"1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280\"\n"
 	// auditImagePull is row 8's pull, the line the case that logs in to the
 	// registry hangs its docker login on.
-	auditImagePull = "          timeout 8m docker pull --platform linux/amd64 \"${image}@${digest}\" > \"${out}/pull.stdout\" 2> \"${out}/pull.stderr\" || rc=$?\n"
+	auditImagePull = "          /usr/bin/gnutimeout 8m docker pull --platform linux/amd64 \"${image}@${digest}\" > \"${out}/pull.stdout\" 2> \"${out}/pull.stderr\" || rc=$?\n"
 	// auditBinaryGovulncheck is row 9's binary-mode govulncheck, the one Go tool
 	// the workflow runs that is no go command, so its offline flags are the
 	// step's own.
-	auditBinaryGovulncheck = "GOFLAGS=-mod=readonly GOPROXY=off timeout 5m govulncheck -mode=binary"
+	auditBinaryGovulncheck = "GOFLAGS=-mod=readonly GOPROXY=off /usr/bin/gnutimeout 5m govulncheck -mode=binary"
 	// auditFuzzEnvHandoff is the docker create's hand-off of the step's env: to
 	// the fuzz container: go test runs offline only with both.
 	auditFuzzEnvHandoff = "--env GOFLAGS --env GOPROXY --env GOTOOLCHAIN=local"
@@ -1149,13 +1181,13 @@ const (
 	// inputs into it and docker commit turns it into the image the row's runs
 	// start from, so it is never started itself. A case that starts one hangs a
 	// docker start on its create.
-	auditHostileStaging = "          staging=\"$(timeout 1m docker create \"${image}@${digest}\")\" || rc=$?\n"
-	auditFuzzStaging    = "          staging=\"$(timeout 2m docker create \"${image}\")\" || rc=$?\n"
+	auditHostileStaging = "          staging=\"$(/usr/bin/gnutimeout 1m docker create \"${image}@${digest}\")\" || rc=$?\n"
+	auditFuzzStaging    = "          staging=\"$(/usr/bin/gnutimeout 2m docker create \"${image}\")\" || rc=$?\n"
 	// auditHostileStagingCreate is the head of row 13's staging create: the one
 	// docker create of the checks job whose flags the check does not pin
 	// verbatim, so a case that hangs a flag on it is caught by the rule about
 	// what no container is given alone.
-	auditHostileStagingCreate = "          staging=\"$(timeout 1m docker create "
+	auditHostileStagingCreate = "          staging=\"$(/usr/bin/gnutimeout 1m docker create "
 
 	// Round D's anchors (the review's and the audit's findings of PR 5c): the
 	// lines and blocks of the accepted shape a case changes to show that the
@@ -1165,34 +1197,34 @@ const (
 	// A release file, an archive or the image is the untrusted party: every
 	// command that reads one runs under a timeout and records a failure of its
 	// own, never as a step that aborts the run's report.
-	auditChecksumFilter  = "            timeout 1m grep -E '^[0-9a-f]{64}  [A-Za-z0-9._+-]+$' \"${rel}/checksums.txt\" > \"${out}/checksums.filtered\" 2> \"${out}/checksums-filter.stderr\" || rc=$?\n"
-	auditReleaseChecksum = "            (cd \"${rel}\" && timeout 5m sha256sum --check --strict \"${out}/checksums.filtered\") > \"${out}/checksums.stdout\" 2> \"${out}/checksums.stderr\" || rc=$?\n"
+	auditChecksumFilter  = "            /usr/bin/gnutimeout 1m grep -E '^[0-9a-f]{64}  [A-Za-z0-9._+-]+$' \"${rel}/checksums.txt\" > \"${out}/checksums.filtered\" 2> \"${out}/checksums-filter.stderr\" || rc=$?\n"
+	auditReleaseChecksum = "            (cd \"${rel}\" && /usr/bin/gnutimeout 5m /usr/bin/gnusha256sum --check --strict \"${out}/checksums.filtered\") > \"${out}/checksums.stdout\" 2> \"${out}/checksums.stderr\" || rc=$?\n"
 	// auditReleaseLoopBudget is row 7's attestation loop's overall budget, in
 	// seconds of the step, which its timeout-minutes (50) has to be above.
 	auditReleaseLoopBudget = "              if [ \"${SECONDS}\" -ge 1200 ]; then\n"
 	// auditBinaryUnpack is row 9's unpack: the one member, to stdout, through a
 	// size cap, under a timeout.
-	auditBinaryUnpack = "              *.tar.gz) timeout 2m tar -xOzf \"${archive}\" shift2eu 2> \"${out}/${name}.unpack.stderr\" | head -c 134217728 > \"${dir}/shift2eu\" || rc=$? ;;\n"
+	auditBinaryUnpack = "              *.tar.gz) /usr/bin/gnutimeout 2m tar -xOzf \"${archive}\" shift2eu 2> \"${out}/${name}.unpack.stderr\" | /usr/bin/gnuhead -c 134217728 > \"${dir}/shift2eu\" || rc=$? ;;\n"
 	// auditRuntimeExport is row 11's export and listing: under a timeout, with
 	// the image's own tar's stderr out of the log.
-	auditRuntimeExport = "          timeout 4m docker export \"${cid}\" 2> \"${out}/export.stderr\" | tar -tvf - > \"${out}/filesystem.txt\" 2> \"${out}/filesystem.stderr\" || rc=$?\n"
+	auditRuntimeExport = "          /usr/bin/gnutimeout 4m docker export \"${cid}\" 2> \"${out}/export.stderr\" | tar -tvf - > \"${out}/filesystem.txt\" 2> \"${out}/filesystem.stderr\" || rc=$?\n"
 	// auditRuntimeInspect is row 11's read of the image's configuration.
-	auditRuntimeInspect = "          timeout 1m docker image inspect --format '{{json .Config}}' \"${image}@${digest}\" > \"${out}/config.json\" 2> \"${out}/config.stderr\" || rc=$?\n"
+	auditRuntimeInspect = "          /usr/bin/gnutimeout 1m docker image inspect --format '{{json .Config}}' \"${image}@${digest}\" > \"${out}/config.json\" 2> \"${out}/config.stderr\" || rc=$?\n"
 	// auditImageSave is row 8's archive of the pulled image, and
 	// auditBinaryUnpackZip row 9's zip member.
-	auditImageSave       = "          timeout 4m docker save --output \"${RUNNER_TEMP}/image/image.tar\" \"${image}@${digest}\" 2> \"${out}/save.stderr\" || rc=$?\n"
-	auditBinaryUnpackZip = "              *.zip) timeout 2m unzip -p \"${archive}\" shift2eu.exe 2> \"${out}/${name}.unpack.stderr\" | head -c 134217728 > \"${dir}/shift2eu.exe\" || rc=$? ;;\n"
+	auditImageSave       = "          /usr/bin/gnutimeout 4m docker save --output \"${RUNNER_TEMP}/image/image.tar\" \"${image}@${digest}\" 2> \"${out}/save.stderr\" || rc=$?\n"
+	auditBinaryUnpackZip = "              *.zip) /usr/bin/gnutimeout 2m unzip -p \"${archive}\" shift2eu.exe 2> \"${out}/${name}.unpack.stderr\" | /usr/bin/gnuhead -c 134217728 > \"${dir}/shift2eu.exe\" || rc=$? ;;\n"
 	// auditProvenanceVerify and auditCosignVerify are row 7's reads of the
 	// release's attestations and its signature.
-	auditProvenanceVerify = "              timeout 2m gh attestation verify \"${file}\" \\\n"
-	auditCosignVerify     = "            timeout 3m cosign verify \"${ref}\" \\\n"
+	auditProvenanceVerify = "              /usr/bin/gnutimeout 2m gh attestation verify \"${file}\" \\\n"
+	auditCosignVerify     = "            /usr/bin/gnutimeout 3m cosign verify \"${ref}\" \\\n"
 	// auditHostileCopy and auditHostileCommit are row 13's staging copy and
 	// commit, each under a timeout of its own.
-	auditHostileCopy   = "          timeout 1m docker cp \"${stage}\" \"${staging}:/work/\" 2> \"${out}/staging-cp.stderr\" || rc=$?\n"
-	auditHostileCommit = "          timeout 1m docker commit \"${staging}\" \"audit-hostile:${GITHUB_RUN_ID}\" > \"${out}/staging-commit.stdout\" 2> \"${out}/staging-commit.stderr\" || rc=$?\n"
+	auditHostileCopy   = "          /usr/bin/gnutimeout 1m docker cp \"${stage}\" \"${staging}:/work/\" 2> \"${out}/staging-cp.stderr\" || rc=$?\n"
+	auditHostileCommit = "          /usr/bin/gnutimeout 1m docker commit \"${staging}\" \"audit-hostile:${GITHUB_RUN_ID}\" > \"${out}/staging-commit.stdout\" 2> \"${out}/staging-commit.stderr\" || rc=$?\n"
 	// auditCorpusCopy is row 13's copy of the committed corpus: -P, so a link an
 	// entry of it is never followed on the runner.
-	auditCorpusCopy = "          cp -P .github/security-audit/testdata/hostile-inventories/*.json \"${stage}/\"\n"
+	auditCorpusCopy = "          /usr/bin/gnucp -P .github/security-audit/testdata/hostile-inventories/*.json \"${stage}/\"\n"
 	// auditFuzzDiscovery is row 14's reading of the tracked files: the signature
 	// alone, so Fuzzy( and FuzzHelper( are no targets.
 	auditFuzzDiscovery = "            { grep -oE '^func Fuzz[A-Z0-9_][A-Za-z0-9_]*\\(f \\*testing\\.F\\)' \"${file}\" || true; } | sed -e 's/^func //' -e 's/(f \\*testing\\.F)$//' | while IFS= read -r name; do\n"
@@ -1200,10 +1232,10 @@ const (
 	auditTrivyOffline = "          offline=(--cache-dir \"${RUNNER_TEMP}/trivy-cache\" --skip-db-update --skip-java-db-update --offline-scan --skip-version-check --disable-telemetry --no-progress --scanners vuln --format json)\n"
 	// auditTrivyImage is row 10's image scan, which alone passes
 	// --skip-check-update: trivy sbom rejects it (issue #658).
-	auditTrivyImage = `timeout 8m trivy image "${offline[@]}" --skip-check-update --input`
+	auditTrivyImage = `/usr/bin/gnutimeout 8m trivy image "${offline[@]}" --skip-check-update --input`
 	// auditReadAPI and auditReadAPIFilter are row 15's one read: its endpoint's
 	// answer through the jq filter its caller names, and the filter's default.
-	auditReadAPI       = "            timeout 2m gh api \"${endpoint}\" --jq \"${filter}\" > \"${out}/api/${name}.json\" 2> \"${out}/api/${name}.stderr\" || rc=$?\n"
+	auditReadAPI       = "            /usr/bin/gnutimeout 2m gh api \"${endpoint}\" --jq \"${filter}\" > \"${out}/api/${name}.json\" 2> \"${out}/api/${name}.stderr\" || rc=$?\n"
 	auditReadAPIFilter = "            local name=\"$1\" endpoint=\"$2\" filter=\"${3:-.}\" rc=0\n"
 	// auditReadAPIBudget is read_api's budget, at the head of its body (round J of
 	// PR 5c): the step's reads number more than 25, each of 2 minutes, far past
@@ -1326,7 +1358,7 @@ const (
 	// auditRenovateDashboardMissing is row 15's limits line for a read that
 	// succeeded and found no open dashboard issue at all: a silent empty answer
 	// is said out loud, never read as a clean one.
-	auditRenovateDashboardMissing = "          if [ -f \"${out}/api/renovate-dashboard.exit\" ] && [ \"$(cat \"${out}/api/renovate-dashboard.exit\")\" = 0 ] && [ \"$(jq 'length' \"${out}/api/renovate-dashboard.json\")\" = 0 ]; then\n" +
+	auditRenovateDashboardMissing = "          if [ -f \"${out}/api/renovate-dashboard.exit\" ] && [ \"$(/usr/bin/gnucat \"${out}/api/renovate-dashboard.exit\")\" = 0 ] && [ \"$(jq 'length' \"${out}/api/renovate-dashboard.json\")\" = 0 ]; then\n" +
 		"            echo \"supply-chain: no open Renovate Dependency Dashboard issue was found\" >> \"${results}/limits.txt\"\n" +
 		"          fi\n"
 	// auditBinaryUnpackFailure is row 9's branch for an archive whose unpack
@@ -1363,7 +1395,7 @@ const (
 	// it) and one whose exit is not 0 (the API refused it). It is the stop the
 	// count guard and the under-100 test below cannot cover: without it the loop
 	// reads past a refusal whose answer it cannot count.
-	auditRenovatePullsStop = "            if [ ! -f \"${out}/api/renovate-pull-requests-${page}.exit\" ] || [ \"$(cat \"${out}/api/renovate-pull-requests-${page}.exit\")\" != 0 ]; then\n" +
+	auditRenovatePullsStop = "            if [ ! -f \"${out}/api/renovate-pull-requests-${page}.exit\" ] || [ \"$(/usr/bin/gnucat \"${out}/api/renovate-pull-requests-${page}.exit\")\" != 0 ]; then\n" +
 		"              break\n" +
 		"            fi\n"
 	// auditRenovatePullsCount is row 15's count guard: the page's unfiltered
@@ -1408,10 +1440,10 @@ const (
 	// timeout with its exit recorded, so that a tool that hangs is the check that
 	// timed out and the check that failed is recorded as not run. A case takes the
 	// timeout out of one of them.
-	auditGovulncheckRun = "          GOFLAGS=-mod=readonly GOPROXY=off timeout 8m govulncheck -format json ./... > \"${out}/module.json\" 2> \"${out}/module.stderr\" || rc=$?\n"
-	auditOSVScanRun     = "          timeout 8m osv-scanner scan source --recursive . > \"${out}/repository.json\" 2> \"${out}/repository.stderr\" || rc=$?\n"
-	auditGitleaksRun    = "          timeout 15m gitleaks git --ignore-gitleaks-allow --redact --no-banner --log-level error --exit-code 2 --report-format json --report-path \"${out}/history.json\" . 2> \"${out}/history.stderr\" || rc=$?\n"
-	auditZizmorRun      = "          timeout 4m zizmor --format json .github/workflows > \"${out}/zizmor.json\" 2> \"${out}/zizmor.stderr\" || rc=$?\n"
+	auditGovulncheckRun = "          GOFLAGS=-mod=readonly GOPROXY=off /usr/bin/gnutimeout 8m govulncheck -format json ./... > \"${out}/module.json\" 2> \"${out}/module.stderr\" || rc=$?\n"
+	auditOSVScanRun     = "          /usr/bin/gnutimeout 8m osv-scanner scan source --recursive . > \"${out}/repository.json\" 2> \"${out}/repository.stderr\" || rc=$?\n"
+	auditGitleaksRun    = "          /usr/bin/gnutimeout 15m gitleaks git --ignore-gitleaks-allow --redact --no-banner --log-level error --exit-code 2 --report-format json --report-path \"${out}/history.json\" . 2> \"${out}/history.stderr\" || rc=$?\n"
+	auditZizmorRun      = "          /usr/bin/gnutimeout 4m zizmor --format json .github/workflows > \"${out}/zizmor.json\" 2> \"${out}/zizmor.stderr\" || rc=$?\n"
 
 	// auditGovulncheckOutcome, auditGitleaksOutcome and auditZizmorOutcome are
 	// rows 3 and 5's tool-failed branches, with the line above each that makes it
@@ -1462,7 +1494,7 @@ const (
 	// and 5m govulncheck are 42 minutes against the step's 20, so no archive's
 	// scan starts after its 12th minute (M1).
 	auditBinaryLoopBudget = "            if [ \"${SECONDS}\" -ge 720 ]; then\n" +
-		"              echo \"binary-vulnerabilities: the budget of 12 minutes ran out before $(basename \"${archive}\")\" >> \"${results}/limits.txt\"\n" +
+		"              echo \"binary-vulnerabilities: the budget of 12 minutes ran out before $(/usr/bin/gnubasename \"${archive}\")\" >> \"${results}/limits.txt\"\n" +
 		"              continue\n" +
 		"            fi\n"
 
@@ -1478,14 +1510,14 @@ const (
 	// auditRow8Pull is row 8's pull and the two lines around it: the block the
 	// case that retries the pull in a loop with no budget replaces (M1's rule).
 	auditRow8Pull = "          rc=0\n" +
-		"          timeout 8m docker pull --platform linux/amd64 \"${image}@${digest}\" > \"${out}/pull.stdout\" 2> \"${out}/pull.stderr\" || rc=$?\n" +
+		"          /usr/bin/gnutimeout 8m docker pull --platform linux/amd64 \"${image}@${digest}\" > \"${out}/pull.stdout\" 2> \"${out}/pull.stderr\" || rc=$?\n" +
 		"          echo \"${rc}\" > \"${out}/pull.exit\"\n"
 
 	// auditFuzzTree and auditFuzzStagingCopy are row 14's staging extraction and
 	// its copy of the tree into the staging container: each command under a
 	// timeout of its own with its exit recorded (M2).
-	auditFuzzTree        = "          git archive --format=tar \"${GITHUB_SHA}\" | timeout 2m tar -C \"${src}\" -xf - 2> \"${out}/tree.stderr\" || rc=$?\n"
-	auditFuzzStagingCopy = "          timeout 2m docker cp \"${src}\" \"${staging}:/src\" 2> \"${out}/staging-src.stderr\" || rc=$?\n"
+	auditFuzzTree        = "          git archive --format=tar \"${GITHUB_SHA}\" | /usr/bin/gnutimeout 2m tar -C \"${src}\" -xf - 2> \"${out}/tree.stderr\" || rc=$?\n"
+	auditFuzzStagingCopy = "          /usr/bin/gnutimeout 2m docker cp \"${src}\" \"${staging}:/src\" 2> \"${out}/staging-src.stderr\" || rc=$?\n"
 
 	// auditFuzzLoopNext is the line right after row 14's plan-loop time gate in
 	// both shapes: a case inserts a line before it to put that line past the
@@ -1495,12 +1527,12 @@ const (
 	// auditFuzzStart is row 14's docker start after round 6 of issue #1016:
 	// docker start has no --sig-proxy flag, so the start is bounded with timeout
 	// -s KILL, whose SIGKILL ends the CLI at the deadline and still exits 124.
-	auditFuzzStart = `timeout -s KILL "$((secs + 120))s" docker start --attach "${cid}"`
+	auditFuzzStart = `/usr/bin/gnutimeout -s KILL "$((secs + 120))s" docker start --attach "${cid}"`
 
 	// auditRuntimeState is row 11's read of the run container's exit state, under
 	// a timeout of its own: the post-run docker commands are no less hangable
 	// than the runs (L1).
-	auditRuntimeState = "          timeout 1m docker inspect --format '{{.State.ExitCode}} {{.State.OOMKilled}}' \"${cid}\" > \"${out}/version.state\" || rc=$?\n"
+	auditRuntimeState = "          /usr/bin/gnutimeout 1m docker inspect --format '{{.State.ExitCode}} {{.State.OOMKilled}}' \"${cid}\" > \"${out}/version.state\" || rc=$?\n"
 
 	// auditReleaseFileGate and auditReleaseFileGateEnd are row 7's gate around
 	// the release's file checks: they run only when the download brought the
@@ -1597,7 +1629,7 @@ const (
 	auditHostileRunStart = "              echo \"${rc}\" > \"${out}/${run}.exit\"\n" +
 		"              ran_any=1\n" +
 		"              if [ \"${rc}\" -eq 124 ]; then\n" +
-		"                timeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
+		"                /usr/bin/gnutimeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
 		"                echo \"hostile-inventories: ${run} timed out after 60 seconds, a finding candidate of the run\" >> \"${results}/limits.txt\"\n" +
 		"              fi\n"
 	auditFuzzTargetCreate = "            echo \"${rc}\" > \"${out}/targets/${n}-${name}.create.exit\"\n" +
@@ -1607,7 +1639,7 @@ const (
 		"              echo \"fuzzing: the create for ${pkg} ${name} failed with exit ${rc}\" >> \"${results}/limits.txt\"\n" +
 		"            fi\n"
 	auditFuzzTargetStart = "            echo \"${rc}\" > \"${out}/targets/${n}-${name}.exit\"\n" +
-		"            timeout 1m docker inspect --format '{{.State.StartedAt}} {{.State.OOMKilled}}' \"${cid}\" > \"${out}/targets/${n}-${name}.state\" 2>/dev/null || true\n" +
+		"            /usr/bin/gnutimeout 1m docker inspect --format '{{.State.StartedAt}} {{.State.OOMKilled}}' \"${cid}\" > \"${out}/targets/${n}-${name}.state\" 2>/dev/null || true\n" +
 		"            started=\"\"\n" +
 		"            oom=\"\"\n" +
 		"            read -r started oom < \"${out}/targets/${n}-${name}.state\" || true\n" +
@@ -1628,7 +1660,7 @@ const (
 		"              fi\n" +
 		"            fi\n" +
 		"            if [ \"${oom}\" != \"true\" ] && { [ \"${rc}\" -eq 124 ] || { [ \"${started}\" != \"\" ] && [ \"${started}\" != \"0001-01-01T00:00:00Z\" ] && [ \"${rc}\" -eq 137 ] && [ \"${elapsed}\" -ge \"$((secs + 120))\" ]; }; }; then\n" +
-		"              timeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
+		"              /usr/bin/gnutimeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
 		"              echo \"fuzzing: ${pkg} ${name} timed out after its ${secs} seconds of fuzzing and 120 more\" >> \"${results}/limits.txt\"\n" +
 		"            fi\n"
 
@@ -1694,7 +1726,7 @@ const (
 	// auditFuzzTargetRm is row 14's removal of a target's container, with the fi of
 	// the branch above it, inside the budgeted loop: the lines the case of an
 	// unbudgeted inner loop wraps in one.
-	auditFuzzTargetRm = "            fi\n            timeout 1m docker rm -f \"${cid}\" > /dev/null || true\n"
+	auditFuzzTargetRm = "            fi\n            /usr/bin/gnutimeout 1m docker rm -f \"${cid}\" > /dev/null || true\n"
 )
 
 // Round L's anchors (the reviewer's K1, K2, K3, K4 and K6 findings and the
@@ -1800,11 +1832,11 @@ const (
 	// recorded as one that did not run at all.
 	auditHostileRunStartUnmarked = "              echo \"${rc}\" > \"${out}/${run}.exit\"\n" +
 		"              if [ \"${rc}\" -eq 124 ]; then\n" +
-		"                timeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
+		"                /usr/bin/gnutimeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
 		"                echo \"hostile-inventories: ${run} timed out after 60 seconds, a finding candidate of the run\" >> \"${results}/limits.txt\"\n" +
 		"              fi\n"
 	auditFuzzTargetStartUnmarked = "            echo \"${rc}\" > \"${out}/targets/${n}-${name}.exit\"\n" +
-		"            timeout 1m docker inspect --format '{{.State.StartedAt}} {{.State.OOMKilled}}' \"${cid}\" > \"${out}/targets/${n}-${name}.state\" 2>/dev/null || true\n" +
+		"            /usr/bin/gnutimeout 1m docker inspect --format '{{.State.StartedAt}} {{.State.OOMKilled}}' \"${cid}\" > \"${out}/targets/${n}-${name}.state\" 2>/dev/null || true\n" +
 		"            started=\"\"\n" +
 		"            oom=\"\"\n" +
 		"            read -r started oom < \"${out}/targets/${n}-${name}.state\" || true\n" +
@@ -1824,7 +1856,7 @@ const (
 		"              fi\n" +
 		"            fi\n" +
 		"            if [ \"${oom}\" != \"true\" ] && { [ \"${rc}\" -eq 124 ] || { [ \"${started}\" != \"\" ] && [ \"${started}\" != \"0001-01-01T00:00:00Z\" ] && [ \"${rc}\" -eq 137 ] && [ \"${elapsed}\" -ge \"$((secs + 120))\" ]; }; }; then\n" +
-		"              timeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
+		"              /usr/bin/gnutimeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
 		"              echo \"fuzzing: ${pkg} ${name} timed out after its ${secs} seconds of fuzzing and 120 more\" >> \"${results}/limits.txt\"\n" +
 		"            fi\n"
 
@@ -1838,7 +1870,7 @@ const (
 // container's state and its never-started and OOM records, a create's failure
 // flag, and the plan failure that empties the plan file.
 const (
-	auditFuzzStateInspect = "            timeout 1m docker inspect --format '{{.State.StartedAt}} {{.State.OOMKilled}}' \"${cid}\" > \"${out}/targets/${n}-${name}.state\" 2>/dev/null || true\n"
+	auditFuzzStateInspect = "            /usr/bin/gnutimeout 1m docker inspect --format '{{.State.StartedAt}} {{.State.OOMKilled}}' \"${cid}\" > \"${out}/targets/${n}-${name}.state\" 2>/dev/null || true\n"
 	auditFuzzNeverStarted = "            started=\"\"\n" +
 		"            oom=\"\"\n" +
 		"            read -r started oom < \"${out}/targets/${n}-${name}.state\" || true\n" +
@@ -1859,11 +1891,11 @@ const (
 		"              fi\n" +
 		"            fi\n"
 	auditFuzzStartTimeout = "            if [ \"${oom}\" != \"true\" ] && { [ \"${rc}\" -eq 124 ] || { [ \"${started}\" != \"\" ] && [ \"${started}\" != \"0001-01-01T00:00:00Z\" ] && [ \"${rc}\" -eq 137 ] && [ \"${elapsed}\" -ge \"$((secs + 120))\" ]; }; }; then\n" +
-		"              timeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
+		"              /usr/bin/gnutimeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
 		"              echo \"fuzzing: ${pkg} ${name} timed out after its ${secs} seconds of fuzzing and 120 more\" >> \"${results}/limits.txt\"\n" +
 		"            fi\n"
 	auditFuzzStartTimeout124 = "            if [ \"${oom}\" != \"true\" ] && [ \"${rc}\" -eq 124 ]; then\n" +
-		"              timeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
+		"              /usr/bin/gnutimeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
 		"              echo \"fuzzing: ${pkg} ${name} timed out after its ${secs} seconds of fuzzing and 120 more\" >> \"${results}/limits.txt\"\n" +
 		"            fi\n"
 	auditFuzzCreateGuard = "            if [ \"${rc}\" -ne 0 ]; then\n" +
@@ -1899,7 +1931,7 @@ const (
 		"            exit 0\n" +
 		"          fi\n" +
 		"          rc=0\n" +
-		"          timeout 1m docker cp \"${stage}\" \"${staging}:/work/\""
+		"          /usr/bin/gnutimeout 1m docker cp \"${stage}\" \"${staging}:/work/\""
 	// auditFuzzStagingCreateEnd is row 14's, the same shape in another step, so
 	// that a rule the check applies to one row alone is caught.
 	auditFuzzStagingCreateEnd = "            echo \"fuzzing tool-failed\" >> \"${results}/not-run.txt\"\n" +
@@ -1909,7 +1941,7 @@ const (
 		"            exit 0\n" +
 		"          fi\n" +
 		"          rc=0\n" +
-		"          timeout 2m docker cp \"${src}\" \"${staging}:/src\""
+		"          /usr/bin/gnutimeout 2m docker cp \"${src}\" \"${staging}:/src\""
 	// auditHostileVerificationFailed is the finding one of row 13's parts writes,
 	// which no not-run line may stand beside at the step's end (M1's (a)).
 	auditHostileVerificationFailed = "            echo \"hostile-inventories verification-failed\" >> \"${results}/verification-failed.txt\"\n"
@@ -2059,7 +2091,7 @@ func auditChecksumBare(d auditChecksum) string {
 // auditChecksumCheck is the comparison both forms are built from: the pin the
 // step's env: holds, the file the step downloaded, and sha256sum --check.
 func auditChecksumCheck(d auditChecksum) string {
-	return "echo \"${" + d.variable + "}  " + auditChecksumFile(d) + "\" | sha256sum --check --strict -"
+	return "echo \"${" + d.variable + "}  " + auditChecksumFile(d) + "\" | /usr/bin/gnusha256sum --check --strict -"
 }
 
 // checksumsOf returns the downloads of the job's steps, in the order the steps
@@ -2118,12 +2150,12 @@ var auditDownloadUses = []struct {
 	download auditChecksum
 	use      string
 }{
-	{auditDownloadOsvScanner, `install -m 0755 "${RUNNER_TEMP}/osv-scanner" "${bin}/osv-scanner"`},
+	{auditDownloadOsvScanner, `/usr/bin/gnuinstall -m 0755 "${RUNNER_TEMP}/osv-scanner" "${bin}/osv-scanner"`},
 	{auditDownloadZizmor, `tar -C "${bin}" -xzf "${RUNNER_TEMP}/zizmor.tar.gz" zizmor`},
 	{auditDownloadActionlint, `tar -C "${bin}" -xzf "${RUNNER_TEMP}/actionlint.tar.gz" actionlint`},
 	{auditDownloadChecksAge, `tar -C "${RUNNER_TEMP}" -xzf "${RUNNER_TEMP}/age.tar.gz"`},
 	{auditDownloadScorecard, `tar -C "${bin}" -xzf "${RUNNER_TEMP}/scorecard.tar.gz" scorecard`},
-	{auditDownloadCosign, `install -m 0755 "${RUNNER_TEMP}/cosign" "${bin}/cosign"`},
+	{auditDownloadCosign, `/usr/bin/gnuinstall -m 0755 "${RUNNER_TEMP}/cosign" "${bin}/cosign"`},
 	{auditDownloadTrivy, `tar -C "${bin}" -xzf "${RUNNER_TEMP}/trivy.tar.gz" trivy`},
 	{auditDownloadBubblewrap, `/usr/bin/sudo /usr/bin/dpkg -i "${dl}/bubblewrap.deb" "${dl}/socat.deb"`},
 	{auditDownloadSocat, `/usr/bin/sudo /usr/bin/dpkg -i "${dl}/bubblewrap.deb" "${dl}/socat.deb"`},
@@ -2394,7 +2426,7 @@ const (
 	// (d) below come after it, since a go install pkg@version looks its module's
 	// deprecation up through the proxy and cannot run once GOTOOLCHAIN=local and
 	// GOPROXY=off hold.
-	auditGoInstallGovulncheck = "          go install \"golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}\"\n"
+	auditGoInstallGovulncheck = "          GOBIN=\"${bin}\" go install \"golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}\"\n"
 
 	// auditGoroot reads the GOROOT of the toolchain go.mod's go line names, the
 	// one the install fetched, and the guard checks that the go the pin puts on
@@ -2413,7 +2445,7 @@ const (
 	// run, and no older one the runner image holds.
 	auditGorootPath    = "          echo \"${goroot}/bin\" >> \"${GITHUB_PATH}\"\n"
 	auditToolchainEnv  = "          echo \"GOTOOLCHAIN=local\" >> \"${GITHUB_ENV}\"\n"
-	auditSelfTestMkdir = "          mkdir -p \"${RUNNER_TEMP}/results/govulncheck\"\n"
+	auditSelfTestMkdir = "          /usr/bin/gnumkdir -p \"${RUNNER_TEMP}/results/govulncheck\"\n"
 
 	// auditSelfTest is the source scan's exact command, its stdout thrown away and
 	// its stderr in the results directory: run once here, where a govulncheck that
@@ -2421,7 +2453,7 @@ const (
 	// message of its own, rather than writing no verdict in row 3. Its timeout is
 	// the scan's own 8 minutes (row 3), so a self-test that hangs can never outlast
 	// the check it stands in for.
-	auditSelfTest = "          GOFLAGS=-mod=readonly GOPROXY=off timeout 8m govulncheck -format json ./... > /dev/null 2> \"${RUNNER_TEMP}/results/govulncheck/selftest.stderr\" || rc=$?\n"
+	auditSelfTest = "          GOFLAGS=-mod=readonly GOPROXY=off /usr/bin/gnutimeout 8m govulncheck -format json ./... > /dev/null 2> \"${RUNNER_TEMP}/results/govulncheck/selftest.stderr\" || rc=$?\n"
 
 	// auditReleaseTagsProbe is the probe go/packages makes to read the go it runs
 	// with: with GO111MODULE=off no toolchain switch happens, so the release tags
@@ -3199,8 +3231,13 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "a moving runner image",
-			workflow: mutateEvery(t, acceptedWorkflow, "    runs-on: ubuntu-24.04\n", "    runs-on: ubuntu-latest\n"),
-			wantIn:   "ubuntu-24.04",
+			workflow: mutateEvery(t, acceptedWorkflow, "    runs-on: ubuntu-26.04\n", "    runs-on: ubuntu-latest\n"),
+			wantIn:   "ubuntu-26.04",
+		},
+		{
+			name:     "the old runner image",
+			workflow: mutateEvery(t, acceptedWorkflow, "    runs-on: ubuntu-26.04\n", "    runs-on: ubuntu-24.04\n"),
+			wantIn:   "ubuntu-26.04",
 		},
 
 		// The jobs run in order: the model job reads the checks' results, the
@@ -3318,8 +3355,8 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name: "the subscription token in a run body",
-			workflow: mutate(t, acceptedWorkflow, "          /usr/bin/chmod -R a-w /srv/audit/checkout\n",
-				"          echo \"${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\" > /dev/null\n          /usr/bin/chmod -R a-w /srv/audit/checkout\n"),
+			workflow: mutate(t, acceptedWorkflow, "          /usr/bin/gnuchmod -R a-w /srv/audit/checkout\n",
+				"          echo \"${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\" > /dev/null\n          /usr/bin/gnuchmod -R a-w /srv/audit/checkout\n"),
 			wantIn: "CLAUDE_CODE_OAUTH_TOKEN",
 		},
 		{
@@ -3558,7 +3595,7 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "the publish download without the checks-publish artifact",
-			workflow: mutate(t, acceptedWorkflow, "          mkdir \"${RUNNER_TEMP}/checks-publish\"\n", ""),
+			workflow: mutate(t, acceptedWorkflow, "          /usr/bin/gnumkdir \"${RUNNER_TEMP}/checks-publish\"\n", ""),
 			wantIn:   "checks-publish",
 		},
 		{
@@ -3607,7 +3644,7 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name: "an Actions cache",
-			workflow: withStep("      - name: Download the pinned tools and verify their checksums\n        timeout-minutes: 25\n",
+			workflow: withStep("      - name: Download the pinned tools and verify their checksums\n        timeout-minutes: 20\n",
 				"      - name: Cache the tools\n"+
 					"        timeout-minutes: 5\n"+
 					"        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0\n"+
@@ -3761,17 +3798,17 @@ func TestAuditWorkflow(t *testing.T) {
 		// (round 2 of issue #614's review, ADR 0040).
 		{
 			name:     "the model job's age installed from the runner's own temporary directory",
-			workflow: mutate(t, acceptedWorkflow, auditAgeInstall, "          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 \"${RUNNER_TEMP}/age/age\" /srv/audit/tools/age\n"),
+			workflow: mutate(t, acceptedWorkflow, auditAgeInstall, "          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0555 \"${RUNNER_TEMP}/age/age\" /srv/audit/tools/age\n"),
 			wantIn:   `installs age from "${RUNNER_TEMP}/age/age"`,
 		},
 		{
 			name:     "the model job's launcher installed from the runner's own bin directory",
-			workflow: mutate(t, acceptedWorkflow, auditRunnerInstall, "          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 \"${RUNNER_TEMP}/bin/auditrun\" /srv/audit/tools/auditrun\n"),
+			workflow: mutate(t, acceptedWorkflow, auditRunnerInstall, "          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0555 \"${RUNNER_TEMP}/bin/auditrun\" /srv/audit/tools/auditrun\n"),
 			wantIn:   `installs auditrun from "${RUNNER_TEMP}/bin/auditrun"`,
 		},
 		{
 			name:     "the model job's artifact check installed from the checkout",
-			workflow: mutate(t, acceptedWorkflow, auditPublisherInstall, "          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 ci/auditpublish /srv/audit/tools/auditpublish\n"),
+			workflow: mutate(t, acceptedWorkflow, auditPublisherInstall, "          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0555 ci/auditpublish /srv/audit/tools/auditpublish\n"),
 			wantIn:   `installs auditpublish from "ci/auditpublish"`,
 		},
 		// The installed wrapper and shell gate in /srv/audit/bin are root-owned,
@@ -3784,7 +3821,7 @@ func TestAuditWorkflow(t *testing.T) {
 			workflow: mutate(t, acceptedWorkflow,
 				"          id=\"$(jq -er '.[] | select(.name == \"checks-result\") | .id' \"${artifact}\")\"\n",
 				"          id=\"$(jq -er '.[] | select(.name == \"checks-result\") | .id' \"${artifact}\")\"\n"+
-					"          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-gate-bad\" /srv/audit/bin/audit-gate\n"),
+					"          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-gate-bad\" /srv/audit/bin/audit-gate\n"),
 			wantIn: "/srv/audit/bin",
 		},
 		{
@@ -3792,37 +3829,37 @@ func TestAuditWorkflow(t *testing.T) {
 			workflow: mutate(t, acceptedWorkflow,
 				"          id=\"$(jq -er '.[] | select(.name == \"checks-result\") | .id' \"${artifact}\")\"\n",
 				"          id=\"$(jq -er '.[] | select(.name == \"checks-result\") | .id' \"${artifact}\")\"\n"+
-					"          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-exec-bad\" /srv/audit/bin/audit-exec\n"),
+					"          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-exec-bad\" /srv/audit/bin/audit-exec\n"),
 			wantIn: "/srv/audit/bin",
 		},
 		{
 			name: "the model job's checkout step installing the audit gate again",
 			workflow: mutate(t, acceptedWorkflow,
-				"          /usr/bin/cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n",
-				"          /usr/bin/cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n"+
-					"          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-gate-bad\" /srv/audit/bin/audit-gate\n"),
+				"          /usr/bin/gnucp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n",
+				"          /usr/bin/gnucp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n"+
+					"          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-gate-bad\" /srv/audit/bin/audit-gate\n"),
 			wantIn: "/srv/audit/bin",
 		},
 		{
 			name: "the model job's checkout step installing the wrapper again",
 			workflow: mutate(t, acceptedWorkflow,
-				"          /usr/bin/cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n",
-				"          /usr/bin/cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n"+
-					"          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-exec-bad\" /srv/audit/bin/audit-exec\n"),
+				"          /usr/bin/gnucp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n",
+				"          /usr/bin/gnucp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n"+
+					"          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-exec-bad\" /srv/audit/bin/audit-exec\n"),
 			wantIn: "/srv/audit/bin",
 		},
 		{
 			name: "the model job's hardening step installing the audit gate again",
 			workflow: mutate(t, acceptedWorkflow,
 				auditSudoRuleRemoval,
-				auditSudoRuleRemoval+"          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-gate-bad\" /srv/audit/bin/audit-gate\n"),
+				auditSudoRuleRemoval+"          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-gate-bad\" /srv/audit/bin/audit-gate\n"),
 			wantIn: "/srv/audit/bin",
 		},
 		{
 			name: "the model job's hardening step installing the wrapper again",
 			workflow: mutate(t, acceptedWorkflow,
 				auditSudoRuleRemoval,
-				auditSudoRuleRemoval+"          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-exec-bad\" /srv/audit/bin/audit-exec\n"),
+				auditSudoRuleRemoval+"          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-exec-bad\" /srv/audit/bin/audit-exec\n"),
 			wantIn: "/srv/audit/bin",
 		},
 		{
@@ -3852,16 +3889,16 @@ func TestAuditWorkflow(t *testing.T) {
 		{
 			name: "the model job's checkout step installing the pinned audit gate line",
 			workflow: mutate(t, acceptedWorkflow,
-				"          /usr/bin/cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n",
-				"          /usr/bin/cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n"+
+				"          /usr/bin/gnucp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n",
+				"          /usr/bin/gnucp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n"+
 					auditGateInstallLine),
 			wantIn: "/srv/audit/bin",
 		},
 		{
 			name: "the model job's checkout step copying a gate then installing the pinned line",
 			workflow: mutate(t, acceptedWorkflow,
-				"          /usr/bin/cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n",
-				"          /usr/bin/cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n"+
+				"          /usr/bin/gnucp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n",
+				"          /usr/bin/gnucp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n"+
 					"          cp /evil \"${RUNNER_TEMP}/audit-gate\"\n"+
 					auditGateInstallLine),
 			wantIn: "/srv/audit/bin",
@@ -3869,9 +3906,9 @@ func TestAuditWorkflow(t *testing.T) {
 		{
 			name: "the model job's checkout step changing the audit bin directory's mode",
 			workflow: mutate(t, acceptedWorkflow,
-				"          /usr/bin/cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n",
-				"          /usr/bin/cp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n"+
-					"          /usr/bin/sudo /usr/bin/chmod 0555 /srv/audit/bin\n"),
+				"          /usr/bin/gnucp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n",
+				"          /usr/bin/gnucp -a \"${GITHUB_WORKSPACE}/.\" /srv/audit/checkout/\n"+
+					"          /usr/bin/sudo /usr/bin/gnuchmod 0555 /srv/audit/bin\n"),
 			wantIn: "/srv/audit/bin",
 		},
 		{
@@ -4658,7 +4695,7 @@ func TestAuditWorkflow(t *testing.T) {
 			// F8: the decrypted archive and its listings live in one place
 			// only, the audit directory.
 			name:     "no rm -f of the decrypt step's temporary files",
-			workflow: mutate(t, acceptedWorkflow, "          rm -f \"${RUNNER_TEMP}/checks.tar\" \"${RUNNER_TEMP}/checks.types\" \"${RUNNER_TEMP}/checks.names\"\n", ""),
+			workflow: mutate(t, acceptedWorkflow, "          /usr/bin/gnurm -f \"${RUNNER_TEMP}/checks.tar\" \"${RUNNER_TEMP}/checks.types\" \"${RUNNER_TEMP}/checks.names\"\n", ""),
 			wantIn:   "rm -f",
 		},
 		{
@@ -4754,7 +4791,7 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "the download without the digest's sha256sum",
-			workflow: mutate(t, acceptedWorkflow, "          echo \"${digest#sha256:}  ${RUNNER_TEMP}/checks-result.zip\" | sha256sum --check --strict -\n", ""),
+			workflow: mutate(t, acceptedWorkflow, "          echo \"${digest#sha256:}  ${RUNNER_TEMP}/checks-result.zip\" | /usr/bin/gnusha256sum --check --strict -\n", ""),
 			wantIn:   "sha256sum",
 		},
 		{
@@ -5571,29 +5608,29 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "a container started by docker container run",
-			workflow: mutate(t, acceptedWorkflow, "          timeout 4m docker export", "          docker container run --rm \"${image}@${digest}\" version\n          timeout 4m docker export"),
+			workflow: mutate(t, acceptedWorkflow, "          /usr/bin/gnutimeout 4m docker export", "          docker container run --rm \"${image}@${digest}\" version\n          /usr/bin/gnutimeout 4m docker export"),
 			wantIn:   "container run",
 		},
 		{
 			name:     "a container started by docker --context run",
-			workflow: mutate(t, acceptedWorkflow, "          timeout 4m docker export", "          docker --context example run --rm \"${image}@${digest}\" version\n          timeout 4m docker export"),
+			workflow: mutate(t, acceptedWorkflow, "          /usr/bin/gnutimeout 4m docker export", "          docker --context example run --rm \"${image}@${digest}\" version\n          /usr/bin/gnutimeout 4m docker export"),
 			wantIn:   "--context",
 		},
 		{
 			name:     "a shell in a container by docker exec",
-			workflow: mutate(t, acceptedWorkflow, "          timeout 4m docker export", "          timeout 60 docker exec \"${cid}\" sh -c true || rc=$?\n          timeout 4m docker export"),
+			workflow: mutate(t, acceptedWorkflow, "          /usr/bin/gnutimeout 4m docker export", "          /usr/bin/gnutimeout 60 docker exec \"${cid}\" sh -c true || rc=$?\n          /usr/bin/gnutimeout 4m docker export"),
 			wantIn:   "docker exec",
 		},
 		{
 			name:     "a shell in a container by docker container exec",
-			workflow: mutate(t, acceptedWorkflow, "          timeout 4m docker export", "          timeout 60 docker container exec \"${cid}\" sh -c true || rc=$?\n          timeout 4m docker export"),
+			workflow: mutate(t, acceptedWorkflow, "          /usr/bin/gnutimeout 4m docker export", "          /usr/bin/gnutimeout 60 docker container exec \"${cid}\" sh -c true || rc=$?\n          /usr/bin/gnutimeout 4m docker export"),
 			wantIn:   "container exec",
 		},
 		{
 			// A create of its own, flagless, whose container is then started: only
 			// the container a docker create made with the four flags is ever run.
 			name:     "a flagless container created and then started",
-			workflow: mutate(t, acceptedWorkflow, auditHostileStaging, auditHostileStaging+"          other=\"$(timeout 1m docker create \"${image}@${digest}\" version)\" || rc=$?\n          timeout 60 docker start --attach \"${other}\" > /dev/null 2>&1 || true\n"),
+			workflow: mutate(t, acceptedWorkflow, auditHostileStaging, auditHostileStaging+"          other=\"$(/usr/bin/gnutimeout 1m docker create \"${image}@${digest}\" version)\" || rc=$?\n          /usr/bin/gnutimeout 60 docker start --attach \"${other}\" > /dev/null 2>&1 || true\n"),
 			wantIn:   "docker start",
 		},
 
@@ -5602,8 +5639,8 @@ func TestAuditWorkflow(t *testing.T) {
 		// TestAuditHostileCorpusIsRegularFiles holds the corpus itself.
 		{
 			name:     "the hostile corpus copied without -P",
-			workflow: mutate(t, acceptedWorkflow, auditCorpusCopy, strings.Replace(auditCorpusCopy, "cp -P ", "cp ", 1)),
-			wantIn:   "cp -P",
+			workflow: mutate(t, acceptedWorkflow, auditCorpusCopy, strings.Replace(auditCorpusCopy, "/usr/bin/gnucp -P ", "/usr/bin/gnucp ", 1)),
+			wantIn:   "gnucp -P",
 		},
 
 		// D. Row 15 keeps variable and secret names alone: every read that returns
@@ -5760,13 +5797,13 @@ func TestAuditWorkflow(t *testing.T) {
 		// add up to 14 of its 15.
 		{
 			name:     "row 7's download timeout raised past its step's time-outs",
-			workflow: mutate(t, acceptedWorkflow, "timeout 5m gh release download", "timeout 30m gh release download"),
+			workflow: mutate(t, acceptedWorkflow, "/usr/bin/gnutimeout 5m gh release download", "/usr/bin/gnutimeout 30m gh release download"),
 			wantIn:   "past its timeout-minutes",
 		},
 		{
 			name: "row 8's image inspect timeout raised past its step's time-outs",
-			workflow: mutate(t, acceptedWorkflow, "            timeout 2m docker image inspect \"${image}@${digest}\" > \"${out}/inspect.json\"",
-				"            timeout 6m docker image inspect \"${image}@${digest}\" > \"${out}/inspect.json\""),
+			workflow: mutate(t, acceptedWorkflow, "            /usr/bin/gnutimeout 2m docker image inspect \"${image}@${digest}\" > \"${out}/inspect.json\"",
+				"            /usr/bin/gnutimeout 6m docker image inspect \"${image}@${digest}\" > \"${out}/inspect.json\""),
 			wantIn: "past its timeout-minutes",
 		},
 		{
@@ -5815,27 +5852,27 @@ func TestAuditWorkflow(t *testing.T) {
 		// run's report. A case takes the timeout out of one run of one row.
 		{
 			name:     "row 3's govulncheck without its timeout",
-			workflow: mutate(t, acceptedWorkflow, auditGovulncheckRun, strings.Replace(auditGovulncheckRun, "timeout 8m ", "", 1)),
+			workflow: mutate(t, acceptedWorkflow, auditGovulncheckRun, strings.Replace(auditGovulncheckRun, "/usr/bin/gnutimeout 8m ", "", 1)),
 			wantIn:   "govulncheck",
 		},
 		{
 			name:     "row 4's osv-scanner without its timeout",
-			workflow: mutate(t, acceptedWorkflow, auditOSVScanRun, strings.Replace(auditOSVScanRun, "timeout 8m ", "", 1)),
+			workflow: mutate(t, acceptedWorkflow, auditOSVScanRun, strings.Replace(auditOSVScanRun, "/usr/bin/gnutimeout 8m ", "", 1)),
 			wantIn:   "osv-scanner",
 		},
 		{
 			name:     "row 5's gitleaks without its timeout",
-			workflow: mutate(t, acceptedWorkflow, auditGitleaksRun, strings.Replace(auditGitleaksRun, "timeout 15m ", "", 1)),
+			workflow: mutate(t, acceptedWorkflow, auditGitleaksRun, strings.Replace(auditGitleaksRun, "/usr/bin/gnutimeout 15m ", "", 1)),
 			wantIn:   "gitleaks",
 		},
 		{
 			name:     "row 5's zizmor without its timeout",
-			workflow: mutate(t, acceptedWorkflow, auditZizmorRun, strings.Replace(auditZizmorRun, "timeout 4m ", "", 1)),
+			workflow: mutate(t, acceptedWorkflow, auditZizmorRun, strings.Replace(auditZizmorRun, "/usr/bin/gnutimeout 4m ", "", 1)),
 			wantIn:   "zizmor",
 		},
 		{
 			name:     "row 5's actionlint without its timeout",
-			workflow: mutate(t, acceptedWorkflow, auditActionlint, strings.Replace(auditActionlint, "timeout 5m ", "", 1)),
+			workflow: mutate(t, acceptedWorkflow, auditActionlint, strings.Replace(auditActionlint, "/usr/bin/gnutimeout 5m ", "", 1)),
 			wantIn:   "actionlint",
 		},
 
@@ -6759,8 +6796,8 @@ func TestAuditWorkflow(t *testing.T) {
 		{
 			name: "the checks job's pinned bin changed to add a directory",
 			workflow: mutate(t, acceptedWorkflow,
-				"          bin=\"${RUNNER_TEMP}/bin\"\n          mkdir -p \"${bin}\"\n",
-				"          bin=\"${RUNNER_TEMP}/bin:${RUNNER_TEMP}/evil\"\n          mkdir -p \"${bin}\"\n"),
+				"          bin=\"${RUNNER_TEMP}/bin\"\n          /usr/bin/gnumkdir -p \"${bin}\"\n",
+				"          bin=\"${RUNNER_TEMP}/bin:${RUNNER_TEMP}/evil\"\n          /usr/bin/gnumkdir -p \"${bin}\"\n"),
 			wantAll: []string{"PATH", "bin"},
 		},
 		{
@@ -6816,13 +6853,13 @@ func TestAuditWorkflow(t *testing.T) {
 		{
 			name: "row 14's second gated timeout in one round",
 			workflow: mutate(t, acceptedWorkflow, auditFuzzTargetRm,
-				strings.Replace(auditFuzzTargetRm, "timeout 1m docker rm", `timeout "$((secs + 60))s" docker rm`, 1)),
+				strings.Replace(auditFuzzTargetRm, "/usr/bin/gnutimeout 1m docker rm", `/usr/bin/gnutimeout "$((secs + 60))s" docker rm`, 1)),
 			wantIn: "with 2 gated timeouts, want at most one",
 		},
 		{
 			name: "row 14's gated timeout outside the gated loop",
-			workflow: mutate(t, acceptedWorkflow, `          timeout 1m docker image rm "audit-fuzz:${GITHUB_RUN_ID}"`,
-				`          timeout "$((secs + 60))s" docker image rm "audit-fuzz:${GITHUB_RUN_ID}"`),
+			workflow: mutate(t, acceptedWorkflow, `          /usr/bin/gnutimeout 1m docker image rm "audit-fuzz:${GITHUB_RUN_ID}"`,
+				`          /usr/bin/gnutimeout "$((secs + 60))s" docker image rm "audit-fuzz:${GITHUB_RUN_ID}"`),
 			wantIn: "outside a loop whose time gate names that variable",
 		},
 		{
@@ -6833,7 +6870,7 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "row 11's exit state read without its timeout",
-			workflow: mutate(t, acceptedWorkflow, auditRuntimeState, strings.Replace(auditRuntimeState, "timeout 1m docker inspect", "docker inspect", 1)),
+			workflow: mutate(t, acceptedWorkflow, auditRuntimeState, strings.Replace(auditRuntimeState, "/usr/bin/gnutimeout 1m docker inspect", "docker inspect", 1)),
 			wantIn:   "runs docker inspect without its timeout",
 		},
 		{
@@ -7633,7 +7670,7 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "a curl in the supply-chain reads step",
-			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          curl -fsSL https://example.com > /dev/null\n"),
+			workflow: mutate(t, acceptedWorkflow, "          /usr/bin/gnumkdir -p \"${out}/api\"\n", "          /usr/bin/gnumkdir -p \"${out}/api\"\n          curl -fsSL https://example.com > /dev/null\n"),
 			wantIn:   "curl",
 		},
 		{
@@ -7650,52 +7687,52 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "printenv in the supply-chain reads step",
-			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          printenv > /dev/null\n"),
+			workflow: mutate(t, acceptedWorkflow, "          /usr/bin/gnumkdir -p \"${out}/api\"\n", "          /usr/bin/gnumkdir -p \"${out}/api\"\n          printenv > /dev/null\n"),
 			wantIn:   "printenv",
 		},
 		{
 			name:     "a bare env command in the supply-chain reads step",
-			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          env > /dev/null\n"),
+			workflow: mutate(t, acceptedWorkflow, "          /usr/bin/gnumkdir -p \"${out}/api\"\n", "          /usr/bin/gnumkdir -p \"${out}/api\"\n          env > /dev/null\n"),
 			wantIn:   "env as a command",
 		},
 		{
 			name:     "a bare set command in the supply-chain reads step",
-			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          set > /dev/null\n"),
+			workflow: mutate(t, acceptedWorkflow, "          /usr/bin/gnumkdir -p \"${out}/api\"\n", "          /usr/bin/gnumkdir -p \"${out}/api\"\n          set > /dev/null\n"),
 			wantIn:   "set with no argument",
 		},
 		{
 			name:     "indirection in the supply-chain reads step",
-			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          x=AUDIT_SECRETS_READER_; echo \"${!x*}\" > /dev/null\n"),
+			workflow: mutate(t, acceptedWorkflow, "          /usr/bin/gnumkdir -p \"${out}/api\"\n", "          /usr/bin/gnumkdir -p \"${out}/api\"\n          x=AUDIT_SECRETS_READER_; echo \"${!x*}\" > /dev/null\n"),
 			wantIn:   "${!",
 		},
 		{
 			name:     "a proc status path in the supply-chain reads step",
-			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          cat "+procStatusPath+" > /dev/null\n"),
+			workflow: mutate(t, acceptedWorkflow, "          /usr/bin/gnumkdir -p \"${out}/api\"\n", "          /usr/bin/gnumkdir -p \"${out}/api\"\n          cat "+procStatusPath+" > /dev/null\n"),
 			wantIn:   "/proc/",
 		},
 		{
 			name:     "declare -p in the supply-chain reads step",
-			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          declare -p > /dev/null\n"),
+			workflow: mutate(t, acceptedWorkflow, "          /usr/bin/gnumkdir -p \"${out}/api\"\n", "          /usr/bin/gnumkdir -p \"${out}/api\"\n          declare -p > /dev/null\n"),
 			wantIn:   "declare -p",
 		},
 		{
 			name:     "export -p in the supply-chain reads step",
-			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          export -p > /dev/null\n"),
+			workflow: mutate(t, acceptedWorkflow, "          /usr/bin/gnumkdir -p \"${out}/api\"\n", "          /usr/bin/gnumkdir -p \"${out}/api\"\n          export -p > /dev/null\n"),
 			wantIn:   "export -p",
 		},
 		{
 			name:     "compgen -v in the supply-chain reads step",
-			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          compgen -v > /dev/null\n"),
+			workflow: mutate(t, acceptedWorkflow, "          /usr/bin/gnumkdir -p \"${out}/api\"\n", "          /usr/bin/gnumkdir -p \"${out}/api\"\n          compgen -v > /dev/null\n"),
 			wantIn:   "compgen -v",
 		},
 		{
 			name:     "an absolute-path curl in the supply-chain reads step",
-			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          /usr/bin/curl -fsSL https://example.com > /dev/null\n"),
+			workflow: mutate(t, acceptedWorkflow, "          /usr/bin/gnumkdir -p \"${out}/api\"\n", "          /usr/bin/gnumkdir -p \"${out}/api\"\n          /usr/bin/curl -fsSL https://example.com > /dev/null\n"),
 			wantIn:   "reads through gh api alone",
 		},
 		{
 			name:     "a quoted curl in the supply-chain reads step",
-			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          \"curl\" -fsSL https://example.com > /dev/null\n"),
+			workflow: mutate(t, acceptedWorkflow, "          /usr/bin/gnumkdir -p \"${out}/api\"\n", "          /usr/bin/gnumkdir -p \"${out}/api\"\n          \"curl\" -fsSL https://example.com > /dev/null\n"),
 			wantIn:   "reads through gh api alone",
 		},
 		// Review round 2, D: the whole script is pinned and the read_names calls
@@ -7703,46 +7740,46 @@ func TestAuditWorkflow(t *testing.T) {
 		// second read_api definition, is refused.
 		{
 			name:     "read_names reached through && in the supply-chain reads step",
-			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          true && read_names secret-values \"repos/${GH_REPO}/actions/secrets\" '.secrets[].value'\n"),
+			workflow: mutate(t, acceptedWorkflow, "          /usr/bin/gnumkdir -p \"${out}/api\"\n", "          /usr/bin/gnumkdir -p \"${out}/api\"\n          true && read_names secret-values \"repos/${GH_REPO}/actions/secrets\" '.secrets[].value'\n"),
 			wantIn:   "holds a line its pinned script does not",
 		},
 		{
 			name:     "a quoted read_names call in the supply-chain reads step",
-			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          \"read_names\" secret-values \"repos/${GH_REPO}/actions/secrets\" '.secrets[].value'\n"),
+			workflow: mutate(t, acceptedWorkflow, "          /usr/bin/gnumkdir -p \"${out}/api\"\n", "          /usr/bin/gnumkdir -p \"${out}/api\"\n          \"read_names\" secret-values \"repos/${GH_REPO}/actions/secrets\" '.secrets[].value'\n"),
 			wantIn:   "holds a line its pinned script does not",
 		},
 		{
 			name:     "read_names called in an if condition in the supply-chain reads step",
-			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          if read_names repository-secret-names \"repos/${GH_REPO}/actions/secrets\" '[.secrets[].name]'; then\n            true\n          fi\n"),
+			workflow: mutate(t, acceptedWorkflow, "          /usr/bin/gnumkdir -p \"${out}/api\"\n", "          /usr/bin/gnumkdir -p \"${out}/api\"\n          if read_names repository-secret-names \"repos/${GH_REPO}/actions/secrets\" '[.secrets[].name]'; then\n            true\n          fi\n"),
 			wantIn:   "holds a line its pinned script does not",
 		},
 		{
 			name: "a second read_api definition in the supply-chain reads step",
 			workflow: mutate(t, acceptedWorkflow, "          read_names() {\n",
 				"          read_api() {\n"+
-					"            timeout 2m gh api \"$2\" > \"${out}/api/$1.json\" || true\n"+
+					"            /usr/bin/gnutimeout 2m gh api \"$2\" > \"${out}/api/$1.json\" || true\n"+
 					"          }\n"+
 					"          read_names() {\n"),
 			wantIn: "holds a line its pinned script does not",
 		},
 		{
 			name:     "jq's $ENV in the supply-chain reads step",
-			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          jq -n '$ENV' > \"${out}/x.json\"\n"),
+			workflow: mutate(t, acceptedWorkflow, "          /usr/bin/gnumkdir -p \"${out}/api\"\n", "          /usr/bin/gnumkdir -p \"${out}/api\"\n          jq -n '$ENV' > \"${out}/x.json\"\n"),
 			wantIn:   "jq's $ENV or awk's ENVIRON",
 		},
 		{
 			name:     "awk's ENVIRON in the supply-chain reads step",
-			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          awk 'BEGIN{for(k in ENVIRON)print k}' > /dev/null\n"),
+			workflow: mutate(t, acceptedWorkflow, "          /usr/bin/gnumkdir -p \"${out}/api\"\n", "          /usr/bin/gnumkdir -p \"${out}/api\"\n          awk 'BEGIN{for(k in ENVIRON)print k}' > /dev/null\n"),
 			wantIn:   "jq's $ENV or awk's ENVIRON",
 		},
 		{
 			name:     "eval in the supply-chain reads step",
-			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          eval 'x=1' > /dev/null\n"),
+			workflow: mutate(t, acceptedWorkflow, "          /usr/bin/gnumkdir -p \"${out}/api\"\n", "          /usr/bin/gnumkdir -p \"${out}/api\"\n          eval 'x=1' > /dev/null\n"),
 			wantIn:   "eval or a shell's -c",
 		},
 		{
 			name:     "bash -c in the supply-chain reads step",
-			workflow: mutate(t, acceptedWorkflow, "          mkdir -p \"${out}/api\"\n", "          mkdir -p \"${out}/api\"\n          bash -c 'echo x' > /dev/null\n"),
+			workflow: mutate(t, acceptedWorkflow, "          /usr/bin/gnumkdir -p \"${out}/api\"\n", "          /usr/bin/gnumkdir -p \"${out}/api\"\n          bash -c 'echo x' > /dev/null\n"),
 			wantIn:   "eval or a shell's -c",
 		},
 
@@ -7848,8 +7885,8 @@ func TestAuditWorkflow(t *testing.T) {
 		auditWorkflowCase{
 			name: "the publish job's age guard below a use spelt from the download's directory",
 			workflow: mutate(t, mutate(t, acceptedWorkflow, auditChecksumGuard(auditDownloadPublishAge), ""),
-				auditAgeUseLine+"\n          install -m 0755 \"${dl}/age/age\" \"${bin}/age\"\n",
-				auditAgeUseByName+auditChecksumGuard(auditDownloadPublishAge)+"          install -m 0755 \"${dl}/age/age\" \"${bin}/age\"\n"),
+				auditAgeUseLine+"\n          /usr/bin/gnuinstall -m 0755 \"${dl}/age/age\" \"${bin}/age\"\n",
+				auditAgeUseByName+auditChecksumGuard(auditDownloadPublishAge)+"          /usr/bin/gnuinstall -m 0755 \"${dl}/age/age\" \"${bin}/age\"\n"),
 			wantAll: []string{auditStepLabel(auditDownloadPublishAge), "checks the checksum of " + auditPublishAgeFile + " after the step uses it"},
 		},
 	)
@@ -8098,9 +8135,9 @@ func TestAuditWorkflow(t *testing.T) {
 
 	wrapperStep := `step "` + auditWrapperStepName + `"`
 
-	wrapperGateInstall := "          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-gate\" /srv/audit/bin/audit-gate\n"
+	wrapperGateInstall := "          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0555 \"${RUNNER_TEMP}/audit-gate\" /srv/audit/bin/audit-gate\n"
 
-	wrapperAuditPublishInstall := "          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 \"${RUNNER_TEMP}/auditpublish\" /srv/audit/tools/auditpublish\n"
+	wrapperAuditPublishInstall := "          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0555 \"${RUNNER_TEMP}/auditpublish\" /srv/audit/tools/auditpublish\n"
 
 	tests = append(tests,
 		auditWorkflowCase{
@@ -9538,8 +9575,8 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 		},
 		{
 			name:   "the shipped checkout install line in Copy the checkout into the audit directory",
-			anchor: "          /usr/bin/sudo /usr/bin/install -d -o \"$(/usr/bin/id -u)\" -g \"$(/usr/bin/id -g)\" -m 0755 /srv/audit/checkout\n",
-			line:   `/usr/bin/sudo /usr/bin/install -d -o "$(/usr/bin/id -u)" -g "$(/usr/bin/id -g)" -m 0755 /srv/audit/checkout`,
+			anchor: "          /usr/bin/sudo /usr/bin/gnuinstall -d -o \"$(/usr/bin/gnuid -u)\" -g \"$(/usr/bin/gnuid -g)\" -m 0755 /srv/audit/checkout\n",
+			line:   `/usr/bin/sudo /usr/bin/gnuinstall -d -o "$(/usr/bin/gnuid -u)" -g "$(/usr/bin/gnuid -g)" -m 0755 /srv/audit/checkout`,
 		},
 	}
 
@@ -9560,7 +9597,7 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 		{
 			name: "the shipped checkout install line in Download the Go modules",
 			doc: auditModulesStepWithLines(t, acceptedWorkflow,
-				`/usr/bin/sudo /usr/bin/install -d -o "$(/usr/bin/id -u)" -g "$(/usr/bin/id -g)" -m 0755 /srv/audit/checkout`),
+				`/usr/bin/sudo /usr/bin/gnuinstall -d -o "$(/usr/bin/gnuid -u)" -g "$(/usr/bin/gnuid -g)" -m 0755 /srv/audit/checkout`),
 		},
 		{
 			name: "the shipped dpkg line in Load the AppArmor profile for bubblewrap",
@@ -11220,11 +11257,11 @@ const (
 const auditModelWorkerWalk = `          worker=""
           pid="${PPID}"
           for _ in 1 2 3 4 5 6 7 8 9 10; do
-            exe="$(readlink "/proc/${pid}/exe" 2>/dev/null)" || exe=""
+            exe="$(/usr/bin/gnureadlink "/proc/${pid}/exe" 2>/dev/null)" || exe=""
             case "${exe}" in
               */bin/Runner.Worker) worker="${exe}"; break ;;
             esac
-            stat="$(cat "/proc/${pid}/stat" 2>/dev/null)" || break
+            stat="$(/usr/bin/gnucat "/proc/${pid}/stat" 2>/dev/null)" || break
             read -r _ pid _ <<< "${stat##*) }" || break
           done
 `
@@ -11329,8 +11366,8 @@ const (
 	// (issue #867, issue #869).
 	auditModelExternalsHead = "          externals=\"${runner}/externals\"\n" +
 		"          if [ -L \"${externals}\" ]; then\n" +
-		"            text=\"$(readlink \"${externals}\")\" || text=\"\"\n" +
-		"            target=\"$(readlink -f \"${externals}\")\" || target=\"\"\n" +
+		"            text=\"$(/usr/bin/gnureadlink \"${externals}\")\" || text=\"\"\n" +
+		"            target=\"$(/usr/bin/gnureadlink -f \"${externals}\")\" || target=\"\"\n" +
 		"            case \"${text}\" in\n" +
 		"              /*) direct=\"${text%/}\" ;;\n" +
 		"              *) direct=\"${runner}/${text%/}\" ;;\n" +
@@ -11347,7 +11384,7 @@ const (
 	auditModelRecordExternalsOwner = "            owner=\"\"\n" +
 		"            mode=\"\"\n" +
 		"            if [ -d \"${target}\" ]; then\n" +
-		"              info=\"$(stat -c '%u %a' -- \"${target}\")\" || info=\"\"\n" +
+		"              info=\"$(/usr/bin/gnustat -c '%u %a' -- \"${target}\")\" || info=\"\"\n" +
 		"              owner=\"${info% *}\"\n" +
 		"              mode=\"${info#* }\"\n" +
 		"              echo \"the externals target ${target//[[:cntrl:]%]/?}: owner ${owner}, mode ${mode}\"\n" +
@@ -11355,7 +11392,7 @@ const (
 	auditModelVerifyExternalsOwner = "            owner=\"\"\n" +
 		"            mode=\"\"\n" +
 		"            if [ -d \"${target}\" ]; then\n" +
-		"              info=\"$(stat -c '%u %a' -- \"${target}\" 2>/dev/null)\" || info=\"\"\n" +
+		"              info=\"$(/usr/bin/gnustat -c '%u %a' -- \"${target}\" 2>/dev/null)\" || info=\"\"\n" +
 		"              owner=\"${info% *}\"\n" +
 		"              mode=\"${info#* }\"\n" +
 		"            fi\n"
@@ -11369,7 +11406,7 @@ const (
 	auditModelExternalsCacheBranch = "            if [ \"${cached}\" != \"${target}\" ]; then\n" +
 		"              ancestor=\"${target%/*}\"\n" +
 		"              while :; do\n" +
-		"                ainfo=\"$(stat -c '%u %a' -- \"${ancestor}\")\" || ainfo=\"\"\n" +
+		"                ainfo=\"$(/usr/bin/gnustat -c '%u %a' -- \"${ancestor}\")\" || ainfo=\"\"\n" +
 		"                aowner=\"${ainfo% *}\"\n" +
 		"                amode=\"${ainfo#* }\"\n" +
 		"                if [ -L \"${ancestor}\" ] || [ \"${aowner}\" != 0 ] || [ -z \"${amode}\" ] || [ \"${amode}\" != \"${amode//[^0-7]/}\" ] || (( 8#${amode} & 8#022 )); then\n" +
@@ -11385,7 +11422,7 @@ const (
 	auditModelVerifyExternalsCacheBranch = "            if [ \"${cached}\" != \"${target}\" ]; then\n" +
 		"              ancestor=\"${target%/*}\"\n" +
 		"              while :; do\n" +
-		"                ainfo=\"$(stat -c '%u %a' -- \"${ancestor}\" 2>/dev/null)\" || ainfo=\"\"\n" +
+		"                ainfo=\"$(/usr/bin/gnustat -c '%u %a' -- \"${ancestor}\" 2>/dev/null)\" || ainfo=\"\"\n" +
 		"                aowner=\"${ainfo% *}\"\n" +
 		"                amode=\"${ainfo#* }\"\n" +
 		"                if [ -L \"${ancestor}\" ] || [ \"${aowner}\" != 0 ] || [ -z \"${amode}\" ] || [ \"${amode}\" != \"${amode//[^0-7]/}\" ] || (( 8#${amode} & 8#022 )); then\n" +
@@ -11431,7 +11468,7 @@ const (
 		"              echo \"::error title=Audit model::the runner node check found ${shown}, which is no regular file: see runbook step 10\"\n" +
 		"              exit 1\n" +
 		"            fi\n"
-	auditModelNodeRealPathBranch = "            if [ \"$(readlink -f \"${node}\")\" != \"${node}\" ]; then\n" +
+	auditModelNodeRealPathBranch = "            if [ \"$(/usr/bin/gnureadlink -f \"${node}\")\" != \"${node}\" ]; then\n" +
 		"              echo \"::error title=Audit model::the link check found that the runner node ${shown} is not its own real path: see runbook step 10\"\n" +
 		"              exit 1\n" +
 		"            fi\n"
@@ -11473,7 +11510,7 @@ const (
 		"          for node in \"${externals}\"/node*/bin/node; do\n" +
 		auditModelNodeShownLine +
 		auditModelNodeBody +
-		"            info=\"$(stat -c 'owner %u (%U), mode %a (%A)' -- \"${node}\")\" || info=\"owner and mode unreadable\"\n" +
+		"            info=\"$(/usr/bin/gnustat -c 'owner %u (%U), mode %a (%A)' -- \"${node}\")\" || info=\"owner and mode unreadable\"\n" +
 		"            echo \"the runner node ${shown}: ${info//[[:cntrl:]%]/?}\"\n" +
 		"            nodes+=(\"${node}\")\n" +
 		"          done\n"
@@ -11492,7 +11529,7 @@ const (
 // re-locates must be the recorded one, and the node set it finds must be the recorded list, before any
 // node is checked or any digest is read; the node set's refusal names counts alone, never a path it found.
 const (
-	auditModelRecordedRead = "          recorded=\"$(cat /srv/audit/node.paths)\" || { echo \"::error title=Audit model::the node set check could not read /srv/audit/node.paths: see runbook step 10\"; exit 1; }\n"
+	auditModelRecordedRead = "          recorded=\"$(/usr/bin/gnucat /srv/audit/node.paths)\" || { echo \"::error title=Audit model::the node set check could not read /srv/audit/node.paths: see runbook step 10\"; exit 1; }\n"
 	// auditModelRootRecordedLines take the recorded root, the recorded file's first line, into root, and its
 	// printable form into rootshown, once, before any refusal names it: the refusals print rootshown, whose
 	// control characters and % are ?, so no line of the recorded file starts a second workflow command and no
@@ -11506,10 +11543,10 @@ const (
 	auditModelNodesFound    = "          nodes=(\"${externals}\"/node*/bin/node)\n"
 	auditModelFoundLine     = "          found=\"$(printf '%s\\n' \"${runner}\" \"${nodes[@]}\")\"\n"
 	auditModelNodeSetBranch = "          if [ \"${found}\" != \"${recorded}\" ]; then\n" +
-		"            echo \"::error title=Audit model::the node set check found ${#nodes[@]} runner nodes where /srv/audit/node.paths records $(($(printf '%s\\n' \"${recorded}\" | wc -l) - 1)): see runbook step 10\"\n" +
+		"            echo \"::error title=Audit model::the node set check found ${#nodes[@]} runner nodes where /srv/audit/node.paths records $(($(printf '%s\\n' \"${recorded}\" | /usr/bin/gnuwc -l) - 1)): see runbook step 10\"\n" +
 		"            exit 1\n" +
 		"          fi\n"
-	auditModelVerifyDigestsBranch = "          if ! /usr/bin/timeout --kill-after=5 60 /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256; then\n" +
+	auditModelVerifyDigestsBranch = "          if ! /usr/bin/gnutimeout --kill-after=5 60 /usr/bin/gnusha256sum --check --strict /srv/audit/actions.sha256; then\n" +
 		"            echo \"::error title=Audit model::the upload action's code is not the code the job recorded before the model session: see runbook step 10\"\n" +
 		"            exit 1\n" +
 		"          fi\n"
@@ -11526,8 +11563,8 @@ const (
 // 10, the round's audit L1 and review S3, issues #847 and its audit finding N2 and round 4).
 const (
 	auditModelTreeLinks   = "          links=\"$(find \"/home/runner/work/_actions/actions/upload-artifact\" -type l -print)\"\n"
-	auditModelTreeLine    = "          find \"/home/runner/work/_actions/actions/upload-artifact\" -printf '%y %p %l\\0' | LC_ALL=C sort -z > \"${RUNNER_TEMP}/actions.list\"\n"
-	auditModelTreeInstall = "          /usr/bin/sudo /usr/bin/install -o root -g root -m 0444 \"${RUNNER_TEMP}/actions.list\" /srv/audit/actions.list\n"
+	auditModelTreeLine    = "          find \"/home/runner/work/_actions/actions/upload-artifact\" -printf '%y %p %l\\0' | LC_ALL=C /usr/bin/gnusort -z > \"${RUNNER_TEMP}/actions.list\"\n"
+	auditModelTreeInstall = "          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0444 \"${RUNNER_TEMP}/actions.list\" /srv/audit/actions.list\n"
 )
 
 // auditModelTreeLinkBranch is the record step's refusal of a link anywhere in the upload action's tree: the
@@ -11553,7 +11590,7 @@ const auditModelTreeLinkBranch = "          if [ -n \"${links}\" ]; then\n" +
 // session chose (issue #847). A tree the session changed or added to fails the step before the action's
 // code runs: a link it adds is an `l` entry the recorded list does not hold (issue #813, item 10, issues
 // #836 and #847, and issue #847's audit finding N2).
-const auditModelListCompareBranch = "          if ! find \"/home/runner/work/_actions/actions/upload-artifact\" -printf '%y %p %l\\0' 2>/dev/null | LC_ALL=C sort -z | /usr/bin/cmp -s - /srv/audit/actions.list; then\n" +
+const auditModelListCompareBranch = "          if ! find \"/home/runner/work/_actions/actions/upload-artifact\" -printf '%y %p %l\\0' 2>/dev/null | LC_ALL=C /usr/bin/gnusort -z | /usr/bin/cmp -s - /srv/audit/actions.list; then\n" +
 	"            echo \"::error title=Audit model::the upload action's tree is not the tree the job recorded before the model session: see runbook step 10\"\n" +
 	"            exit 1\n" +
 	"          fi\n"
@@ -11563,8 +11600,8 @@ const auditModelListCompareBranch = "          if ! find \"/home/runner/work/_ac
 // its own real path, in byte order, into the manifest (issue #847).
 const auditModelRecordDigests = "          trap unreadable ERR\n" +
 	"          {\n" +
-	"            find \"/home/runner/work/_actions/actions/upload-artifact\" -type f -print0 | sort -z | xargs -0 -r sha256sum\n" +
-	"            sha256sum -- \"${nodes[@]}\"\n" +
+	"            find \"/home/runner/work/_actions/actions/upload-artifact\" -type f -print0 | /usr/bin/gnusort -z | xargs -0 -r /usr/bin/gnusha256sum\n" +
+	"            /usr/bin/gnusha256sum -- \"${nodes[@]}\"\n" +
 	"          } > \"${manifest}\"\n" +
 	"          trap - ERR\n"
 
@@ -11574,7 +11611,7 @@ const auditModelRecordDigests = "          trap unreadable ERR\n" +
 // (issue #847).
 const (
 	auditModelNodePathsWrite   = "          printf '%s\\n' \"${runner}\" \"${nodes[@]}\" > \"${RUNNER_TEMP}/node.paths\"\n"
-	auditModelNodePathsInstall = "          /usr/bin/sudo /usr/bin/install -o root -g root -m 0444 \"${RUNNER_TEMP}/node.paths\" /srv/audit/node.paths\n"
+	auditModelNodePathsInstall = "          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0444 \"${RUNNER_TEMP}/node.paths\" /srv/audit/node.paths\n"
 )
 
 // auditModelNoModulesBranch is the record and the verify step's refusal of a node_modules directory on the
@@ -11593,7 +11630,7 @@ const auditModelNoModulesBranch = "          if [ -e /home/runner/work/_actions/
 // node of the set, taken by its own path: a manifest that names neither is the check that silently covers
 // less (issue #847).
 const auditModelCoveredBranch = "          if ! awk -v want=\"/home/runner/work/_actions/actions/upload-artifact/\" 'index($0, want) == 67 { found = 1 } END { exit !found }' /srv/audit/actions.sha256; then\n" +
-	"            echo \"::error title=Audit model::the manifest check found no digest of the upload action's code under /home/runner/work/_actions/actions/upload-artifact, whose entries are: $(find \"/home/runner/work/_actions/actions/upload-artifact\" -mindepth 1 -printf '%p ' | tr '[:cntrl:]%' '?')see runbook step 10\"\n" +
+	"            echo \"::error title=Audit model::the manifest check found no digest of the upload action's code under /home/runner/work/_actions/actions/upload-artifact, whose entries are: $(find \"/home/runner/work/_actions/actions/upload-artifact\" -mindepth 1 -printf '%p ' | /usr/bin/gnutr '[:cntrl:]%' '?')see runbook step 10\"\n" +
 	"            exit 1\n" +
 	"          fi\n"
 
@@ -11644,18 +11681,18 @@ const auditModelRecordBlock = "      - name: Record the upload action's digests\
 	auditModelRootLinkLoop +
 	auditModelRecordNodeChecks +
 	auditModelRecordDigests +
-	"          /usr/bin/sudo /usr/bin/install -o root -g root -m 0444 \"${manifest}\" /srv/audit/actions.sha256\n" +
-	"          rm -f \"${manifest}\"\n" +
+	"          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0444 \"${manifest}\" /srv/audit/actions.sha256\n" +
+	"          /usr/bin/gnurm -f \"${manifest}\"\n" +
 	auditModelNodePathsWrite +
 	auditModelNodePathsInstall +
-	"          rm -f \"${RUNNER_TEMP}/node.paths\"\n" +
+	"          /usr/bin/gnurm -f \"${RUNNER_TEMP}/node.paths\"\n" +
 	"          trap unreadable ERR\n" +
 	auditModelTreeLinks +
 	auditModelTreeLine +
 	"          trap - ERR\n" +
 	auditModelTreeLinkBranch +
 	auditModelTreeInstall +
-	"          rm -f \"${RUNNER_TEMP}/actions.list\"\n" +
+	"          /usr/bin/gnurm -f \"${RUNNER_TEMP}/actions.list\"\n" +
 	auditModelNoModulesBranch +
 	auditModelCoverageGuard
 

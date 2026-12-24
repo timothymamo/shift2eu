@@ -38,11 +38,11 @@
           worker=""
           pid="${PPID}"
           for _ in 1 2 3 4 5 6 7 8 9 10; do
-            exe="$(readlink "/proc/${pid}/exe" 2>/dev/null)" || exe=""
+            exe="$(/usr/bin/gnureadlink "/proc/${pid}/exe" 2>/dev/null)" || exe=""
             case "${exe}" in
               */bin/Runner.Worker) worker="${exe}"; break ;;
             esac
-            stat="$(cat "/proc/${pid}/stat" 2>/dev/null)" || break
+            stat="$(/usr/bin/gnucat "/proc/${pid}/stat" 2>/dev/null)" || break
             read -r _ pid _ <<< "${stat##*) }" || break
           done
           if [ -z "${worker}" ]; then
@@ -71,8 +71,8 @@
           done
           externals="${runner}/externals"
           if [ -L "${externals}" ]; then
-            text="$(readlink "${externals}")" || text=""
-            target="$(readlink -f "${externals}")" || target=""
+            text="$(/usr/bin/gnureadlink "${externals}")" || text=""
+            target="$(/usr/bin/gnureadlink -f "${externals}")" || target=""
             case "${text}" in
               /*) direct="${text%/}" ;;
               *) direct="${runner}/${text%/}" ;;
@@ -82,7 +82,7 @@
             owner=""
             mode=""
             if [ -d "${target}" ]; then
-              info="$(stat -c '%u %a' -- "${target}")" || info=""
+              info="$(/usr/bin/gnustat -c '%u %a' -- "${target}")" || info=""
               owner="${info% *}"
               mode="${info#* }"
               echo "the externals target ${target//[[:cntrl:]%]/?}: owner ${owner}, mode ${mode}"
@@ -94,7 +94,7 @@
             if [ "${cached}" != "${target}" ]; then
               ancestor="${target%/*}"
               while :; do
-                ainfo="$(stat -c '%u %a' -- "${ancestor}")" || ainfo=""
+                ainfo="$(/usr/bin/gnustat -c '%u %a' -- "${ancestor}")" || ainfo=""
                 aowner="${ainfo% *}"
                 amode="${ainfo#* }"
                 if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ] || (( 8#${amode} & 8#022 )); then
@@ -132,7 +132,7 @@
               echo "::error title=Audit model::the runner node check found ${shown}, which is no regular file: see runbook step 10"
               exit 1
             fi
-            if [ "$(readlink -f "${node}")" != "${node}" ]; then
+            if [ "$(/usr/bin/gnureadlink -f "${node}")" != "${node}" ]; then
               echo "::error title=Audit model::the link check found that the runner node ${shown} is not its own real path: see runbook step 10"
               exit 1
             fi
@@ -146,37 +146,37 @@
               echo "::error title=Audit model::the node global folder check found ${shown%/bin/node}/lib/node, the third global folder of the runner node ${shown}: see runbook step 10"
               exit 1
             fi
-            info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${node}")" || info="owner and mode unreadable"
+            info="$(/usr/bin/gnustat -c 'owner %u (%U), mode %a (%A)' -- "${node}")" || info="owner and mode unreadable"
             echo "the runner node ${shown}: ${info//[[:cntrl:]%]/?}"
             nodes+=("${node}")
           done
           trap unreadable ERR
           {
-            find "/home/runner/work/_actions/actions/upload-artifact" -type f -print0 | sort -z | xargs -0 -r sha256sum
-            sha256sum -- "${nodes[@]}"
+            find "/home/runner/work/_actions/actions/upload-artifact" -type f -print0 | /usr/bin/gnusort -z | xargs -0 -r /usr/bin/gnusha256sum
+            /usr/bin/gnusha256sum -- "${nodes[@]}"
           } > "${manifest}"
           trap - ERR
-          /usr/bin/sudo /usr/bin/install -o root -g root -m 0444 "${manifest}" /srv/audit/actions.sha256
-          rm -f "${manifest}"
+          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0444 "${manifest}" /srv/audit/actions.sha256
+          /usr/bin/gnurm -f "${manifest}"
           printf '%s\n' "${runner}" "${nodes[@]}" > "${RUNNER_TEMP}/node.paths"
-          /usr/bin/sudo /usr/bin/install -o root -g root -m 0444 "${RUNNER_TEMP}/node.paths" /srv/audit/node.paths
-          rm -f "${RUNNER_TEMP}/node.paths"
+          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0444 "${RUNNER_TEMP}/node.paths" /srv/audit/node.paths
+          /usr/bin/gnurm -f "${RUNNER_TEMP}/node.paths"
           trap unreadable ERR
           links="$(find "/home/runner/work/_actions/actions/upload-artifact" -type l -print)"
-          find "/home/runner/work/_actions/actions/upload-artifact" -printf '%y %p %l\0' | LC_ALL=C sort -z > "${RUNNER_TEMP}/actions.list"
+          find "/home/runner/work/_actions/actions/upload-artifact" -printf '%y %p %l\0' | LC_ALL=C /usr/bin/gnusort -z > "${RUNNER_TEMP}/actions.list"
           trap - ERR
           if [ -n "${links}" ]; then
             echo "::error title=Audit model::the upload action's tree check found a link at ${links//[[:cntrl:]%]/?}: see runbook step 10"
             exit 1
           fi
-          /usr/bin/sudo /usr/bin/install -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list
-          rm -f "${RUNNER_TEMP}/actions.list"
+          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list
+          /usr/bin/gnurm -f "${RUNNER_TEMP}/actions.list"
           if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ]; then
             echo "::error title=Audit model::a node_modules directory is on the upload action's path or in the runner's global folders: see runbook step 10"
             exit 1
           fi
           if ! awk -v want="/home/runner/work/_actions/actions/upload-artifact/" 'index($0, want) == 67 { found = 1 } END { exit !found }' /srv/audit/actions.sha256; then
-            echo "::error title=Audit model::the manifest check found no digest of the upload action's code under /home/runner/work/_actions/actions/upload-artifact, whose entries are: $(find "/home/runner/work/_actions/actions/upload-artifact" -mindepth 1 -printf '%p ' | tr '[:cntrl:]%' '?')see runbook step 10"
+            echo "::error title=Audit model::the manifest check found no digest of the upload action's code under /home/runner/work/_actions/actions/upload-artifact, whose entries are: $(find "/home/runner/work/_actions/actions/upload-artifact" -mindepth 1 -printf '%p ' | /usr/bin/gnutr '[:cntrl:]%' '?')see runbook step 10"
             exit 1
           fi
           for node in "${nodes[@]}"; do
@@ -192,17 +192,17 @@
         run: |
           set -euo pipefail
           nl=$'\n'
-          recorded="$(cat /srv/audit/node.paths)" || { echo "::error title=Audit model::the node set check could not read /srv/audit/node.paths: see runbook step 10"; exit 1; }
+          recorded="$(/usr/bin/gnucat /srv/audit/node.paths)" || { echo "::error title=Audit model::the node set check could not read /srv/audit/node.paths: see runbook step 10"; exit 1; }
           root="${recorded%%"${nl}"*}"
           rootshown="${root//[[:cntrl:]%]/?}"
           worker=""
           pid="${PPID}"
           for _ in 1 2 3 4 5 6 7 8 9 10; do
-            exe="$(readlink "/proc/${pid}/exe" 2>/dev/null)" || exe=""
+            exe="$(/usr/bin/gnureadlink "/proc/${pid}/exe" 2>/dev/null)" || exe=""
             case "${exe}" in
               */bin/Runner.Worker) worker="${exe}"; break ;;
             esac
-            stat="$(cat "/proc/${pid}/stat" 2>/dev/null)" || break
+            stat="$(/usr/bin/gnucat "/proc/${pid}/stat" 2>/dev/null)" || break
             read -r _ pid _ <<< "${stat##*) }" || break
           done
           if [ -z "${worker}" ]; then
@@ -235,8 +235,8 @@
           fi
           externals="${runner}/externals"
           if [ -L "${externals}" ]; then
-            text="$(readlink "${externals}")" || text=""
-            target="$(readlink -f "${externals}")" || target=""
+            text="$(/usr/bin/gnureadlink "${externals}")" || text=""
+            target="$(/usr/bin/gnureadlink -f "${externals}")" || target=""
             case "${text}" in
               /*) direct="${text%/}" ;;
               *) direct="${runner}/${text%/}" ;;
@@ -246,7 +246,7 @@
             owner=""
             mode=""
             if [ -d "${target}" ]; then
-              info="$(stat -c '%u %a' -- "${target}" 2>/dev/null)" || info=""
+              info="$(/usr/bin/gnustat -c '%u %a' -- "${target}" 2>/dev/null)" || info=""
               owner="${info% *}"
               mode="${info#* }"
             fi
@@ -257,7 +257,7 @@
             if [ "${cached}" != "${target}" ]; then
               ancestor="${target%/*}"
               while :; do
-                ainfo="$(stat -c '%u %a' -- "${ancestor}" 2>/dev/null)" || ainfo=""
+                ainfo="$(/usr/bin/gnustat -c '%u %a' -- "${ancestor}" 2>/dev/null)" || ainfo=""
                 aowner="${ainfo% *}"
                 amode="${ainfo#* }"
                 if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ] || (( 8#${amode} & 8#022 )); then
@@ -283,7 +283,7 @@
           nodes=("${externals}"/node*/bin/node)
           found="$(printf '%s\n' "${runner}" "${nodes[@]}")"
           if [ "${found}" != "${recorded}" ]; then
-            echo "::error title=Audit model::the node set check found ${#nodes[@]} runner nodes where /srv/audit/node.paths records $(($(printf '%s\n' "${recorded}" | wc -l) - 1)): see runbook step 10"
+            echo "::error title=Audit model::the node set check found ${#nodes[@]} runner nodes where /srv/audit/node.paths records $(($(printf '%s\n' "${recorded}" | /usr/bin/gnuwc -l) - 1)): see runbook step 10"
             exit 1
           fi
           for node in "${nodes[@]}"; do
@@ -304,7 +304,7 @@
               echo "::error title=Audit model::the runner node check found ${shown}, which is no regular file: see runbook step 10"
               exit 1
             fi
-            if [ "$(readlink -f "${node}")" != "${node}" ]; then
+            if [ "$(/usr/bin/gnureadlink -f "${node}")" != "${node}" ]; then
               echo "::error title=Audit model::the link check found that the runner node ${shown} is not its own real path: see runbook step 10"
               exit 1
             fi
@@ -333,7 +333,7 @@
               echo "::error title=Audit model::the immutability check found ${offenders//[[:cntrl:]%]/?} in the tree ${tree//[[:cntrl:]%]/?}, want root:root with no write bit on every entry: see runbook step 10"
               exit 1
             fi
-            info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${tree}")" || info="owner and mode unreadable"
+            info="$(/usr/bin/gnustat -c 'owner %u (%U), mode %a (%A)' -- "${tree}")" || info="owner and mode unreadable"
             echo "the immutable tree ${tree//[[:cntrl:]%]/?}: ${info}"
           done
           parents=("/home/runner/work" "/home/runner/work/_actions" "/home/runner/work/_actions/actions" "/home/runner/work/_actions/actions/upload-artifact")
@@ -341,18 +341,18 @@
           for parent in "${parents[@]}"; do
             flags="$(/usr/bin/lsattr -d -- "${parent}" 2>/dev/null)" || flags=""
             flags="${flags%%[[:space:]]*}"
-            info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${parent}" 2>/dev/null)" || info="owner and mode unreadable"
+            info="$(/usr/bin/gnustat -c 'owner %u (%U), mode %a (%A)' -- "${parent}" 2>/dev/null)" || info="owner and mode unreadable"
             echo "the immutable directory ${parent//[[:cntrl:]%]/?}: ${info}, flags ${flags}"
             if [ -z "${flags}" ] || [ "${flags}" = "${flags//i/}" ]; then
               echo "::error title=Audit model::the immutability check found the flags ${flags} on ${parent//[[:cntrl:]%]/?}, want the i flag the step before the model session set: see runbook step 10"
               exit 1
             fi
           done
-          if ! find "/home/runner/work/_actions/actions/upload-artifact" -printf '%y %p %l\0' 2>/dev/null | LC_ALL=C sort -z | /usr/bin/cmp -s - /srv/audit/actions.list; then
+          if ! find "/home/runner/work/_actions/actions/upload-artifact" -printf '%y %p %l\0' 2>/dev/null | LC_ALL=C /usr/bin/gnusort -z | /usr/bin/cmp -s - /srv/audit/actions.list; then
             echo "::error title=Audit model::the upload action's tree is not the tree the job recorded before the model session: see runbook step 10"
             exit 1
           fi
-          if ! /usr/bin/timeout --kill-after=5 60 /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256; then
+          if ! /usr/bin/gnutimeout --kill-after=5 60 /usr/bin/gnusha256sum --check --strict /srv/audit/actions.sha256; then
             echo "::error title=Audit model::the upload action's code is not the code the job recorded before the model session: see runbook step 10"
             exit 1
           fi

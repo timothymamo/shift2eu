@@ -11,7 +11,7 @@ import (
 const renovateAuditWorkflow = ".github/workflows/scheduled-security-audit.yml"
 
 // renovateDevToolPins are those two releases, as Renovate's dep names.
-var renovateDevToolPins = []string{"rhysd/actionlint", "gitleaks/gitleaks"}
+var renovateDevToolPins = []string{"kjanat/actionlint", "gitleaks/gitleaks"}
 
 // renovatePackageRules returns the packageRules of the repository's Renovate
 // configuration, and fails when the document does not read.
@@ -116,7 +116,7 @@ func TestRenovateBumpsTheAuditAndDevToolPinsTogetherReadsTheRules(t *testing.T) 
 
 	grouped := map[string]any{
 		"matchFileNames": []any{renovateAuditWorkflow, "dev/actionlint.sh"},
-		"matchDepNames":  []any{"rhysd/actionlint"},
+		"matchDepNames":  []any{"kjanat/actionlint"},
 		"groupName":      "{{depName}} in dev/",
 	}
 	reviewed := map[string]any{
@@ -131,7 +131,7 @@ func TestRenovateBumpsTheAuditAndDevToolPinsTogetherReadsTheRules(t *testing.T) 
 	}
 
 	if !renovateRuleSelects(grouped, "matchFileNames", renovateAuditWorkflow) ||
-		!renovateRuleSelects(grouped, "matchDepNames", "rhysd/actionlint") {
+		!renovateRuleSelects(grouped, "matchDepNames", "kjanat/actionlint") {
 		t.Errorf("renovateRuleSelects does not read the probe's selectors")
 	}
 
@@ -144,7 +144,7 @@ func TestRenovateBumpsTheAuditAndDevToolPinsTogetherReadsTheRules(t *testing.T) 
 		t.Errorf("renovateRuleSelects does not read the probe's labels or update types")
 	}
 
-	if renovateRuleSelects(elsewhere, "matchDepNames", "rhysd/actionlint") {
+	if renovateRuleSelects(elsewhere, "matchDepNames", "kjanat/actionlint") {
 		t.Errorf("renovateRuleSelects reads a dep name the rule does not select")
 	}
 }

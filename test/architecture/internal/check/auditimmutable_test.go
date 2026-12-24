@@ -61,11 +61,11 @@ const auditModelImmutableBlock = "      - name: " + auditModelImmutableStep + "\
 // directory at a time, never with -R, so nothing else in the image's cache changes, and /opt itself is never
 // changed.
 const (
-	auditModelImmutableChown = `            if ! /usr/bin/sudo /usr/bin/chown -R root:root -- "${tree}"; then
+	auditModelImmutableChown = `            if ! /usr/bin/sudo /usr/bin/gnuchown -R root:root -- "${tree}"; then
               echo "::error title=Audit model::the immutability check could not make ${tree//[[:cntrl:]%]/?} root-owned: see runbook step 10"
               exit 1
             fi`
-	auditModelImmutableChmod = `            if ! /usr/bin/sudo /usr/bin/chmod -R a-w,go+rX -- "${tree}"; then
+	auditModelImmutableChmod = `            if ! /usr/bin/sudo /usr/bin/gnuchmod -R a-w,go+rX -- "${tree}"; then
               echo "::error title=Audit model::the immutability check could not make ${tree//[[:cntrl:]%]/?} read-only: see runbook step 10"
               exit 1
             fi`
@@ -73,11 +73,11 @@ const (
               echo "::error title=Audit model::the immutability check could not set the i flag on ${parent//[[:cntrl:]%]/?}: see runbook step 10"
               exit 1
             fi`
-	auditModelImmutableChownCache = `            if ! /usr/bin/sudo /usr/bin/chown -h root:root -- "${dir}"; then
+	auditModelImmutableChownCache = `            if ! /usr/bin/sudo /usr/bin/gnuchown -h root:root -- "${dir}"; then
               echo "::error title=Audit model::the immutability check could not make ${dir//[[:cntrl:]%]/?} root-owned: see runbook step 10"
               exit 1
             fi`
-	auditModelImmutableChmodCache = `            if ! /usr/bin/sudo /usr/bin/chmod go-w -- "${dir}"; then
+	auditModelImmutableChmodCache = `            if ! /usr/bin/sudo /usr/bin/gnuchmod go-w -- "${dir}"; then
               echo "::error title=Audit model::the immutability check could not take the group and world write bits off ${dir//[[:cntrl:]%]/?}: see runbook step 10"
               exit 1
             fi`
@@ -128,7 +128,7 @@ const (
 	// The group and world write bits are no refusal here: the hosted image leaves /opt root's and 777, which the
 	// step takes off itself in its locking part, before the chain (issue #882, issue #901).
 	auditModelImmutableOpt = `              ancestor="/opt"
-              ainfo="$(stat -c '%u %a' -- "${ancestor}")" || ainfo=""
+              ainfo="$(/usr/bin/gnustat -c '%u %a' -- "${ancestor}")" || ainfo=""
               aowner="${ainfo% *}"
               amode="${ainfo#* }"
               if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ]; then
@@ -143,19 +143,19 @@ const (
 	// attests each directory of the chain below (issue #901). It runs only when the cache layout is in use, the
 	// one layout whose chain hangs from /opt.
 	auditModelImmutableOptLock = `          if [ "${#cache[@]}" -ne 0 ]; then
-            if ! /usr/bin/sudo /usr/bin/chmod go-w -- /opt; then
+            if ! /usr/bin/sudo /usr/bin/gnuchmod go-w -- /opt; then
               echo "::error title=Audit model::the immutability check could not take the group and world write bits off /opt: see runbook step 10"
               exit 1
             fi
             ancestor="/opt"
-            ainfo="$(stat -c '%u %a' -- "${ancestor}")" || ainfo=""
+            ainfo="$(/usr/bin/gnustat -c '%u %a' -- "${ancestor}")" || ainfo=""
             aowner="${ainfo% *}"
             amode="${ainfo#* }"
             if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ] || (( 8#${amode} & 8#022 )); then
               echo "::error title=Audit model::the immutability check found ${ancestor//[[:cntrl:]%]/?} with owner ${aowner} and mode ${amode}, the directory the cache chain it locks hangs from, still a link, not root's or writable by group or world after the step took the write bits off, want no link, root's ownership and no group or world write: see runbook step 10"
               exit 1
             fi
-            info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${ancestor}")" || info="owner and mode unreadable"
+            info="$(/usr/bin/gnustat -c 'owner %u (%U), mode %a (%A)' -- "${ancestor}")" || info="owner and mode unreadable"
             echo "the root-owned directory ${ancestor//[[:cntrl:]%]/?}: ${info}"
           fi`
 	// auditModelImmutableOptRefused is the lock step's /opt handling as PR #885 shipped it, the shape the audit's
@@ -163,7 +163,7 @@ const (
 	// write bits the hosted image's own /opt carries, so every run on the runner stops before the audit
 	// (issue #901).
 	auditModelImmutableOptRefused = `              ancestor="/opt"
-              ainfo="$(stat -c '%u %a' -- "${ancestor}")" || ainfo=""
+              ainfo="$(/usr/bin/gnustat -c '%u %a' -- "${ancestor}")" || ainfo=""
               aowner="${ainfo% *}"
               amode="${ainfo#* }"
               if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ] || (( 8#${amode} & 8#022 )); then

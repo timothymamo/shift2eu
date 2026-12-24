@@ -60,8 +60,8 @@ type allowListEntry struct {
 var realDataAllowList = []allowListEntry{
 	{
 		file:  "test/architecture/internal/check/testdata/auditworkflow/valid.yml",
-		value: "1.8.0.0",
-		why:   "socat's Debian package version (1.8.0.0-4) in the audit workflow's accepted shape, no address",
+		value: "1.8.1.1",
+		why:   "socat's Debian package version (1.8.1.1-1ubuntu0.1) in the audit workflow's accepted shape, no address",
 	},
 	{
 		file:  "test/architecture/internal/check/testdata/auditworkflow/maxdepth-node-search.yml",
@@ -636,9 +636,9 @@ var publicOpenSourceOwners = []string{
 	"golangci",
 	// The scheduled audit's pinned tools (PRD #175, ADR 0040), whose releases
 	// the audit workflow's accepted shape downloads: gitleaks, zizmor, age
-	// (FiloSottile), actionlint (rhysd), scorecard (ossf, the Open Source
+	// (FiloSottile), actionlint (kjanat), scorecard (ossf, the Open Source
 	// Security Foundation) and trivy (aquasecurity).
-	"gitleaks", "zizmorcore", "FiloSottile", "rhysd", "ossf", "aquasecurity",
+	"gitleaks", "zizmorcore", "FiloSottile", "kjanat", "ossf", "aquasecurity",
 	// The OpenTelemetry project, whose Collector release (otelcol-contrib) the
 	// dev VM installs (PRD #646, ADR 0053).
 	"open-telemetry",

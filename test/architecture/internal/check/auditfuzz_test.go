@@ -49,7 +49,7 @@ echo "finished"
 		"        run: |\n" +
 		"          set -euo pipefail\n" +
 		"          results=\"${RUNNER_TEMP}/results\"\n" +
-		"          mkdir -p \"${results}\"\n" +
+		"          /usr/bin/gnumkdir -p \"${results}\"\n" +
 		"          if grep -q '^fuzzing ' \"${results}/not-run.txt\" 2> /dev/null; then\n" +
 		"            echo \"finished\"\n" +
 		"            exit 0\n" +
