@@ -55,7 +55,8 @@ var (
 		"GOWORK":      "off",
 		"CGO_ENABLED": "0",
 		// IFS= before the bubblewrap guard's read, which keeps each line of
-		// the loaded profiles whole (issue #577 section 3).
+		// the loaded profiles whole (issue #577 section 3): only as read's
+		// prefix (assignment).
 		"IFS": "",
 	}
 	// auditModelBwrapArgs are the one argument list the bubblewrap guard runs
@@ -608,6 +609,19 @@ func (s *commandScan) assignment(tok shellToken) {
 	}
 
 	if want, ok := auditModelAssignments[lhs]; !ok || appends || want != value {
-		s.refuse(tok, "sets %q, an upper-case variable the environment's commands read, not on the assignment allow list of the model job's sudo-capable steps (GOFLAGS=-mod=readonly, GOPROXY=off, GOWORK=off, CGO_ENABLED=0, IFS=)", tok.text)
+		s.refuse(tok, "sets %q, an upper-case variable the environment's commands read, not on the assignment allow list of the model job's sudo-capable steps (GOFLAGS=-mod=readonly, GOPROXY=off, GOWORK=off, CGO_ENABLED=0, IFS= before read)", tok.text)
+
+		return
+	}
+
+	// IFS= only as read's own prefix (while IFS= read -r line): set alone,
+	// it would change how every later expansion of the step splits.
+	if lhs == "IFS" {
+		next := s.next()
+		s.peeked = &next
+
+		if next.kind != tokWord || next.text != "read" {
+			s.refuse(tok, "sets IFS= other than as the prefix of read (while IFS= read -r line), so not on the assignment allow list of the model job's sudo-capable steps (GOFLAGS=-mod=readonly, GOPROXY=off, GOWORK=off, CGO_ENABLED=0, IFS= before read)")
+		}
 	}
 }

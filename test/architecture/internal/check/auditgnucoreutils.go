@@ -53,7 +53,7 @@ const auditGNUPrefix = "/usr/bin/gnu"
 func gnuCheckScript(title string, tools []string) []string {
 	return []string{
 		`set -euo pipefail`,
-		`/usr/bin/dpkg-query -S /usr/bin/gnureadlink | /usr/bin/grep -qx 'gnu-coreutils: /usr/bin/gnureadlink'`,
+		`/usr/bin/dpkg-query -S /usr/bin/gnureadlink | /usr/bin/grep -x 'gnu-coreutils: /usr/bin/gnureadlink' >/dev/null`,
 		`version="$(/usr/bin/gnureadlink --version)"`,
 		`case "${version%%$'\n'*}" in`,
 		`  *"(GNU coreutils)"*) ;;`,
@@ -63,7 +63,7 @@ func gnuCheckScript(title string, tools []string) []string {
 		`    ;;`,
 		`esac`,
 		gnuCheckLoop(tools),
-		`  /usr/bin/dpkg-query -S "/usr/bin/gnu${tool}" | /usr/bin/grep -qx "gnu-coreutils: /usr/bin/gnu${tool}"`,
+		`  /usr/bin/dpkg-query -S "/usr/bin/gnu${tool}" | /usr/bin/grep -x "gnu-coreutils: /usr/bin/gnu${tool}" >/dev/null`,
 		`  resolved="$(/usr/bin/gnureadlink -f "/usr/bin/gnu${tool}")"`,
 		`  if [ "${resolved}" != "/usr/bin/gnu${tool}" ]; then`,
 		`    echo "::error title=` + title + `::/usr/bin/gnu${tool} is not its own path: see runbook step 11"`,
@@ -127,7 +127,8 @@ func gnuCheckStep(title string, tools []string, privileged bool) auditStep {
 // by behaviour, not by the profiles' attach files, which the 26.04 kernel
 // (7.0) prints as <unknown>: the loaded profiles' list, read as root, names
 // shift2eu-audit-bwrap exactly once and no bwrap or unpriv_bwrap, in the
-// root policy or as any profile's child (parent//child), whole names only;
+// root policy, as any profile's child (parent//child) or in an AppArmor
+// sub-namespace (:ns:bwrap), whole names only;
 // bubblewrap run as the runner user reports its own AppArmor label as
 // shift2eu-audit-bwrap (unconfined), the mode our profile's
 // flags=(unconfined) gives; and the kernel still restricts unprivileged user
@@ -141,7 +142,7 @@ const (
 	// one "name (mode)" line each, a child as parent//child.
 	auditBwrapProfilesPath      = `/sys/kernel/security/apparmor/profiles`
 	auditBwrapProfilesRead      = `if ! profiles="$(/usr/bin/sudo /usr/bin/gnucat ` + auditBwrapProfilesPath + `)"; then`
-	auditBwrapRefusedNames      = `bwrap|unpriv_bwrap|*//unpriv_bwrap|*//bwrap)`
+	auditBwrapRefusedNames      = `bwrap|unpriv_bwrap|*//unpriv_bwrap|*//bwrap|:*:bwrap|:*:unpriv_bwrap)`
 	auditBwrapNameCheck         = `if [ "${name}" = "shift2eu-audit-bwrap" ]; then`
 	auditBwrapLabel             = `label="$(/usr/bin/bwrap --unshare-all --die-with-parent --ro-bind / / /usr/bin/gnucat /proc/self/attr/apparmor/current)"`
 	auditBwrapLabelCheck        = `if [ "${label}" != "shift2eu-audit-bwrap (unconfined)" ]; then`
@@ -211,7 +212,7 @@ var (
 		command(wholeLine(auditBwrapProfilesRead), `the bubblewrap AppArmor guard's read of the loaded profiles' names, as root (`+auditBwrapProfilesRead+`): exactly one profile named shift2eu-audit-bwrap, none named bwrap or unpriv_bwrap (issue #577 section 3)`),
 		command(wholeLine(`seen=""`), `the guard's loop over the loaded profiles' names (seen="" and while IFS= read -r line; do ... done <<< "${profiles}")`),
 		command(wholeLine(auditBwrapNameCheck), `the guard's whole-name check that exactly one loaded profile is shift2eu-audit-bwrap (`+auditBwrapNameCheck+`)`),
-		command(wholeLine(auditBwrapRefusedNames), `the guard's refusal of a loaded bwrap or unpriv_bwrap, in the root policy or as a child (`+auditBwrapRefusedNames+`)`),
+		command(wholeLine(auditBwrapRefusedNames), `the guard's refusal of a loaded bwrap or unpriv_bwrap, in the root policy, as a child or in a sub-namespace (`+auditBwrapRefusedNames+`)`),
 		command(wholeLine(auditBwrapLabel), `the guard's behavioural check, as the runner user: `+auditBwrapLabel),
 		command(wholeLine(auditBwrapLabelCheck), `the guard's check that bubblewrap runs under the label shift2eu-audit-bwrap (unconfined) (`+auditBwrapLabelCheck+`)`),
 		command(wholeLine(auditBwrapSysctl), `the guard's check that kernel.apparmor_restrict_unprivileged_userns is 1`),
@@ -357,9 +358,12 @@ type auditWrapperOptions struct {
 var (
 	// auditSudoOptions are sudo's, sudo(8) 1.9.
 	auditSudoOptions = auditWrapperOptions{
-		shortValued: "ughpCTrtU",
+		// -h and --host are left out: -h alone is --help, -h host is
+		// --host, so the scan cannot tell whether the next word is the
+		// host or the command, and fails closed.
+		shortValued: "ugpCTrtU",
 		shortFlags:  "ABbEHiKknPSsVv",
-		longValued:  []string{"user", "group", "host", "prompt", "close-from", "command-timeout", "role", "type", "other-user"},
+		longValued:  []string{"user", "group", "prompt", "close-from", "command-timeout", "role", "type", "other-user"},
 		longFlags: []string{
 			"askpass", "bell", "background", "preserve-env", "set-home", "login", "remove-timestamp",
 			"reset-timestamp", "non-interactive", "preserve-groups", "stdin", "shell", "version", "validate",
@@ -418,7 +422,8 @@ func (o auditWrapperOptions) wrapperOption(w string) (takesNext, known bool) {
 // timeout, xargs and find -exec run. It reads past sudo's and xargs' options
 // (auditSudoOptions, auditXargsOptions), and an option's value whether it is
 // joined to it (-uroot, --user=root, -I{}) or the next word (-u root, --user
-// root, -I {}), and past -- that ends them; it reads past timeout's options,
+// root, -I {}), past -- that ends them, and past sudo's VAR=value
+// assignments; it reads past timeout's options,
 // -s, -k, --signal and --kill-after with their values, and its duration. An
 // option of sudo or xargs it does not know is returned in refused, as the
 // wrapper's word and the option, since the word after it might be its value
@@ -491,6 +496,12 @@ func shellCommandWords(src string) (words, refused []string) {
 		case afterSudo, afterXargs:
 			opt := auditQuoteRemover.Replace(w)
 			if !strings.HasPrefix(opt, "-") {
+				// sudo VAR=value sets the command's environment: the
+				// command is the word after it.
+				if wrapper == afterSudo && auditAssignWord.MatchString(w) {
+					continue
+				}
+
 				break
 			}
 

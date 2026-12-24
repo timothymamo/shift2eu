@@ -101,10 +101,12 @@ func checkActionlintDirective(word, rest string) string {
 }
 
 // actionlintDirectiveSplit separates a directive's selector list from its
-// reason at the first "--" that whitespace (a space or a tab) surrounds.
+// reason at the first "--" that whitespace (a space or a tab) surrounds, or
+// that starts rest and whitespace follows: then the list is empty, a
+// directive that names no rule.
 func actionlintDirectiveSplit(rest string) (selectors, reason string, ok bool) {
-	for i := 1; i+2 < len(rest); i++ {
-		if rest[i] == '-' && rest[i+1] == '-' && (rest[i-1] == ' ' || rest[i-1] == '\t') && (rest[i+2] == ' ' || rest[i+2] == '\t') {
+	for i := 0; i+2 < len(rest); i++ {
+		if rest[i] == '-' && rest[i+1] == '-' && (i == 0 || rest[i-1] == ' ' || rest[i-1] == '\t') && (rest[i+2] == ' ' || rest[i+2] == '\t') {
 			return rest[:i], rest[i+2:], true
 		}
 	}

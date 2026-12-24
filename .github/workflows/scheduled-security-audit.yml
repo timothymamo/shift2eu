@@ -100,7 +100,7 @@ jobs:
         timeout-minutes: 5
         run: |
           set -euo pipefail
-          /usr/bin/dpkg-query -S /usr/bin/gnureadlink | /usr/bin/grep -qx 'gnu-coreutils: /usr/bin/gnureadlink'
+          /usr/bin/dpkg-query -S /usr/bin/gnureadlink | /usr/bin/grep -x 'gnu-coreutils: /usr/bin/gnureadlink' >/dev/null
           version="$(/usr/bin/gnureadlink --version)"
           case "${version%%$'\n'*}" in
             *"(GNU coreutils)"*) ;;
@@ -110,7 +110,7 @@ jobs:
               ;;
           esac
           for tool in basename cat chmod cp cut dirname head install ln mkdir readlink rm seq sha256sum sort tail timeout touch tr wc; do
-            /usr/bin/dpkg-query -S "/usr/bin/gnu${tool}" | /usr/bin/grep -qx "gnu-coreutils: /usr/bin/gnu${tool}"
+            /usr/bin/dpkg-query -S "/usr/bin/gnu${tool}" | /usr/bin/grep -x "gnu-coreutils: /usr/bin/gnu${tool}" >/dev/null
             resolved="$(/usr/bin/gnureadlink -f "/usr/bin/gnu${tool}")"
             if [ "${resolved}" != "/usr/bin/gnu${tool}" ]; then
               echo "::error title=Audit checks::/usr/bin/gnu${tool} is not its own path: see runbook step 11"
@@ -1745,7 +1745,7 @@ jobs:
         timeout-minutes: 5
         run: |
           set -euo pipefail
-          /usr/bin/dpkg-query -S /usr/bin/gnureadlink | /usr/bin/grep -qx 'gnu-coreutils: /usr/bin/gnureadlink'
+          /usr/bin/dpkg-query -S /usr/bin/gnureadlink | /usr/bin/grep -x 'gnu-coreutils: /usr/bin/gnureadlink' >/dev/null
           version="$(/usr/bin/gnureadlink --version)"
           case "${version%%$'\n'*}" in
             *"(GNU coreutils)"*) ;;
@@ -1755,7 +1755,7 @@ jobs:
               ;;
           esac
           for tool in base64 cat chmod chown cp cut head id install ln ls mkdir od readlink rm sha256sum sort stat tail timeout tr true uniq wc; do
-            /usr/bin/dpkg-query -S "/usr/bin/gnu${tool}" | /usr/bin/grep -qx "gnu-coreutils: /usr/bin/gnu${tool}"
+            /usr/bin/dpkg-query -S "/usr/bin/gnu${tool}" | /usr/bin/grep -x "gnu-coreutils: /usr/bin/gnu${tool}" >/dev/null
             resolved="$(/usr/bin/gnureadlink -f "/usr/bin/gnu${tool}")"
             if [ "${resolved}" != "/usr/bin/gnu${tool}" ]; then
               echo "::error title=Audit model::/usr/bin/gnu${tool} is not its own path: see runbook step 11"
@@ -1930,7 +1930,7 @@ jobs:
             [ -n "${line}" ] || continue
             name="${line%% *}"
             case "${name}" in
-              bwrap|unpriv_bwrap|*//unpriv_bwrap|*//bwrap)
+              bwrap|unpriv_bwrap|*//unpriv_bwrap|*//bwrap|:*:bwrap|:*:unpriv_bwrap)
                 echo "::error title=Audit model::the AppArmor profile ${name} is still loaded: see runbook step 10"
                 exit 1
                 ;;
@@ -2542,7 +2542,7 @@ jobs:
             [ -n "${line}" ] || continue
             name="${line%% *}"
             case "${name}" in
-              bwrap|unpriv_bwrap|*//unpriv_bwrap|*//bwrap)
+              bwrap|unpriv_bwrap|*//unpriv_bwrap|*//bwrap|:*:bwrap|:*:unpriv_bwrap)
                 echo "::error title=Audit model::the AppArmor profile ${name} is still loaded: see runbook step 10"
                 exit 1
                 ;;
@@ -2912,7 +2912,7 @@ jobs:
         timeout-minutes: 5
         run: |
           set -euo pipefail
-          /usr/bin/dpkg-query -S /usr/bin/gnureadlink | /usr/bin/grep -qx 'gnu-coreutils: /usr/bin/gnureadlink'
+          /usr/bin/dpkg-query -S /usr/bin/gnureadlink | /usr/bin/grep -x 'gnu-coreutils: /usr/bin/gnureadlink' >/dev/null
           version="$(/usr/bin/gnureadlink --version)"
           case "${version%%$'\n'*}" in
             *"(GNU coreutils)"*) ;;
@@ -2922,7 +2922,7 @@ jobs:
               ;;
           esac
           for tool in install ls mkdir readlink rm sha256sum; do
-            /usr/bin/dpkg-query -S "/usr/bin/gnu${tool}" | /usr/bin/grep -qx "gnu-coreutils: /usr/bin/gnu${tool}"
+            /usr/bin/dpkg-query -S "/usr/bin/gnu${tool}" | /usr/bin/grep -x "gnu-coreutils: /usr/bin/gnu${tool}" >/dev/null
             resolved="$(/usr/bin/gnureadlink -f "/usr/bin/gnu${tool}")"
             if [ "${resolved}" != "/usr/bin/gnu${tool}" ]; then
               echo "::error title=Audit publish::/usr/bin/gnu${tool} is not its own path: see runbook step 11"
