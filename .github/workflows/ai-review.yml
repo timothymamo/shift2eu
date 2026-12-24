@@ -26,6 +26,10 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+    # The called workflow reads the Actions cache and never writes it: under pull_request_target a run on a
+    # pull request's code could otherwise save an entry main's runs restore. GitHub honours cache-mode on a
+    # job that calls a reusable workflow (kjanat/actionlint's cache-call-unrestricted, issue #576).
+    cache-mode: read
     # The pin: a commit and its release side by side; Renovate moves both together in a pull request of its
     # own (.github/renovate.json5, CLAUDE.md rule 7).
     uses: timothymamo/agent-ci/.github/workflows/ai-review.yml@eed599bb10c81251d0a972f90acff1c291dc9303 # v0.2.2

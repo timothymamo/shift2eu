@@ -1082,7 +1082,7 @@ var auditGoModReadStep = []string{
 	`  echo "::error title=Audit checks::go.mod's go line could not be read"`,
 	`  exit 1`,
 	`fi`,
-	`if [ "$(printf '%s\n' "${gomod_go}" | wc -l)" -ne 1 ]; then`,
+	`if [ "$(printf '%s\n' "${gomod_go}" | /usr/bin/gnuwc -l)" -ne 1 ]; then`,
 	`  echo "::error title=Audit checks::go.mod's go line is not one line"`,
 	`  exit 1`,
 	`fi`,

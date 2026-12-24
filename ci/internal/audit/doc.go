@@ -24,7 +24,7 @@
 //     write bit and holding exactly age, auditrun and auditpublish, each a
 //     regular file without a write bit (issue #627).
 //  4. CheckBubblewrap starts `bwrap --unshare-all --die-with-parent --ro-bind /
-//     / /bin/true` once.
+//     / /usr/bin/gnutrue` once (GNU's true, issue #577).
 //  5. Preflight has the model make PreflightPlan's calls - a control that reads
 //     a nonce back, then the seven probes, each call with the exact input its
 //     Targets fill in - and Judge, a pure function of the plan, the nonce, the

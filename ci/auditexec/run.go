@@ -31,21 +31,25 @@ const (
 	maxWord = 64
 )
 
-// commands maps each name the wrapper runs to its fixed absolute path.
+// commands maps each name the wrapper runs to its fixed absolute path. The
+// coreutils are GNU's by their /usr/bin/gnu<name> paths: on ubuntu-26.04 the
+// bare /usr/bin/<name> is uutils', whose options the wrapper's analysis was
+// never written for, and the model job's GNU check step checks each of these
+// paths is gnu-coreutils' own before the session (issue #577, ADR 0040).
 var commands = map[string]string{
 	"git":       "/usr/bin/git",
 	"jq":        "/usr/bin/jq",
-	"sha256sum": "/usr/bin/sha256sum",
-	"base64":    "/usr/bin/base64",
-	"od":        "/usr/bin/od",
-	"cat":       "/usr/bin/cat",
-	"head":      "/usr/bin/head",
-	"tail":      "/usr/bin/tail",
-	"wc":        "/usr/bin/wc",
-	"sort":      "/usr/bin/sort",
-	"uniq":      "/usr/bin/uniq",
-	"cut":       "/usr/bin/cut",
-	"tr":        "/usr/bin/tr",
+	"sha256sum": "/usr/bin/gnusha256sum",
+	"base64":    "/usr/bin/gnubase64",
+	"od":        "/usr/bin/gnuod",
+	"cat":       "/usr/bin/gnucat",
+	"head":      "/usr/bin/gnuhead",
+	"tail":      "/usr/bin/gnutail",
+	"wc":        "/usr/bin/gnuwc",
+	"sort":      "/usr/bin/gnusort",
+	"uniq":      "/usr/bin/gnuuniq",
+	"cut":       "/usr/bin/gnucut",
+	"tr":        "/usr/bin/gnutr",
 }
 
 // gitSubcommands are the read-only subcommands git runs with.

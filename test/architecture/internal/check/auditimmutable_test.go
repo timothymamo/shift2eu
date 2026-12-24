@@ -61,11 +61,11 @@ const auditModelImmutableBlock = "      - name: " + auditModelImmutableStep + "\
 // directory at a time, never with -R, so nothing else in the image's cache changes, and /opt itself is never
 // changed.
 const (
-	auditModelImmutableChown = `            if ! /usr/bin/sudo /usr/bin/chown -R root:root -- "${tree}"; then
+	auditModelImmutableChown = `            if ! /usr/bin/sudo /usr/bin/gnuchown -R root:root -- "${tree}"; then
               echo "::error title=Audit model::the immutability check could not make ${tree//[[:cntrl:]%]/?} root-owned: see runbook step 10"
               exit 1
             fi`
-	auditModelImmutableChmod = `            if ! /usr/bin/sudo /usr/bin/chmod -R a-w,go+rX -- "${tree}"; then
+	auditModelImmutableChmod = `            if ! /usr/bin/sudo /usr/bin/gnuchmod -R a-w,go+rX -- "${tree}"; then
               echo "::error title=Audit model::the immutability check could not make ${tree//[[:cntrl:]%]/?} read-only: see runbook step 10"
               exit 1
             fi`
@@ -73,11 +73,11 @@ const (
               echo "::error title=Audit model::the immutability check could not set the i flag on ${parent//[[:cntrl:]%]/?}: see runbook step 10"
               exit 1
             fi`
-	auditModelImmutableChownCache = `            if ! /usr/bin/sudo /usr/bin/chown -h root:root -- "${dir}"; then
+	auditModelImmutableChownCache = `            if ! /usr/bin/sudo /usr/bin/gnuchown -h root:root -- "${dir}"; then
               echo "::error title=Audit model::the immutability check could not make ${dir//[[:cntrl:]%]/?} root-owned: see runbook step 10"
               exit 1
             fi`
-	auditModelImmutableChmodCache = `            if ! /usr/bin/sudo /usr/bin/chmod go-w -- "${dir}"; then
+	auditModelImmutableChmodCache = `            if ! /usr/bin/sudo /usr/bin/gnuchmod go-w -- "${dir}"; then
               echo "::error title=Audit model::the immutability check could not take the group and world write bits off ${dir//[[:cntrl:]%]/?}: see runbook step 10"
               exit 1
             fi`
@@ -128,7 +128,7 @@ const (
 	// The group and world write bits are no refusal here: the hosted image leaves /opt root's and 777, which the
 	// step takes off itself in its locking part, before the chain (issue #882, issue #901).
 	auditModelImmutableOpt = `              ancestor="/opt"
-              ainfo="$(stat -c '%u %a' -- "${ancestor}")" || ainfo=""
+              ainfo="$(/usr/bin/gnustat -c '%u %a' -- "${ancestor}")" || ainfo=""
               aowner="${ainfo% *}"
               amode="${ainfo#* }"
               if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ]; then
@@ -143,19 +143,19 @@ const (
 	// attests each directory of the chain below (issue #901). It runs only when the cache layout is in use, the
 	// one layout whose chain hangs from /opt.
 	auditModelImmutableOptLock = `          if [ "${#cache[@]}" -ne 0 ]; then
-            if ! /usr/bin/sudo /usr/bin/chmod go-w -- /opt; then
+            if ! /usr/bin/sudo /usr/bin/gnuchmod go-w -- /opt; then
               echo "::error title=Audit model::the immutability check could not take the group and world write bits off /opt: see runbook step 10"
               exit 1
             fi
             ancestor="/opt"
-            ainfo="$(stat -c '%u %a' -- "${ancestor}")" || ainfo=""
+            ainfo="$(/usr/bin/gnustat -c '%u %a' -- "${ancestor}")" || ainfo=""
             aowner="${ainfo% *}"
             amode="${ainfo#* }"
             if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ] || (( 8#${amode} & 8#022 )); then
               echo "::error title=Audit model::the immutability check found ${ancestor//[[:cntrl:]%]/?} with owner ${aowner} and mode ${amode}, the directory the cache chain it locks hangs from, still a link, not root's or writable by group or world after the step took the write bits off, want no link, root's ownership and no group or world write: see runbook step 10"
               exit 1
             fi
-            info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${ancestor}")" || info="owner and mode unreadable"
+            info="$(/usr/bin/gnustat -c 'owner %u (%U), mode %a (%A)' -- "${ancestor}")" || info="owner and mode unreadable"
             echo "the root-owned directory ${ancestor//[[:cntrl:]%]/?}: ${info}"
           fi`
 	// auditModelImmutableOptRefused is the lock step's /opt handling as PR #885 shipped it, the shape the audit's
@@ -163,7 +163,7 @@ const (
 	// write bits the hosted image's own /opt carries, so every run on the runner stops before the audit
 	// (issue #901).
 	auditModelImmutableOptRefused = `              ancestor="/opt"
-              ainfo="$(stat -c '%u %a' -- "${ancestor}")" || ainfo=""
+              ainfo="$(/usr/bin/gnustat -c '%u %a' -- "${ancestor}")" || ainfo=""
               aowner="${ainfo% *}"
               amode="${ainfo#* }"
               if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ] || (( 8#${amode} & 8#022 )); then
@@ -196,11 +196,11 @@ const auditModelImmutableScript = "          set -euo pipefail\n" +
 	"          worker=\"\"\n" +
 	"          pid=\"${PPID}\"\n" +
 	"          for _ in 1 2 3 4 5 6 7 8 9 10; do\n" +
-	"            exe=\"$(readlink \"/proc/${pid}/exe\" 2>/dev/null)\" || exe=\"\"\n" +
+	"            exe=\"$(/usr/bin/gnureadlink \"/proc/${pid}/exe\" 2>/dev/null)\" || exe=\"\"\n" +
 	"            case \"${exe}\" in\n" +
 	"              */bin/Runner.Worker) worker=\"${exe}\"; break ;;\n" +
 	"            esac\n" +
-	"            stat=\"$(cat \"/proc/${pid}/stat\" 2>/dev/null)\" || break\n" +
+	"            stat=\"$(/usr/bin/gnucat \"/proc/${pid}/stat\" 2>/dev/null)\" || break\n" +
 	"            read -r _ pid _ <<< \"${stat##*) }\" || break\n" +
 	"          done\n" +
 	"          if [ -z \"${worker}\" ]; then\n" +
@@ -230,8 +230,8 @@ const auditModelImmutableScript = "          set -euo pipefail\n" +
 	"          externals=\"${runner}/externals\"\n" +
 	"          cache=()\n" +
 	"          if [ -L \"${externals}\" ]; then\n" +
-	"            text=\"$(readlink \"${externals}\")\" || text=\"\"\n" +
-	"            target=\"$(readlink -f \"${externals}\")\" || target=\"\"\n" +
+	"            text=\"$(/usr/bin/gnureadlink \"${externals}\")\" || text=\"\"\n" +
+	"            target=\"$(/usr/bin/gnureadlink -f \"${externals}\")\" || target=\"\"\n" +
 	"            case \"${text}\" in\n" +
 	"              /*) direct=\"${text%/}\" ;;\n" +
 	"              *) direct=\"${runner}/${text%/}\" ;;\n" +
@@ -275,13 +275,13 @@ const auditModelImmutableScript = "          set -euo pipefail\n" +
 	auditModelImmutableChownCache + "\n" +
 	auditModelImmutableChmodCache + "\n" +
 	auditModelImmutableChainSwap + "\n" +
-	"            info=\"$(stat -c 'owner %u (%U), mode %a (%A)' -- \"${dir}\")\" || info=\"owner and mode unreadable\"\n" +
+	"            info=\"$(/usr/bin/gnustat -c 'owner %u (%U), mode %a (%A)' -- \"${dir}\")\" || info=\"owner and mode unreadable\"\n" +
 	"            echo \"the root-owned directory ${dir//[[:cntrl:]%]/?}: ${info}\"\n" +
 	"          done\n" +
 	"          for tree in \"${trees[@]}\"; do\n" +
 	auditModelImmutableChown + "\n" +
 	auditModelImmutableChmod + "\n" +
-	"            info=\"$(stat -c 'owner %u (%U), mode %a (%A)' -- \"${tree}\")\" || info=\"owner and mode unreadable\"\n" +
+	"            info=\"$(/usr/bin/gnustat -c 'owner %u (%U), mode %a (%A)' -- \"${tree}\")\" || info=\"owner and mode unreadable\"\n" +
 	"            echo \"the immutable tree ${tree//[[:cntrl:]%]/?}: ${info}\"\n" +
 	"          done\n" +
 	"          for parent in \"${parents[@]}\"; do\n" +
@@ -291,7 +291,7 @@ const auditModelImmutableScript = "          set -euo pipefail\n" +
 	"              exit 1\n" +
 	"            fi\n" +
 	"            flags=\"${flags%%[[:space:]]*}\"\n" +
-	"            info=\"$(stat -c 'owner %u (%U), mode %a (%A)' -- \"${parent}\")\" || info=\"owner and mode unreadable\"\n" +
+	"            info=\"$(/usr/bin/gnustat -c 'owner %u (%U), mode %a (%A)' -- \"${parent}\")\" || info=\"owner and mode unreadable\"\n" +
 	"            echo \"the immutable directory ${parent//[[:cntrl:]%]/?}: ${info}, flags ${flags}\"\n" +
 	"          done\n"
 
@@ -328,7 +328,7 @@ const auditModelVerifyImmutableChecks = "          trees=(\"/home/runner/work/_a
 	auditModelVerifyOffendersEcho + "\n" +
 	"              exit 1\n" +
 	"            fi\n" +
-	"            info=\"$(stat -c 'owner %u (%U), mode %a (%A)' -- \"${tree}\")\" || info=\"owner and mode unreadable\"\n" +
+	"            info=\"$(/usr/bin/gnustat -c 'owner %u (%U), mode %a (%A)' -- \"${tree}\")\" || info=\"owner and mode unreadable\"\n" +
 	"            echo \"the immutable tree ${tree//[[:cntrl:]%]/?}: ${info}\"\n" +
 	"          done\n" +
 	"          parents=(\"/home/runner/work\" \"/home/runner/work/_actions\" \"/home/runner/work/_actions/actions\" \"/home/runner/work/_actions/actions/upload-artifact\")\n" +
@@ -336,7 +336,7 @@ const auditModelVerifyImmutableChecks = "          trees=(\"/home/runner/work/_a
 	"          for parent in \"${parents[@]}\"; do\n" +
 	"            flags=\"$(/usr/bin/lsattr -d -- \"${parent}\" 2>/dev/null)\" || flags=\"\"\n" +
 	"            flags=\"${flags%%[[:space:]]*}\"\n" +
-	"            info=\"$(stat -c 'owner %u (%U), mode %a (%A)' -- \"${parent}\" 2>/dev/null)\" || info=\"owner and mode unreadable\"\n" +
+	"            info=\"$(/usr/bin/gnustat -c 'owner %u (%U), mode %a (%A)' -- \"${parent}\" 2>/dev/null)\" || info=\"owner and mode unreadable\"\n" +
 	"            echo \"the immutable directory ${parent//[[:cntrl:]%]/?}: ${info}, flags ${flags}\"\n" +
 	"            if [ -z \"${flags}\" ] || [ \"${flags}\" = \"${flags//i/}\" ]; then\n" +
 	"              echo \"::error title=Audit model::the immutability check found the flags ${flags} on ${parent//[[:cntrl:]%]/?}, want the i flag the step before the model session set: see runbook step 10\"\n" +
@@ -529,7 +529,7 @@ func TestAuditWorkflowPinsTheImmutableUploadTreeStep(t *testing.T) {
 		},
 		{
 			name: "an immutable step that reads the record step's node.paths",
-			doc:  withoutTheLines(t, `          worker=""`, `          recorded="$(cat /srv/audit/node.paths)"`),
+			doc:  withoutTheLines(t, `          worker=""`, `          recorded="$(/usr/bin/gnucat /srv/audit/node.paths)"`),
 			want: []string{auditModelImmutableStep, "/srv/audit/node.paths"},
 			what: "the immutable step that reads /srv/audit/node.paths, the record step's own output: the lock runs before that step, so the file is the previous run's or none at all, and the root and the nodes it names are the ones a session may already have moved (issue #863's follow-up, amendment of 2026-12-05)",
 		},
@@ -542,7 +542,7 @@ func TestAuditWorkflowPinsTheImmutableUploadTreeStep(t *testing.T) {
 		{
 			name: "an immutable step that makes no cache chain directory root's",
 			doc:  withoutTheLines(t, auditModelImmutableChownCache, ""),
-			want: []string{auditModelImmutableStep, "sudo /usr/bin/chown -h root:root --", "${dir}"},
+			want: []string{auditModelImmutableStep, "sudo /usr/bin/gnuchown -h root:root --", "${dir}"},
 			what: "the immutable step that leaves the externals target and the directories above it up to /opt/runner-cache the runner's user's, which the hosted image leaves them: the record step refuses that target and mode 777, so nothing may be recorded before the lock made the chain root's (issue #863's follow-up, amendment of 2026-12-05)",
 		},
 		{
@@ -583,10 +583,10 @@ func TestAuditWorkflowPinsTheImmutableUploadTreeStep(t *testing.T) {
 		},
 		{
 			name: "an immutable step that chmods /opt with no ::error line",
-			doc: withoutTheLines(t, `            if ! /usr/bin/sudo /usr/bin/chmod go-w -- /opt; then`+"\n"+
+			doc: withoutTheLines(t, `            if ! /usr/bin/sudo /usr/bin/gnuchmod go-w -- /opt; then`+"\n"+
 				`              echo "::error title=Audit model::the immutability check could not take the group and world write bits off /opt: see runbook step 10"`+"\n"+
 				`              exit 1`+"\n"+
-				`            fi`, `            /usr/bin/sudo /usr/bin/chmod go-w -- /opt`),
+				`            fi`, `            /usr/bin/sudo /usr/bin/gnuchmod go-w -- /opt`),
 			want: []string{auditModelImmutableStep, "could not take the group and world write bits off /opt"},
 			what: "the immutable step's chmod of /opt without the guard that names the check, so under set -e a chmod that fails ends the step on the tool's own stderr and the runbook's immutability check title names nothing the maintainer can look for (issue #901)",
 		},
@@ -599,7 +599,7 @@ func TestAuditWorkflowPinsTheImmutableUploadTreeStep(t *testing.T) {
 		{
 			name: "an immutable step that gives nothing to root",
 			doc:  withoutTheLines(t, auditModelImmutableChown, ""),
-			want: []string{auditModelImmutableStep, "/usr/bin/chown -R root:root"},
+			want: []string{auditModelImmutableStep, "/usr/bin/gnuchown -R root:root"},
 			what: "the immutable step that leaves the trees the runner user's, so the session can replace every file the digests cover (issue #863)",
 		},
 		{
@@ -654,20 +654,20 @@ func TestAuditWorkflowPinsTheImmutableUploadTreeStep(t *testing.T) {
 		},
 		{
 			name: "an immutable step that chowns through no sudo",
-			doc:  withoutTheLines(t, auditModelImmutableChown, strings.Replace(auditModelImmutableChown, "/usr/bin/sudo /usr/bin/chown", "/usr/bin/chown", 1)),
-			want: []string{auditModelImmutableStep, "sudo /usr/bin/chown -R root:root"},
+			doc:  withoutTheLines(t, auditModelImmutableChown, strings.Replace(auditModelImmutableChown, "/usr/bin/sudo /usr/bin/gnuchown", "/usr/bin/gnuchown", 1)),
+			want: []string{auditModelImmutableStep, "sudo /usr/bin/gnuchown -R root:root"},
 			what: "the immutable step's chown without sudo, which the runner's user cannot run: it fails the step on chown's own line rather than naming the check (issue #863)",
 		},
 		{
 			name: "an immutable step that chowns by no absolute path",
-			doc:  withoutTheLines(t, auditModelImmutableChown, strings.Replace(auditModelImmutableChown, "/usr/bin/chown", "chown", 1)),
-			want: []string{auditModelImmutableStep, "/usr/bin/chown -R root:root"},
+			doc:  withoutTheLines(t, auditModelImmutableChown, strings.Replace(auditModelImmutableChown, "/usr/bin/gnuchown", "chown", 1)),
+			want: []string{auditModelImmutableStep, "/usr/bin/gnuchown -R root:root"},
 			what: "the immutable step's chown resolved through PATH, a word the runner's user can put ahead of /usr/bin's (issue #863)",
 		},
 		{
 			name: "an immutable step that chowns with no ::error line",
-			doc:  withoutTheLines(t, auditModelImmutableChown, `            /usr/bin/sudo /usr/bin/chown -R root:root -- "${tree}"`),
-			want: []string{auditModelImmutableStep, "sudo /usr/bin/chown -R root:root", "if !"},
+			doc:  withoutTheLines(t, auditModelImmutableChown, `            /usr/bin/sudo /usr/bin/gnuchown -R root:root -- "${tree}"`),
+			want: []string{auditModelImmutableStep, "sudo /usr/bin/gnuchown -R root:root", "if !"},
 			what: "the immutable step's chown without the guard that names the check, so under set -e a chown that fails ends the step on the tool's own stderr and the runbook's immutability check title names nothing the maintainer can look for (issue #863)",
 		},
 		{
@@ -678,8 +678,8 @@ func TestAuditWorkflowPinsTheImmutableUploadTreeStep(t *testing.T) {
 		},
 		{
 			name: "an immutable step that chmods with no ::error line",
-			doc:  withoutTheLines(t, auditModelImmutableChmod, `            /usr/bin/sudo /usr/bin/chmod -R a-w,go+rX -- "${tree}"`),
-			want: []string{auditModelImmutableStep, "sudo /usr/bin/chmod -R a-w", "if !"},
+			doc:  withoutTheLines(t, auditModelImmutableChmod, `            /usr/bin/sudo /usr/bin/gnuchmod -R a-w,go+rX -- "${tree}"`),
+			want: []string{auditModelImmutableStep, "sudo /usr/bin/gnuchmod -R a-w", "if !"},
 			what: "the immutable step's chmod without the guard that names the check, so a chmod that fails ends the step on the tool's own stderr (issue #863)",
 		},
 		{
@@ -934,17 +934,17 @@ func TestAuditWorkflowShipsTheImmutableUploadTreeStep(t *testing.T) {
 		`ancestor="/opt"`,
 		`before it takes the group and world write bits off`,
 		`if [ "${#cache[@]}" -ne 0 ]; then`,
-		`if ! /usr/bin/sudo /usr/bin/chmod go-w -- /opt; then`,
+		`if ! /usr/bin/sudo /usr/bin/gnuchmod go-w -- /opt; then`,
 		`could not take the group and world write bits off /opt`,
 		`still a link, not root's or writable by group or world`,
 		`echo "the root-owned directory ${ancestor//[[:cntrl:]%]/?}: ${info}"`,
 		`found no regular file at ${externals//[[:cntrl:]%]/?}/node24/bin/node`,
 		`if [ -L "${tree}" ] || [ ! -d "${tree}" ]`,
 		`a link or no directory`,
-		`if ! /usr/bin/sudo /usr/bin/chown -h root:root -- "${dir}"`,
-		`if ! /usr/bin/sudo /usr/bin/chmod go-w -- "${dir}"`,
-		`if ! /usr/bin/sudo /usr/bin/chown -R root:root -- "${tree}"`,
-		`if ! /usr/bin/sudo /usr/bin/chmod -R a-w,go+rX -- "${tree}"`,
+		`if ! /usr/bin/sudo /usr/bin/gnuchown -h root:root -- "${dir}"`,
+		`if ! /usr/bin/sudo /usr/bin/gnuchmod go-w -- "${dir}"`,
+		`if ! /usr/bin/sudo /usr/bin/gnuchown -R root:root -- "${tree}"`,
+		`if ! /usr/bin/sudo /usr/bin/gnuchmod -R a-w,go+rX -- "${tree}"`,
 		`if ! /usr/bin/sudo /usr/bin/chattr +i -- "${parent}"`,
 		`could not make`,
 		`could not take the group and world write bits off`,
@@ -974,16 +974,16 @@ func TestAuditWorkflowShipsTheImmutableUploadTreeStep(t *testing.T) {
 		return slices.IndexFunc(code, func(line string) bool { return strings.Contains(line, text) })
 	}
 
-	chainChown := lineAt(`sudo /usr/bin/chown -h root:root -- "${dir}"`)
-	chainChmod := lineAt(`sudo /usr/bin/chmod go-w -- "${dir}"`)
-	treeChown := lineAt(`sudo /usr/bin/chown -R root:root -- "${tree}"`)
-	treeChmod := lineAt(`sudo /usr/bin/chmod -R a-w,go+rX -- "${tree}"`)
+	chainChown := lineAt(`sudo /usr/bin/gnuchown -h root:root -- "${dir}"`)
+	chainChmod := lineAt(`sudo /usr/bin/gnuchmod go-w -- "${dir}"`)
+	treeChown := lineAt(`sudo /usr/bin/gnuchown -R root:root -- "${tree}"`)
+	treeChmod := lineAt(`sudo /usr/bin/gnuchmod -R a-w,go+rX -- "${tree}"`)
 
 	// /opt's own write bits come off before the chain that hangs from it, and /opt is read back after that
 	// chmod: the hosted image leaves /opt root's and 777, so a step that refused the bits instead of taking
 	// them off - PR #885's shape - stops every run on the runner before the audit, and a step that took them
 	// off and never read /opt again cannot tell a chmod that failed from one that worked (issue #901).
-	optChmod := lineAt(`sudo /usr/bin/chmod go-w -- /opt`)
+	optChmod := lineAt(`sudo /usr/bin/gnuchmod go-w -- /opt`)
 	optRecheck := lineAt(`(( 8#${amode} & 8#022 ))`)
 
 	// The read of /opt comes before the chain too, not only after the chmod: a re-read that ran after the
@@ -1633,7 +1633,7 @@ func TestTheImmutableStepRefusesAPathItCannotLock(t *testing.T) {
 
 			after := ""
 			if tc.failsOptChmod {
-				after = "if [ \"${tool}\" = \"/usr/bin/chmod\" ] && [ \"${2:-}\" = \"go-w\" ] && [ \"${last}\" = '" + filepath.Dir(tree.cache) + "' ]; then\n" +
+				after = "if [ \"${tool}\" = \"/usr/bin/gnuchmod\" ] && [ \"${2:-}\" = \"go-w\" ] && [ \"${last}\" = '" + filepath.Dir(tree.cache) + "' ]; then\n" +
 					"  exit 1\n" +
 					"fi\n"
 			}
@@ -1672,7 +1672,7 @@ func TestTheImmutableStepRefusesAPathItCannotLock(t *testing.T) {
 
 			var wantCalls []string
 			if tc.chmodsOpt || tc.failsOptChmod {
-				wantCalls = []string{"/usr/bin/chmod go-w -- " + filepath.Dir(tree.cache)}
+				wantCalls = []string{"/usr/bin/gnuchmod go-w -- " + filepath.Dir(tree.cache)}
 			}
 
 			if diff := cmp.Diff(wantCalls, calls); diff != "" {
@@ -1766,7 +1766,7 @@ func TestTheImmutableStepRefusesACacheDirectorySwappedForALink(t *testing.T) {
 	dir := auditStepRunnerCacheLink(t, tree, filepath.Join(tree.cache, "externals"))
 	swapped := filepath.Join(filepath.Dir(tree.root), "swapped-externals")
 
-	after := "if [ \"${tool}\" = \"/usr/bin/chmod\" ] && [ \"${last}\" = '" + dir + "' ]; then\n" +
+	after := "if [ \"${tool}\" = \"/usr/bin/gnuchmod\" ] && [ \"${last}\" = '" + dir + "' ]; then\n" +
 		"  /bin/mv -- '" + dir + "' '" + swapped + "'\n" +
 		"  /bin/ln -s -- '" + swapped + "' '" + dir + "'\n" +
 		"fi\n"
@@ -1780,9 +1780,9 @@ func TestTheImmutableStepRefusesACacheDirectorySwappedForALink(t *testing.T) {
 	requireOneRefusalLine(t, "the immutable step", out, err, []string{"the immutability check"})
 
 	want := []string{
-		"/usr/bin/chmod go-w -- " + filepath.Dir(tree.cache),
-		"/usr/bin/chown -h root:root -- " + dir,
-		"/usr/bin/chmod go-w -- " + dir,
+		"/usr/bin/gnuchmod go-w -- " + filepath.Dir(tree.cache),
+		"/usr/bin/gnuchown -h root:root -- " + dir,
+		"/usr/bin/gnuchmod go-w -- " + dir,
 	}
 
 	if diff := cmp.Diff(want, calls); diff != "" {
@@ -1844,16 +1844,16 @@ func auditImmutableStubWith(t *testing.T, tree *auditRunnerTree, after string, a
 		after
 
 	if applyOpt {
-		auditStepRequireTool(t, "/usr/bin/chmod")
+		auditStepRequireTool(t, "/usr/bin/gnuchmod")
 
-		script += "if [ \"${tool}\" = \"/usr/bin/chmod\" ] && [ \"${2:-}\" = \"go-w\" ] && [ \"${last}\" = '" + opt + "' ]; then\n" +
-			"  /usr/bin/chmod go-w -- '" + opt + "' || exit 1\n" +
+		script += "if [ \"${tool}\" = \"/usr/bin/gnuchmod\" ] && [ \"${2:-}\" = \"go-w\" ] && [ \"${last}\" = '" + opt + "' ]; then\n" +
+			"  /usr/bin/gnuchmod go-w -- '" + opt + "' || exit 1\n" +
 			"fi\n"
 	}
 
 	auditStepFile(t, stub, script+
 		"if [ \"${tool}\" = \"/usr/bin/lsattr\" ]; then printf -- '----i---------e-------\\n'; exit 0; fi\n"+
-		"if [ \"${tool}\" = \"/usr/bin/chown\" ] || [ \"${tool}\" = \"/usr/bin/chmod\" ]; then\n"+
+		"if [ \"${tool}\" = \"/usr/bin/gnuchown\" ] || [ \"${tool}\" = \"/usr/bin/gnuchmod\" ]; then\n"+
 		"  [ -e \"${last}\" ] || exit 1\n"+
 		"fi\n"+
 		"exit 0\n")
@@ -1942,19 +1942,19 @@ func auditImmutableCalls(t *testing.T, tree *auditRunnerTree, recorded []string,
 		// /opt itself first: the hosted image leaves it root's and 777, the one directory of the chain that is
 		// no longer the runner's, and the step takes the group and world write bits off it before the chain
 		// below it, then reads it back (issue #901).
-		calls = append(calls, "/usr/bin/chmod go-w -- "+filepath.Dir(tree.cache))
+		calls = append(calls, "/usr/bin/gnuchmod go-w -- "+filepath.Dir(tree.cache))
 
 		for _, dir := range []string{externals, tree.cache} {
 			calls = append(calls,
-				"/usr/bin/chown -h root:root -- "+dir,
-				"/usr/bin/chmod go-w -- "+dir)
+				"/usr/bin/gnuchown -h root:root -- "+dir,
+				"/usr/bin/gnuchmod go-w -- "+dir)
 		}
 	}
 
 	for _, locked := range trees {
 		calls = append(calls,
-			"/usr/bin/chown -R root:root -- "+locked,
-			"/usr/bin/chmod -R a-w,go+rX -- "+locked)
+			"/usr/bin/gnuchown -R root:root -- "+locked,
+			"/usr/bin/gnuchmod -R a-w,go+rX -- "+locked)
 	}
 
 	parents := []string{

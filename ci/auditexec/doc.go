@@ -9,7 +9,10 @@
 // `audit-exec <name> <args...>` maps name to a fixed absolute path, never
 // through PATH, changes into its fixed working directory /srv/audit/work
 // (os.Chdir; a change that fails exits 127, as a failed exec does) and
-// replaces itself with that program (syscall.Exec). The program's
+// replaces itself with that program (syscall.Exec). Each coreutil maps to
+// GNU's /usr/bin/gnu<name>, never the runner's bare /usr/bin/<name>, which
+// on ubuntu-26.04 is uutils': the option rules below are GNU's (issue #577).
+// The program's
 // environment is exactly the wrapper's own allow list: nothing of the
 // caller's is inherited.
 //

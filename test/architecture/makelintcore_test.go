@@ -339,7 +339,7 @@ var pinnedDigest = regexp.MustCompile(`(?m)^# renovate: datasource=github-releas
 func TestPinnedToolScriptsPinsAgree(t *testing.T) {
 	t.Parallel()
 
-	wantProject := map[string]string{"actionlint": "rhysd/actionlint", "gitleaks": "gitleaks/gitleaks"}
+	wantProject := map[string]string{"actionlint": "kjanat/actionlint", "gitleaks": "gitleaks/gitleaks"}
 
 	for _, tool := range slices.Sorted(maps.Keys(pinnedToolScripts)) {
 		script := pinnedToolScripts[tool]

@@ -1437,6 +1437,29 @@ The model job's errors that point here are titled `Audit model`. What each means
   paragraph above; `refused: the Claude Code tarball does not match its pin` is step 11's checksum
   paragraph, for the CLI's pin in `.github/claude-code.yaml`. The line cannot tell a token from the
   usage limit: if the limit has not been reached, renew the token.
+- The bubblewrap AppArmor guard (the `Load the AppArmor profile for bubblewrap` step, and `Re-assert the
+  bubblewrap AppArmor guard` just before the sudo rule goes, issue #577), each `see runbook step 10`:
+  `the loaded AppArmor profiles could not be read` and `no AppArmor profile is loaded, want
+  shift2eu-audit-bwrap alone` (the root read of `/sys/kernel/security/apparmor/profiles` failed or gave
+  nothing), `the AppArmor profile <name> is still loaded` (`<name>` is `bwrap` or `unpriv_bwrap`, or ends
+  in `//bwrap` or `//unpriv_bwrap`; `:glycin:bwrap` passes on purpose: a profile in another AppArmor
+  namespace is not refused by name, because glycin's is always loaded, and the label check, which wants
+  bubblewrap's own label to be `shift2eu-audit-bwrap (unconfined)`, catches one that would confine
+  bubblewrap), `more than one shift2eu-audit-bwrap profile is loaded`, `no
+  shift2eu-audit-bwrap profile is loaded, want exactly one`, `bubblewrap runs under AppArmor label
+  <label>, want shift2eu-audit-bwrap (unconfined)` (bubblewrap, run as the runner user, reads its own
+  label from `/proc/self/attr/apparmor/current`) and `kernel.apparmor_restrict_unprivileged_userns is not
+  1`. The load step removes Ubuntu's `bwrap-userns-restrict` profiles and disables them (a link in
+  `/etc/apparmor.d/disable`, so a reload of the policy leaves them out) before it loads ours, and the
+  guard checks the loaded profiles by name, as root, and bubblewrap's own label; it reads no profile's
+  `attach`, which the 26.04 kernel prints as `<unknown>`. No model session ran yet, so nothing to rotate.
+  In the re-assert step, a profile back that the load step had removed means a step between the two
+  loaded it past the disable link (an `apparmor_parser` run on its file by hand, say): find which before
+  the new run. In the load step, the runner image changed under `ubuntu-26.04`: Ubuntu's profile set, its
+  file name, the profiles list's format or the label bubblewrap reports. A failed `apparmor_parser -R`
+  (the step's first line, under `set -e`) means the image no longer ships
+  `/etc/apparmor.d/bwrap-userns-restrict` under that name. Compare the image with what ADR 0040 records for this step (its 2026-12-24 amendment),
+  report it with the log, and start the new run only once the step matches the image.
 - `preflight failed: the transcript is not stream-json at line <n>: <class>; see runbook step 10`: a
   line of the preflight's transcript is no stream-json element. The line names its number (counted from
   1, empty lines too) and its class, never its text, which stays private (ADR 0040, issue #590):
@@ -1752,7 +1775,7 @@ The model job's errors that point here are titled `Audit model`. What each means
   disable succeeded: since the step removes the socket file itself, the file's absence no longer shows the
   daemon stopped. Check, on a runner of the same image, `systemctl status docker.service docker.socket`
   and `systemctl list-dependencies --reverse docker.service` for a unit that starts Docker again. The
-  runner image changed under `ubuntu-24.04`: compare it with what ADR 0040 records for this step
+  runner image changed under `ubuntu-26.04`: compare it with what ADR 0040 records for this step
   before changing it, and start the new run only once the step matches the image.
 
 ```bash
@@ -1861,6 +1884,27 @@ gh run watch <run_id> --repo timothymamo/shift2eu --exit-status > /dev/null && e
 # PASS, once it finishes: succeeded, and the new run opens the report PR (step 8's checks)
 # FAIL: no "succeeded" line: read the publish job's summary line (below)
 ```
+
+The first step of each job checks the GNU coreutils its steps run (issue #577, ADR 0040): on
+`ubuntu-26.04` the bare `/usr/bin/<tool>` is uutils' for every tool but `cp`, `rm` and `true`, so every
+step calls GNU's `/usr/bin/gnu<tool>` (those three included), and the check holds each of those paths to
+the `gnu-coreutils` package; the model job's list includes `ln`, which the AppArmor step's disable link
+runs. Its errors, titled after the job and
+each `see runbook step 11`: `/usr/bin/gnureadlink is not GNU coreutils'` (the check's own tool, read
+first), `/usr/bin/gnu<tool> is not its own path` (a link, so perhaps to uutils' multicall binary) and
+`/usr/bin/gnu<tool> is not GNU coreutils'` (its `--version` names another project); a `dpkg-query` line
+that fails stops the step with no message of its own, and means the file belongs to no package or to
+another than `gnu-coreutils`. Nothing ran before the check, so nothing to rotate. The runner image changed
+under `ubuntu-26.04`: on a runner of the same image, `dpkg -L gnu-coreutils` and `ls -l /usr/bin/gnu*`
+show what it holds now. Compare it with ADR 0040's list for the job, report it with the log, and start the
+new run only once the workflow matches the image.
+
+In the model job's `Install the pinned tools` step, a failed line
+`[ "$(/usr/bin/dpkg-query -W -f='${Version}' bubblewrap)" = "${BUBBLEWRAP_VERSION}" ]`, or its twin for
+`socat` and `SOCAT_VERSION`, stops the step under `set -e` with no message of its own: `dpkg -i` installed
+the pinned `.deb`, yet dpkg reports another version (a held or newer package the image ships). Compare the
+image's package with the pin and ADR 0040's amendment of 2026-12-24 (its section 3), report it with the
+log, and start the new run only once the pin and the image agree.
 
 A download step's error `<tool>'s checksum differs from its pin: see runbook step 11` (titled `Audit
 checks`, `Audit model` or `Audit publish`, after the job whose download step it is) means the file

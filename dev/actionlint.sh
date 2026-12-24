@@ -2,7 +2,9 @@
 # Runs actionlint on .github/workflows, for make lint-core and CI (issue #164,
 # docs/adr/0022-lint-shell-scripts-and-workflows-with-shellcheck-and-actionlint.md).
 #
-# actionlint is the release pinned below: on first use the script downloads its archive for this platform,
+# actionlint is kjanat/actionlint, the maintained fork of rhysd/actionlint whose release knows the
+# ubuntu-26.04 runner label the scheduled audit runs on (issue #576, docs/adr/0057's amendment), with no
+# config file: the refusal below stays. It is the release pinned below: on first use the script downloads its archive for this platform,
 # checks it against the pinned SHA-256 and caches the binary under .cache/actionlint/<version>/ (git-ignored),
 # so nothing builds it and nothing is installed outside the repository (docs/adr/0057, which replaces the
 # tools/go.mod pin of ADR 0022). A digest that does not match stops the run and caches nothing. Renovate bumps
@@ -10,7 +12,7 @@
 # .github/renovate.json5).
 #
 # actionlint hands every run: script to the shellcheck binary, and runs it with --norc (rule_shellcheck.go in
-# actionlint v1.7.12), so no .shellcheckrc changes what it reports; the shellcheck it starts inherits this
+# kjanat/actionlint v1.17.1, runShellcheck), so no .shellcheckrc changes what it reports; the shellcheck it starts inherits this
 # environment, and --norc does not stop SHELLCHECK_OPTS, whose words shellcheck puts before its own
 # arguments, so the script unsets it. Given a shellcheck it cannot run, actionlint disables that check and
 # still passes, so this script resolves the shellcheck first, fails loudly without it, and hands actionlint
@@ -19,23 +21,23 @@
 # actionlint reads .github/actionlint.yaml or .github/actionlint.yml whenever one exists, tracked or not,
 # and such a file can ignore whole rules, so an untracked one would make a native run report less than
 # CI's. test/lint refuses a tracked one; this script refuses one that merely exists. Passing actionlint a
-# -config-file of our own instead would not do: v1.7.12 still parses the repository's file when it finds
-# the project (project.go), and a refusal says why the run stopped where an override would hide the file.
+# -config-file of our own instead would not do: v1.17.1 still parses the repository's file when it finds
+# the project (project.go's findProject, config.go's loadRepoConfig), and a refusal says why the run stopped where an override would hide the file.
 #
 # Usage: dev/actionlint.sh   (from the repository root, where make runs it)
 set -euo pipefail
 
-# renovate: datasource=github-releases depName=rhysd/actionlint
-version="v1.7.12"
+# renovate: datasource=github-releases depName=kjanat/actionlint
+version="v1.17.1"
 # SHA-256 of actionlint_<version>_<os>_<arch>.tar.gz, from the release's checksums file.
-# renovate: datasource=github-release-attachments depName=rhysd/actionlint digestVersion=v1.7.12
-sha256_linux_amd64="8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
-# renovate: datasource=github-release-attachments depName=rhysd/actionlint digestVersion=v1.7.12
-sha256_linux_arm64="325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6"
-# renovate: datasource=github-release-attachments depName=rhysd/actionlint digestVersion=v1.7.12
-sha256_darwin_amd64="5b44c3bc2255115c9b69e30efc0fecdf498fdb63c5d58e17084fd5f16324c644"
-# renovate: datasource=github-release-attachments depName=rhysd/actionlint digestVersion=v1.7.12
-sha256_darwin_arm64="aba9ced2dee8d27fecca3dc7feb1a7f9a52caefa1eb46f3271ea66b6e0e6953f"
+# renovate: datasource=github-release-attachments depName=kjanat/actionlint digestVersion=v1.17.1
+sha256_linux_amd64="6bfe0f49f0e108b9b23732baf7de63bfa4d89174fa40f9cb98feb9676df3318f"
+# renovate: datasource=github-release-attachments depName=kjanat/actionlint digestVersion=v1.17.1
+sha256_linux_arm64="81fa498f30f5dfadcc87fff0ff073281703fc56e9b50bc523b415c69aef0cccc"
+# renovate: datasource=github-release-attachments depName=kjanat/actionlint digestVersion=v1.17.1
+sha256_darwin_amd64="5f7c36a84ba0a1dabfa3f7c50e784db610dba459c9ed4a84d388aa8fc74263c7"
+# renovate: datasource=github-release-attachments depName=kjanat/actionlint digestVersion=v1.17.1
+sha256_darwin_arm64="c19eed4942963cf37dd058dd5ad3871ad2c655062234de539cabc8405ad27342"
 
 die() {
   echo >&2 "actionlint: $*"
@@ -90,7 +92,7 @@ if [ ! -x "${bin}" ]; then
   trap 'rm -rf "${work}"' EXIT
   echo >&2 "actionlint: downloading ${asset} (${version}) into ${cache}"
   curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 --retry 3 --retry-max-time 120 -o "${work}/${asset}" \
-    "https://github.com/rhysd/actionlint/releases/download/${version}/${asset}" ||
+    "https://github.com/kjanat/actionlint/releases/download/${version}/${asset}" ||
     die "could not download ${asset}"
   got="$(sha256 "${work}/${asset}")"
   [ "${got}" = "${want}" ] ||

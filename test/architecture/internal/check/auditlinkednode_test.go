@@ -1858,7 +1858,7 @@ const (
 	// auditStepTargetStatSeam is the one command the two steps read the target's owner and its mode with,
 	// exactly as the scripts write it. The rewrite puts a case's own command in its place: one that fails, or
 	// one that prints the owner alone, so the mode is empty (issue #869's audit finding S1, review finding 2).
-	auditStepTargetStatSeam = `stat -c '%u %a' -- "${target}"`
+	auditStepTargetStatSeam = `/usr/bin/gnustat -c '%u %a' -- "${target}"`
 
 	// auditStepTargetOwnerSeam and auditStepTargetModeSeam split the read's one line into the owner and the
 	// mode, exactly as the scripts write them: the owner is what precedes the single space and the mode what
@@ -1887,7 +1887,7 @@ const (
 	// auditStepAncestorStatSeam is the one command both steps read an ancestor's owner and its mode with,
 	// exactly as the scripts write it above auditStepCacheOwnerSeam: one stat per directory on the walk, whose
 	// failure leaves both empty (issue #869's review round 2).
-	auditStepAncestorStatSeam = `stat -c '%u %a' -- "${ancestor}"`
+	auditStepAncestorStatSeam = `/usr/bin/gnustat -c '%u %a' -- "${ancestor}"`
 
 	// auditStepAncestorLoopSeam starts the walk both steps take from the target's parent up to the image's
 	// cache directory itself, and auditStepAncestorLinkSeam is the walk's no-link check of each directory on
@@ -2471,7 +2471,7 @@ func TestAuditRecordAndVerifyStepsRefuseTheRunnerCacheExternalsLink(t *testing.T
 
 				auditStepRunnerCacheLink(t, tree, filepath.Join(tree.cache, "externals"))
 
-				tree.targetStat = `stat -c '%u ' -- "${target}"`
+				tree.targetStat = `/usr/bin/gnustat -c '%u ' -- "${target}"`
 			},
 			want: []string{"the link check", "{cache}/externals"},
 		},
@@ -2539,7 +2539,7 @@ func TestAuditRecordAndVerifyStepsRefuseTheRunnerCacheExternalsLink(t *testing.T
 			apply: func(t *testing.T, tree *auditRunnerTree) {
 				t.Helper()
 
-				tree.ancestorStat = `stat -c '%u %a' -- "${ancestor}/missing"`
+				tree.ancestorStat = `/usr/bin/gnustat -c '%u %a' -- "${ancestor}/missing"`
 			},
 			want:   []string{"the cache directory check", "{cache}/", "{R}"},
 			absent: []string{"{cache}/missing", "stat:"},
@@ -3678,8 +3678,8 @@ func (tree *auditRunnerTree) rewrite(t *testing.T, script string) string {
 		{old: auditStepAncestorStatSeam, val: tree.ancestorStat},
 		{old: auditStepCacheOwnerSeam, val: auditStepCacheOwnerComparison(tree.cacheOwner)},
 		// The steps call sudo and install by their absolute paths (issue #1071).
-		{old: "/usr/bin/sudo /usr/bin/install -o root -g root -m 0444 ", val: "/usr/bin/install -m 0444 "},
-		{old: "/usr/bin/sudo /usr/bin/install -o root -g root -m 444 ", val: "/usr/bin/install -m 444 "},
+		{old: "/usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0444 ", val: "/usr/bin/gnuinstall -m 0444 "},
+		{old: "/usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 444 ", val: "/usr/bin/gnuinstall -m 444 "},
 	} {
 		script = strings.ReplaceAll(script, replacement.old, replacement.val)
 	}

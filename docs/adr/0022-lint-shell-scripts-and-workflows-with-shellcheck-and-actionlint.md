@@ -2,7 +2,10 @@
 
 - Status: Accepted. Superseded in part by [0057](0057-split-the-makefile-into-the-template-core-and-mk-files.md):
   actionlint is no longer a tool of `tools/go.mod`, which is gone, but a release `dev/actionlint.sh` pins
-  by version and SHA-256, and shellcheck and actionlint run in `make lint-core`, not `make lint`.
+  by version and SHA-256, and shellcheck and actionlint run in `make lint-core`, not `make lint`. That
+  release is kjanat/actionlint's, a maintained fork of rhysd/actionlint that knows the `ubuntu-26.04` label,
+  since issue #576 (ADR 0057's 2026-12-24 amendment); this record's refusal of an actionlint config file
+  stands.
 - Date: 2026-11-12
 
 ## Context

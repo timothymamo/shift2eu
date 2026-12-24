@@ -685,7 +685,7 @@ func TestScheduledSecurityAuditWorkflowRunsTheModelToolsFromTheRootOwnedDirector
 	t.Run("the tools' directory is root-owned and read-only", func(t *testing.T) {
 		t.Parallel()
 
-		want := "/usr/bin/sudo /usr/bin/install -d -o root -g root -m 0555 " + auditModelToolsDir
+		want := "/usr/bin/sudo /usr/bin/gnuinstall -d -o root -g root -m 0555 " + auditModelToolsDir
 
 		for _, line := range lines {
 			if strings.TrimSpace(line) == want {
@@ -704,12 +704,12 @@ func TestScheduledSecurityAuditWorkflowRunsTheModelToolsFromTheRootOwnedDirector
 
 			for _, line := range lines {
 				trimmed := strings.TrimSpace(line)
-				if strings.HasPrefix(trimmed, "/usr/bin/sudo /usr/bin/install -o root -g root -m 0555 ") && strings.HasSuffix(trimmed, " "+target) {
+				if strings.HasPrefix(trimmed, "/usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0555 ") && strings.HasSuffix(trimmed, " "+target) {
 					return
 				}
 			}
 
-			t.Errorf("%s's model job holds no \"/usr/bin/sudo /usr/bin/install -o root -g root -m 0555 <source> %s\" line: %s is installed root-owned with mode 0555 there, never into a directory the runner's user can write (ADR 0040, issue #614)", auditWorkflow, target, tool)
+			t.Errorf("%s's model job holds no \"/usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0555 <source> %s\" line: %s is installed root-owned with mode 0555 there, never into a directory the runner's user can write (ADR 0040, issue #614)", auditWorkflow, target, tool)
 		})
 
 		t.Run("run by its installed path: "+tool, func(t *testing.T) {
@@ -1121,7 +1121,7 @@ const auditToolSeparators = " \t\n\"';&|()<>=`"
 // compiles, and neither runs the tool.
 func auditToolUses(line, tool, want string) []string {
 	trimmed := strings.TrimSpace(line)
-	if strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "/usr/bin/sudo /usr/bin/install ") || strings.HasPrefix(trimmed, "install ") ||
+	if strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "/usr/bin/sudo /usr/bin/gnuinstall ") || strings.HasPrefix(trimmed, "install ") ||
 		strings.HasPrefix(trimmed, "tar ") || strings.Contains(trimmed, "go build ") {
 		return nil
 	}
@@ -1733,10 +1733,11 @@ func TestScheduledSecurityAuditWorkflowPublishJobDecryptsAndUsesTheToolOutputs(t
 			fmt.Sprintf(`id="$(jq -er '.[] | select(.name == "%s") | .id' "${artifact}")"`, name),
 			fmt.Sprintf(`digest="$(jq -er '.[] | select(.name == "%s") | .digest' "${artifact}")"`, name),
 			fmt.Sprintf(`gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip" > "${RUNNER_TEMP}/%s.zip"`, name),
-			fmt.Sprintf(`echo "${digest#sha256:}  ${RUNNER_TEMP}/%s.zip" | sha256sum --check --strict -`, name),
-			fmt.Sprintf(`mkdir "${RUNNER_TEMP}/%s"`, name),
+			// The coreutils by GNU's paths (issue #577).
+			fmt.Sprintf(`echo "${digest#sha256:}  ${RUNNER_TEMP}/%s.zip" | /usr/bin/gnusha256sum --check --strict -`, name),
+			fmt.Sprintf(`/usr/bin/gnumkdir "${RUNNER_TEMP}/%s"`, name),
 			fmt.Sprintf(`unzip -q "${RUNNER_TEMP}/%s.zip" -d "${RUNNER_TEMP}/%s"`, name, name),
-			fmt.Sprintf(`if [ "$(ls -A "${RUNNER_TEMP}/%s")" != %s.age ]; then`, name, name),
+			fmt.Sprintf(`if [ "$(/usr/bin/gnuls -A "${RUNNER_TEMP}/%s")" != %s.age ]; then`, name, name),
 		} {
 			if !strings.Contains(joined, want) {
 				t.Errorf("%s's publish job holds no %q line: it downloads %s from the checked artifact.json's own ID and digest, checks its sha256, and unpacks its one ciphertext (issue #1044, decision B0a)", auditWorkflow, want, name)
@@ -1755,7 +1756,7 @@ func TestScheduledSecurityAuditWorkflowPublishJobDecryptsAndUsesTheToolOutputs(t
 	decrypt := strings.Join(decryptLines, "\n")
 
 	if !slices.Contains(decryptLines, "        timeout-minutes: 2") {
-		t.Errorf("%s's %q step holds no \"timeout-minutes: 2\" line: want 2 minutes so the publish job's steps, with its 5 minutes of set-up and post steps, leave 3 minutes of slack under its 90 (issue #1044)", auditWorkflow, strings.TrimPrefix(decryptHead, "      - name: "))
+		t.Errorf("%s's %q step holds no \"timeout-minutes: 2\" line: want 2 minutes so the publish job's steps, with its 5 minutes of set-up and post steps, leave 3 minutes of slack under its 95 (issues #1044 and #577)", auditWorkflow, strings.TrimPrefix(decryptHead, "      - name: "))
 	}
 
 	for _, want := range []string{
@@ -2860,8 +2861,11 @@ func TestScheduledSecurityAuditWorkflowModelJobUsesAbsoluteCommands(t *testing.T
 	wrapper := auditStepByName(t, steps, "Build and install the audit's command wrapper")
 	wrapperLines := auditStepRunLines(wrapper)
 
-	for _, command := range []string{"sudo", "install", "chmod", "id"} {
-		if want := "/usr/bin/" + command; !auditScriptRunsWord(wrapperLines, want) {
+	// sudo by its path, and install, chmod and id by GNU's (issue #577).
+	for command, want := range map[string]string{
+		"sudo": "/usr/bin/sudo", "install": "/usr/bin/gnuinstall", "chmod": "/usr/bin/gnuchmod", "id": "/usr/bin/gnuid",
+	} {
+		if !auditScriptRunsWord(wrapperLines, want) {
 			t.Errorf("%s's model job step %q never runs %s: the wrapper build step must call %s by its absolute path, so no directory the runner's user can write stands another program in for it (issue #1071, ADR 0040)",
 				auditWorkflow, wrapper.name, want, command)
 		}
@@ -2884,11 +2888,12 @@ func TestScheduledSecurityAuditWorkflowModelJobUsesAbsoluteCommands(t *testing.T
 		{step: "Install the pinned tools", commands: []string{"/usr/bin/dpkg"}},
 		{step: "Load the AppArmor profile for bubblewrap", commands: []string{"/usr/sbin/apparmor_parser"}},
 		{step: "Decrypt the checks' results into the audit directory", commands: []string{"/usr/bin/tar"}},
-		{step: "Copy the checkout into the audit directory", commands: []string{"/usr/bin/cp"}},
+		// The coreutils by GNU's paths (issue #577).
+		{step: "Copy the checkout into the audit directory", commands: []string{"/usr/bin/gnucp"}},
 		{
 			step: "Stop Docker and remove the runner user's sudo rule",
 			commands: []string{
-				"/usr/bin/sudo", "/usr/bin/systemctl", "/usr/bin/rm", "/usr/bin/stat", "/usr/bin/sha256sum", "/usr/bin/cut", "/usr/bin/true",
+				"/usr/bin/sudo", "/usr/bin/systemctl", "/usr/bin/gnurm", "/usr/bin/gnustat", "/usr/bin/gnusha256sum", "/usr/bin/gnucut", "/usr/bin/gnutrue",
 			},
 		},
 	}
@@ -2921,7 +2926,7 @@ func TestScheduledSecurityAuditWorkflowModelJobUsesAbsoluteCommands(t *testing.T
 	copyStep := auditStepByName(t, steps, "Copy the checkout into the audit directory")
 	for _, line := range auditStepRunLines(copyStep) {
 		for _, use := range auditShellCommandUses(line, []string{"cp"}) {
-			t.Errorf("%s's model job step %q runs %s by its bare word (%q): want /usr/bin/cp, the absolute path no PATH lookup can stand another program in for (issue #1071, ADR 0040)",
+			t.Errorf("%s's model job step %q runs %s by its bare word (%q): want /usr/bin/gnucp, the absolute path no PATH lookup can stand another program in for (issue #1071, ADR 0040)",
 				auditWorkflow, copyStep.name, use, strings.TrimSpace(line))
 		}
 	}
@@ -3091,7 +3096,7 @@ func TestScheduledSecurityAuditWorkflowModelJobRecordsAndChecksToolsDigest(t *te
 	}
 
 	const (
-		toolsDigest = `tools_sha256="$(/usr/bin/sha256sum /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)"`
+		toolsDigest = `tools_sha256="$(/usr/bin/gnusha256sum /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish | /usr/bin/gnusha256sum | /usr/bin/gnucut -d ' ' -f 1)"`
 		toolsRecord = `echo "tools-sha256=${tools_sha256}" >> "${GITHUB_OUTPUT}"`
 	)
 
@@ -3181,7 +3186,7 @@ func TestScheduledSecurityAuditWorkflowModelJobRecordsAndChecksToolsDigest(t *te
 			sudoRuleAt = i
 		}
 
-		if strings.Contains(line, "-n /usr/bin/true") && sudoCheckAt < 0 {
+		if strings.Contains(line, "-n /usr/bin/gnutrue") && sudoCheckAt < 0 {
 			sudoCheckAt = i
 		}
 	}
@@ -3215,9 +3220,10 @@ func TestScheduledSecurityAuditWorkflowModelJobRecordsAndChecksToolsDigest(t *te
 }
 
 // TestScheduledSecurityAuditWorkflowModelJobHashesDigestTools pins issue #1071
-// part 3b: the digest tools the hardening step trusts - /usr/bin/sha256sum and
-// /usr/bin/cut - are hashed in the model job's first step, before any
-// sudo-capable step runs, recorded as the step output digest-tools-sha256, and
+// part 3b: the digest tools the hardening step trusts - /usr/bin/gnusha256sum
+// and /usr/bin/gnucut - are hashed in the model job's fetch step, the first
+// after the read-only GNU coreutils check (issue #577), before any
+// sudo-capable step runs sudo, recorded as the step output digest-tools-sha256, and
 // checked again by the hardening step before it trusts them for the bin and
 // tools digests.
 func TestScheduledSecurityAuditWorkflowModelJobHashesDigestTools(t *testing.T) {
@@ -3225,15 +3231,30 @@ func TestScheduledSecurityAuditWorkflowModelJobHashesDigestTools(t *testing.T) {
 
 	steps := auditJobSteps(auditJobLines(t, "model"))
 	if len(steps) == 0 {
-		t.Fatalf("%s's model job holds no steps: the job's first step hashes the digest tools (issue #1071)", auditWorkflow)
+		t.Fatalf("%s's model job holds no steps: the job's fetch step, after the GNU coreutils check, hashes the digest tools (issues #1071 and #577)", auditWorkflow)
 	}
 
+	// The GNU coreutils check runs before it since issue #577: a check that only reads, which runs no
+	// sudo either, so the digest step is still the first step that could change what the digest covers.
 	first := steps[0]
+	if first.name == "Check the GNU coreutils" && len(steps) > 1 {
+		var gnuSudo []string
+		for _, line := range auditStepRunLines(first) {
+			gnuSudo = append(gnuSudo, auditShellCommandUses(line, []string{"sudo", "/usr/bin/sudo"})...)
+		}
+
+		if len(gnuSudo) > 0 {
+			t.Errorf("%s's model job GNU coreutils check runs sudo (%q): it runs before the digest tools are hashed, so it may run no sudo-capable command (issues #1071 and #577, ADR 0040)", auditWorkflow, gnuSudo)
+		}
+
+		first = steps[1]
+	}
+
 	firstID := auditStepID(first)
 	firstScript := auditStepRunLines(first)
 
 	const (
-		digestTools = `digest_tools_sha256="$(/usr/bin/sha256sum /usr/bin/sha256sum /usr/bin/cut | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)"`
+		digestTools = `digest_tools_sha256="$(/usr/bin/gnusha256sum /usr/bin/gnusha256sum /usr/bin/gnucut | /usr/bin/gnusha256sum | /usr/bin/gnucut -d ' ' -f 1)"`
 		record      = `echo "digest-tools-sha256=${digest_tools_sha256}" >> "${GITHUB_OUTPUT}"`
 	)
 
@@ -3245,7 +3266,7 @@ func TestScheduledSecurityAuditWorkflowModelJobHashesDigestTools(t *testing.T) {
 	}
 
 	if assignAt < 0 {
-		t.Errorf("%s's model job first step %q holds no %q line: the first step hashes /usr/bin/sha256sum and /usr/bin/cut before any sudo-capable step runs (issue #1071, ADR 0040)",
+		t.Errorf("%s's model job first step %q holds no %q line: the fetch step hashes /usr/bin/gnusha256sum and /usr/bin/gnucut before any step runs sudo (issues #1071 and #577, ADR 0040)",
 			auditWorkflow, first.name, digestTools)
 	}
 
@@ -3298,7 +3319,7 @@ func TestScheduledSecurityAuditWorkflowModelJobHashesDigestTools(t *testing.T) {
 	}
 
 	if freshAt < 0 {
-		t.Errorf("%s's model job hardening step holds no %q line: it recomputes the digest of /usr/bin/sha256sum and /usr/bin/cut to compare (issue #1071, ADR 0040)", auditWorkflow, digestTools)
+		t.Errorf("%s's model job hardening step holds no %q line: it recomputes the digest of /usr/bin/gnusha256sum and /usr/bin/gnucut to compare (issue #1071, ADR 0040)", auditWorkflow, digestTools)
 	}
 
 	if compareAt < 0 {
@@ -3308,11 +3329,11 @@ func TestScheduledSecurityAuditWorkflowModelJobHashesDigestTools(t *testing.T) {
 	binDigestAt, toolsDigestAt := -1, -1
 
 	for i, line := range hardeningScript {
-		if strings.Contains(line, `bin_sha256="$(/usr/bin/sha256sum /srv/audit/bin/audit-exec`) && binDigestAt < 0 {
+		if strings.Contains(line, `bin_sha256="$(/usr/bin/gnusha256sum /srv/audit/bin/audit-exec`) && binDigestAt < 0 {
 			binDigestAt = i
 		}
 
-		if strings.Contains(line, `tools_sha256="$(/usr/bin/sha256sum /srv/audit/tools/age`) && toolsDigestAt < 0 {
+		if strings.Contains(line, `tools_sha256="$(/usr/bin/gnusha256sum /srv/audit/tools/age`) && toolsDigestAt < 0 {
 			toolsDigestAt = i
 		}
 	}
@@ -3338,7 +3359,7 @@ func TestScheduledSecurityAuditWorkflowModelJobHashesDigestTools(t *testing.T) {
 }
 
 // TestModelJobSudoCapableStepsRunUnderAPrivilegedShell pins issue #1077 part
-// 4: each sudo-capable step of the model job - the twelve steps before the
+// 4: each sudo-capable step of the model job - the thirteen steps before the
 // hardening step and the hardening step itself - runs its script under a bash
 // that reads no BASH_ENV or other shell start-up file, as defence in depth
 // against a start-up file racing the sudo rule's removal. The spelling is
@@ -3369,18 +3390,22 @@ func TestModelJobSudoCapableStepsRunUnderAPrivilegedShell(t *testing.T) {
 		name        string
 		sudoCapable bool
 	}{
+		// The GNU check runs first since issue #577: every later step calls GNU's coreutils by the paths
+		// it checks.
+		{name: "Check the GNU coreutils", sudoCapable: true},
 		{name: "Fetch the audited commit", sudoCapable: true},
 		{name: "Download the Go modules", sudoCapable: true},
 		{name: "Read the Claude Code pin", sudoCapable: true},
 		{name: "Install the pinned tools", sudoCapable: true},
 		{name: "Load the AppArmor profile for bubblewrap", sudoCapable: true},
-		{name: "Check the GNU coreutils", sudoCapable: true},
 		{name: "Build and install the audit's command wrapper", sudoCapable: true},
 		{name: "List the run's artifacts and download the checks' ciphertext", sudoCapable: true},
 		{name: "Decrypt the checks' results into the audit directory", sudoCapable: true},
 		{name: "Copy the checkout into the audit directory", sudoCapable: true},
 		{name: "Make the upload action's tree and the runner's node immutable", sudoCapable: true},
 		{name: "Record the upload action's digests", sudoCapable: true},
+		// The bubblewrap guard re-asserted before sudo goes (issue #577).
+		{name: "Re-assert the bubblewrap AppArmor guard", sudoCapable: true},
 		{name: "Stop Docker and remove the runner user's sudo rule", sudoCapable: true},
 		{name: "Run the audit in Claude Code's sandbox"},
 		{name: "Encrypt the audit's result to the publish key"},
@@ -3436,7 +3461,7 @@ func TestModelJobSudoCapableStepsRunUnderAPrivilegedShell(t *testing.T) {
 			}
 
 			if len(shells) != 0 {
-				t.Errorf("%s's model job step %q has shell: entries %q, want none: only the thirteen sudo-capable steps run under the privileged shell (issue #1077 part 4)",
+				t.Errorf("%s's model job step %q has shell: entries %q, want none: only the fourteen sudo-capable steps run under the privileged shell (issue #1077 part 4)",
 					auditWorkflow, step.name, shells)
 			}
 		})

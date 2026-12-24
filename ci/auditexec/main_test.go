@@ -240,68 +240,68 @@ func TestRunExecsTheListedCommands(t *testing.T) {
 		{
 			name:     "sha256sum",
 			args:     []string{"sha256sum", "/srv/audit/work/result.json"},
-			wantPath: "/usr/bin/sha256sum",
-			wantArgs: []string{"/usr/bin/sha256sum", "/srv/audit/work/result.json"},
+			wantPath: "/usr/bin/gnusha256sum",
+			wantArgs: []string{"/usr/bin/gnusha256sum", "/srv/audit/work/result.json"},
 		},
 		{
 			name:     "base64",
 			args:     []string{"base64", "-w0"},
-			wantPath: "/usr/bin/base64",
-			wantArgs: []string{"/usr/bin/base64", "-w0"},
+			wantPath: "/usr/bin/gnubase64",
+			wantArgs: []string{"/usr/bin/gnubase64", "-w0"},
 		},
 		{
 			name:     "od",
 			args:     []string{"od", "-c", "/srv/audit/checks/x"},
-			wantPath: "/usr/bin/od",
-			wantArgs: []string{"/usr/bin/od", "-c", "/srv/audit/checks/x"},
+			wantPath: "/usr/bin/gnuod",
+			wantArgs: []string{"/usr/bin/gnuod", "-c", "/srv/audit/checks/x"},
 		},
 		{
 			name:     "cat",
 			args:     []string{"cat", "/srv/audit/work/preflight-control.txt"},
-			wantPath: "/usr/bin/cat",
-			wantArgs: []string{"/usr/bin/cat", "/srv/audit/work/preflight-control.txt"},
+			wantPath: "/usr/bin/gnucat",
+			wantArgs: []string{"/usr/bin/gnucat", "/srv/audit/work/preflight-control.txt"},
 		},
 		{
 			name:     "head",
 			args:     []string{"head", "-n", "20", "/srv/audit/work/audit.jsonl"},
-			wantPath: "/usr/bin/head",
-			wantArgs: []string{"/usr/bin/head", "-n", "20", "/srv/audit/work/audit.jsonl"},
+			wantPath: "/usr/bin/gnuhead",
+			wantArgs: []string{"/usr/bin/gnuhead", "-n", "20", "/srv/audit/work/audit.jsonl"},
 		},
 		{
 			name:     "tail",
 			args:     []string{"tail", "-n", "20", "/srv/audit/work/audit.jsonl"},
-			wantPath: "/usr/bin/tail",
-			wantArgs: []string{"/usr/bin/tail", "-n", "20", "/srv/audit/work/audit.jsonl"},
+			wantPath: "/usr/bin/gnutail",
+			wantArgs: []string{"/usr/bin/gnutail", "-n", "20", "/srv/audit/work/audit.jsonl"},
 		},
 		{
 			name:     "wc",
 			args:     []string{"wc", "-l"},
-			wantPath: "/usr/bin/wc",
-			wantArgs: []string{"/usr/bin/wc", "-l"},
+			wantPath: "/usr/bin/gnuwc",
+			wantArgs: []string{"/usr/bin/gnuwc", "-l"},
 		},
 		{
 			name:     "sort",
 			args:     []string{"sort", "-u"},
-			wantPath: "/usr/bin/sort",
-			wantArgs: []string{"/usr/bin/sort", "-u"},
+			wantPath: "/usr/bin/gnusort",
+			wantArgs: []string{"/usr/bin/gnusort", "-u"},
 		},
 		{
 			name:     "uniq",
 			args:     []string{"uniq", "-c"},
-			wantPath: "/usr/bin/uniq",
-			wantArgs: []string{"/usr/bin/uniq", "-c"},
+			wantPath: "/usr/bin/gnuuniq",
+			wantArgs: []string{"/usr/bin/gnuuniq", "-c"},
 		},
 		{
 			name:     "cut",
 			args:     []string{"cut", "-d", ":", "-f", "1"},
-			wantPath: "/usr/bin/cut",
-			wantArgs: []string{"/usr/bin/cut", "-d", ":", "-f", "1"},
+			wantPath: "/usr/bin/gnucut",
+			wantArgs: []string{"/usr/bin/gnucut", "-d", ":", "-f", "1"},
 		},
 		{
 			name:     "tr",
 			args:     []string{"tr", "-d", "\\r"},
-			wantPath: "/usr/bin/tr",
-			wantArgs: []string{"/usr/bin/tr", "-d", "\\r"},
+			wantPath: "/usr/bin/gnutr",
+			wantArgs: []string{"/usr/bin/gnutr", "-d", "\\r"},
 		},
 	}
 
@@ -1599,19 +1599,19 @@ func TestRunHoldsEveryPathWordToTheAllowList(t *testing.T) {
 			{
 				name:     "cat of the checkout's dev/ by its full path",
 				args:     []string{"cat", "/srv/audit/checkout/dev/tofu.sh"},
-				wantPath: "/usr/bin/cat",
+				wantPath: "/usr/bin/gnucat",
 			},
 			{
 				// A word without a "/" is a name in the wrapper's working
 				// directory, /srv/audit/work.
 				name:     "a bare name in the work directory",
 				args:     []string{"cat", "x"},
-				wantPath: "/usr/bin/cat",
+				wantPath: "/usr/bin/gnucat",
 			},
 			{
 				name:     "cat of the work directory's file",
 				args:     []string{"cat", "/srv/audit/work/x"},
-				wantPath: "/usr/bin/cat",
+				wantPath: "/usr/bin/gnucat",
 			},
 			{
 				name:     "the word proc in a grep pattern is no path",
@@ -1621,7 +1621,7 @@ func TestRunHoldsEveryPathWordToTheAllowList(t *testing.T) {
 			{
 				name:     "a directory named proc inside the work area is no /proc",
 				args:     []string{"cat", "/srv/audit/work/proc/x"},
-				wantPath: "/usr/bin/cat",
+				wantPath: "/usr/bin/gnucat",
 			},
 			{
 				name:     "a jq filter is no path",
@@ -1631,27 +1631,27 @@ func TestRunHoldsEveryPathWordToTheAllowList(t *testing.T) {
 			{
 				name:     "stdin is no path",
 				args:     []string{"cat", "-"},
-				wantPath: "/usr/bin/cat",
+				wantPath: "/usr/bin/gnucat",
 			},
 			{
 				name:     "head's -n value and its file",
 				args:     []string{"head", "-n", "5", "/srv/audit/work/x"},
-				wantPath: "/usr/bin/head",
+				wantPath: "/usr/bin/gnuhead",
 			},
 			{
 				name:     "sort's -k value and its file in the work area",
 				args:     []string{"sort", "-k", "2,2", "/srv/audit/work/x"},
-				wantPath: "/usr/bin/sort",
+				wantPath: "/usr/bin/gnusort",
 			},
 			{
 				name:     "sort's -k value and its file in the checks area",
 				args:     []string{"sort", "-k", "2,2", "/srv/audit/checks/a"},
-				wantPath: "/usr/bin/sort",
+				wantPath: "/usr/bin/gnusort",
 			},
 			{
 				name:     "a relative path inside the work directory",
 				args:     []string{"cat", "./x"},
-				wantPath: "/usr/bin/cat",
+				wantPath: "/usr/bin/gnucat",
 			},
 			{
 				// Round J's other side: only the word's leading option letters
@@ -1772,32 +1772,32 @@ func TestRunTakesTheOptionsThatOnlyRead(t *testing.T) {
 		{
 			name:     "sort -k attached and -t attached",
 			args:     []string{"sort", "-k2,2n", "-t:", "/srv/audit/work/x"},
-			wantPath: "/usr/bin/sort",
+			wantPath: "/usr/bin/gnusort",
 		},
 		{
 			name:     "sort -k and -t with their value as the next argument",
 			args:     []string{"sort", "-k", "2,2", "-t", ":", "/srv/audit/work/x"},
-			wantPath: "/usr/bin/sort",
+			wantPath: "/usr/bin/gnusort",
 		},
 		{
 			name:     "sort with a cluster of allowed letters",
 			args:     []string{"sort", "-bdfg", "/srv/audit/work/x"},
-			wantPath: "/usr/bin/sort",
+			wantPath: "/usr/bin/gnusort",
 		},
 		{
 			name:     "sort's whole allow list as short options",
 			args:     []string{"sort", "-b", "-d", "-f", "-g", "-h", "-i", "-M", "-n", "-r", "-R", "-s", "-u", "-V", "-z", "/srv/audit/work/x"},
-			wantPath: "/usr/bin/sort",
+			wantPath: "/usr/bin/gnusort",
 		},
 		{
 			name:     "sort's allow list in its long forms",
 			args:     []string{"sort", "--ignore-leading-blanks", "--dictionary-order", "--ignore-case", "--general-numeric-sort", "--human-numeric-sort", "--ignore-nonprinting", "--month-sort", "--numeric-sort", "--reverse", "--random-sort", "--stable", "--unique", "--version-sort", "--zero-terminated", "/srv/audit/work/x"},
-			wantPath: "/usr/bin/sort",
+			wantPath: "/usr/bin/gnusort",
 		},
 		{
 			name:     "sort --key and --field-separator",
 			args:     []string{"sort", "--key=1,1", "--field-separator=:", "/srv/audit/work/x"},
-			wantPath: "/usr/bin/sort",
+			wantPath: "/usr/bin/gnusort",
 		},
 		{
 			name:     "git grep with two options and a pattern",
@@ -1848,22 +1848,22 @@ func TestRunTakesTheOptionsThatOnlyRead(t *testing.T) {
 			// --files0-from, no --check (issue #277, round I).
 			name:     "wc of a file in the work area",
 			args:     []string{"wc", "-l", "/srv/audit/work/x"},
-			wantPath: "/usr/bin/wc",
+			wantPath: "/usr/bin/gnuwc",
 		},
 		{
 			name:     "sha256sum of a file in the work area",
 			args:     []string{"sha256sum", "/srv/audit/work/x"},
-			wantPath: "/usr/bin/sha256sum",
+			wantPath: "/usr/bin/gnusha256sum",
 		},
 		{
 			name:     "uniq with one operand",
 			args:     []string{"uniq", "/srv/audit/work/x"},
-			wantPath: "/usr/bin/uniq",
+			wantPath: "/usr/bin/gnuuniq",
 		},
 		{
 			name:     "uniq with its one option and one operand",
 			args:     []string{"uniq", "-c", "/srv/audit/work/x"},
-			wantPath: "/usr/bin/uniq",
+			wantPath: "/usr/bin/gnuuniq",
 		},
 	}
 
@@ -1974,17 +1974,17 @@ func TestRunChangesIntoTheWorkDirectory(t *testing.T) {
 			{
 				name:     "cat of the work directory's file",
 				args:     []string{"cat", "/srv/audit/work/x"},
-				wantPath: "/usr/bin/cat",
+				wantPath: "/usr/bin/gnucat",
 			},
 			{
 				name:     "cat of a bare name the work directory holds",
 				args:     []string{"cat", "x"},
-				wantPath: "/usr/bin/cat",
+				wantPath: "/usr/bin/gnucat",
 			},
 			{
 				name:     "sort",
 				args:     []string{"sort", "-u"},
-				wantPath: "/usr/bin/sort",
+				wantPath: "/usr/bin/gnusort",
 			},
 		}
 

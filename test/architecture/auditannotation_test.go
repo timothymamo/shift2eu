@@ -3555,6 +3555,10 @@ const auditAnnotationRenderingTail = "//[[:cntrl:]%]/?}"
 // auditAnnotationRenderingTr is the last stage of the $(...) rendering of a listing's entries.
 const auditAnnotationRenderingTr = "tr '[:cntrl:]%' '?'"
 
+// auditAnnotationRenderingGNUTr is that stage by GNU's path, as the audit's workflow writes it since issue
+// #577 (its checker refuses the bare tr there): the same rendering.
+const auditAnnotationRenderingGNUTr = "/usr/bin/gnu" + auditAnnotationRenderingTr
+
 // auditAnnotationRenderingExpansion reports whether expansion is exactly ${<name>//[[:cntrl:]%]/?}: ${, a
 // plain identifier and the tail, nothing else (issue #894).
 func auditAnnotationRenderingExpansion(expansion string) bool {
@@ -3670,7 +3674,9 @@ func auditAnnotationTrPipeline(expansion string) bool {
 		}
 	}
 
-	return last > 0 && strings.TrimSpace(body[last:]) == auditAnnotationRenderingTr
+	stage := strings.TrimSpace(body[last:])
+
+	return last > 0 && (stage == auditAnnotationRenderingTr || stage == auditAnnotationRenderingGNUTr)
 }
 
 // auditAnnotationValueExpansionList returns the value expansions the ::error lines may print, for a refusal's

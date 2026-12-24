@@ -67,8 +67,9 @@ func TestScheduledSecurityAuditWorkflowFixtureHoldsThePinnedSteps(t *testing.T) 
 // ceiling its steps stay under, and a step the workflow adds or a timeout it raises is refused by the check's
 // rule only when the sum of the steps' own timeouts, with the job's minutes of set-up and post steps, is past
 // it. The fixture stands in for the workflow, so the ceiling is the one the workflow declares: the immutable
-// step the audit gained took the model job's steps to 200 minutes; with the job's 5 minutes of set-up and post
-// steps that is 205, where a job timeout of 205 would leave no slack, so the job declares 210.
+// step the audit gained took the model job's steps to 200 minutes, and the bubblewrap guard's re-assertion
+// (issue #577) to 205; with the job's 5 minutes of set-up and post steps that is 210, where a job timeout of
+// 210 would leave no slack, so the job declares 215.
 func TestScheduledSecurityAuditWorkflowFixtureHoldsTheModelJobsTimeout(t *testing.T) {
 	t.Parallel()
 
@@ -81,8 +82,8 @@ func TestScheduledSecurityAuditWorkflowFixtureHoldsTheModelJobsTimeout(t *testin
 	if want != got {
 		t.Fatalf("%s's model job declares %q, %s's %q: the fixture is the accepted shape every case of the check "+
 			"package's TestAuditWorkflow mutates, so the job's ceiling is the one the workflow declares; the model "+
-			"job's steps add up to 200 minutes and the job's 5 minutes of set-up and post steps leave 5 to spare at "+
-			"210, where 205 leaves none (issue #863)",
+			"job's steps add up to 205 minutes and the job's 5 minutes of set-up and post steps leave 5 to spare at "+
+			"215, where 210 leaves none (issues #863 and #577)",
 			auditWorkflow, want, auditWorkflowFixture, got)
 	}
 }
