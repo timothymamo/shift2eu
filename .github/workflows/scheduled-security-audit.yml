@@ -2098,7 +2098,8 @@ jobs:
       # runner's user and mode 777, which the record step refuses (run 47506680929: "the externals target
       # /opt/runner-cache/externals: owner 1001, mode 777"); and the directories whose entries name the trees
       # become immutable (chattr +i): /home/runner/work, its _actions/, actions/ and upload-artifact/, the
-      # externals directory, the runner root, the directory above it and /home/runner/actions-runner. An
+      # externals directory, the runner root, in the cached layout the directory above it, and
+      # /home/runner/actions-runner, named once in the extracted layout, whose root sits right below it. An
       # immutable directory cannot be renamed, and /home is root's, so no path the upload resolves by string
       # can be planted afresh. No process the session leaves behind can then replace, rename or unlink a file
       # of those trees that the verify step lets through before the upload action runs it; what still bounds
@@ -2106,7 +2107,8 @@ jobs:
       # in GITHUB_ENV) and the PATH of a cancelled model step (ADR 0040). The step runs before the record
       # step, so it cannot read /srv/audit/node.paths: it resolves the runner root itself, bound to the
       # Runner.Worker that executes it as the record step binds it (the /proc/<pid>/exe walk, <version> one
-      # directory below cached, no link from /home/runner down to R), and the externals directory: R/externals,
+      # directory below cached or the literal extracted layout, no link from /home/runner down to R), and the
+      # externals directory: R/externals,
       # or, when that is a link, its readlink -f target, which the link's text, one trailing / stripped, must
       # name directly (no second link on the way, the record step's rule) and which must be a directory and
       # no link, either R/externals.<version> or below /opt/runner-cache/. It refuses, before its first sudo
@@ -2167,10 +2169,11 @@ jobs:
           fi
           case "${worker}" in
             /home/runner/actions-runner/cached/*/bin/Runner.Worker) version="${worker#/home/runner/actions-runner/cached/}" && version="${version%/bin/Runner.Worker}" ;;
+            /home/runner/actions-runner/extracted/bin/Runner.Worker) version="extracted" ;;
             *) version="" ;;
           esac
           if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]; then
-            echo "::error title=Audit model::the immutability check found the step's Runner.Worker at ${worker//[[:cntrl:]%]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached: see runbook step 10"
+            echo "::error title=Audit model::the immutability check found the step's Runner.Worker at ${worker//[[:cntrl:]%]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached, or /home/runner/actions-runner/extracted/bin/Runner.Worker: see runbook step 10"
             exit 1
           fi
           runner="${worker%/bin/Runner.Worker}"
@@ -2239,7 +2242,11 @@ jobs:
             fi
           done
           parents=("/home/runner/work" "/home/runner/work/_actions" "/home/runner/work/_actions/actions" "/home/runner/work/_actions/actions/upload-artifact")
-          parents+=("${externals}" "${runner}" "${runner%/*}" "/home/runner/actions-runner")
+          if [ "${runner%/*}" = "/home/runner/actions-runner" ]; then
+            parents+=("${externals}" "${runner}" "/home/runner/actions-runner")
+          else
+            parents+=("${externals}" "${runner}" "${runner%/*}" "/home/runner/actions-runner")
+          fi
           if [ "${#cache[@]}" -ne 0 ]; then
             if ! /usr/bin/sudo /usr/bin/gnuchmod go-w -- /opt; then
               echo "::error title=Audit model::the immutability check could not take the group and world write bits off /opt: see runbook step 10"
@@ -2317,8 +2324,10 @@ jobs:
       # The runner root R is bound to the Runner.Worker that executes this step, never searched for: the
       # step shell's parent, or the first of its ancestors up to ten processes, whose /proc/<pid>/exe ends in
       # bin/Runner.Worker; that worker must be /home/runner/actions-runner/cached/<version>/bin/Runner.Worker,
-      # <version> one directory, and R is its <version> directory, with no link on the way from /home/runner
-      # down to R. The hosted image keeps several cached runner versions, which a search of /home/runner
+      # <version> one directory, and R is its <version> directory, or the literal
+      # /home/runner/actions-runner/extracted/bin/Runner.Worker, and R is /home/runner/actions-runner/extracted
+      # (GitHub's hosted provisioning gives either layout on any image, issue #1097), with no link on the way
+      # from /home/runner down to R. The hosted image keeps several cached runner versions, which a search of /home/runner
       # finds all of (run 47118406605); the ones that do not run the step are ignored (issue #853). No
       # Runner.Worker among the ancestors, one elsewhere (a <version> that is empty, holds a /, is . or ..
       # or holds a control character, or a worker that is no regular file), or a link on its path is
@@ -2387,10 +2396,11 @@ jobs:
           fi
           case "${worker}" in
             /home/runner/actions-runner/cached/*/bin/Runner.Worker) version="${worker#/home/runner/actions-runner/cached/}" && version="${version%/bin/Runner.Worker}" ;;
+            /home/runner/actions-runner/extracted/bin/Runner.Worker) version="extracted" ;;
             *) version="" ;;
           esac
           if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]; then
-            echo "::error title=Audit model::the runner root check found the step's Runner.Worker at ${worker//[[:cntrl:]%]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached: see runbook step 10"
+            echo "::error title=Audit model::the runner root check found the step's Runner.Worker at ${worker//[[:cntrl:]%]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached, or /home/runner/actions-runner/extracted/bin/Runner.Worker: see runbook step 10"
             exit 1
           fi
           runner="${worker%/bin/Runner.Worker}"
@@ -2678,7 +2688,8 @@ jobs:
       # refuses. Before either, it reads node.paths and binds the runner root to the Runner.Worker that
       # executes this step, as the record step does: its ancestors' /proc/<pid>/exe, at
       # /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, <version> one directory that is
-      # no . or .. and holds no control character, the worker a regular file and no link on its path. A
+      # no . or .. and holds no control character, or at /home/runner/actions-runner/extracted/bin/Runner.Worker
+      # (issue #1097), the worker a regular file and no link on its path. A
       # link present when the walk runs shows as a worker elsewhere, since /proc/<pid>/exe is already its
       # real path, and the link walk is kept for a component swapped in after that read; other cached
       # versions are ignored (issue #853). It requires that root to be node.paths' first line, resolves
@@ -2722,10 +2733,11 @@ jobs:
           fi
           case "${worker}" in
             /home/runner/actions-runner/cached/*/bin/Runner.Worker) version="${worker#/home/runner/actions-runner/cached/}" && version="${version%/bin/Runner.Worker}" ;;
+            /home/runner/actions-runner/extracted/bin/Runner.Worker) version="extracted" ;;
             *) version="" ;;
           esac
           if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]; then
-            echo "::error title=Audit model::the runner root check found no executing Runner.Worker at /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, want the root /srv/audit/node.paths records: ${rootshown}: see runbook step 10"
+            echo "::error title=Audit model::the runner root check found no executing Runner.Worker at /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached, or /home/runner/actions-runner/extracted/bin/Runner.Worker, want the root /srv/audit/node.paths records: ${rootshown}: see runbook step 10"
             exit 1
           fi
           runner="${worker%/bin/Runner.Worker}"
@@ -2848,7 +2860,11 @@ jobs:
             echo "the immutable tree ${tree//[[:cntrl:]%]/?}: ${info}"
           done
           parents=("/home/runner/work" "/home/runner/work/_actions" "/home/runner/work/_actions/actions" "/home/runner/work/_actions/actions/upload-artifact")
-          parents+=("${externals}" "${runner}" "${runner%/*}" "/home/runner/actions-runner")
+          if [ "${runner%/*}" = "/home/runner/actions-runner" ]; then
+            parents+=("${externals}" "${runner}" "/home/runner/actions-runner")
+          else
+            parents+=("${externals}" "${runner}" "${runner%/*}" "/home/runner/actions-runner")
+          fi
           for parent in "${parents[@]}"; do
             flags="$(/usr/bin/lsattr -d -- "${parent}" 2>/dev/null)" || flags=""
             flags="${flags%%[[:space:]]*}"

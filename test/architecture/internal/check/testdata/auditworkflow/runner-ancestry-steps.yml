@@ -10,7 +10,8 @@
 #
 # The binding: $PPID's exe, or the exe of the first ancestor named Runner.Worker, up to ten processes; the
 # worker must be a regular file at /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, with one
-# path component for <version>, no control character in <version> and no "." or "..", which /proc never
+# path component for <version>, or at the literal /home/runner/actions-runner/extracted/bin/Runner.Worker
+# (issue #1097), no control character in <version> and no "." or "..", which /proc never
 # reports (issue #853's review findings B and C): the case pattern's * matches a newline in a version
 # directory's name as readily as any other character, so the version check refuses a control character
 # itself, and the worker must be a regular file (reviewer nit 3); no link sits on the way from /home/runner
@@ -51,10 +52,11 @@
           fi
           case "${worker}" in
             /home/runner/actions-runner/cached/*/bin/Runner.Worker) version="${worker#/home/runner/actions-runner/cached/}" && version="${version%/bin/Runner.Worker}" ;;
+            /home/runner/actions-runner/extracted/bin/Runner.Worker) version="extracted" ;;
             *) version="" ;;
           esac
           if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]; then
-            echo "::error title=Audit model::the runner root check found the step's Runner.Worker at ${worker//[[:cntrl:]%]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached: see runbook step 10"
+            echo "::error title=Audit model::the runner root check found the step's Runner.Worker at ${worker//[[:cntrl:]%]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached, or /home/runner/actions-runner/extracted/bin/Runner.Worker: see runbook step 10"
             exit 1
           fi
           runner="${worker%/bin/Runner.Worker}"
@@ -211,10 +213,11 @@
           fi
           case "${worker}" in
             /home/runner/actions-runner/cached/*/bin/Runner.Worker) version="${worker#/home/runner/actions-runner/cached/}" && version="${version%/bin/Runner.Worker}" ;;
+            /home/runner/actions-runner/extracted/bin/Runner.Worker) version="extracted" ;;
             *) version="" ;;
           esac
           if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]; then
-            echo "::error title=Audit model::the runner root check found no executing Runner.Worker at /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, want the root /srv/audit/node.paths records: ${rootshown}: see runbook step 10"
+            echo "::error title=Audit model::the runner root check found no executing Runner.Worker at /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached, or /home/runner/actions-runner/extracted/bin/Runner.Worker, want the root /srv/audit/node.paths records: ${rootshown}: see runbook step 10"
             exit 1
           fi
           runner="${worker%/bin/Runner.Worker}"
@@ -337,7 +340,11 @@
             echo "the immutable tree ${tree//[[:cntrl:]%]/?}: ${info}"
           done
           parents=("/home/runner/work" "/home/runner/work/_actions" "/home/runner/work/_actions/actions" "/home/runner/work/_actions/actions/upload-artifact")
-          parents+=("${externals}" "${runner}" "${runner%/*}" "/home/runner/actions-runner")
+          if [ "${runner%/*}" = "/home/runner/actions-runner" ]; then
+            parents+=("${externals}" "${runner}" "/home/runner/actions-runner")
+          else
+            parents+=("${externals}" "${runner}" "${runner%/*}" "/home/runner/actions-runner")
+          fi
           for parent in "${parents[@]}"; do
             flags="$(/usr/bin/lsattr -d -- "${parent}" 2>/dev/null)" || flags=""
             flags="${flags%%[[:space:]]*}"

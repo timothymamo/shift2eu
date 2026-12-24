@@ -1755,14 +1755,14 @@ const (
 	workerNoneCond  = `if [ -z "${worker}" ]`
 	workerNoneMsg   = "::error title=Audit model::the runner root check found no Runner.Worker among the step's ancestor processes, want the one that runs this step: see runbook step 10"
 	workerPlaceCond = `if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]`
-	workerPlaceMsg  = "::error title=Audit model::the runner root check found the step's Runner.Worker at ${worker//[[:cntrl:]%]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached: see runbook step 10"
+	workerPlaceMsg  = "::error title=Audit model::the runner root check found the step's Runner.Worker at ${worker//[[:cntrl:]%]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached, or /home/runner/actions-runner/extracted/bin/Runner.Worker: see runbook step 10"
 	workerLinkMsg   = "::error title=Audit model::the runner root check found a link at ${part//[[:cntrl:]%]/?}, on the path of the step's Runner.Worker: see runbook step 10"
 	// The verify step's three name the root node.paths records, never the
 	// worker or a component of its path: the session can rename the
 	// directories on that path, which /proc/<pid>/exe then names (issue
 	// #847's audit finding M1, issue #853).
 	verifyWorkerNoneMsg  = `::error title=Audit model::the runner root check found no Runner.Worker among the step's ancestor processes, want the root /srv/audit/node.paths records: ${rootshown}: see runbook step 10`
-	verifyWorkerPlaceMsg = `::error title=Audit model::the runner root check found no executing Runner.Worker at /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, want the root /srv/audit/node.paths records: ${rootshown}: see runbook step 10`
+	verifyWorkerPlaceMsg = `::error title=Audit model::the runner root check found no executing Runner.Worker at /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached, or /home/runner/actions-runner/extracted/bin/Runner.Worker, want the root /srv/audit/node.paths records: ${rootshown}: see runbook step 10`
 	verifyWorkerLinkMsg  = `::error title=Audit model::the runner root check found a link on the path of the step's Runner.Worker, want none, and the root /srv/audit/node.paths records: ${rootshown}: see runbook step 10`
 	runnerRoot           = `runner="${worker%/bin/Runner.Worker}"`
 	// The runner's own externals link (issue #867): R/externals may be a link
@@ -1906,10 +1906,15 @@ var workerWalk = []string{
 }
 
 // workerVersion takes the worker's <version> below
-// /home/runner/actions-runner/cached/, or none for a worker anywhere else.
+// /home/runner/actions-runner/cached/, the word extracted for the worker at
+// the literal /home/runner/actions-runner/extracted/bin/Runner.Worker (the
+// hosted provisioning's second layout, issue #1097, ADR 0040), or none for a
+// worker anywhere else. The steps use version only in the place refusal's
+// condition, never in a path or a message.
 var workerVersion = []string{
 	`case "${worker}" in`,
 	`  /home/runner/actions-runner/cached/*/bin/Runner.Worker) version="${worker#/home/runner/actions-runner/cached/}" && version="${version%/bin/Runner.Worker}" ;;`,
+	`  /home/runner/actions-runner/extracted/bin/Runner.Worker) version="extracted" ;;`,
 	`  *) version="" ;;`,
 	"esac",
 }
@@ -2197,7 +2202,18 @@ var (
 	}
 	immutableInfo     = `info="$(/usr/bin/gnustat -c 'owner %u (%U), mode %a (%A)' -- "${tree}")" || info="owner and mode unreadable"`
 	immutableTreeLine = `echo "the immutable tree ${tree//[[:cntrl:]%]/?}: ${info}"`
-	immutableParents  = `parents+=("${externals}" "${runner}" "${runner%/*}" "/home/runner/actions-runner")`
+	// immutableParents adds the runner's directories to the parents the step
+	// locks with the i flag: externals, R and /home/runner/actions-runner, and
+	// in the cached layout R's parent cached between them. In the extracted
+	// layout R's parent is /home/runner/actions-runner itself, which the list
+	// then names once (issue #1097).
+	immutableParents = []string{
+		`if [ "${runner%/*}" = "/home/runner/actions-runner" ]; then`,
+		`  parents+=("${externals}" "${runner}" "/home/runner/actions-runner")`,
+		"else",
+		`  parents+=("${externals}" "${runner}" "${runner%/*}" "/home/runner/actions-runner")`,
+		"fi",
+	}
 
 	// The immutable step's own refusals: it runs before the record step, so
 	// it binds the runner root itself, as the record step does, and resolves
@@ -2215,7 +2231,7 @@ var (
 	// findings L1 and, round 3, A2), so a run that fails changes nothing. Each names the immutability check
 	// and renders a path's control characters and % as ?.
 	immutableWorkerNoneMsg  = "::error title=Audit model::the immutability check found no Runner.Worker among the step's ancestor processes, want the one that runs this step: see runbook step 10"
-	immutableWorkerPlaceMsg = "::error title=Audit model::the immutability check found the step's Runner.Worker at ${worker//[[:cntrl:]%]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached: see runbook step 10"
+	immutableWorkerPlaceMsg = "::error title=Audit model::the immutability check found the step's Runner.Worker at ${worker//[[:cntrl:]%]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached, or /home/runner/actions-runner/extracted/bin/Runner.Worker: see runbook step 10"
 	immutableWorkerLinkMsg  = "::error title=Audit model::the immutability check found a link at ${part//[[:cntrl:]%]/?}, on the path of the step's Runner.Worker: see runbook step 10"
 	immutableExternalsCond  = `if [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ] || { { [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ]; } && [ "${cached}" = "${target}" ]; }`
 	immutableExternalsMsg   = "::error title=Audit model::the immutability check found the externals link ${runner//[[:cntrl:]%]/?}/externals with the text ${text//[[:cntrl:]%]/?}, resolving to ${target//[[:cntrl:]%]/?}, want a directory, itself no link, that the link's text names directly, ${runner//[[:cntrl:]%]/?}/externals.<version> or below /opt/runner-cache/: see runbook step 10"
@@ -2319,7 +2335,7 @@ var (
 		scriptBranch("  ", immutableTreeLinkCond, immutableTreeLinkMsg),
 		[]string{"done"},
 		immutableParentsLines,
-		[]string{immutableParents},
+		immutableParents,
 		immutableOptLockLines,
 		[]string{`for dir in "${cache[@]}"; do`},
 		scriptBranch("  ", `if [ -L "${dir}" ]`, immutableChainLinkMsg),
@@ -2375,8 +2391,8 @@ var (
 			"done",
 		},
 		immutableParentsLines,
+		immutableParents,
 		[]string{
-			immutableParents,
 			`for parent in "${parents[@]}"; do`,
 			`  flags="$(/usr/bin/lsattr -d -- "${parent}" 2>/dev/null)" || flags=""`,
 			`  flags="${flags%%[[:space:]]*}"`,
@@ -6522,7 +6538,8 @@ func (a *auditReader) pinnedScript(first int, path string, lines, script []strin
 	// end, and the line named is the pinned line after its last. Otherwise
 	// the line named is the first pinned line it lacks, counted from its
 	// end: the lines it shares with the pin's tail are kept, so a block
-	// dropped from the middle is named by its own first line. The line
+	// dropped from the middle is named by its own first line, the last of
+	// the places the dropped lines could equally have stood. The line
 	// comes from the pin, never from the workflow, so the message prints
 	// it as the pin holds it, unquoted, to be read and searched for as the
 	// step's own text.
@@ -6540,6 +6557,16 @@ func (a *auditReader) pinnedScript(first int, path string, lines, script []strin
 			}
 
 			missing = len(lines) - kept
+
+			// The tail match is greedy: a pin whose dropped block ends with
+			// the same line as the one before it (two blocks that each end
+			// in fi, issue #1097's parents block before the /opt lock) can
+			// be read as dropped one line earlier. Of the equivalent
+			// places, name the last, the block's own first line.
+			drop := len(script) - len(lines)
+			for missing < len(lines) && script[missing] == script[missing+drop] {
+				missing++
+			}
 		}
 
 		a.r.fail("line %d: %s drops its pinned script's line `%s`: a step that drops pinned lines drops the checks they hold (ADR 0040, issue #847)", first+missing, path, strings.TrimSpace(script[missing]))
