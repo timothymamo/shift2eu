@@ -23,9 +23,10 @@ import (
 // bwrapArgs is the invocation ADR 0040 fixes, its program's name aside:
 // --unshare-all so no namespace of the runner's is shared, --die-with-parent so
 // no sandbox outlives the launcher, and the whole filesystem read-only with
-// /bin/true as the one command, so a start that answers proves bubblewrap can
-// build the sandbox the CLI needs.
-var bwrapArgs = []string{"--unshare-all", "--die-with-parent", "--ro-bind", "/", "/", "/bin/true"}
+// GNU's true by the path the model job's GNU check step checks as the one
+// command (issue #577), so a start that answers proves bubblewrap can build the
+// sandbox the CLI needs.
+var bwrapArgs = []string{"--unshare-all", "--die-with-parent", "--ro-bind", "/", "/", "/usr/bin/gnutrue"}
 
 // runnerFake is the fake command runner: it records every invocation and
 // answers with its own error.
@@ -46,7 +47,7 @@ func (r *runnerFake) Check(_ context.Context, argv []string) error {
 
 // TestCheckBubblewrapStartsTheADRsInvocation pins the one invocation the start
 // check makes: bwrap, which the runner resolves on the fixed PATH, with the
-// ADR's three flags, the read-only bind of / and /bin/true, and nothing else.
+// ADR's three flags, the read-only bind of / and /usr/bin/gnutrue, and nothing else.
 func TestCheckBubblewrapStartsTheADRsInvocation(t *testing.T) {
 	t.Parallel()
 

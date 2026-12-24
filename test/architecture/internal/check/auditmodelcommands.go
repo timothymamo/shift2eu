@@ -28,22 +28,26 @@ var (
 	// accepted |& pipe reads into it. go, tar, gh, curl and printf have their
 	// arguments held too (auditModelArgCommands).
 	auditModelCommands = []string{
-		"set", "echo", "printf", "exit", "true", "test", "[",
-		"go", "curl", "sha256sum", "mkdir", "tar", "jq", "gh", "unzip", "ls", "cat",
-		"/usr/bin/sha256sum", "/usr/bin/cut", "/usr/bin/grep",
-		"/usr/bin/id", "/usr/bin/cp", "/usr/bin/chmod",
+		"set", "echo", "printf", "exit", "true", "test", "[", "continue",
+		"go", "curl", "tar", "jq", "gh", "unzip",
+		"/usr/bin/gnusha256sum", "/usr/bin/gnumkdir", "/usr/bin/gnuls", "/usr/bin/gnucut", "/usr/bin/grep",
+		"/usr/bin/gnuid", "/usr/bin/gnucp", "/usr/bin/gnuchmod", "/usr/bin/gnureadlink", "/usr/bin/dpkg-query",
 		"/srv/audit/tools/auditpublish", ".github/scripts/install-claude-code.sh",
 	}
 	// auditModelSudoLines are the only lines that may run sudo in the seven
 	// steps, each whole and verbatim and each only in its own step: the pinned
-	// packages' install, the bubblewrap AppArmor profile's load and the audit
-	// checkout directory's creation. sudo with other arguments could install a
-	// setuid program or a sudoers file that outlives the sudo rule's removal.
-	auditModelSudoLines = []struct{ step, line string }{
+	// packages' install, Ubuntu's bwrap profile's removal and ours' load, the
+	// bubblewrap guard's reads of the loaded profiles and of the user namespace
+	// restriction (in the load step and in its re-assertion, issue #577
+	// section 3) and the audit checkout directory's creation. sudo with other
+	// arguments could install a setuid program or a sudoers file that outlives
+	// the sudo rule's removal.
+	auditModelSudoLines = slices.Concat([]struct{ step, line string }{
 		{step: "Install the pinned tools", line: `/usr/bin/sudo /usr/bin/dpkg -i "${dl}/bubblewrap.deb" "${dl}/socat.deb"`},
-		{step: "Load the AppArmor profile for bubblewrap", line: `/usr/bin/sudo /usr/sbin/apparmor_parser -r .github/security-audit/bwrap.apparmor`},
-		{step: "Copy the checkout into the audit directory", line: `/usr/bin/sudo /usr/bin/install -d -o "$(/usr/bin/id -u)" -g "$(/usr/bin/id -g)" -m 0755 /srv/audit/checkout`},
-	}
+		{step: auditBwrapLoadStep, line: auditBwrapRemove},
+		{step: auditBwrapLoadStep, line: auditBwrapLoad},
+		{step: "Copy the checkout into the audit directory", line: auditCheckoutDirLine},
+	}, auditBwrapGuardSudoLines(auditBwrapLoadStep), auditBwrapGuardSudoLines(auditBwrapReassertStep))
 	// auditModelPinnedSteps are the model job's pre-hardening steps the allow
 	// list leaves to their line-by-line pins alone; the seven others are
 	// pinned too, and read by the allow list as well.
@@ -56,18 +60,29 @@ var (
 	}
 )
 
+// auditBwrapGuardSudoLines are the bubblewrap guard's sudo lines in one step.
+func auditBwrapGuardSudoLines(step string) []struct{ step, line string } {
+	return []struct{ step, line string }{
+		{step: step, line: auditBwrapNameRead},
+		{step: step, line: auditBwrapAttachRead},
+		{step: step, line: auditBwrapSysctl},
+	}
+}
+
 // auditCoreutilsStep is the one step whose command word may hold a $: it
-// runs each GNU coreutil by "/usr/bin/${tool}" --version, only between the
+// runs each GNU coreutil by /usr/bin/gnu${tool} --version, only between the
 // one for header (auditCoreutilsLoop) and its done, which nothing else in the
 // step sets.
 const (
 	auditCoreutilsStep = "Check the GNU coreutils"
-	auditCoreutilsWord = `"/usr/bin/${tool}"`
-	// auditCoreutilsLoop is the one for header the coreutils step may have.
-	auditCoreutilsLoop = "for tool in base64 cat cut head od sha256sum sort tail tr uniq wc; do"
+	auditCoreutilsWord = `/usr/bin/gnu${tool}`
 	// auditModelSudo is the one word that runs sudo: its absolute path.
 	auditModelSudo = "/usr/bin/sudo"
 )
+
+// auditCoreutilsLoop is the one for header the model job's coreutils step may
+// have.
+var auditCoreutilsLoop = gnuCheckLoop(auditModelGNUTools)
 
 var (
 	// auditToolName finds the loop variable's name in a line.
@@ -122,13 +137,12 @@ func (a *auditReader) modelCommands(modelRun map[int]bool, hardeningStart int) {
 
 	coreutils := a.modelStepLines(auditCoreutilsStep)
 
-	// sudoAt holds, by line, the one sudo line the step that line is in may
-	// run.
-	sudoAt := map[int]string{}
+	// sudoAt holds, by line, the sudo lines the step that line is in may run.
+	sudoAt := map[int][]string{}
 
 	for _, sudo := range auditModelSudoLines {
 		for num := range a.modelStepLines(sudo.step) {
-			sudoAt[num] = sudo.line
+			sudoAt[num] = append(sudoAt[num], sudo.line)
 		}
 	}
 
@@ -161,7 +175,7 @@ func (a *auditReader) modelCommands(modelRun map[int]bool, hardeningStart int) {
 
 // modelScript checks one step's script, the raw lines nums, against the
 // allow list.
-func (a *auditReader) modelScript(nums []int, coreutils bool, sudoAt map[int]string) {
+func (a *auditReader) modelScript(nums []int, coreutils bool, sudoAt map[int][]string) {
 	var (
 		src    strings.Builder
 		lineAt []int
@@ -272,9 +286,9 @@ type commandScan struct {
 	// toolLoop holds the coreutils step's lines inside its one loop, where
 	// auditCoreutilsWord may run.
 	toolLoop map[int]bool
-	// sudoAt holds, by raw line, the one sudo line of auditModelSudoLines the
+	// sudoAt holds, by raw line, the sudo lines of auditModelSudoLines the
 	// step that line is in may run.
-	sudoAt map[int]string
+	sudoAt map[int][]string
 	a      *auditReader
 	// term is the terminator of the commands being read: 0 for the script, )
 	// for $( ... ) and ` for a backtick substitution.
@@ -463,7 +477,7 @@ func (s *commandScan) word(tok shellToken, state int) int {
 	}
 
 	if w == auditModelSudo {
-		if want, ok := s.sudoAt[s.lineOf(tok)]; !ok || want != s.logicalLine(tok) {
+		if !slices.Contains(s.sudoAt[s.lineOf(tok)], s.logicalLine(tok)) {
 			s.refuse(tok, "runs sudo in a line that is not its step's sudo line on the allow list of the model job's sudo-capable steps, each whole, verbatim and in its own step: %s", auditSudoLineList())
 		}
 

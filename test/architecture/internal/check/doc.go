@@ -156,8 +156,16 @@
 // condition verbatim in every job's if: and in the concurrency group (which
 // falls through to a group of the run's own and never cancels), permissions:
 // {} at the top and exactly each job's read scopes, the security-audit
-// environment, ubuntu-24.04 and a timeout below 360 on every job and a timeout
-// on every step. Each job's steps are a closed list, recognised by name and held
+// environment, ubuntu-26.04 and a timeout below 360 on every job and a timeout
+// on every step. On ubuntu-26.04 the bare coreutils are uutils', so every job
+// opens with a GNU coreutils check of exactly the GNU tools its steps run, each
+// /usr/bin/gnu<tool> gnu-coreutils' own and its own path, and no step runs a
+// coreutil by its bare word or a /usr/bin/gnu path its job's check does not
+// check (issue #577). The model job removes the image's bwrap-userns-restrict
+// profile before it loads its own, guards that removal, and re-asserts the
+// guard before sudo goes. Every actionlint the workflow names, by Renovate
+// comment or URL, is kjanat/actionlint, the release dev/actionlint.sh pins
+// (issue #576). Each job's steps are a closed list, recognised by name and held
 // in order, with the commands each must run, none missing. Only
 // checkout, upload-artifact and the App token action run, each pinned by commit
 // with a version comment; no Actions cache, job output, set -x, ${{ }} in a

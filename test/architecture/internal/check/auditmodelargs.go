@@ -8,7 +8,7 @@ import (
 // The model job's argument allow lists (issue #1071 round 3b, ADR 0040). A
 // command on auditModelCommands that can run a program it is given (go, tar,
 // gh), read its options from a file (curl) or set a variable (printf) has its
-// arguments held too, as has the coreutils step's "/usr/bin/${tool}", to
+// arguments held too, as has the coreutils step's /usr/bin/gnu${tool}, to
 // --version alone: go and gh to the subcommands the seven steps run and
 // the options those take, tar to the short options the steps use, and curl
 // and printf without the option that would reach past the list. An argument

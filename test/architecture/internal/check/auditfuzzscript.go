@@ -124,16 +124,16 @@ func verbatimShort(line string, col int) string {
 const auditFuzzScript = `set -euo pipefail
 results="${RUNNER_TEMP}/results"
 out="${results}/fuzzing"
-mkdir -p "${out}/targets"
+/usr/bin/gnumkdir -p "${out}/targets"
 ran_any=0
 git ls-files -z -- '*_test.go' | while IFS= read -r -d '' file; do
   case "/${file}" in
     */testdata/*) continue ;;
   esac
   { grep -oE '^func Fuzz[A-Z0-9_][A-Za-z0-9_]*\(f \*testing\.F\)' "${file}" || true; } | sed -e 's/^func //' -e 's/(f \*testing\.F)$//' | while IFS= read -r name; do
-    printf '%s %s\n' "$(dirname "${file}")" "${name}"
+    printf '%s %s\n' "$(/usr/bin/gnudirname "${file}")" "${name}"
   done
-done | LC_ALL=C sort -u > "${out}/targets.txt"
+done | LC_ALL=C /usr/bin/gnusort -u > "${out}/targets.txt"
 if [ ! -s "${out}/targets.txt" ]; then
   echo "fuzzing no-fuzz-targets" >> "${results}/not-run.txt"
   echo "finished"
@@ -141,7 +141,7 @@ if [ ! -s "${out}/targets.txt" ]; then
 fi
 image="golang:${GO_IMAGE}"
 rc=0
-timeout 5m docker pull "${image}" > "${out}/pull.stdout" 2> "${out}/pull.stderr" || rc=$?
+/usr/bin/gnutimeout 5m docker pull "${image}" > "${out}/pull.stdout" 2> "${out}/pull.stderr" || rc=$?
 echo "${rc}" > "${out}/pull.exit"
 if [ "${rc}" -eq 124 ]; then
   echo "fuzzing timed-out" >> "${results}/not-run.txt"
@@ -154,9 +154,9 @@ elif [ "${rc}" -ne 0 ]; then
   exit 0
 fi
 src="${RUNNER_TEMP}/fuzz-src"
-mkdir -p "${src}"
+/usr/bin/gnumkdir -p "${src}"
 rc=0
-git archive --format=tar "${GITHUB_SHA}" | timeout 2m tar -C "${src}" -xf - 2> "${out}/tree.stderr" || rc=$?
+git archive --format=tar "${GITHUB_SHA}" | /usr/bin/gnutimeout 2m tar -C "${src}" -xf - 2> "${out}/tree.stderr" || rc=$?
 echo "${rc}" > "${out}/tree.exit"
 if [ "${rc}" -eq 124 ]; then
   echo "fuzzing timed-out" >> "${results}/not-run.txt"
@@ -170,7 +170,7 @@ if [ "${rc}" -ne 0 ]; then
 fi
 modcache="$(go env GOMODCACHE)"
 rc=0
-staging="$(timeout 2m docker create "${image}")" || rc=$?
+staging="$(/usr/bin/gnutimeout 2m docker create "${image}")" || rc=$?
 echo "${rc}" > "${out}/staging-create.exit"
 if [ "${rc}" -eq 124 ]; then
   echo "fuzzing timed-out" >> "${results}/not-run.txt"
@@ -183,7 +183,7 @@ if [ "${rc}" -ne 0 ]; then
   exit 0
 fi
 rc=0
-timeout 2m docker cp "${src}" "${staging}:/src" 2> "${out}/staging-src.stderr" || rc=$?
+/usr/bin/gnutimeout 2m docker cp "${src}" "${staging}:/src" 2> "${out}/staging-src.stderr" || rc=$?
 echo "${rc}" > "${out}/staging-src.exit"
 if [ "${rc}" -eq 124 ]; then
   echo "fuzzing timed-out" >> "${results}/not-run.txt"
@@ -196,7 +196,7 @@ if [ "${rc}" -ne 0 ]; then
   exit 0
 fi
 rc=0
-timeout 5m docker cp "${modcache}" "${staging}:/modcache" 2> "${out}/staging-modcache.stderr" || rc=$?
+/usr/bin/gnutimeout 5m docker cp "${modcache}" "${staging}:/modcache" 2> "${out}/staging-modcache.stderr" || rc=$?
 echo "${rc}" > "${out}/staging-modcache.exit"
 if [ "${rc}" -eq 124 ]; then
   echo "fuzzing timed-out" >> "${results}/not-run.txt"
@@ -209,7 +209,7 @@ if [ "${rc}" -ne 0 ]; then
   exit 0
 fi
 rc=0
-timeout 2m docker commit "${staging}" "audit-fuzz:${GITHUB_RUN_ID}" > "${out}/staging-commit.stdout" 2> "${out}/staging-commit.stderr" || rc=$?
+/usr/bin/gnutimeout 2m docker commit "${staging}" "audit-fuzz:${GITHUB_RUN_ID}" > "${out}/staging-commit.stdout" 2> "${out}/staging-commit.stderr" || rc=$?
 echo "${rc}" > "${out}/staging-commit.exit"
 if [ "${rc}" -eq 124 ]; then
   echo "fuzzing timed-out" >> "${results}/not-run.txt"
@@ -221,7 +221,7 @@ if [ "${rc}" -ne 0 ]; then
   echo "finished"
   exit 0
 fi
-timeout 30 docker rm "${staging}" > /dev/null || true
+/usr/bin/gnutimeout 30 docker rm "${staging}" > /dev/null || true
 while read -r pkg name; do
   if [[ ! "${name}" =~ ^Fuzz[A-Z0-9_][A-Za-z0-9_]*$ ]] || [[ ! "${pkg}" =~ ^[A-Za-z0-9_][A-Za-z0-9_./-]*$ ]] || [[ "${pkg}" == *..* ]]; then
     echo "fuzzing: a target of an unexpected shape was not run" >> "${results}/limits.txt"
@@ -297,7 +297,7 @@ while read -r action secs pkg name; do
   fi
   n=$((n + 1))
   rc=0
-  cid="$(timeout 2m docker create --read-only --network none --cap-drop ALL --security-opt no-new-privileges --memory 10g --pids-limit 512 --user 65534:65534 \
+  cid="$(/usr/bin/gnutimeout 2m docker create --read-only --network none --cap-drop ALL --security-opt no-new-privileges --memory 10g --pids-limit 512 --user 65534:65534 \
     --tmpfs /scratch:rw,exec,nosuid,size=4g,mode=1777 \
     --env GOFLAGS --env GOPROXY --env GOTOOLCHAIN=local --env GOMODCACHE=/modcache --env GOCACHE=/scratch/go-build \
     --env GOTMPDIR=/scratch --env TMPDIR=/scratch --env HOME=/scratch --env FUZZ_PKG="${pkg}" --env FUZZ_NAME="${name}" \
@@ -316,10 +316,10 @@ while read -r action secs pkg name; do
   fi
   rc=0
   t0="${SECONDS}"
-  timeout -s KILL "$((secs + 120))s" docker start --attach "${cid}" > "${out}/targets/${n}-${name}.tar" 2> "${out}/targets/${n}-${name}.log" < /dev/null || rc=$?
+  /usr/bin/gnutimeout -s KILL "$((secs + 120))s" docker start --attach "${cid}" > "${out}/targets/${n}-${name}.tar" 2> "${out}/targets/${n}-${name}.log" < /dev/null || rc=$?
   elapsed=$((SECONDS - t0))
   echo "${rc}" > "${out}/targets/${n}-${name}.exit"
-  timeout 1m docker inspect --format '{{.State.StartedAt}} {{.State.OOMKilled}}' "${cid}" > "${out}/targets/${n}-${name}.state" 2>/dev/null || true
+  /usr/bin/gnutimeout 1m docker inspect --format '{{.State.StartedAt}} {{.State.OOMKilled}}' "${cid}" > "${out}/targets/${n}-${name}.state" 2>/dev/null || true
   started=""
   oom=""
   read -r started oom < "${out}/targets/${n}-${name}.state" || true
@@ -340,12 +340,12 @@ while read -r action secs pkg name; do
     fi
   fi
   if [ "${oom}" != "true" ] && { [ "${rc}" -eq 124 ] || { [ "${started}" != "" ] && [ "${started}" != "0001-01-01T00:00:00Z" ] && [ "${rc}" -eq 137 ] && [ "${elapsed}" -ge "$((secs + 120))" ]; }; }; then
-    timeout 1m docker kill "${cid}" > /dev/null 2>&1 || true
+    /usr/bin/gnutimeout 1m docker kill "${cid}" > /dev/null 2>&1 || true
     echo "fuzzing: ${pkg} ${name} timed out after its ${secs} seconds of fuzzing and 120 more" >> "${results}/limits.txt"
   fi
-  timeout 1m docker rm -f "${cid}" > /dev/null || true
+  /usr/bin/gnutimeout 1m docker rm -f "${cid}" > /dev/null || true
 done < "${out}/plan.txt"
-timeout 1m docker image rm "audit-fuzz:${GITHUB_RUN_ID}" > /dev/null || true
+/usr/bin/gnutimeout 1m docker image rm "audit-fuzz:${GITHUB_RUN_ID}" > /dev/null || true
 if [ -n "${ran_targets}" ]; then
   echo "fuzzing: the 25-minute budget was shared, ${planned_secs} seconds a target (1500 / min(N, 5)), across the targets that ran:${ran_targets}" >> "${results}/limits.txt"
 fi

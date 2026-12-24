@@ -1437,6 +1437,21 @@ The model job's errors that point here are titled `Audit model`. What each means
   paragraph above; `refused: the Claude Code tarball does not match its pin` is step 11's checksum
   paragraph, for the CLI's pin in `.github/claude-code.yaml`. The line cannot tell a token from the
   usage limit: if the limit has not been reached, renew the token.
+- The bubblewrap AppArmor guard (the `Load the AppArmor profile for bubblewrap` step, and `Re-assert the
+  bubblewrap AppArmor guard` just before the sudo rule goes, issue #577): `more than one profile attaches
+  to /usr/bin/bwrap`, `/usr/bin/bwrap is attached by profile <name>, want shift2eu-audit-bwrap alone`,
+  `the profile <name> is still loaded` (`bwrap` or `unpriv_bwrap`), `no profile attaches to
+  /usr/bin/bwrap, want exactly one (shift2eu-audit-bwrap)` and `kernel.apparmor_restrict_unprivileged_userns
+  is not 1`, each `see runbook step 10`. The step removes Ubuntu's `bwrap-userns-restrict` profiles before
+  it loads ours, and the guard reads, through sudo, what the kernel then holds. No model session ran yet,
+  so nothing to rotate. In the re-assert step, a profile back that the load step had removed means a
+  step between the two reloaded AppArmor (a `dpkg -i` with an AppArmor trigger, a `systemctl reload
+  apparmor`): find which before the new run. In the load step, the runner image changed under
+  `ubuntu-26.04`: Ubuntu's profile set, its file name, or what a root read of a profile's `attach` prints
+  (ADR 0040's exact-set fallback, for a read that gives `<unknown>`). A failed `apparmor_parser -R` (the
+  step's first line, under `set -e`) means the image no longer ships `/etc/apparmor.d/bwrap-userns-restrict`
+  under that name. Compare the image with what ADR 0040 records for this step (its 2026-12-24 amendment),
+  report it with the log, and start the new run only once the step matches the image.
 - `preflight failed: the transcript is not stream-json at line <n>: <class>; see runbook step 10`: a
   line of the preflight's transcript is no stream-json element. The line names its number (counted from
   1, empty lines too) and its class, never its text, which stays private (ADR 0040, issue #590):
@@ -1752,7 +1767,7 @@ The model job's errors that point here are titled `Audit model`. What each means
   disable succeeded: since the step removes the socket file itself, the file's absence no longer shows the
   daemon stopped. Check, on a runner of the same image, `systemctl status docker.service docker.socket`
   and `systemctl list-dependencies --reverse docker.service` for a unit that starts Docker again. The
-  runner image changed under `ubuntu-24.04`: compare it with what ADR 0040 records for this step
+  runner image changed under `ubuntu-26.04`: compare it with what ADR 0040 records for this step
   before changing it, and start the new run only once the step matches the image.
 
 ```bash
@@ -1861,6 +1876,18 @@ gh run watch <run_id> --repo timothymamo/shift2eu --exit-status > /dev/null && e
 # PASS, once it finishes: succeeded, and the new run opens the report PR (step 8's checks)
 # FAIL: no "succeeded" line: read the publish job's summary line (below)
 ```
+
+The first step of each job checks the GNU coreutils its steps run (issue #577, ADR 0040): on
+`ubuntu-26.04` the bare `/usr/bin/<tool>` is uutils', so every step calls GNU's `/usr/bin/gnu<tool>`, and
+the check holds each of those paths to the `gnu-coreutils` package. Its errors, titled after the job and
+each `see runbook step 11`: `/usr/bin/gnureadlink is not GNU coreutils'` (the check's own tool, read
+first), `/usr/bin/gnu<tool> is not its own path` (a link, so perhaps to uutils' multicall binary) and
+`/usr/bin/gnu<tool> is not GNU coreutils'` (its `--version` names another project); a `dpkg-query` line
+that fails stops the step with no message of its own, and means the file belongs to no package or to
+another than `gnu-coreutils`. Nothing ran before the check, so nothing to rotate. The runner image changed
+under `ubuntu-26.04`: on a runner of the same image, `dpkg -L gnu-coreutils` and `ls -l /usr/bin/gnu*`
+show what it holds now. Compare it with ADR 0040's list for the job, report it with the log, and start the
+new run only once the workflow matches the image.
 
 A download step's error `<tool>'s checksum differs from its pin: see runbook step 11` (titled `Audit
 checks`, `Audit model` or `Audit publish`, after the job whose download step it is) means the file

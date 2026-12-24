@@ -320,6 +320,15 @@ func TestAuditWorkflowScriptFilesUseBashShebang(t *testing.T) {
 
 	scriptPattern := regexp.MustCompile(`(?:^|[ \t"'=])((?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+\.sh)(?:$|[ \t"'])`)
 
+	// The script files are read through the repository's root, so no path the workflow names reaches
+	// past it.
+	repo, err := os.OpenRoot(filepath.FromSlash("../../../.."))
+	if err != nil {
+		t.Fatalf("open the repository's root: %v", err)
+	}
+
+	t.Cleanup(func() { _ = repo.Close() })
+
 	var scripts []string
 
 	for _, line := range strings.Split(string(workflow), "\n") {
@@ -334,8 +343,7 @@ func TestAuditWorkflowScriptFilesUseBashShebang(t *testing.T) {
 				continue
 			}
 
-			path := filepath.FromSlash("../../../../" + rel)
-			if _, err := os.Stat(path); err != nil {
+			if _, err := repo.Stat(filepath.FromSlash(rel)); err != nil {
 				continue
 			}
 
@@ -351,7 +359,7 @@ func TestAuditWorkflowScriptFilesUseBashShebang(t *testing.T) {
 	}
 
 	for _, rel := range scripts {
-		body, err := os.ReadFile(filepath.FromSlash("../../../../" + rel))
+		body, err := repo.ReadFile(filepath.FromSlash(rel))
 		if err != nil {
 			t.Fatalf("read %s: %v", rel, err)
 		}
@@ -391,8 +399,8 @@ func TestAuditWorkflowPinsTheBwrapAppArmorRemovalAndGuard(t *testing.T) {
 	reBlock := auditStepBlock(t, acceptedWorkflow, strings.TrimSuffix(reHead, "\n"))
 	stopBlock := auditStepBlock(t, acceptedWorkflow, strings.TrimSuffix(stopHead, "\n"))
 
-	if strings.Index(loadBlock, "apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict") < 0 ||
-		strings.Index(loadBlock, "apparmor_parser -r .github/security-audit/bwrap.apparmor") < 0 {
+	if !strings.Contains(loadBlock, "apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict") ||
+		!strings.Contains(loadBlock, "apparmor_parser -r .github/security-audit/bwrap.apparmor") {
 		t.Fatalf("the Load step holds no removal-then-load of the bwrap profiles: %q", loadBlock)
 	}
 

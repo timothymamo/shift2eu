@@ -51,10 +51,16 @@ var agentCISecretNames = []string{
 }
 
 // aiReviewJobKeys are the only keys the caller's job may hold: the reusable workflow it runs, the
-// permissions its own token has, the inputs it sets and the secrets it passes. A caller's job sets
-// nothing else: runs-on, steps, environment, concurrency and if belong to the called workflow, which
-// then decides them (issue #949).
-var aiReviewJobKeys = []string{"permissions", "secrets", "uses", "with"}
+// permissions its own token has, the inputs it sets, the secrets it passes and its cache-mode, read, which
+// caps the called workflow at reading the Actions cache under a pull_request_target trigger (issue #576:
+// kjanat/actionlint's cache-call-unrestricted). A caller's job sets nothing else: runs-on, steps,
+// environment, concurrency and if belong to the called workflow, which then decides them (issue #949).
+var aiReviewJobKeys = []string{"cache-mode", "permissions", "secrets", "uses", "with"}
+
+// aiReviewCacheMode is the caller job's cache-mode: GitHub honours it on a job that calls a reusable
+// workflow, and read keeps a run on a pull request's code from writing a cache entry main's runs restore
+// (issue #576).
+const aiReviewCacheMode = "read"
 
 // aiReviewWorkflowKeys are the only top-level keys of the caller: its name, its trigger, the token's
 // default permissions and its one job. In particular the workflow holds no concurrency: a new push
@@ -336,7 +342,20 @@ func TestAIReviewWorkflowCallsAgentCIsReusableWorkflow(t *testing.T) {
 		slices.Sort(keys)
 
 		if !slices.Equal(aiReviewJobKeys, keys) {
-			t.Errorf("%s: job %s's keys are %v, want exactly %v: the reusable workflow it runs, its own permissions, its inputs and its secrets; runs-on, steps, environment, concurrency and if belong to the called workflow, which then sets them (issue #949)", aiReviewWorkflowPath, workflow.job.Key, keys, aiReviewJobKeys)
+			t.Errorf("%s: job %s's keys are %v, want exactly %v: the reusable workflow it runs, its own permissions, its inputs, its secrets and its cache-mode; runs-on, steps, environment, concurrency and if belong to the called workflow, which then sets them (issue #949)", aiReviewWorkflowPath, workflow.job.Key, keys, aiReviewJobKeys)
+		}
+	})
+
+	t.Run("the job reads the Actions cache only", func(t *testing.T) {
+		t.Parallel()
+
+		mode, ok := aiReviewFind(aiReviewFields(t, workflow.job.Block, "job "+workflow.job.Key), "cache-mode")
+		if !ok {
+			t.Fatalf("%s: job %s sets no cache-mode:, want %s: under pull_request_target the called workflow could otherwise write a cache entry main's runs restore (issue #576)", aiReviewWorkflowPath, workflow.job.Key, aiReviewCacheMode)
+		}
+
+		if mode.Value != aiReviewCacheMode {
+			t.Errorf("%s: line %d: cache-mode: %s, want %s (issue #576)", aiReviewWorkflowPath, mode.Num, mode.Value, aiReviewCacheMode)
 		}
 	})
 

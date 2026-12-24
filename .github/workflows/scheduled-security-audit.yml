@@ -41,9 +41,11 @@ concurrency:
 jobs:
   checks:
     name: Checks
-    # ubuntu-24.04, never ubuntu-latest: the runner image's GNU coreutils and bubblewrap are what ADR 0040
-    # recorded, and a newer image would change them unseen.
-    runs-on: ubuntu-24.04
+    # ubuntu-26.04, never ubuntu-latest: the runner image's coreutils and bubblewrap are what ADR 0040
+    # recorded, and a newer image would change them unseen. On 26.04 /usr/bin/<tool> is uutils'
+    # coreutils; GNU's are /usr/bin/gnu<tool>, which every job runs by that path after its step "Check
+    # the GNU coreutils" has checked them (issue #577, ADR 0040).
+    runs-on: ubuntu-26.04
     # GitHub ends a job at 360 minutes. The job's own timeout is the ceiling the run's steps stay under:
     # their timeout-minutes add up to 354, and with the job's 5 minutes of set-up and post steps they stay
     # within its 359 (test/architecture holds the sum), so a step's own timeout always fires before the
@@ -90,6 +92,39 @@ jobs:
           # gitleaks scans the whole history.
           fetch-depth: 0
         timeout-minutes: 5
+      # The job's scripts are written for GNU coreutils, and on ubuntu-26.04 /usr/bin/<tool> is uutils'
+      # (issue #577, ADR 0040): every coreutil a step of this job runs is /usr/bin/gnu<tool>, and this
+      # step checks, before any of them runs, that each one the job runs is gnu-coreutils' own file, no
+      # link to another, and says it is GNU coreutils. test/architecture holds the loop to the job's list.
+      - name: Check the GNU coreutils
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          /usr/bin/dpkg-query -S /usr/bin/gnureadlink | /usr/bin/grep -qx 'gnu-coreutils: /usr/bin/gnureadlink'
+          version="$(/usr/bin/gnureadlink --version)"
+          case "${version%%$'\n'*}" in
+            *"(GNU coreutils)"*) ;;
+            *)
+              echo "::error title=Audit checks::/usr/bin/gnureadlink is not GNU coreutils' (ADR 0040): see runbook step 11"
+              exit 1
+              ;;
+          esac
+          for tool in basename cat chmod cp cut dirname head install ln mkdir readlink rm seq sha256sum sort tail timeout touch tr wc; do
+            /usr/bin/dpkg-query -S "/usr/bin/gnu${tool}" | /usr/bin/grep -qx "gnu-coreutils: /usr/bin/gnu${tool}"
+            resolved="$(/usr/bin/gnureadlink -f "/usr/bin/gnu${tool}")"
+            if [ "${resolved}" != "/usr/bin/gnu${tool}" ]; then
+              echo "::error title=Audit checks::/usr/bin/gnu${tool} is not its own path: see runbook step 11"
+              exit 1
+            fi
+            version="$(/usr/bin/gnu${tool} --version)"
+            case "${version%%$'\n'*}" in
+              *"(GNU coreutils)"*) ;;
+              *)
+                echo "::error title=Audit checks::/usr/bin/gnu${tool} is not GNU coreutils' (ADR 0040): see runbook step 11"
+                exit 1
+                ;;
+            esac
+          done
       # Row 1. The raw results of every row go to the results directory under this job's own temporary
       # directory, never to the log: the log shows the commit and the tag alone.
       - name: Record the audited commit and the latest release tag
@@ -102,7 +137,7 @@ jobs:
         run: |
           set -euo pipefail
           results="${RUNNER_TEMP}/results"
-          mkdir -p "${results}"
+          /usr/bin/gnumkdir -p "${results}"
           tag="$(gh api "repos/${GH_REPO}/releases/latest" --jq .tag_name)"
           if [[ ! "${tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error title=Audit checks::the latest release's tag is no vMAJOR.MINOR.PATCH: see runbook step 11"
@@ -112,7 +147,7 @@ jobs:
           # One line per check that did not run, "<check id> <why id>" in ADR 0040's coverage vocabulary,
           # and one per check that timed out: each later step appends its own, so the result names such a
           # check as not run, never as clean.
-          touch "${results}/not-run.txt" "${results}/limits.txt"
+          /usr/bin/gnutouch "${results}/not-run.txt" "${results}/limits.txt"
           echo "Audited commit ${GITHUB_SHA}, latest release ${tag}"
       # Row 2. Every tool is pinned by version and SHA-256 (CLAUDE.md rule 7: Renovate bumps a version and
       # its digest in one PR) and checked before it is unpacked. govulncheck is a Go module, verified by
@@ -143,11 +178,12 @@ jobs:
           ZIZMOR_VERSION: v1.33.1
           # renovate: datasource=github-release-attachments depName=zizmorcore/zizmor digestVersion=v1.33.1
           ZIZMOR_SHA256: "3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43"
-          # The release dev/actionlint.sh pins (docs/adr/0057); ACTIONLINT_SHA256 is its linux_amd64 archive's.
-          # renovate: datasource=github-releases depName=rhysd/actionlint
-          ACTIONLINT_VERSION: v1.7.12
-          # renovate: datasource=github-release-attachments depName=rhysd/actionlint digestVersion=v1.7.12
-          ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+          # The release dev/actionlint.sh pins (docs/adr/0057): kjanat/actionlint, the maintained fork that
+          # knows ubuntu-26.04 (issue #576); ACTIONLINT_SHA256 is its linux_amd64 archive's.
+          # renovate: datasource=github-releases depName=kjanat/actionlint
+          ACTIONLINT_VERSION: v1.17.1
+          # renovate: datasource=github-release-attachments depName=kjanat/actionlint digestVersion=v1.17.1
+          ACTIONLINT_SHA256: "6bfe0f49f0e108b9b23732baf7de63bfa4d89174fa40f9cb98feb9676df3318f"
           # renovate: datasource=github-releases depName=FiloSottile/age
           AGE_VERSION: v1.4.0
           # renovate: datasource=github-release-attachments depName=FiloSottile/age digestVersion=v1.4.0
@@ -173,54 +209,54 @@ jobs:
           set -euo pipefail
           bin="${RUNNER_TEMP}/bin"
           dl="${RUNNER_TEMP}/downloads"
-          mkdir -p "${bin}" "${dl}"
+          /usr/bin/gnumkdir -p "${bin}" "${dl}"
           curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 60 -o "${dl}/gitleaks.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION#v}_linux_x64.tar.gz"
           # Each download's checksum check names the tool whose pin it fails and the runbook step that
           # puts it right, so a failed run says why: sha256sum's own line names no cause.
-          if ! echo "${GITLEAKS_SHA256}  ${dl}/gitleaks.tar.gz" | sha256sum --check --strict -; then
+          if ! echo "${GITLEAKS_SHA256}  ${dl}/gitleaks.tar.gz" | /usr/bin/gnusha256sum --check --strict -; then
             echo "::error title=Audit checks::gitleaks's checksum differs from its pin: see runbook step 11"
             exit 1
           fi
           tar -C "${bin}" -xzf "${dl}/gitleaks.tar.gz" gitleaks
           curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 -o "${dl}/osv-scanner" "https://github.com/google/osv-scanner/releases/download/${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
-          if ! echo "${OSV_SCANNER_SHA256}  ${dl}/osv-scanner" | sha256sum --check --strict -; then
+          if ! echo "${OSV_SCANNER_SHA256}  ${dl}/osv-scanner" | /usr/bin/gnusha256sum --check --strict -; then
             echo "::error title=Audit checks::osv-scanner's checksum differs from its pin: see runbook step 11"
             exit 1
           fi
-          install -m 0755 "${dl}/osv-scanner" "${bin}/osv-scanner"
+          /usr/bin/gnuinstall -m 0755 "${dl}/osv-scanner" "${bin}/osv-scanner"
           curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 60 -o "${dl}/zizmor.tar.gz" "https://github.com/zizmorcore/zizmor/releases/download/${ZIZMOR_VERSION}/zizmor-x86_64-unknown-linux-gnu.tar.gz"
-          if ! echo "${ZIZMOR_SHA256}  ${dl}/zizmor.tar.gz" | sha256sum --check --strict -; then
+          if ! echo "${ZIZMOR_SHA256}  ${dl}/zizmor.tar.gz" | /usr/bin/gnusha256sum --check --strict -; then
             echo "::error title=Audit checks::zizmor's checksum differs from its pin: see runbook step 11"
             exit 1
           fi
           tar -C "${bin}" -xzf "${dl}/zizmor.tar.gz" zizmor
-          curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 30 -o "${dl}/actionlint.tar.gz" "https://github.com/rhysd/actionlint/releases/download/${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION#v}_linux_amd64.tar.gz"
-          if ! echo "${ACTIONLINT_SHA256}  ${dl}/actionlint.tar.gz" | sha256sum --check --strict -; then
+          curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 30 -o "${dl}/actionlint.tar.gz" "https://github.com/kjanat/actionlint/releases/download/${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION#v}_linux_amd64.tar.gz"
+          if ! echo "${ACTIONLINT_SHA256}  ${dl}/actionlint.tar.gz" | /usr/bin/gnusha256sum --check --strict -; then
             echo "::error title=Audit checks::actionlint's checksum differs from its pin: see runbook step 11"
             exit 1
           fi
           tar -C "${bin}" -xzf "${dl}/actionlint.tar.gz" actionlint
           curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 60 -o "${dl}/age.tar.gz" "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz"
-          if ! echo "${AGE_SHA256}  ${dl}/age.tar.gz" | sha256sum --check --strict -; then
+          if ! echo "${AGE_SHA256}  ${dl}/age.tar.gz" | /usr/bin/gnusha256sum --check --strict -; then
             echo "::error title=Audit checks::age's checksum differs from its pin: see runbook step 11"
             exit 1
           fi
           tar -C "${dl}" -xzf "${dl}/age.tar.gz" age/age
-          install -m 0755 "${dl}/age/age" "${bin}/age"
+          /usr/bin/gnuinstall -m 0755 "${dl}/age/age" "${bin}/age"
           curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 60 -o "${dl}/scorecard.tar.gz" "https://github.com/ossf/scorecard/releases/download/${SCORECARD_VERSION}/scorecard_${SCORECARD_VERSION#v}_linux_amd64.tar.gz"
-          if ! echo "${SCORECARD_SHA256}  ${dl}/scorecard.tar.gz" | sha256sum --check --strict -; then
+          if ! echo "${SCORECARD_SHA256}  ${dl}/scorecard.tar.gz" | /usr/bin/gnusha256sum --check --strict -; then
             echo "::error title=Audit checks::scorecard's checksum differs from its pin: see runbook step 11"
             exit 1
           fi
           tar -C "${bin}" -xzf "${dl}/scorecard.tar.gz" scorecard
           curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 180 -o "${dl}/cosign" "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-amd64"
-          if ! echo "${COSIGN_SHA256}  ${dl}/cosign" | sha256sum --check --strict -; then
+          if ! echo "${COSIGN_SHA256}  ${dl}/cosign" | /usr/bin/gnusha256sum --check --strict -; then
             echo "::error title=Audit checks::cosign's checksum differs from its pin: see runbook step 11"
             exit 1
           fi
-          install -m 0755 "${dl}/cosign" "${bin}/cosign"
+          /usr/bin/gnuinstall -m 0755 "${dl}/cosign" "${bin}/cosign"
           curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 -o "${dl}/trivy.tar.gz" "https://github.com/aquasecurity/trivy/releases/download/${TRIVY_VERSION}/trivy_${TRIVY_VERSION#v}_Linux-64bit.tar.gz"
-          if ! echo "${TRIVY_SHA256}  ${dl}/trivy.tar.gz" | sha256sum --check --strict -; then
+          if ! echo "${TRIVY_SHA256}  ${dl}/trivy.tar.gz" | /usr/bin/gnusha256sum --check --strict -; then
             echo "::error title=Audit checks::trivy's checksum differs from its pin: see runbook step 11"
             exit 1
           fi
@@ -235,7 +271,7 @@ jobs:
             echo "::error title=Audit checks::go.mod's go line could not be read: see runbook step 11"
             exit 1
           fi
-          if [ "$(printf '%s\n' "${gomod_go}" | wc -l)" -ne 1 ]; then
+          if [ "$(printf '%s\n' "${gomod_go}" | /usr/bin/gnuwc -l)" -ne 1 ]; then
             echo "::error title=Audit checks::go.mod's go line read as more than one line: see runbook step 11"
             exit 1
           fi
@@ -247,7 +283,7 @@ jobs:
           fi
           # The checked value is handed to the job's later steps, which read go.mod no second time.
           echo "gomod_go=${gomod_go}" >> "${GITHUB_ENV}"
-          if ! GOTOOLCHAIN="go${gomod_go}" GOBIN="${bin}" timeout 3m go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"; then
+          if ! GOTOOLCHAIN="go${gomod_go}" GOBIN="${bin}" /usr/bin/gnutimeout 3m go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"; then
             echo "::error title=Audit checks::govulncheck could not be installed within 3 minutes: see runbook step 11"
             exit 1
           fi
@@ -270,7 +306,7 @@ jobs:
           # It moves every few hours and has no pin: trivy checks the OCI manifest's digest as it pulls it.
           # A failed download is recorded, and row 10 is then not run.
           rc=0
-          timeout 10m "${bin}/trivy" image --download-db-only --cache-dir "${RUNNER_TEMP}/trivy-cache" --skip-version-check --disable-telemetry --no-progress > "${RUNNER_TEMP}/results/trivy-db.stdout" 2> "${RUNNER_TEMP}/results/trivy-db.stderr" || rc=$?
+          /usr/bin/gnutimeout 10m "${bin}/trivy" image --download-db-only --cache-dir "${RUNNER_TEMP}/trivy-cache" --skip-version-check --disable-telemetry --no-progress > "${RUNNER_TEMP}/results/trivy-db.stdout" 2> "${RUNNER_TEMP}/results/trivy-db.stderr" || rc=$?
           echo "${rc}" > "${RUNNER_TEMP}/results/trivy-db.exit"
           echo "${bin}" >> "${GITHUB_PATH}"
       # Every go command from here on is go.mod's Go, which the previous step fetched (checksum-verified),
@@ -298,7 +334,7 @@ jobs:
           # it scans for, and go version names the Go that built it, which decides whether it can load
           # the module at all. Either one naming another Go fails the run, never a scan with it.
           rc=0
-          timeout 1m govulncheck -version > "${RUNNER_TEMP}/govulncheck-version.txt" 2>&1 || rc=$?
+          /usr/bin/gnutimeout 1m govulncheck -version > "${RUNNER_TEMP}/govulncheck-version.txt" 2>&1 || rc=$?
           if [ "${rc}" -ne 0 ] || ! grep -qxF "Go: ${want}" "${RUNNER_TEMP}/govulncheck-version.txt"; then
             echo "::error title=Audit checks::govulncheck -version does not name go.mod's ${want}: see runbook step 11"
             exit 1
@@ -312,16 +348,16 @@ jobs:
           # govulncheck that cannot load the checkout's packages with go.mod's Go fails the run here, with a
           # message of its own, instead of writing no verdict in row 3. Its stderr stays in the results
           # directory, never the log.
-          mkdir -p "${RUNNER_TEMP}/results/govulncheck"
+          /usr/bin/gnumkdir -p "${RUNNER_TEMP}/results/govulncheck"
           rc=0
-          GOFLAGS=-mod=readonly GOPROXY=off timeout 8m govulncheck -format json ./... > /dev/null 2> "${RUNNER_TEMP}/results/govulncheck/selftest.stderr" || rc=$?
+          GOFLAGS=-mod=readonly GOPROXY=off /usr/bin/gnutimeout 8m govulncheck -format json ./... > /dev/null 2> "${RUNNER_TEMP}/results/govulncheck/selftest.stderr" || rc=$?
           if [ "${rc}" -ne 0 ]; then
             echo "::error title=Audit checks::govulncheck could not load the checkout's packages with go.mod's Go: see runbook step 11"
             exit 1
           fi
           # The probe go/packages uses, run directly: with GO111MODULE=off no toolchain switch happens, so
           # the tags are the go on PATH's, and the last of them is the language version go1.<minor>.
-          gomod_minor="$(printf '%s\n' "${gomod_go}" | cut -d. -f1,2)"
+          gomod_minor="$(printf '%s\n' "${gomod_go}" | /usr/bin/gnucut -d. -f1,2)"
           tags="$(GO111MODULE=off go list -e -f '{{context.ReleaseTags}}' -- unsafe)"
           if [ "${tags##* }" != "go${gomod_minor}]" ]; then
             echo "::error title=Audit checks::the GO111MODULE=off probe reports another Go than go.mod's go${gomod_minor}: see runbook step 11"
@@ -337,15 +373,17 @@ jobs:
       # zizmor exits 11 to 14 by the highest finding's severity and 1 on an error; gitleaks exits 1 on an
       # error and, told so with --exit-code 2, 2 when it finds a leak, so that an error is never read as a
       # finding.
+      # Its 15 minutes hold the scan's own 8 with room to spare: the 5 minutes it gave up are the job's
+      # step "Check the GNU coreutils"'s (issue #577), so the steps still add up to 354.
       - name: govulncheck
-        timeout-minutes: 20
+        timeout-minutes: 15
         run: |
           set -euo pipefail
           results="${RUNNER_TEMP}/results"
           out="${results}/govulncheck"
-          mkdir -p "${out}"
+          /usr/bin/gnumkdir -p "${out}"
           rc=0
-          GOFLAGS=-mod=readonly GOPROXY=off timeout 8m govulncheck -format json ./... > "${out}/module.json" 2> "${out}/module.stderr" || rc=$?
+          GOFLAGS=-mod=readonly GOPROXY=off /usr/bin/gnutimeout 8m govulncheck -format json ./... > "${out}/module.json" 2> "${out}/module.stderr" || rc=$?
           echo "${rc}" > "${out}/module.exit"
           if [ "${rc}" -eq 124 ]; then
             echo "dependencies timed-out" >> "${results}/not-run.txt"
@@ -359,9 +397,9 @@ jobs:
           set -euo pipefail
           results="${RUNNER_TEMP}/results"
           out="${results}/osv-scanner"
-          mkdir -p "${out}"
+          /usr/bin/gnumkdir -p "${out}"
           rc=0
-          timeout 8m osv-scanner scan source --format json --lockfile go.mod > "${out}/scan.json" 2> "${out}/scan.stderr" || rc=$?
+          /usr/bin/gnutimeout 8m osv-scanner scan source --format json --lockfile go.mod > "${out}/scan.json" 2> "${out}/scan.stderr" || rc=$?
           echo "${rc}" > "${out}/scan.exit"
           if [ "${rc}" -eq 124 ]; then
             echo "dependencies timed-out" >> "${results}/not-run.txt"
@@ -375,12 +413,12 @@ jobs:
           set -euo pipefail
           results="${RUNNER_TEMP}/results"
           out="${results}/gitleaks"
-          mkdir -p "${out}"
+          /usr/bin/gnumkdir -p "${out}"
           rc=0
           # --config: the repository's dev/gitleaks.toml from this checkout of the main commit, which adds to
           # gitleaks' defaults an age key rule: post-quantum keys in any case and lower-case legacy keys; upper-case
           # legacy keys stay with gitleaks' default rule (issue #975, ADR 0057).
-          timeout 15m gitleaks git --config "${GITHUB_WORKSPACE}/dev/gitleaks.toml" --ignore-gitleaks-allow --redact --no-banner --log-level error --exit-code 2 --report-format json --report-path "${out}/history.json" . 2> "${out}/history.stderr" || rc=$?
+          /usr/bin/gnutimeout 15m gitleaks git --config "${GITHUB_WORKSPACE}/dev/gitleaks.toml" --ignore-gitleaks-allow --redact --no-banner --log-level error --exit-code 2 --report-format json --report-path "${out}/history.json" . 2> "${out}/history.stderr" || rc=$?
           echo "${rc}" > "${out}/history.exit"
           if [ "${rc}" -eq 124 ]; then
             echo "history-secrets timed-out" >> "${results}/not-run.txt"
@@ -399,9 +437,9 @@ jobs:
           set -euo pipefail
           results="${RUNNER_TEMP}/results"
           out="${results}/workflows"
-          mkdir -p "${out}"
+          /usr/bin/gnumkdir -p "${out}"
           rc=0
-          timeout 4m zizmor --format json .github/workflows > "${out}/zizmor.json" 2> "${out}/zizmor.stderr" || rc=$?
+          /usr/bin/gnutimeout 4m zizmor --format json .github/workflows > "${out}/zizmor.json" 2> "${out}/zizmor.stderr" || rc=$?
           echo "${rc}" > "${out}/zizmor.exit"
           if [ "${rc}" -eq 124 ]; then
             echo "workflows timed-out" >> "${results}/not-run.txt"
@@ -415,10 +453,10 @@ jobs:
           set -euo pipefail
           results="${RUNNER_TEMP}/results"
           out="${results}/workflows"
-          mkdir -p "${out}"
+          /usr/bin/gnumkdir -p "${out}"
           rc=0
           # The release dev/actionlint.sh pins, as the download step checked it, which finds .github/workflows itself.
-          timeout 5m actionlint -format '{{json .}}' > "${out}/actionlint.json" 2> "${out}/actionlint.stderr" || rc=$?
+          /usr/bin/gnutimeout 5m actionlint -format '{{json .}}' > "${out}/actionlint.json" 2> "${out}/actionlint.stderr" || rc=$?
           echo "${rc}" > "${out}/actionlint.exit"
           if [ "${rc}" -eq 124 ]; then
             echo "workflows timed-out" >> "${results}/not-run.txt"
@@ -439,10 +477,10 @@ jobs:
           set -euo pipefail
           results="${RUNNER_TEMP}/results"
           out="${results}/scorecard"
-          mkdir -p "${out}"
+          /usr/bin/gnumkdir -p "${out}"
           checks="Binary-Artifacts,CI-Tests,CII-Best-Practices,Code-Review,Contributors,Dangerous-Workflow,Dependency-Update-Tool,Fuzzing,License,Maintained,Packaging,Pinned-Dependencies,SAST,Security-Policy,Signed-Releases,Token-Permissions,Vulnerabilities"
           rc=0
-          timeout 15m scorecard --repo "github.com/${GH_REPO}" --checks "${checks}" --format json --show-details > "${out}/scorecard.json" 2> "${out}/scorecard.stderr" || rc=$?
+          /usr/bin/gnutimeout 15m scorecard --repo "github.com/${GH_REPO}" --checks "${checks}" --format json --show-details > "${out}/scorecard.json" 2> "${out}/scorecard.stderr" || rc=$?
           echo "${rc}" > "${out}/scorecard.exit"
           if [ "${rc}" -eq 124 ]; then
             echo "scorecard timed-out" >> "${results}/not-run.txt"
@@ -480,14 +518,14 @@ jobs:
           fi
           out="${results}/release-integrity"
           rel="${RUNNER_TEMP}/release"
-          mkdir -p "${out}/attestations" "${rel}"
+          /usr/bin/gnumkdir -p "${out}/attestations" "${rel}"
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           signer="${GH_REPO}/.github/workflows/release.yml"
           identity="https://github.com/${signer}@refs/tags/${tag}"
           issuer="https://token.actions.githubusercontent.com"
           # No registry credential: the image is public, and every registry read here is anonymous.
           export DOCKER_CONFIG="${RUNNER_TEMP}/docker-anonymous"
-          mkdir -p "${DOCKER_CONFIG}"
+          /usr/bin/gnumkdir -p "${DOCKER_CONFIG}"
           # A part of the check that produced a result, whatever its exit, sets ran_any: release-integrity
           # is recorded as a check that did not run only when no part of it ran at all, and every part's
           # own outcome, its exit file and a limits line, goes to the limits.
@@ -496,7 +534,7 @@ jobs:
           # reaches the step's end record, where a step of no part records the why it did not run.
           why=tool-failed
           rc=0
-          timeout 5m gh release download "${tag}" --repo "${GH_REPO}" --dir "${rel}" > "${out}/download.stdout" 2> "${out}/download.stderr" || rc=$?
+          /usr/bin/gnutimeout 5m gh release download "${tag}" --repo "${GH_REPO}" --dir "${rel}" > "${out}/download.stdout" 2> "${out}/download.stderr" || rc=$?
           echo "${rc}" > "${out}/download.exit"
           # The release's files are checked only when the download brought them and checksums.txt with
           # them: a failed, partial or empty download is no checksum finding, only limits lines of the
@@ -523,7 +561,7 @@ jobs:
             # is data for the model, never an argument. The filtered list is the results directory's, not
             # the release's, so neither the release's own listing below nor its attestations ever see it.
             rc=0
-            timeout 1m grep -E '^[0-9a-f]{64}  [A-Za-z0-9._+-]+$' "${rel}/checksums.txt" > "${out}/checksums.filtered" 2> "${out}/checksums-filter.stderr" || rc=$?
+            /usr/bin/gnutimeout 1m grep -E '^[0-9a-f]{64}  [A-Za-z0-9._+-]+$' "${rel}/checksums.txt" > "${out}/checksums.filtered" 2> "${out}/checksums-filter.stderr" || rc=$?
             echo "${rc}" > "${out}/checksums-filter.exit"
             ran_any=1
             # A checksums.txt that holds no well-formed line names no file of the release: that is a
@@ -539,7 +577,7 @@ jobs:
             # (rc 1) is a finding about the release, not a check that did not run, and only when the
             # filtered list held well-formed lines: over an empty one it is no verification at all.
             rc=0
-            (cd "${rel}" && timeout 5m sha256sum --check --strict "${out}/checksums.filtered") > "${out}/checksums.stdout" 2> "${out}/checksums.stderr" || rc=$?
+            (cd "${rel}" && /usr/bin/gnutimeout 5m /usr/bin/gnusha256sum --check --strict "${out}/checksums.filtered") > "${out}/checksums.stdout" 2> "${out}/checksums.stderr" || rc=$?
             echo "${rc}" > "${out}/checksums.exit"
             ran_any=1
             if [ "${rc}" -eq 124 ]; then
@@ -549,8 +587,8 @@ jobs:
             elif [ "${rc}" -ne 0 ]; then
               echo "release-integrity: the checksum check failed with exit ${rc}" >> "${results}/limits.txt"
             fi
-            find "${rel}" -maxdepth 1 -type f ! -name checksums.txt -printf '%f\n' | LC_ALL=C sort > "${out}/assets.txt"
-            { awk '{ print $2 }' "${rel}/checksums.txt" 2> /dev/null || true; } | LC_ALL=C sort > "${out}/listed.txt"
+            find "${rel}" -maxdepth 1 -type f ! -name checksums.txt -printf '%f\n' | LC_ALL=C /usr/bin/gnusort > "${out}/assets.txt"
+            { awk '{ print $2 }' "${rel}/checksums.txt" 2> /dev/null || true; } | LC_ALL=C /usr/bin/gnusort > "${out}/listed.txt"
             rc=0
             diff "${out}/listed.txt" "${out}/assets.txt" > "${out}/listing.diff" || rc=$?
             echo "${rc}" > "${out}/listing.exit"
@@ -561,12 +599,12 @@ jobs:
             # under the step's 50, and a loop that runs out records the files it did not reach.
             while IFS= read -r -d '' file; do
               if [ "${SECONDS}" -ge 1200 ]; then
-                echo "release-integrity: the budget of 20 minutes ran out before $(basename "${file}")" >> "${results}/limits.txt"
+                echo "release-integrity: the budget of 20 minutes ran out before $(/usr/bin/gnubasename "${file}")" >> "${results}/limits.txt"
                 continue
               fi
-              name="$(basename "${file}")"
+              name="$(/usr/bin/gnubasename "${file}")"
               rc=0
-              timeout 2m gh attestation verify "${file}" \
+              /usr/bin/gnutimeout 2m gh attestation verify "${file}" \
                 --repo "${GH_REPO}" \
                 --signer-workflow "${signer}" \
                 --source-ref "refs/tags/${tag}" \
@@ -585,14 +623,14 @@ jobs:
           # The tag's digest, which every later row reads by, and the latest tag's: a digest the registry
           # answers in any other shape is recorded as no digest, so the image is then not pulled.
           rc=0
-          tag_digest="$(timeout 2m docker buildx imagetools inspect "${image}:${tag}" --format '{{.Manifest.Digest}}' 2> "${out}/tag-digest.stderr")" || rc=$?
+          tag_digest="$(/usr/bin/gnutimeout 2m docker buildx imagetools inspect "${image}:${tag}" --format '{{.Manifest.Digest}}' 2> "${out}/tag-digest.stderr")" || rc=$?
           echo "${rc}" > "${out}/tag-digest.exit"
           if [[ ! "${tag_digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
             tag_digest=""
           fi
           printf '%s\n' "${tag_digest}" > "${out}/image-digest.txt"
           rc=0
-          latest_digest="$(timeout 2m docker buildx imagetools inspect "${image}:latest" --format '{{.Manifest.Digest}}' 2> "${out}/latest-digest.stderr")" || rc=$?
+          latest_digest="$(/usr/bin/gnutimeout 2m docker buildx imagetools inspect "${image}:latest" --format '{{.Manifest.Digest}}' 2> "${out}/latest-digest.stderr")" || rc=$?
           echo "${rc}" > "${out}/latest-digest.exit"
           # latest.txt holds only values of their one shape: a registry's or the API's answer of any other
           # shape is recorded as no value, as the tag's digest is.
@@ -600,7 +638,7 @@ jobs:
             latest_digest=""
           fi
           rc=0
-          latest_release="$(timeout 2m gh api "repos/${GH_REPO}/releases/latest" --jq .tag_name 2> "${out}/latest-release.stderr")" || rc=$?
+          latest_release="$(/usr/bin/gnutimeout 2m gh api "repos/${GH_REPO}/releases/latest" --jq .tag_name 2> "${out}/latest-release.stderr")" || rc=$?
           echo "${rc}" > "${out}/latest-release.exit"
           if [[ ! "${latest_release}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             latest_release=""
@@ -609,7 +647,7 @@ jobs:
           if [ -n "${tag_digest}" ]; then
             ref="${image}@${tag_digest}"
             rc=0
-            timeout 3m cosign verify "${ref}" \
+            /usr/bin/gnutimeout 3m cosign verify "${ref}" \
               --certificate-identity "${identity}" \
               --certificate-oidc-issuer "${issuer}" \
               --certificate-github-workflow-trigger push > "${out}/cosign-signature.json" 2> "${out}/cosign-signature.stderr" || rc=$?
@@ -629,7 +667,7 @@ jobs:
               kind="${pair%%:*}"
               type="${pair#*:}"
               rc=0
-              timeout 3m cosign verify-attestation "${ref}" \
+              /usr/bin/gnutimeout 3m cosign verify-attestation "${ref}" \
                 --type "${type}" \
                 --certificate-identity "${identity}" \
                 --certificate-oidc-issuer "${issuer}" \
@@ -646,7 +684,7 @@ jobs:
             done
             # The SBOM itself, for row 10: the predicate of the attestation gh verifies.
             rc=0
-            timeout 3m gh attestation verify "oci://${ref}" \
+            /usr/bin/gnutimeout 3m gh attestation verify "oci://${ref}" \
               --repo "${GH_REPO}" \
               --signer-workflow "${signer}" \
               --source-ref "refs/tags/${tag}" \
@@ -689,11 +727,11 @@ jobs:
           set -euo pipefail
           results="${RUNNER_TEMP}/results"
           out="${results}/image-pull"
-          mkdir -p "${out}"
+          /usr/bin/gnumkdir -p "${out}"
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           export DOCKER_CONFIG="${RUNNER_TEMP}/docker-anonymous"
-          mkdir -p "${DOCKER_CONFIG}"
-          digest="$(cat "${results}/release-integrity/image-digest.txt")"
+          /usr/bin/gnumkdir -p "${DOCKER_CONFIG}"
+          digest="$(/usr/bin/gnucat "${results}/release-integrity/image-digest.txt")"
           if [ -z "${digest}" ]; then
             echo "image-pull image-not-pulled" >> "${results}/not-run.txt"
             echo "finished"
@@ -704,7 +742,7 @@ jobs:
             exit 1
           fi
           rc=0
-          timeout 8m docker pull --platform linux/amd64 "${image}@${digest}" > "${out}/pull.stdout" 2> "${out}/pull.stderr" || rc=$?
+          /usr/bin/gnutimeout 8m docker pull --platform linux/amd64 "${image}@${digest}" > "${out}/pull.stdout" 2> "${out}/pull.stderr" || rc=$?
           echo "${rc}" > "${out}/pull.exit"
           if [ "${rc}" -eq 124 ]; then
             echo "image-pull timed-out" >> "${results}/not-run.txt"
@@ -713,9 +751,9 @@ jobs:
             echo "image-pull tool-failed" >> "${results}/not-run.txt"
           fi
           if [ "${rc}" -eq 0 ]; then
-            mkdir -p "${RUNNER_TEMP}/image"
+            /usr/bin/gnumkdir -p "${RUNNER_TEMP}/image"
             rc=0
-            timeout 2m docker image inspect "${image}@${digest}" > "${out}/inspect.json" 2> "${out}/inspect.stderr" || rc=$?
+            /usr/bin/gnutimeout 2m docker image inspect "${image}@${digest}" > "${out}/inspect.json" 2> "${out}/inspect.stderr" || rc=$?
             echo "${rc}" > "${out}/inspect.exit"
             if [ "${rc}" -eq 124 ]; then
               echo "image-pull timed-out" >> "${results}/not-run.txt"
@@ -724,7 +762,7 @@ jobs:
               echo "image-pull tool-failed" >> "${results}/not-run.txt"
             fi
             rc=0
-            timeout 4m docker save --output "${RUNNER_TEMP}/image/image.tar" "${image}@${digest}" 2> "${out}/save.stderr" || rc=$?
+            /usr/bin/gnutimeout 4m docker save --output "${RUNNER_TEMP}/image/image.tar" "${image}@${digest}" 2> "${out}/save.stderr" || rc=$?
             echo "${rc}" > "${out}/save.exit"
             if [ "${rc}" -eq 124 ]; then
               echo "image-pull timed-out" >> "${results}/not-run.txt"
@@ -745,25 +783,25 @@ jobs:
           out="${results}/binary-vulnerabilities"
           rel="${RUNNER_TEMP}/release"
           bins="${RUNNER_TEMP}/release-binaries"
-          mkdir -p "${out}" "${bins}"
+          /usr/bin/gnumkdir -p "${out}" "${bins}"
           found=0
           while IFS= read -r -d '' archive; do
             # The loop's own budget: no archive's scan starts after 12 minutes, so the step's timeout
             # never ends it and the archives it did not reach are recorded. 12 minutes and the last
             # archive's 7 minutes of timeouts (tar and govulncheck) end before the step's 20.
             if [ "${SECONDS}" -ge 720 ]; then
-              echo "binary-vulnerabilities: the budget of 12 minutes ran out before $(basename "${archive}")" >> "${results}/limits.txt"
+              echo "binary-vulnerabilities: the budget of 12 minutes ran out before $(/usr/bin/gnubasename "${archive}")" >> "${results}/limits.txt"
               continue
             fi
-            name="$(basename "${archive}")"
+            name="$(/usr/bin/gnubasename "${archive}")"
             dir="${bins}/${name}"
-            mkdir -p "${dir}"
+            /usr/bin/gnumkdir -p "${dir}"
             # The member alone, through a size cap: an archive whose member decompresses to gigabytes
             # stops at 128 MiB instead of filling the runner's disk.
             rc=0
             case "${name}" in
-              *.tar.gz) timeout 2m tar -xOzf "${archive}" shift2eu 2> "${out}/${name}.unpack.stderr" | head -c 134217728 > "${dir}/shift2eu" || rc=$? ;;
-              *.zip) timeout 2m unzip -p "${archive}" shift2eu.exe 2> "${out}/${name}.unpack.stderr" | head -c 134217728 > "${dir}/shift2eu.exe" || rc=$? ;;
+              *.tar.gz) /usr/bin/gnutimeout 2m tar -xOzf "${archive}" shift2eu 2> "${out}/${name}.unpack.stderr" | /usr/bin/gnuhead -c 134217728 > "${dir}/shift2eu" || rc=$? ;;
+              *.zip) /usr/bin/gnutimeout 2m unzip -p "${archive}" shift2eu.exe 2> "${out}/${name}.unpack.stderr" | /usr/bin/gnuhead -c 134217728 > "${dir}/shift2eu.exe" || rc=$? ;;
             esac
             echo "${rc}" > "${out}/${name}.unpack.exit"
             if [ "${rc}" -ne 0 ]; then
@@ -783,7 +821,7 @@ jobs:
             fi
             found=$((found + 1))
             rc=0
-            GOFLAGS=-mod=readonly GOPROXY=off timeout 5m govulncheck -mode=binary -format json "${bin}" > "${out}/${name}.json" 2> "${out}/${name}.stderr" || rc=$?
+            GOFLAGS=-mod=readonly GOPROXY=off /usr/bin/gnutimeout 5m govulncheck -mode=binary -format json "${bin}" > "${out}/${name}.json" 2> "${out}/${name}.stderr" || rc=$?
             echo "${rc}" > "${out}/${name}.exit"
             if [ "${rc}" -eq 124 ]; then
               echo "binary-vulnerabilities timed-out" >> "${results}/not-run.txt"
@@ -805,8 +843,8 @@ jobs:
           set -euo pipefail
           results="${RUNNER_TEMP}/results"
           out="${results}/image-scan"
-          mkdir -p "${out}"
-          if [ "$(cat "${results}/trivy-db.exit")" != 0 ]; then
+          /usr/bin/gnumkdir -p "${out}"
+          if [ "$(/usr/bin/gnucat "${results}/trivy-db.exit")" != 0 ]; then
             echo "image-scan tool-failed" >> "${results}/not-run.txt"
             echo "finished"
             exit 0
@@ -818,7 +856,7 @@ jobs:
           scanned=0
           if [ -f "${RUNNER_TEMP}/image/image.tar" ]; then
             rc=0
-            timeout 8m trivy image "${offline[@]}" --skip-check-update --input "${RUNNER_TEMP}/image/image.tar" --output "${out}/image.json" 2> "${out}/image.stderr" || rc=$?
+            /usr/bin/gnutimeout 8m trivy image "${offline[@]}" --skip-check-update --input "${RUNNER_TEMP}/image/image.tar" --output "${out}/image.json" 2> "${out}/image.stderr" || rc=$?
             echo "${rc}" > "${out}/image.exit"
             if [ "${rc}" -eq 124 ]; then
               echo "image-scan timed-out" >> "${results}/not-run.txt"
@@ -833,7 +871,7 @@ jobs:
           sbom="${results}/release-integrity/sbom.spdx.json"
           if [ -s "${sbom}" ]; then
             rc=0
-            timeout 4m trivy sbom "${offline[@]}" --output "${out}/sbom.json" "${sbom}" 2> "${out}/sbom.stderr" || rc=$?
+            /usr/bin/gnutimeout 4m trivy sbom "${offline[@]}" --output "${out}/sbom.json" "${sbom}" 2> "${out}/sbom.stderr" || rc=$?
             echo "${rc}" > "${out}/sbom.exit"
             if [ "${rc}" -eq 124 ]; then
               echo "image-scan timed-out" >> "${results}/not-run.txt"
@@ -860,9 +898,9 @@ jobs:
           set -euo pipefail
           results="${RUNNER_TEMP}/results"
           out="${results}/image-runtime"
-          mkdir -p "${out}"
+          /usr/bin/gnumkdir -p "${out}"
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          digest="$(cat "${results}/release-integrity/image-digest.txt")"
+          digest="$(/usr/bin/gnucat "${results}/release-integrity/image-digest.txt")"
           if [ -z "${digest}" ]; then
             echo "image-runtime image-not-pulled" >> "${results}/not-run.txt"
             echo "finished"
@@ -873,7 +911,7 @@ jobs:
             exit 1
           fi
           rc=0
-          timeout 1m docker image inspect "${image}@${digest}" > /dev/null 2> "${out}/inspect-presence.stderr" || rc=$?
+          /usr/bin/gnutimeout 1m docker image inspect "${image}@${digest}" > /dev/null 2> "${out}/inspect-presence.stderr" || rc=$?
           echo "${rc}" > "${out}/inspect-presence.exit"
           if [ "${rc}" -ne 0 ]; then
             echo "image-runtime image-not-pulled" >> "${results}/not-run.txt"
@@ -883,7 +921,7 @@ jobs:
           # Each command that reads the image runs under a timeout of its own and records a failure as the
           # check not run: the image is the release's, and nothing it holds ends the step.
           rc=0
-          timeout 1m docker image inspect --format '{{json .Config}}' "${image}@${digest}" > "${out}/config.json" 2> "${out}/config.stderr" || rc=$?
+          /usr/bin/gnutimeout 1m docker image inspect --format '{{json .Config}}' "${image}@${digest}" > "${out}/config.json" 2> "${out}/config.stderr" || rc=$?
           echo "${rc}" > "${out}/config.exit"
           if [ "${rc}" -eq 124 ]; then
             echo "image-runtime timed-out" >> "${results}/not-run.txt"
@@ -892,7 +930,7 @@ jobs:
             echo "image-runtime tool-failed" >> "${results}/not-run.txt"
           fi
           rc=0
-          cid="$(timeout 2m docker create --read-only --network none --cap-drop ALL --security-opt no-new-privileges --memory 512m --pids-limit 64 "${image}@${digest}" version)" || rc=$?
+          cid="$(/usr/bin/gnutimeout 2m docker create --read-only --network none --cap-drop ALL --security-opt no-new-privileges --memory 512m --pids-limit 64 "${image}@${digest}" version)" || rc=$?
           echo "${rc}" > "${out}/create.exit"
           if [ "${rc}" -eq 124 ]; then
             echo "image-runtime timed-out" >> "${results}/not-run.txt"
@@ -906,7 +944,7 @@ jobs:
           fi
           # tar's own warnings name the image's entries, so they go to the results directory too.
           rc=0
-          timeout 4m docker export "${cid}" 2> "${out}/export.stderr" | tar -tvf - > "${out}/filesystem.txt" 2> "${out}/filesystem.stderr" || rc=$?
+          /usr/bin/gnutimeout 4m docker export "${cid}" 2> "${out}/export.stderr" | tar -tvf - > "${out}/filesystem.txt" 2> "${out}/filesystem.stderr" || rc=$?
           echo "${rc}" > "${out}/filesystem.exit"
           if [ "${rc}" -eq 124 ]; then
             echo "image-runtime timed-out" >> "${results}/not-run.txt"
@@ -915,17 +953,17 @@ jobs:
             echo "image-runtime tool-failed" >> "${results}/not-run.txt"
           fi
           rc=0
-          timeout 60 docker start --attach "${cid}" > "${out}/version.stdout" 2> "${out}/version.stderr" < /dev/null || rc=$?
+          /usr/bin/gnutimeout 60 docker start --attach "${cid}" > "${out}/version.stdout" 2> "${out}/version.stderr" < /dev/null || rc=$?
           echo "${rc}" > "${out}/version.exit"
           if [ "${rc}" -eq 124 ]; then
-            timeout 1m docker kill "${cid}" > /dev/null 2>&1 || true
+            /usr/bin/gnutimeout 1m docker kill "${cid}" > /dev/null 2>&1 || true
             echo "image-runtime timed-out" >> "${results}/not-run.txt"
             echo "image-runtime: the read-only start timed out after 60 seconds" >> "${results}/limits.txt"
           fi
           # The run's exit state and the container's removal, each under a timeout of its own: the daemon
           # can make them wait as it can a run.
           rc=0
-          timeout 1m docker inspect --format '{{.State.ExitCode}} {{.State.OOMKilled}}' "${cid}" > "${out}/version.state" || rc=$?
+          /usr/bin/gnutimeout 1m docker inspect --format '{{.State.ExitCode}} {{.State.OOMKilled}}' "${cid}" > "${out}/version.state" || rc=$?
           echo "${rc}" > "${out}/state.exit"
           if [ "${rc}" -eq 124 ]; then
             echo "image-runtime timed-out" >> "${results}/not-run.txt"
@@ -933,7 +971,7 @@ jobs:
           elif [ "${rc}" -ne 0 ]; then
             echo "image-runtime tool-failed" >> "${results}/not-run.txt"
           fi
-          timeout 1m docker rm -f "${cid}" > /dev/null || true
+          /usr/bin/gnutimeout 1m docker rm -f "${cid}" > /dev/null || true
           grep -E '/(sh|ash|bash|dash|ksh|zsh|busybox)( -> .*)?$' "${out}/filesystem.txt" > "${out}/shells.txt" || true
           grep -E '^[-l]..[sS]|^[-l].....[sS]' "${out}/filesystem.txt" > "${out}/setuid.txt" || true
           echo "finished"
@@ -950,14 +988,14 @@ jobs:
           set -euo pipefail
           results="${RUNNER_TEMP}/results"
           out="${results}/hostile-inventories"
-          mkdir -p "${out}"
+          /usr/bin/gnumkdir -p "${out}"
           # A part of the check that produced a result, whatever its exit, sets ran_any: the step's loops
           # record each run's outcome in the limits, and the check itself as not run only when no part of
           # it ran at all. A run whose create failed never started, so it is no part of the check and
           # sets nothing: only a started run does.
           ran_any=0
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          digest="$(cat "${results}/release-integrity/image-digest.txt")"
+          digest="$(/usr/bin/gnucat "${results}/release-integrity/image-digest.txt")"
           if [ -z "${digest}" ]; then
             echo "hostile-inventories image-not-pulled" >> "${results}/not-run.txt"
             echo "finished"
@@ -968,7 +1006,7 @@ jobs:
             exit 1
           fi
           rc=0
-          timeout 1m docker image inspect "${image}@${digest}" > /dev/null 2> "${out}/inspect-presence.stderr" || rc=$?
+          /usr/bin/gnutimeout 1m docker image inspect "${image}@${digest}" > /dev/null 2> "${out}/inspect-presence.stderr" || rc=$?
           echo "${rc}" > "${out}/inspect-presence.exit"
           if [ "${rc}" -ne 0 ]; then
             echo "hostile-inventories image-not-pulled" >> "${results}/not-run.txt"
@@ -976,24 +1014,24 @@ jobs:
             exit 0
           fi
           stage="${RUNNER_TEMP}/hostile/hostile"
-          mkdir -p "${stage}/a-directory"
+          /usr/bin/gnumkdir -p "${stage}/a-directory"
           # -P: a link the corpus holds is copied as a link, never followed on the runner
           # (test/architecture's TestAuditHostileCorpusIsRegularFiles holds the corpus to regular files).
-          cp -P .github/security-audit/testdata/hostile-inventories/*.json "${stage}/"
+          /usr/bin/gnucp -P .github/security-audit/testdata/hostile-inventories/*.json "${stage}/"
           prefix='{"schemaVersion": 2, "source": "aws", "resources": ['
           # One byte past the 10 MiB cap: a valid opening, then spaces.
-          { printf '%s' "${prefix}"; head -c 10485761 /dev/zero | tr '\0' ' '; printf ']}\n'; } > "${stage}/oversized.json"
+          { printf '%s' "${prefix}"; /usr/bin/gnuhead -c 10485761 /dev/zero | /usr/bin/gnutr '\0' ' '; printf ']}\n'; } > "${stage}/oversized.json"
           # One resource past the cap of 50000.
           {
             printf '%s' "${prefix}"
-            for i in $(seq 1 50000); do
+            for i in $(/usr/bin/gnuseq 1 50000); do
               printf '{"id": "r%d", "rawType": "x", "category": "compute.vm", "region": "eu-central-1"},' "${i}"
             done
             printf '{"id": "last", "rawType": "x", "category": "compute.vm", "region": "eu-central-1"}]}\n'
           } > "${stage}/too-many-resources.json"
           # Arrays nested 100000 deep where a resource is wanted, and an ID of 1 MiB.
-          { printf '%s' "${prefix}"; head -c 100000 /dev/zero | tr '\0' '['; head -c 100000 /dev/zero | tr '\0' ']'; printf ']}\n'; } > "${stage}/deep-nesting.json"
-          { printf '%s{"id": "' "${prefix}"; head -c 1048576 /dev/zero | tr '\0' 'a'; printf '", "rawType": "x", "category": "compute.vm", "region": "eu-central-1"}]}\n'; } > "${stage}/huge-string.json"
+          { printf '%s' "${prefix}"; /usr/bin/gnuhead -c 100000 /dev/zero | /usr/bin/gnutr '\0' '['; /usr/bin/gnuhead -c 100000 /dev/zero | /usr/bin/gnutr '\0' ']'; printf ']}\n'; } > "${stage}/deep-nesting.json"
+          { printf '%s{"id": "' "${prefix}"; /usr/bin/gnuhead -c 1048576 /dev/zero | /usr/bin/gnutr '\0' 'a'; printf '", "rawType": "x", "category": "compute.vm", "region": "eu-central-1"}]}\n'; } > "${stage}/huge-string.json"
           # Malformed UTF-8 (a lone continuation byte, an overlong slash, an encoded surrogate), a byte
           # order mark, a NUL byte outside a string, and nothing at all.
           printf '%s{"id": "bad-\x80-\xc0\xaf-\xed\xa0\x80", "rawType": "x", "category": "compute.vm", "region": "eu-central-1"}]}\n' "${prefix}" > "${stage}/malformed-utf8.json"
@@ -1001,18 +1039,18 @@ jobs:
           printf '{"schemaVersion": 2, "source": "aws",\x00 "resources": []}\n' > "${stage}/nul-byte.json"
           : > "${stage}/empty.json"
           # Links out of the input: the CLI's own environment, endless files, a missing file and a loop.
-          ln -s /proc/self/environ "${stage}/link-to-environ.json"
-          ln -s /dev/zero "${stage}/link-to-zero.json"
-          ln -s /dev/urandom "${stage}/link-to-urandom.json"
-          ln -s missing.json "${stage}/dangling-link.json"
-          ln -s link-loop.json "${stage}/link-loop.json"
-          chmod 0755 "${stage}" "${stage}/a-directory"
-          find "${stage}" -type f -exec chmod 0644 {} +
+          /usr/bin/gnuln -s /proc/self/environ "${stage}/link-to-environ.json"
+          /usr/bin/gnuln -s /dev/zero "${stage}/link-to-zero.json"
+          /usr/bin/gnuln -s /dev/urandom "${stage}/link-to-urandom.json"
+          /usr/bin/gnuln -s missing.json "${stage}/dangling-link.json"
+          /usr/bin/gnuln -s link-loop.json "${stage}/link-loop.json"
+          /usr/bin/gnuchmod 0755 "${stage}" "${stage}/a-directory"
+          find "${stage}" -type f -exec /usr/bin/gnuchmod 0644 {} +
           # The inputs reach a container that is created, copied into and committed, each command under a
           # timeout of its own: the image is the release's, and a command it makes wait ends here, with
           # the check's id in not-run.txt or limits.txt, not as a failed step with no report at all.
           rc=0
-          staging="$(timeout 1m docker create "${image}@${digest}")" || rc=$?
+          staging="$(/usr/bin/gnutimeout 1m docker create "${image}@${digest}")" || rc=$?
           echo "${rc}" > "${out}/staging-create.exit"
           if [ "${rc}" -eq 124 ]; then
             echo "hostile-inventories timed-out" >> "${results}/not-run.txt"
@@ -1025,7 +1063,7 @@ jobs:
             exit 0
           fi
           rc=0
-          timeout 1m docker cp "${stage}" "${staging}:/work/" 2> "${out}/staging-cp.stderr" || rc=$?
+          /usr/bin/gnutimeout 1m docker cp "${stage}" "${staging}:/work/" 2> "${out}/staging-cp.stderr" || rc=$?
           echo "${rc}" > "${out}/staging-cp.exit"
           if [ "${rc}" -eq 124 ]; then
             echo "hostile-inventories timed-out" >> "${results}/not-run.txt"
@@ -1038,7 +1076,7 @@ jobs:
             exit 0
           fi
           rc=0
-          timeout 1m docker commit "${staging}" "audit-hostile:${GITHUB_RUN_ID}" > "${out}/staging-commit.stdout" 2> "${out}/staging-commit.stderr" || rc=$?
+          /usr/bin/gnutimeout 1m docker commit "${staging}" "audit-hostile:${GITHUB_RUN_ID}" > "${out}/staging-commit.stdout" 2> "${out}/staging-commit.stderr" || rc=$?
           echo "${rc}" > "${out}/staging-commit.exit"
           if [ "${rc}" -eq 124 ]; then
             echo "hostile-inventories timed-out" >> "${results}/not-run.txt"
@@ -1050,9 +1088,9 @@ jobs:
             echo "finished"
             exit 0
           fi
-          timeout 30 docker rm "${staging}" > /dev/null || true
+          /usr/bin/gnutimeout 30 docker rm "${staging}" > /dev/null || true
           for path in "${stage}"/*; do
-            name="$(basename "${path}")"
+            name="$(/usr/bin/gnubasename "${path}")"
             for format in markdown json pdf; do
               # The step's budget: no run starts after 12 minutes of the step, so the last run's 6 minutes
               # of timeouts (create, start, kill, inspect and rm) and the image's removal end within the
@@ -1063,7 +1101,7 @@ jobs:
               fi
               run="${name}.${format}"
               rc=0
-              cid="$(timeout 2m docker create --read-only --network none --cap-drop ALL --security-opt no-new-privileges --memory 512m --pids-limit 64 "audit-hostile:${GITHUB_RUN_ID}" assess --inventory "hostile/${name}" --target all --format "${format}")" || rc=$?
+              cid="$(/usr/bin/gnutimeout 2m docker create --read-only --network none --cap-drop ALL --security-opt no-new-privileges --memory 512m --pids-limit 64 "audit-hostile:${GITHUB_RUN_ID}" assess --inventory "hostile/${name}" --target all --format "${format}")" || rc=$?
               echo "${rc}" > "${out}/${run}.create.exit"
               if [ "${rc}" -eq 124 ]; then
                 echo "hostile-inventories: the create for ${run} timed out after 2 minutes" >> "${results}/limits.txt"
@@ -1074,20 +1112,20 @@ jobs:
                 continue
               fi
               rc=0
-              timeout 60 docker start --attach "${cid}" > "${out}/${run}.stdout" 2> "${out}/${run}.stderr" < /dev/null || rc=$?
+              /usr/bin/gnutimeout 60 docker start --attach "${cid}" > "${out}/${run}.stdout" 2> "${out}/${run}.stderr" < /dev/null || rc=$?
               echo "${rc}" > "${out}/${run}.exit"
               ran_any=1
               # A run that hangs the CLI is a result of the check, a finding candidate the skill reads from
               # this limits line and the run's .exit file, never the check recorded as not run.
               if [ "${rc}" -eq 124 ]; then
-                timeout 1m docker kill "${cid}" > /dev/null 2>&1 || true
+                /usr/bin/gnutimeout 1m docker kill "${cid}" > /dev/null 2>&1 || true
                 echo "hostile-inventories: ${run} timed out after 60 seconds, a finding candidate of the run" >> "${results}/limits.txt"
               fi
-              timeout 1m docker inspect --format '{{.State.ExitCode}} {{.State.OOMKilled}}' "${cid}" > "${out}/${run}.state" || true
-              timeout 1m docker rm -f "${cid}" > /dev/null || true
+              /usr/bin/gnutimeout 1m docker inspect --format '{{.State.ExitCode}} {{.State.OOMKilled}}' "${cid}" > "${out}/${run}.state" || true
+              /usr/bin/gnutimeout 1m docker rm -f "${cid}" > /dev/null || true
             done
           done
-          timeout 1m docker image rm "audit-hostile:${GITHUB_RUN_ID}" > /dev/null || true
+          /usr/bin/gnutimeout 1m docker image rm "audit-hostile:${GITHUB_RUN_ID}" > /dev/null || true
           # The run loop's parts each recorded themselves in the limits: only a step whose loop ran no part
           # at all has no result to report, and only then is the check recorded as one that did not run.
           if [ "${ran_any}" -eq 0 ]; then
@@ -1117,7 +1155,7 @@ jobs:
       # time left (issue #1029), left = 2157 - SECONDS, the whole seconds that still pass the gate with a
       # second of margin, while at least the 300-second floor remains, with a "shortened to <left> s of
       # <secs> s (time gate)" limits line; only when left is below the 300-second floor and the share does
-      # not fit is the target not reached, a limits line. Its docker start runs under timeout -s KILL, so
+      # not fit is the target not reached, a limits line. Its docker start runs under /usr/bin/gnutimeout -s KILL, so
       # SIGKILL ends the CLI at the deadline and the kill stops the container. Should the step still not
       # finish, continue-on-error keeps its failure from failing the job (issue #1028): the next step
       # records fuzzing as not run; the steps after it run unless the run is cancelled and only while the
@@ -1156,7 +1194,7 @@ jobs:
           set -euo pipefail
           results="${RUNNER_TEMP}/results"
           out="${results}/fuzzing"
-          mkdir -p "${out}/targets"
+          /usr/bin/gnumkdir -p "${out}/targets"
           # A part of the check that produced a result, whatever its exit, sets ran_any: each target's
           # outcome is a limits line, and fuzzing is recorded as not run only when no target ran at all.
           # A target whose create failed never started, so it is no part of the check and sets nothing.
@@ -1166,9 +1204,9 @@ jobs:
               */testdata/*) continue ;;
             esac
             { grep -oE '^func Fuzz[A-Z0-9_][A-Za-z0-9_]*\(f \*testing\.F\)' "${file}" || true; } | sed -e 's/^func //' -e 's/(f \*testing\.F)$//' | while IFS= read -r name; do
-              printf '%s %s\n' "$(dirname "${file}")" "${name}"
+              printf '%s %s\n' "$(/usr/bin/gnudirname "${file}")" "${name}"
             done
-          done | LC_ALL=C sort -u > "${out}/targets.txt"
+          done | LC_ALL=C /usr/bin/gnusort -u > "${out}/targets.txt"
           if [ ! -s "${out}/targets.txt" ]; then
             echo "fuzzing no-fuzz-targets" >> "${results}/not-run.txt"
             echo "finished"
@@ -1176,7 +1214,7 @@ jobs:
           fi
           image="golang:${GO_IMAGE}"
           rc=0
-          timeout 5m docker pull "${image}" > "${out}/pull.stdout" 2> "${out}/pull.stderr" || rc=$?
+          /usr/bin/gnutimeout 5m docker pull "${image}" > "${out}/pull.stdout" 2> "${out}/pull.stderr" || rc=$?
           echo "${rc}" > "${out}/pull.exit"
           if [ "${rc}" -eq 124 ]; then
             echo "fuzzing timed-out" >> "${results}/not-run.txt"
@@ -1192,9 +1230,9 @@ jobs:
           # runs under a timeout of its own whose exit is recorded, so that one they make wait is the
           # check that timed out, recorded in the results, never the step's timeout and no report at all.
           src="${RUNNER_TEMP}/fuzz-src"
-          mkdir -p "${src}"
+          /usr/bin/gnumkdir -p "${src}"
           rc=0
-          git archive --format=tar "${GITHUB_SHA}" | timeout 2m tar -C "${src}" -xf - 2> "${out}/tree.stderr" || rc=$?
+          git archive --format=tar "${GITHUB_SHA}" | /usr/bin/gnutimeout 2m tar -C "${src}" -xf - 2> "${out}/tree.stderr" || rc=$?
           echo "${rc}" > "${out}/tree.exit"
           if [ "${rc}" -eq 124 ]; then
             echo "fuzzing timed-out" >> "${results}/not-run.txt"
@@ -1208,7 +1246,7 @@ jobs:
           fi
           modcache="$(go env GOMODCACHE)"
           rc=0
-          staging="$(timeout 2m docker create "${image}")" || rc=$?
+          staging="$(/usr/bin/gnutimeout 2m docker create "${image}")" || rc=$?
           echo "${rc}" > "${out}/staging-create.exit"
           if [ "${rc}" -eq 124 ]; then
             echo "fuzzing timed-out" >> "${results}/not-run.txt"
@@ -1221,7 +1259,7 @@ jobs:
             exit 0
           fi
           rc=0
-          timeout 2m docker cp "${src}" "${staging}:/src" 2> "${out}/staging-src.stderr" || rc=$?
+          /usr/bin/gnutimeout 2m docker cp "${src}" "${staging}:/src" 2> "${out}/staging-src.stderr" || rc=$?
           echo "${rc}" > "${out}/staging-src.exit"
           if [ "${rc}" -eq 124 ]; then
             echo "fuzzing timed-out" >> "${results}/not-run.txt"
@@ -1234,7 +1272,7 @@ jobs:
             exit 0
           fi
           rc=0
-          timeout 5m docker cp "${modcache}" "${staging}:/modcache" 2> "${out}/staging-modcache.stderr" || rc=$?
+          /usr/bin/gnutimeout 5m docker cp "${modcache}" "${staging}:/modcache" 2> "${out}/staging-modcache.stderr" || rc=$?
           echo "${rc}" > "${out}/staging-modcache.exit"
           if [ "${rc}" -eq 124 ]; then
             echo "fuzzing timed-out" >> "${results}/not-run.txt"
@@ -1247,7 +1285,7 @@ jobs:
             exit 0
           fi
           rc=0
-          timeout 2m docker commit "${staging}" "audit-fuzz:${GITHUB_RUN_ID}" > "${out}/staging-commit.stdout" 2> "${out}/staging-commit.stderr" || rc=$?
+          /usr/bin/gnutimeout 2m docker commit "${staging}" "audit-fuzz:${GITHUB_RUN_ID}" > "${out}/staging-commit.stdout" 2> "${out}/staging-commit.stderr" || rc=$?
           echo "${rc}" > "${out}/staging-commit.exit"
           if [ "${rc}" -eq 124 ]; then
             echo "fuzzing timed-out" >> "${results}/not-run.txt"
@@ -1259,7 +1297,7 @@ jobs:
             echo "finished"
             exit 0
           fi
-          timeout 30 docker rm "${staging}" > /dev/null || true
+          /usr/bin/gnutimeout 30 docker rm "${staging}" > /dev/null || true
           while read -r pkg name; do
             # A target of an unexpected shape never reaches the plan or the container, and is a limits line:
             # one target skipped is no check that did not run, and no reason to end the step, and the run's
@@ -1368,7 +1406,7 @@ jobs:
             n=$((n + 1))
             rc=0
             # shellcheck disable=SC2016 # the sh -c script is the container's: its shell expands FUZZ_PKG, FUZZ_NAME and FUZZ_TIME from the --env values, never this one
-            cid="$(timeout 2m docker create --read-only --network none --cap-drop ALL --security-opt no-new-privileges --memory 10g --pids-limit 512 --user 65534:65534 \
+            cid="$(/usr/bin/gnutimeout 2m docker create --read-only --network none --cap-drop ALL --security-opt no-new-privileges --memory 10g --pids-limit 512 --user 65534:65534 \
               --tmpfs /scratch:rw,exec,nosuid,size=4g,mode=1777 \
               --env GOFLAGS --env GOPROXY --env GOTOOLCHAIN=local --env GOMODCACHE=/modcache --env GOCACHE=/scratch/go-build \
               --env GOTMPDIR=/scratch --env TMPDIR=/scratch --env HOME=/scratch --env FUZZ_PKG="${pkg}" --env FUZZ_NAME="${name}" \
@@ -1394,7 +1432,7 @@ jobs:
             # the timeout. The elapsed time is taken on the line right after the start, so a slow inspect
             # below cannot turn a 137 short of the deadline into a timeout.
             t0="${SECONDS}"
-            timeout -s KILL "$((secs + 120))s" docker start --attach "${cid}" > "${out}/targets/${n}-${name}.tar" 2> "${out}/targets/${n}-${name}.log" < /dev/null || rc=$?
+            /usr/bin/gnutimeout -s KILL "$((secs + 120))s" docker start --attach "${cid}" > "${out}/targets/${n}-${name}.tar" 2> "${out}/targets/${n}-${name}.log" < /dev/null || rc=$?
             elapsed=$((SECONDS - t0))
             echo "${rc}" > "${out}/targets/${n}-${name}.exit"
             # docker start exits 1, not 125, when docker cannot start the container, so the exit cannot tell
@@ -1403,7 +1441,7 @@ jobs:
             # out) may hide a run, a finding in its .tar among them: it is counted as ran, so its .exit and
             # .tar are kept for triage, with a limits line of its own, and is a timeout only on rc 124. Any
             # other target ran, whatever its exit, and an OOM kill is recorded as one, never as a timeout.
-            timeout 1m docker inspect --format '{{.State.StartedAt}} {{.State.OOMKilled}}' "${cid}" > "${out}/targets/${n}-${name}.state" 2>/dev/null || true
+            /usr/bin/gnutimeout 1m docker inspect --format '{{.State.StartedAt}} {{.State.OOMKilled}}' "${cid}" > "${out}/targets/${n}-${name}.state" 2>/dev/null || true
             started=""
             oom=""
             read -r started oom < "${out}/targets/${n}-${name}.state" || true
@@ -1427,12 +1465,12 @@ jobs:
               fi
             fi
             if [ "${oom}" != "true" ] && { [ "${rc}" -eq 124 ] || { [ "${started}" != "" ] && [ "${started}" != "0001-01-01T00:00:00Z" ] && [ "${rc}" -eq 137 ] && [ "${elapsed}" -ge "$((secs + 120))" ]; }; }; then
-              timeout 1m docker kill "${cid}" > /dev/null 2>&1 || true
+              /usr/bin/gnutimeout 1m docker kill "${cid}" > /dev/null 2>&1 || true
               echo "fuzzing: ${pkg} ${name} timed out after its ${secs} seconds of fuzzing and 120 more" >> "${results}/limits.txt"
             fi
-            timeout 1m docker rm -f "${cid}" > /dev/null || true
+            /usr/bin/gnutimeout 1m docker rm -f "${cid}" > /dev/null || true
           done < "${out}/plan.txt"
-          timeout 1m docker image rm "audit-fuzz:${GITHUB_RUN_ID}" > /dev/null || true
+          /usr/bin/gnutimeout 1m docker image rm "audit-fuzz:${GITHUB_RUN_ID}" > /dev/null || true
           if [ -n "${ran_targets}" ]; then
             echo "fuzzing: the 25-minute budget was shared, ${planned_secs} seconds a target (1500 / min(N, 5)), across the targets that ran:${ran_targets}" >> "${results}/limits.txt"
           fi
@@ -1469,7 +1507,7 @@ jobs:
         run: |
           set -euo pipefail
           results="${RUNNER_TEMP}/results"
-          mkdir -p "${results}"
+          /usr/bin/gnumkdir -p "${results}"
           if grep -q '^fuzzing ' "${results}/not-run.txt" 2> /dev/null; then
             echo "finished"
             exit 0
@@ -1518,11 +1556,11 @@ jobs:
           set -euo pipefail
           results="${RUNNER_TEMP}/results"
           out="${results}/supply-chain"
-          mkdir -p "${out}/api"
+          /usr/bin/gnumkdir -p "${out}/api"
           grep -rnE '^[[:space:]]*(-[[:space:]]+)?uses:' .github/workflows > "${out}/uses.txt" || true
           { grep -rnE '^[[:space:]]*(-[[:space:]]+)?uses:' .github/workflows || true; } | { grep -vE '@[0-9a-f]{40}([[:space:]]|$)' || true; } > "${out}/uses-not-pinned.txt"
           grep -rn -A12 -E '^[[:space:]]*permissions:' .github/workflows > "${out}/permissions.txt" || true
-          touch "${out}/read-refused.txt" "${out}/read-skipped.txt"
+          /usr/bin/gnutouch "${out}/read-refused.txt" "${out}/read-skipped.txt"
           # read_api reads one endpoint into the results directory, never the log, and keeps its third
           # argument as the jq filter: the reads that return values pass a filter that keeps the names
           # alone, so no variable's value reaches the model.
@@ -1536,7 +1574,7 @@ jobs:
               echo "${name}" >> "${out}/read-skipped.txt"
               return 0
             fi
-            timeout 2m gh api "${endpoint}" --jq "${filter}" > "${out}/api/${name}.json" 2> "${out}/api/${name}.stderr" || rc=$?
+            /usr/bin/gnutimeout 2m gh api "${endpoint}" --jq "${filter}" > "${out}/api/${name}.json" 2> "${out}/api/${name}.stderr" || rc=$?
             echo "${rc}" > "${out}/api/${name}.exit"
             if [ "${rc}" -ne 0 ]; then
               echo "${name}" >> "${out}/read-refused.txt"
@@ -1582,7 +1620,7 @@ jobs:
           page=1
           while :; do
             read_api "renovate-pull-requests-${page}" "repos/${GH_REPO}/pulls?state=open&per_page=100&page=${page}" '{count: length, renovate: [.[] | select(.user.login == "renovate[bot]") | {number, title, draft, created_at, updated_at, head: .head.ref, labels: [.labels[].name]}]}'
-            if [ ! -f "${out}/api/renovate-pull-requests-${page}.exit" ] || [ "$(cat "${out}/api/renovate-pull-requests-${page}.exit")" != 0 ]; then
+            if [ ! -f "${out}/api/renovate-pull-requests-${page}.exit" ] || [ "$(/usr/bin/gnucat "${out}/api/renovate-pull-requests-${page}.exit")" != 0 ]; then
               break
             fi
             count="$(jq '.count' "${out}/api/renovate-pull-requests-${page}.json" 2> /dev/null || true)"
@@ -1599,10 +1637,10 @@ jobs:
             fi
             page=$((page + 1))
           done
-          if [ -f "${out}/api/renovate-dashboard.exit" ] && [ "$(cat "${out}/api/renovate-dashboard.exit")" = 0 ] && [ "$(jq 'length' "${out}/api/renovate-dashboard.json")" = 0 ]; then
+          if [ -f "${out}/api/renovate-dashboard.exit" ] && [ "$(/usr/bin/gnucat "${out}/api/renovate-dashboard.exit")" = 0 ] && [ "$(jq 'length' "${out}/api/renovate-dashboard.json")" = 0 ]; then
             echo "supply-chain: no open Renovate Dependency Dashboard issue was found" >> "${results}/limits.txt"
           fi
-          last="$(git ls-files 'docs/security/audits/[0-9]*.md' | LC_ALL=C sort | tail -n 1)"
+          last="$(git ls-files 'docs/security/audits/[0-9]*.md' | LC_ALL=C /usr/bin/gnusort | /usr/bin/gnutail -n 1)"
           if [ -n "${last}" ]; then
             base="$(git log -1 --format=%H -- "${last}")"
             printf 'last_report=%s\nbase=%s\n' "${last}" "${base}" > "${out}/dependencies.txt"
@@ -1668,7 +1706,7 @@ jobs:
             image-scan/sbom.json \
             gitleaks/history.json)
           "${RUNNER_TEMP}/bin/age" --encrypt --recipient "${AUDIT_PUBLISH_PUBLIC_KEY}" --output "${RUNNER_TEMP}/checks-publish.age" "${RUNNER_TEMP}/checks-publish.tar"
-          rm -f "${RUNNER_TEMP}/checks-publish.tar"
+          /usr/bin/gnurm -f "${RUNNER_TEMP}/checks-publish.tar"
       - name: Upload the tool outputs' ciphertext
         timeout-minutes: 1
         if: ${{ !cancelled() && (success() || steps.fuzz.outcome == 'failure') }}
@@ -1682,12 +1720,12 @@ jobs:
   model:
     name: Model
     needs: checks
-    runs-on: ubuntu-24.04
-    # The job's own timeout is the ceiling its steps stay under: their timeout-minutes add up to 200
-    # (the immutable step's 5 included, issue #863), and the job's 5 minutes of set-up and post steps make
-    # 205 (test/architecture holds the sum); the job's 210 leaves 5 minutes over, so a step's own timeout
-    # always fires before the job's (issues #836, #847 and #863). Raising a step's timeout by more than
-    # those 5 minutes, or adding a step, needs this limit raised in the same change.
+    runs-on: ubuntu-26.04
+    # The job's own timeout is the ceiling its steps stay under: their timeout-minutes add up to 205
+    # (the immutable step's 5 included, issue #863, and the bubblewrap guard's re-assertion's 5, issue
+    # #577), and the job's 5 minutes of set-up and post steps make 210 (test/architecture holds the sum):
+    # the job's 210, so a step's own timeout always fires before the job's (issues #836, #847, #863 and
+    # #577). Raising a step's timeout, or adding a step, needs this limit raised in the same change.
     timeout-minutes: 210
     if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == 1 && (github.event_name == 'schedule' || github.triggering_actor == github.repository_owner) }}
     environment: security-audit
@@ -1696,20 +1734,55 @@ jobs:
     permissions:
       actions: read
     steps:
+      # The wrapper's option analysis and every script of this job assume GNU coreutils (ADR 0040, round
+      # J), and on ubuntu-26.04 /usr/bin/<tool> is uutils' (issue #577): every coreutil this job runs is
+      # /usr/bin/gnu<tool>, ci/auditexec's table included, and this step, the job's first, checks that each
+      # one is gnu-coreutils' own file, no link to another, and says it is GNU coreutils, before any of
+      # them runs. test/architecture holds the loop to the job's list.
+      - name: Check the GNU coreutils
+        shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          /usr/bin/dpkg-query -S /usr/bin/gnureadlink | /usr/bin/grep -qx 'gnu-coreutils: /usr/bin/gnureadlink'
+          version="$(/usr/bin/gnureadlink --version)"
+          case "${version%%$'\n'*}" in
+            *"(GNU coreutils)"*) ;;
+            *)
+              echo "::error title=Audit model::/usr/bin/gnureadlink is not GNU coreutils' (ADR 0040): see runbook step 11"
+              exit 1
+              ;;
+          esac
+          for tool in base64 cat chmod chown cp cut head id install ls mkdir od readlink rm sha256sum sort stat tail timeout tr true uniq wc; do
+            /usr/bin/dpkg-query -S "/usr/bin/gnu${tool}" | /usr/bin/grep -qx "gnu-coreutils: /usr/bin/gnu${tool}"
+            resolved="$(/usr/bin/gnureadlink -f "/usr/bin/gnu${tool}")"
+            if [ "${resolved}" != "/usr/bin/gnu${tool}" ]; then
+              echo "::error title=Audit model::/usr/bin/gnu${tool} is not its own path: see runbook step 11"
+              exit 1
+            fi
+            version="$(/usr/bin/gnu${tool} --version)"
+            case "${version%%$'\n'*}" in
+              *"(GNU coreutils)"*) ;;
+              *)
+                echo "::error title=Audit model::/usr/bin/gnu${tool} is not GNU coreutils' (ADR 0040): see runbook step 11"
+                exit 1
+                ;;
+            esac
+          done
       # No action here, so no post: step runs after the model session (issue #627, ADR 0040): git by its
       # absolute path makes the workspace a repository and fetches the commit the run started on, its
       # whole history (the audit's copy quotes it), from the public repository with no credential, so
       # nothing is left in .git/config. The root-only PATH stays for the step's other programs. Before any
-      # sudo-capable step runs, it records the digest of /usr/bin/sha256sum and /usr/bin/cut as the step
+      # step runs sudo (the GNU check before it only reads, issue #577), it records the digest of /usr/bin/gnusha256sum and /usr/bin/gnucut as the step
       # output digest-tools-sha256, which the hardening step compares once sudo is gone (issue #1071). That
       # is a tripwire against an accidental or naive replacement, such as a package's postinst, not proof
       # of integrity after a root compromise: the tools it checks compute the fresh digest and can see the
       # recorded one, and root has other ways to persist (a setuid binary, a systemd unit, cron). The
-      # guarantee rests on these together: all twelve pre-hardening steps and the hardening step are
+      # guarantee rests on these together: all thirteen pre-hardening steps and the hardening step are
       # pinned line by line (test/architecture, issue #1071), so no line of their run: scripts can be
       # added, removed or changed, and their shape is closed too: an exact timeout-minutes, an id: only
       # where a later step reads its outputs, no blank line in or right after a step and no with: on a run
-      # step (issue #1077); each of those thirteen steps runs under shell: /usr/bin/bash --noprofile
+      # step (issue #1077); each of those fourteen steps runs under shell: /usr/bin/bash --noprofile
       # --norc -p -eo pipefail {0}, GitHub's bash options with privileged mode added and bash by its
       # absolute path, so no PATH entry picks the shell and no BASH_ENV or ENV file and no function from
       # the environment runs while sudo still works (issue #1077 part 4, defence in depth: no env: here
@@ -1728,7 +1801,7 @@ jobs:
           AUDIT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          digest_tools_sha256="$(/usr/bin/sha256sum /usr/bin/sha256sum /usr/bin/cut | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)"
+          digest_tools_sha256="$(/usr/bin/gnusha256sum /usr/bin/gnusha256sum /usr/bin/gnucut | /usr/bin/gnusha256sum | /usr/bin/gnucut -d ' ' -f 1)"
           echo "digest-tools-sha256=${digest_tools_sha256}" >> "${GITHUB_OUTPUT}"
           /usr/bin/git init --quiet "${GITHUB_WORKSPACE}"
           /usr/bin/git -C "${GITHUB_WORKSPACE}" fetch --quiet --no-tags "https://github.com/${GITHUB_REPOSITORY}" "${AUDIT_SHA}"
@@ -1763,21 +1836,24 @@ jobs:
             printf 'integrity=%s\n' "${integrity#integrity: }"
           } >> "${GITHUB_OUTPUT}"
       # bubblewrap and socat, the sandbox's two programs, from the Ubuntu archive at a pinned version, each
-      # .deb checked against the SHA-256 of noble-updates' signed Packages index before dpkg -i. Renovate
-      # bumps the version (its deb datasource, .github/renovate.json5); the digest is replaced by hand in
-      # the same PR from that index. age decrypts the checks' results and encrypts the result.
+      # .deb checked against the SHA-256 of resolute-security's signed Packages index before dpkg -i
+      # (ubuntu-26.04, issue #577; resolute-updates lists the same .deb). Renovate bumps the version (its
+      # deb datasource, .github/renovate.json5); the digest is replaced by hand in the same PR from that
+      # index. The version dpkg reports after the install is the pinned one, so a .deb the runner image
+      # already held at another version cannot stand in for it. age decrypts the checks' results and
+      # encrypts the result.
       - name: Install the pinned tools
         shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
         timeout-minutes: 20
         env:
           # renovate: datasource=deb depName=bubblewrap
-          BUBBLEWRAP_VERSION: 0.9.0-1ubuntu0.3
-          # SHA-256 of bubblewrap_<version>_amd64.deb in noble-updates' Packages index.
-          BUBBLEWRAP_DEB_SHA256: "2461f1beee9cb04c8942739fe1a2b37e7b7c2a3d518f0779dc75f9245baa3094"
+          BUBBLEWRAP_VERSION: 0.11.1-1ubuntu0.3
+          # SHA-256 of bubblewrap_<version>_amd64.deb in resolute-security's Packages index.
+          BUBBLEWRAP_DEB_SHA256: "d3a6c1b6b0e0474eaed6dbd055c0d601fd875af153976a0dc4aae75f4ea10868"
           # renovate: datasource=deb depName=socat
-          SOCAT_VERSION: 1.8.0.0-4ubuntu0.1
-          # SHA-256 of socat_<version>_amd64.deb in noble-updates' Packages index.
-          SOCAT_DEB_SHA256: "46e854289b6b1c97e28be5d9293bea61e8633d00d6a65d9513f019c7232696fe"
+          SOCAT_VERSION: 1.8.1.1-1ubuntu0.1
+          # SHA-256 of socat_<version>_amd64.deb in resolute-security's Packages index.
+          SOCAT_DEB_SHA256: "7e216496b3dfd7c0d7d655f5230e3062c0db028e0a95afff79b00ee17f557188"
           # renovate: datasource=github-releases depName=FiloSottile/age
           AGE_VERSION: v1.4.0
           # renovate: datasource=github-release-attachments depName=FiloSottile/age digestVersion=v1.4.0
@@ -1787,23 +1863,24 @@ jobs:
         run: |
           set -euo pipefail
           dl="${RUNNER_TEMP}/downloads"
-          mkdir -p "${dl}"
+          /usr/bin/gnumkdir -p "${dl}"
           curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 -o "${dl}/bubblewrap.deb" "https://archive.ubuntu.com/ubuntu/pool/main/b/bubblewrap/bubblewrap_${BUBBLEWRAP_VERSION}_amd64.deb"
           # Each download's checksum check names the tool whose pin it fails and the runbook step that
           # puts it right, so a failed run says why: sha256sum's own line names no cause.
-          if ! echo "${BUBBLEWRAP_DEB_SHA256}  ${dl}/bubblewrap.deb" | sha256sum --check --strict -; then
+          if ! echo "${BUBBLEWRAP_DEB_SHA256}  ${dl}/bubblewrap.deb" | /usr/bin/gnusha256sum --check --strict -; then
             echo "::error title=Audit model::bubblewrap's checksum differs from its pin: see runbook step 11"
             exit 1
           fi
           curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 -o "${dl}/socat.deb" "https://archive.ubuntu.com/ubuntu/pool/main/s/socat/socat_${SOCAT_VERSION}_amd64.deb"
-          if ! echo "${SOCAT_DEB_SHA256}  ${dl}/socat.deb" | sha256sum --check --strict -; then
+          if ! echo "${SOCAT_DEB_SHA256}  ${dl}/socat.deb" | /usr/bin/gnusha256sum --check --strict -; then
             echo "::error title=Audit model::socat's checksum differs from its pin: see runbook step 11"
             exit 1
           fi
           /usr/bin/sudo /usr/bin/dpkg -i "${dl}/bubblewrap.deb" "${dl}/socat.deb"
+          [ "$(/usr/bin/dpkg-query -W -f='${Version}' bubblewrap)" = "${BUBBLEWRAP_VERSION}" ]
           test -x /usr/bin/bwrap && test -x /usr/bin/socat
           curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 -o "${dl}/age.tar.gz" "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz"
-          if ! echo "${AGE_SHA256}  ${dl}/age.tar.gz" | sha256sum --check --strict -; then
+          if ! echo "${AGE_SHA256}  ${dl}/age.tar.gz" | /usr/bin/gnusha256sum --check --strict -; then
             echo "::error title=Audit model::age's checksum differs from its pin: see runbook step 11"
             exit 1
           fi
@@ -1819,29 +1896,51 @@ jobs:
           fi
       # The runner sets kernel.apparmor_restrict_unprivileged_userns=1: this profile grants userns to
       # /usr/bin/bwrap alone (ADR 0040, The runner's user-namespace restriction), while sudo still works.
+      # Ubuntu 26.04 ships its own profile for bwrap, bwrap-userns-restrict, whose unpriv_bwrap child
+      # would confine bwrap past ours, so it is removed first, then ours is loaded, and the guard checks
+      # what the kernel now holds (issue #577 section 3): exactly one loaded profile, ours, attaches to
+      # /usr/bin/bwrap in the root policy and in every AppArmor namespace, neither bwrap nor unpriv_bwrap
+      # is loaded, and the restriction is still 1. A profile's name and attach files are root-only, read
+      # through sudo. The step "Re-assert the bubblewrap AppArmor guard" runs the guard again right before
+      # the runner's sudo rule goes, after the last step that could have changed the policy.
       - name: Load the AppArmor profile for bubblewrap
         shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
         timeout-minutes: 5
         run: |
           set -euo pipefail
+          /usr/bin/sudo /usr/sbin/apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
           /usr/bin/sudo /usr/sbin/apparmor_parser -r .github/security-audit/bwrap.apparmor
-      # The wrapper's option analysis assumes GNU coreutils (ADR 0040, round J): every coreutil it runs
-      # must be the GNU one.
-      - name: Check the GNU coreutils
-        shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
-        timeout-minutes: 5
-        run: |
-          set -euo pipefail
-          for tool in base64 cat cut head od sha256sum sort tail tr uniq wc; do
-            version="$("/usr/bin/${tool}" --version)"
-            case "${version%%$'\n'*}" in
-              *"(GNU coreutils)"*) ;;
-              *)
-                echo "::error title=Audit model::/usr/bin/${tool} is not GNU coreutils' (ADR 0040, round J): see runbook step 11"
-                exit 1
+          seen=""
+          for attach in /sys/kernel/security/apparmor/policy/profiles/*/attach /sys/kernel/security/apparmor/policy/namespaces/*/profiles/*/attach; do
+            [ -e "${attach}" ] || continue
+            name="$(/usr/bin/sudo /usr/bin/gnucat "${attach%/*}/name")"
+            loaded="$(/usr/bin/sudo /usr/bin/gnucat "${attach}")"
+            case "${loaded}" in
+              /usr/bin/bwrap)
+                if [ -n "${seen}" ]; then
+                  echo "::error title=Audit model::more than one profile attaches to /usr/bin/bwrap: see runbook step 10"
+                  exit 1
+                fi
+                seen="${name}"
+                if [ "${name}" != "shift2eu-audit-bwrap" ]; then
+                  echo "::error title=Audit model::/usr/bin/bwrap is attached by profile ${name}, want shift2eu-audit-bwrap alone: see runbook step 10"
+                  exit 1
+                fi
                 ;;
             esac
+            if [ "${name}" = "bwrap" ] || [ "${name}" = "unpriv_bwrap" ]; then
+              echo "::error title=Audit model::the profile ${name} is still loaded: see runbook step 10"
+              exit 1
+            fi
           done
+          if [ -z "${seen}" ]; then
+            echo "::error title=Audit model::no profile attaches to /usr/bin/bwrap, want exactly one (shift2eu-audit-bwrap): see runbook step 10"
+            exit 1
+          fi
+          if [ "$(/usr/bin/sudo /usr/bin/gnucat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" != "1" ]; then
+            echo "::error title=Audit model::kernel.apparmor_restrict_unprivileged_userns is not 1: see runbook step 10"
+            exit 1
+          fi
       # main's programs, built offline from the checkout: the wrapper and the shell gate, the CLI's
       # PreToolUse hook (issue #1047), built with CGO_ENABLED=0 so it links no C (issue #1063), each installed root-owned with mode 0555 (rounds H and L), the launcher and the artifact check. The audit directory is made here,
       # outside /home, while sudo still works: /srv and /srv/audit and bin/ root-owned, the work and state
@@ -1880,20 +1979,20 @@ jobs:
           /usr/bin/grep -qxF $'\tpath\tgithub.com/timothymamo/shift2eu/ci/auditgate' "${RUNNER_TEMP}/audit-gate.version"
           GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/auditrun" ./ci/auditrun
           GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${RUNNER_TEMP}/auditpublish" ./ci/auditpublish
-          /usr/bin/sudo /usr/bin/install -d -o root -g root -m 0755 /srv /srv/audit
-          /usr/bin/sudo /usr/bin/install -d -o root -g root -m 0755 /srv/audit/bin
-          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 "${RUNNER_TEMP}/audit-exec" /srv/audit/bin/audit-exec
-          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 "${RUNNER_TEMP}/audit-gate" /srv/audit/bin/audit-gate
-          /usr/bin/sudo /usr/bin/chmod 0555 /srv/audit/bin
-          /usr/bin/sudo /usr/bin/install -d -o root -g root -m 0555 /srv/audit/tools
-          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 "${RUNNER_TEMP}/downloads/age/age" /srv/audit/tools/age
-          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 "${RUNNER_TEMP}/auditrun" /srv/audit/tools/auditrun
-          /usr/bin/sudo /usr/bin/install -o root -g root -m 0555 "${RUNNER_TEMP}/auditpublish" /srv/audit/tools/auditpublish
-          /usr/bin/sudo /usr/bin/install -d -o "$(/usr/bin/id -u)" -g "$(/usr/bin/id -g)" -m 0755 /srv/audit/work /srv/audit/work/tmp /srv/audit/cwd-preflight /srv/audit/cwd-audit /srv/audit/state
-          /usr/bin/sudo /usr/bin/install -d -o "$(/usr/bin/id -u)" -g "$(/usr/bin/id -g)" -m 0700 /srv/audit/state/home /srv/audit/state/tmp /srv/audit/state/bin /srv/audit/state/out
-          bin_sha256="$(/usr/bin/sha256sum /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)"
+          /usr/bin/sudo /usr/bin/gnuinstall -d -o root -g root -m 0755 /srv /srv/audit
+          /usr/bin/sudo /usr/bin/gnuinstall -d -o root -g root -m 0755 /srv/audit/bin
+          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0555 "${RUNNER_TEMP}/audit-exec" /srv/audit/bin/audit-exec
+          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0555 "${RUNNER_TEMP}/audit-gate" /srv/audit/bin/audit-gate
+          /usr/bin/sudo /usr/bin/gnuchmod 0555 /srv/audit/bin
+          /usr/bin/sudo /usr/bin/gnuinstall -d -o root -g root -m 0555 /srv/audit/tools
+          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0555 "${RUNNER_TEMP}/downloads/age/age" /srv/audit/tools/age
+          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0555 "${RUNNER_TEMP}/auditrun" /srv/audit/tools/auditrun
+          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0555 "${RUNNER_TEMP}/auditpublish" /srv/audit/tools/auditpublish
+          /usr/bin/sudo /usr/bin/gnuinstall -d -o "$(/usr/bin/gnuid -u)" -g "$(/usr/bin/gnuid -g)" -m 0755 /srv/audit/work /srv/audit/work/tmp /srv/audit/cwd-preflight /srv/audit/cwd-audit /srv/audit/state
+          /usr/bin/sudo /usr/bin/gnuinstall -d -o "$(/usr/bin/gnuid -u)" -g "$(/usr/bin/gnuid -g)" -m 0700 /srv/audit/state/home /srv/audit/state/tmp /srv/audit/state/bin /srv/audit/state/out
+          bin_sha256="$(/usr/bin/gnusha256sum /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate | /usr/bin/gnusha256sum | /usr/bin/gnucut -d ' ' -f 1)"
           echo "bin-sha256=${bin_sha256}" >> "${GITHUB_OUTPUT}"
-          tools_sha256="$(/usr/bin/sha256sum /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)"
+          tools_sha256="$(/usr/bin/gnusha256sum /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish | /usr/bin/gnusha256sum | /usr/bin/gnucut -d ' ' -f 1)"
           echo "tools-sha256=${tools_sha256}" >> "${GITHUB_OUTPUT}"
       # The artifact check fails closed on an extra, a duplicate, a missing or an expired artifact, and
       # writes the checked artifact's ID and SHA-256 digest to artifact.json: the download is bound to
@@ -1921,10 +2020,10 @@ jobs:
             exit 1
           fi
           gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip" > "${RUNNER_TEMP}/checks-result.zip"
-          echo "${digest#sha256:}  ${RUNNER_TEMP}/checks-result.zip" | sha256sum --check --strict -
-          mkdir "${RUNNER_TEMP}/checks-result"
+          echo "${digest#sha256:}  ${RUNNER_TEMP}/checks-result.zip" | /usr/bin/gnusha256sum --check --strict -
+          /usr/bin/gnumkdir "${RUNNER_TEMP}/checks-result"
           unzip -q "${RUNNER_TEMP}/checks-result.zip" -d "${RUNNER_TEMP}/checks-result"
-          if [ "$(ls -A "${RUNNER_TEMP}/checks-result")" != checks-result.age ]; then
+          if [ "$(/usr/bin/gnuls -A "${RUNNER_TEMP}/checks-result")" != checks-result.age ]; then
             echo "::error title=Audit model::checks-result holds more than its ciphertext: see runbook step 11"
             exit 1
           fi
@@ -1956,11 +2055,11 @@ jobs:
             echo "::error title=Audit model::the checks' results hold an entry outside results/ or one that is no file or directory: see runbook step 11"
             exit 1
           fi
-          /usr/bin/sudo /usr/bin/install -d -o root -g root -m 0755 /srv/audit/checks
+          /usr/bin/sudo /usr/bin/gnuinstall -d -o root -g root -m 0755 /srv/audit/checks
           /usr/bin/sudo /usr/bin/tar -C /srv/audit/checks --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/checks.tar"
-          /usr/bin/sudo /usr/bin/chmod -R a-w,a+rX /srv/audit/checks
+          /usr/bin/sudo /usr/bin/gnuchmod -R a-w,a+rX /srv/audit/checks
           # The decrypted archive and its listings live in the audit directory alone.
-          rm -f "${RUNNER_TEMP}/checks.tar" "${RUNNER_TEMP}/checks.types" "${RUNNER_TEMP}/checks.names"
+          /usr/bin/gnurm -f "${RUNNER_TEMP}/checks.tar" "${RUNNER_TEMP}/checks.types" "${RUNNER_TEMP}/checks.names"
           echo "finished"
       # The checkout, .git included, copied whole: the runner's user keeps it, since git refuses a
       # repository another user owns, and the sandbox's write allow list, which names neither tree, is
@@ -1970,9 +2069,9 @@ jobs:
         timeout-minutes: 10
         run: |
           set -euo pipefail
-          /usr/bin/sudo /usr/bin/install -d -o "$(/usr/bin/id -u)" -g "$(/usr/bin/id -g)" -m 0755 /srv/audit/checkout
-          /usr/bin/cp -a "${GITHUB_WORKSPACE}/." /srv/audit/checkout/
-          /usr/bin/chmod -R a-w /srv/audit/checkout
+          /usr/bin/sudo /usr/bin/gnuinstall -d -o "$(/usr/bin/gnuid -u)" -g "$(/usr/bin/gnuid -g)" -m 0755 /srv/audit/checkout
+          /usr/bin/gnucp -a "${GITHUB_WORKSPACE}/." /srv/audit/checkout/
+          /usr/bin/gnuchmod -R a-w /srv/audit/checkout
       # Model-free, while sudo still works, before the record step and the session (issue #863, ADR 0040,
       # issue #853 item 11, amendment of 2026-12-05): the upload action's tree and the runner's node
       # directories, the code the upload runs, become root's and read-only, still readable and searchable
@@ -2040,11 +2139,11 @@ jobs:
           worker=""
           pid="${PPID}"
           for _ in 1 2 3 4 5 6 7 8 9 10; do
-            exe="$(readlink "/proc/${pid}/exe" 2>/dev/null)" || exe=""
+            exe="$(/usr/bin/gnureadlink "/proc/${pid}/exe" 2>/dev/null)" || exe=""
             case "${exe}" in
               */bin/Runner.Worker) worker="${exe}"; break ;;
             esac
-            stat="$(cat "/proc/${pid}/stat" 2>/dev/null)" || break
+            stat="$(/usr/bin/gnucat "/proc/${pid}/stat" 2>/dev/null)" || break
             read -r _ pid _ <<< "${stat##*) }" || break
           done
           if [ -z "${worker}" ]; then
@@ -2074,8 +2173,8 @@ jobs:
           externals="${runner}/externals"
           cache=()
           if [ -L "${externals}" ]; then
-            text="$(readlink "${externals}")" || text=""
-            target="$(readlink -f "${externals}")" || target=""
+            text="$(/usr/bin/gnureadlink "${externals}")" || text=""
+            target="$(/usr/bin/gnureadlink -f "${externals}")" || target=""
             case "${text}" in
               /*) direct="${text%/}" ;;
               *) direct="${runner}/${text%/}" ;;
@@ -2088,7 +2187,7 @@ jobs:
             fi
             if [ "${cached}" != "${target}" ]; then
               ancestor="/opt"
-              ainfo="$(stat -c '%u %a' -- "${ancestor}")" || ainfo=""
+              ainfo="$(/usr/bin/gnustat -c '%u %a' -- "${ancestor}")" || ainfo=""
               aowner="${ainfo% *}"
               amode="${ainfo#* }"
               if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ]; then
@@ -2127,19 +2226,19 @@ jobs:
           parents=("/home/runner/work" "/home/runner/work/_actions" "/home/runner/work/_actions/actions" "/home/runner/work/_actions/actions/upload-artifact")
           parents+=("${externals}" "${runner}" "${runner%/*}" "/home/runner/actions-runner")
           if [ "${#cache[@]}" -ne 0 ]; then
-            if ! /usr/bin/sudo /usr/bin/chmod go-w -- /opt; then
+            if ! /usr/bin/sudo /usr/bin/gnuchmod go-w -- /opt; then
               echo "::error title=Audit model::the immutability check could not take the group and world write bits off /opt: see runbook step 10"
               exit 1
             fi
             ancestor="/opt"
-            ainfo="$(stat -c '%u %a' -- "${ancestor}")" || ainfo=""
+            ainfo="$(/usr/bin/gnustat -c '%u %a' -- "${ancestor}")" || ainfo=""
             aowner="${ainfo% *}"
             amode="${ainfo#* }"
             if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ] || (( 8#${amode} & 8#022 )); then
               echo "::error title=Audit model::the immutability check found ${ancestor//[[:cntrl:]%]/?} with owner ${aowner} and mode ${amode}, the directory the cache chain it locks hangs from, still a link, not root's or writable by group or world after the step took the write bits off, want no link, root's ownership and no group or world write: see runbook step 10"
               exit 1
             fi
-            info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${ancestor}")" || info="owner and mode unreadable"
+            info="$(/usr/bin/gnustat -c 'owner %u (%U), mode %a (%A)' -- "${ancestor}")" || info="owner and mode unreadable"
             echo "the root-owned directory ${ancestor//[[:cntrl:]%]/?}: ${info}"
           fi
           for dir in "${cache[@]}"; do
@@ -2147,11 +2246,11 @@ jobs:
               echo "::error title=Audit model::the immutability check found a link at ${dir//[[:cntrl:]%]/?}, on the way from the externals target ${externals//[[:cntrl:]%]/?} up to /opt/runner-cache: see runbook step 10"
               exit 1
             fi
-            if ! /usr/bin/sudo /usr/bin/chown -h root:root -- "${dir}"; then
+            if ! /usr/bin/sudo /usr/bin/gnuchown -h root:root -- "${dir}"; then
               echo "::error title=Audit model::the immutability check could not make ${dir//[[:cntrl:]%]/?} root-owned: see runbook step 10"
               exit 1
             fi
-            if ! /usr/bin/sudo /usr/bin/chmod go-w -- "${dir}"; then
+            if ! /usr/bin/sudo /usr/bin/gnuchmod go-w -- "${dir}"; then
               echo "::error title=Audit model::the immutability check could not take the group and world write bits off ${dir//[[:cntrl:]%]/?}: see runbook step 10"
               exit 1
             fi
@@ -2159,19 +2258,19 @@ jobs:
               echo "::error title=Audit model::the immutability check found ${dir//[[:cntrl:]%]/?} a link or no directory after it made it root-owned, want the directory it locked: see runbook step 10"
               exit 1
             fi
-            info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${dir}")" || info="owner and mode unreadable"
+            info="$(/usr/bin/gnustat -c 'owner %u (%U), mode %a (%A)' -- "${dir}")" || info="owner and mode unreadable"
             echo "the root-owned directory ${dir//[[:cntrl:]%]/?}: ${info}"
           done
           for tree in "${trees[@]}"; do
-            if ! /usr/bin/sudo /usr/bin/chown -R root:root -- "${tree}"; then
+            if ! /usr/bin/sudo /usr/bin/gnuchown -R root:root -- "${tree}"; then
               echo "::error title=Audit model::the immutability check could not make ${tree//[[:cntrl:]%]/?} root-owned: see runbook step 10"
               exit 1
             fi
-            if ! /usr/bin/sudo /usr/bin/chmod -R a-w,go+rX -- "${tree}"; then
+            if ! /usr/bin/sudo /usr/bin/gnuchmod -R a-w,go+rX -- "${tree}"; then
               echo "::error title=Audit model::the immutability check could not make ${tree//[[:cntrl:]%]/?} read-only: see runbook step 10"
               exit 1
             fi
-            info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${tree}")" || info="owner and mode unreadable"
+            info="$(/usr/bin/gnustat -c 'owner %u (%U), mode %a (%A)' -- "${tree}")" || info="owner and mode unreadable"
             echo "the immutable tree ${tree//[[:cntrl:]%]/?}: ${info}"
           done
           for parent in "${parents[@]}"; do
@@ -2184,7 +2283,7 @@ jobs:
               exit 1
             fi
             flags="${flags%%[[:space:]]*}"
-            info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${parent}")" || info="owner and mode unreadable"
+            info="$(/usr/bin/gnustat -c 'owner %u (%U), mode %a (%A)' -- "${parent}")" || info="owner and mode unreadable"
             echo "the immutable directory ${parent//[[:cntrl:]%]/?}: ${info}, flags ${flags}"
           done
       # While sudo still works, before the model session runs and after the step above has locked the
@@ -2260,11 +2359,11 @@ jobs:
           worker=""
           pid="${PPID}"
           for _ in 1 2 3 4 5 6 7 8 9 10; do
-            exe="$(readlink "/proc/${pid}/exe" 2>/dev/null)" || exe=""
+            exe="$(/usr/bin/gnureadlink "/proc/${pid}/exe" 2>/dev/null)" || exe=""
             case "${exe}" in
               */bin/Runner.Worker) worker="${exe}"; break ;;
             esac
-            stat="$(cat "/proc/${pid}/stat" 2>/dev/null)" || break
+            stat="$(/usr/bin/gnucat "/proc/${pid}/stat" 2>/dev/null)" || break
             read -r _ pid _ <<< "${stat##*) }" || break
           done
           if [ -z "${worker}" ]; then
@@ -2293,8 +2392,8 @@ jobs:
           done
           externals="${runner}/externals"
           if [ -L "${externals}" ]; then
-            text="$(readlink "${externals}")" || text=""
-            target="$(readlink -f "${externals}")" || target=""
+            text="$(/usr/bin/gnureadlink "${externals}")" || text=""
+            target="$(/usr/bin/gnureadlink -f "${externals}")" || target=""
             case "${text}" in
               /*) direct="${text%/}" ;;
               *) direct="${runner}/${text%/}" ;;
@@ -2304,7 +2403,7 @@ jobs:
             owner=""
             mode=""
             if [ -d "${target}" ]; then
-              info="$(stat -c '%u %a' -- "${target}")" || info=""
+              info="$(/usr/bin/gnustat -c '%u %a' -- "${target}")" || info=""
               owner="${info% *}"
               mode="${info#* }"
               echo "the externals target ${target//[[:cntrl:]%]/?}: owner ${owner}, mode ${mode}"
@@ -2316,7 +2415,7 @@ jobs:
             if [ "${cached}" != "${target}" ]; then
               ancestor="${target%/*}"
               while :; do
-                ainfo="$(stat -c '%u %a' -- "${ancestor}")" || ainfo=""
+                ainfo="$(/usr/bin/gnustat -c '%u %a' -- "${ancestor}")" || ainfo=""
                 aowner="${ainfo% *}"
                 amode="${ainfo#* }"
                 if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ] || (( 8#${amode} & 8#022 )); then
@@ -2354,7 +2453,7 @@ jobs:
               echo "::error title=Audit model::the runner node check found ${shown}, which is no regular file: see runbook step 10"
               exit 1
             fi
-            if [ "$(readlink -f "${node}")" != "${node}" ]; then
+            if [ "$(/usr/bin/gnureadlink -f "${node}")" != "${node}" ]; then
               echo "::error title=Audit model::the link check found that the runner node ${shown} is not its own real path: see runbook step 10"
               exit 1
             fi
@@ -2368,37 +2467,37 @@ jobs:
               echo "::error title=Audit model::the node global folder check found ${shown%/bin/node}/lib/node, the third global folder of the runner node ${shown}: see runbook step 10"
               exit 1
             fi
-            info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${node}")" || info="owner and mode unreadable"
+            info="$(/usr/bin/gnustat -c 'owner %u (%U), mode %a (%A)' -- "${node}")" || info="owner and mode unreadable"
             echo "the runner node ${shown}: ${info//[[:cntrl:]%]/?}"
             nodes+=("${node}")
           done
           trap unreadable ERR
           {
-            find "/home/runner/work/_actions/actions/upload-artifact" -type f -print0 | sort -z | xargs -0 -r sha256sum
-            sha256sum -- "${nodes[@]}"
+            find "/home/runner/work/_actions/actions/upload-artifact" -type f -print0 | /usr/bin/gnusort -z | xargs -0 -r /usr/bin/gnusha256sum
+            /usr/bin/gnusha256sum -- "${nodes[@]}"
           } > "${manifest}"
           trap - ERR
-          /usr/bin/sudo /usr/bin/install -o root -g root -m 0444 "${manifest}" /srv/audit/actions.sha256
-          rm -f "${manifest}"
+          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0444 "${manifest}" /srv/audit/actions.sha256
+          /usr/bin/gnurm -f "${manifest}"
           printf '%s\n' "${runner}" "${nodes[@]}" > "${RUNNER_TEMP}/node.paths"
-          /usr/bin/sudo /usr/bin/install -o root -g root -m 0444 "${RUNNER_TEMP}/node.paths" /srv/audit/node.paths
-          rm -f "${RUNNER_TEMP}/node.paths"
+          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0444 "${RUNNER_TEMP}/node.paths" /srv/audit/node.paths
+          /usr/bin/gnurm -f "${RUNNER_TEMP}/node.paths"
           trap unreadable ERR
           links="$(find "/home/runner/work/_actions/actions/upload-artifact" -type l -print)"
-          find "/home/runner/work/_actions/actions/upload-artifact" -printf '%y %p %l\0' | LC_ALL=C sort -z > "${RUNNER_TEMP}/actions.list"
+          find "/home/runner/work/_actions/actions/upload-artifact" -printf '%y %p %l\0' | LC_ALL=C /usr/bin/gnusort -z > "${RUNNER_TEMP}/actions.list"
           trap - ERR
           if [ -n "${links}" ]; then
             echo "::error title=Audit model::the upload action's tree check found a link at ${links//[[:cntrl:]%]/?}: see runbook step 10"
             exit 1
           fi
-          /usr/bin/sudo /usr/bin/install -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list
-          rm -f "${RUNNER_TEMP}/actions.list"
+          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list
+          /usr/bin/gnurm -f "${RUNNER_TEMP}/actions.list"
           if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ]; then
             echo "::error title=Audit model::a node_modules directory is on the upload action's path or in the runner's global folders: see runbook step 10"
             exit 1
           fi
           if ! awk -v want="/home/runner/work/_actions/actions/upload-artifact/" 'index($0, want) == 67 { found = 1 } END { exit !found }' /srv/audit/actions.sha256; then
-            echo "::error title=Audit model::the manifest check found no digest of the upload action's code under /home/runner/work/_actions/actions/upload-artifact, whose entries are: $(find "/home/runner/work/_actions/actions/upload-artifact" -mindepth 1 -printf '%p ' | tr '[:cntrl:]%' '?')see runbook step 10"
+            echo "::error title=Audit model::the manifest check found no digest of the upload action's code under /home/runner/work/_actions/actions/upload-artifact, whose entries are: $(find "/home/runner/work/_actions/actions/upload-artifact" -mindepth 1 -printf '%p ' | /usr/bin/gnutr '[:cntrl:]%' '?')see runbook step 10"
             exit 1
           fi
           for node in "${nodes[@]}"; do
@@ -2407,6 +2506,45 @@ jobs:
               exit 1
             fi
           done
+      # The load step's guard, again, after the last step that runs with sudo before the hardening step
+      # and right before the runner's sudo rule goes (issue #577 section 3): the AppArmor policy the
+      # sandbox will run under is the one the load step checked, whatever the steps between did.
+      - name: Re-assert the bubblewrap AppArmor guard
+        shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          seen=""
+          for attach in /sys/kernel/security/apparmor/policy/profiles/*/attach /sys/kernel/security/apparmor/policy/namespaces/*/profiles/*/attach; do
+            [ -e "${attach}" ] || continue
+            name="$(/usr/bin/sudo /usr/bin/gnucat "${attach%/*}/name")"
+            loaded="$(/usr/bin/sudo /usr/bin/gnucat "${attach}")"
+            case "${loaded}" in
+              /usr/bin/bwrap)
+                if [ -n "${seen}" ]; then
+                  echo "::error title=Audit model::more than one profile attaches to /usr/bin/bwrap: see runbook step 10"
+                  exit 1
+                fi
+                seen="${name}"
+                if [ "${name}" != "shift2eu-audit-bwrap" ]; then
+                  echo "::error title=Audit model::/usr/bin/bwrap is attached by profile ${name}, want shift2eu-audit-bwrap alone: see runbook step 10"
+                  exit 1
+                fi
+                ;;
+            esac
+            if [ "${name}" = "bwrap" ] || [ "${name}" = "unpriv_bwrap" ]; then
+              echo "::error title=Audit model::the profile ${name} is still loaded: see runbook step 10"
+              exit 1
+            fi
+          done
+          if [ -z "${seen}" ]; then
+            echo "::error title=Audit model::no profile attaches to /usr/bin/bwrap, want exactly one (shift2eu-audit-bwrap): see runbook step 10"
+            exit 1
+          fi
+          if [ "$(/usr/bin/sudo /usr/bin/gnucat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" != "1" ]; then
+            echo "::error title=Audit model::kernel.apparmor_restrict_unprivileged_userns is not 1: see runbook step 10"
+            exit 1
+          fi
       # Model-free, while sudo still works and before the sandbox preflight: no Docker daemon, no stale
       # socket file (stopping docker.socket leaves it on the runner image, issue #574), no sudo rule for the
       # runner's user, and the owners and modes the launcher cannot check itself, /srv, /srv/audit, bin/,
@@ -2431,30 +2569,30 @@ jobs:
           rc=0
           /usr/bin/sudo /usr/bin/systemctl stop docker.service docker.socket || rc=$?
           /usr/bin/sudo /usr/bin/systemctl disable docker.service docker.socket || rc=$?
-          /usr/bin/sudo /usr/bin/rm -f /var/run/docker.sock || rc=$?
-          owners="$(/usr/bin/stat -c '%U:%G %a %n' /srv /srv/audit /srv/audit/bin /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate /srv/audit/checks /srv/audit/tools /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish)"
+          /usr/bin/sudo /usr/bin/gnurm -f /var/run/docker.sock || rc=$?
+          owners="$(/usr/bin/gnustat -c '%U:%G %a %n' /srv /srv/audit /srv/audit/bin /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate /srv/audit/checks /srv/audit/tools /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish)"
           want="$(printf '%s\n' 'root:root 755 /srv' 'root:root 755 /srv/audit' 'root:root 555 /srv/audit/bin' 'root:root 555 /srv/audit/bin/audit-exec' 'root:root 555 /srv/audit/bin/audit-gate' 'root:root 555 /srv/audit/checks' 'root:root 555 /srv/audit/tools' 'root:root 555 /srv/audit/tools/age' 'root:root 555 /srv/audit/tools/auditrun' 'root:root 555 /srv/audit/tools/auditpublish')"
           if [ "${owners}" != "${want}" ]; then
             echo "::error title=Audit model::the audit directory's owners or modes are not as laid out: see runbook step 10"
             exit 1
           fi
-          /usr/bin/sudo /usr/bin/rm -f /etc/sudoers.d/runner || rc=$?
+          /usr/bin/sudo /usr/bin/gnurm -f /etc/sudoers.d/runner || rc=$?
           if [ "${rc}" -ne 0 ]; then
             echo "::error title=Audit model::the runner could not be hardened: see runbook step 10"
             exit 1
           fi
-          if /usr/bin/sudo -n /usr/bin/true 2> /dev/null; then
+          if /usr/bin/sudo -n /usr/bin/gnutrue 2> /dev/null; then
             echo "::error title=Audit model::sudo still works: see runbook step 10"
             exit 1
           fi
           [ "${#AUDIT_DIGEST_TOOLS_SHA256}" -eq 64 ]
-          digest_tools_sha256="$(/usr/bin/sha256sum /usr/bin/sha256sum /usr/bin/cut | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)"
+          digest_tools_sha256="$(/usr/bin/gnusha256sum /usr/bin/gnusha256sum /usr/bin/gnucut | /usr/bin/gnusha256sum | /usr/bin/gnucut -d ' ' -f 1)"
           [ "${digest_tools_sha256}" = "${AUDIT_DIGEST_TOOLS_SHA256}" ]
           [ "${#AUDIT_BIN_SHA256}" -eq 64 ]
-          bin_sha256="$(/usr/bin/sha256sum /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)"
+          bin_sha256="$(/usr/bin/gnusha256sum /srv/audit/bin/audit-exec /srv/audit/bin/audit-gate | /usr/bin/gnusha256sum | /usr/bin/gnucut -d ' ' -f 1)"
           [ "${bin_sha256}" = "${AUDIT_BIN_SHA256}" ]
           [ "${#AUDIT_TOOLS_SHA256}" -eq 64 ]
-          tools_sha256="$(/usr/bin/sha256sum /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)"
+          tools_sha256="$(/usr/bin/gnusha256sum /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish | /usr/bin/gnusha256sum | /usr/bin/gnucut -d ' ' -f 1)"
           [ "${tools_sha256}" = "${AUDIT_TOOLS_SHA256}" ]
           if [ -e /var/run/docker.sock ]; then
             echo "::error title=Audit model::the Docker socket is still there: see runbook step 10"
@@ -2480,7 +2618,7 @@ jobs:
           CLAUDE_CODE_PIN_INTEGRITY: ${{ steps.claude-code-pin.outputs.integrity }}
         run: |
           set -euo pipefail
-          SHIFT2EU_AUDIT_CANARY="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+          SHIFT2EU_AUDIT_CANARY="$(/usr/bin/gnuod -An -N32 -tx1 /dev/urandom | /usr/bin/gnutr -d ' \n')"
           export SHIFT2EU_AUDIT_CANARY
           # The launcher prints one line, a constant class: an expired or revoked token, the subscription's
           # usage limit, a failed preflight or a managed-settings path read alike here, so the step names
@@ -2542,17 +2680,17 @@ jobs:
         run: |
           set -euo pipefail
           nl=$'\n'
-          recorded="$(cat /srv/audit/node.paths)" || { echo "::error title=Audit model::the node set check could not read /srv/audit/node.paths: see runbook step 10"; exit 1; }
+          recorded="$(/usr/bin/gnucat /srv/audit/node.paths)" || { echo "::error title=Audit model::the node set check could not read /srv/audit/node.paths: see runbook step 10"; exit 1; }
           root="${recorded%%"${nl}"*}"
           rootshown="${root//[[:cntrl:]%]/?}"
           worker=""
           pid="${PPID}"
           for _ in 1 2 3 4 5 6 7 8 9 10; do
-            exe="$(readlink "/proc/${pid}/exe" 2>/dev/null)" || exe=""
+            exe="$(/usr/bin/gnureadlink "/proc/${pid}/exe" 2>/dev/null)" || exe=""
             case "${exe}" in
               */bin/Runner.Worker) worker="${exe}"; break ;;
             esac
-            stat="$(cat "/proc/${pid}/stat" 2>/dev/null)" || break
+            stat="$(/usr/bin/gnucat "/proc/${pid}/stat" 2>/dev/null)" || break
             read -r _ pid _ <<< "${stat##*) }" || break
           done
           if [ -z "${worker}" ]; then
@@ -2585,8 +2723,8 @@ jobs:
           fi
           externals="${runner}/externals"
           if [ -L "${externals}" ]; then
-            text="$(readlink "${externals}")" || text=""
-            target="$(readlink -f "${externals}")" || target=""
+            text="$(/usr/bin/gnureadlink "${externals}")" || text=""
+            target="$(/usr/bin/gnureadlink -f "${externals}")" || target=""
             case "${text}" in
               /*) direct="${text%/}" ;;
               *) direct="${runner}/${text%/}" ;;
@@ -2596,7 +2734,7 @@ jobs:
             owner=""
             mode=""
             if [ -d "${target}" ]; then
-              info="$(stat -c '%u %a' -- "${target}" 2>/dev/null)" || info=""
+              info="$(/usr/bin/gnustat -c '%u %a' -- "${target}" 2>/dev/null)" || info=""
               owner="${info% *}"
               mode="${info#* }"
             fi
@@ -2607,7 +2745,7 @@ jobs:
             if [ "${cached}" != "${target}" ]; then
               ancestor="${target%/*}"
               while :; do
-                ainfo="$(stat -c '%u %a' -- "${ancestor}" 2>/dev/null)" || ainfo=""
+                ainfo="$(/usr/bin/gnustat -c '%u %a' -- "${ancestor}" 2>/dev/null)" || ainfo=""
                 aowner="${ainfo% *}"
                 amode="${ainfo#* }"
                 if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ] || (( 8#${amode} & 8#022 )); then
@@ -2633,7 +2771,7 @@ jobs:
           nodes=("${externals}"/node*/bin/node)
           found="$(printf '%s\n' "${runner}" "${nodes[@]}")"
           if [ "${found}" != "${recorded}" ]; then
-            echo "::error title=Audit model::the node set check found ${#nodes[@]} runner nodes where /srv/audit/node.paths records $(($(printf '%s\n' "${recorded}" | wc -l) - 1)): see runbook step 10"
+            echo "::error title=Audit model::the node set check found ${#nodes[@]} runner nodes where /srv/audit/node.paths records $(($(printf '%s\n' "${recorded}" | /usr/bin/gnuwc -l) - 1)): see runbook step 10"
             exit 1
           fi
           for node in "${nodes[@]}"; do
@@ -2654,7 +2792,7 @@ jobs:
               echo "::error title=Audit model::the runner node check found ${shown}, which is no regular file: see runbook step 10"
               exit 1
             fi
-            if [ "$(readlink -f "${node}")" != "${node}" ]; then
+            if [ "$(/usr/bin/gnureadlink -f "${node}")" != "${node}" ]; then
               echo "::error title=Audit model::the link check found that the runner node ${shown} is not its own real path: see runbook step 10"
               exit 1
             fi
@@ -2683,7 +2821,7 @@ jobs:
               echo "::error title=Audit model::the immutability check found ${offenders//[[:cntrl:]%]/?} in the tree ${tree//[[:cntrl:]%]/?}, want root:root with no write bit on every entry: see runbook step 10"
               exit 1
             fi
-            info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${tree}")" || info="owner and mode unreadable"
+            info="$(/usr/bin/gnustat -c 'owner %u (%U), mode %a (%A)' -- "${tree}")" || info="owner and mode unreadable"
             echo "the immutable tree ${tree//[[:cntrl:]%]/?}: ${info}"
           done
           parents=("/home/runner/work" "/home/runner/work/_actions" "/home/runner/work/_actions/actions" "/home/runner/work/_actions/actions/upload-artifact")
@@ -2691,18 +2829,18 @@ jobs:
           for parent in "${parents[@]}"; do
             flags="$(/usr/bin/lsattr -d -- "${parent}" 2>/dev/null)" || flags=""
             flags="${flags%%[[:space:]]*}"
-            info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${parent}" 2>/dev/null)" || info="owner and mode unreadable"
+            info="$(/usr/bin/gnustat -c 'owner %u (%U), mode %a (%A)' -- "${parent}" 2>/dev/null)" || info="owner and mode unreadable"
             echo "the immutable directory ${parent//[[:cntrl:]%]/?}: ${info}, flags ${flags}"
             if [ -z "${flags}" ] || [ "${flags}" = "${flags//i/}" ]; then
               echo "::error title=Audit model::the immutability check found the flags ${flags} on ${parent//[[:cntrl:]%]/?}, want the i flag the step before the model session set: see runbook step 10"
               exit 1
             fi
           done
-          if ! find "/home/runner/work/_actions/actions/upload-artifact" -printf '%y %p %l\0' 2>/dev/null | LC_ALL=C sort -z | /usr/bin/cmp -s - /srv/audit/actions.list; then
+          if ! find "/home/runner/work/_actions/actions/upload-artifact" -printf '%y %p %l\0' 2>/dev/null | LC_ALL=C /usr/bin/gnusort -z | /usr/bin/cmp -s - /srv/audit/actions.list; then
             echo "::error title=Audit model::the upload action's tree is not the tree the job recorded before the model session: see runbook step 10"
             exit 1
           fi
-          if ! /usr/bin/timeout --kill-after=5 60 /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256; then
+          if ! /usr/bin/gnutimeout --kill-after=5 60 /usr/bin/gnusha256sum --check --strict /srv/audit/actions.sha256; then
             echo "::error title=Audit model::the upload action's code is not the code the job recorded before the model session: see runbook step 10"
             exit 1
           fi
@@ -2724,12 +2862,12 @@ jobs:
   publish:
     name: Publish
     needs: model
-    runs-on: ubuntu-24.04
-    # Held to the model job's rule (issue #847, item 6): its steps' timeout-minutes add up to 82 (the tool
-    # outputs' decrypt step's 2 included, issue #1044), and with the job's 5 minutes of set-up and post
-    # steps they leave 3 minutes of slack under its 90 (test/architecture holds the sum), so a step's own
-    # timeout always fires before the job's.
-    timeout-minutes: 90
+    runs-on: ubuntu-26.04
+    # Held to the model job's rule (issue #847, item 6): its steps' timeout-minutes add up to 87 (the tool
+    # outputs' decrypt step's 2 included, issue #1044, and the GNU coreutils check's 5, issue #577), and
+    # with the job's 5 minutes of set-up and post steps they leave 3 minutes of slack under its 95
+    # (test/architecture holds the sum), so a step's own timeout always fires before the job's.
+    timeout-minutes: 95
     if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == 1 && (github.event_name == 'schedule' || github.triggering_actor == github.repository_owner) }}
     environment: security-audit
     # GITHUB_TOKEN reads only: contents for the checkout, actions for the
@@ -2745,6 +2883,37 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
         timeout-minutes: 5
+      # As in the other two jobs (issue #577, ADR 0040): every coreutil this job runs is
+      # /usr/bin/gnu<tool>, checked here before any of them runs.
+      - name: Check the GNU coreutils
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          /usr/bin/dpkg-query -S /usr/bin/gnureadlink | /usr/bin/grep -qx 'gnu-coreutils: /usr/bin/gnureadlink'
+          version="$(/usr/bin/gnureadlink --version)"
+          case "${version%%$'\n'*}" in
+            *"(GNU coreutils)"*) ;;
+            *)
+              echo "::error title=Audit publish::/usr/bin/gnureadlink is not GNU coreutils' (ADR 0040): see runbook step 11"
+              exit 1
+              ;;
+          esac
+          for tool in install ls mkdir readlink rm sha256sum; do
+            /usr/bin/dpkg-query -S "/usr/bin/gnu${tool}" | /usr/bin/grep -qx "gnu-coreutils: /usr/bin/gnu${tool}"
+            resolved="$(/usr/bin/gnureadlink -f "/usr/bin/gnu${tool}")"
+            if [ "${resolved}" != "/usr/bin/gnu${tool}" ]; then
+              echo "::error title=Audit publish::/usr/bin/gnu${tool} is not its own path: see runbook step 11"
+              exit 1
+            fi
+            version="$(/usr/bin/gnu${tool} --version)"
+            case "${version%%$'\n'*}" in
+              *"(GNU coreutils)"*) ;;
+              *)
+                echo "::error title=Audit publish::/usr/bin/gnu${tool} is not GNU coreutils' (ADR 0040): see runbook step 11"
+                exit 1
+                ;;
+            esac
+          done
       # gitleaks for the publish job's own scan, age, and main's publish program, built offline once this
       # step's go mod download has fetched go.mod's Go.
       - name: Download the pinned tools and verify their checksums
@@ -2762,22 +2931,22 @@ jobs:
           set -euo pipefail
           bin="${RUNNER_TEMP}/bin"
           dl="${RUNNER_TEMP}/downloads"
-          mkdir -p "${bin}" "${dl}"
+          /usr/bin/gnumkdir -p "${bin}" "${dl}"
           curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 -o "${dl}/gitleaks.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION#v}_linux_x64.tar.gz"
           # Each download's checksum check names the tool whose pin it fails and the runbook step that
           # puts it right, so a failed run says why: sha256sum's own line names no cause.
-          if ! echo "${GITLEAKS_SHA256}  ${dl}/gitleaks.tar.gz" | sha256sum --check --strict -; then
+          if ! echo "${GITLEAKS_SHA256}  ${dl}/gitleaks.tar.gz" | /usr/bin/gnusha256sum --check --strict -; then
             echo "::error title=Audit publish::gitleaks's checksum differs from its pin: see runbook step 11"
             exit 1
           fi
           tar -C "${bin}" -xzf "${dl}/gitleaks.tar.gz" gitleaks
           curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 -o "${dl}/age.tar.gz" "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz"
-          if ! echo "${AGE_SHA256}  ${dl}/age.tar.gz" | sha256sum --check --strict -; then
+          if ! echo "${AGE_SHA256}  ${dl}/age.tar.gz" | /usr/bin/gnusha256sum --check --strict -; then
             echo "::error title=Audit publish::age's checksum differs from its pin: see runbook step 11"
             exit 1
           fi
           tar -C "${dl}" -xzf "${dl}/age.tar.gz" age/age
-          install -m 0755 "${dl}/age/age" "${bin}/age"
+          /usr/bin/gnuinstall -m 0755 "${dl}/age/age" "${bin}/age"
           go mod download
           GOFLAGS=-mod=readonly GOPROXY=off go build -trimpath -o "${bin}/auditpublish" ./ci/auditpublish
           echo "${bin}" >> "${GITHUB_PATH}"
@@ -2804,10 +2973,10 @@ jobs:
             exit 1
           fi
           gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip" > "${RUNNER_TEMP}/model-result.zip"
-          echo "${digest#sha256:}  ${RUNNER_TEMP}/model-result.zip" | sha256sum --check --strict -
-          mkdir "${RUNNER_TEMP}/model-result"
+          echo "${digest#sha256:}  ${RUNNER_TEMP}/model-result.zip" | /usr/bin/gnusha256sum --check --strict -
+          /usr/bin/gnumkdir "${RUNNER_TEMP}/model-result"
           unzip -q "${RUNNER_TEMP}/model-result.zip" -d "${RUNNER_TEMP}/model-result"
-          if [ "$(ls -A "${RUNNER_TEMP}/model-result")" != model-result.age ]; then
+          if [ "$(/usr/bin/gnuls -A "${RUNNER_TEMP}/model-result")" != model-result.age ]; then
             echo "::error title=Audit publish::model-result holds more than its ciphertext: see runbook step 11"
             exit 1
           fi
@@ -2818,10 +2987,10 @@ jobs:
             exit 1
           fi
           gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip" > "${RUNNER_TEMP}/checks-publish.zip"
-          echo "${digest#sha256:}  ${RUNNER_TEMP}/checks-publish.zip" | sha256sum --check --strict -
-          mkdir "${RUNNER_TEMP}/checks-publish"
+          echo "${digest#sha256:}  ${RUNNER_TEMP}/checks-publish.zip" | /usr/bin/gnusha256sum --check --strict -
+          /usr/bin/gnumkdir "${RUNNER_TEMP}/checks-publish"
           unzip -q "${RUNNER_TEMP}/checks-publish.zip" -d "${RUNNER_TEMP}/checks-publish"
-          if [ "$(ls -A "${RUNNER_TEMP}/checks-publish")" != checks-publish.age ]; then
+          if [ "$(/usr/bin/gnuls -A "${RUNNER_TEMP}/checks-publish")" != checks-publish.age ]; then
             echo "::error title=Audit publish::checks-publish holds more than its ciphertext: see runbook step 11"
             exit 1
           fi
@@ -2859,9 +3028,9 @@ jobs:
             echo "::error title=Audit publish::the tool outputs hold an entry outside the nine tool outputs or one that is no regular file: see runbook step 11"
             exit 1
           fi
-          mkdir "${RUNNER_TEMP}/tools"
+          /usr/bin/gnumkdir "${RUNNER_TEMP}/tools"
           tar -C "${RUNNER_TEMP}/tools" --no-same-owner --no-same-permissions -xf "${RUNNER_TEMP}/tools.tar"
-          rm -f "${RUNNER_TEMP}/tools.tar" "${RUNNER_TEMP}/tools.types" "${RUNNER_TEMP}/tools.names"
+          /usr/bin/gnurm -f "${RUNNER_TEMP}/tools.tar" "${RUNNER_TEMP}/tools.types" "${RUNNER_TEMP}/tools.names"
       - name: Check the image digest and its release
         timeout-minutes: 10
         env:

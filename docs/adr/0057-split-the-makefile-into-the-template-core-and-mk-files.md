@@ -101,3 +101,44 @@ history; the scheduled audit downloads the same actionlint release by its linux_
 - The Makefile includes the `mk/` files by its own directory (`MAKEFILE_DIR`), not by the template's plain
   `include mk/...`, so `make -C <dir> -f <checkout>/Makefile` reads the checkout's files, as the single
   Makefile did (issue #918).
+
+## Amendment: actionlint is kjanat/actionlint (issue #576, 2026-12-24)
+
+The pinned actionlint release is now **kjanat/actionlint v1.17.1**, a maintained fork of rhysd/actionlint,
+in place of rhysd/actionlint v1.7.12. The scheduled audit moves to the `ubuntu-26.04` runner (ADR 0040, issue
+#577), and rhysd's last release, v1.7.12 (2026-03-30), refuses that label: its `rule_runner_label.go` knows
+no `ubuntu-26.04`, the pull requests that add it are unmerged, and its author has said he has no time for
+the project. The only way to keep rhysd's release was an `.github/actionlint.yaml` declaring the label,
+which ADR 0022 refuses because such a file can silence whole rules. kjanat's release knows `ubuntu-26.04`
+and `ubuntu-26.04-arm` with no file (`rule_runner_label.go`), so ADR 0022's rule stands unchanged:
+`dev/actionlint.sh` still refuses a config file that merely exists. The comparison of the forks and of
+arbitre is in `docs/research/actionlint-alternatives.md` (issue #1083).
+
+What changes is the owner, the version and the digests; the rest of this record holds as written:
+
+- `dev/actionlint.sh` downloads `https://github.com/kjanat/actionlint/releases/download/v1.17.1/
+  actionlint_1.17.1_<os>_<arch>.tar.gz`, the same asset names, archive layout, binary name and flags as
+  rhysd's, checked against the four SHA-256 digests of the release's `actionlint_1.17.1_checksums.txt`. The
+  release carries GitHub build provenance from its tag's workflow (`gh attestation verify --repo
+  kjanat/actionlint`: SLSA v1, signer `.github/workflows/release.yml@refs/tags/v1.17.1`, commit
+  `220b76cfa568e00ed8b3c476898f849a722b88e2`), checked once for this pin; Renovate's PR notes ask for the
+  same check on a bump.
+- kjanat's release runs shellcheck as rhysd's did, with `--norc` and its own `-f json1` output
+  (`rule_shellcheck.go`, `runShellcheck`), and still reads `.github/actionlint.y*ml` when it finds the
+  project (`project.go`'s `findProject`, `config.go`'s `loadRepoConfig`), so the script's
+  `SHELLCHECK_OPTS` unset and its config refusal stay as they are. Its exit codes are rhysd's (0, 1 on a
+  problem found, 2 on a bad option, 3 on a failure; `command.go`), which ADR 0040's row 5 reads.
+- It adds default-on cache rules (`rule_cache_policy.go`). On this repository's workflows the one finding
+  was `cache-call-unrestricted` on `.github/workflows/ai-review.yml`: a job that calls a reusable workflow
+  under `pull_request_target` without a cache mode. The fix is `cache-mode: read` on that job, which GitHub
+  honours on a caller job and which caps the called workflow at reading the Actions cache, so a run on a
+  pull request's code cannot write an entry main's runs restore. `test/lint`'s AI review shape test holds
+  the key and its value.
+- `.github/renovate.json5` names `kjanat/actionlint` wherever it named `rhysd/actionlint`, the scheduled
+  audit's copy of the pin moves with it, and `test/architecture` refuses any other actionlint owner in that
+  workflow. An `actionlint:ignore` comment names its rule and a reason (`test/lint`).
+
+The risk taken: one maintainer, as rhysd was; the pin, the checksums and the provenance mean a bad release
+reaches this repository only through a reviewed Renovate pull request. The way back to rhysd's release, if
+kjanat's stops, is the same few lines. The unreleased v2 on kjanat's `master` is a future major bump,
+reviewed as one. The 2027-03-01 review trigger of issue #576 (ADR 0040) no longer applies.

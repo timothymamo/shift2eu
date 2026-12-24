@@ -13,8 +13,10 @@ const bwrapPath = "/usr/bin/bwrap"
 
 // bwrapCheck is the start check's invocation after the program (ADR 0040, "The
 // runner's user-namespace restriction"): every namespace unshared, no sandbox
-// outliving the launcher, the whole filesystem read-only and /bin/true.
-var bwrapCheck = []string{"--unshare-all", "--die-with-parent", "--ro-bind", "/", "/", "/bin/true"}
+// outliving the launcher, the whole filesystem read-only and GNU's true, by the
+// path the model job's GNU check step checks (issue #577: on ubuntu-26.04 the
+// bare /bin/true is uutils').
+var bwrapCheck = []string{"--unshare-all", "--die-with-parent", "--ro-bind", "/", "/", "/usr/bin/gnutrue"}
 
 // Runner checks one command, argv[0] an absolute path: it starts it and
 // reports whether it started and exited 0.

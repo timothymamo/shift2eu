@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # Installs the Claude Code CLI the scheduled audit runs (ADR 0040; the AI reviewer ran it too until it
 # moved to agent-ci, issue #949), run by the audit workflow's install step before any secret is in a
 # step's environment:

@@ -178,7 +178,7 @@ subscription usage of a weekly one, and a run by hand covers a release or an adv
 | 2 | Download pinned tools, verify their checksums (govulncheck built with the Go go.mod's go line names, read at install, issues #658 and #687); `go mod download` for the module and `tools/`; trivy's database | checks, workflow step | yes |
 | 3 | govulncheck (source) and osv-scanner on the module and `tools/`; govulncheck held to go.mod's Go first (issue #658) | checks, workflow step | vulnerability databases |
 | 4 | gitleaks on the full history, `--redact`, minus the closed false hits of the root `.gitleaksignore`, which only the maintainer's review grows (issue #658) | checks, workflow step | no |
-| 5 | zizmor and actionlint on `.github/workflows` | checks, workflow step | GitHub reads only |
+| 5 | zizmor and actionlint (kjanat/actionlint, the release `dev/actionlint.sh` pins, since issue #576) on `.github/workflows` | checks, workflow step | GitHub reads only |
 | 6 | OpenSSF scorecard, read-only (no publishing, no `id-token`) | checks, workflow step | GitHub reads |
 | 7 | The release's `checksums.txt`, `gh attestation verify` on every file, `cosign verify` of the image and its provenance and SBOM attestations; the latest release and the image's `latest` tag agree | checks, workflow step | yes |
 | 8 | Image pulls from GHCR | checks, workflow step | yes |
@@ -5116,7 +5116,8 @@ notice (read 2026-11-25), and the workflow does not merge its schedule before mi
   actionlint release knows `ubuntu-26.04` by **2027-03-01**, or by GitHub's deprecation notice for
   `ubuntu-24.04` in the runner-images README or its announcements, whichever comes first, the
   maintainer decides whether to amend ADR 0022 (an `.github/actionlint.yaml` declaring exactly that
-  label; below).
+  label; below). *Dropped* by the amendment of 2026-12-24 (issues #576 and #577): kjanat/actionlint's
+  release knows the label, with no config file.
 
 **What assumes the 24.04 image, and what the move changes:**
 
@@ -5382,6 +5383,7 @@ for `ubuntu-24.04`** (the runner-images README or its announcements), or **the 2
 review** (#576, the review trigger above). That trigger replaces the two conditions above as what starts
 the move: condition 2 is met (the probes ran), and condition 1 is then met by an actionlint release that
 knows the label or by the maintainer's choice on ADR 0022, as the review trigger already provides.
+*Superseded* by the amendment of 2026-12-24 (issues #576 and #577): the move is made, on the route below.
 
 Options considered and not taken:
 
@@ -7393,3 +7395,144 @@ silently, on `readFalsePositives` running first.
 `modelRunScript`, `modelEncryptScript`, `privilegedShell`), `auditmodelargs.go`
 (`curlClusterTakesValue`) and `auditmodelcommands.go` (`testWord`, `testUnquoted`, `testOperands`),
 each with the tests of issue #1077.
+
+## Amendment: the audit runs on ubuntu-26.04, on the route of issue #608 (issues #576 and #577, 2026-12-24)
+
+The audit's three jobs run on **`ubuntu-26.04`** (`auditRunner`). The section "The runner image: the move
+to ubuntu-26.04" set two conditions; both hold now. Condition 1 holds by a pinned actionlint that knows
+the label with no config file: kjanat/actionlint v1.17.1 (issue #576, ADR 0057's amendment of this date).
+ADR 0022's refusal of a config file stands, so row 5 runs kjanat's release, and its exit codes are
+rhysd's (0, 1, 2, 3). Condition 2 held since the probes of issue #608. The section's 2027-03-01 review
+trigger and the decision to stay on 24.04 until it fired are **dropped**. The move takes the section's
+route, "The move's route", its steps 1 to 4, unchanged in substance. What follows is what this
+repository now does, the timeouts the move cost, and what only the first real run (#578) can show.
+
+**1. Coreutils by GNU's paths.** On 26.04 `/usr/bin/<tool>` is uutils 0.10.0; GNU 9.7 is installed beside
+it as `/usr/bin/gnu<tool>` (package `gnu-coreutils`).
+
+- Every coreutil a `run:` script of the three jobs calls is `/usr/bin/gnu<tool>`. That covers a tool
+  another program runs on its behalf too (`/usr/bin/gnutimeout ... /usr/bin/gnusha256sum`,
+  `/usr/bin/sudo /usr/bin/gnuinstall`, `-exec /usr/bin/gnuchmod`).
+- `ci/auditexec`'s table maps its 11 coreutils to `/usr/bin/gnu{sha256sum,base64,od,cat,head,tail,wc,
+  sort,uniq,cut,tr}`. `git` and `jq` keep their paths.
+- `ci/internal/audit`'s bubblewrap check runs `/usr/bin/gnutrue` inside the sandbox in place of
+  `/bin/true`. `--ro-bind / /` binds it.
+- Each job's first step is the GNU check, in the order the route sets. It reads `gnureadlink` first.
+  Then, for every tool in the job's list, `dpkg-query -S` must name exactly `gnu-coreutils`, `gnureadlink
+  -f` must print the path itself, and the first line of `--version` must hold `(GNU coreutils)`.
+- In the model job the check comes before the fetch step. It reads and runs no sudo, so the fetch step's
+  digest of `gnusha256sum` and `gnucut` is still taken before any step runs sudo.
+
+The lists, derived from the workflow as it stands (the check's own `readlink` included):
+
+| Job | GNU tools |
+|---|---|
+| checks | `basename` `cat` `chmod` `cp` `cut` `dirname` `head` `install` `ln` `mkdir` `readlink` `rm` `seq` `sha256sum` `sort` `tail` `timeout` `touch` `tr` `wc` |
+| model | the steps' own `cat` `chmod` `chown` `cp` `cut` `id` `install` `ls` `mkdir` `od` `readlink` `rm` `sha256sum` `sort` `stat` `timeout` `tr` `true` `wc`, plus the wrapper's `base64` `head` `tail` `uniq` |
+| publish | `install` `ls` `mkdir` `readlink` `rm` `sha256sum` |
+
+`test/architecture` holds these lines:
+
+- every coreutil a step calls is GNU's by path;
+- every such path is in its job's list;
+- each job's GNU check step, its list included, verbatim;
+- the model job's list holds every tool of the wrapper's table;
+- the shebang of `.github/scripts/install-claude-code.sh`, which is now exactly `#!/bin/bash`. Its body
+  is unchanged and stays on plain names, as the route decided. Since the AI reviewer moved to agent-ci
+  (issue #949), the audit's model job is the only one that runs the script; the pin check only watches
+  its path. A later change may move the body to GNU's paths too.
+
+**2. bwrap: Ubuntu's profiles removed, ours loaded, with a guard and its re-assertion.** The load step
+runs `sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict`, then `-r
+.github/security-audit/bwrap.apparmor`. The profile is unchanged; only its comment now names Ubuntu
+26.04 runners.
+
+The guard reads, through sudo, every `attach` and its `name` in the root policy and in every AppArmor
+namespace. It requires:
+
+- exactly one profile attaching to `/usr/bin/bwrap`, named `shift2eu-audit-bwrap`;
+- no profile named exactly `bwrap` or `unpriv_bwrap`;
+- `/proc/sys/kernel/apparmor_restrict_unprivileged_userns` reading exactly `1`.
+
+A new step, `Re-assert the bubblewrap AppArmor guard`, runs the same guard with sudo. It comes after
+`Record the upload action's digests`, the last step that could change the policy, and right before
+`Stop Docker and remove the runner user's sudo rule`. The optional non-root re-check in the launcher's
+preflight is not built.
+
+**The trade, as section 2 of the route states it, is taken.** We get parity with the reviewed 24.04
+sandbox and a profile this repository owns and reviews. We give up Ubuntu's `unpriv_bwrap` capability
+denial for the sandbox's children. Ubuntu's profile alone stays the preferred route if #578's state-6
+run shows Claude Code's real sandbox working under it.
+
+**3. bubblewrap and socat: the pinned resolute `.deb`s.** The pins are:
+
+- `BUBBLEWRAP_VERSION` `0.11.1-1ubuntu0.3`, SHA-256 `d3a6c1b6...4ea10868`;
+- `SOCAT_VERSION` `1.8.1.1-1ubuntu0.1`, SHA-256 `7e216496...17f557188`.
+
+Both come from resolute-security's `Packages` index and are listed in resolute-updates too. When the pins
+were set (issue #577), each digest was checked against its `.deb`, downloaded from the pool over HTTPS.
+The `Packages` indexes were read over HTTP without checking their `InRelease` signature. A Renovate bump
+checks that signature (its PR notes).
+
+After `dpkg -i`, the step checks that `dpkg-query -W -f='${Version}' bubblewrap` prints exactly the pin.
+Renovate's deb rule reads `suite=resolute-updates`. The pinned `.deb` is kept over the image's bubblewrap
+0.11.1 so that the version moves only by a reviewed pull request; the trade is that `dpkg -i` replaces the
+image's package of the same upstream version.
+
+**4. sudo-rs.** The hardening step is unchanged but for its GNU paths
+(`/usr/bin/sudo /usr/bin/gnurm -f /etc/sudoers.d/runner`, `sudo -n /usr/bin/gnutrue`). The first run
+re-reads it.
+
+**Timeouts.** A job's steps plus its 5 minutes of set-up must fit its `timeout-minutes`:
+
+- **checks:** the GNU check's 5 minutes came out of govulncheck's step, 20 to 15. The other candidate,
+  the download step, cannot give up 5: its curls and bounded commands already need 1470 s of its
+  1500 s.
+- **model:** the re-assert step's 5 minutes bring the sum to exactly the job's 210, with no slack left.
+- **publish:** the job goes from 90 to 95 minutes, keeping its 3 minutes of slack. Its download step's
+  10 minutes cover two curls of 120 s and unbounded `go mod download` and `go build`, so they were not cut.
+
+**Desk checks of the route's re-verifications** (2026-12-24, from GNU's NEWS and jq's changelog):
+
+- **GNU coreutils 9.5 to 9.7, the wrapper's 11 tools.** No new option writes a file, reads file names or
+  a program from a file, or runs a program. The deny lists of `wc`, `sha256sum` and `uniq` stand, and
+  `sort`'s allow list refuses any new option anyway. `timeout`'s 124 on expiry and `head -c` with
+  SIGPIPE's 141 are unchanged in the NEWS.
+- **jq 1.7 to 1.8.1.** The module system's entry points stay the ones the wrapper refuses
+  (`-L`/`--library-path` in every form, `-f`/`--from-file`, `import`, `include`, `modulemeta`,
+  `get_search_list`). `JQ_COLORS` cannot reach jq, because the wrapper sets the environment from its own
+  allow list. No new builtin writes a file or runs a program.
+
+**Open points for #578's first run on 26.04.** Each check fails closed if it does not hold.
+
+- Does root read `/usr/bin/bwrap` from `bwrap`'s `attach`? If it reads `<unknown>`, the guard finds no
+  attachment and fails. The step then takes the route's exact-set fallback, with the gap it records.
+- Is `bwrap-userns-restrict` loaded on 24.04? This no longer decides anything for the audit. CI's other
+  workflows still run `ubuntu-latest`.
+- Does `install-claude-code.sh`'s body run under uutils (`mktemp -d`, `mkdir -p`, `base64 -w0`, `cp --`,
+  `rm -rf --`)? A failure fails the install step.
+- The state-6 run: does Claude Code's real sandbox, with its socat proxy, work under Ubuntu's profile
+  alone?
+- Can a non-root read give the loaded profiles' names? Only that decides whether the preflight's
+  optional re-check can be built.
+- The runtime half of the "What assumes the 24.04 image" table's re-verifications, which only a runner
+  shows:
+  - Docker 29's flags and unit names;
+  - the preflight probes' mechanisms (`/dev/tcp`, the Docker socket, `sudo -n true` under sudo-rs);
+  - npm 11's `pack` output;
+  - the versions of findutils, tar, unzip, awk and grep.
+
+*Where it is held.* The workflow and the dev script:
+
+- `.github/workflows/scheduled-security-audit.yml`, `.github/scripts/install-claude-code.sh` and
+  `.github/security-audit/bwrap.apparmor`;
+- `dev/actionlint.sh` and `.github/renovate.json5`.
+
+The code:
+
+- `ci/auditexec/run.go` and `ci/internal/audit/bubblewrap.go`;
+- in `test/architecture/internal/check`: `auditworkflow.go` (`auditRunner`, `actionlintOwner`) and
+  `auditgnucoreutils.go` (the lists, the GNU check, the bwrap guard specs, `gnuCoreutils`), with their
+  tests.
+
+The runbook's step 10 (the guard's errors) and step 11 (the GNU check's) are in `docs/dev-environment.md`.

@@ -2335,7 +2335,7 @@ const auditHeaderAgeCurl = `          curl -fsSL -H "X-y: -o" -o "${dl}/age.tar.
 // curl, at the curl's own indentation, so a guard of an enclosing block holds no
 // download (issue #941's review, C).
 const auditNestedAgeGuard = "          if [ -z \"${SKIP:-}\" ]; then\n" +
-	"            if ! echo \"${AGE_SHA256}  ${dl}/age.tar.gz\" | sha256sum --check --strict -; then\n" +
+	"            if ! echo \"${AGE_SHA256}  ${dl}/age.tar.gz\" | /usr/bin/gnusha256sum --check --strict -; then\n" +
 	"              echo \"::error title=Audit publish::age's checksum differs from its pin: see runbook step 11\"\n" +
 	"              exit 1\n" +
 	"            fi\n" +
@@ -2405,7 +2405,7 @@ var auditChainedAgeCurls = []struct{ name, line string }{
 // and the ) that ends it ends no part of the curl, so the -o after it is the
 // curl's output flag and the guard below the curl checks the file it wrote
 // (review round 4, A3).
-const auditSubstitutionAgeCurl = `          curl -fsSL "$(cat u)" -o "${dl}/age.tar.gz" "` + auditPublishAgeURL + `"`
+const auditSubstitutionAgeCurl = `          curl -fsSL "$(/usr/bin/gnureadlink u)" -o "${dl}/age.tar.gz" "` + auditPublishAgeURL + `"`
 
 // auditEscapedAgeCurl and auditBacktickEscapedAgeCurl are the publish job's age
 // curl written with an escaped command word, \curl: the shell runs curl, so the
@@ -4039,17 +4039,17 @@ func TestAuditWorkflow(t *testing.T) {
 		{
 			name:     "no removal of the stale Docker socket file",
 			workflow: mutate(t, acceptedWorkflow, auditDockerSocketRemoval, ""),
-			wantIn:   "runs no /usr/bin/sudo /usr/bin/rm -f /var/run/docker.sock || rc=$?, on a line of its own, after Docker is stopped and disabled and before the runner user's sudo rule is removed",
+			wantIn:   "runs no /usr/bin/sudo /usr/bin/gnurm -f /var/run/docker.sock || rc=$?, on a line of its own, after Docker is stopped and disabled and before the runner user's sudo rule is removed",
 		},
 		{
 			name:     "the stale Docker socket file removed after the runner user's sudo rule",
 			workflow: mutate(t, acceptedWorkflow, auditDockerSocketRemoval+auditToolsDirOwners+auditToolsDirWant+auditToolsDirCheck+auditSudoRuleRemoval, auditSudoRuleRemoval+auditDockerSocketRemoval+auditToolsDirOwners+auditToolsDirWant+auditToolsDirCheck),
-			wantIn:   "after /usr/bin/sudo /usr/bin/rm -f /etc/sudoers.d/runner || rc=$?, on a line of its own, want it before",
+			wantIn:   "after /usr/bin/sudo /usr/bin/gnurm -f /etc/sudoers.d/runner || rc=$?, on a line of its own, want it before",
 		},
 		{
 			name:     "the stale Docker socket file removed without recording its exit",
-			workflow: mutate(t, acceptedWorkflow, auditDockerSocketRemoval, "          /usr/bin/sudo /usr/bin/rm -f /var/run/docker.sock\n"),
-			wantIn:   "runs no /usr/bin/sudo /usr/bin/rm -f /var/run/docker.sock || rc=$?, on a line of its own, after Docker is stopped and disabled and before the runner user's sudo rule is removed",
+			workflow: mutate(t, acceptedWorkflow, auditDockerSocketRemoval, "          /usr/bin/sudo /usr/bin/gnurm -f /var/run/docker.sock\n"),
+			wantIn:   "runs no /usr/bin/sudo /usr/bin/gnurm -f /var/run/docker.sock || rc=$?, on a line of its own, after Docker is stopped and disabled and before the runner user's sudo rule is removed",
 		},
 		// The step's own refusals of a socket still there and of a daemon still
 		// running: the removal of the file shows nothing about the daemon, so a
@@ -5420,7 +5420,7 @@ func TestAuditWorkflow(t *testing.T) {
 		// the run's report.
 		{
 			name:     "row 7's checksum filter without its timeout",
-			workflow: mutate(t, acceptedWorkflow, auditChecksumFilter, strings.Replace(auditChecksumFilter, "timeout 1m grep", "grep", 1)),
+			workflow: mutate(t, acceptedWorkflow, auditChecksumFilter, strings.Replace(auditChecksumFilter, "/usr/bin/gnutimeout 1m grep", "grep", 1)),
 			wantIn:   "checksums.filtered",
 		},
 		{
@@ -5430,7 +5430,7 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "row 7's sha256sum without its timeout",
-			workflow: mutate(t, acceptedWorkflow, auditReleaseChecksum, strings.Replace(auditReleaseChecksum, "timeout 5m sha256sum", "sha256sum", 1)),
+			workflow: mutate(t, acceptedWorkflow, auditReleaseChecksum, strings.Replace(auditReleaseChecksum, "/usr/bin/gnutimeout 5m /usr/bin/gnusha256sum", "/usr/bin/gnusha256sum", 1)),
 			wantIn:   "sha256sum",
 		},
 		{
@@ -5445,27 +5445,27 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "row 7's provenance verification without its timeout",
-			workflow: mutate(t, acceptedWorkflow, auditProvenanceVerify, strings.Replace(auditProvenanceVerify, "timeout 2m gh attestation verify", "gh attestation verify", 1)),
+			workflow: mutate(t, acceptedWorkflow, auditProvenanceVerify, strings.Replace(auditProvenanceVerify, "/usr/bin/gnutimeout 2m gh attestation verify", "gh attestation verify", 1)),
 			wantIn:   "gh attestation verify",
 		},
 		{
 			name:     "row 7's signature check without its timeout",
-			workflow: mutate(t, acceptedWorkflow, auditCosignVerify, strings.Replace(auditCosignVerify, "timeout 3m cosign verify", "cosign verify", 1)),
+			workflow: mutate(t, acceptedWorkflow, auditCosignVerify, strings.Replace(auditCosignVerify, "/usr/bin/gnutimeout 3m cosign verify", "cosign verify", 1)),
 			wantIn:   "runs cosign without its timeout",
 		},
 		{
 			name:     "row 8's image save without its timeout",
-			workflow: mutate(t, acceptedWorkflow, auditImageSave, strings.Replace(auditImageSave, "timeout 4m docker save", "docker save", 1)),
+			workflow: mutate(t, acceptedWorkflow, auditImageSave, strings.Replace(auditImageSave, "/usr/bin/gnutimeout 4m docker save", "docker save", 1)),
 			wantIn:   "docker save",
 		},
 		{
 			name:     "row 9's unzip without its timeout",
-			workflow: mutate(t, acceptedWorkflow, auditBinaryUnpackZip, strings.Replace(auditBinaryUnpackZip, "timeout 2m unzip", "unzip", 1)),
+			workflow: mutate(t, acceptedWorkflow, auditBinaryUnpackZip, strings.Replace(auditBinaryUnpackZip, "/usr/bin/gnutimeout 2m unzip", "unzip", 1)),
 			wantIn:   "unzip",
 		},
 		{
 			name:     "row 11's config read without its timeout",
-			workflow: mutate(t, acceptedWorkflow, auditRuntimeInspect, strings.Replace(auditRuntimeInspect, "timeout 1m docker image inspect", "docker image inspect", 1)),
+			workflow: mutate(t, acceptedWorkflow, auditRuntimeInspect, strings.Replace(auditRuntimeInspect, "/usr/bin/gnutimeout 1m docker image inspect", "docker image inspect", 1)),
 			wantIn:   "docker image inspect",
 		},
 		{
@@ -5495,12 +5495,12 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "row 9's tar without its timeout",
-			workflow: mutate(t, acceptedWorkflow, auditBinaryUnpack, strings.Replace(auditBinaryUnpack, "timeout 2m tar", "tar", 1)),
+			workflow: mutate(t, acceptedWorkflow, auditBinaryUnpack, strings.Replace(auditBinaryUnpack, "/usr/bin/gnutimeout 2m tar", "tar", 1)),
 			wantIn:   "runs tar without its timeout",
 		},
 		{
 			name:     "row 9's tar without its size cap",
-			workflow: mutate(t, acceptedWorkflow, auditBinaryUnpack, strings.Replace(auditBinaryUnpack, " | head -c 134217728", "", 1)),
+			workflow: mutate(t, acceptedWorkflow, auditBinaryUnpack, strings.Replace(auditBinaryUnpack, " | /usr/bin/gnuhead -c 134217728", "", 1)),
 			wantIn:   "head -c",
 		},
 		{
@@ -5510,7 +5510,7 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "row 11's docker export without its timeout",
-			workflow: mutate(t, acceptedWorkflow, auditRuntimeExport, strings.Replace(auditRuntimeExport, "timeout 4m docker export", "docker export", 1)),
+			workflow: mutate(t, acceptedWorkflow, auditRuntimeExport, strings.Replace(auditRuntimeExport, "/usr/bin/gnutimeout 4m docker export", "docker export", 1)),
 			wantIn:   "docker export",
 		},
 		{
@@ -5525,12 +5525,12 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "row 13's docker cp without its timeout",
-			workflow: mutate(t, acceptedWorkflow, auditHostileCopy, strings.Replace(auditHostileCopy, "timeout 1m docker cp", "docker cp", 1)),
+			workflow: mutate(t, acceptedWorkflow, auditHostileCopy, strings.Replace(auditHostileCopy, "/usr/bin/gnutimeout 1m docker cp", "docker cp", 1)),
 			wantIn:   "docker cp",
 		},
 		{
 			name:     "row 13's docker commit without its timeout",
-			workflow: mutate(t, acceptedWorkflow, auditHostileCommit, strings.Replace(auditHostileCommit, "timeout 1m docker commit", "docker commit", 1)),
+			workflow: mutate(t, acceptedWorkflow, auditHostileCommit, strings.Replace(auditHostileCommit, "/usr/bin/gnutimeout 1m docker commit", "docker commit", 1)),
 			wantIn:   "docker commit",
 		},
 		{
@@ -5936,7 +5936,7 @@ func TestAuditWorkflow(t *testing.T) {
 		{
 			name:     "row 7's cosign verify reading a refused signature as tool-failed",
 			workflow: mutate(t, acceptedWorkflow, auditSignatureFinding, auditSignatureFindingBefore),
-			wantIn:   `runs "timeout 3m cosign verify`,
+			wantIn:   `runs "/usr/bin/gnutimeout 3m cosign verify`,
 		},
 		{
 			name:     "row 9's binary-vulnerabilities loop without its budget",
@@ -5957,12 +5957,12 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "row 14's staging extraction without its timeout",
-			workflow: mutate(t, acceptedWorkflow, auditFuzzTree, strings.Replace(auditFuzzTree, "timeout 2m tar", "tar", 1)),
+			workflow: mutate(t, acceptedWorkflow, auditFuzzTree, strings.Replace(auditFuzzTree, "/usr/bin/gnutimeout 2m tar", "tar", 1)),
 			wantIn:   "runs tar without its timeout",
 		},
 		{
 			name:     "row 14's staging copy without its timeout",
-			workflow: mutate(t, acceptedWorkflow, auditFuzzStagingCopy, strings.Replace(auditFuzzStagingCopy, "timeout 2m docker cp", "docker cp", 1)),
+			workflow: mutate(t, acceptedWorkflow, auditFuzzStagingCopy, strings.Replace(auditFuzzStagingCopy, "/usr/bin/gnutimeout 2m docker cp", "docker cp", 1)),
 			wantIn:   "runs docker cp without its timeout",
 		},
 		{
@@ -6539,7 +6539,7 @@ func TestAuditWorkflow(t *testing.T) {
 		{
 			name: "row 14's target state inspect without its timeout",
 			workflow: mutate(t, acceptedWorkflow, auditFuzzStateInspect,
-				strings.Replace(auditFuzzStateInspect, "timeout 1m docker inspect", "docker inspect", 1)),
+				strings.Replace(auditFuzzStateInspect, "/usr/bin/gnutimeout 1m docker inspect", "docker inspect", 1)),
 			wantIn: "runs docker inspect without its timeout",
 		},
 		{
@@ -6767,8 +6767,10 @@ func TestAuditWorkflow(t *testing.T) {
 		{
 			name: "the checks job's Download the Go modules step copying a program into the pinned bin",
 			workflow: mutate(t, acceptedWorkflow, auditGoModulesRunHead,
-				auditGoModulesRunHead+"          cp /bin/true \"${RUNNER_TEMP}/bin/timeout\"\n"),
-			wantAll: []string{"PATH", "bin", "timeout", "writes timeout under the pinned bin"},
+				// docker, a command word the fuzz step still looks up through PATH: it runs GNU's timeout by
+				// its absolute path since issue #577, so a timeout planted there would stand in for nothing.
+				auditGoModulesRunHead+"          /usr/bin/gnucp /usr/bin/gnutrue \"${RUNNER_TEMP}/bin/docker\"\n"),
+			wantAll: []string{"PATH", "bin", "docker", "writes docker under the pinned bin"},
 		},
 		{
 			// The refusal comes from the alias assignment line, which names the
@@ -8260,7 +8262,7 @@ func TestAuditWorkflow(t *testing.T) {
 		auditWorkflowCase{
 			name:     "the hardening step with a removed line",
 			workflow: mutate(t, acceptedWorkflow, auditSudoRuleRemoval, ""),
-			wantAll:  []string{"drops its pinned script's line", "/usr/bin/sudo /usr/bin/rm -f /etc/sudoers.d/runner || rc=$?", hardeningStep},
+			wantAll:  []string{"drops its pinned script's line", "/usr/bin/sudo /usr/bin/gnurm -f /etc/sudoers.d/runner || rc=$?", hardeningStep},
 		},
 	)
 
@@ -9067,7 +9069,9 @@ func TestAuditWorkflowRefusesBackgroundLaunchesInTheModelJob(t *testing.T) {
 		{
 			name: "a launch in a step of another job",
 			old:  publishDecrypt,
-			new:  publishDecrypt + "          sleep 1 &\n",
+			// A GNU coreutil the publish job checks, by its path: the rule of issue #577 refuses a bare
+			// coreutil in every job, which is no part of what this case is about.
+			new: publishDecrypt + "          /usr/bin/gnuls &\n",
 		},
 	}
 
@@ -9334,10 +9338,10 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 		name  string
 		lines []string
 	}{
-		{name: "a coreutils loop over sudo", lines: []string{"for tool in sudo; do", `"/usr/bin/${tool}" /usr/bin/env id`, "done"}},
-		{name: "a coreutils loop over bash", lines: []string{"for tool in bash; do", `"/usr/bin/${tool}" -x`, "done"}},
-		{name: "the coreutils word outside its loop", lines: []string{`"/usr/bin/${tool}" --version`}},
-		{name: "the coreutils header with one extra name", lines: []string{"for tool in base64 cat cut head od sha256sum sort tail tr uniq wc bash; do"}},
+		{name: "a coreutils loop over sudo", lines: []string{"for tool in sudo; do", `/usr/bin/gnu${tool} /usr/bin/env id`, "done"}},
+		{name: "a coreutils loop over bash", lines: []string{"for tool in bash; do", `/usr/bin/gnu${tool} -x`, "done"}},
+		{name: "the coreutils word outside its loop", lines: []string{`/usr/bin/gnu${tool} --version`}},
+		{name: "the coreutils header with one extra name", lines: []string{"for tool in base64 cat chmod chown cp cut head id install ls mkdir od readlink rm sha256sum sort stat tail timeout tr true uniq wc bash; do"}},
 	}
 
 	for _, tc := range refusedCoreutils {
@@ -9351,12 +9355,18 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 		})
 	}
 
-	const shippedCoreutilsLoop = "          for tool in base64 cat cut head od sha256sum sort tail tr uniq wc; do\n" +
-		"            version=\"$(\"/usr/bin/${tool}\" --version)\"\n" +
+	const shippedCoreutilsLoop = "          for tool in base64 cat chmod chown cp cut head id install ls mkdir od readlink rm sha256sum sort stat tail timeout tr true uniq wc; do\n" +
+		"            /usr/bin/dpkg-query -S \"/usr/bin/gnu${tool}\" | /usr/bin/grep -qx \"gnu-coreutils: /usr/bin/gnu${tool}\"\n" +
+		"            resolved=\"$(/usr/bin/gnureadlink -f \"/usr/bin/gnu${tool}\")\"\n" +
+		"            if [ \"${resolved}\" != \"/usr/bin/gnu${tool}\" ]; then\n" +
+		"              echo \"::error title=Audit model::/usr/bin/gnu${tool} is not its own path: see runbook step 11\"\n" +
+		"              exit 1\n" +
+		"            fi\n" +
+		"            version=\"$(/usr/bin/gnu${tool} --version)\"\n" +
 		"            case \"${version%%$'\\n'*}\" in\n" +
 		"              *\"(GNU coreutils)\"*) ;;\n" +
 		"              *)\n" +
-		"                echo \"::error title=Audit model::/usr/bin/${tool} is not GNU coreutils' (ADR 0040, round J): see runbook step 11\"\n" +
+		"                echo \"::error title=Audit model::/usr/bin/gnu${tool} is not GNU coreutils' (ADR 0040): see runbook step 11\"\n" +
 		"                exit 1\n" +
 		"                ;;\n" +
 		"            esac\n" +
@@ -9371,14 +9381,14 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 			name: "the shipped coreutils loop over sh with a -c body",
 			old:  shippedCoreutilsLoop,
 			new: "          for tool in sh; do\n" +
-				"            \"/usr/bin/${tool}\" -c 'at now'\n" +
+				"            /usr/bin/gnu${tool} -c 'at now'\n" +
 				"          done\n",
 		},
 		{
 			name: "the shipped coreutils loop with a -c body",
 			old:  shippedCoreutilsLoop,
-			new: "          for tool in base64 cat cut head od sha256sum sort tail tr uniq wc; do\n" +
-				"            \"/usr/bin/${tool}\" -c x\n" +
+			new: "          for tool in base64 cat chmod chown cp cut head id install ls mkdir od readlink rm sha256sum sort stat tail timeout tr true uniq wc; do\n" +
+				"            /usr/bin/gnu${tool} -c x\n" +
 				"          done\n",
 		},
 	}
@@ -9417,21 +9427,21 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 		{
 			name: "BUBBLEWRAP_VERSION with a command separator",
 			doc: mutate(t, acceptedWorkflow,
-				"          BUBBLEWRAP_VERSION: 0.9.0-1ubuntu0.3\n",
+				"          BUBBLEWRAP_VERSION: 0.11.1-1ubuntu0.3\n",
 				"          BUBBLEWRAP_VERSION: 0.9.0-2; sh\n"),
 			want: []string{"in its env:", "BUBBLEWRAP_VERSION"},
 		},
 		{
 			name: "BUBBLEWRAP_VERSION with a command substitution",
 			doc: mutate(t, acceptedWorkflow,
-				"          BUBBLEWRAP_VERSION: 0.9.0-1ubuntu0.3\n",
+				"          BUBBLEWRAP_VERSION: 0.11.1-1ubuntu0.3\n",
 				"          BUBBLEWRAP_VERSION: $(sh)\n"),
 			want: []string{"in its env:", "BUBBLEWRAP_VERSION"},
 		},
 		{
 			name: "BUBBLEWRAP_DEB_SHA256 with a non-hex value",
 			doc: mutate(t, acceptedWorkflow,
-				"          BUBBLEWRAP_DEB_SHA256: \"2461f1beee9cb04c8942739fe1a2b37e7b7c2a3d518f0779dc75f9245baa3094\"\n",
+				"          BUBBLEWRAP_DEB_SHA256: \"d3a6c1b6b0e0474eaed6dbd055c0d601fd875af153976a0dc4aae75f4ea10868\"\n",
 				"          BUBBLEWRAP_DEB_SHA256: \"not-hex\"\n"),
 			want: []string{"in its env:", "BUBBLEWRAP_DEB_SHA256"},
 		},
@@ -9487,13 +9497,13 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 		{
 			name: "BUBBLEWRAP_VERSION with a plain bump",
 			doc: mutate(t, acceptedWorkflow,
-				"          BUBBLEWRAP_VERSION: 0.9.0-1ubuntu0.3\n",
+				"          BUBBLEWRAP_VERSION: 0.11.1-1ubuntu0.3\n",
 				"          BUBBLEWRAP_VERSION: 0.9.0-2\n"),
 		},
 		{
 			name: "BUBBLEWRAP_DEB_SHA256 with another 64-hex value",
 			doc: mutate(t, acceptedWorkflow,
-				"          BUBBLEWRAP_DEB_SHA256: \"2461f1beee9cb04c8942739fe1a2b37e7b7c2a3d518f0779dc75f9245baa3094\"\n",
+				"          BUBBLEWRAP_DEB_SHA256: \"d3a6c1b6b0e0474eaed6dbd055c0d601fd875af153976a0dc4aae75f4ea10868\"\n",
 				"          BUBBLEWRAP_DEB_SHA256: \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"),
 		},
 	}
@@ -9512,7 +9522,7 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 	}{
 		{name: "a guarded curl download", lines: []string{
 			`curl -fsSLo "${RUNNER_TEMP}/bubblewrap.deb" "https://archive.ubuntu.com/ubuntu/pool/main/b/bubblewrap/bubblewrap_${BUBBLEWRAP_VERSION}_amd64.deb"`,
-			`if ! echo "${BUBBLEWRAP_DEB_SHA256}  ${RUNNER_TEMP}/bubblewrap.deb" | sha256sum --check --strict -; then`,
+			`if ! echo "${BUBBLEWRAP_DEB_SHA256}  ${RUNNER_TEMP}/bubblewrap.deb" | /usr/bin/gnusha256sum --check --strict -; then`,
 			`  echo "::error title=Audit model::bubblewrap's checksum differs from its pin: see runbook step 11"`,
 			`  exit 1`,
 			`fi`,
@@ -9521,7 +9531,7 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 		{name: "curl with -fo taking the next argument as its value", lines: []string{`o=file; curl -fo "${o}" "https://example.com/x"`}},
 		{name: "curl with --output taking the next argument as its value", lines: []string{`o=file; curl --output "${o}" "https://example.com/x"`}},
 		{name: "a jq read", lines: []string{`id="$(jq -er '.[] | select(.name == "checks-result") | .id' "${artifact}")"`}},
-		{name: "mkdir -p", lines: []string{`mkdir -p "${RUNNER_TEMP}/downloads"`}},
+		{name: "mkdir -p", lines: []string{`/usr/bin/gnumkdir -p "${RUNNER_TEMP}/downloads"`}},
 		{name: "echo", lines: []string{`echo "finished"`}},
 		{name: "printf", lines: []string{`printf 'version=%s\n' "${version#version: }"`}},
 		{name: "a test command", lines: []string{`[ -z "${version}" ] || [ -z "${integrity}" ]`}},
@@ -9837,8 +9847,8 @@ func TestAuditWorkflowPinsTheRemainingModelJobSteps(t *testing.T) {
 		dpkgLine      = "          /usr/bin/sudo /usr/bin/dpkg -i \"${dl}/bubblewrap.deb\" \"${dl}/socat.deb\"\n"
 		testToolsLine = "          test -x /usr/bin/bwrap && test -x /usr/bin/socat\n"
 		apparmorLine  = "          /usr/bin/sudo /usr/sbin/apparmor_parser -r .github/security-audit/bwrap.apparmor\n"
-		coreutilsLoop = "          for tool in base64 cat cut head od sha256sum sort tail tr uniq wc; do\n"
-		checkoutChmod = "          /usr/bin/chmod -R a-w /srv/audit/checkout\n"
+		coreutilsLoop = "          for tool in base64 cat chmod chown cp cut head id install ls mkdir od readlink rm sha256sum sort stat tail timeout tr true uniq wc; do\n"
+		checkoutChmod = "          /usr/bin/gnuchmod -R a-w /srv/audit/checkout\n"
 	)
 
 	tests := []struct {
@@ -9934,7 +9944,7 @@ func TestAuditWorkflowPinsTheRemainingModelJobSteps(t *testing.T) {
 		{
 			name: "the coreutils step looping over bash too",
 			doc: mutate(t, acceptedWorkflow, coreutilsLoop,
-				"          for tool in base64 cat cut head od sha256sum sort tail tr uniq wc bash; do\n"),
+				"          for tool in base64 cat chmod chown cp cut head id install ls mkdir od readlink rm sha256sum sort stat tail timeout tr true uniq wc bash; do\n"),
 			want: []string{addedLine, stepLabel(coreutilsStep)},
 		},
 		{
@@ -9979,7 +9989,7 @@ func TestAuditWorkflowPinsTheRemainingModelJobSteps(t *testing.T) {
 		{
 			name: "the checkout step leaving the checkout readable",
 			doc: mutate(t, acceptedWorkflow, checkoutChmod,
-				"          /usr/bin/chmod -R a-w,a+r /srv/audit/checkout\n"),
+				"          /usr/bin/gnuchmod -R a-w,a+r /srv/audit/checkout\n"),
 			want: []string{addedLine, stepLabel(copyStep)},
 		},
 	}
@@ -11885,8 +11895,8 @@ func TestAuditWorkflowRefusesAnActionAfterTheModelStep(t *testing.T) {
 		t.Parallel()
 
 		doc := mutate(t, acceptedWorkflow,
-			"          /usr/bin/sudo /usr/bin/install -o root -g root -m 0444 \"${manifest}\" /srv/audit/actions.sha256\n",
-			"          /usr/bin/sudo /usr/bin/install -o root -g root -m 0444 \"${manifest}\" \"${RUNNER_TEMP}/actions.sha256\"\n")
+			"          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0444 \"${manifest}\" /srv/audit/actions.sha256\n",
+			"          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0444 \"${manifest}\" \"${RUNNER_TEMP}/actions.sha256\"\n")
 
 		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"/srv/audit/actions.sha256"},
 			"the manifest installed in the runner user's $RUNNER_TEMP, where the session can rewrite it")
@@ -11896,8 +11906,8 @@ func TestAuditWorkflowRefusesAnActionAfterTheModelStep(t *testing.T) {
 		t.Parallel()
 
 		doc := mutate(t, acceptedWorkflow,
-			"          /usr/bin/sudo /usr/bin/install -o root -g root -m 0444 \"${manifest}\" /srv/audit/actions.sha256\n",
-			"          /usr/bin/sudo /usr/bin/install -o \"$(/usr/bin/id -u)\" -g \"$(/usr/bin/id -g)\" -m 0644 \"${manifest}\" /srv/audit/actions.sha256\n")
+			"          /usr/bin/sudo /usr/bin/gnuinstall -o root -g root -m 0444 \"${manifest}\" /srv/audit/actions.sha256\n",
+			"          /usr/bin/sudo /usr/bin/gnuinstall -o \"$(/usr/bin/gnuid -u)\" -g \"$(/usr/bin/gnuid -g)\" -m 0644 \"${manifest}\" /srv/audit/actions.sha256\n")
 
 		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"0444"},
 			"the manifest installed writable by the runner's user, whom the model session runs as")
@@ -11921,9 +11931,9 @@ func TestAuditWorkflowRefusesAnActionAfterTheModelStep(t *testing.T) {
 		// root-only /usr/bin off the check itself, so the timeout's own spelling (issue #847's round 4) is no
 		// part of what the case rewrites.
 		doc := auditLineRewritten(t, acceptedWorkflow, "--strict /srv/audit/actions.sha256",
-			func(line string) string { return strings.Replace(line, "/usr/bin/sha256sum", "sha256sum", 1) })
+			func(line string) string { return strings.Replace(line, "/usr/bin/gnusha256sum", "sha256sum", 1) })
 
-		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"/usr/bin/sha256sum"},
+		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"/usr/bin/gnusha256sum"},
 			"the verify step's sha256sum by the bare word the shell resolves through PATH")
 	})
 
@@ -11931,8 +11941,8 @@ func TestAuditWorkflowRefusesAnActionAfterTheModelStep(t *testing.T) {
 		t.Parallel()
 
 		doc := mutate(t, acceptedWorkflow,
-			"/usr/bin/sha256sum --check --strict /srv/audit/actions.sha256",
-			"/usr/bin/sha256sum --check /srv/audit/actions.sha256")
+			"/usr/bin/gnusha256sum --check --strict /srv/audit/actions.sha256",
+			"/usr/bin/gnusha256sum --check /srv/audit/actions.sha256")
 
 		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"--strict"},
 			"the verify step's check without --strict, which passes on a manifest line it cannot read")
@@ -13467,6 +13477,7 @@ func auditWithoutStderrRedirect(line string) string {
 // timeout 60, which the accepted shape still writes while the bound is missing (issue #847's review findings).
 func auditWithoutTimeout60(line string) string {
 	for _, bounded := range []string{
+		"/usr/bin/gnutimeout --kill-after=5 60 ",
 		"/usr/bin/timeout --kill-after=5 60 ",
 		"timeout --kill-after=5 60 ",
 		"timeout 60s ",
@@ -13485,7 +13496,7 @@ func auditWithoutTimeout60(line string) string {
 // session could have put ahead of the root-only /usr/bin one. A line the accepted shape still writes as the
 // bare word comes back unchanged, so the case holds the accepted shape itself (issue #847, round 4).
 func auditTimeoutThroughPath(line string) string {
-	return strings.Replace(line, "/usr/bin/timeout --kill-after=5 60 ", "timeout --kill-after=5 60 ", 1)
+	return strings.Replace(line, "/usr/bin/gnutimeout --kill-after=5 60 ", "timeout --kill-after=5 60 ", 1)
 }
 
 // auditWithoutKillAfter returns line with the --kill-after=5 the verify step's timeout carries taken out: the

@@ -34,7 +34,7 @@ const (
 	auditRecordFuzzLimits    = "fuzzing: the fuzz step did not finish (it failed, ran past its 45 minutes or was skipped after an earlier step failed); a target with an .exit file under fuzzing/targets ran, and its crash inputs count"
 	auditRecordFuzzScript    = `set -euo pipefail
 results="${RUNNER_TEMP}/results"
-mkdir -p "${results}"
+/usr/bin/gnumkdir -p "${results}"
 if grep -q '^fuzzing ' "${results}/not-run.txt" 2> /dev/null; then
   echo "finished"
   exit 0
@@ -931,7 +931,7 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 			t.Fatalf("the %q step holds no `t0=\"${SECONDS}\"` beside its target's docker start, want the start's clock read just before the start so a timeout's SIGKILL (rc 137 past the elapsed time) is told from an OOM kill (issue #1016)", auditFuzzStepName)
 		}
 
-		wantStart := `timeout -s KILL "$((secs + 120))s" docker start --attach "${cid}"`
+		wantStart := `/usr/bin/gnutimeout -s KILL "$((secs + 120))s" docker start --attach "${cid}"`
 		if t0At+1 >= len(trimmed) || !strings.HasPrefix(trimmed[t0At+1], wantStart) {
 			next := "the step's end"
 			if t0At+1 < len(trimmed) {
@@ -952,7 +952,7 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 		}
 
 		wantBranch := "  if [ \"${oom}\" != \"true\" ] && { [ \"${rc}\" -eq 124 ] || { [ \"${started}\" != \"\" ] && [ \"${started}\" != \"0001-01-01T00:00:00Z\" ] && [ \"${rc}\" -eq 137 ] && [ \"${elapsed}\" -ge \"$((secs + 120))\" ]; }; }; then\n" +
-			"    timeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
+			"    /usr/bin/gnutimeout 1m docker kill \"${cid}\" > /dev/null 2>&1 || true\n" +
 			"    echo \"fuzzing: ${pkg} ${name} timed out after its ${secs} seconds of fuzzing and 120 more\" >> \"${results}/limits.txt\"\n" +
 			"  fi\n"
 		if !strings.Contains(script, wantBranch) {
@@ -963,7 +963,7 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 	t.Run("the start reads the container's state and records a target that never started", func(t *testing.T) {
 		t.Parallel()
 
-		wantInspect := `timeout 1m docker inspect --format '{{.State.StartedAt}} {{.State.OOMKilled}}' "${cid}" > "${out}/targets/${n}-${name}.state" 2>/dev/null || true`
+		wantInspect := `/usr/bin/gnutimeout 1m docker inspect --format '{{.State.StartedAt}} {{.State.OOMKilled}}' "${cid}" > "${out}/targets/${n}-${name}.state" 2>/dev/null || true`
 		if !slices.Contains(trimmed, wantInspect) {
 			t.Errorf("the %q step holds no state read %q, want the bounded docker inspect that writes each target's StartedAt and OOMKilled to its .state file (issue #1016)", auditFuzzStepName, wantInspect)
 		}
@@ -1017,12 +1017,14 @@ func TestAuditWorkflowPinsTheSharedFuzzBudget(t *testing.T) {
 		if elapsedAt < 0 {
 			t.Fatalf("the %q step holds no elapsed line %q, want the elapsed time read once right after the start (issue #1016)", auditFuzzStepName, "elapsed=$((SECONDS - t0))")
 		}
-		rmAt := slices.Index(trimmedCode, `timeout 1m docker rm -f "${cid}" > /dev/null || true`)
+		rmAt := slices.Index(trimmedCode, `/usr/bin/gnutimeout 1m docker rm -f "${cid}" > /dev/null || true`)
 		if rmAt <= elapsedAt {
 			t.Fatalf("the %q step holds no start outcome between its elapsed time and its docker rm, want the state read, never-started, unreadable-state, OOM and timeout records between them (issue #1016)", auditFuzzStepName)
 		}
 
-		block := strings.Join(code[elapsedAt:rmAt], "\n")
+		// The step runs GNU's timeout by its absolute path (issue #577), which bash never looks up as a
+		// function: the stand-in below takes the bare name, so the block calls it by that name.
+		block := strings.ReplaceAll(strings.Join(code[elapsedAt:rmAt], "\n"), "/usr/bin/gnutimeout ", "timeout ")
 		bash := auditBash(t)
 
 		for _, tc := range []struct {
@@ -1304,7 +1306,10 @@ timeout() {
   return 0
 }
 %s
-`, strconv.Quote(results), strconv.Quote(out), strings.Join(code[start:end], "\n"))
+`, strconv.Quote(results), strconv.Quote(out),
+			// GNU's timeout by its absolute path (issue #577) is never looked up as a function: the stand-in
+			// above takes the bare name, so the loop calls it by that name.
+			strings.ReplaceAll(strings.Join(code[start:end], "\n"), "/usr/bin/gnutimeout ", "timeout "))
 
 		var stdout, stderr bytes.Buffer
 
@@ -1336,7 +1341,7 @@ timeout() {
 		t.Parallel()
 
 		for _, want := range []string{
-			`cid="$(timeout 2m docker create --read-only --network none --cap-drop ALL --security-opt no-new-privileges --memory 10g --pids-limit 512 --user 65534:65534 \`,
+			`cid="$(/usr/bin/gnutimeout 2m docker create --read-only --network none --cap-drop ALL --security-opt no-new-privileges --memory 10g --pids-limit 512 --user 65534:65534 \`,
 			`--tmpfs /scratch:rw,exec,nosuid,size=4g,mode=1777 \`,
 			`--env GOFLAGS --env GOPROXY --env GOTOOLCHAIN=local --env GOMODCACHE=/modcache --env GOCACHE=/scratch/go-build \`,
 		} {

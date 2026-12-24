@@ -165,7 +165,7 @@ var auditFragmentLineShapes = []auditFragmentLineShape{
 	},
 	{
 		name:    "the check that the read gave one line",
-		pattern: regexp.MustCompile(`^if \[ "\$\(printf '%s\\n' "\$\{[A-Za-z_][A-Za-z0-9_]*\}" \| wc -l\)" -ne 1 \]; then$`),
+		pattern: regexp.MustCompile(`^if \[ "\$\(printf '%s\\n' "\$\{[A-Za-z_][A-Za-z0-9_]*\}" \| /usr/bin/gnuwc -l\)" -ne 1 \]; then$`),
 	},
 	{
 		name:    "the check that the read gave a Go version",
@@ -259,7 +259,7 @@ var auditModulesLineShapes = []auditFragmentLineShape{
 	},
 	{
 		name:    "the timed read of govulncheck's version",
-		pattern: regexp.MustCompile(`^timeout 1m govulncheck -version > "\$\{RUNNER_TEMP\}/govulncheck-version\.txt" 2>&1 \|\| rc=\$\?$`),
+		pattern: regexp.MustCompile(`^/usr/bin/gnutimeout 1m govulncheck -version > "\$\{RUNNER_TEMP\}/govulncheck-version\.txt" 2>&1 \|\| rc=\$\?$`),
 	},
 	{
 		name:    "the check that govulncheck -version names go.mod's Go",
@@ -275,11 +275,11 @@ var auditModulesLineShapes = []auditFragmentLineShape{
 	},
 	{
 		name:    "the results directory the self-test writes its stderr to",
-		pattern: regexp.MustCompile(`^mkdir -p "\$\{RUNNER_TEMP\}/results/govulncheck"$`),
+		pattern: regexp.MustCompile(`^/usr/bin/gnumkdir -p "\$\{RUNNER_TEMP\}/results/govulncheck"$`),
 	},
 	{
 		name:    "the self-test of the source scan",
-		pattern: regexp.MustCompile(`^GOFLAGS=-mod=readonly GOPROXY=off timeout 8m govulncheck -format json \./\.\.\. > /dev/null 2> "\$\{RUNNER_TEMP\}/results/govulncheck/selftest\.stderr" \|\| rc=\$\?$`),
+		pattern: regexp.MustCompile(`^GOFLAGS=-mod=readonly GOPROXY=off /usr/bin/gnutimeout 8m govulncheck -format json \./\.\.\. > /dev/null 2> "\$\{RUNNER_TEMP\}/results/govulncheck/selftest\.stderr" \|\| rc=\$\?$`),
 	},
 	{
 		name:    "the check that the self-test loaded the checkout's packages",
@@ -287,7 +287,7 @@ var auditModulesLineShapes = []auditFragmentLineShape{
 	},
 	{
 		name:    "the read of go.mod's language version",
-		pattern: regexp.MustCompile(`^gomod_minor="\$\(printf '%s\\n' "\$\{gomod_go\}" \| cut -d\. -f1,2\)"$`),
+		pattern: regexp.MustCompile(`^gomod_minor="\$\(printf '%s\\n' "\$\{gomod_go\}" \| /usr/bin/gnucut -d\. -f1,2\)"$`),
 	},
 	{
 		name:    "the GO111MODULE=off release-tags probe",
