@@ -128,6 +128,11 @@ type auditRunnerTree struct {
 	// than the frame above it: the case about a step no Runner.Worker runs under puts its shell below them
 	// (issue #853's review finding A).
 	frames string
+	// workerFrame is the script the innermost frame of the chain above a Runner.Worker runs to spawn that
+	// Runner.Worker, which then runs the step's shell as its child: every step runAs starts is below the
+	// frames, so a walk that climbs past a worker whose path it does not match ends inside them and never
+	// reaches the process that runs the test, which in CI holds the job's own Runner.Worker (issue #1097).
+	workerFrame string
 }
 
 // TestAuditRecordAndVerifyStepsHoldTheRunnerRelease pins the record and then the verify step over the tree
@@ -3210,6 +3215,11 @@ func newAuditRunnerTree(t *testing.T) *auditRunnerTree {
 	tree.frames = filepath.Join(tree.scripts, "frame.sh")
 	auditStepFile(t, tree.frames, "/usr/bin/bash \"$@\"; s=$?; exit \"$s\"\n")
 
+	// The innermost frame runs the worker as its child, which runs the step's shell as its child, so the
+	// step shell's parent is the worker and the worker's ancestors are the frames (issue #1097).
+	tree.workerFrame = filepath.Join(tree.scripts, "worker-frame.sh")
+	auditStepFile(t, tree.workerFrame, `"$1" -c '/usr/bin/bash "$1"; s=$?; exit "$s"' step "$2"; s=$?; exit "$s"`+"\n")
+
 	auditStepFile(t, filepath.Join(tree.runner, "bin", "Runner.Listener"), "runner listener\n")
 
 	// The tools the two steps run: the shell the tree's Runner.Worker is a copy of, the process ancestry the
@@ -3424,14 +3434,18 @@ func (tree *auditRunnerTree) runWithin(t *testing.T, code []string, limit time.D
 }
 
 // runAs runs the step under the Runner.Worker at worker, which a case that moves the worker runs the step
-// under where it stands (issue #853).
+// under where it stands (issue #853). The worker itself runs below ancestryFrames nested live frames of the
+// shell, so a walk that climbs past a worker path it does not match ends inside the frames and never reaches
+// the process that runs the test, which in CI holds the job's own Runner.Worker (issue #1097).
 func (tree *auditRunnerTree) runAs(t *testing.T, worker string, code []string, limit time.Duration) (string, error) {
 	t.Helper()
 
 	tree.requireWorkerAncestry(t, worker)
 
+	frames := tree.ancestryFrames(t)
+
 	return tree.runShell(t, func(script string) []string {
-		return []string{worker, "-c", `/usr/bin/bash "$1"; s=$?; exit "$s"`, "step", script}
+		return tree.framedWorkerArgv(worker, script, frames)
 	}, code, limit)
 }
 
@@ -3712,6 +3726,21 @@ func auditStepFramedArgv(frames, script string, depth int) []string {
 	return append(argv, script)
 }
 
+// framedWorkerArgv returns the command line that runs the step's script below depth live frames of the shell
+// and below the Runner.Worker at worker: the innermost frame spawns the worker, which spawns the step's shell,
+// so the step shell's parent is the worker and the walk up its ancestors climbs the worker, the worker's
+// frame, and the frames above it, ending inside them (issue #1097).
+func (tree *auditRunnerTree) framedWorkerArgv(worker, script string, depth int) []string {
+	argv := make([]string, 0, depth+4)
+	argv = append(argv, "/usr/bin/bash")
+
+	for range depth {
+		argv = append(argv, tree.frames)
+	}
+
+	return append(argv, tree.workerFrame, worker, script)
+}
+
 // requireFramedAncestry fails unless the step's shell really runs below more live frames of the shell than
 // the walk climbs: the case pins the walk's own bound, so a frame bash exec-optimised away, or a shell that
 // runs a -c string in its own process, fails here rather than letting the walk climb out of the frames into
@@ -3825,21 +3854,35 @@ func (tree *auditRunnerTree) runShell(t *testing.T, argv func(script string) []s
 	return text, runErr
 }
 
-// requireWorkerAncestry fails unless the step's shell really runs under worker: the case holds the mechanism
-// the two steps bind the runner root through, so a test whose worker is no ancestor fails here rather than
-// passing or refusing the step for another reason (issue #853). readlink of /proc/<pid>/exe gives the real
-// path, so the worker is compared by its own real path, which the tree's directories make its own.
+// requireWorkerAncestry fails unless the step's shell really runs under worker and below more live frames
+// of the shell than the steps' walk climbs: the case holds the mechanism the two steps bind the runner root
+// through, so a test whose worker is no ancestor, or whose ancestry ends inside fewer frames than the walk
+// climbs and so can reach the process that runs the test - in CI the job's own Runner.Worker - fails here
+// rather than passing or refusing the step for another reason (issue #853, issue #1097). readlink of
+// /proc/<pid>/exe gives the real path, so the worker and the frames are compared by their own real paths,
+// which the tree's directories make their own.
 func (tree *auditRunnerTree) requireWorkerAncestry(t *testing.T, worker string) {
 	t.Helper()
 
 	auditStepRequireTool(t, worker)
+	auditStepRequireTool(t, "/usr/bin/bash")
+
+	frames := tree.ancestryFrames(t)
+	wantAncestors := frames - 1
 
 	probe, err := os.CreateTemp(tree.scripts, "ancestry-*.sh")
 	if err != nil {
 		t.Fatalf("os.CreateTemp(%q) = %v, want a file the ancestry probe is written to (issue #853)", tree.scripts, err)
 	}
 
-	if _, err := probe.WriteString(`readlink "/proc/${PPID}/exe"` + "\n"); err != nil {
+	if _, err := probe.WriteString(
+		`pid="${PPID}"` + "\n" +
+			"for _ in " + auditStepCountWords(wantAncestors) + "; do\n" +
+			`  exe="$(readlink "/proc/${pid}/exe" 2>/dev/null)" || exe=""` + "\n" +
+			`  printf '%s\0' "${exe}"` + "\n" +
+			`  stat="$(cat "/proc/${pid}/stat" 2>/dev/null)" || break` + "\n" +
+			`  read -r _ pid _ <<< "${stat##*) }" || break` + "\n" +
+			"done\n"); err != nil {
 		t.Fatalf("write the ancestry probe: %v (issue #853)", err)
 	}
 
@@ -3850,7 +3893,9 @@ func (tree *auditRunnerTree) requireWorkerAncestry(t *testing.T, worker string) 
 	ctx, cancel := context.WithTimeout(t.Context(), auditStepPrompt)
 	defer cancel()
 
-	out, err := exec.CommandContext(ctx, worker, "-c", `/usr/bin/bash "$1"; s=$?; exit "$s"`, "step", probe.Name()).CombinedOutput()
+	argv := tree.framedWorkerArgv(worker, probe.Name(), frames)
+
+	out, err := exec.CommandContext(ctx, argv[0], argv[1:]...).CombinedOutput()
 	if err != nil {
 		t.Fatalf("run the step's shell under %q = %v, %q, want the Runner.Worker the step's shell runs under: the tree copies the shell to that path, so the ancestry the steps read is the test's own mechanism (issue #853)", worker, err, out)
 	}
@@ -3860,8 +3905,26 @@ func (tree *auditRunnerTree) requireWorkerAncestry(t *testing.T, worker string) 
 		t.Fatalf("filepath.EvalSymlinks(%q) = %v, want the worker's real path (issue #853)", worker, err)
 	}
 
-	if got := strings.TrimSpace(string(out)); got != want {
+	// The probe separates the exes with NUL bytes, which no path holds: a worker path may hold a newline,
+	// and splitting its exe on newlines would read its two halves as two ancestors (issue #1097).
+	lines := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+	if len(lines) < wantAncestors {
+		t.Fatalf("the step's shell reported %d ancestors (%q), want at least the %d the walk climbs: a step whose ancestry ends inside fewer of them lets the walk reach the process that runs the test, which in CI holds the job's own Runner.Worker (issue #1097)", len(lines), lines, wantAncestors)
+	}
+
+	if got := lines[0]; got != want {
 		t.Fatalf("the step's shell runs under %q, want the Runner.Worker %q: the case's worker must be the parent of the step's shell, or the step refuses a tree the test did not build (issue #853)", got, want)
+	}
+
+	shell, err := filepath.EvalSymlinks("/usr/bin/bash")
+	if err != nil {
+		t.Fatalf("filepath.EvalSymlinks(%q) = %v, want the shell the frames and the step's shell run (issue #1097)", "/usr/bin/bash", err)
+	}
+
+	for i, exe := range lines[1:wantAncestors] {
+		if exe != shell {
+			t.Fatalf("the step's ancestor %d above its Runner.Worker is %q, want the shell frame %q: bash exec-optimised a frame away or ran a -c string in its own process, so the walk can reach the process that runs the test, which in CI holds the job's own Runner.Worker (issue #1097)", i+2, exe, shell)
+		}
 	}
 }
 
