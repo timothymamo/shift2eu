@@ -463,9 +463,11 @@ func sudoAssignment(word string) sudoAssignKind {
 // (auditSudoOptions, auditXargsOptions), and an option's value whether it is
 // joined to it (-uroot, --user=root, -I{}) or the next word (-u root, --user
 // root, -I {}), past -- that ends them, and past sudo's VAR=value
-// assignments, quoted or not and before or after its --, after which sudo
-// reads no option; a word there that holds = but is no NAME=value
-// (FOO-1=x, /x=y, FOO+=bar, a[0]=x) is returned in refused; it reads past timeout's options,
+// assignments, quoted or not and before or after its --; after its -- or an
+// assignment a dash word (an option, or -- after an assignment) is returned
+// in refused, since sudo-rs's reading of it is unconfirmed, and so is a word
+// there that holds = but is no NAME=value (FOO-1=x, /x=y, FOO+=bar,
+// a[0]=x); it reads past timeout's options,
 // -s, -k, --signal and --kill-after with their values, and its duration. An
 // option of sudo or xargs it does not know is returned in refused, as the
 // wrapper's word and the option, since the word after it might be its value
@@ -557,8 +559,19 @@ func shellCommandWords(src string) (words, refused []string) {
 
 			continue
 		case afterSudoEndOfOptions:
-			// Past sudo's --, sudo still reads VAR=value assignments
-			// before the command.
+			// Past sudo's -- or an assignment, sudo still reads VAR=value
+			// assignments before the command. A dash word there fails
+			// closed: classic sudo's getopt + ends its options at the
+			// first word that is none, but whether sudo-rs, Ubuntu
+			// 26.04's sudo, reads such a word as an option or as the
+			// command is unconfirmed (issue #1096).
+			if strings.HasPrefix(auditQuoteRemover.Replace(w), "-") {
+				refused = append(refused, wrapperWord+" "+w)
+				atCmd, wrapper = false, plain
+
+				continue
+			}
+
 			if sudoWord(w) {
 				continue
 			}
@@ -567,10 +580,12 @@ func shellCommandWords(src string) (words, refused []string) {
 			if !strings.HasPrefix(opt, "-") {
 				// sudo VAR=value sets the command's environment: the
 				// command is the word after it. sudo's grammar is
-				// [options] [VAR=value ...] command: its options end at
-				// the first word that is no option, so past an
-				// assignment only assignments and the command follow,
-				// and a dash word there is the command (issue #1096).
+				// [options] [VAR=value ...] command. Classic sudo's
+				// options end at the first word that is no option, but
+				// sudo-rs's parsing past an assignment is unconfirmed,
+				// so past one only assignments and the command are read,
+				// and a dash word there, -- included, is refused
+				// (afterSudoEndOfOptions, issue #1096).
 				if wrapper == afterSudo && sudoWord(w) {
 					if wrapper == afterSudo {
 						wrapper = afterSudoEndOfOptions

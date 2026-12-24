@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -37,29 +38,57 @@ var actionlintIgnoreRules = []string{"cache-call-unrestricted", "cache-operation
 func actionlintDirectiveProblems(path string, src []byte) []string {
 	var problems []string
 
+	// blockIndent is the indent of the open block scalar's header, -1 when
+	// no block scalar is open.
+	blockIndent := -1
+
 	for i, line := range strings.Split(string(src), "\n") {
 		line = strings.TrimSuffix(line, "\r")
-		if why := checkActionlintDirectiveLine(line); why != "" {
+
+		indent := len(line) - len(strings.TrimLeft(line, " "))
+		blank := strings.TrimSpace(line) == ""
+
+		if blockIndent >= 0 && !blank && indent <= blockIndent {
+			blockIndent = -1
+		}
+
+		inBlock := blockIndent >= 0
+		if why := checkActionlintDirectiveLine(line, inBlock); why != "" {
 			problems = append(problems, fmt.Sprintf("%s:%d: %s", path, i+1, why))
+		}
+
+		if !inBlock && yamlBlockScalarHeader.MatchString(line) {
+			blockIndent = indent
 		}
 	}
 
 	return problems
 }
 
+// yamlBlockScalarHeader matches a line that opens a YAML block scalar: a
+// value of | or >, with optional chomping and indentation indicators (|-,
+// >+, |2), after a key's colon, a sequence's dash or alone, and an optional
+// comment after it.
+var yamlBlockScalarHeader = regexp.MustCompile(`(?:^[ \t]*|:[ \t]+|-[ \t]+)[|>][1-9+-]{0,2}[ \t]*(?:#.*)?$`)
+
 // checkActionlintDirectiveLine checks every comment of line that is a
-// directive. A # inside a quoted string starts no comment (issue #1096): a
+// directive. Only on a line of a YAML block scalar's body, a shell script,
+// does a # inside a quoted string start no comment (issue #1096): there a
 // single or double quote opens a string only where a word starts (the line's
 // start, a delimiter of startsComment or =), a double-quoted string skips
 // backslash escapes, and a string ends at its closing quote. A quote with no
 // closing quote on the line opens nothing, and once a comment has started its
 // quotes open nothing: both keep a directive after a stray quote checked, so
-// the scan still fails closed.
-func checkActionlintDirectiveLine(line string) string {
+// the scan still fails closed. Everywhere else, a plain or quoted YAML scalar
+// on one line, a # after whitespace starts a comment, quotes or not. A
+// comment whose first word only starts with actionlint:ignore (such as
+// actionlint:ignore" left by a closing quote) is refused as a malformed
+// directive.
+func checkActionlintDirectiveLine(line string, inBlock bool) string {
 	inComment := false
 
 	for i := 0; i < len(line); i++ {
-		if !inComment {
+		if inBlock && !inComment {
 			if end := quotedStringEnd(line, i); end > i {
 				i = end
 
@@ -78,8 +107,12 @@ func checkActionlintDirectiveLine(line string) string {
 		if at := strings.IndexAny(comment, " \t"); at >= 0 {
 			word, rest = comment[:at], comment[at+1:]
 		}
-		if word != "actionlint:ignore" && word != "actionlint:ignore-next-line" {
+		if !strings.HasPrefix(word, "actionlint:ignore") {
 			continue
+		}
+
+		if word != "actionlint:ignore" && word != "actionlint:ignore-next-line" {
+			return fmt.Sprintf("%q is no directive word, want \"# actionlint:ignore <rule> -- why\" or \"# actionlint:ignore-next-line <rule> -- why\"", word)
 		}
 
 		if why := checkActionlintDirective(word, strings.TrimSpace(rest)); why != "" {
