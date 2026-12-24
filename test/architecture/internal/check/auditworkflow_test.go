@@ -530,7 +530,7 @@ const (
 		"            [ -n \"${line}\" ] || continue\n" +
 		"            name=\"${line%% *}\"\n" +
 		"            case \"${name}\" in\n" +
-		"              bwrap|unpriv_bwrap|*//unpriv_bwrap|*//bwrap)\n" +
+		"              bwrap|unpriv_bwrap|*//unpriv_bwrap|*//bwrap|:*:bwrap|:*:unpriv_bwrap)\n" +
 		"                echo \"::error title=Audit model::the AppArmor profile ${name} is still loaded: see runbook step 10\"\n" +
 		"                exit 1\n" +
 		"                ;;\n" +
@@ -9330,6 +9330,7 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 		{name: "a required-value expansion of a lower-case name", lines: []string{`echo "${v?x}"`}},
 		{name: "a multi-line true array hiding an arithmetic command", lines: []string{`true='a[$(/usr/bin/true)]'`, `for ((true; true; true)); do`, `true`, `done`}},
 		{name: "an array subscript assignment with a command-name subscript", lines: []string{`arr[true]=x`}},
+		{name: "a standalone IFS= assignment", lines: []string{`IFS=`}},
 	}
 
 	for _, tc := range refused {
@@ -9365,7 +9366,7 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 	}
 
 	const shippedCoreutilsLoop = "          for tool in base64 cat chmod chown cp cut head id install ln ls mkdir od readlink rm sha256sum sort stat tail timeout tr true uniq wc; do\n" +
-		"            /usr/bin/dpkg-query -S \"/usr/bin/gnu${tool}\" | /usr/bin/grep -qx \"gnu-coreutils: /usr/bin/gnu${tool}\"\n" +
+		"            /usr/bin/dpkg-query -S \"/usr/bin/gnu${tool}\" | /usr/bin/grep -x \"gnu-coreutils: /usr/bin/gnu${tool}\" >/dev/null\n" +
 		"            resolved=\"$(/usr/bin/gnureadlink -f \"/usr/bin/gnu${tool}\")\"\n" +
 		"            if [ \"${resolved}\" != \"/usr/bin/gnu${tool}\" ]; then\n" +
 		"              echo \"::error title=Audit model::/usr/bin/gnu${tool} is not its own path: see runbook step 11\"\n" +
@@ -9565,6 +9566,7 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 		{name: "tar listing the checks' types", lines: []string{`tar -tvf "${RUNNER_TEMP}/checks.tar" > "${RUNNER_TEMP}/checks.types"`}},
 		{name: "tar listing the checks' names", lines: []string{`tar -tf "${RUNNER_TEMP}/checks.tar" > "${RUNNER_TEMP}/checks.names"`}},
 		{name: "gh api", lines: []string{`gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip" > "${RUNNER_TEMP}/checks-result.zip"`}},
+		{name: "a while IFS= read -r line loop", lines: []string{`while IFS= read -r line; do`, `echo "${line}"`, `done`}},
 	}
 
 	for _, tc := range acceptedLines {

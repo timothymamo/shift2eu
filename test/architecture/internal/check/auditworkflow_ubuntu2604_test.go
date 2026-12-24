@@ -182,6 +182,11 @@ func TestAuditWorkflowRequiresGNUCoreutilPathsAndLists(t *testing.T) {
 		{"sudo --user=runner mkdir x", "sudo --user=runner mkdir x", []string{"mkdir", "/usr/bin/gnu"}},
 		{"xargs -I {} mkdir {}", "xargs -I {} mkdir {}", []string{"mkdir", "/usr/bin/gnu"}},
 		{"xargs -n 1 mkdir", "xargs -n 1 mkdir", []string{"mkdir", "/usr/bin/gnu"}},
+		{"sudo FOO=bar mkdir x", "sudo FOO=bar mkdir x", []string{"mkdir", "/usr/bin/gnu"}},
+		{"sudo -uroot mkdir x", "sudo -uroot mkdir x", []string{"mkdir", "/usr/bin/gnu"}},
+		{"xargs -I{} mkdir {}", "xargs -I{} mkdir {}", []string{"mkdir", "/usr/bin/gnu"}},
+		{"sudo -Eu root mkdir x", "sudo -Eu root mkdir x", []string{"mkdir", "/usr/bin/gnu"}},
+		{"sudo -- mkdir x", "sudo -- mkdir x", []string{"mkdir", "/usr/bin/gnu"}},
 	} {
 		t.Run("command option value: "+tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -200,6 +205,8 @@ func TestAuditWorkflowRequiresGNUCoreutilPathsAndLists(t *testing.T) {
 	}{
 		{"an unrecognised sudo option", "sudo --frobnicate runner mkdir x", []string{"sudo", "--frobnicate"}},
 		{"an unrecognised xargs option", "xargs --frobnicate 1 mkdir", []string{"xargs", "--frobnicate"}},
+		{"sudo -h fails closed", "sudo -h mkdir x", []string{"sudo", "-h"}},
+		{"sudo --host=x fails closed", "sudo --host=x mkdir y", []string{"sudo", "--host=x"}},
 	} {
 		t.Run(tc.name+" fails closed", func(t *testing.T) {
 			t.Parallel()
@@ -331,9 +338,15 @@ func TestAuditWorkflowPinsTheGNUCoreutilsCheckInEveryJob(t *testing.T) {
 	}{
 		{
 			name: "the dpkg-query ownership check dropped",
-			old:  "            /usr/bin/dpkg-query -S \"/usr/bin/gnu${tool}\" | /usr/bin/grep -qx \"gnu-coreutils: /usr/bin/gnu${tool}\"\n",
+			old:  "            /usr/bin/dpkg-query -S \"/usr/bin/gnu${tool}\" | /usr/bin/grep -x \"gnu-coreutils: /usr/bin/gnu${tool}\" >/dev/null\n",
 			new:  "",
 			want: []string{"Check the GNU coreutils", "dpkg-query"},
+		},
+		{
+			name: "the dpkg-query ownership check with grep -qx",
+			old:  "            /usr/bin/dpkg-query -S \"/usr/bin/gnu${tool}\" | /usr/bin/grep -x \"gnu-coreutils: /usr/bin/gnu${tool}\" >/dev/null\n",
+			new:  "            /usr/bin/dpkg-query -S \"/usr/bin/gnu${tool}\" | /usr/bin/grep -qx \"gnu-coreutils: /usr/bin/gnu${tool}\"\n",
+			want: []string{"Check the GNU coreutils", "grep -x", ">/dev/null"},
 		},
 		{
 			name: "the gnureadlink -f path check dropped",
@@ -479,7 +492,7 @@ func TestAuditWorkflowPinsTheBwrapAppArmorRemovalAndGuard(t *testing.T) {
 		guardReadSudo   = "/usr/bin/sudo /usr/bin/gnucat /sys/kernel/security/apparmor/profiles"
 		guardReadNoSudo = "/usr/bin/gnucat /sys/kernel/security/apparmor/profiles"
 		guardName       = "            if [ \"${name}\" = \"shift2eu-audit-bwrap\" ]; then\n"
-		guardRefuse     = "              bwrap|unpriv_bwrap|*//unpriv_bwrap|*//bwrap)\n"
+		guardRefuse     = "              bwrap|unpriv_bwrap|*//unpriv_bwrap|*//bwrap|:*:bwrap|:*:unpriv_bwrap)\n"
 		guardLabelBlock = "          label=\"$(/usr/bin/bwrap --unshare-all --die-with-parent --ro-bind / / /usr/bin/gnucat /proc/self/attr/apparmor/current)\"\n" +
 			"          if [ \"${label}\" != \"shift2eu-audit-bwrap (unconfined)\" ]; then\n" +
 			"            echo \"::error title=Audit model::bubblewrap runs under AppArmor label ${label}, want shift2eu-audit-bwrap (unconfined): see runbook step 10\"\n" +
@@ -637,6 +650,12 @@ func TestAuditWorkflowPinsTheBwrapAppArmorRemovalAndGuard(t *testing.T) {
 				old:  guardRefuse,
 				new:  "              bwrap|unpriv_bwrap)\n",
 				want: []string{"//unpriv_bwrap"},
+			},
+			{
+				name: "apparmor sub-namespace refusal missing",
+				old:  guardRefuse,
+				new:  "              bwrap|unpriv_bwrap|*//unpriv_bwrap|*//bwrap)\n",
+				want: []string{":*:bwrap", ":*:unpriv_bwrap"},
 			},
 			{
 				name: "behavioural bwrap check missing",

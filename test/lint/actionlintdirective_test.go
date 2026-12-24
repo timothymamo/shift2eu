@@ -116,9 +116,10 @@ func TestActionlintDirectiveChecker(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name string
-		src  string
-		want bool // the line is refused
+		name    string
+		src     string
+		want    bool // the line is refused
+		wantMsg string
 	}{
 		{
 			name: "trailing ignore with a rule and a reason",
@@ -158,6 +159,12 @@ func TestActionlintDirectiveChecker(t *testing.T) {
 			name: "ignore with a reason and no rule",
 			src:  "# actionlint:ignore -- reviewed exception\n",
 			want: true,
+		},
+		{
+			name:    "ignore with a leading double dash and no rule names no rule",
+			src:     "# actionlint:ignore -- reason\n",
+			want:    true,
+			wantMsg: "names no rule",
 		},
 		{
 			name: "ignore with an empty reason",
@@ -230,6 +237,9 @@ func TestActionlintDirectiveChecker(t *testing.T) {
 			got := actionlintDirectiveProblems("x.yml", []byte(tc.src))
 			if tc.want && len(got) == 0 {
 				t.Errorf("actionlintDirectiveProblems(%q) = nil, want a refusal: %s is a directive without a rule or a reason (issue #576)", tc.src, tc.name)
+			}
+			if tc.wantMsg != "" && !strings.Contains(strings.Join(got, "\n"), tc.wantMsg) {
+				t.Errorf("actionlintDirectiveProblems(%q) = %q, want a refusal naming %q", tc.src, got, tc.wantMsg)
 			}
 			if !tc.want && len(got) != 0 {
 				t.Errorf("actionlintDirectiveProblems(%q) = %q, want nil", tc.src, got)
