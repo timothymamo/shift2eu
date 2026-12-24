@@ -230,6 +230,19 @@ func TestActionlintDirectiveChecker(t *testing.T) {
 			src:  "cache-mode: write # actionlint:ignore\tcache-write-untrusted\n",
 			want: true,
 		},
+		{
+			name: "a hash inside a double-quoted string is no comment",
+			src:  "run: echo \"see # actionlint:ignore -- reviewed exception\"\n",
+		},
+		{
+			name: "a hash inside a single-quoted string is no comment",
+			src:  "run: echo 'see # actionlint:ignore -- reviewed exception'\n",
+		},
+		{
+			name: "a real directive after a quoted hash is still checked",
+			src:  "run: echo \"a # b\" # actionlint:ignore\n",
+			want: true,
+		},
 	}
 
 	for _, tc := range tests {

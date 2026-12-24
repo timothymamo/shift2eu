@@ -6782,6 +6782,15 @@ func TestAuditWorkflow(t *testing.T) {
 			wantAll: []string{"PATH", "bin", "docker", "writes docker under the pinned bin"},
 		},
 		{
+			// The fuzz step runs /usr/bin/gnutimeout by its absolute path, so a timeout
+			// here stands in for nothing; it is still refused because the pinned bin
+			// admits only its pinned lines (issue #1096).
+			name: "the checks job's Download the Go modules step copying a timeout into the pinned bin",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesRunHead,
+				auditGoModulesRunHead+"          /usr/bin/gnucp /usr/bin/gnutrue \"${RUNNER_TEMP}/bin/timeout\"\n"),
+			wantAll: []string{"PATH", "bin", "timeout", "pinned bin"},
+		},
+		{
 			// The refusal comes from the alias assignment line, which names the
 			// pinned bin; the ln -s line alone draws no message, because the scan
 			// does not read ${b}, an alias outside the textual rule (ADR 0040,

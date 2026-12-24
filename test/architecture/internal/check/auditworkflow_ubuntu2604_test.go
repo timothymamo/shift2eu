@@ -134,6 +134,27 @@ func TestAuditWorkflowRequiresGNUCoreutilPathsAndLists(t *testing.T) {
 			want: []string{"mkdir", "/usr/bin/gnu"},
 		},
 		{
+			name: "a bare timeout in the checks job",
+			doc: mutate(t, acceptedWorkflow,
+				"          /usr/bin/gnutimeout 8m osv-scanner scan source --recursive . > \"${out}/repository.json\" 2> \"${out}/repository.stderr\" || rc=$?\n",
+				"          timeout 8m osv-scanner scan source --recursive . > \"${out}/repository.json\" 2> \"${out}/repository.stderr\" || rc=$?\n"),
+			want: []string{"timeout", "/usr/bin/gnu"},
+		},
+		{
+			name: "a bare timeout in the model job",
+			doc: mutate(t, acceptedWorkflow,
+				"          if ! /usr/bin/gnutimeout --kill-after=5 60 /usr/bin/gnusha256sum --check --strict /srv/audit/actions.sha256; then\n",
+				"          if ! timeout --kill-after=5 60 /usr/bin/gnusha256sum --check --strict /srv/audit/actions.sha256; then\n"),
+			want: []string{"timeout", "/usr/bin/gnu"},
+		},
+		{
+			name: "a bare timeout in the publish job",
+			doc: mutate(t, acceptedWorkflow,
+				"          if ! ci/auditpublish artifacts -job publish -gh \"$(command -v gh)\" -tmp \"${RUNNER_TEMP}\"; then\n",
+				"          if ! ci/auditpublish artifacts -job publish -gh \"$(command -v gh)\" -tmp \"${RUNNER_TEMP}\"; then\n          timeout 1m true\n"),
+			want: []string{"timeout", "/usr/bin/gnu"},
+		},
+		{
 			name: "checks list missing mkdir",
 			doc: mutate(t, acceptedWorkflow,
 				"          for tool in "+auditChecksGNUList+"; do\n",
@@ -216,6 +237,10 @@ func TestAuditWorkflowRequiresGNUCoreutilPathsAndLists(t *testing.T) {
 		{"sudo -- FOO-1=x mkdir x", "sudo -- FOO-1=x mkdir x", []string{"sudo"}},
 		{"sudo /x=y mkdir x", "sudo /x=y mkdir x", []string{"sudo"}},
 		{"sudo -- /x=y mkdir x", "sudo -- /x=y mkdir x", []string{"sudo"}},
+		{"sudo FOO+=bar true", "sudo FOO+=bar true", []string{"sudo FOO+=bar"}},
+		{"sudo a[0]=x true", "sudo a[0]=x true", []string{"sudo a[0]=x"}},
+		{"sudo -- FOO+=bar true", "sudo -- FOO+=bar true", []string{"sudo FOO+=bar"}},
+		{"sudo -- a[0]=x true", "sudo -- a[0]=x true", []string{"sudo a[0]=x"}},
 	} {
 		t.Run(tc.name+" fails closed", func(t *testing.T) {
 			t.Parallel()
@@ -226,6 +251,24 @@ func TestAuditWorkflowRequiresGNUCoreutilPathsAndLists(t *testing.T) {
 				"the scanner refusing "+tc.name+" rather than passing it")
 		})
 	}
+
+	// sudo's grammar is [options] [VAR=value...] command: options end before the
+	// first assignment, so a dash word after an assignment is the command and
+	// its arguments are not commands the shell runs (issue #1096). The injected
+	// line still draws its step's pinned-script refusal, so this case pins that
+	// the coreutil scanner draws no bare-coreutil refusal behind it.
+	t.Run("sudo options after an assignment word are not options", func(t *testing.T) {
+		t.Parallel()
+
+		doc := mutate(t, acceptedWorkflow, govulncheckMkdir,
+			"          sudo FOO=bar -u root mkdir x\n")
+
+		for _, m := range auditFresh(t, accepted, check.AuditWorkflow([]byte(doc))) {
+			if strings.Contains(m, "is uutils'") || strings.Contains(m, "an option this check does not know") {
+				t.Errorf("AuditWorkflow() = %q, want no bare-coreutil refusal for sudo FOO=bar -u root mkdir x: sudo's options end before the first assignment, so -u is the command word and mkdir is an argument, not a command (issue #1096)", m)
+			}
+		}
+	})
 }
 
 // auditGNUStepBlock finds the "Check the GNU coreutils" step block whose for
