@@ -1656,6 +1656,7 @@ func TestAuditFuzzTimeGateShortensToTheTimeLeft(t *testing.T) {
 		name       string
 		seconds    int
 		secs       int
+		delay      bool
 		wantRan    bool
 		wantSecs   string
 		wantGated  string
@@ -1688,6 +1689,12 @@ func TestAuditFuzzTimeGateShortensToTheTimeLeft(t *testing.T) {
 		},
 		{
 			name: "N=1 full slice no longer fits is shortened to the time left", seconds: 1000, secs: 1500,
+			wantRan: true, wantSecs: "1157", wantGated: "0",
+			wantLimits: []string{"fuzzing: internal/fuzz/pkg00 FuzzTarget00 shortened to 1157 s of 1500 s (time gate)"},
+			notLimits:  []string{"ran out before"},
+		},
+		{
+			name: "N=1 full slice no longer fits is shortened to the time left two seconds after the seed", seconds: 1000, secs: 1500, delay: true,
 			wantRan: true, wantSecs: "1157", wantGated: "0",
 			wantLimits: []string{"fuzzing: internal/fuzz/pkg00 FuzzTarget00 shortened to 1157 s of 1500 s (time gate)"},
 			notLimits:  []string{"ran out before"},
@@ -1738,11 +1745,25 @@ func TestAuditFuzzTimeGateShortensToTheTimeLeft(t *testing.T) {
 			}
 
 			plan := fmt.Sprintf("run %d internal/fuzz/pkg00 FuzzTarget00\n", tc.secs)
+
+			// Bash's SECONDS keeps counting from its seed, so a prelude that
+			// ran a second after the seed (a loaded machine) read one second
+			// more than the case's and missed its exact want (issue #1089).
+			// Unset, SECONDS loses its special meaning: the seed is a plain
+			// variable that holds the case's value however long the prelude
+			// takes, and the delay row shows it.
+			delay := ""
+			if tc.delay {
+				delay = "sleep 2"
+			}
+
 			script := fmt.Sprintf(`set -euo pipefail
 results=%s
 out=%s
 n=0
+unset SECONDS
 SECONDS=%d
+%s
 gated_out=0
 tool_failed=0
 ran_any=0
@@ -1756,7 +1777,7 @@ while read -r action secs pkg name; do
 done <<'PLAN'
 %sPLAN
 printf 'gated_out=%%s\n' "${gated_out}"
-`, strconv.Quote(results), strconv.Quote(out), tc.seconds, prelude, plan)
+`, strconv.Quote(results), strconv.Quote(out), tc.seconds, delay, prelude, plan)
 
 			var stdout, stderr bytes.Buffer
 
