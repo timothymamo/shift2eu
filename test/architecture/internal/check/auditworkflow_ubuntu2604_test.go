@@ -24,7 +24,7 @@ const auditRealWorkflow = "../../../../.github/workflows/scheduled-security-audi
 // model job's sudo check.
 const (
 	auditChecksGNUList  = "basename cat chmod cp cut dirname head install ln mkdir readlink rm seq sha256sum sort tail timeout touch tr wc"
-	auditModelGNUList   = "base64 cat chmod chown cp cut head id install ls mkdir od readlink rm sha256sum sort stat tail timeout tr true uniq wc"
+	auditModelGNUList   = "base64 cat chmod chown cp cut head id install ln ls mkdir od readlink rm sha256sum sort stat tail timeout tr true uniq wc"
 	auditPublishGNUList = "install ls mkdir readlink rm sha256sum"
 )
 
@@ -89,6 +89,16 @@ func TestAuditWorkflowPinsUbuntu2604AndKjanatActionlint(t *testing.T) {
 				"the runner label or actionlint owner of "+tc.name)
 		})
 	}
+
+	t.Run("the runs-on refusal names the /usr/bin/gnu paths", func(t *testing.T) {
+		t.Parallel()
+
+		doc := mutateEvery(t, acceptedWorkflow, "    runs-on: ubuntu-26.04\n", "    runs-on: ubuntu-latest\n")
+
+		auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)),
+			[]string{"runs-on", "ubuntu-26.04", "/usr/bin/gnu"},
+			"the runs-on refusal naming the GNU coreutil paths")
+	})
 }
 
 func TestAuditWorkflowRequiresGNUCoreutilPathsAndLists(t *testing.T) {
@@ -138,6 +148,13 @@ func TestAuditWorkflowRequiresGNUCoreutilPathsAndLists(t *testing.T) {
 			want: []string{"Check the GNU coreutils", "chown"},
 		},
 		{
+			name: "model list missing ln",
+			doc: mutate(t, acceptedWorkflow,
+				"          for tool in "+auditModelGNUList+"; do\n",
+				"          for tool in "+strings.Replace(" "+auditModelGNUList+" ", " ln ", " ", 1)+"; do\n"),
+			want: []string{"Check the GNU coreutils", "ln"},
+		},
+		{
 			name: "publish list missing rm",
 			doc: mutate(t, acceptedWorkflow,
 				"          for tool in "+auditPublishGNUList+"; do\n",
@@ -151,6 +168,46 @@ func TestAuditWorkflowRequiresGNUCoreutilPathsAndLists(t *testing.T) {
 			t.Parallel()
 
 			auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(tc.doc)), tc.want, tc.name)
+		})
+	}
+
+	const govulncheckMkdir = "          /usr/bin/gnumkdir -p \"${RUNNER_TEMP}/results/govulncheck\"\n"
+
+	for _, tc := range []struct {
+		name string
+		cmd  string
+		want []string
+	}{
+		{"sudo -u runner mkdir x", "sudo -u runner mkdir x", []string{"mkdir", "/usr/bin/gnu"}},
+		{"sudo --user=runner mkdir x", "sudo --user=runner mkdir x", []string{"mkdir", "/usr/bin/gnu"}},
+		{"xargs -I {} mkdir {}", "xargs -I {} mkdir {}", []string{"mkdir", "/usr/bin/gnu"}},
+		{"xargs -n 1 mkdir", "xargs -n 1 mkdir", []string{"mkdir", "/usr/bin/gnu"}},
+	} {
+		t.Run("command option value: "+tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			doc := mutate(t, acceptedWorkflow, govulncheckMkdir, "          "+tc.cmd+"\n")
+
+			auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)), tc.want,
+				"the bare coreutil behind "+tc.name)
+		})
+	}
+
+	for _, tc := range []struct {
+		name string
+		cmd  string
+		want []string
+	}{
+		{"an unrecognised sudo option", "sudo --frobnicate runner mkdir x", []string{"sudo", "--frobnicate"}},
+		{"an unrecognised xargs option", "xargs --frobnicate 1 mkdir", []string{"xargs", "--frobnicate"}},
+	} {
+		t.Run(tc.name+" fails closed", func(t *testing.T) {
+			t.Parallel()
+
+			doc := mutate(t, acceptedWorkflow, govulncheckMkdir, "          "+tc.cmd+"\n")
+
+			auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)), tc.want,
+				"the scanner refusing "+tc.name+" rather than passing it")
 		})
 	}
 }
@@ -383,6 +440,19 @@ func containsString(items []string, want string) bool {
 	return false
 }
 
+// auditReplaceInStep returns doc with old replaced by new inside the step whose
+// head line is head, failing unless old occurs once in that step.
+func auditReplaceInStep(t *testing.T, doc, head, old, new string) string {
+	t.Helper()
+
+	block := auditStepBlock(t, doc, head)
+	if got := strings.Count(block, old); got != 1 {
+		t.Fatalf("the step %q holds %q %d times, want exactly once", head, old, got)
+	}
+
+	return mutate(t, doc, block, strings.Replace(block, old, new, 1))
+}
+
 func TestAuditWorkflowPinsTheBwrapAppArmorRemovalAndGuard(t *testing.T) {
 	t.Parallel()
 
@@ -390,21 +460,51 @@ func TestAuditWorkflowPinsTheBwrapAppArmorRemovalAndGuard(t *testing.T) {
 	accepted := check.AuditWorkflow([]byte(acceptedWorkflow))
 
 	const (
-		loadHead = "      - name: Load the AppArmor profile for bubblewrap\n"
-		reHead   = "      - name: Re-assert the bubblewrap AppArmor guard\n"
-		stopHead = "      - name: Stop Docker and remove the runner user's sudo rule\n"
+		loadStepName = "Load the AppArmor profile for bubblewrap"
+		reStepName   = "Re-assert the bubblewrap AppArmor guard"
+		stopStepName = "Stop Docker and remove the runner user's sudo rule"
+
+		loadHead = "      - name: " + loadStepName
+		reHead   = "      - name: " + reStepName
+		stopHead = "      - name: " + stopStepName
+
+		removeLine  = "          /usr/bin/sudo /usr/sbin/apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict\n"
+		loadLine    = "          /usr/bin/sudo /usr/sbin/apparmor_parser -r .github/security-audit/bwrap.apparmor\n"
+		disableLine = "          /usr/bin/sudo /usr/bin/gnuln -sf /etc/apparmor.d/bwrap-userns-restrict /etc/apparmor.d/disable/bwrap-userns-restrict\n"
+
+		guardReadBlock = "          if ! profiles=\"$(/usr/bin/sudo /usr/bin/gnucat /sys/kernel/security/apparmor/profiles)\"; then\n" +
+			"            echo \"::error title=Audit model::the loaded AppArmor profiles could not be read: see runbook step 10\"\n" +
+			"            exit 1\n" +
+			"          fi\n"
+		guardReadSudo   = "/usr/bin/sudo /usr/bin/gnucat /sys/kernel/security/apparmor/profiles"
+		guardReadNoSudo = "/usr/bin/gnucat /sys/kernel/security/apparmor/profiles"
+		guardName       = "            if [ \"${name}\" = \"shift2eu-audit-bwrap\" ]; then\n"
+		guardRefuse     = "              bwrap|unpriv_bwrap|*//unpriv_bwrap|*//bwrap)\n"
+		guardLabelBlock = "          label=\"$(/usr/bin/bwrap --unshare-all --die-with-parent --ro-bind / / /usr/bin/gnucat /proc/self/attr/apparmor/current)\"\n" +
+			"          if [ \"${label}\" != \"shift2eu-audit-bwrap (unconfined)\" ]; then\n" +
+			"            echo \"::error title=Audit model::bubblewrap runs under AppArmor label ${label}, want shift2eu-audit-bwrap (unconfined): see runbook step 10\"\n" +
+			"            exit 1\n" +
+			"          fi\n"
+		guardLabelLine = "          if [ \"${label}\" != \"shift2eu-audit-bwrap (unconfined)\" ]; then\n"
+		guardSeen      = "          seen=\"\"\n"
+		guardSysctl    = "          if [ \"$(/usr/bin/sudo /usr/bin/gnucat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)\" != \"1\" ]; then\n"
 	)
 
-	loadBlock := auditStepBlock(t, acceptedWorkflow, strings.TrimSuffix(loadHead, "\n"))
-	reBlock := auditStepBlock(t, acceptedWorkflow, strings.TrimSuffix(reHead, "\n"))
-	stopBlock := auditStepBlock(t, acceptedWorkflow, strings.TrimSuffix(stopHead, "\n"))
+	loadBlock := auditStepBlock(t, acceptedWorkflow, loadHead)
+	reBlock := auditStepBlock(t, acceptedWorkflow, reHead)
+	stopBlock := auditStepBlock(t, acceptedWorkflow, stopHead)
 
 	if !strings.Contains(loadBlock, "apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict") ||
 		!strings.Contains(loadBlock, "apparmor_parser -r .github/security-audit/bwrap.apparmor") {
 		t.Fatalf("the Load step holds no removal-then-load of the bwrap profiles: %q", loadBlock)
 	}
 
-	guardFrom := strings.Index(loadBlock, "          seen=\"\"\n")
+	if strings.Contains(acceptedWorkflow, "/sys/kernel/security/apparmor/policy/profiles/*/attach") ||
+		strings.Contains(acceptedWorkflow, "/sys/kernel/security/apparmor/policy/namespaces/*/profiles/*/attach") {
+		t.Fatalf("the accepted shape still reads a per-profile attach glob, want the name set and the behavioural bwrap check instead")
+	}
+
+	guardFrom := strings.Index(loadBlock, guardReadBlock)
 	if guardFrom < 0 {
 		t.Fatalf("the Load step holds no bubblewrap guard: %q", loadBlock)
 	}
@@ -417,60 +517,50 @@ func TestAuditWorkflowPinsTheBwrapAppArmorRemovalAndGuard(t *testing.T) {
 		{
 			name: "the removal after the load",
 			doc: mutate(t, acceptedWorkflow,
-				"          /usr/bin/sudo /usr/sbin/apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict\n"+
-					"          /usr/bin/sudo /usr/sbin/apparmor_parser -r .github/security-audit/bwrap.apparmor\n",
-				"          /usr/bin/sudo /usr/sbin/apparmor_parser -r .github/security-audit/bwrap.apparmor\n"+
-					"          /usr/bin/sudo /usr/sbin/apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict\n"),
-			want: []string{"Load the AppArmor profile for bubblewrap", "apparmor_parser -R", "before"},
+				removeLine+disableLine+loadLine,
+				disableLine+loadLine+removeLine),
+			want: []string{loadStepName, "apparmor_parser -R", "before"},
 		},
 		{
 			name: "the removal dropped",
-			doc: mutate(t, acceptedWorkflow,
-				"          /usr/bin/sudo /usr/sbin/apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict\n", ""),
-			want: []string{"Load the AppArmor profile for bubblewrap", "apparmor_parser -R"},
+			doc:  mutate(t, acceptedWorkflow, removeLine, ""),
+			want: []string{loadStepName, "apparmor_parser -R"},
 		},
 		{
 			name: "the load step's guard dropped",
 			doc:  mutate(t, acceptedWorkflow, loadBlock, loadBlock[:guardFrom]),
-			want: []string{"Load the AppArmor profile for bubblewrap", "guard"},
-		},
-		{
-			name: "the second attachment glob dropped",
-			doc: mutateEvery(t, acceptedWorkflow,
-				"/sys/kernel/security/apparmor/policy/profiles/*/attach /sys/kernel/security/apparmor/policy/namespaces/*/profiles/*/attach",
-				"/sys/kernel/security/apparmor/policy/profiles/*/attach"),
-			want: []string{"apparmor", "namespaces"},
+			want: []string{loadStepName, "guard"},
 		},
 		{
 			name: "the shift2eu-audit-bwrap name check dropped",
 			doc: mutateEvery(t, acceptedWorkflow,
-				"                if [ \"${name}\" != \"shift2eu-audit-bwrap\" ]; then",
-				"                if false; then"),
+				guardName,
+				"            if false; then\n"),
 			want: []string{"shift2eu-audit-bwrap"},
 		},
 		{
 			name: "the bwrap and unpriv_bwrap name check dropped",
 			doc: mutateEvery(t, acceptedWorkflow,
-				"            if [ \"${name}\" = \"bwrap\" ] || [ \"${name}\" = \"unpriv_bwrap\" ]; then",
-				"            if false; then"),
+				guardRefuse,
+				"              no_such_profile)\n"),
 			want: []string{"unpriv_bwrap"},
 		},
 		{
 			name: "the sysctl check dropped",
 			doc: mutateEvery(t, acceptedWorkflow,
-				"          if [ \"$(/usr/bin/sudo /usr/bin/gnucat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)\" != \"1\" ]; then",
-				"          if false; then"),
+				guardSysctl,
+				"          if false; then\n"),
 			want: []string{"apparmor_restrict_unprivileged_userns"},
 		},
 		{
 			name: "the re-assertion step dropped",
 			doc:  mutate(t, acceptedWorkflow, reBlock, ""),
-			want: []string{"Re-assert the bubblewrap AppArmor guard"},
+			want: []string{reStepName},
 		},
 		{
 			name: "the re-assertion step after the hardening step",
 			doc:  mutate(t, mutate(t, acceptedWorkflow, reBlock, ""), stopBlock, stopBlock+reBlock),
-			want: []string{"Re-assert the bubblewrap AppArmor guard", "before"},
+			want: []string{reStepName, "before"},
 		},
 	}
 
@@ -482,7 +572,109 @@ func TestAuditWorkflowPinsTheBwrapAppArmorRemovalAndGuard(t *testing.T) {
 		})
 	}
 
-	if got := strings.Index(acceptedWorkflow, reHead); got < 0 || got > strings.Index(acceptedWorkflow, stopHead) {
+	for _, tc := range []struct {
+		name string
+		doc  string
+		want []string
+	}{
+		{
+			name: "the disable symlink dropped",
+			doc:  auditReplaceInStep(t, acceptedWorkflow, loadHead, disableLine, ""),
+			want: []string{loadStepName, "/etc/apparmor.d/disable/bwrap-userns-restrict"},
+		},
+		{
+			name: "the disable symlink after the load",
+			doc:  auditReplaceInStep(t, acceptedWorkflow, loadHead, disableLine+loadLine, loadLine+disableLine),
+			want: []string{loadStepName, "gnuln", "before"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(tc.doc)), tc.want, tc.name)
+		})
+	}
+
+	for _, step := range []struct {
+		name string
+		head string
+	}{
+		{loadStepName, loadHead},
+		{reStepName, reHead},
+	} {
+		for _, tc := range []struct {
+			name string
+			old  string
+			new  string
+			want []string
+		}{
+			{
+				name: "profiles-list read missing",
+				old:  guardReadBlock,
+				new:  "",
+				want: []string{"/sys/kernel/security/apparmor/profiles"},
+			},
+			{
+				name: "profiles-list read not through /usr/bin/sudo /usr/bin/gnucat",
+				old:  guardReadSudo,
+				new:  guardReadNoSudo,
+				want: []string{"/usr/bin/sudo /usr/bin/gnucat /sys/kernel/security/apparmor/profiles"},
+			},
+			{
+				name: "exact shift2eu-audit-bwrap check missing",
+				old:  guardName,
+				new:  "            if false; then\n",
+				want: []string{"shift2eu-audit-bwrap"},
+			},
+			{
+				name: "bwrap and unpriv_bwrap refusal missing",
+				old:  guardRefuse,
+				new:  "              no_such_profile)\n",
+				want: []string{"unpriv_bwrap"},
+			},
+			{
+				name: "namespaced bwrap refusal missing",
+				old:  guardRefuse,
+				new:  "              bwrap|unpriv_bwrap)\n",
+				want: []string{"//unpriv_bwrap"},
+			},
+			{
+				name: "behavioural bwrap check missing",
+				old:  guardLabelBlock,
+				new:  "",
+				want: []string{"/usr/bin/bwrap --unshare-all"},
+			},
+			{
+				name: "behavioural bwrap check compares another label",
+				old:  guardLabelLine,
+				new:  "          if [ \"${label}\" != \"shift2eu-audit-bwrap\" ]; then\n",
+				want: []string{"shift2eu-audit-bwrap (unconfined)"},
+			},
+			{
+				name: "per-profile attach glob returns",
+				old:  guardSeen,
+				new:  guardSeen + "          for attach in /sys/kernel/security/apparmor/policy/profiles/*/attach; do\n",
+				want: []string{"profiles/*/attach"},
+			},
+			{
+				name: "sysctl check dropped",
+				old:  guardSysctl,
+				new:  "          if false; then\n",
+				want: []string{"apparmor_restrict_unprivileged_userns"},
+			},
+		} {
+			t.Run(step.name+": "+tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				doc := auditReplaceInStep(t, acceptedWorkflow, step.head, tc.old, tc.new)
+				want := append([]string{step.name}, tc.want...)
+
+				auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)), want, step.name+" "+tc.name)
+			})
+		}
+	}
+
+	if got := strings.Index(acceptedWorkflow, reHead+"\n"); got < 0 || got > strings.Index(acceptedWorkflow, stopHead+"\n") {
 		t.Errorf("the accepted shape does not place %q before %q: the guard is re-asserted just before the hardening step (issue #577, ADR 0040)", reHead, stopHead)
 	}
 }
@@ -499,6 +691,7 @@ func auditResolutePinProblems(doc string) []string {
 		"SOCAT_VERSION: 1.8.1.1-1ubuntu0.1",
 		`SOCAT_DEB_SHA256: "7e216496b3dfd7c0d7d655f5230e3062c0db028e0a95afff79b00ee17f557188"`,
 		`[ "$(/usr/bin/dpkg-query -W -f='${Version}' bubblewrap)" = "${BUBBLEWRAP_VERSION}" ]`,
+		`[ "$(/usr/bin/dpkg-query -W -f='${Version}' socat)" = "${SOCAT_VERSION}" ]`,
 	} {
 		if !strings.Contains(doc, want) {
 			problems = append(problems, "holds no "+want)
@@ -520,6 +713,10 @@ func auditResolutePinProblems(doc string) []string {
 	versionAt := strings.Index(doc, `[ "$(/usr/bin/dpkg-query -W -f='${Version}' bubblewrap)" = "${BUBBLEWRAP_VERSION}" ]`)
 	if dpkgAt >= 0 && versionAt >= 0 && versionAt < dpkgAt {
 		problems = append(problems, "checks bubblewrap's installed version before dpkg -i")
+	}
+	socatAt := strings.Index(doc, `[ "$(/usr/bin/dpkg-query -W -f='${Version}' socat)" = "${SOCAT_VERSION}" ]`)
+	if dpkgAt >= 0 && socatAt >= 0 && socatAt < dpkgAt {
+		problems = append(problems, "checks socat's installed version before dpkg -i")
 	}
 
 	if !strings.Contains(doc, `/usr/bin/gnusha256sum --check --strict -`) {
@@ -578,12 +775,29 @@ func TestAuditWorkflowPinsResoluteBubblewrapAndSocat(t *testing.T) {
 		},
 		{
 			name: "the bubblewrap version check before dpkg -i",
-			doc: strings.Replace(install,
+			doc: mutate(t, install,
 				`          /usr/bin/sudo /usr/bin/dpkg -i "${dl}/bubblewrap.deb" "${dl}/socat.deb"`+"\n"+
 					`          [ "$(/usr/bin/dpkg-query -W -f='${Version}' bubblewrap)" = "${BUBBLEWRAP_VERSION}" ]`,
 				`          [ "$(/usr/bin/dpkg-query -W -f='${Version}' bubblewrap)" = "${BUBBLEWRAP_VERSION}" ]`+"\n"+
-					`          /usr/bin/sudo /usr/bin/dpkg -i "${dl}/bubblewrap.deb" "${dl}/socat.deb"`, 1),
+					`          /usr/bin/sudo /usr/bin/dpkg -i "${dl}/bubblewrap.deb" "${dl}/socat.deb"`),
 			want: "checks bubblewrap's installed version before dpkg -i",
+		},
+		{
+			name: "the socat version check dropped",
+			doc: mutate(t, install,
+				"\n          [ \"$(/usr/bin/dpkg-query -W -f='${Version}' socat)\" = \"${SOCAT_VERSION}\" ]", ""),
+			want: "dpkg-query -W -f='${Version}' socat",
+		},
+		{
+			name: "the socat version check before dpkg -i",
+			doc: mutate(t, install,
+				`          /usr/bin/sudo /usr/bin/dpkg -i "${dl}/bubblewrap.deb" "${dl}/socat.deb"`+"\n"+
+					`          [ "$(/usr/bin/dpkg-query -W -f='${Version}' bubblewrap)" = "${BUBBLEWRAP_VERSION}" ]`+"\n"+
+					`          [ "$(/usr/bin/dpkg-query -W -f='${Version}' socat)" = "${SOCAT_VERSION}" ]`,
+				`          [ "$(/usr/bin/dpkg-query -W -f='${Version}' socat)" = "${SOCAT_VERSION}" ]`+"\n"+
+					`          /usr/bin/sudo /usr/bin/dpkg -i "${dl}/bubblewrap.deb" "${dl}/socat.deb"`+"\n"+
+					`          [ "$(/usr/bin/dpkg-query -W -f='${Version}' bubblewrap)" = "${BUBBLEWRAP_VERSION}" ]`),
+			want: "checks socat's installed version before dpkg -i",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

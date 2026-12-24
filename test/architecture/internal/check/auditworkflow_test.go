@@ -515,32 +515,41 @@ const (
 		"        run: |\n" +
 		"          set -euo pipefail\n" +
 		"          /usr/bin/sudo /usr/sbin/apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict\n" +
+		"          /usr/bin/sudo /usr/bin/gnuln -sf /etc/apparmor.d/bwrap-userns-restrict /etc/apparmor.d/disable/bwrap-userns-restrict\n" +
 		"          /usr/bin/sudo /usr/sbin/apparmor_parser -r .github/security-audit/bwrap.apparmor\n" +
+		"          if ! profiles=\"$(/usr/bin/sudo /usr/bin/gnucat /sys/kernel/security/apparmor/profiles)\"; then\n" +
+		"            echo \"::error title=Audit model::the loaded AppArmor profiles could not be read: see runbook step 10\"\n" +
+		"            exit 1\n" +
+		"          fi\n" +
+		"          if [ -z \"${profiles}\" ]; then\n" +
+		"            echo \"::error title=Audit model::no AppArmor profile is loaded, want shift2eu-audit-bwrap alone: see runbook step 10\"\n" +
+		"            exit 1\n" +
+		"          fi\n" +
 		"          seen=\"\"\n" +
-		"          for attach in /sys/kernel/security/apparmor/policy/profiles/*/attach /sys/kernel/security/apparmor/policy/namespaces/*/profiles/*/attach; do\n" +
-		"            [ -e \"${attach}\" ] || continue\n" +
-		"            name=\"$(/usr/bin/sudo /usr/bin/gnucat \"${attach%/*}/name\")\"\n" +
-		"            loaded=\"$(/usr/bin/sudo /usr/bin/gnucat \"${attach}\")\"\n" +
-		"            case \"${loaded}\" in\n" +
-		"              /usr/bin/bwrap)\n" +
-		"                if [ -n \"${seen}\" ]; then\n" +
-		"                  echo \"::error title=Audit model::more than one profile attaches to /usr/bin/bwrap: see runbook step 10\"\n" +
-		"                  exit 1\n" +
-		"                fi\n" +
-		"                seen=\"${name}\"\n" +
-		"                if [ \"${name}\" != \"shift2eu-audit-bwrap\" ]; then\n" +
-		"                  echo \"::error title=Audit model::/usr/bin/bwrap is attached by profile ${name}, want shift2eu-audit-bwrap alone: see runbook step 10\"\n" +
-		"                  exit 1\n" +
-		"                fi\n" +
+		"          while IFS= read -r line; do\n" +
+		"            [ -n \"${line}\" ] || continue\n" +
+		"            name=\"${line%% *}\"\n" +
+		"            case \"${name}\" in\n" +
+		"              bwrap|unpriv_bwrap|*//unpriv_bwrap|*//bwrap)\n" +
+		"                echo \"::error title=Audit model::the AppArmor profile ${name} is still loaded: see runbook step 10\"\n" +
+		"                exit 1\n" +
 		"                ;;\n" +
 		"            esac\n" +
-		"            if [ \"${name}\" = \"bwrap\" ] || [ \"${name}\" = \"unpriv_bwrap\" ]; then\n" +
-		"              echo \"::error title=Audit model::the profile ${name} is still loaded: see runbook step 10\"\n" +
-		"              exit 1\n" +
+		"            if [ \"${name}\" = \"shift2eu-audit-bwrap\" ]; then\n" +
+		"              if [ -n \"${seen}\" ]; then\n" +
+		"                echo \"::error title=Audit model::more than one shift2eu-audit-bwrap profile is loaded: see runbook step 10\"\n" +
+		"                exit 1\n" +
+		"              fi\n" +
+		"              seen=\"${name}\"\n" +
 		"            fi\n" +
-		"          done\n" +
+		"          done <<< \"${profiles}\"\n" +
 		"          if [ -z \"${seen}\" ]; then\n" +
-		"            echo \"::error title=Audit model::no profile attaches to /usr/bin/bwrap, want exactly one (shift2eu-audit-bwrap): see runbook step 10\"\n" +
+		"            echo \"::error title=Audit model::no shift2eu-audit-bwrap profile is loaded, want exactly one: see runbook step 10\"\n" +
+		"            exit 1\n" +
+		"          fi\n" +
+		"          label=\"$(/usr/bin/bwrap --unshare-all --die-with-parent --ro-bind / / /usr/bin/gnucat /proc/self/attr/apparmor/current)\"\n" +
+		"          if [ \"${label}\" != \"shift2eu-audit-bwrap (unconfined)\" ]; then\n" +
+		"            echo \"::error title=Audit model::bubblewrap runs under AppArmor label ${label}, want shift2eu-audit-bwrap (unconfined): see runbook step 10\"\n" +
 		"            exit 1\n" +
 		"          fi\n" +
 		"          if [ \"$(/usr/bin/sudo /usr/bin/gnucat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)\" != \"1\" ]; then\n" +
@@ -9341,7 +9350,7 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 		{name: "a coreutils loop over sudo", lines: []string{"for tool in sudo; do", `/usr/bin/gnu${tool} /usr/bin/env id`, "done"}},
 		{name: "a coreutils loop over bash", lines: []string{"for tool in bash; do", `/usr/bin/gnu${tool} -x`, "done"}},
 		{name: "the coreutils word outside its loop", lines: []string{`/usr/bin/gnu${tool} --version`}},
-		{name: "the coreutils header with one extra name", lines: []string{"for tool in base64 cat chmod chown cp cut head id install ls mkdir od readlink rm sha256sum sort stat tail timeout tr true uniq wc bash; do"}},
+		{name: "the coreutils header with one extra name", lines: []string{"for tool in base64 cat chmod chown cp cut head id install ln ls mkdir od readlink rm sha256sum sort stat tail timeout tr true uniq wc bash; do"}},
 	}
 
 	for _, tc := range refusedCoreutils {
@@ -9355,7 +9364,7 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 		})
 	}
 
-	const shippedCoreutilsLoop = "          for tool in base64 cat chmod chown cp cut head id install ls mkdir od readlink rm sha256sum sort stat tail timeout tr true uniq wc; do\n" +
+	const shippedCoreutilsLoop = "          for tool in base64 cat chmod chown cp cut head id install ln ls mkdir od readlink rm sha256sum sort stat tail timeout tr true uniq wc; do\n" +
 		"            /usr/bin/dpkg-query -S \"/usr/bin/gnu${tool}\" | /usr/bin/grep -qx \"gnu-coreutils: /usr/bin/gnu${tool}\"\n" +
 		"            resolved=\"$(/usr/bin/gnureadlink -f \"/usr/bin/gnu${tool}\")\"\n" +
 		"            if [ \"${resolved}\" != \"/usr/bin/gnu${tool}\" ]; then\n" +
@@ -9387,7 +9396,7 @@ func TestAuditWorkflowAllowsOnlyListedCommandsInTheModelJob(t *testing.T) {
 		{
 			name: "the shipped coreutils loop with a -c body",
 			old:  shippedCoreutilsLoop,
-			new: "          for tool in base64 cat chmod chown cp cut head id install ls mkdir od readlink rm sha256sum sort stat tail timeout tr true uniq wc; do\n" +
+			new: "          for tool in base64 cat chmod chown cp cut head id install ln ls mkdir od readlink rm sha256sum sort stat tail timeout tr true uniq wc; do\n" +
 				"            /usr/bin/gnu${tool} -c x\n" +
 				"          done\n",
 		},
@@ -9847,7 +9856,7 @@ func TestAuditWorkflowPinsTheRemainingModelJobSteps(t *testing.T) {
 		dpkgLine      = "          /usr/bin/sudo /usr/bin/dpkg -i \"${dl}/bubblewrap.deb\" \"${dl}/socat.deb\"\n"
 		testToolsLine = "          test -x /usr/bin/bwrap && test -x /usr/bin/socat\n"
 		apparmorLine  = "          /usr/bin/sudo /usr/sbin/apparmor_parser -r .github/security-audit/bwrap.apparmor\n"
-		coreutilsLoop = "          for tool in base64 cat chmod chown cp cut head id install ls mkdir od readlink rm sha256sum sort stat tail timeout tr true uniq wc; do\n"
+		coreutilsLoop = "          for tool in base64 cat chmod chown cp cut head id install ln ls mkdir od readlink rm sha256sum sort stat tail timeout tr true uniq wc; do\n"
 		checkoutChmod = "          /usr/bin/gnuchmod -R a-w /srv/audit/checkout\n"
 	)
 
@@ -9944,7 +9953,7 @@ func TestAuditWorkflowPinsTheRemainingModelJobSteps(t *testing.T) {
 		{
 			name: "the coreutils step looping over bash too",
 			doc: mutate(t, acceptedWorkflow, coreutilsLoop,
-				"          for tool in base64 cat chmod chown cp cut head id install ls mkdir od readlink rm sha256sum sort stat tail timeout tr true uniq wc bash; do\n"),
+				"          for tool in base64 cat chmod chown cp cut head id install ln ls mkdir od readlink rm sha256sum sort stat tail timeout tr true uniq wc bash; do\n"),
 			want: []string{addedLine, stepLabel(coreutilsStep)},
 		},
 		{

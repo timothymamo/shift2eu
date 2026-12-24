@@ -54,7 +54,10 @@ func checkActionlintDirectiveLine(line string) string {
 		}
 
 		comment := strings.TrimSpace(line[i+1:])
-		word, rest, _ := strings.Cut(comment, " ")
+		word, rest := comment, ""
+		if at := strings.IndexAny(comment, " \t"); at >= 0 {
+			word, rest = comment[:at], comment[at+1:]
+		}
 		if word != "actionlint:ignore" && word != "actionlint:ignore-next-line" {
 			continue
 		}
@@ -78,7 +81,7 @@ func startsComment(line string, i int) bool {
 }
 
 func checkActionlintDirective(word, rest string) string {
-	selectors, reason, ok := strings.Cut(rest, " -- ")
+	selectors, reason, ok := actionlintDirectiveSplit(rest)
 	if !ok || strings.TrimSpace(reason) == "" {
 		return fmt.Sprintf("%s gives no reason, want \"# %s <rule> -- why\" with a nonempty reason after \" -- \"", word, word)
 	}
@@ -95,6 +98,18 @@ func checkActionlintDirective(word, rest string) string {
 	}
 
 	return ""
+}
+
+// actionlintDirectiveSplit separates a directive's selector list from its
+// reason at the first "--" that whitespace (a space or a tab) surrounds.
+func actionlintDirectiveSplit(rest string) (selectors, reason string, ok bool) {
+	for i := 1; i+2 < len(rest); i++ {
+		if rest[i] == '-' && rest[i+1] == '-' && (rest[i-1] == ' ' || rest[i-1] == '\t') && (rest[i+2] == ' ' || rest[i+2] == '\t') {
+			return rest[:i], rest[i+2:], true
+		}
+	}
+
+	return "", "", false
 }
 
 func TestActionlintDirectiveChecker(t *testing.T) {
@@ -177,6 +192,33 @@ func TestActionlintDirectiveChecker(t *testing.T) {
 		{
 			name: "a trailing comment missing its reason",
 			src:  "cache-mode: write # actionlint:ignore cache-write-untrusted\n",
+			want: true,
+		},
+		{
+			name: "a tab after ignore with no reason",
+			src:  "# actionlint:ignore\tcache-write-untrusted\n",
+			want: true,
+		},
+		{
+			name: "a tab after ignore-next-line with no reason",
+			src:  "# actionlint:ignore-next-line\tcache-call-unrestricted\n",
+			want: true,
+		},
+		{
+			name: "a tab after ignore with a rule and a reason",
+			src:  "# actionlint:ignore\tcache-write-untrusted -- reviewed exception\n",
+		},
+		{
+			name: "a tab between the rule and the separator",
+			src:  "# actionlint:ignore cache-write-untrusted\t-- reviewed exception\n",
+		},
+		{
+			name: "a tab between ignore and its rule, and between rule and separator",
+			src:  "# actionlint:ignore-next-line\tcache-call-unrestricted\t-- reviewed exception\n",
+		},
+		{
+			name: "a trailing comment with a tab after ignore and no reason",
+			src:  "cache-mode: write # actionlint:ignore\tcache-write-untrusted\n",
 			want: true,
 		},
 	}

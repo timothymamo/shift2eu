@@ -1509,7 +1509,7 @@ jobs:
               exit 1
               ;;
           esac
-          for tool in base64 cat chmod chown cp cut head id install ls mkdir od readlink rm sha256sum sort stat tail timeout tr true uniq wc; do
+          for tool in base64 cat chmod chown cp cut head id install ln ls mkdir od readlink rm sha256sum sort stat tail timeout tr true uniq wc; do
             /usr/bin/dpkg-query -S "/usr/bin/gnu${tool}" | /usr/bin/grep -qx "gnu-coreutils: /usr/bin/gnu${tool}"
             resolved="$(/usr/bin/gnureadlink -f "/usr/bin/gnu${tool}")"
             if [ "${resolved}" != "/usr/bin/gnu${tool}" ]; then
@@ -1604,6 +1604,7 @@ jobs:
           fi
           /usr/bin/sudo /usr/bin/dpkg -i "${dl}/bubblewrap.deb" "${dl}/socat.deb"
           [ "$(/usr/bin/dpkg-query -W -f='${Version}' bubblewrap)" = "${BUBBLEWRAP_VERSION}" ]
+          [ "$(/usr/bin/dpkg-query -W -f='${Version}' socat)" = "${SOCAT_VERSION}" ]
           test -x /usr/bin/bwrap && test -x /usr/bin/socat
           curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 -o "${dl}/age.tar.gz" "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz"
           if ! echo "${AGE_SHA256}  ${dl}/age.tar.gz" | /usr/bin/gnusha256sum --check --strict -; then
@@ -1626,32 +1627,41 @@ jobs:
         run: |
           set -euo pipefail
           /usr/bin/sudo /usr/sbin/apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
+          /usr/bin/sudo /usr/bin/gnuln -sf /etc/apparmor.d/bwrap-userns-restrict /etc/apparmor.d/disable/bwrap-userns-restrict
           /usr/bin/sudo /usr/sbin/apparmor_parser -r .github/security-audit/bwrap.apparmor
+          if ! profiles="$(/usr/bin/sudo /usr/bin/gnucat /sys/kernel/security/apparmor/profiles)"; then
+            echo "::error title=Audit model::the loaded AppArmor profiles could not be read: see runbook step 10"
+            exit 1
+          fi
+          if [ -z "${profiles}" ]; then
+            echo "::error title=Audit model::no AppArmor profile is loaded, want shift2eu-audit-bwrap alone: see runbook step 10"
+            exit 1
+          fi
           seen=""
-          for attach in /sys/kernel/security/apparmor/policy/profiles/*/attach /sys/kernel/security/apparmor/policy/namespaces/*/profiles/*/attach; do
-            [ -e "${attach}" ] || continue
-            name="$(/usr/bin/sudo /usr/bin/gnucat "${attach%/*}/name")"
-            loaded="$(/usr/bin/sudo /usr/bin/gnucat "${attach}")"
-            case "${loaded}" in
-              /usr/bin/bwrap)
-                if [ -n "${seen}" ]; then
-                  echo "::error title=Audit model::more than one profile attaches to /usr/bin/bwrap: see runbook step 10"
-                  exit 1
-                fi
-                seen="${name}"
-                if [ "${name}" != "shift2eu-audit-bwrap" ]; then
-                  echo "::error title=Audit model::/usr/bin/bwrap is attached by profile ${name}, want shift2eu-audit-bwrap alone: see runbook step 10"
-                  exit 1
-                fi
+          while IFS= read -r line; do
+            [ -n "${line}" ] || continue
+            name="${line%% *}"
+            case "${name}" in
+              bwrap|unpriv_bwrap|*//unpriv_bwrap|*//bwrap)
+                echo "::error title=Audit model::the AppArmor profile ${name} is still loaded: see runbook step 10"
+                exit 1
                 ;;
             esac
-            if [ "${name}" = "bwrap" ] || [ "${name}" = "unpriv_bwrap" ]; then
-              echo "::error title=Audit model::the profile ${name} is still loaded: see runbook step 10"
-              exit 1
+            if [ "${name}" = "shift2eu-audit-bwrap" ]; then
+              if [ -n "${seen}" ]; then
+                echo "::error title=Audit model::more than one shift2eu-audit-bwrap profile is loaded: see runbook step 10"
+                exit 1
+              fi
+              seen="${name}"
             fi
-          done
+          done <<< "${profiles}"
           if [ -z "${seen}" ]; then
-            echo "::error title=Audit model::no profile attaches to /usr/bin/bwrap, want exactly one (shift2eu-audit-bwrap): see runbook step 10"
+            echo "::error title=Audit model::no shift2eu-audit-bwrap profile is loaded, want exactly one: see runbook step 10"
+            exit 1
+          fi
+          label="$(/usr/bin/bwrap --unshare-all --die-with-parent --ro-bind / / /usr/bin/gnucat /proc/self/attr/apparmor/current)"
+          if [ "${label}" != "shift2eu-audit-bwrap (unconfined)" ]; then
+            echo "::error title=Audit model::bubblewrap runs under AppArmor label ${label}, want shift2eu-audit-bwrap (unconfined): see runbook step 10"
             exit 1
           fi
           if [ "$(/usr/bin/sudo /usr/bin/gnucat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" != "1" ]; then
@@ -2123,31 +2133,39 @@ jobs:
         timeout-minutes: 5
         run: |
           set -euo pipefail
+          if ! profiles="$(/usr/bin/sudo /usr/bin/gnucat /sys/kernel/security/apparmor/profiles)"; then
+            echo "::error title=Audit model::the loaded AppArmor profiles could not be read: see runbook step 10"
+            exit 1
+          fi
+          if [ -z "${profiles}" ]; then
+            echo "::error title=Audit model::no AppArmor profile is loaded, want shift2eu-audit-bwrap alone: see runbook step 10"
+            exit 1
+          fi
           seen=""
-          for attach in /sys/kernel/security/apparmor/policy/profiles/*/attach /sys/kernel/security/apparmor/policy/namespaces/*/profiles/*/attach; do
-            [ -e "${attach}" ] || continue
-            name="$(/usr/bin/sudo /usr/bin/gnucat "${attach%/*}/name")"
-            loaded="$(/usr/bin/sudo /usr/bin/gnucat "${attach}")"
-            case "${loaded}" in
-              /usr/bin/bwrap)
-                if [ -n "${seen}" ]; then
-                  echo "::error title=Audit model::more than one profile attaches to /usr/bin/bwrap: see runbook step 10"
-                  exit 1
-                fi
-                seen="${name}"
-                if [ "${name}" != "shift2eu-audit-bwrap" ]; then
-                  echo "::error title=Audit model::/usr/bin/bwrap is attached by profile ${name}, want shift2eu-audit-bwrap alone: see runbook step 10"
-                  exit 1
-                fi
+          while IFS= read -r line; do
+            [ -n "${line}" ] || continue
+            name="${line%% *}"
+            case "${name}" in
+              bwrap|unpriv_bwrap|*//unpriv_bwrap|*//bwrap)
+                echo "::error title=Audit model::the AppArmor profile ${name} is still loaded: see runbook step 10"
+                exit 1
                 ;;
             esac
-            if [ "${name}" = "bwrap" ] || [ "${name}" = "unpriv_bwrap" ]; then
-              echo "::error title=Audit model::the profile ${name} is still loaded: see runbook step 10"
-              exit 1
+            if [ "${name}" = "shift2eu-audit-bwrap" ]; then
+              if [ -n "${seen}" ]; then
+                echo "::error title=Audit model::more than one shift2eu-audit-bwrap profile is loaded: see runbook step 10"
+                exit 1
+              fi
+              seen="${name}"
             fi
-          done
+          done <<< "${profiles}"
           if [ -z "${seen}" ]; then
-            echo "::error title=Audit model::no profile attaches to /usr/bin/bwrap, want exactly one (shift2eu-audit-bwrap): see runbook step 10"
+            echo "::error title=Audit model::no shift2eu-audit-bwrap profile is loaded, want exactly one: see runbook step 10"
+            exit 1
+          fi
+          label="$(/usr/bin/bwrap --unshare-all --die-with-parent --ro-bind / / /usr/bin/gnucat /proc/self/attr/apparmor/current)"
+          if [ "${label}" != "shift2eu-audit-bwrap (unconfined)" ]; then
+            echo "::error title=Audit model::bubblewrap runs under AppArmor label ${label}, want shift2eu-audit-bwrap (unconfined): see runbook step 10"
             exit 1
           fi
           if [ "$(/usr/bin/sudo /usr/bin/gnucat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" != "1" ]; then
