@@ -7575,3 +7575,76 @@ The code:
   and `/usr/bin/bwrap` held to their one argument list), with their tests.
 
 The runbook's step 10 (the guard's errors) and step 11 (the GNU check's) are in `docs/dev-environment.md`.
+
+## Amendment: the runner root in either of the hosted runner's two layouts (issue #1097, 2026-12-24)
+
+The first audit run on `ubuntu-26.04` (run 51660847560) stopped in the immutability step: the step's
+`Runner.Worker` ran from `/home/runner/actions-runner/extracted/bin/Runner.Worker`, and the steps accepted
+only `/home/runner/actions-runner/cached/<version>/bin/Runner.Worker` (issue #853). The three steps that
+bind the runner root R (immutable, record, verify) now accept **exactly two places** and refuse every
+other one as before:
+
+| Layout | Worker | R | Directories locked with `chattr +i` besides the work tree's four |
+|---|---|---|---|
+| cached | `/home/runner/actions-runner/cached/<version>/bin/Runner.Worker`, `<version>` one component, not `.` or `..`, no control character | `.../cached/<version>` | externals, R, `cached`, `/home/runner/actions-runner` |
+| extracted | the literal `/home/runner/actions-runner/extracted/bin/Runner.Worker`, no wildcard | `/home/runner/actions-runner/extracted` | externals, R, `/home/runner/actions-runner` (named once, not twice) |
+
+The extracted arm sets `version="extracted"` only to pass the place refusal's condition; no step uses
+`version` after it, in a path or a message. The three place refusals name both places. Still refused, by
+the place refusal or the walk's "no Runner.Worker": `actions-runner/bin`, `actions-runner/<version>`,
+`extracted/<x>/bin`, `cached/bin`, `/home/runner/extracted/bin` (the arm64 partner images' place) and a
+self-updated `bin.<version>/Runner.Worker`. The link walk from R up to `/home/runner`, the externals rule
+(a plain directory, a link named directly to `R/externals.<version>`, or one below `/opt/runner-cache/`
+with the root-owned ancestor chain from `/opt`), and the `node24` requirement are unchanged; they depend
+on R alone.
+
+**Why the layout changed: GitHub's hosted provisioning, not the image or the runner.** Neither
+`actions/runner` 2.338.x nor the 26.04 image's build scripts make `extracted/`:
+
+- Our last good 24.04 audit (run 50794711800, 2026-12-21) and the failing 26.04 run both ran runner
+  2.338.2. The runner's source holds no `cached/` or `extracted/`; the only layout it makes itself is the
+  self-update's `bin.<version>` and `externals.<version>`
+  (https://github.com/actions/runner/tree/v2.338.2/src,
+  https://github.com/actions/runner/blob/v2.338.2/src/Misc/layoutbin/update.sh.template).
+- `actions/runner-images` installs no runner: nothing under `images/ubuntu/scripts/build/` at
+  `ubuntu26/20261214.36` names `actions-runner` or `runner-cache`
+  (https://github.com/actions/runner-images/tree/ubuntu26/20261214.36/images/ubuntu/scripts/build), and
+  the release notes list tool updates only
+  (https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261214.36).
+- What changed with the failing machines is the "Runner Image Provisioner" log group's version,
+  **20261111.635 to 20261207.648**, with the image 20261129.15.1 to 20261214.36.1. Other projects' logs
+  show `cached/2.338.2` on the first and `extracted/` on the second, on Azure and AWS alike
+  (https://github.com/roryeckel/hooknostic/pull/415, https://github.com/slopvac/slopvac/pull/1279).
+- Both layouts have been seen **on 24.04 and on 26.04**, before this: an ubuntu-24.04 job of 2026-08-11
+  mounted `/home/runner/actions-runner/extracted/externals`
+  (https://github.com/link-assistant/formal-ai/blob/main/dev/log/issues/999/pulls/1000/ci-logs/run-31512369870.log),
+  and one run held both layouts across its jobs (https://github.com/slint-ui/slint/pull/12744).
+
+These are other people's observations, read as data. The likely mechanism, undocumented: `cached/<version>`
+is a runner version the image pre-caches, and `extracted/` a runner package the provisioning agent unpacks
+when it uses none of them. Which one a VM gets can change between provisioner or image versions in either
+direction, so the steps treat **either layout as possible on any image**, not one per image.
+
+**Alternatives considered.** A wildcard (`extracted/*/bin`, or `actions-runner/*/bin`) was refused: a
+place no run has shown is a place the session's leftovers could make. A search of `/home/runner` stays
+refused (issue #853). Pinning the runner image or provisioner is not something a hosted job can do.
+
+**For the maintainer's next run (#578).** The extracted layout is only known from other projects' logs;
+the run must confirm:
+
+- The **risk**: `chattr +i` on R (`extracted`) stops anyone, root's processes included, from creating,
+  renaming or removing an entry directly in R. The same lock held on `cached/<version>`, which also holds
+  `_diag`, `.credentials` and `.runner`. If extracted's agent rewrites `.credentials` or `.runner` by
+  create-and-rename during the job, a later step or the job's end fails there; the log then names the
+  file, and the lock has to leave R out in that layout, by a new amendment.
+- The record step's externals target line, which shows whether extracted's `externals` is a directory or
+  a link, and its owner; record it here and in the runbook's step 10.
+- The immutable step's `the immutable directory` lines: seven, `/home/runner/actions-runner` once.
+
+*Where it is held.* `.github/workflows/scheduled-security-audit.yml` (the three steps). In
+`test/architecture/internal/check`: `auditworkflow.go` (`workerVersion`, `workerPlaceMsg`,
+`verifyWorkerPlaceMsg`, `immutableWorkerPlaceMsg`, `immutableParents`, and `pinnedScript`, which names a
+dropped block by its own first line when the block's last line equals the line before it), the fixtures
+`testdata/auditworkflow/valid.yml` and `runner-ancestry-steps.yml`, and the tests in
+`auditworkflow_test.go`, `auditimmutable_test.go` and `auditlinkednode_test.go`. The runbook's step 10
+names both places, both lists and the new messages.

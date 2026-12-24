@@ -1539,9 +1539,13 @@ The model job's errors that point here are titled `Audit model`. What each means
 - The record step (before the session) and the verify step (before the upload) bind the runner's
   install directory, the runner root, to the `Runner.Worker` that executes the step: the step shell's
   parent, or the first of its ancestors (ten at most) whose `/proc/<pid>/exe` ends in
-  `/bin/Runner.Worker`, which must be `/home/runner/actions-runner/cached/<version>/bin/Runner.Worker`
-  with `<version>` one directory; the root is that `<version>` directory, with no link on the way from
-  `/home/runner` down to it. The other cached runner versions the hosted image keeps are ignored (issue
+  `/bin/Runner.Worker`, which must be in one of two places. Either
+  `/home/runner/actions-runner/cached/<version>/bin/Runner.Worker` with `<version>` one directory, and
+  the root is that `<version>` directory; or exactly
+  `/home/runner/actions-runner/extracted/bin/Runner.Worker`, and the root is
+  `/home/runner/actions-runner/extracted` (issue #1097: GitHub's hosted provisioning gives either
+  layout on any image, ADR 0040's amendment of 2026-12-24). Either way no link may sit on the way from
+  `/home/runner` down to the root. The other cached runner versions the hosted image keeps are ignored (issue
   #853; this fixes run 47118406605, where the image held both `2.338.0` and `2.338.2` and the old search
   of `/home/runner` refused the run for finding two). The steps then check each
   `externals/node*/bin/node` under the root and record the root and the nodes in
@@ -1558,11 +1562,15 @@ The model job's errors that point here are titled `Audit model`. What each means
   - `the runner root check found no Runner.Worker among the step's ancestor processes`: no ancestor of
     the step's shell, within ten, runs a `bin/Runner.Worker`, so the runner starts steps another way.
     `the runner root check found the step's Runner.Worker at <path>, want
-    /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached` (the
-    verify step's line says `found no executing Runner.Worker at ...` and names no path): the image
-    runs its worker from another place, a version directory named `.` or `..` or holding a control
-    character, or a worker that is no regular file; a link at `actions-runner`, `cached` or the version
-    directory also shows as this line, since `/proc/<pid>/exe` is already the worker's real path. `the
+    /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached, or
+    /home/runner/actions-runner/extracted/bin/Runner.Worker` (the verify step's line says `found no
+    executing Runner.Worker at /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one
+    directory below cached, or /home/runner/actions-runner/extracted/bin/Runner.Worker, want the root
+    /srv/audit/node.paths records: <R0>` and names no path it found): the image runs its worker from a
+    third place (for one, `actions-runner/bin`, `actions-runner/<version>`, `extracted/<x>/bin`,
+    `cached/bin`, `/home/runner/extracted` or a self-updated `bin.<version>`), a version directory
+    named `.` or `..` or holding a control character, or a worker that is no regular file; a link at
+    `actions-runner`, `cached`, `extracted` or the version directory also shows as this line, since `/proc/<pid>/exe` is already the worker's real path. `the
     runner root check found a link at <path>, on the path of the step's Runner.Worker` (the verify
     step's line names no path): one of those directories was swapped for a link after the worker's
     path was read. From the record step, each means the image changed its layout: report
@@ -1693,7 +1701,10 @@ The model job's errors that point here are titled `Audit model`. What each means
   gives the upload action's tree and each node's directory to `root:root` with no write bit, still
   readable and searchable by group and world (`chmod -R a-w,go+rX`), and sets the immutable flag (`chattr
   +i`) on `/home/runner/work`, `_actions`, `_actions/actions`, `upload-artifact`, the externals
-  directory, the runner root, the directory above it (`cached`) and `/home/runner/actions-runner`.
+  directory, the runner root, the directory above it (`cached`) and `/home/runner/actions-runner`. In
+  the extracted layout (issue #1097) the root is `/home/runner/actions-runner/extracted`, whose parent
+  is `/home/runner/actions-runner` itself, so the list is the externals directory, the root and
+  `/home/runner/actions-runner`, each once: seven directories, not eight.
   On every bump of `actions/upload-artifact`, re-check that it still runs no `post:` step: a post step
   would run from the immutable tree after the session (ADR 0040). **The first run after the merge is the
   confirmation** issue #863 asks for, since only the hosted image shows whether the runner writes under
@@ -1707,7 +1718,7 @@ The model job's errors that point here are titled `Audit model`. What each means
     (<symbolic>)` with no `w` in the symbolic mode, for `/home/runner/work/_actions/actions/upload-artifact`
     and each `.../externals/node*` directory, and one line per directory, `the immutable directory <D>:
     owner ..., mode ..., flags <flags>` with an `i` in `<flags>` (`----i---------e-------` or the like),
-    for the eight directories above;
+    for the eight directories above (seven in the extracted layout);
   - in the verify step, the same `the immutable tree ...` and `the immutable directory ..., flags ...i...`
     lines, and no `::error` line;
   - the upload step uploading the model's ciphertext, the post-job and `Complete job` steps finishing,
@@ -1724,7 +1735,9 @@ The model job's errors that point here are titled `Audit model`. What each means
     the cache chain it locks hangs from, still a link, not root's or writable by group or world after
     the step took the write bits off, ...` means its `chmod go-w` left `/opt` as it was or it was
     swapped while the step ran: keep the log and report it. `the immutability check found no
-    Runner.Worker ...`, `... found the step's Runner.Worker at <W>, want ...`, `... found a link at <P>,
+    Runner.Worker ...`, `... found the step's Runner.Worker at <W>, want
+    /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached, or
+    /home/runner/actions-runner/extracted/bin/Runner.Worker`, `... found a link at <P>,
     on the path of the step's Runner.Worker`, `... found the externals link <R>/externals with the text
     <X>, resolving to <D>, want ...` (also a chain of links, whose text names another path than
     `<D>`), `... found /opt with owner <uid> and mode <octal>, the directory the cache chain it locks
