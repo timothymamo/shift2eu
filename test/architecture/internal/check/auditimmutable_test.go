@@ -2016,8 +2016,11 @@ func auditImmutableNodePaths(t *testing.T, tree *auditRunnerTree) []string {
 // and world able to read and to search, so a tree the image left its owner's alone does not become one the
 // record and verify steps cannot read (chmod -R a-w,go+rX, its review finding 5); and then one chattr and one
 // lsattr per directory whose entry names a tree: /home/runner/work and the action's own three directories
-// below it, the externals directory the nodes are recorded under, the runner root, its cached directory and
-// /home/runner/actions-runner (issue #863's follow-up, amendment of 2026-12-05).
+// below it, the externals directory the nodes are recorded under, the runner root, and then the directory
+// between the runner root and /home/runner/actions-runner when there is one: in the cache layout R sits under
+// cached/<version>, so cached is named and then /home/runner/actions-runner, while in the extracted layout R
+// sits directly under /home/runner/actions-runner, its parent, which is named once (issue #863's follow-up,
+// amendment of 2026-12-05; issue #1097).
 func auditImmutableCalls(t *testing.T, tree *auditRunnerTree, recorded []string, chain bool) []string {
 	t.Helper()
 

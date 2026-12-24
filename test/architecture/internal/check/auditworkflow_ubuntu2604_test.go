@@ -252,23 +252,30 @@ func TestAuditWorkflowRequiresGNUCoreutilPathsAndLists(t *testing.T) {
 		})
 	}
 
-	// sudo's grammar is [options] [VAR=value...] command: options end before the
-	// first assignment, so a dash word after an assignment is the command and
-	// its arguments are not commands the shell runs (issue #1096). The injected
-	// line still draws its step's pinned-script refusal, so this case pins that
-	// the coreutil scanner draws no bare-coreutil refusal behind it.
-	t.Run("sudo options after an assignment word are not options", func(t *testing.T) {
-		t.Parallel()
+	// Ubuntu 26.04's sudo is sudo-rs, whose grammar around an assignment is
+	// unconfirmed, so a dash word after an assignment word is refused as an
+	// option this check does not know rather than taken as the command (issue
+	// #1096, issue #1097's review). The injected line still draws its step's
+	// pinned-script refusal, so each row pins that the coreutil scanner itself
+	// refuses the dash word.
+	for _, tc := range []struct {
+		name string
+		cmd  string
+		want []string
+	}{
+		{"sudo FOO=bar -u root mkdir x", "sudo FOO=bar -u root mkdir x", []string{"sudo -u", "an option this check does not know"}},
+		{"sudo FOO=x -u root sha256sum f", "sudo FOO=x -u root sha256sum f", []string{"sudo -u", "an option this check does not know"}},
+		{"sudo FOO=x -- mkdir x", "sudo FOO=x -- mkdir x", []string{"sudo --", "an option this check does not know"}},
+	} {
+		t.Run("a sudo dash word after an assignment fails closed: "+tc.name, func(t *testing.T) {
+			t.Parallel()
 
-		doc := mutate(t, acceptedWorkflow, govulncheckMkdir,
-			"          sudo FOO=bar -u root mkdir x\n")
+			doc := mutate(t, acceptedWorkflow, govulncheckMkdir, "          "+tc.cmd+"\n")
 
-		for _, m := range auditFresh(t, accepted, check.AuditWorkflow([]byte(doc))) {
-			if strings.Contains(m, "is uutils'") || strings.Contains(m, "an option this check does not know") {
-				t.Errorf("AuditWorkflow() = %q, want no bare-coreutil refusal for sudo FOO=bar -u root mkdir x: sudo's options end before the first assignment, so -u is the command word and mkdir is an argument, not a command (issue #1096)", m)
-			}
-		}
-	})
+			auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)), tc.want,
+				"the scanner refusing "+tc.cmd+" after its assignment rather than passing it")
+		})
+	}
 }
 
 // auditGNUStepBlock finds the "Check the GNU coreutils" step block whose for

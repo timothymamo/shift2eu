@@ -104,6 +104,13 @@ func TestAuditWorkflowBwrapGuardBehaviour(t *testing.T) {
 			wantError: "the AppArmor profile other//bwrap is still loaded",
 		},
 		{
+			name:      "a child profile named unpriv_bwrap is refused",
+			profiles:  goodProfiles + "other//unpriv_bwrap (enforce)\n",
+			label:     goodLabel,
+			sysctl:    goodSysctl,
+			wantError: "the AppArmor profile other//unpriv_bwrap is still loaded",
+		},
+		{
 			name:      "a loaded bwrap profile is refused",
 			profiles:  goodProfiles + "bwrap (enforce)\n",
 			label:     goodLabel,
@@ -212,7 +219,10 @@ func TestAuditWorkflowBwrapGuardBehaviour(t *testing.T) {
 				writeFile(t, filepath.Join(root, "proc/sys/kernel/apparmor_restrict_unprivileged_userns"), row.sysctl+"\n")
 
 				cmd := exec.Command("bash", "-c", local)
-				cmd.Env = []string{}
+				// The fakes call /bin/cat by absolute path. A PATH holding only
+				// the rewritten bin directory makes any bare command the guard
+				// adds resolve to a fake or fail, never to the host's real one.
+				cmd.Env = []string{"PATH=" + filepath.Join(root, "usr", "bin")}
 
 				out, err := cmd.CombinedOutput()
 

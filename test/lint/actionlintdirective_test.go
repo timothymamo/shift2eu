@@ -275,16 +275,21 @@ func TestActionlintDirectiveChecker(t *testing.T) {
 			want: true,
 		},
 		{
-			name: "a hash inside a double-quoted string is no comment",
-			src:  "run: echo \"see # actionlint:ignore -- reviewed exception\"\n",
+			name: "a malformed directive after a balanced quote in a one-line plain scalar is refused",
+			src:  "run: echo \"x # actionlint:ignore\"\n",
+			want: true,
 		},
 		{
-			name: "a hash inside a single-quoted string is no comment",
-			src:  "run: echo 'see # actionlint:ignore -- reviewed exception'\n",
+			name: "a hash inside a double-quoted string in a block scalar body is no comment",
+			src:  "run: |\n  echo \"see # actionlint:ignore -- reviewed exception\"\n",
 		},
 		{
-			name: "a real directive after a quoted hash is still checked",
-			src:  "run: echo \"a # b\" # actionlint:ignore\n",
+			name: "a hash inside a single-quoted string in a block scalar body is no comment",
+			src:  "run: |\n  echo 'see # actionlint:ignore -- reviewed exception'\n",
+		},
+		{
+			name: "a real directive after a quoted hash in a block scalar body is still checked",
+			src:  "run: |\n  echo \"a # b\" # actionlint:ignore\n",
 			want: true,
 		},
 	}
