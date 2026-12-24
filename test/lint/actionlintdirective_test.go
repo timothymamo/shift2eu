@@ -57,8 +57,9 @@ func actionlintDirectiveProblems(path string, src []byte) []string {
 // body, a sibling key, a decoy comment that looks like a header), so any
 // attempt to skip quoted strings can hide a malformed directive that YAML
 // reads as a comment. Refusing more is safe: a quoted "# actionlint:ignore"
-// in a script is refused as a malformed directive, and a real script line can
-// move its # out of the quotes. A comment whose first word only starts with
+// in a script is refused as a malformed directive, and a script line that
+// needs such text can avoid the " #" sequence (for example by splitting the
+// string). A comment whose first word only starts with
 // actionlint:ignore (such as actionlint:ignore" left by a closing quote) is
 // refused as a malformed directive.
 func checkActionlintDirectiveLine(line string) string {
