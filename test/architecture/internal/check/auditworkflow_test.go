@@ -6782,6 +6782,15 @@ func TestAuditWorkflow(t *testing.T) {
 			wantAll: []string{"PATH", "bin", "docker", "writes docker under the pinned bin"},
 		},
 		{
+			// The fuzz step runs /usr/bin/gnutimeout by its absolute path, so a timeout
+			// here stands in for nothing; it is still refused because the pinned bin
+			// admits only its pinned lines (issue #1096).
+			name: "the checks job's Download the Go modules step copying a timeout into the pinned bin",
+			workflow: mutate(t, acceptedWorkflow, auditGoModulesRunHead,
+				auditGoModulesRunHead+"          /usr/bin/gnucp /usr/bin/gnutrue \"${RUNNER_TEMP}/bin/timeout\"\n"),
+			wantAll: []string{"PATH", "bin", "timeout", "pinned bin"},
+		},
+		{
 			// The refusal comes from the alias assignment line, which names the
 			// pinned bin; the ln -s line alone draws no message, because the scan
 			// does not read ${b}, an alias outside the textual rule (ADR 0040,
@@ -11287,10 +11296,12 @@ const auditModelWorkerWalk = `          worker=""
           done
 `
 
-// auditModelWorkerVersion takes the worker's <version> below /home/runner/actions-runner/cached/, or none
-// for a worker anywhere else (issue #853).
+// auditModelWorkerVersion takes the worker's <version> below /home/runner/actions-runner/cached/ or the
+// literal /home/runner/actions-runner/extracted/bin/Runner.Worker, or none for a worker anywhere else
+// (issues #853 and #1097).
 const auditModelWorkerVersion = `          case "${worker}" in
             /home/runner/actions-runner/cached/*/bin/Runner.Worker) version="${worker#/home/runner/actions-runner/cached/}" && version="${version%/bin/Runner.Worker}" ;;
+            /home/runner/actions-runner/extracted/bin/Runner.Worker) version="extracted" ;;
             *) version="" ;;
           esac
 `
@@ -11305,7 +11316,7 @@ const (
           fi
 `
 	auditModelRootPlaceBranch = `          if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]; then
-            echo "::error title=Audit model::the runner root check found the step's Runner.Worker at ${worker//[[:cntrl:]%]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached: see runbook step 10"
+            echo "::error title=Audit model::the runner root check found the step's Runner.Worker at ${worker//[[:cntrl:]%]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached, or /home/runner/actions-runner/extracted/bin/Runner.Worker: see runbook step 10"
             exit 1
           fi
 `
@@ -11331,7 +11342,7 @@ const (
           fi
 `
 	auditModelVerifyRootPlaceBranch = `          if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]; then
-            echo "::error title=Audit model::the runner root check found no executing Runner.Worker at /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, want the root /srv/audit/node.paths records: ${rootshown}: see runbook step 10"
+            echo "::error title=Audit model::the runner root check found no executing Runner.Worker at /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached, or /home/runner/actions-runner/extracted/bin/Runner.Worker, want the root /srv/audit/node.paths records: ${rootshown}: see runbook step 10"
             exit 1
           fi
 `
@@ -13381,6 +13392,108 @@ func TestAuditWorkflowRefusesAVersionCheckWithoutTheDotAndControlCharacterRefusa
 				}
 			}
 		})
+	}
+}
+
+// TestAuditWorkflowPinsTheExtractedRunnerLayout pins issue #1097 in the check and in both documents: the
+// runner's second layout has its worker at the literal /home/runner/actions-runner/extracted/bin/Runner.Worker,
+// so the record, verify and immutable steps accept exactly that arm beside cached/<version>, and every refusal
+// names both accepted places. The accepted shape and the shipped workflow must both carry them, and a wildcard
+// extracted arm, a missing arm or a one-place refusal message draws the check's refusal.
+func TestAuditWorkflowPinsTheExtractedRunnerLayout(t *testing.T) {
+	t.Parallel()
+
+	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+
+	src, err := os.ReadFile(filepath.FromSlash("../../../../.github/workflows/scheduled-security-audit.yml"))
+	if err != nil {
+		t.Fatalf("read the shipped workflow: %v, want the document the check pins (issue #1097)", err)
+	}
+
+	const (
+		extractedArm = `/home/runner/actions-runner/extracted/bin/Runner.Worker) version="extracted" ;;`
+		twoPlaces    = `/home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached, or /home/runner/actions-runner/extracted/bin/Runner.Worker`
+	)
+
+	steps := []string{auditModelRecordStep, auditModelVerifyStep, auditModelImmutableStep}
+
+	for _, document := range []struct {
+		name     string
+		contents string
+	}{
+		{name: "the accepted shape", contents: acceptedWorkflow},
+		{name: "the shipped workflow", contents: string(src)},
+	} {
+		for _, step := range steps {
+			t.Run(document.name+": "+step+" carries the extracted arm and the two-place message", func(t *testing.T) {
+				t.Parallel()
+
+				joined := strings.Join(auditWorkflowStepCode(t, document.contents, step), "\n")
+
+				if !strings.Contains(joined, extractedArm) {
+					t.Errorf("%s: the step %q holds no line with %q, want the literal extracted worker arm beside the cached arm (issue #1097)", document.name, step, extractedArm)
+				}
+
+				if strings.Contains(joined, "actions-runner/extracted/*/bin/Runner.Worker") {
+					t.Errorf("%s: the step %q holds a wildcard extracted arm, want the literal /home/runner/actions-runner/extracted/bin/Runner.Worker alone (issue #1097)", document.name, step)
+				}
+
+				if !strings.Contains(joined, twoPlaces) {
+					t.Errorf("%s: the step %q holds no refusal naming both accepted worker places (%q), want the cached place and the extracted place together (issue #1097)", document.name, step, twoPlaces)
+				}
+			})
+		}
+	}
+
+	accepted := check.AuditWorkflow([]byte(acceptedWorkflow))
+	if len(accepted) != 0 {
+		t.Fatalf("AuditWorkflow(%s) = %q, want no message: the accepted shape carries the extracted arm and the two-place refusal in all three steps (issue #1097)", auditWorkflowFixture, accepted)
+	}
+
+	for _, step := range steps {
+		for _, mutation := range []struct {
+			name     string
+			old, new string
+		}{
+			{
+				name: "a wildcard extracted arm",
+				old:  "            /home/runner/actions-runner/extracted/bin/Runner.Worker) version=\"extracted\" ;;\n",
+				new:  "            /home/runner/actions-runner/extracted/*/bin/Runner.Worker) version=\"extracted\" ;;\n",
+			},
+			{
+				name: "a missing extracted arm",
+				old:  "            /home/runner/actions-runner/extracted/bin/Runner.Worker) version=\"extracted\" ;;\n",
+				new:  "",
+			},
+			{
+				name: "a one-place refusal message",
+				old:  ", or /home/runner/actions-runner/extracted/bin/Runner.Worker",
+				new:  "",
+			},
+		} {
+			t.Run(step+": "+mutation.name+" is refused", func(t *testing.T) {
+				t.Parallel()
+
+				block := auditStepBlock(t, acceptedWorkflow, "      - name: "+step)
+				if got := strings.Count(block, mutation.old); got != 1 {
+					t.Fatalf("the step %q holds %q %d times, want exactly once: the case mutates the extracted layout's line (issue #1097)", step, mutation.old, got)
+				}
+
+				mutated := strings.Replace(block, mutation.old, mutation.new, 1)
+				doc := mutate(t, acceptedWorkflow, block, mutated)
+				fresh := auditFreshNewMessages(t, accepted, check.AuditWorkflow([]byte(doc)), []string{step},
+					"the "+step+" step with "+mutation.name)
+
+				joined := strings.Join(fresh, "\n")
+				if !strings.Contains(joined, step) {
+					t.Errorf("AuditWorkflow() = %q, want a message naming the step %q: the pinned script refuses a changed line and names the step it holds (issue #1097)", fresh, step)
+				}
+
+				if !strings.Contains(joined, "extracted") {
+					t.Errorf("AuditWorkflow() = %q, want a message naming the extracted layout's pinned line: the refusal quotes the line the step must hold (issue #1097)", fresh)
+				}
+			})
+		}
 	}
 }
 

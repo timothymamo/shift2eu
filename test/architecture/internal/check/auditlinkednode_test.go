@@ -128,6 +128,11 @@ type auditRunnerTree struct {
 	// than the frame above it: the case about a step no Runner.Worker runs under puts its shell below them
 	// (issue #853's review finding A).
 	frames string
+	// workerFrame is the script the innermost frame of the chain above a Runner.Worker runs to spawn that
+	// Runner.Worker, which then runs the step's shell as its child: every step runAs starts is below the
+	// frames, so a walk that climbs past a worker whose path it does not match ends inside them and never
+	// reaches the process that runs the test, which in CI holds the job's own Runner.Worker (issue #1097).
+	workerFrame string
 }
 
 // TestAuditRecordAndVerifyStepsHoldTheRunnerRelease pins the record and then the verify step over the tree
@@ -2619,6 +2624,198 @@ func TestAuditRecordAndVerifyStepsRefuseTheRunnerCacheExternalsLink(t *testing.T
 	}
 }
 
+// TestAuditRecordAndVerifyStepsAcceptTheExtractedRunner pins issue #1097's second accepted worker layout: the
+// runner root R is /home/runner/actions-runner/extracted, so R/bin/Runner.Worker is the literal
+// /home/runner/actions-runner/extracted/bin/Runner.Worker, whichever externals layout the image leaves: R/externals
+// a real directory, a link to R/externals.<version>, or a link into the image's cache below /opt/runner-cache.
+// Both steps bind R to that worker, record it as node.paths' first line, digest each node by its real path and pass.
+func TestAuditRecordAndVerifyStepsAcceptTheExtractedRunner(t *testing.T) {
+	t.Parallel()
+
+	realExternals := func(t *testing.T, tree *auditRunnerTree) string {
+		t.Helper()
+
+		auditStepExtractedRunner(t, tree)
+
+		return filepath.Join(tree.runner, "externals")
+	}
+	runnerLink := func(t *testing.T, tree *auditRunnerTree) string {
+		t.Helper()
+
+		auditStepExtractedRunner(t, tree)
+
+		target := filepath.Join(tree.runner, "externals."+auditStepExternalsVersion)
+
+		return auditStepExternalsLink(t, tree, target, target)
+	}
+	cacheLink := func(t *testing.T, tree *auditRunnerTree) string {
+		t.Helper()
+
+		auditStepExtractedRunner(t, tree)
+
+		return auditStepRunnerCacheLink(t, tree, filepath.Join(tree.cache, "externals"))
+	}
+
+	for _, tc := range []struct {
+		name   string
+		layout func(t *testing.T, tree *auditRunnerTree) string
+	}{
+		{name: "R/externals a real directory", layout: realExternals},
+		{name: "R/externals a link to R/externals.<version>", layout: runnerLink},
+		{name: "R/externals a link below /opt/runner-cache", layout: cacheLink},
+	} {
+		t.Run("both steps read the node set behind "+tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			tree := newAuditRunnerTree(t)
+			real := tc.layout(t, tree)
+			nodes := tree.nodesUnder(real)
+			record := tree.stepCode(t, auditModelRecordStep)
+			verify := tree.stepCode(t, auditModelVerifyStep)
+
+			out, err := tree.run(t, record)
+			if err != nil {
+				t.Fatalf("the record step over the extracted runner layout, R = %q, %s, failed: %v, output %q: the runner root is /home/runner/actions-runner/extracted, whose bin/Runner.Worker is the literal worker path the step accepts (issue #1097)", tree.runner, tc.name, err, out)
+			}
+
+			digests := tree.digests(t)
+
+			var digested []string
+
+			for path := range digests {
+				if strings.Contains(path, "/externals") {
+					digested = append(digested, path)
+				}
+			}
+
+			slices.Sort(digested)
+			slices.Sort(nodes)
+
+			if diff := cmp.Diff(nodes, digested); diff != "" {
+				t.Errorf("the manifest's node digest lines differ from the nodes under the extracted runner (-want +got):\n%s\nthe record step digests each node by its readlink -f path under R/externals from the extracted root %s (issue #1097)", diff, real)
+			}
+
+			tree.requireNodePaths(t, nodes)
+
+			if out, err := tree.run(t, verify); err != nil {
+				t.Fatalf("the verify step over the extracted runner layout %s failed: %v, output %q: it binds the same extracted root and compares the same real paths (issue #1097)", tc.name, err, out)
+			}
+		})
+	}
+}
+
+// TestAuditRecordAndVerifyStepsRefuseWorkerPathsOutsideTheTwoLayouts pins issue #1097's refused worker paths in
+// both layouts: only /home/runner/actions-runner/cached/<version>/bin/Runner.Worker and the literal
+// /home/runner/actions-runner/extracted/bin/Runner.Worker bind a root. The refusal names both accepted places.
+func TestAuditRecordAndVerifyStepsRefuseWorkerPathsOutsideTheTwoLayouts(t *testing.T) {
+	t.Parallel()
+
+	for _, layout := range []struct {
+		name  string
+		setup func(t *testing.T, tree *auditRunnerTree)
+	}{
+		{name: "cached", setup: func(*testing.T, *auditRunnerTree) {}},
+		{name: "extracted", setup: auditStepExtractedRunner},
+	} {
+		for _, path := range auditRefusedWorkerPaths {
+			t.Run(layout.name+" record step refuses "+path, func(t *testing.T) {
+				t.Parallel()
+
+				tree := newAuditRunnerTree(t)
+				layout.setup(t, tree)
+
+				at := tree.expand(path)
+				drift := auditTreeDrift{kind: auditDriftWorkerMoved, at: path, worker: path}
+				drift.apply(t, tree)
+
+				out, err := tree.runAs(t, at, tree.stepCode(t, auditModelRecordStep), auditStepLimit)
+				if strings.HasSuffix(path, "/bin/Runner.Worker") {
+					requireOneRefusalLineHoldingEvery(t, "the record step", out, err, []string{
+						"the runner root check found the step's Runner.Worker at",
+						auditTwoWorkerPlaces(tree),
+					})
+				} else {
+					requireOneRefusalLineHoldingEvery(t, "the record step", out, err, []string{
+						"the runner root check found no Runner.Worker among the step's ancestor processes",
+					})
+				}
+			})
+
+			t.Run(layout.name+" verify step refuses "+path, func(t *testing.T) {
+				t.Parallel()
+
+				tree := newAuditRunnerTree(t)
+				layout.setup(t, tree)
+
+				if out, err := tree.run(t, tree.stepCode(t, auditModelRecordStep)); err != nil {
+					t.Fatalf("the record step over the %s layout failed before the case moved the worker to %q: %v, output %q (issue #1097)", layout.name, path, err, out)
+				}
+
+				at := tree.expand(path)
+				drift := auditTreeDrift{kind: auditDriftWorkerMoved, at: path, worker: path}
+				drift.apply(t, tree)
+
+				out, err := tree.runAs(t, at, tree.stepCode(t, auditModelVerifyStep), auditStepLimit)
+				if strings.HasSuffix(path, "/bin/Runner.Worker") {
+					requireOneRefusalLineHoldingEvery(t, "the verify step", out, err, []string{
+						"the runner root check found no executing Runner.Worker at",
+						auditTwoWorkerPlaces(tree),
+					})
+				} else {
+					requireOneRefusalLineHoldingEvery(t, "the verify step", out, err, []string{
+						"the runner root check found no Runner.Worker among the step's ancestor processes",
+					})
+				}
+			})
+		}
+	}
+}
+
+// TestAuditRecordAndVerifyStepsRefuseLinksOnTheExtractedPath pins issue #1097's link rule for the extracted
+// layout: a link at the extracted root or at /home/runner's actions-runner directory moves the worker off the
+// accepted path, so both steps refuse it and name both accepted places.
+func TestAuditRecordAndVerifyStepsRefuseLinksOnTheExtractedPath(t *testing.T) {
+	t.Parallel()
+
+	for _, at := range []string{"{R}", "{actions-runner}"} {
+		t.Run("the record step refuses a link at "+at, func(t *testing.T) {
+			t.Parallel()
+
+			tree := newAuditRunnerTree(t)
+			auditStepExtractedRunner(t, tree)
+
+			drift := auditTreeDrift{kind: auditDriftLink, at: at}
+			drift.apply(t, tree)
+
+			out, err := tree.run(t, tree.stepCode(t, auditModelRecordStep))
+			requireOneRefusalLineHoldingEvery(t, "the record step", out, err, []string{
+				"the runner root check found the step's Runner.Worker at",
+				auditTwoWorkerPlaces(tree),
+			})
+		})
+
+		t.Run("the verify step refuses a link at "+at, func(t *testing.T) {
+			t.Parallel()
+
+			tree := newAuditRunnerTree(t)
+			auditStepExtractedRunner(t, tree)
+
+			if out, err := tree.run(t, tree.stepCode(t, auditModelRecordStep)); err != nil {
+				t.Fatalf("the record step over the extracted layout failed before the case linked %s: %v, output %q (issue #1097)", at, err, out)
+			}
+
+			drift := auditTreeDrift{kind: auditDriftLink, at: at}
+			drift.apply(t, tree)
+
+			out, err := tree.run(t, tree.stepCode(t, auditModelVerifyStep))
+			requireOneRefusalLineHoldingEvery(t, "the verify step", out, err, []string{
+				"the runner root check found no executing Runner.Worker at",
+				auditTwoWorkerPlaces(tree),
+			})
+		})
+	}
+}
+
 // auditStepRunnerCacheNodeLink lays the image's cache layout out and makes path, a component below the target
 // down to a node, a link to the directory it was, as an image that keeps a node's directory behind a link
 // would: away is where the component moves to, relative to the target directory (issue #869).
@@ -2704,6 +2901,39 @@ func auditRequireOneRefusalLine(t *testing.T, step, out string, err error) strin
 	}
 
 	return lines[0]
+}
+
+// auditStepExtractedRunner moves the tree's runner root R from actions-runner/cached/2.338.2 to
+// actions-runner/extracted, the layout GitHub's hosted provisioning may leave instead (issue #1097), and
+// points the tree's worker at it.
+func auditStepExtractedRunner(t *testing.T, tree *auditRunnerTree) {
+	t.Helper()
+
+	extracted := filepath.Join(tree.root, "actions-runner", "extracted")
+
+	if err := os.Rename(tree.runner, extracted); err != nil {
+		t.Fatalf("os.Rename(%q, %q) = %v, want the runner root at actions-runner/extracted, the layout GitHub's hosted provisioning may leave (issue #1097)", tree.runner, extracted, err)
+	}
+
+	tree.runner = extracted
+	tree.worker = filepath.Join(extracted, "bin", "Runner.Worker")
+}
+
+// auditTwoWorkerPlaces is the refusal text naming both accepted worker places, with the tree's root rewritten
+// as the behavioral tests rewrite it (issue #1097).
+func auditTwoWorkerPlaces(tree *auditRunnerTree) string {
+	return tree.expand("{root}/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached, or {root}/actions-runner/extracted/bin/Runner.Worker")
+}
+
+// auditRefusedWorkerPaths are the worker paths neither accepted layout matches, with the tree's placeholders:
+// the record, verify and immutable steps refuse every one of them and name both accepted places (issue #1097).
+var auditRefusedWorkerPaths = []string{
+	"{root}/actions-runner/bin/Runner.Worker",
+	"{root}/actions-runner/2.338.2/bin/Runner.Worker",
+	"{root}/actions-runner/extracted/x/bin/Runner.Worker",
+	"{root}/actions-runner/cached/bin/Runner.Worker",
+	"{root}/extracted/bin/Runner.Worker",
+	"{R}/bin.2.338.2/Runner.Worker",
 }
 
 // auditStepCachedRunner puts another cached runner version under the runner image's cached directory, the
@@ -2985,6 +3215,11 @@ func newAuditRunnerTree(t *testing.T) *auditRunnerTree {
 	tree.frames = filepath.Join(tree.scripts, "frame.sh")
 	auditStepFile(t, tree.frames, "/usr/bin/bash \"$@\"; s=$?; exit \"$s\"\n")
 
+	// The innermost frame runs the worker as its child, which runs the step's shell as its child, so the
+	// step shell's parent is the worker and the worker's ancestors are the frames (issue #1097).
+	tree.workerFrame = filepath.Join(tree.scripts, "worker-frame.sh")
+	auditStepFile(t, tree.workerFrame, `"$1" -c '/usr/bin/bash "$1"; s=$?; exit "$s"' step "$2"; s=$?; exit "$s"`+"\n")
+
 	auditStepFile(t, filepath.Join(tree.runner, "bin", "Runner.Listener"), "runner listener\n")
 
 	// The tools the two steps run: the shell the tree's Runner.Worker is a copy of, the process ancestry the
@@ -3199,14 +3434,18 @@ func (tree *auditRunnerTree) runWithin(t *testing.T, code []string, limit time.D
 }
 
 // runAs runs the step under the Runner.Worker at worker, which a case that moves the worker runs the step
-// under where it stands (issue #853).
+// under where it stands (issue #853). The worker itself runs below ancestryFrames nested live frames of the
+// shell, so a walk that climbs past a worker path it does not match ends inside the frames and never reaches
+// the process that runs the test, which in CI holds the job's own Runner.Worker (issue #1097).
 func (tree *auditRunnerTree) runAs(t *testing.T, worker string, code []string, limit time.Duration) (string, error) {
 	t.Helper()
 
 	tree.requireWorkerAncestry(t, worker)
 
+	frames := tree.ancestryFrames(t)
+
 	return tree.runShell(t, func(script string) []string {
-		return []string{worker, "-c", `/usr/bin/bash "$1"; s=$?; exit "$s"`, "step", script}
+		return tree.framedWorkerArgv(worker, script, frames)
 	}, code, limit)
 }
 
@@ -3487,6 +3726,21 @@ func auditStepFramedArgv(frames, script string, depth int) []string {
 	return append(argv, script)
 }
 
+// framedWorkerArgv returns the command line that runs the step's script below depth live frames of the shell
+// and below the Runner.Worker at worker: the innermost frame spawns the worker, which spawns the step's shell,
+// so the step shell's parent is the worker and the walk up its ancestors climbs the worker, the worker's
+// frame, and the frames above it, ending inside them (issue #1097).
+func (tree *auditRunnerTree) framedWorkerArgv(worker, script string, depth int) []string {
+	argv := make([]string, 0, depth+4)
+	argv = append(argv, "/usr/bin/bash")
+
+	for range depth {
+		argv = append(argv, tree.frames)
+	}
+
+	return append(argv, tree.workerFrame, worker, script)
+}
+
 // requireFramedAncestry fails unless the step's shell really runs below more live frames of the shell than
 // the walk climbs: the case pins the walk's own bound, so a frame bash exec-optimised away, or a shell that
 // runs a -c string in its own process, fails here rather than letting the walk climb out of the frames into
@@ -3600,21 +3854,35 @@ func (tree *auditRunnerTree) runShell(t *testing.T, argv func(script string) []s
 	return text, runErr
 }
 
-// requireWorkerAncestry fails unless the step's shell really runs under worker: the case holds the mechanism
-// the two steps bind the runner root through, so a test whose worker is no ancestor fails here rather than
-// passing or refusing the step for another reason (issue #853). readlink of /proc/<pid>/exe gives the real
-// path, so the worker is compared by its own real path, which the tree's directories make its own.
+// requireWorkerAncestry fails unless the step's shell really runs under worker and below more live frames
+// of the shell than the steps' walk climbs: the case holds the mechanism the two steps bind the runner root
+// through, so a test whose worker is no ancestor, or whose ancestry ends inside fewer frames than the walk
+// climbs and so can reach the process that runs the test - in CI the job's own Runner.Worker - fails here
+// rather than passing or refusing the step for another reason (issue #853, issue #1097). readlink of
+// /proc/<pid>/exe gives the real path, so the worker and the frames are compared by their own real paths,
+// which the tree's directories make their own.
 func (tree *auditRunnerTree) requireWorkerAncestry(t *testing.T, worker string) {
 	t.Helper()
 
 	auditStepRequireTool(t, worker)
+	auditStepRequireTool(t, "/usr/bin/bash")
+
+	frames := tree.ancestryFrames(t)
+	wantAncestors := frames - 1
 
 	probe, err := os.CreateTemp(tree.scripts, "ancestry-*.sh")
 	if err != nil {
 		t.Fatalf("os.CreateTemp(%q) = %v, want a file the ancestry probe is written to (issue #853)", tree.scripts, err)
 	}
 
-	if _, err := probe.WriteString(`readlink "/proc/${PPID}/exe"` + "\n"); err != nil {
+	if _, err := probe.WriteString(
+		`pid="${PPID}"` + "\n" +
+			"for _ in " + auditStepCountWords(wantAncestors) + "; do\n" +
+			`  exe="$(readlink "/proc/${pid}/exe" 2>/dev/null)" || exe=""` + "\n" +
+			`  printf '%s\0' "${exe}"` + "\n" +
+			`  stat="$(cat "/proc/${pid}/stat" 2>/dev/null)" || break` + "\n" +
+			`  read -r _ pid _ <<< "${stat##*) }" || break` + "\n" +
+			"done\n"); err != nil {
 		t.Fatalf("write the ancestry probe: %v (issue #853)", err)
 	}
 
@@ -3625,7 +3893,9 @@ func (tree *auditRunnerTree) requireWorkerAncestry(t *testing.T, worker string) 
 	ctx, cancel := context.WithTimeout(t.Context(), auditStepPrompt)
 	defer cancel()
 
-	out, err := exec.CommandContext(ctx, worker, "-c", `/usr/bin/bash "$1"; s=$?; exit "$s"`, "step", probe.Name()).CombinedOutput()
+	argv := tree.framedWorkerArgv(worker, probe.Name(), frames)
+
+	out, err := exec.CommandContext(ctx, argv[0], argv[1:]...).CombinedOutput()
 	if err != nil {
 		t.Fatalf("run the step's shell under %q = %v, %q, want the Runner.Worker the step's shell runs under: the tree copies the shell to that path, so the ancestry the steps read is the test's own mechanism (issue #853)", worker, err, out)
 	}
@@ -3635,8 +3905,26 @@ func (tree *auditRunnerTree) requireWorkerAncestry(t *testing.T, worker string) 
 		t.Fatalf("filepath.EvalSymlinks(%q) = %v, want the worker's real path (issue #853)", worker, err)
 	}
 
-	if got := strings.TrimSpace(string(out)); got != want {
+	// The probe separates the exes with NUL bytes, which no path holds: a worker path may hold a newline,
+	// and splitting its exe on newlines would read its two halves as two ancestors (issue #1097).
+	lines := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+	if len(lines) < wantAncestors {
+		t.Fatalf("the step's shell reported %d ancestors (%q), want at least the %d the walk climbs: a step whose ancestry ends inside fewer of them lets the walk reach the process that runs the test, which in CI holds the job's own Runner.Worker (issue #1097)", len(lines), lines, wantAncestors)
+	}
+
+	if got := lines[0]; got != want {
 		t.Fatalf("the step's shell runs under %q, want the Runner.Worker %q: the case's worker must be the parent of the step's shell, or the step refuses a tree the test did not build (issue #853)", got, want)
+	}
+
+	shell, err := filepath.EvalSymlinks("/usr/bin/bash")
+	if err != nil {
+		t.Fatalf("filepath.EvalSymlinks(%q) = %v, want the shell the frames and the step's shell run (issue #1097)", "/usr/bin/bash", err)
+	}
+
+	for i, exe := range lines[1:wantAncestors] {
+		if exe != shell {
+			t.Fatalf("the step's ancestor %d above its Runner.Worker is %q, want the shell frame %q: bash exec-optimised a frame away or ran a -c string in its own process, so the walk can reach the process that runs the test, which in CI holds the job's own Runner.Worker (issue #1097)", i+2, exe, shell)
+		}
 	}
 }
 

@@ -39,6 +39,7 @@ func actionlintDirectiveProblems(path string, src []byte) []string {
 
 	for i, line := range strings.Split(string(src), "\n") {
 		line = strings.TrimSuffix(line, "\r")
+
 		if why := checkActionlintDirectiveLine(line); why != "" {
 			problems = append(problems, fmt.Sprintf("%s:%d: %s", path, i+1, why))
 		}
@@ -47,8 +48,22 @@ func actionlintDirectiveProblems(path string, src []byte) []string {
 	return problems
 }
 
+// checkActionlintDirectiveLine checks every comment of line that is a
+// directive. The scan is plain and fails closed (issue #1096): every line is
+// scanned on its own, and every # at the line's start or after a delimiter of
+// startsComment starts a comment, whatever the quotes around it, even on a
+// line of a run: | block scalar's body. go.mod holds no YAML parser, and a
+// line scanner cannot know the YAML context a line sits in (a block scalar's
+// body, a sibling key, a decoy comment that looks like a header), so any
+// attempt to skip quoted strings can hide a malformed directive that YAML
+// reads as a comment. Refusing more is safe: a quoted "# actionlint:ignore"
+// in a script is refused as a malformed directive, and a script line that
+// needs such text can avoid the " #" sequence (for example by splitting the
+// string). A comment whose first word only starts with
+// actionlint:ignore (such as actionlint:ignore" left by a closing quote) is
+// refused as a malformed directive.
 func checkActionlintDirectiveLine(line string) string {
-	for i := range len(line) {
+	for i := 0; i < len(line); i++ {
 		if !startsComment(line, i) {
 			continue
 		}
@@ -58,8 +73,12 @@ func checkActionlintDirectiveLine(line string) string {
 		if at := strings.IndexAny(comment, " \t"); at >= 0 {
 			word, rest = comment[:at], comment[at+1:]
 		}
-		if word != "actionlint:ignore" && word != "actionlint:ignore-next-line" {
+		if !strings.HasPrefix(word, "actionlint:ignore") {
 			continue
+		}
+
+		if word != "actionlint:ignore" && word != "actionlint:ignore-next-line" {
+			return fmt.Sprintf("%q is no directive word, want \"# actionlint:ignore <rule> -- why\" or \"# actionlint:ignore-next-line <rule> -- why\"", word)
 		}
 
 		if why := checkActionlintDirective(word, strings.TrimSpace(rest)); why != "" {
@@ -228,6 +247,46 @@ func TestActionlintDirectiveChecker(t *testing.T) {
 		{
 			name: "a trailing comment with a tab after ignore and no reason",
 			src:  "cache-mode: write # actionlint:ignore\tcache-write-untrusted\n",
+			want: true,
+		},
+		{
+			name: "a malformed directive after a balanced quote in a one-line plain scalar is refused",
+			src:  "run: echo \"x # actionlint:ignore\"\n",
+			want: true,
+		},
+		{
+			name: "a hash inside a double-quoted string in a block scalar body is read as a comment, failing closed",
+			src:  "run: |\n  echo \"see # actionlint:ignore -- reviewed exception\"\n",
+			want: true,
+		},
+		{
+			name: "a hash inside a single-quoted string in a block scalar body is read as a comment, failing closed",
+			src:  "run: |\n  echo 'see # actionlint:ignore -- reviewed exception'\n",
+			want: true,
+		},
+		{
+			name: "a real directive after a quoted hash in a block scalar body is still checked",
+			src:  "run: |\n  echo \"a # b\" # actionlint:ignore\n",
+			want: true,
+		},
+		{
+			name: "a decoy comment that looks like a block scalar header fails closed",
+			src:  "# example: |\n  run: echo \"x # actionlint:ignore\"\n",
+			want: true,
+		},
+		{
+			name: "a sibling key after a sequence item's block scalar header fails closed",
+			src:  "- run: |\n  shell: a ' # actionlint:ignore x'\n",
+			want: true,
+		},
+		{
+			name: "a continuation line after a non-header run line fails closed",
+			src:  "run: echo - >\n  \"a # actionlint:ignore\"\n",
+			want: true,
+		},
+		{
+			name: "a block scalar header with a trailing comment still checks its body, failing closed",
+			src:  "run: | # note\n  echo \"a # actionlint:ignore\"\n",
 			want: true,
 		},
 	}

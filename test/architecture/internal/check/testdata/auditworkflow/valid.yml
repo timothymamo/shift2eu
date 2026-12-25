@@ -428,7 +428,7 @@ jobs:
             rel_ok=0
           fi
           if [ "${rel_ok}" -eq 1 ]; then
-            # checksums.txt is the release's: only its well-formed lines reach sha256sum, each one a
+            # checksums.txt is the release's: only its well-formed lines reach gnusha256sum, each one a
             # "<64 lower-case hex>  <name>" pair, and a line of any other shape - a /dev/zero it lists -
             # is data for the model, never an argument. The filtered list is the results directory's, not the
             # release's, so neither the release's own listing below nor its attestations ever see it.
@@ -445,7 +445,7 @@ jobs:
             fi
             # Every file against checksums.txt's well-formed lines, and checksums.txt against the release's
             # files: a file it does not list, or one it lists that the release lacks, is data for the model
-            # too, and a sha256sum a hostile line makes read forever ends in the check's own timeout. A
+            # too, and a gnusha256sum a hostile line makes read forever ends in the check's own timeout. A
             # mismatch (rc 1) is a finding about the release, not a check that did not run, and only when
             # the filtered list held well-formed lines.
             rc=0
@@ -1012,7 +1012,7 @@ jobs:
       # no timeout counts; a full slice that no longer fits is shortened to the time left, the largest
       # whole seconds that still pass the gate, while at least the 300-second floor remains, and only a
       # target below the floor is a limits line; a run whose every target the gate stopped is recorded
-      # timed-out. Its docker start runs under timeout -s KILL, so SIGKILL ends the CLI at the deadline
+      # timed-out. Its docker start runs under /usr/bin/gnutimeout -s KILL, so SIGKILL ends the CLI at the deadline
       # and the kill stops the container.
       - name: Fuzz the committed Fuzz targets
         id: fuzz
@@ -1592,7 +1592,7 @@ jobs:
           /usr/bin/gnumkdir -p "${dl}"
           curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 -o "${dl}/bubblewrap.deb" "https://archive.ubuntu.com/ubuntu/pool/main/b/bubblewrap/bubblewrap_${BUBBLEWRAP_VERSION}_amd64.deb"
           # Each download's checksum check names the tool whose pin it fails and the runbook step that
-          # puts it right, so a failed run says why: sha256sum's own line names no cause.
+          # puts it right, so a failed run says why: gnusha256sum's own line names no cause.
           if ! echo "${BUBBLEWRAP_DEB_SHA256}  ${dl}/bubblewrap.deb" | /usr/bin/gnusha256sum --check --strict -; then
             echo "::error title=Audit model::bubblewrap's checksum differs from its pin: see runbook step 11"
             exit 1
@@ -1809,10 +1809,11 @@ jobs:
           fi
           case "${worker}" in
             /home/runner/actions-runner/cached/*/bin/Runner.Worker) version="${worker#/home/runner/actions-runner/cached/}" && version="${version%/bin/Runner.Worker}" ;;
+            /home/runner/actions-runner/extracted/bin/Runner.Worker) version="extracted" ;;
             *) version="" ;;
           esac
           if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]; then
-            echo "::error title=Audit model::the immutability check found the step's Runner.Worker at ${worker//[[:cntrl:]%]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached: see runbook step 10"
+            echo "::error title=Audit model::the immutability check found the step's Runner.Worker at ${worker//[[:cntrl:]%]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached, or /home/runner/actions-runner/extracted/bin/Runner.Worker: see runbook step 10"
             exit 1
           fi
           runner="${worker%/bin/Runner.Worker}"
@@ -1881,7 +1882,11 @@ jobs:
             fi
           done
           parents=("/home/runner/work" "/home/runner/work/_actions" "/home/runner/work/_actions/actions" "/home/runner/work/_actions/actions/upload-artifact")
-          parents+=("${externals}" "${runner}" "${runner%/*}" "/home/runner/actions-runner")
+          if [ "${runner%/*}" = "/home/runner/actions-runner" ]; then
+            parents+=("${externals}" "${runner}" "/home/runner/actions-runner")
+          else
+            parents+=("${externals}" "${runner}" "${runner%/*}" "/home/runner/actions-runner")
+          fi
           if [ "${#cache[@]}" -ne 0 ]; then
             if ! /usr/bin/sudo /usr/bin/gnuchmod go-w -- /opt; then
               echo "::error title=Audit model::the immutability check could not take the group and world write bits off /opt: see runbook step 10"
@@ -1994,10 +1999,11 @@ jobs:
           fi
           case "${worker}" in
             /home/runner/actions-runner/cached/*/bin/Runner.Worker) version="${worker#/home/runner/actions-runner/cached/}" && version="${version%/bin/Runner.Worker}" ;;
+            /home/runner/actions-runner/extracted/bin/Runner.Worker) version="extracted" ;;
             *) version="" ;;
           esac
           if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]; then
-            echo "::error title=Audit model::the runner root check found the step's Runner.Worker at ${worker//[[:cntrl:]%]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached: see runbook step 10"
+            echo "::error title=Audit model::the runner root check found the step's Runner.Worker at ${worker//[[:cntrl:]%]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached, or /home/runner/actions-runner/extracted/bin/Runner.Worker: see runbook step 10"
             exit 1
           fi
           runner="${worker%/bin/Runner.Worker}"
@@ -2254,7 +2260,7 @@ jobs:
       # and the tree's every entry are the ones the step before the session
       # recorded: a mismatch in any of them names runbook step 10 and fails the
       # step (issue #813, item 10). The root-only PATH keeps the checks on
-      # /usr/bin's sha256sum and cmp, and the tree is listed and compared through
+      # /usr/bin's gnusha256sum and cmp, and the tree is listed and compared through
       # one pipe, so the step writes no file of its own under $RUNNER_TEMP, which
       # the model session could have written (issue #836).
       - name: Verify the upload action's digests
@@ -2283,10 +2289,11 @@ jobs:
           fi
           case "${worker}" in
             /home/runner/actions-runner/cached/*/bin/Runner.Worker) version="${worker#/home/runner/actions-runner/cached/}" && version="${version%/bin/Runner.Worker}" ;;
+            /home/runner/actions-runner/extracted/bin/Runner.Worker) version="extracted" ;;
             *) version="" ;;
           esac
           if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]; then
-            echo "::error title=Audit model::the runner root check found no executing Runner.Worker at /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, want the root /srv/audit/node.paths records: ${rootshown}: see runbook step 10"
+            echo "::error title=Audit model::the runner root check found no executing Runner.Worker at /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached, or /home/runner/actions-runner/extracted/bin/Runner.Worker, want the root /srv/audit/node.paths records: ${rootshown}: see runbook step 10"
             exit 1
           fi
           runner="${worker%/bin/Runner.Worker}"
@@ -2409,7 +2416,11 @@ jobs:
             echo "the immutable tree ${tree//[[:cntrl:]%]/?}: ${info}"
           done
           parents=("/home/runner/work" "/home/runner/work/_actions" "/home/runner/work/_actions/actions" "/home/runner/work/_actions/actions/upload-artifact")
-          parents+=("${externals}" "${runner}" "${runner%/*}" "/home/runner/actions-runner")
+          if [ "${runner%/*}" = "/home/runner/actions-runner" ]; then
+            parents+=("${externals}" "${runner}" "/home/runner/actions-runner")
+          else
+            parents+=("${externals}" "${runner}" "${runner%/*}" "/home/runner/actions-runner")
+          fi
           for parent in "${parents[@]}"; do
             flags="$(/usr/bin/lsattr -d -- "${parent}" 2>/dev/null)" || flags=""
             flags="${flags%%[[:space:]]*}"
