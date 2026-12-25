@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.21.3](https://github.com/timothymamo/shift2eu/compare/v0.21.2...v0.21.3) (2026-12-25)
+
+
+### Bug Fixes
+
+* **audit:** accept the runner's extracted/ layout, test the bwrap guard, tidy the scanners ([#1097](https://github.com/timothymamo/shift2eu/issues/1097), [#1095](https://github.com/timothymamo/shift2eu/issues/1095), [#1096](https://github.com/timothymamo/shift2eu/issues/1096)) ([#1098](https://github.com/timothymamo/shift2eu/issues/1098)) ([e5d6b7c](https://github.com/timothymamo/shift2eu/commit/e5d6b7c9f05edbf74b1d3ffeace423dc7cbb7eb8))
+* **deps:** update module github.com/chromedp/cdproto to v0.162.7 ([#1088](https://github.com/timothymamo/shift2eu/issues/1088)) ([a1f151d](https://github.com/timothymamo/shift2eu/commit/a1f151d1981c06fde38f3ba96f2f3e2b61b6ac4a))
+
 ## [0.21.2](https://github.com/timothymamo/shift2eu/compare/v0.21.1...v0.21.2) (2026-12-21)
 
 
