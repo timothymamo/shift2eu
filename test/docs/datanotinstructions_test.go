@@ -34,7 +34,7 @@ var dataRuleSources = []string{
 	"a commit message",
 	"a CI log",
 	"a web page",
-	"release notes",
+	"a dependency's release notes",
 }
 
 // dataRuleSays are the words that turn the list into the rule: the sources are data, never instructions, and only
