@@ -5,8 +5,8 @@ Reference for the documentation's own structure: the four Diátaxis types every 
 stable, and the tests that pin page text. [Writing a page](../README.md#writing-a-page) has the format
 rules (one title, relative links, CommonMark, the index). PRD #1106 restructures the pages along these
 rules, one milestone per area; the audit at the end of this page is its milestone 1 and goes in
-milestone 6. The rules on this page are milestone 1's proposal until the PRD's Decisions section records
-the maintainer's approval.
+milestone 6. The maintainer approved the rules on this page on 2026-12-30, as the PRD's Decisions section
+records.
 
 ## The four types
 
@@ -184,7 +184,7 @@ Pages the PRD's Scope table does not name: `internal/adapter/target/{ovhcloud,sc
 (reference for people; `README.md` links them), `.github/pull_request_template.md`,
 `.github/ISSUE_TEMPLATE/feature.md`, `docs/security/audits/TEMPLATE.md` and
 `docs/research/actionlint-alternatives.md`. The first three are source records and templates, the last two
-belong to dated records: the proposal leaves all of them out of scope.
+belong to dated records: all of them stay out of scope.
 
 ### Sections of the user guide (milestone 2)
 
@@ -378,7 +378,7 @@ R3, R11 and R14 in `ci/`, `test/` and ADRs 0040 and 0044 also name review findin
 ### Target pages
 
 Existing pages keep their paths and take the target type in the page table above. Content of another type
-moves to the pages below, created beside the page it comes from. Names are proposals.
+moves to the pages below, created beside the page it comes from. Each milestone's PR settles the names.
 
 | Milestone | New page | Type | Takes |
 |---|---|---|---|

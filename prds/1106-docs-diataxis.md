@@ -108,7 +108,7 @@ These come from how the repository uses the docs today.
 
 Each milestone ships as one PR, in this order.
 
-1. [ ] **Audit and target structure (docs only; it rewrites nothing).**
+1. [x] **Audit and target structure (docs only; it rewrites nothing).**
    - **Audit:** classify every in-scope page and section by Diátaxis type. Mark mixed types, duplicates
      across pages and history.
    - **Target structure, which the PR proposes:**
@@ -142,4 +142,30 @@ Each milestone ships as one PR, in this order.
   already holds them. How-to and reference pages keep only the steps and the facts.
 
 **Open, for milestone 1 to propose:** the layout, the step-number policy, the stub policy for moved pages, and
-the per-type templates.
+the per-type templates. Milestone 1 proposed them, and the maintainer approved them (below).
+
+**Approved by the maintainer, 2026-12-30 (milestone 1, PR #1109):**
+- **Layout:** pages keep their current paths, and a new page sits beside the page it is split from.
+  `docs/README.md` groups the pages by type (milestone 6).
+  See [Moved pages](../docs/contributing/documentation.md#moved-pages).
+- **Step numbers:** audit steps 1-11 and site runbook steps R0-R15 stay fixed. A new step takes the next
+  number. A retired or moved step keeps its heading, with a pointer.
+  See [Step numbers and anchors](../docs/contributing/documentation.md#step-numbers-and-anchors).
+- **Stubs:** a page that has to move after all leaves a stub at its old path, holding its title and one link.
+  See [Moved pages](../docs/contributing/documentation.md#moved-pages).
+- **Templates:** each page's summary opens by naming its type, and its sections follow the template for that
+  type. See [Templates](../docs/contributing/documentation.md#templates).
+- **Target new pages:** the split in the "Target pages" table is approved. Each milestone's PR settles the
+  names. See [Target pages](../docs/contributing/documentation.md#target-pages).
+- **History in `docs/dev-environment.md`:** the completed switch-over runbook and audit steps 1-7 move to an
+  explanation page wherever no ADR or `prds/done/` PRD holds them, and their step headings stay as pointers.
+  If milestone 4 finds a step still needed as a live how-to, for example a rebuild from scratch, its PR flags
+  that step to the maintainer. See
+  [Sections of the development environment](../docs/contributing/documentation.md#sections-of-the-development-environment-milestone-4).
+- **Pages the PRD missed:** they stay out of scope: `internal/adapter/target/{ovhcloud,scaleway,upcloud}/SOURCES.md`,
+  `.github/pull_request_template.md`, `.github/ISSUE_TEMPLATE/feature.md`, `docs/security/audits/TEMPLATE.md`
+  and `docs/research/actionlint-alternatives.md`.
+  See [Pages and word counts](../docs/contributing/documentation.md#pages-and-word-counts).
+- **Audit file:** the audit stays in `docs/contributing/documentation.md` under its heading, and milestone 6
+  removes it. See
+  [Audit and target structure](../docs/contributing/documentation.md#audit-and-target-structure-prd-1106-milestone-1).
