@@ -7,3 +7,9 @@ issue, and the orchestrator plans and delegates from it. Create one with the `pr
 A PRD is written in its own `prd/<n>-<slug>` worktree and merged before implementation starts; each
 milestone is then built on its own branch and worktree (`start-work` skill). The PR that completes a PRD
 moves it to `done/` and closes its issue.
+
+## Open PRDs
+
+- [PRD #646: Observability of the agent setup with Honeycomb](646-observability-honeycomb.md)
+- [PRD #828: Inventory scripts per hyperscaler](828-inventory-scripts.md)
+- [PRD #1106: Documentation restructured along Diátaxis, concise and without information loss](1106-docs-diataxis.md)
