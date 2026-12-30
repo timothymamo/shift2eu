@@ -1,23 +1,19 @@
 # Verify a release
 
-Every published image is signed and carries build provenance and an SBOM, and every release archive
-carries build provenance. This page shows how to check all three for an image before you run it, inside
-the project's Lima VM too, how to check a release archive against its checksums and its provenance, how
-to check the live site, https://www.shift2eu.com, against its release's site bundle, and how to verify
-the releases published before the project's rename.
+A how-to guide: check an image's signature, build provenance and SBOM before you run it (inside the
+project's Lima VM too), a release archive against its checksums and its provenance, the live site,
+https://www.shift2eu.com, against its release's site bundle, and the releases published before the
+project's rename. Why each check exists and what the release checks on its own: [What a release's checks
+guarantee](how-it-works.md#what-a-releases-checks-guarantee).
 
 ## Verify the image
 
-Every published image is signed with [cosign](https://github.com/sigstore/cosign), keyless, by the
-release workflow's GitHub identity for that tag, and carries build provenance and an SPDX SBOM as
-GitHub attestations. You need cosign v3 or later, which reads the signature from the registry in the
-bundle format the release writes, and the [GitHub CLI](https://cli.github.com/). The release
-workflow's `verify` job runs these same checks on every release, on a fresh GitHub-hosted runner with
-read-only permissions, and fails the release when one fails. It runs after the image is published, so
-it detects a bad release rather than prevents one; run the checks yourself before you trust an image.
+Every published image is signed with [cosign](https://github.com/sigstore/cosign), keyless, and carries
+build provenance and an SPDX SBOM as GitHub attestations. You need cosign v3 or later, which reads the
+signature from the registry in the bundle format the release writes, and the
+[GitHub CLI](https://cli.github.com/).
 
-A tag can be moved; a digest cannot. Resolve the release tag to its digest once, then verify and run
-that digest:
+Resolve the release tag to its digest once, then verify and run that digest:
 
 ```bash
 TAG=v0.2.0
@@ -66,24 +62,7 @@ name the source repository (`org.opencontainers.image.source`) and the commit
 
 The release archives, `shift2eu_*` ([Install](install.md#the-release-archives)), are listed in one
 `checksums.txt`, published with the release. Each archive and `checksums.txt` itself carry GitHub
-build provenance, attested by the release workflow for its tag, before the release is published
-(issue #163). The digest check alone detects a
-download corrupted in transit or on a mirror; the attestation adds who built the file: `release.yml`,
-run on a push of exactly that tag, from that commit, on GitHub's runners. Whoever could replace an
-archive and its `checksums.txt` cannot make that attestation. The release is published only if it
-holds exactly `checksums.txt` and the files it lists, each with the digest it records, and the
-release published is the draft that was checked. The release workflow's `verify-archives` job then
-runs these checks on every asset of every release, on a fresh runner with read-only permissions, and
-fails the release when one fails. It also checks that GitHub's "Latest" release, the one
-`releases/latest/download/...` serves, is the highest version released, the release the image's
-`latest` tag names: a patch to an older line is published without becoming "Latest", and a
-pre-release never becomes it. The release decides that once per run, in its `latest` job, and both
-the image's `latest` tag and GitHub's "Latest" follow that one decision, so they cannot disagree
-within a run; `verify-archives`, like `verify` for the image, reads the highest release tag again
-on its own, as an independent check. A release tag on `main` whose release is never published (a
-failed run, or a queued run replaced by a newer one) holds both back on the previous release until
-it is published or the tag is deleted; the check then passes with a notice naming that tag. Check an
-archive, with `TAG` set to the release you want:
+build provenance. Check an archive, with `TAG` set to the release you want:
 
 ```bash
 TAG=vX.Y.Z
@@ -111,8 +90,8 @@ It works the same on macOS. `gh attestation verify checksums.txt ...`, with the 
 
 The release's site bundle, `shift2eu-site_<tag>.tar.gz` (for example `shift2eu-site_vX.Y.Z.tar.gz`), is
 one more asset of the same release, listed in the same `checksums.txt` and covered by the same
-attestation: check it with the commands above, with `ARCHIVE="shift2eu-site_$TAG.tar.gz"`. The site
-bundle starts with the first release after `v0.12.0`: `v0.12.0` and earlier have none.
+attestation: check it with the commands above, with `ARCHIVE="shift2eu-site_$TAG.tar.gz"`. Releases
+`v0.12.0` and earlier have none.
 [Verify the site](#verify-the-site) uses it.
 
 On Windows, in PowerShell, for a `.zip` archive:
@@ -131,15 +110,12 @@ if ($LASTEXITCODE -ne 0) { throw "$Archive has no build provenance from release.
 Expand-Archive $Archive
 ```
 
-Each archive holds only the `shift2eu` binary (`shift2eu.exe` on Windows), with `README.md`,
-`LICENSE`, `NOTICE`, `SECURITY.md`, the Markdown pages under `docs/`, the jq programs
-[Build an inventory](inventory.md) runs, the three inventory scripts under `docs/guide/inventory/`
-(`shift2eu-inventory-{aws,gcp,azure}.sh`, mode 0755) and the sample inventories under `examples/`
-([Install](install.md#the-release-archives)). Older releases list the retired HTTP API's assets
-([Install](install.md)) in the same `checksums.txt`: check them the same way, by their names. The archives'
+What an archive holds, the inventory scripts and jq programs [Build an inventory](inventory.md) runs
+among them: [Install](install.md#the-release-archives). Older releases list the retired HTTP
+API's assets in the same `checksums.txt`: check them the same way, by their names. The archives'
 attestations start with the first release after `v0.3.0`: for `v0.3.0` and earlier, only the digest
-check applies, and `checksums.txt` comes from the same release as the archive, so it cannot tell a
-compromised release from a sound one; run the signed image instead where that matters.
+check applies, and it cannot tell a compromised release from a sound one; run the signed image instead
+where that matters.
 
 ## Verify the site
 

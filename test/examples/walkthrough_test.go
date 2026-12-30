@@ -14,6 +14,11 @@ const (
 	// root, where this package finds examples/ too.
 	walkthroughPath = "docs/guide/try-it.md"
 
+	// reportPagePath is the guide page that explains the report, from the module
+	// root. It quotes the same golden reports as the walkthrough, which it took
+	// its excerpts from (PRD #1106 milestone 2), and is held to them the same way.
+	reportPagePath = "docs/guide/report.md"
+
 	// goldensDir is where TestSampleReports keeps the reports the walkthrough
 	// quotes, from this package's directory.
 	goldensDir = "testdata"
@@ -47,10 +52,11 @@ func (q quote) firstLine() string {
 	return q.lines[0]
 }
 
-// TestWalkthroughQuotesTheGoldens pins the promise docs/guide/try-it.md makes in
-// prose: every excerpt it shows is quoted from a golden report in
-// test/examples/testdata, so `go test -update` makes a catalog snapshot change
-// show up in the walkthrough's diff, and the page cannot go stale on its own.
+// TestWalkthroughQuotesTheGoldens pins the promise docs/guide/try-it.md and
+// docs/guide/report.md make in prose: every excerpt they show is quoted from a
+// golden report in test/examples/testdata, so `go test -update` makes a catalog
+// snapshot change show up in the pages' diff, and neither page can go stale on
+// its own.
 //
 // A block matches a golden when its lines appear in that golden in the block's
 // order (excerptMatches). Excerpts are quoted for prose and may leave out the
@@ -63,28 +69,31 @@ func (q quote) firstLine() string {
 func TestWalkthroughQuotesTheGoldens(t *testing.T) {
 	t.Parallel()
 
-	quotes := fencedQuotes(t, readFile(t, filepath.Join(repoRoot, walkthroughPath)), walkthroughPath)
 	goldens := goldenReports(t)
 
-	for _, q := range quotes {
-		t.Run(fmt.Sprintf("line %d", q.line), func(t *testing.T) {
-			t.Parallel()
+	for _, page := range []string{walkthroughPath, reportPagePath} {
+		quotes := fencedQuotes(t, readFile(t, filepath.Join(repoRoot, page)), page)
 
-			var missing []string
+		for _, q := range quotes {
+			t.Run(fmt.Sprintf("%s line %d", page, q.line), func(t *testing.T) {
+				t.Parallel()
 
-			for _, golden := range goldens {
-				line, ok := excerptMatches(golden.content, q.lines)
-				if ok {
-					return
+				var missing []string
+
+				for _, golden := range goldens {
+					line, ok := excerptMatches(golden.content, q.lines)
+					if ok {
+						return
+					}
+
+					missing = append(missing, fmt.Sprintf("%s: no line %q", golden.path, line))
 				}
 
-				missing = append(missing, fmt.Sprintf("%s: no line %q", golden.path, line))
-			}
-
-			t.Errorf("%s:%d: the ```%s excerpt starting %q is not quoted from any golden report; "+
-				"regenerate the goldens with `go test ./test/examples -update` and update the page, or fix the page\n%s",
-				walkthroughPath, q.line, q.info, q.firstLine(), strings.Join(missing, "\n"))
-		})
+				t.Errorf("%s:%d: the ```%s excerpt starting %q is not quoted from any golden report; "+
+					"regenerate the goldens with `go test ./test/examples -update` and update the page, or fix the page\n%s",
+					page, q.line, q.info, q.firstLine(), strings.Join(missing, "\n"))
+			})
+		}
 	}
 }
 

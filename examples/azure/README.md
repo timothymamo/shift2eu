@@ -1,6 +1,7 @@
 # Azure sample
 
-A made-up web shop on Azure in `westeurope`, as an inventory: dummy data only, from no real
+Reference: the inventory beside this page, `examples/azure/inventory.json`, a made-up web shop on Azure in `westeurope`, as an
+inventory: dummy data only, from no real
 subscription. The raw types are Azure Resource Manager resource types.
 
 | ID | Raw type | Category | Capabilities | Size | Workload | Relations | Monthly cost |
@@ -14,7 +15,7 @@ subscription. The raw types are Azure Resource Manager resource types.
 | `aks-shop` | `Microsoft.ContainerService/managedClusters` | `kubernetes.managed` | `autoscaling` | 4 vCPU, 16 GiB × 3 | `shop` | depends-on `mysql-shop-catalog`, depends-on `psql-shop` |  |
 | `func-shop-thumbnails` | `Microsoft.Web/sites` | `serverless.function` |  |  | `shop` | depends-on `stshopassets` |  |
 | `sb-shop-orders` | `Microsoft.ServiceBus/namespaces/queues` | `messaging.queue` | `dead-letter-queue` |  | `shop` |  |  |
-| `lb-shop-web` | `Microsoft.Network/loadBalancers` | `network.loadbalancer` | `zone-high-availability`, `udp` |  | `shop` |  |  |
+| `lb-shop-web` | `Microsoft.Network/loadBalancers` | `network.loadbalancer` | `node-high-availability`, `zone-high-availability`, `udp` |  | `shop` |  |  |
 | `hdi-shop-events` | `Microsoft.HDInsight/clusters` | `messaging.kafka` | `node-high-availability`, `encryption-at-rest` | 4 vCPU, 16 GiB, 1024 GiB × 3 brokers | `shop` |  |  |
 | `cdn-shop` | `Microsoft.Cdn/profiles` | `unclassified` |  |  | `shop` | depends-on `stshopassets` |  |
 | `dns-shop` | `Microsoft.Network/dnsZones` | `unclassified` |  |  | `shop` |  |  |

@@ -6,17 +6,37 @@ security, the contributor guide, the architecture and the architecture decision 
 
 ## User guide
 
-1. [Install](guide/install.md): the release archives, the images, and building from source.
-2. [Try it](guide/try-it.md): a walkthrough from install to a report on a sample inventory, with the
-   CLI and the image, and how to read the report.
+Tutorial:
+
+1. [Try it](guide/try-it.md): a report on a sample inventory, against one target and all three, as
+   JSON, in one region and in the container image.
+
+How-to guides:
+
+2. [Install](guide/install.md): the release archives, the images, and building from source.
 3. [Build an inventory from your cloud](guide/inventory.md): turn an AWS, GCP or Azure estate into
    an inventory file with the provider's read-only CLI and `jq`.
-4. [Assess an inventory](guide/assess.md): the `assess` command, its Markdown and JSON reports, the
-   comparison of several targets, and its exit codes.
-5. [Run with Docker](guide/docker.md): running the image offline as your own user, mounts, reports
-   and, for live sources, credentials.
-6. [Verify a release](guide/verify-releases.md): the images' signatures, build provenance and SBOMs,
-   and the releases published before the rename.
+4. [Run with Docker](guide/docker.md): running the image offline as your own user, mounts and
+   reports.
+5. [Verify a release](guide/verify-releases.md): the images' signatures, build provenance and SBOMs,
+   the archives, the live site, and the releases published before the rename.
+
+Reference:
+
+6. [Assess an inventory](guide/assess.md): the `assess` command, its flags, its Markdown, JSON and PDF
+   reports, regions, global offerings and exit codes.
+7. [The report](guide/report.md): every section of the report, its fits, plans, estimates, blockers,
+   workloads and comparison.
+8. [The inventory format](guide/inventory-format.md): the inventory file's fields, taxonomy
+   categories, capabilities, sizes and limits.
+9. [Inventory sources](guide/inventory-sources.md): what the AWS, GCP and Azure programs keep, size,
+   classify and record as capabilities.
+
+Explanation:
+
+10. [How shift2eu works](guide/how-it-works.md): the problem it solves, why the inventory programs
+    work as they do, what an inventory reveals, how estimates and comparisons are made, the container's
+    flags and what a release's checks guarantee.
 
 ## Security
 

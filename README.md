@@ -1,6 +1,7 @@
 # shift2eu
 
 Analyse what you run on a hyperscaler today, and find out what can move to a European cloud provider.
+An explanation, as an overview: what `shift2eu` is, what it does today and where to start.
 
 > **Status: walking skeleton.** `shift2eu assess` assesses an inventory file against an embedded snapshot
 > of the OVHcloud, the Scaleway or the UpCloud catalog, offline, or compares several of them in one
@@ -20,43 +21,14 @@ Markdown or JSON download, which the CLI keeps (`--format markdown`, `--format j
 http:// link: on a first visit a network attacker can strip HTTPS and serve a look-alike page. To check
 the page you were served, see [Verify the site](docs/guide/verify-releases.md#verify-the-site).
 
-## What it will do
+## What it does
 
-`shift2eu` reads your current infrastructure **read-only** from a source hyperscaler, compares it with the
-service catalogs of EU providers, and reports per resource and per workload whether it can move as is,
-with changes, or not at all, and why. For each resource with a size it picks the cheapest plan
-that covers it and estimates the monthly list price on the target, next to what the source costs today
-where the inventory says so. An estimate is labelled as one: list prices on the catalog snapshot's
-date, excluding VAT and discounts, never a quote.
-
-| Source (analysed, read-only) | Target (compared) |
-|---|---|
-| Amazon Web Services | OVHcloud |
-| Microsoft Azure | Scaleway |
-| Google Cloud | UpCloud |
-
-```
-  AWS / Azure / GCP                                   OVHcloud / Scaleway / UpCloud
-          │                                                       │
-          ▼                                                       ▼
-   ┌─────────────┐   classify into    ┌──────────┐   declare    ┌─────────┐
-   │  Inventory  │ ─────────────────▶ │ Taxonomy │ ◀─────────── │ Catalog │
-   └─────────────┘   categories       └──────────┘   categories └─────────┘
-          │                                 │                         │
-          └──────────────────────┐          │          ┌──────────────┘
-                                 ▼          ▼          ▼
-                              ┌──────────────────────────┐
-                              │ Mapping (direct/partial/ │
-                              │ none) → Assessment       │
-                              └────────────┬─────────────┘
-                                           ▼
-                                Report (Markdown, JSON)
-```
-
-Sources and targets never reference each other directly. Both speak a provider-neutral **taxonomy**
-(`compute.vm`, `kubernetes.managed`, `storage.object`, `database.postgresql`, ...), so adding a provider
-on either side does not mean writing a mapping for every pair. See
-[docs/architecture.md](docs/architecture.md).
+`shift2eu` reads your current infrastructure **read-only** from a source hyperscaler (Amazon Web
+Services, Microsoft Azure, Google Cloud), compares it with the service catalogs of EU providers
+(OVHcloud, Scaleway, UpCloud), and reports per resource and per workload whether it can move as is,
+with changes, or not at all, and why, with a monthly list-price estimate that is never a quote. Sources
+and targets meet only through a provider-neutral taxonomy. [How shift2eu works](docs/guide/how-it-works.md)
+explains the approach, with a diagram.
 
 ## Quick start
 
@@ -65,9 +37,8 @@ dummy sample inventories of the repository's `examples/` directory.
 
 Build from a clone with `make build`, or download a release for your platform
 ([Install](docs/guide/install.md)) and run its `shift2eu` in place of `./bin/shift2eu`. Then assess an
-inventory file ([ADR 0006](docs/adr/0006-json-inventory-file-format-v1.md) and
-[ADR 0025](docs/adr/0025-json-inventory-file-format-v2.md) describe its format)
-against a target, or `all` of them. [Build an inventory from your cloud](docs/guide/inventory.md)
+inventory file ([The inventory format](docs/guide/inventory-format.md)) against a target, or `all` of
+them. [Build an inventory from your cloud](docs/guide/inventory.md)
 makes one from your AWS, GCP or Azure estate with the provider's read-only CLI and `jq`:
 
 ```bash
@@ -87,23 +58,10 @@ docker run --rm --read-only --network none --user "$(id -u):$(id -g)" \
 
 ## Documentation
 
-The [documentation's index](docs/README.md) lists every page. Using `shift2eu`:
-
-- [Install](docs/guide/install.md): the release archives, the images, and building from source.
-- [Try it](docs/guide/try-it.md): a walkthrough on a sample inventory, from install to reading the report.
-- [Build an inventory from your cloud](docs/guide/inventory.md): an inventory from AWS, GCP or Azure, with read-only CLIs and `jq`.
-- [Assess an inventory](docs/guide/assess.md): the `assess` command, its reports, regions and estimates, and its exit codes.
-- [Run with Docker](docs/guide/docker.md): the image, mounts, users, reports and credentials.
-- [Verify a release](docs/guide/verify-releases.md): signatures, provenance and SBOMs, and the
-  releases before the rename.
-
-Working on `shift2eu`:
-
-- [Development](docs/contributing/development.md): requirements, make targets and how to contribute.
-- [Repository layout](docs/contributing/repository-layout.md): where everything lives.
-- [Working with agents](docs/contributing/agents.md): the agents' roles and their Lima VM.
-- [Architecture](docs/architecture.md), the [development environment](docs/dev-environment.md) and the
-  [architecture decision records](docs/README.md#architecture-decision-records).
+The [documentation's index](docs/README.md) lists every page: the user guide (a tutorial, how-to
+guides, reference and explanation), security, the contributor guide, the architecture and the
+architecture decision records. Start with [Try it](docs/guide/try-it.md); to work on `shift2eu`, with
+[Development](docs/contributing/development.md).
 
 ## Contributing
 

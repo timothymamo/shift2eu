@@ -122,7 +122,7 @@ or weakened to make a test pass.
 | `docs/guide/verify-releases.md` | `test/docs/verifyguide_test.go` | Heading "## Verify the site"; site/verify.html's commands and its words ("that is the release to check", "one point in time from one vantage point", "python3 -m http.server" and others); the first-visit advice |
 | `docs/guide/verify-releases.md`, `docs/guide/inventory.md` | `test/site/links_test.go` | The paths the site links |
 | `docs/guide/inventory.md` | `test/site/inventory_test.go`, `inventory_readonly_test.go`, `inventory_scripts_test.go`; `ci/internal/inventoryguide`, `ci/sitebuild`, `ci/inventoryscripts` tests; `test/e2e/inventory_guide_commands_test.go`; `test/examples/inventoryguidekeys_test.go` | The section headings above, every bash block (read-only, equal to the site page and the generated scripts), the pagination and "optional" paragraphs, single command lines such as `xargs -r -n <n> aws opensearch describe-domains` |
-| `docs/guide/try-it.md` | `test/examples/walkthrough_test.go` | Every report excerpt equals a golden file |
+| `docs/guide/try-it.md`, `docs/guide/report.md` | `test/examples/walkthrough_test.go` | Every report excerpt equals a golden file |
 | `docs/guide/*.md` | `test/docs/runbookscwjson_test.go`; `test/examples/fixtures_check_test.go` | `scw … -o json` reads through `(.APIKey // .)`; sanitised values only |
 | `docs/contributing/agents.md` | `test/lint/aireviewcheckname_test.go` | "review / AI review", never a bare "AI review" |
 | `docs/dev-environment.md` | `test/docs/auditphrases_test.go` | Step 11's "`GitHub call failed` (exit 8)" item and its list of calls |
