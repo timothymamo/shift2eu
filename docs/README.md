@@ -40,6 +40,7 @@ takes, one note per issue. That page is a sub-index: it lists the notes, so this
 5. [The site runbook](site-runbook.md): the maintainer's steps for the site's Scaleway hosting, the
    deploy key, the Namecheap records, the GitHub `site` environment, the deploy switch, recovery and
    teardown.
+6. [Writing documentation](contributing/documentation.md): page types, templates, stable step numbers, pinned text.
 
 ## Architecture
 
