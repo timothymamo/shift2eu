@@ -7576,6 +7576,56 @@ The code:
 
 The runbook's step 10 (the guard's errors) and step 11 (the GNU check's) are in `docs/dev-environment.md`.
 
+### The first runs on ubuntu-26.04, recorded (issue #578, 2026-12-27)
+
+Two of the maintainer's runs on `main`, read from their logs. Every job of both ran on image
+`ubuntu-26.04` version `20261214.36.1`, Runner Image Provisioner `20261207.648`, runner `2.338.2`.
+
+**Run 51660847560 (2026-12-24, main `eebf2349`): failed closed.** The checks job passed. The model job
+stopped in `Make the upload action's tree and the runner's node immutable`, before the session, with
+`the immutability check found the step's Runner.Worker at
+/home/runner/actions-runner/extracted/bin/Runner.Worker, want
+/home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached: see runbook
+step 10`. The publish job was skipped. The steps before it passed, among them the GNU check, the
+install of Claude Code, the bubblewrap and socat pins, and the AppArmor load with its guard. Issue
+#1097 followed, and PR #1098 fixed it (the amendment below).
+
+**Run 51845414637 (2026-12-25, main `e5d6b7c9`): all three jobs passed.** What it shows for the open
+points of the amendment below ("For the maintainer's next run"):
+
+- **The layout is `extracted`.** The immutable step's seven `the immutable directory` lines, each with
+  flags `----i---------e-------`, name `/home/runner/actions-runner` once:
+  - the work tree's four: `/home/runner/work`, `_actions`, `_actions/actions` (owner 1001 (runner),
+    mode 755) and `upload-artifact` (owner 0 (root), mode 555);
+  - `the immutable directory /home/runner/actions-runner/extracted/externals: owner 1001 (runner), mode
+    755 (drwxr-xr-x)`;
+  - `the immutable directory /home/runner/actions-runner/extracted: owner 1001 (runner), mode 755
+    (drwxr-xr-x)`;
+  - `the immutable directory /home/runner/actions-runner: owner 1001 (runner), mode 755 (drwxr-xr-x)`.
+
+  The verify step printed the same twelve `the immutable tree` and `the immutable directory` lines.
+- **`externals` is a plain directory, not a link.** The record step printed no `the externals target`
+  line, which it prints only for a link, and the immutable step no `the root-owned directory` line,
+  which only the cache layout gives. The directory is the runner user's, mode 755, as the line above
+  shows: in this layout the immutable flag, not root's ownership, keeps an entry from being added to
+  it or taken from it. Its nodes, from the record step: `the runner node
+  /home/runner/actions-runner/extracted/externals/<node>/bin/node: owner 0 (root), mode 555
+  (-r-xr-xr-x)` for `node20`, `node20_alpine`, `node24` and `node24_alpine`, and each one's digest
+  `OK` in the verify step.
+- **`chattr +i` on `extracted` caused no trouble.** Every step after it ran and passed: the record
+  step, the guard's re-assertion, the sudo rule's removal, the audit in Claude Code's sandbox, the
+  encryption, the verify step and the upload. The job ended with `Complete job` and no `::error` or
+  `::warning` line.
+
+**What the logs cannot show.**
+
+- Whether the runner's agent writes `.credentials` or `.runner` in `extracted` at all during a job. The
+  logs show only that nothing failed. A later rewrite by create-and-rename would still fail where the
+  amendment below says.
+- Which layout the next VM gets. The steps accept both, and these two runs show `extracted` only.
+- The other open points above: the state-6 run under Ubuntu's profile alone, and a non-root read of
+  the loaded profiles' names. Neither run tried them.
+
 ## Amendment: the runner root in either of the hosted runner's two layouts (issue #1097, 2026-12-24)
 
 The first audit run on `ubuntu-26.04` (run 51660847560) stopped in the immutability step: the step's
