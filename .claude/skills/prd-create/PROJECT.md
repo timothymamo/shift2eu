@@ -16,3 +16,7 @@ The `prd-create` skill (`SKILL.md` beside this file) reads this file. It is not 
   | Target providers | | |
   | Taxonomy categories | | |
   ```
+- `prds/README.md` lists every open PRD under `## Open PRDs`, one line each, in issue-number order:
+  `- [PRD #<n>: <title>](<n>-<slug>.md)`. The PRD's own PR adds its line there, in that order.
+- The PR that completes a PRD removes its line from `## Open PRDs` in the same commit that moves the PRD to
+  `prds/done/`.
