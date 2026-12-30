@@ -49,7 +49,7 @@ The [samples](../../examples/) show every field in use.
 | Field | Required | Meaning |
 |---|---|---|
 | `schemaVersion` | yes | `2` (or `1`, without the fields below `capabilities`) |
-| `source` | yes | `aws`, `gcp` or `azure` |
+| `source` | yes | The source's name, free text that is not blank; the inventory programs write `aws`, `gcp` or `azure` |
 | `resources[].id` | yes, unique | A short name for the resource |
 | `resources[].category` | yes | A [taxonomy category](#taxonomy-categories) |
 | `resources[].rawType` | no | The source's own type name |

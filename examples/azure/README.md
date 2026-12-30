@@ -1,8 +1,8 @@
 # Azure sample
 
-Reference: the inventory beside this page, `examples/azure/inventory.json`, a made-up web shop on Azure in `westeurope`, as an
-inventory: dummy data only, from no real
-subscription. The raw types are Azure Resource Manager resource types.
+Reference: the inventory beside this page, `examples/azure/inventory.json`, a made-up web shop on
+Azure in `westeurope`: dummy data only, from no real subscription. The raw types are Azure Resource
+Manager resource types.
 
 | ID | Raw type | Category | Capabilities | Size | Workload | Relations | Monthly cost |
 |---|---|---|---|---|---|---|---|

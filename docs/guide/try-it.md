@@ -111,12 +111,14 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 ./bin/shift2eu assess --inventory examples/aws/inventory.json --target scaleway --format json
 ```
 
-`--format json` writes the same content as a versioned document for scripts and other tools, schema
-version 3 by default
+`--format json` writes the same content as a versioned document for scripts and other tools. It writes
+schema version 3 by default
 ([`aws-scaleway-estimates.v3.json.golden`](../../test/examples/testdata/aws-scaleway-estimates.v3.json.golden)).
-Every total in it estimated something, so `--schema-version 2` writes the same document but for
+`--schema-version 2` writes the older version; this sample's report is the same in both but for
 `"schemaVersion": 2`
-([`aws-scaleway-estimates.json.golden`](../../test/examples/testdata/aws-scaleway-estimates.json.golden)).
+([`aws-scaleway-estimates.json.golden`](../../test/examples/testdata/aws-scaleway-estimates.json.golden)),
+as every total in it estimated something ([`--schema-version`](assess.md#--schema-version) has the
+differences).
 
 ```json
 {
@@ -210,7 +212,9 @@ docker run --rm --read-only --network none --user "$(id -u):$(id -g)" \
 
 Add `--format json` or `--target all` as before. With a rootless runtime, pass `--user 0:0`
 ([Mounts, users and reports](docker.md#mounts-users-and-reports)). To build the image from the clone
-instead, `make image` and use `shift2eu` in place of `ghcr.io/timothymamo/shift2eu:v0.2.0`. A tag can be moved to another image: to verify the image and run
+instead, run `make image` and use `shift2eu` in place of `ghcr.io/timothymamo/shift2eu:v0.2.0`.
+
+A tag can be moved to another image. To verify the image and run
 `ghcr.io/timothymamo/shift2eu@<digest>` in place of the tag, see
 [Verify the image](verify-releases.md#verify-the-image).
 

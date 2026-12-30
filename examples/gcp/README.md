@@ -1,7 +1,8 @@
 # GCP sample
 
-Reference: the inventory beside this page, `examples/gcp/inventory.json`, a made-up web shop on Google Cloud in `europe-west1`, with a read replica in `europe-west4` and a
-Bare Metal Solution search server in `europe-west3`, as an inventory: dummy data only, from no real
+Reference: the inventory beside this page, `examples/gcp/inventory.json`, a made-up web shop on
+Google Cloud in `europe-west1`, with a read replica in `europe-west4` and a Bare Metal Solution search
+server in `europe-west3`: dummy data only, from no real
 project. The raw types are Cloud Asset Inventory asset types, as `gcloud asset search-all-resources`
 and `gcloud asset export` report them.
 

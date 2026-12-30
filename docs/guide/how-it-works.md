@@ -193,8 +193,8 @@ A tag can be moved to another image; a digest cannot. That is why the verificati
 digest once and then verifies and runs that digest.
 
 Each check answers a different question. An archive's digest in `checksums.txt` detects a download
-corrupted in transit or on a mirror. The build provenance, a GitHub attestation made by the release
-workflow for its tag before the release is published (issue #163), adds who built the file: `release.yml`, run on a push of exactly that
+corrupted in transit or on a mirror. The build provenance is a GitHub attestation the release workflow
+makes for its tag before the release is published. It adds who built the file: `release.yml`, run on a push of exactly that
 tag, from that commit, on GitHub's runners. Whoever could replace an archive and its `checksums.txt`
 cannot make that attestation. An image's cosign signature, keyless, by the release workflow's GitHub
 identity for that tag, does the same for the image, and its SBOM attestation lists what is in it.
@@ -225,7 +225,7 @@ so it cannot tell a compromised release from a sound one; the signed image is th
 - The project was called `eu-sov-cloud` until v0.2.0
   ([ADR 0020](../adr/0020-rename-the-project-to-shift2eu.md)); `shift2eu` images and binaries start
   at `v0.2.0`.
-- The release archives carry build provenance from the first release after `v0.3.0`.
+- The release archives carry build provenance from the first release after `v0.3.0` (issue #163).
 - The HTTP API, `shift2eu-server`, was retired in 0.11.0
   ([ADR 0037](../adr/0037-retire-the-http-api-and-release-the-cli-alone.md)).
 - The site bundle is published from the first release after `v0.12.0`.

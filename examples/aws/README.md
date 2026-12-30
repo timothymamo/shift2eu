@@ -1,7 +1,7 @@
 # AWS sample
 
-Reference: the inventory beside this page, `examples/aws/inventory.json`, a made-up web shop on AWS in `eu-central-1`, as an
-inventory: dummy data only, from no real account.
+Reference: the inventory beside this page, `examples/aws/inventory.json`, a made-up web shop on AWS
+in `eu-central-1`: dummy data only, from no real account.
 
 | ID | Raw type | Category | Capabilities | Size | Workload | Relations | Monthly cost |
 |---|---|---|---|---|---|---|---|
