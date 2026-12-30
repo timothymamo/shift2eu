@@ -6,7 +6,7 @@ issue, and the orchestrator plans and delegates from it. Create one with the `pr
 
 A PRD is written in its own `prd/<n>-<slug>` worktree and merged before implementation starts; each
 milestone is then built on its own branch and worktree (`start-work` skill). The PR that completes a PRD
-moves it to `done/` and closes its issue.
+moves it to `done/`, removes its line from the list below and closes its issue.
 
 ## Open PRDs
 
