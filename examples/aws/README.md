@@ -1,6 +1,7 @@
 # AWS sample
 
-A made-up web shop on AWS in `eu-central-1`, as an inventory: dummy data only, from no real account.
+Reference: the inventory beside this page, `examples/aws/inventory.json`, a made-up web shop on AWS
+in `eu-central-1`: dummy data only, from no real account.
 
 | ID | Raw type | Category | Capabilities | Size | Workload | Relations | Monthly cost |
 |---|---|---|---|---|---|---|---|
@@ -18,8 +19,9 @@ A made-up web shop on AWS in `eu-central-1`, as an inventory: dummy data only, f
 | `shop-sessions` | `AWS::ElastiCache::ReplicationGroup` | `cache.redis` | `node-high-availability`, `sharding`, `encryption-at-rest` | 13 GiB × 4 nodes | `shop` |  |  |
 | `shop-catalog-docs` | `AWS::DocDB::DBCluster` | `database.mongodb` | `point-in-time-restore`, `read-replicas`, `node-high-availability`, `encryption-at-rest` | 2 vCPU, 16 GiB × 3 instances | `shop` |  |  |
 | `shop-order-events` | `AWS::SNS::Topic` | `messaging.topic` | `encryption-at-rest` |  | `shop` | depends-on `shop-orders` |  |
-| `shop-images` | `AWS::ECR::Repository` | `registry.container` | `encryption-at-rest` |  | `shop` |  |  |
+| `shop-images` | `AWS::ECR::Repository` | `registry.container` | `encryption-at-rest` | 150 GiB stored | `shop` |  |  |
 | `shop-product-search` | `AWS::OpenSearchService::Domain` | `search.opensearch` | `node-high-availability`, `zone-high-availability`, `encryption-at-rest`, `snapshots` | 2 vCPU, 16 GiB, 100 GiB × 3 data nodes | `shop` |  |  |
+| `shop-log-search` | `AWS::OpenSearchService::Domain` | `search.opensearch` | `node-high-availability`, `encryption-at-rest`, `snapshots` | 2 vCPU, 8 GiB, 80 GiB × 3 data nodes | `shop` |  |  |
 | `shop-cdn` | `AWS::CloudFront::Distribution` | `unclassified` |  |  | `media` | depends-on `shop-assets` |  |
 | `shop.example.com` | `AWS::Route53::HostedZone` | `unclassified` |  |  | `shop` |  |  |
 
