@@ -13,6 +13,6 @@
 // `aws ec2 create-tags` does not. The words after the path are the command's
 // positional arguments, so a path that starts with one of the listed paths is a
 // read. The lists mirror forbidigo's cloud-read-only rule and
-// docs/architecture.md's Cloud read-only rule; only test code imports this
+// docs/architecture-rules.md's Cloud read-only rule; only test code imports this
 // package, and Go's internal rule keeps it out of reach of cmd/ and internal/.
 package cloudreadonly

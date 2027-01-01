@@ -2462,7 +2462,7 @@ linters:
     # group's entries change.
     #
     # How analyze-types matching renders a call, field or type, and so how to
-    # write a pattern, is in docs/architecture.md (Cloud read-only rule),
+    # write a pattern, is in docs/architecture-rules.md (Cloud read-only rule),
     # probed on the golangci-lint version CI pins. pattern and pkg are
     # unanchored, so every entry spells out ^ and $. golangci-lint turns
     # forbidigo's //permit: comments off; test/lint refuses every nolint
@@ -2475,8 +2475,9 @@ linters:
         # (CLAUDE.md rule 1), and never handle a credential themselves (rule
         # 3). A cloud SDK puts reads and writes on the same client, so
         # depguard cannot keep a write out. ADR 0014 records the decision, and
-        # docs/architecture.md (Cloud read-only rule) how the entries match,
-        # how to allow a new read verb, and the gaps that remain.
+        # docs/architecture-rules.md (Cloud read-only rule) how the entries
+        # match and how to allow a new read verb, and docs/architecture.md
+        # (Cloud read-only rule) the gaps that remain.
         #
         # Scope: every file lint checks, _test.go files and integration tests
         # included, so the group has no exclusion rule. Like depguard, it
@@ -2670,9 +2671,10 @@ linters:
         # Group domain-is-pure: the domain does no I/O and reads no clock. The
         # depguard rule of the same name allows fmt and time for fmt.Errorf and
         # time.Time; these entries refuse what in them reaches stdio, the
-        # clock, zoneinfo files or the environment. docs/architecture.md
-        # (Domain-is-pure rule) says why each entry is listed, what stays
-        # allowed and the gaps that remain.
+        # clock, zoneinfo files or the environment. docs/architecture-rules.md
+        # (Domain-is-pure rule) says why each entry is listed and what stays
+        # allowed, and docs/architecture.md (Domain-is-pure rule) the gaps
+        # that remain.
         #
         # Scope: production files under internal/domain/ only. The two
         # exclusion rules marked domain-is-pure at the end of
@@ -3222,7 +3224,7 @@ linters:
         # os.Stderr on as an io.Reader and an io.Writer and calls no method of
         # *os.File: analyze-types renders a selector whose method resolves to
         # *os.File itself as os.File.<Method>, the pointer receiver dropped
-        # (docs/architecture.md, How forbidigo renders a name), so the entry
+        # (docs/architecture-rules.md, How forbidigo renders a name), so the entry
         # refuses a call, a method value or a method expression on any
         # expression of static type *os.File. A method promoted through an
         # embedded field, or reached through an interface (io.Closer,

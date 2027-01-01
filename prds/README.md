@@ -1,12 +1,12 @@
 # PRDs
 
-Product Requirements Documents: one per feature, named `<issue-number>-<slug>.md`. Each PRD has a GitHub
-issue, and the orchestrator plans and delegates from it. Create one with the `prd-create` skill
-(template: `.claude/skills/prd-create/template.md`).
+Reference: the open Product Requirements Documents, one per feature, named `<issue-number>-<slug>.md`;
+finished ones are in `done/`. Each PRD has a GitHub issue, and the orchestrator plans and delegates from it.
+Create one with the `prd-create` skill (template: `.claude/skills/prd-create/template.md`).
 
 A PRD is written in its own `prd/<n>-<slug>` worktree and merged before implementation starts; each
 milestone is then built on its own branch and worktree (`start-work` skill). The PR that completes a PRD
-moves it to `done/`, removes its line from the list below and closes its issue.
+moves it to `done/`, removes its line below and closes its issue.
 
 ## Open PRDs
 

@@ -51,21 +51,35 @@ takes, one note per issue. That page is a sub-index: it lists the notes, so this
 
 ## Contributor guide
 
-1. [Development](contributing/development.md): requirements, make targets and how a change reaches
-   `main`.
-2. [Repository layout](contributing/repository-layout.md): where everything lives.
-3. [Working with agents](contributing/agents.md): the agents' roles and how to start them.
-4. [Development environment](dev-environment.md): the Lima VM the agents run in, which the host commands in
+How-to guides:
+
+1. [Build, test and contribute](contributing/development.md): requirements, make targets, how a change
+   reaches `main`, and the pinned shellcheck.
+2. [Development environment](dev-environment.md): the Lima VM the agents run in, which the host commands in
    `~/agents-host` build and run, its credentials, tools and isolation.
-5. [The site runbook](site-runbook.md): the maintainer's steps for the site's Scaleway hosting, the
+3. [The site runbook](site-runbook.md): the maintainer's steps for the site's Scaleway hosting, the
    deploy key, the Namecheap records, the GitHub `site` environment, the deploy switch, recovery and
    teardown.
+
+Reference:
+
+4. [Repository layout](contributing/repository-layout.md): where everything lives.
+5. [Pull request checks](contributing/checks.md): the Lint check's shell, workflow and secret scans, and
+   the co-author trailers check.
 6. [Writing documentation](contributing/documentation.md): page types, templates, stable step numbers, pinned text.
+
+Explanation:
+
+7. [Working with agents](contributing/agents.md): the agents' roles, the one human gate, the AI reviewer
+   and the VM.
 
 ## Architecture
 
-[Architecture](architecture.md): the hexagon's layers, the taxonomy that joins sources and targets,
-and the rules that hold them apart.
+Explanation: [Architecture](architecture.md): the hexagon's layers, the taxonomy that joins sources and
+targets, the ports, the testing strategy, and the gaps the rules leave.
+
+Reference: [Architecture rules](architecture-rules.md): every depguard rule, forbidigo group and source
+check that holds the layers apart, the CI tooling's rules, and how each rule is pinned.
 
 ## Architecture decision records
 
