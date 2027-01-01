@@ -25,6 +25,11 @@ reference pages keep only the steps and the facts.
 Dated records, agent instructions (`CLAUDE.md`, `.claude/skills/**`), the targets' `SOURCES.md`, the pull
 request and issue templates, `docs/security/audits/TEMPLATE.md` and the research notes keep their own shape.
 
+The pages for people outside `docs/`, besides the root `README.md`, are `SECURITY.md`,
+`examples/README.md`, `examples/{aws,azure,gcp}/README.md`, `infra/site/README.md`, `testdata/README.md`
+and `prds/README.md`: the index lists each of them once, and `outsidePages` in
+`test/docs/archive_test.go` holds the same list.
+
 ## Templates
 
 Each template gives the summary's opening line, which names the type, and the section order. Headings
@@ -152,11 +157,18 @@ or weakened to make a test pass.
 | `docs/site-runbook.md` | `test/docs/siterunbook_test.go`, `siterunbookrollback_test.go`, `tlsstage_test.go`, `runbookprojectwait_test.go`, `runbookscwflags_test.go`, `runbookscwjson_test.go` | Headings "## R4. Create the hosting", "## R5. The read rule and the origins", "## R7. The deploy key's limits", "## R8. Namecheap", "## R12. Recovery"; their command lines, order and PASS/FAIL lines |
 | `examples/README.md`, `examples/{aws,azure,gcp}/README.md` | `test/examples/samples_test.go`, `sanitised_test.go` | Read by the sanitisation scan; sanitised text |
 
-Rules on every page: `test/docs/links_test.go` (every relative link and anchor in `README.md`,
-`SECURITY.md`, `docs/` and `.claude/skills/` resolves; one `#` title per page), `test/docs/archive_test.go`
-(`TestIndexListsEveryPage`: every page under `docs/` is listed by the index or a sub-index one level
-down), and `TestTheDocsNameNoPersonalTokenOfTheAgents` (`test/docs/maintainertoken_test.go`, every page
-under `docs/` but the ADRs and audit reports). The paths `docs/dev-environment.md`,
+Rules on every page:
+
+- `test/docs/links_test.go`: every relative link and anchor in `README.md`, `SECURITY.md`, `docs/` and
+  `.claude/skills/` resolves; one `#` title per page.
+- `TestIndexListsEveryPage` (`test/docs/archive_test.go`): every page under `docs/` is listed by the index
+  or a sub-index one level down.
+- `TestIndexListsEveryOutsidePage` (`test/docs/archive_test.go`): the index links each page for people
+  outside `docs/` named under [The four types](#the-four-types) exactly once.
+- `TestTheDocsNameNoPersonalTokenOfTheAgents` (`test/docs/maintainertoken_test.go`): every page under
+  `docs/` but the ADRs and audit reports.
+
+The paths `docs/dev-environment.md`,
 `docs/site-runbook.md`, `docs/guide/inventory.md`, `docs/guide/verify-releases.md`,
 `docs/guide/try-it.md` and `docs/contributing/agents.md` are constants in tests, and
 `docs/security/README.md` in `ci/auditpublish` and `test/ci`.

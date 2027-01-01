@@ -13,6 +13,10 @@
 //     lists every page directly inside it, not those in its subdirectories,
 //     so a dated audit report under docs/security/audits/ needs no index
 //     edit (PRD #175, issue #280);
+//   - docs/README.md links each in-scope page outside docs/ exactly once:
+//     SECURITY.md, the examples/ READMEs, infra/site/README.md,
+//     testdata/README.md and prds/README.md, the explicit list
+//     docs/contributing/documentation.md names (issue #1115);
 //   - README.md and SECURITY.md, the root pages every release archive ships,
 //     link only to files those archives ship, so their links work in an
 //     unpacked archive;
