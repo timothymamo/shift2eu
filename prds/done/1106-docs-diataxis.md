@@ -1,6 +1,7 @@
 # PRD #1106: Documentation restructured along Diátaxis, concise and without information loss
 
-**Status:** Draft
+**Status:** Complete (milestones 1 to 6 done: PRs #1109 to #1113 and the milestone 6 PR). The in-scope
+pages total 102,742 words after milestone 6, below the 103,024 of milestone 1's audit.
 **Issue:** #1106
 
 ## Problem
@@ -89,19 +90,19 @@ These come from how the repository uses the docs today.
 
 ## Acceptance criteria
 
-- [ ] Given `docs/README.md`, when a reader opens it, then every in-scope page is listed once, under its
+- [x] Given `docs/README.md`, when a reader opens it, then every in-scope page is listed once, under its
   Diátaxis type, with a one-line description.
-- [ ] Given any in-scope page, when it is read, then it states its type in its opening lines. Its content is
+- [x] Given any in-scope page, when it is read, then it states its type in its opening lines. Its content is
   of that type only, and it links to pages of other types instead of repeating them.
-- [ ] Given each rewriting PR, when it is reviewed, then its mapping table accounts for every section of
+- [x] Given each rewriting PR, when it is reviewed, then its mapping table accounts for every section of
   every page it changes. No fact, command or warning is missing from the new pages.
-- [ ] Given the step numbers and anchors cited from code, when the PRD is complete, then every citation still
+- [x] Given the step numbers and anchors cited from code, when the PRD is complete, then every citation still
   names the step or section that holds what it refers to.
-- [ ] Given `make check`, `make test-e2e`, `make inventory-scripts` and `make site`, when each milestone's PR
+- [x] Given `make check`, `make test-e2e`, `make inventory-scripts` and `make site`, when each milestone's PR
   is merged, then each passes. The generated scripts are unchanged.
-- [ ] Given `make site` run on `main` before and after each PR, with the same version stamp, when the two
+- [x] Given `make site` run on `main` before and after each PR, with the same version stamp, when the two
   bundles are compared, then every file is byte-identical, and nothing under `site/` changed.
-- [ ] Given the in-scope pages as a whole, when the PRD is complete, then their total word count is lower
+- [x] Given the in-scope pages as a whole, when the PRD is complete, then their total word count is lower
   than today's. Each page's before and after count is listed in its PR.
 
 ## Milestones
@@ -124,9 +125,9 @@ Each milestone ships as one PR, in this order.
 3. [x] **Contributor guide and architecture.**
    - Pages: `docs/contributing/*`, `docs/architecture.md`, `testdata/README.md`, `prds/README.md`.
 4. [x] **Development environment.** `docs/dev-environment.md`; constraint 1 applies.
-5. [ ] **Site and security runbooks.** `docs/site-runbook.md`, `infra/site/README.md`,
+5. [x] **Site and security runbooks.** `docs/site-runbook.md`, `infra/site/README.md`,
    `docs/security/README.md`, `SECURITY.md`.
-6. [ ] **Index and consistency pass.**
+6. [x] **Index and consistency pass.**
    - `docs/README.md` in its final form, plus the cross-links between the types.
    - A last check of every link, and of every step and section citation.
    - The PR moves this PRD to `prds/done/`.
@@ -147,28 +148,27 @@ the per-type templates. Milestone 1 proposed them, and the maintainer approved t
 **Approved by the maintainer, 2026-12-30 (milestone 1, PR #1109):**
 - **Layout:** pages keep their current paths, and a new page sits beside the page it is split from.
   `docs/README.md` groups the pages by type (milestone 6).
-  See [Moved pages](../docs/contributing/documentation.md#moved-pages).
+  See [Moved pages](../../docs/contributing/documentation.md#moved-pages).
 - **Step numbers:** audit steps 1-11 and site runbook steps R0-R15 stay fixed. A new step takes the next
   number. A retired or moved step keeps its heading, with a pointer.
-  See [Step numbers and anchors](../docs/contributing/documentation.md#step-numbers-and-anchors).
+  See [Step numbers and anchors](../../docs/contributing/documentation.md#step-numbers-and-anchors).
 - **Stubs:** a page that has to move after all leaves a stub at its old path, holding its title and one link.
-  See [Moved pages](../docs/contributing/documentation.md#moved-pages).
+  See [Moved pages](../../docs/contributing/documentation.md#moved-pages).
 - **Templates:** each page's summary opens by naming its type, and its sections follow the template for that
-  type. See [Templates](../docs/contributing/documentation.md#templates).
+  type. See [Templates](../../docs/contributing/documentation.md#templates).
 - **Target new pages:** the split in the "Target pages" table is approved. Each milestone's PR settles the
-  names. See [Target pages](../docs/contributing/documentation.md#target-pages).
+  names. The table is in `docs/contributing/documentation.md` as PR #1109 merged it.
 - **History in `docs/dev-environment.md`:** the completed switch-over runbook and audit steps 1-7 move to an
   explanation page wherever no ADR or `prds/done/` PRD holds them, and their step headings stay as pointers.
   If milestone 4 finds a step still needed as a live how-to, for example a rebuild from scratch, its PR flags
-  that step to the maintainer. See
-  [Sections of the development environment](../docs/contributing/documentation.md#sections-of-the-development-environment-milestone-4).
+  that step to the maintainer. See "Sections of the development environment (milestone 4)" in
+  `docs/contributing/documentation.md` as PR #1109 merged it.
 - **Pages the PRD missed:** they stay out of scope: `internal/adapter/target/{ovhcloud,scaleway,upcloud}/SOURCES.md`,
   `.github/pull_request_template.md`, `.github/ISSUE_TEMPLATE/feature.md`, `docs/security/audits/TEMPLATE.md`
   and `docs/research/actionlint-alternatives.md`.
-  See [Pages and word counts](../docs/contributing/documentation.md#pages-and-word-counts).
+  See [The four types](../../docs/contributing/documentation.md#the-four-types).
 - **Audit file:** the audit stays in `docs/contributing/documentation.md` under its heading, and milestone 6
-  removes it. See
-  [Audit and target structure](../docs/contributing/documentation.md#audit-and-target-structure-prd-1106-milestone-1).
+  removes it. Milestone 6 removed it; PR #1109 holds it.
 
 **Word count, decided by the maintainer:**
 - 2027-01-01: PR #1110 merged at +837 words; each later milestone lowers its pages' total, and
