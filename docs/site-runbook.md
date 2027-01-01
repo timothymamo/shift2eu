@@ -1,32 +1,30 @@
 # The site runbook
 
-The maintainer's runbook for the site's hosting: the Scaleway side OpenTofu creates from `infra/site/`
-and the steps that stay by hand (the state bucket, the deploy key and its limits, the origin checks, the
-Namecheap records, the GitHub `site` environment, the deploy switch), with the key's rotation, the
-recovery and the teardown ([PRD #297](../prds/done/297-web-assessment-site.md), *Runbook*;
-[ADR 0039](adr/0039-create-the-sites-scaleway-hosting-with-opentofu.md),
-[ADR 0042](adr/0042-host-the-site-behind-edge-services-and-deploy-it-from-the-release-with-a-bucket-scoped-key.md),
-the hosting ADR the steps record their results in). Written in milestone 3, followed in milestone 4, on
-mac-mini-home, the admin machine ([Development environment](dev-environment.md)). Agents never run it.
+A how-to guide: create, change, recover and remove the site's Scaleway hosting, both what OpenTofu creates
+from `infra/site/` and the steps that stay by hand, on mac-mini-home, the admin machine
+([Development environment](dev-environment.md)). Agents never run it. Why it works this way:
+[PRD #297](../prds/done/297-web-assessment-site.md) (*Runbook*) and ADRs
+[0039](adr/0039-create-the-sites-scaleway-hosting-with-opentofu.md),
+[0042](adr/0042-host-the-site-behind-edge-services-and-deploy-it-from-the-release-with-a-bucket-scoped-key.md)
+(the hosting ADR the steps record their results in),
+[0043](adr/0043-check-the-live-site-against-the-release-and-hold-the-edge-to-a-size-budget.md) and
+[0045](adr/0045-front-the-site-with-a-serverless-container-running-a-pinned-caddy.md); the inputs,
+outputs and placeholders: [infra/site](../infra/site/README.md).
 
-*The front (milestone 4):* a Serverless Container running the pinned Caddy image serves `www` and the
-apex in front of the Edge Services pipeline
-([ADR 0045](adr/0045-front-the-site-with-a-serverless-container-running-a-pinned-caddy.md)). Its custom
-domains need their DNS records first, so it comes up in stages: R4's apply creates the container (and,
-on a pipeline created before it, removes the pipeline's `www` domain and TLS stage), R8 points the `www`
-CNAME and the apex ALIAS at the container, applies again with `front_domains = true`, waits for both
-domains to be *ready* and runs the live probes ADR 0045 requires before the site goes live. R8 ends
-with the rollback.
+## Before you start
 
-Placeholders in `<...>` are the maintainer's: `<state-bucket>` the state bucket, `<owner>` the
-repository's owner; `$REGION`, `$ADMIN_PROJECT` (your key's default project, where the state is) and
-`$ME` (your key's owner, as a bucket-policy principal) come from R0; `$P`, `$A`, `$B`, `$E`, `$PL`,
-`$NS` and `$CE` are `apply`'s outputs (R4): a later shell runs R0, `init` and R4's output lines first. Every block runs
-in bash, which R0's first line starts: macOS's login shell is zsh, whose `read` takes other options.
-Secrets come from the password manager into the shell with `read -s`, never into a file or the shell
-history. Scratch files go in a `mktemp -d` directory, never in the checkout. The `scw` and `aws`
-commands are checked against their `--help` on first use (ADR 0039, open point 7). Stop at the first
-`PASS` that does not hold.
+- Every block runs in bash, which R0's first line starts: macOS's login shell is zsh, whose `read` takes
+  other options.
+- The placeholders (`<state-bucket>`, `<owner>`, `$REGION`, `$P` and the rest) are listed in
+  [infra/site](../infra/site/README.md#the-runbooks-placeholders). A later shell runs R0, `init` and R4's
+  output lines first.
+- Secrets come from the password manager into the shell with `read -s`, never into a file or the shell
+  history. Scratch files go in a `mktemp -d` directory, never in the checkout.
+- Check each `scw` and `aws` command against its `--help` on first use (ADR 0039, open point 7).
+- Stop at the first `PASS` that does not hold.
+- The front comes up in stages (ADR 0045): R4's apply creates the container, R8 points the `www` CNAME
+  and the apex ALIAS at it, applies again with `front_domains = true`, waits for both domains to be
+  *ready* and runs the live probes; R8 ends with the rollback.
 
 ## R0. The admin machine
 
@@ -63,7 +61,6 @@ AP="$(sed -n 's/^admin_principal *= *"\(.*\)".*/\1/p' infra/site/terraform.tfvar
 [ -n "$ME" ] && [ -n "$AP" ] && [ "$AP" = "$ME" ] && echo "PASS admin_principal is $ME" || echo "FAIL admin_principal is '$AP', \$ME is '$ME'"
 # FAIL: an empty $ME: R0's scw lines again; an empty admin_principal (or no terraform.tfvars): set admin_principal = "<the value of $ME>" in infra/site/terraform.tfvars (R2) before any plan; a wrong one locks you out of the bucket
 # R7's throwaway project left by an earlier shell: the project and its bucket are both named shift2eu-r7-probe-*
-# Not yet run in this form, so checked against --help on first use: the scw account project list line below
 scw account project list -o json | jq -r '.[] | select(.name | startswith("shift2eu-r7-probe-")) | .id + " " + .name'   # PASS: no line
 # FAIL a line "<project ID> shift2eu-r7-probe-...": a leftover; the leftover-project block below, then R0 again
 ```
@@ -73,7 +70,6 @@ a new shell runs it straight after R0, with your key's default project usually s
 
 ```bash
 own() { AWS_ACCESS_KEY_ID="$SCW_ACCESS_KEY" AWS_SECRET_ACCESS_KEY="$SCW_SECRET_KEY" aws "$@"; }   # as in R7 step 7
-# Not yet run in this form, so checked against --help on first use: both scw account project list lines, the scw iam api-key get ... default_project_id check and scw account project delete
 read -r XP XB < <(scw account project list -o json | jq -r '.[] | select(.name | startswith("shift2eu-r7-probe-")) | .id + " " + .name')
 echo "$XP $XB"                                    # PASS: R0's listing's first line; with more than one, this block once per line (R0 again lists the next)
 # FAIL empty: no leftover; nothing to do here
@@ -127,8 +123,7 @@ cp infra/site/terraform.tfvars.example infra/site/terraform.tfvars   # organizat
 git status --short --ignored infra/site                              # PASS: exactly three ignored lines: infra/site/backend.hcl, infra/site/terraform.tfvars and (after the first init) infra/site/.terraform/
 # FAIL a line starting "??" (an override.tf or another stray file: delete it) or another ignored line (a plan or state file: delete it)
 # R0's region lines again if you set region, and R0's last line: PASS admin_principal
-# Note: make infra-check's tofu test now reads this terraform.tfvars too (CI runs with the defaults); never add a *.auto.tfvars ([tfvars-file] refuses it)
-# Note: tofu loads terraform.tfvars, then terraform.tfvars.json, then every *.auto.*: keep exactly one of terraform.tfvars or terraform.tfvars.json here (a stray .json would override the .tfvars unseen)
+# Keep exactly one of terraform.tfvars or terraform.tfvars.json, and never a *.auto.tfvars: infra/site/README.md, Inputs
 ```
 
 ## R3. The price
@@ -144,19 +139,13 @@ open 'https://www.scaleway.com/en/pricing/network/#edge-services'   # PASS: Star
 
 And after every change to `infra/site/` merged to `main`.
 
-The pipeline holds no TLS stage and no custom domain (ADR 0045): the container in front of it holds
-`www` and the apex, created with `front_domains` off here and on in R8. Only R8's rollback,
-`pipeline_www = true` in `terraform.tfvars` and this apply, re-adds the TLS stage and the pipeline's
-`www` name; the stage requests its managed certificate once, at its creation:
-after that rollback, R8's recreate step is expected (issue #541).
-
-An apply that removes the TLS stage (`pipeline_www = false` on a pipeline that still has one: milestone
-3's hosting, or the end of R8's rollback) must update the DNS stage before it destroys the stage it
-referenced: Scaleway refuses to delete a TLS stage a DNS stage references. OpenTofu orders it so only
-when the TLS stage's state carries `create_before_destroy: true`, since a removed instance's destroy
-reads that flag from the state, not the configuration; a stage written to the state before the flag
-was in the configuration has none, and its destroy then runs first and fails (issue #595). The check
-after the plan below reads the flag.
+The pipeline holds no TLS stage and no custom domain: the container holds `www` and the apex,
+`front_domains` off here and on in R8. Only R8's rollback (`pipeline_www = true`, then this apply)
+re-adds the TLS stage, and R8's recreate step is then expected. An apply that removes the TLS stage
+(`pipeline_www = false` on a pipeline that still has one) works only when the stage's state carries
+`create_before_destroy: true`, which the check after the plan below reads. Why both:
+[ADR 0039](adr/0039-create-the-sites-scaleway-hosting-with-opentofu.md) (What OpenTofu creates; the
+container front amendment and its first apply).
 
 ```bash
 dev/tofu.sh -chdir=infra/site init -backend-config=backend.hcl -lockfile=readonly   # PASS: "OpenTofu has been successfully initialized"
@@ -167,12 +156,12 @@ dev/tofu.sh -chdir=infra/site plan -out=site.tfplan        # PASS (first time): 
 # PASS (a plan that removes the TLS stage): the DNS stage updated in place and the TLS stage destroyed; on milestone 3's hosting with the namespace and the container added, "Plan: 2 to add, 1 to change, 1 to destroy.", at the end of R8's rollback "Plan: 0 to add, 1 to change, 1 to destroy." (plus the container's domains with front_domains = true)
 # PASS (if the provider replaces the DNS stage): the same plan with the DNS stage "must be replaced": its default_fqdn changes, so $E changes; if the new stage's default_fqdn is still empty at apply, the container's precondition fails and the container keeps its old UPSTREAM until the second pass below (a short outage window after R10); nothing serves visitors before R10, so apply it, read $E again from the output lines below, and record it in ADR 0039's container amendment
 # FAIL any other resource replaced or destroyed: stop, apply nothing, rm infra/site/site.tfplan, and find out why
-# The TLS stage's create_before_destroy as the state holds it: the flag a removal's destroy reads (issue #595); run it before applying any plan that destroys the TLS stage
+# The TLS stage's create_before_destroy as the state holds it: the flag a removal's destroy reads; run it before applying any plan that destroys the TLS stage
 dev/tofu.sh -chdir=infra/site state pull | jq -c '[.resources[] | select(.type == "scaleway_edge_services_tls_stage") | .instances[] | .create_before_destroy]'   # PASS: [] or nothing (no state yet, or no TLS stage), or [true]
 # FAIL [null] or [false]: the stage's state predates the flag, and the apply would destroy it before updating the DNS stage; apply nothing, rm infra/site/site.tfplan, write the flag into the state with the stage still in the configuration, then plan again from the plan line above:
 dev/tofu.sh -chdir=infra/site apply -var=pipeline_www=true -refresh-only   # only after that FAIL; it changes no resource, only the state (answer "yes" if it asks); -var sets pipeline_www = true for this run alone and terraform.tfvars keeps false, so the plan after it removes the stage again
 # PASS: the state check line above, run again, reads [true]; FAIL still [null] or [false]: apply nothing, and take the route under the apply line's second 500 FAIL below
-dev/tofu.sh -chdir=infra/site show site.tfplan | less      # PASS: the bucket policy's three statements, four with public_read (ADR 0039), the IAM rule's two permission sets in one project; the container's image "docker.io/library/caddy:<tag>@sha256:...", max_scale 1, cpu_limit 140, memory_limit_bytes 268000000 (268 MB, about 0.268 GB: the value the platform kept when asked for 268435456, observed 2026-11-25, issue #596), min_scale 0, its UPSTREAM the DNS stage's default_fqdn
+dev/tofu.sh -chdir=infra/site show site.tfplan | less      # PASS: the bucket policy's three statements, four with public_read (ADR 0039), the IAM rule's two permission sets in one project; the container's image "docker.io/library/caddy:<tag>@sha256:...", max_scale 1, cpu_limit 140, memory_limit_bytes 268000000 (ADR 0045, the memory the platform keeps), min_scale 0, its UPSTREAM the DNS stage's default_fqdn
 dev/tofu.sh -chdir=infra/site apply site.tfplan            # PASS: "Apply complete"
 # FAIL (expected on a first setup, or when the DNS stage is replaced) "Resource precondition failed" on scaleway_container.site, "default_fqdn is still empty": the rest is applied; go on with the wait loop, then the second pass below
 # FAIL "Resource postcondition failed" on scaleway_container.site: the platform kept a redirect or a warm instance the provider did not send; set plain HTTP "enabled" and min scale 0 in the console (Serverless Containers, the namespace shift2eu-site, front, Settings), then plan again: PASS "No changes."
@@ -316,7 +305,7 @@ scw iam api-key list bearer-id="$A"   # PASS: one key, with its expires_at
 The canary step; after R6, every rotation and every change to the IAM or bucket policy. What it must
 verify is the PRD's acceptance criterion ([PRD #297](../prds/done/297-web-assessment-site.md), *Runbook*,
 the R7 box); its result goes in the hosting ADR, with the ListBucket answer that decides the deploy's
-`-list-bucket` in milestone 4.
+`-list-bucket`.
 
 ```bash
 CB="$B-canary"; W="$(mktemp -d)"   # scratch files outside the checkout
@@ -367,7 +356,6 @@ probe s3api put-bucket-encryption --bucket "$CB" --server-side-encryption-config
 # 7. Outside the project
 # A throwaway project with one empty bucket, made with your own key (own; the deploy key stays in AWS_*). Your key's S3 calls go to its default project, so it reaches that bucket only with its default project switched there
 own() { AWS_ACCESS_KEY_ID="$SCW_ACCESS_KEY" AWS_SECRET_ACCESS_KEY="$SCW_SECRET_KEY" aws "$@"; }
-# Not yet run in this form, so checked against --help on first use: scw account project create, the scw iam api-key get ... default_project_id check, scw account project delete and the scw account project list after it, and get-bucket-location
 XB="shift2eu-r7-probe-$(date -u +%Y%m%d%H%M)"; XP="$(scw account project create name="$XB" -o json | jq -r '.id')"; echo "$XB $XP"   # PASS: the name and a project ID (a UUID), not empty and not null
 # FAIL an empty value or "null": the project was not made (or scw's JSON changed shape); stop, switch nothing, and look for a project named shift2eu-r7-probe-* (R0's last listing and its leftover-project block) before you run step 7 again
 [[ $XP =~ ^[0-9a-f-]{36}$ ]] && scw iam api-key update "$SCW_ACCESS_KEY" default-project-id="$XP"
@@ -394,7 +382,7 @@ xprobe s3api put-object --bucket <state-bucket> --key canary/probe.txt --body "$
 # The throwaway project, your own key still switched to it: the bucket empty, then the bucket and the project gone
 own s3api list-objects-v2 --bucket "$XB" --output json | jq -c '[.Contents[]?.Key]'   # PASS: []
 # FAIL ["canary/probe.txt"] (the put-object probe was allowed): own s3api delete-object --bucket "$XB" --key canary/probe.txt, then list again
-own s3api delete-bucket --bucket "$XB"            # PASS: no output (aws, not scw object bucket delete: that answered 403 on 2026-11-26)
+own s3api delete-bucket --bucket "$XB"            # PASS: no output (aws, not scw object bucket delete, which answers 403: ADR 0042, The key-limit step)
 # FAIL "BucketNotEmpty": own s3api delete-object --bucket "$XB" --key canary/probe.txt, then delete-bucket again
 # FAIL "NoSuchBucket": "$XB" is not in "$XP"; switch back, and the listing after the switch back cleans it up
 # FAIL any other error: stop before switching back; the key stays on "$XP" until the bucket is gone
@@ -473,8 +461,8 @@ for u in http://www.shift2eu.com/ http://shift2eu.com/ https://shift2eu.com/ "ht
 # PASS: every line "308 https://www.shift2eu.com/" (the last "308 https://www.shift2eu.com/a?b=1"); never a 200, never a 301 or 302
 curl -sS -D - -o /dev/null https://www.shift2eu.com/ | grep -i -E '^(HTTP|strict-transport-security|content-security-policy|x-content-type-options|referrer-policy|permissions-policy|server|x-envoy)'
 # PASS: "HTTP/2 200" (or 1.1), exactly one of each of the five headers with infra/site/Caddyfile's values, "server: envoy" and x-envoy-upstream-service-time from the platform, nothing else of theirs
-curl -sS -D - -o /dev/null https://shift2eu.com/ | grep -i '^strict-transport-security' | tr -d '\r'   # PASS: exactly one line "strict-transport-security: max-age=31536000", the name in any case (HTTP/1.1 prints "Strict-Transport-Security:"; grep -i matches both), no includeSubDomains, no preload (ADR 0045, issue #601)
-# FAIL no line: infra/site's apply with the apex's HSTS (issue #601) has not run; apply it (R4) before the release that carries the privacy page saying so (R10)
+curl -sS -D - -o /dev/null https://shift2eu.com/ | grep -i '^strict-transport-security' | tr -d '\r'   # PASS: exactly one line "strict-transport-security: max-age=31536000", the name in any case (HTTP/1.1 prints "Strict-Transport-Security:"; grep -i matches both), no includeSubDomains, no preload (ADR 0045)
+# FAIL no line: infra/site's apply with the apex's HSTS has not run; apply it (R4) before the release that carries the privacy page saying so (R10)
 curl -sS -D - -o /dev/null http://shift2eu.com/ | grep -ic '^strict-transport-security'   # PASS: 0 (the plain-HTTP 308 carries no HSTS)
 ```
 
@@ -523,7 +511,7 @@ scw container container delete "$PR" region="$REGION"; scw container container l
 ```
 
 **5. Rollback**, if block 2, 3 or 4 fails and the cause cannot be fixed before R10: the site goes back to
-the pipeline's own `www` as milestone 3 had it.
+the pipeline's own `www`.
 
 ```bash
 # First, no probe container left behind (block 4's or R4's)
@@ -550,7 +538,7 @@ rm infra/site/tls.tfplan
 # Then the wait loop, the certificate check and the TLS stage check again
 curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' http://www.shift2eu.com/   # record it: the pipeline's 302 (ADR 0045's Context): a no-go for R10 until the front is back
 # After a rollback, R10 waits: the pipeline alone meets neither the redirect nor the HSTS go/no-go (ADR 0045)
-# Ending the rollback is pipeline_www = false and R4 again: the stage this rollback created carries create_before_destroy in its state, so that removal updates the DNS stage first; R4's state check confirms it before the apply (issue #595)
+# Ending the rollback is pipeline_www = false and R4 again: the stage this rollback created carries create_before_destroy in its state, so that removal updates the DNS stage first; R4's state check confirms it before the apply
 ```
 
 The release-tag skill's and the live check's DNS, certificate, redirect and header checks verify blocks
@@ -591,16 +579,15 @@ gh run view <that release's release.yml run ID> -R <owner>/shift2eu --json jobs 
 
 ## R10. Turn the deploy on
 
-Milestone 4, last; the release's live check reads the records at its tag. The deploy runs with
-`-list-bucket` off and the live check with `-plain-http-www` at its default, `redirect`, until milestone 4
-sets them (R7's ListBucket answer, R8's plain-HTTP answer).
+Once, last; the release's live check reads the records at its tag. The deploy runs with `-list-bucket`
+off (ADR 0042, the first deploy amendment) and the live check with `-plain-http-www` at its default,
+`redirect`.
 
-*The apex's HSTS first (issue #601):* the privacy page says the apex's HTTPS redirect carries HSTS, but
-the release deploys only the bundle; the Caddyfile that sends the header reaches the live site only
-through infra/site's apply. So, once issue #601's change (the Caddyfile's apex HSTS) is merged to
-`main`, apply `infra/site` (R4) and pass R8's block 3 apex line
-(`strict-transport-security: max-age=31536000` on `https://shift2eu.com/`) before merging the release
-PR of the first release that carries that privacy page.
+*The apex's HSTS first:* the Caddyfile that sends it reaches the live site only through infra/site's
+apply, never through a release (ADR 0043, the apex's HSTS amendment). So apply `infra/site` (R4) and
+pass R8's block 3 apex line (`strict-transport-security: max-age=31536000` on `https://shift2eu.com/`)
+before merging the release PR of the first release whose privacy page says the apex's redirect carries
+HSTS.
 
 ```bash
 # The HSTS and preload records PR merged, its squash commit with "Release-As: <version>", and release-please's release PR for it merged
@@ -849,8 +836,8 @@ scw iam api-key update "$SCW_ACCESS_KEY" default-project-id="$ADMIN_PROJECT"   #
 scw edge-services purge-request create pipeline-id="$PL" all=true   # PASS: a purge request
 # FAIL "unknown command": purge in the console, the pipeline's Cache tab
 # Browsers may keep a page from a poisoned cache for up to its max-age (300 seconds) after the purge
-# A disabled schedule: re-enable the scheduled live check's workflow (milestone 4 adds it and names its file)
-gh workflow enable <the scheduled live check's workflow> -R <owner>/shift2eu && gh workflow list -R <owner>/shift2eu   # PASS: it is "active"
+# A disabled schedule: re-enable the scheduled live check (R15)
+gh workflow enable site-check.yml -R <owner>/shift2eu && gh workflow list -R <owner>/shift2eu   # PASS: it is "active"
 ```
 
 ## R13. Remove the site
@@ -880,14 +867,11 @@ dev/tofu.sh -chdir=infra/site destroy        # PASS: "Destroy complete"
 
 ## R14. Log retention
 
-After R10, and again after any change that puts one of the site's products in another region. Scaleway
-keeps its products' logs (they can name a visitor's IP address and path: the container platform's logs
-the visitor's address, Edge Services' logs the front's, and a visitor's only on a direct request to the
-pipeline's endpoint) in one *Scaleway logs*
-data source per region of the project, 7 days by default, created only once a product there has logged;
-OpenTofu does not manage them (ADR 0039, *Amendment: log retention*). This sets each to 1 day, the
-minimum, and checks the *Scaleway metrics* sources, the aggregate request counts the privacy page names
-(no IP address, no user agent, no cookie, kept 31 days), at 31 days.
+After R10, and again after any change that puts one of the site's products in another region. It sets
+each *Scaleway logs* data source (one per region, created once a product there has logged; its logs can
+name an IP address and path: the container platform's a visitor's, Edge Services' the front's, or a
+visitor's on a direct request to the pipeline's endpoint) to 1 day, and checks each *Scaleway metrics* source at 31 days, as
+the privacy page says. Why by hand, and what each product logs: ADR 0039, *Amendment: log retention*.
 
 ```bash
 # Every region at once: the logs land in the region of the product that wrote them
@@ -904,13 +888,10 @@ scw cockpit data-source list project-id="$P" origin=scaleway region=all -o json 
 ## R15. The scheduled live check
 
 After R10, once; then whenever its issue opens or GitHub disables it. `.github/workflows/site-check.yml`
-runs the release's live check every day at 05:23 UTC against the release the page names, accepted only
-if it is the highest release tag, or the one before it within 180 minutes of the highest tag's commit
-(ADR 0043, *Amendment: the scheduled check*). A failure opens one issue labelled `live site check`,
-assigned to you, or comments on the open one; GitHub notifies you of the assignment and of each comment.
-The alert job creates that label itself before it opens the issue (`gh label create --force`, which
-also resets its colour and description), so there is nothing to create here. GitHub disables a
-schedule after 60 days without activity in the repository, and says so only in the Actions tab.
+runs the release's live check every day at 05:23 UTC. A failure opens one issue labelled
+`live site check`, assigned to you, or comments on the open one; the job creates the label itself. GitHub
+disables a schedule after 60 days without activity in the repository, and says so only in the Actions
+tab. Which release it accepts, and why: ADR 0043, *Amendment: the scheduled check*.
 
 ```bash
 # The schedule's state; after 60 days without repository activity GitHub disables it
