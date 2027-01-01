@@ -679,7 +679,8 @@ amended by issue #452): a pull request runs its own copy of the workflow, so it 
 to skip the check; that edit changes a pin path and shows in its diff and its reviews.
 
 **The co-author trailers check** (issues #706 and #723,
-[ADR 0050](adr/0050-run-the-co-author-check-from-the-base-branch-under-pull-request-target.md)). The
+[ADR 0050](adr/0050-run-the-co-author-check-from-the-base-branch-under-pull-request-target.md);
+reference: [Pull request checks](contributing/checks.md#co-author-trailers-base)). The
 co-author check is `.github/workflows/coauthor-trailers.yml`'s alone: it runs under
 `pull_request_target`, so GitHub reads the workflow, the `test/lint` that runs and the allow list from the
 base branch, never from the pull request, and it reports its own required check, **Co-author trailers

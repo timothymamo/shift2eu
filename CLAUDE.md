@@ -75,7 +75,7 @@ Hexagonal (ports and adapters). Dependencies point inwards only. See `docs/archi
   linter and a reason on every directive (`//nolint:gosec // why`).
 - Cloud SDKs live only in their provider's adapter package (depguard). SDK types never cross the adapter boundary.
   Source adapters call only read verbs on an SDK client and import only a strict allow list (forbidigo
-  `cloud-read-only`, depguard, `test/lint`; `docs/architecture.md`, Cloud read-only rule).
+  `cloud-read-only`, depguard, `test/lint`; `docs/architecture-rules.md`, Cloud read-only rule).
 - Providers meet only through the taxonomy. Never write a direct source-service-to-target-service table.
 - Every package has a `doc.go` stating its responsibility. Read it before changing the package; update it when the responsibility changes.
 

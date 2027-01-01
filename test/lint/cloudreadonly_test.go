@@ -179,7 +179,7 @@ var readOnlySDKs = []readOnlySDK{
 
 // deniedNames are names that one denylist entry of forbidigo's cloud-read-only
 // group refuses, all declared in one package and rendered as forbidigo renders
-// them (docs/architecture.md, How forbidigo renders a name).
+// them (docs/architecture-rules.md, How forbidigo renders a name).
 type deniedNames struct {
 	entry string // the msg prefix of the entry that refuses them
 	pkg   string // the import path of the package that declares them

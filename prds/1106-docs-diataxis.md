@@ -118,7 +118,7 @@ Each milestone ships as one PR, in this order.
      - a short template per type.
    - **Approval:** the maintainer approves the structure in that PR; it is recorded in this PRD's decisions.
      If the choice is architectural, an ADR records it too.
-2. [ ] **User guide.**
+2. [x] **User guide.**
    - Pages: `README.md`, `docs/guide/*`, the `examples/` READMEs.
    - Constraints 3 and 4 apply: the inventory guide and the site.
 3. [ ] **Contributor guide and architecture.**
@@ -169,3 +169,7 @@ the per-type templates. Milestone 1 proposed them, and the maintainer approved t
 - **Audit file:** the audit stays in `docs/contributing/documentation.md` under its heading, and milestone 6
   removes it. See
   [Audit and target structure](../docs/contributing/documentation.md#audit-and-target-structure-prd-1106-milestone-1).
+
+**Decided by the maintainer, 2027-01-01:**
+- **Word count:** 2027-01-01: PR #1110 merged at +837 words; each later milestone lowers its pages' total, and
+  milestone 6 brings the whole below 103,024 words.

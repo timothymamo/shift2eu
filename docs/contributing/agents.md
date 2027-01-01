@@ -1,73 +1,47 @@
 # Working with agents
 
-The project is built by a team of AI agents, each in its own role, running in an isolated Lima VM.
-This page says who does what and how to set up the VM and open the deck.
+An explanation: why `shift2eu` is built by a team of AI agents in an isolated Lima VM, and where the one
+human gate sits. To set up the VM and open the deck: [Development environment](../dev-environment.md); the
+checks a pull request must pass: [Pull request checks](checks.md).
 
-The project is built by a team of AI agents orchestrated with
-[dot-agent-deck](https://github.com/vfarcic/dot-agent-deck): an **orchestrator** that plans from PRDs
-and delegates to a **tester** (writes failing tests first), a **coder**, a **reviewer**, a security
-**auditor** and a **releaser** that opens and verifies pull requests. The only human gate is the
-maintainer's approval and merge: `Protect main` requires a code owner's approval, and
-`.github/CODEOWNERS` names only the maintainer, so no agent, App or bot can land a change alone (PRD #161).
-The AI reviewer's comments and change requests are advice the maintainer weighs, never a substitute for
-their review: a GitHub Actions workflow outside the VM, `.github/workflows/ai-review.yml`, calls
-agent-ci's reusable workflow (`timothymamo/agent-ci`, at a pinned commit), which reviews every pull
-request into `main` with `main`'s `review-change` and `security-audit` skills as a reviewer App that
-comments or requests changes and never approves, asking Claude through the Claude Code CLI on the
-maintainer's subscription with every tool off. Its check is `review / AI review`, never a required one
-([ADR 0033](../adr/0033-review-pull-requests-with-an-ai-reviewer-that-only-comments-or-requests-changes.md),
-[set-up](../dev-environment.md#the-ai-reviewer)). After the switch to the agents App, nobody pushes to an agent's branch by hand: a push by
-the maintainer could not be approved (the last push needs someone else's approval). Ask the agents for
-the change instead ([docs/dev-environment.md](../dev-environment.md#the-gate)).
+## The roles
+
+The agents are orchestrated with [dot-agent-deck](https://github.com/vfarcic/dot-agent-deck): an
+**orchestrator** that plans from PRDs and delegates to a **tester** (writes failing tests first), a
+**coder**, a **reviewer**, a security **auditor** and a **releaser** that opens and verifies pull requests.
 
 The tester runs [pi](https://pi.dev) on DeepSeek V4.1 Flash; every other role runs Claude Code. Tests and
-the code they check come from different model families, so one model's blind spots are less likely to
-end up in both ([ADR 0003](../adr/0003-pi-with-deepseek-for-the-tester-role.md)).
-The tester signs its commits with one trailer, `Co-Authored-By: pi (DeepSeek V4.1 Flash)`, without an
-email address, so GitHub credits no account for it (the `go-tdd` skill, issue #653).
+the code they check come from different model families, so one model's blind spots are less likely to end
+up in both ([ADR 0003](../adr/0003-pi-with-deepseek-for-the-tester-role.md)). The tester signs its commits
+with one trailer, `Co-Authored-By: pi (DeepSeek V4.1 Flash)`, without an email address, so GitHub credits
+no account for it (the `go-tdd` skill).
 
-**What the check refuses.** The required **Co-author trailers (base)** check refuses a pull request
-whose commits carry a co-author address `.github/co-author-addresses.txt` does not list, with or without
-spaces before the trailer's colon, or whose author or committer address it does not list, since a squash
-merge credits every distinct author (issue #663). A fork's or a new contributor's pull request therefore
-fails the check until their address is on the base branch's `.github/co-author-addresses.txt`: the
-address is added by a separate pull request, merged first.
+## The human gate and the AI reviewer
 
-**Where it runs.** The check is `.github/workflows/coauthor-trailers.yml`'s alone, under
-`pull_request_target` (issues #706 and #723); `ci.yml` holds no co-author job. GitHub reads that
-workflow from the base branch, never from the pull request, so for every pull request into main the
-job's steps, the `test/lint` that runs, the Go it builds under and the allow list (issue #672) all come
-from main. The job checks out only the base commit and fetches the pull request's commits as git objects
-that it never checks out or runs. A pull request that changes the workflow, `test/lint` or
-`test/architecture`'s pin of the workflow is still checked by main's copies, and its own change takes
-effect once it is merged. A pull request into another branch runs that branch's copy; when it is
-retargeted to main, or that branch merges into main, main's copy checks the commits again. The check's
-git calls ignore the global and the system git configuration (issue #689).
+The only human gate is the maintainer's approval and merge: `Protect main` requires a code owner's
+approval, and `.github/CODEOWNERS` names only the maintainer, so no agent, App or bot can land a change alone
+(PRD #161). Nobody pushes to an agent's branch by hand: a push by the maintainer could not be approved (the
+last push needs someone else's approval). Ask the agents for the change instead
+([the gate](../dev-environment.md#the-gate)).
 
-**Known limits** ([ADR 0050](../adr/0050-run-the-co-author-check-from-the-base-branch-under-pull-request-target.md),
-residual risks):
+The AI reviewer's comments and change requests are advice the maintainer weighs, never a substitute for
+their review. A GitHub Actions workflow outside the VM, `.github/workflows/ai-review.yml`, calls agent-ci's
+reusable workflow (`timothymamo/agent-ci`, at a pinned commit), which reviews every pull request into
+`main` with `main`'s `review-change` and `security-audit` skills, as a reviewer App that comments or
+requests changes and never approves. It asks Claude through the Claude Code CLI on the maintainer's
+subscription with every tool off. Its check is `review / AI review`, never a required one
+([ADR 0033](../adr/0033-review-pull-requests-with-an-ai-reviewer-that-only-comments-or-requests-changes.md),
+[set-up](../dev-environment.md#the-ai-reviewer)).
 
-- The required check matches only the check run's name and the GitHub Actions app, never the workflow
-  file or the base branch. A pull request could add an always-passing job of the same name to its own
-  `ci.yml`, an edit its diff and the maintainer's code-owner review show.
-- Someone with push rights could post a passing run of that name from another branch's copy of the
-  workflow, through a second pull request with the same head or a retarget (plausible, not verified).
-- The job trusts the runner image, the pinned actions and the Go toolchain, as every job does.
+## Where the agents run
 
-The maintainer's pre-merge check that bounds the first two, and the commands to check a branch's
-trailers by hand, are in [docs/dev-environment.md](../dev-environment.md#the-ai-reviewer) (**The
-co-author trailers check**).
-
-The agents run inside a [Lima](https://lima-vm.io) VM that can see this repository's workspace (the
-directory you clone it into, which holds only the repository and the worktrees dot-agent-deck's
-dispatcher creates beside it) and nothing else on your Mac. The VM, the deck and the tooling that
-creates, provisions and starts them live in agents-host, a repository of their own, since issue #916:
-`~/agents-host` builds the VM, holds the host-side commands (`make vm-up`, `make deck`, the credentials,
-run from the project's host folder `~/agents/shift2eu/host`) and its runbooks say how to set a project up;
-this repository holds none of it. Claude Code runs on your Claude
-subscription, through a token from `claude setup-token`.
-The agents' GitHub credential is the agents App's installation token, which a job on the Mac mints and
-writes into the VM (PRD #161, ADR 0031).
-
-Details, including credentials and why Lima rather than devbox:
-[docs/dev-environment.md](../dev-environment.md).
+The agents run inside a [Lima](https://lima-vm.io) VM that sees this repository's workspace (the directory
+you clone it into, which holds only the repository and the worktrees dot-agent-deck's dispatcher creates
+beside it) and nothing else on your Mac. The VM, the deck and the tooling that creates, provisions and
+starts them live in their own repository, agents-host: `~/agents-host` builds the VM and holds the host-side
+commands (`make vm-up`, `make deck`, the credentials, run from the project's host folder
+`~/agents/shift2eu/host`), and its runbooks say how to set a project up; this repository holds none of it.
+Claude Code runs on your Claude subscription, through a token from `claude setup-token`. The agents' GitHub
+credential is the agents App's installation token, which a job on the Mac mints and writes into the VM
+(PRD #161, ADR 0031). Credentials, and why Lima rather than devbox:
+[Development environment](../dev-environment.md).

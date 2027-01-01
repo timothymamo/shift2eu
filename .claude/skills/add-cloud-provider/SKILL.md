@@ -19,7 +19,7 @@ clean (CLAUDE.md, rule 9).
    `internal/app/analysis`.
 2. Use only read APIs (`Describe*`, `List*`, `Get*`). Document the minimal read-only role or policy in
    the package's `doc.go`. `make lint` holds every file it checks to this, tests and integration tests
-   included (`docs/architecture.md`, Cloud read-only rule; ADR 0014):
+   included (`docs/architecture-rules.md`, Cloud read-only rule; ADR 0014):
    - forbidigo's group `cloud-read-only` in `.golangci.yml` allows only read verbs on an AWS, Azure
      or GCP SDK client, and only the input, output, options, request or response type of a read
      operation. It refuses the credential and transport hooks (`aws.Config.Credentials`,
@@ -38,7 +38,7 @@ clean (CLAUDE.md, rule 9).
      SDK type. Name no helper of your own with a write verb (`terminateAll` is fine, `Terminate` on
      an adapter type is refused).
    - For a read whose verb is not allowed yet (Azure Resource Graph `Resources`, GCP
-     `SearchAllResources`), follow "Allowing a new read verb" in `docs/architecture.md`: change the
+     `SearchAllResources`), follow "Allowing a new read verb" in `docs/architecture-rules.md`: change the
      SDK's method and operation entries, add the verb to `TestCloudReadOnlyPatterns` and `readName`,
      and add a read call to the probe in `test/lint/testdata/cloudreadonly`. Before using an SDK
      package no entry covers, such as a new hand-written GCP client, add an entry, a stub and a probe

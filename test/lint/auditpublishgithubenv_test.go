@@ -54,7 +54,7 @@ var auditPublishGitHubEnvRefused = []forbidGroupRefusal{
 	{rootName{"os/exec", "exec.Command"}, forbidGroupAnyEntry},
 	{rootName{"os/exec", "exec.LookPath"}, forbidGroupAnyEntry},
 	// A method is rendered as pkg.Type.Method, the pointer receiver dropped
-	// (docs/architecture.md, How forbidigo renders a name).
+	// (docs/architecture-rules.md, How forbidigo renders a name).
 	{rootName{"os/exec", "exec.Cmd.Environ"}, forbidGroupAnyEntry},
 }
 

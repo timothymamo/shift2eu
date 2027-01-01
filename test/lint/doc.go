@@ -43,7 +43,7 @@
 // depth: this walk does not depend on git and also reaches files git ignores.
 // Every test here that reads Go files, of the module or of a probe, reads them
 // through this one walk, walkGoFiles, so each refuses a symlinked Go file.
-// docs/architecture.md lists every way and its check in one place.
+// docs/architecture-rules.md lists every way and its check in one place.
 //
 // TestCloudReadOnlyProbe runs the golangci-lint version CI pins, forbidigo and
 // depguard, on probe source adapters over stub cloud SDKs

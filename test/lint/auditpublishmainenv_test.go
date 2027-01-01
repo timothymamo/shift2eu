@@ -46,7 +46,7 @@ var auditPublishMainEnvRefused = []forbidGroupRefusal{
 	{rootName{"os", "os.UserCacheDir"}, forbidGroupAnyEntry},
 	{rootName{"os", "os.TempDir"}, forbidGroupAnyEntry},
 	// A method is rendered as pkg.Type.Method, the pointer receiver dropped
-	// (docs/architecture.md, How forbidigo renders a name). depguard refuses
+	// (docs/architecture-rules.md, How forbidigo renders a name). depguard refuses
 	// os/exec in the entry point (audit-publish-main); the group refuses the
 	// one call of its command type that reads the process environment.
 	{rootName{"os/exec", "exec.Cmd.Environ"}, forbidGroupAnyEntry},

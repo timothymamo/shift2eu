@@ -43,7 +43,7 @@ var e2eNoEnvRefused = []rootName{
 	// the tier's production files, where such a command would be built; the
 	// test files import it on purpose, so the group refuses the call there.
 	// forbidigo renders a method as pkg.Type.Method, the pointer receiver
-	// dropped (docs/architecture.md, How forbidigo renders a name).
+	// dropped (docs/architecture-rules.md, How forbidigo renders a name).
 	//
 	// The entry is defence in depth, not a guarantee. It does not refuse a
 	// method promoted through an embedded *exec.Cmd: `type w struct{ *exec.Cmd }`

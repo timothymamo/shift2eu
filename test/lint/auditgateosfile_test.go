@@ -21,8 +21,8 @@ import "testing"
 
 // auditGateOSFileRefused lists every name the group must refuse, as forbidigo's
 // analyze-types matching renders it: every exported method of *os.File, with
-// the pointer receiver dropped (docs/architecture.md, How forbidigo renders a
-// name).
+// the pointer receiver dropped (docs/architecture-rules.md, How forbidigo
+// renders a name).
 var auditGateOSFileRefused = []forbidGroupRefusal{
 	{rootName{"os", "os.File.Chdir"}, forbidGroupAnyEntry},
 	{rootName{"os", "os.File.Chmod"}, forbidGroupAnyEntry},
