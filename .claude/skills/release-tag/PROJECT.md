@@ -28,7 +28,7 @@ the GoReleaser release run, the signed image and the site's deploy.
    `release-please--branches--main--components--shift2eu` is the one ADR 0021 trusts; a maintainer creates
    or fixes a ruleset as ADR 0021 describes (an agent must not).
    The AI reviewer's secrets are PRD #161 milestone 4's (ADR 0033): a missing one means the reviewer is not
-   set up yet, runbook step 7 in `docs/dev-environment.md`, and the reviewer refuses to run beside
+   set up yet (`docs/dev-environment.md`, The AI reviewer), and the reviewer refuses to run beside
    `ANTHROPIC_API_KEY` (ADR 0033). The agents App never gets Administration write (ADR 0031, d).
    **The site's deploy** (PRD #297 milestone 3, ADR 0042). `release.yml`'s `site-deploy` job, "Deploy the
    site", runs behind the `site` environment, which holds the site's Scaleway key; it and the live check
