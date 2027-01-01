@@ -123,7 +123,7 @@ Each milestone ships as one PR, in this order.
    - Constraints 3 and 4 apply: the inventory guide and the site.
 3. [x] **Contributor guide and architecture.**
    - Pages: `docs/contributing/*`, `docs/architecture.md`, `testdata/README.md`, `prds/README.md`.
-4. [ ] **Development environment.** `docs/dev-environment.md`; constraint 1 applies.
+4. [x] **Development environment.** `docs/dev-environment.md`; constraint 1 applies.
 5. [ ] **Site and security runbooks.** `docs/site-runbook.md`, `infra/site/README.md`,
    `docs/security/README.md`, `SECURITY.md`.
 6. [ ] **Index and consistency pass.**

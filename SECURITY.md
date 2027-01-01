@@ -1,7 +1,7 @@
 # Security policy
 
-`shift2eu` reads other people's cloud estates, so a flaw in it matters beyond this repository. This page
-says which versions get security fixes and how to report a vulnerability privately.
+Reference: which versions get security fixes, how to report a vulnerability privately, and what happens
+next. `shift2eu` reads other people's cloud estates, so a flaw in it matters beyond this repository.
 
 ## Supported versions
 
@@ -31,6 +31,5 @@ enough.
 
 ## Audit reports
 
-Besides each change's review, the repository and its latest release are audited on a schedule. Its
-cadence, how it works and discloses its findings, and its dated reports are in
-[Security](docs/security/README.md).
+The repository and its latest release are also audited on a schedule: its cadence, its disclosure rules
+and its dated reports are in [Security](docs/security/README.md).
