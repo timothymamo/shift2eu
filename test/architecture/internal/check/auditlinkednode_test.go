@@ -4308,14 +4308,18 @@ func auditStepAddNode(t *testing.T, tree *auditRunnerTree, name string) {
 func TestRunbookDropsTheRunnerOfTheSameImageSentence(t *testing.T) {
 	t.Parallel()
 
-	const runbook = "../../../../docs/dev-environment.md"
+	// Step 10's error lines moved to the reference page (PRD #1106 milestone 4); the how-to keeps the step.
+	for _, runbook := range []string{
+		"../../../../docs/dev-environment.md",
+		"../../../../docs/dev-environment-reference.md",
+	} {
+		doc, err := os.ReadFile(filepath.FromSlash(runbook))
+		if err != nil {
+			t.Fatalf("read %s: %v, want the runbook step 10 the refusal names (issue #847)", runbook, err)
+		}
 
-	doc, err := os.ReadFile(filepath.FromSlash(runbook))
-	if err != nil {
-		t.Fatalf("read %s: %v, want the runbook step 10 the refusal names (issue #847)", runbook, err)
-	}
-
-	if strings.Contains(string(doc), "on a runner of the same image to find the path") {
-		t.Errorf("%s still holds \"search below on a runner of the same image to find the path\": the search is anchored on the runner root the tree names, so the runbook sends the maintainer to no runner of the same image any more (issue #847)", runbook)
+		if strings.Contains(string(doc), "on a runner of the same image to find the path") {
+			t.Errorf("%s still holds \"search below on a runner of the same image to find the path\": the search is anchored on the runner root the tree names, so the runbook sends the maintainer to no runner of the same image any more (issue #847)", runbook)
+		}
 	}
 }

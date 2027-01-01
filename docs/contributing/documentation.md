@@ -125,10 +125,11 @@ or weakened to make a test pass.
 | `docs/guide/try-it.md`, `docs/guide/report.md` | `test/examples/walkthrough_test.go` | Every report excerpt equals a golden file |
 | `docs/guide/*.md` | `test/docs/runbookscwjson_test.go`; `test/examples/fixtures_check_test.go` | `scw … -o json` reads through `(.APIKey // .)`; sanitised values only |
 | `docs/contributing/agents.md` | `test/lint/aireviewcheckname_test.go` | "review / AI review", never a bare "AI review" |
-| `docs/dev-environment.md` | `test/docs/auditphrases_test.go` | Step 11's "`GitHub call failed` (exit 8)" item and its list of calls |
+| `docs/dev-environment-reference.md` | `test/docs/auditphrases_test.go` | Step 11's "`GitHub call failed` (exit 8)" item and its list of calls |
 | `docs/dev-environment.md` | `test/docs/keydeletion_test.go` | "### The agents App" and "### The AI reviewer", two key downloads each, each followed by its delete-and-check block |
-| `docs/dev-environment.md` | `test/docs/maintainertoken_test.go` | The maintainer's token named only in "The switch-over runbook"; "make gate-check" present, no transition mode |
-| `docs/dev-environment.md` | `test/devenv/zshhistory_test.go`; `test/architecture/internal/check/auditlinkednode_test.go` | No `!` that zsh expands in a shell fence; one retired sentence absent |
+| `docs/dev-environment.md`, `docs/dev-environment-explained.md`, `docs/dev-environment-reference.md`, `docs/agent-permissions.md` | `test/docs/maintainertoken_test.go` | The maintainer's token named only in the explanation's "The switch-over runbook"; "make gate-check" in the how-to; no transition mode in any of the four |
+| the same four pages | `test/devenv/zshhistory_test.go` | No `!` that zsh expands in a shell fence |
+| `docs/dev-environment.md`, `docs/dev-environment-reference.md` | `test/architecture/internal/check/auditlinkednode_test.go` | One retired step 10 sentence absent |
 | `docs/site-runbook.md` | `test/docs/siterunbook_test.go`, `siterunbookrollback_test.go`, `tlsstage_test.go`, `runbookprojectwait_test.go`, `runbookscwflags_test.go`, `runbookscwjson_test.go` | Headings "## R4. Create the hosting", "## R5. The read rule and the origins", "## R7. The deploy key's limits", "## R8. Namecheap", "## R12. Recovery"; their command lines, order and PASS/FAIL lines |
 | `examples/README.md`, `examples/{aws,azure,gcp}/README.md` | `test/examples/samples_test.go`, `sanitised_test.go` | Read by the sanitisation scan; sanitised text |
 

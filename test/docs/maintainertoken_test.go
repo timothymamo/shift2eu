@@ -19,9 +19,21 @@ import (
 	"github.com/google/go-cmp/cmp"
 )
 
-// devEnvironmentPage is the page the VM is set up from, and the one whose switch-over runbook tells the
-// maintainer which variable to delete.
+// devEnvironmentPage is the how-to the VM is set up from.
 const devEnvironmentPage = "docs/dev-environment.md"
+
+// switchOverRunbookPage is the page whose switch-over runbook, kept as history since PRD #1106 milestone 4, tells
+// the maintainer which variable to delete.
+const switchOverRunbookPage = "docs/dev-environment-explained.md"
+
+// devEnvironmentPages are the four pages the development environment's documentation is split into (PRD #1106
+// milestone 4): the how-to, its explanation, its reference and the agents' permissions.
+var devEnvironmentPages = []string{
+	devEnvironmentPage,
+	switchOverRunbookPage,
+	devEnvironmentReferencePage,
+	"docs/agent-permissions.md",
+}
 
 // auditReportPage matches the path of a dated audit report, docs/security/audits/<date>-<run id>.md, the page the
 // scheduled audit's publish core writes (PRD #175). Such a report is a machine-written record of what the audit saw,
@@ -62,7 +74,7 @@ var (
 
 // TestTheDocsNameNoPersonalTokenOfTheAgents pins PRD #161 milestone 3's second acceptance criterion: the docs no
 // longer tell the maintainer to create a fine-grained personal access token for the agents. No page a maintainer
-// or an agent reads names GITHUB_TOKEN, except the switch-over runbook on docs/dev-environment.md, whose step 6
+// or an agent reads names GITHUB_TOKEN, except the switch-over runbook on docs/dev-environment-explained.md, whose step 6
 // tells the maintainer by name which variable to delete - the only GITHUB_TOKEN left in the repository is GitHub
 // Actions' own `secrets.GITHUB_TOKEN` in the workflows, which no page here describes - and none pairs a
 // fine-grained token with the agents, the VM's environment or an export.
@@ -202,14 +214,14 @@ type tokenMention struct {
 }
 
 // tokenMentions returns every line that names GITHUB_TOKEN where it may not, and an error when the page's fences
-// do not balance. Only the switch-over runbook of docs/dev-environment.md is allowed to name the variable: step 6
-// has the maintainer delete it from the .envrc above the workspace and from any VM_ENV override, and naming it is
-// the only way to say which one. Everywhere else - the rest of that page, the other pages, CLAUDE.md and the
-// skills - the ban stays.
+// do not balance. Only the switch-over runbook of docs/dev-environment-explained.md is allowed to name the
+// variable: step 6 has the maintainer delete it from the .envrc above the workspace and from any VM_ENV override,
+// and naming it is the only way to say which one. Everywhere else - the rest of that page, the other pages,
+// CLAUDE.md and the skills - the ban stays.
 func tokenMentions(file string, lines []string) ([]tokenMention, error) {
 	allowed := make([]bool, len(lines))
 
-	if file == devEnvironmentPage {
+	if file == switchOverRunbookPage {
 		var unclosedAt int
 
 		allowed, unclosedAt = runbookSectionLines(lines)
@@ -409,17 +421,17 @@ func TestTheDocsDoNotWidenTheRunbookOnAnUnclosedFence(t *testing.T) {
 		"GITHUB_TOKEN is no credential of the agents.",
 	}, "\n"), "\n")
 
-	mentions, err := tokenMentions(devEnvironmentPage, lines)
+	mentions, err := tokenMentions(switchOverRunbookPage, lines)
 	if err == nil {
-		t.Fatalf("tokenMentions(%s) accepted a page whose code fence is never closed: a fence left open in this page must be reported, not followed to the end of the page (issue #360)", devEnvironmentPage)
+		t.Fatalf("tokenMentions(%s) accepted a page whose code fence is never closed: a fence left open in this page must be reported, not followed to the end of the page (issue #360)", switchOverRunbookPage)
 	}
 
-	if !strings.Contains(err.Error(), "unclosed code fence in "+devEnvironmentPage) {
-		t.Errorf("tokenMentions(%s) reported %q, want a message naming the unclosed code fence in that page", devEnvironmentPage, err)
+	if !strings.Contains(err.Error(), "unclosed code fence in "+switchOverRunbookPage) {
+		t.Errorf("tokenMentions(%s) reported %q, want a message naming the unclosed code fence in that page", switchOverRunbookPage, err)
 	}
 
 	if mentions != nil {
-		t.Errorf("tokenMentions(%s) returned mentions alongside the error: %v, want none: a page whose runbook section cannot be delimited names no allowed line (issue #360)", devEnvironmentPage, mentions)
+		t.Errorf("tokenMentions(%s) returned mentions alongside the error: %v, want none: a page whose runbook section cannot be delimited names no allowed line (issue #360)", switchOverRunbookPage, mentions)
 	}
 }
 
@@ -437,7 +449,7 @@ func markdownHeading(line string) (int, string, bool) {
 }
 
 // TestTheDocsAllowTheTokenOnlyInTheSwitchOverRunbook pins where the docs may name the variable step 6 tells the
-// maintainer to delete: inside that one section, on docs/dev-environment.md, and nowhere else.
+// maintainer to delete: inside that one section, on docs/dev-environment-explained.md, and nowhere else.
 func TestTheDocsAllowTheTokenOnlyInTheSwitchOverRunbook(t *testing.T) {
 	t.Parallel()
 
@@ -462,8 +474,13 @@ func TestTheDocsAllowTheTokenOnlyInTheSwitchOverRunbook(t *testing.T) {
 	}{
 		{
 			name: "the switch-over runbook may name the variable it tells the maintainer to delete",
-			file: devEnvironmentPage,
+			file: switchOverRunbookPage,
 			want: []int{3, 9, 11},
+		},
+		{
+			name: "the how-to's pointer to the runbook may not name it (PRD #1106 milestone 4)",
+			file: devEnvironmentPage,
+			want: []int{3, 5, 7, 9, 11},
 		},
 		{
 			name: "no other page may name it, even in a section of the same name",
@@ -502,30 +519,31 @@ func TestTheDocsAllowTheTokenOnlyInTheSwitchOverRunbook(t *testing.T) {
 
 // TestTheDocsHaveNoGateTransitionMode pins the documentation of gate check's contract (PRD #161 milestone 3): the
 // transition flag is gone from the Makefile and the script, so the page that describes them must not offer
-// GATE_TRANSITION or --transition, nor a `transition:` line to quote. The release-tag skill's copy of the same
-// contract is pinned in test/devenv (gatefiles_test.go).
+// GATE_TRANSITION or --transition, nor a `transition:` line to quote; since PRD #1106 milestone 4 split that page,
+// none of its four pages may. The release-tag skill's copy of the same contract is pinned in test/devenv
+// (gatefiles_test.go).
 func TestTheDocsHaveNoGateTransitionMode(t *testing.T) {
 	t.Parallel()
 
-	page := devEnvironmentPage
-
 	fsys := os.DirFS(repoRoot)
 
-	data, err := fs.ReadFile(fsys, page)
-	if err != nil {
-		t.Fatalf("reading %s: %v", page, err)
-	}
+	for _, page := range devEnvironmentPages {
+		data, err := fs.ReadFile(fsys, page)
+		if err != nil {
+			t.Fatalf("reading %s: %v", page, err)
+		}
 
-	// The gate check is make gate-check, which runs agents-host's copy of the script since issue #918.
-	if !strings.Contains(string(data), "make gate-check") {
-		t.Fatalf("%s no longer describes the gate check, so this test cannot pin how it documents the check's result (PRD #161 milestone 2)", page)
-	}
+		// The gate check is make gate-check, which runs agents-host's copy of the script since issue #918.
+		if page == devEnvironmentPage && !strings.Contains(string(data), "make gate-check") {
+			t.Fatalf("%s no longer describes the gate check, so this test cannot pin how it documents the check's result (PRD #161 milestone 2)", page)
+		}
 
-	for i, line := range strings.Split(string(data), "\n") {
-		for _, gone := range []string{"GATE_TRANSITION", "--transition", "transition:"} {
-			if strings.Contains(line, gone) {
-				t.Errorf("%s:%d mentions %q: the gate check has no transition mode any more - a gap fails it, always, and the switch-over is done (PRD #161 milestone 3): %s",
-					page, i+1, gone, strings.TrimSpace(line))
+		for i, line := range strings.Split(string(data), "\n") {
+			for _, gone := range []string{"GATE_TRANSITION", "--transition", "transition:"} {
+				if strings.Contains(line, gone) {
+					t.Errorf("%s:%d mentions %q: the gate check has no transition mode any more - a gap fails it, always, and the switch-over is done (PRD #161 milestone 3): %s",
+						page, i+1, gone, strings.TrimSpace(line))
+				}
 			}
 		}
 	}
