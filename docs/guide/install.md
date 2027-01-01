@@ -3,7 +3,7 @@
 A how-to guide: get `shift2eu` as a release archive for Linux, macOS or Windows, as a container image
 from `ghcr.io`, or built from source. What a release's checks guarantee:
 [How shift2eu works](how-it-works.md#what-a-releases-checks-guarantee); how to check one: [Verify a
-release](verify-releases.md).
+release](verify-releases.md); the command it installs: [Assess an inventory](assess.md).
 
 `shift2eu` images and binaries start at `v0.2.0`; `v0.1.0` and `v0.1.0-rc.1` were published under the
 project's old names ([Releases before the rename](verify-releases.md#releases-before-the-rename-v010-and-v010-rc1)).

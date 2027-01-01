@@ -1,7 +1,7 @@
 # Repository layout
 
 Reference: where everything lives in the repository, folder by folder. Why it is laid out this way:
-[Architecture](../architecture.md).
+[Architecture](../architecture.md); how to build and test it: [Build, test and contribute](development.md).
 
 ```
 go.mod, go.sum                The Go module; go.mod's go line pins the toolchain (mk/lang.mk)

@@ -4,7 +4,8 @@ Reference: the inventory file `shift2eu assess` reads, its fields, taxonomy cate
 sizes, and the limits the reader enforces. [ADR 0006](../adr/0006-json-inventory-file-format-v1.md)
 records version 1 in full and [ADR 0025](../adr/0025-json-inventory-file-format-v2.md) version 2; the
 reader is `internal/adapter/source/inventoryfile`. To build one: [Build an inventory from your
-cloud](inventory.md); what each source's program fills in: [Inventory sources](inventory-sources.md).
+cloud](inventory.md); what each source's program fills in: [Inventory sources](inventory-sources.md); why
+it is built this way: [How shift2eu works](how-it-works.md#the-inventory-programs).
 
 ## The document
 

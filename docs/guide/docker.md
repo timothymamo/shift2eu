@@ -3,7 +3,8 @@
 A how-to guide: run `assess` from the `shift2eu` image with no network, as your own user, on an
 inventory mounted read-only. Why each flag is there, and how credentials will reach the container once
 live sources exist: [Running in a container](how-it-works.md#running-in-a-container); which image to
-pull or how to build it: [Install](install.md#the-images).
+pull or how to build it: [Install](install.md#the-images); every flag of `assess`: [Assess an
+inventory](assess.md).
 
 ## Before you start
 

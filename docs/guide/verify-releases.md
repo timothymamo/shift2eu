@@ -4,7 +4,8 @@ A how-to guide: check an image's signature, build provenance and SBOM before you
 project's Lima VM too), a release archive against its checksums and its provenance, the live site,
 https://www.shift2eu.com, against its release's site bundle, and the releases published before the
 project's rename. Why each check exists and what the release checks on its own: [What a release's checks
-guarantee](how-it-works.md#what-a-releases-checks-guarantee).
+guarantee](how-it-works.md#what-a-releases-checks-guarantee); the audit that checks the latest release:
+[Security](../security/README.md).
 
 ## Verify the image
 
