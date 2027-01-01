@@ -8,7 +8,7 @@ decisions accepted by the maintainer, 2026-11-26.
 `dev/lima.yaml`, `dev/otelcol.yaml`, the telemetry and machine-metrics switches, `make vm-telemetry-key`,
 `make vm-machine-metrics` and their `test/devenv` tests left this repository. What stays here is the deny
 rules (`.claude/settings.json`, `.pi/deny-env-printing.json`, pinned by `test/architecture`), CLAUDE.md rule
-3, ADR 0053 and `docs/dev-environment.md`'s Observability section. The ingest key is the item `honeycomb` in
+3, ADR 0053 and `docs/dev-environment-explained.md`'s Observability section. The ingest key is the item `honeycomb` in
 the vault `agents-host-shift2eu` (PRD #730, `docs/dev-environment.md`, Secrets from 1Password).
 **Issue:** #646
 **ADR:** [0053](../docs/adr/0053-send-the-agents-telemetry-to-honeycomb-through-a-local-collector.md) (milestone 1)

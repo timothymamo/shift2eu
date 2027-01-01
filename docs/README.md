@@ -55,8 +55,8 @@ How-to guides:
 
 1. [Build, test and contribute](contributing/development.md): requirements, make targets, how a change
    reaches `main`, and the pinned shellcheck.
-2. [Development environment](dev-environment.md): the Lima VM the agents run in, which the host commands in
-   `~/agents-host` build and run, its credentials, tools and isolation.
+2. [Development environment](dev-environment.md): set up the Lima VM the agents run in, its credentials,
+   the gate, the AI reviewer and the scheduled security audit's steps 1 to 11.
 3. [The site runbook](site-runbook.md): the maintainer's steps for the site's Scaleway hosting, the
    deploy key, the Namecheap records, the GitHub `site` environment, the deploy switch, recovery and
    teardown.
@@ -67,11 +67,18 @@ Reference:
 5. [Pull request checks](contributing/checks.md): the Lint check's shell, workflow and secret scans, and
    the co-author trailers check.
 6. [Writing documentation](contributing/documentation.md): page types, templates, stable step numbers, pinned text.
+7. [Development environment reference](dev-environment-reference.md): the VM's variables and secrets, the
+   Apps' permissions, the gate's rules and rulesets, the event policy, the audit's environment, the
+   container tools, and the error lines of audit steps 8, 10 and 11.
+8. [Agent permissions](agent-permissions.md): each role's mode, the Claude Code deny and allow rules,
+   and pi's refusal and launch wrapper.
 
 Explanation:
 
-7. [Working with agents](contributing/agents.md): the agents' roles, the one human gate, the AI reviewer
+9. [Working with agents](contributing/agents.md): the agents' roles, the one human gate, the AI reviewer
    and the VM.
+10. [Development environment explained](dev-environment-explained.md): why Lima, the host clone, the
+    token's wrapper, the pi sandbox, what leaves the VM and isolation, with the set-up's history.
 
 ## Architecture
 

@@ -33,7 +33,7 @@ name: Claude Code pin
 # is a merge commit with two parents, the second the event's head, whose git diff succeeded and listed no
 # pin path. Any other case runs the check or fails the step, and a missing or garbled output runs the
 # check too. So "Claude Code pin" reports on every pull request and is meant to be a required status
-# check of the Protect main ruleset (docs/dev-environment.md, The Claude Code pin check). The push to main
+# check of the Protect main ruleset (docs/dev-environment-reference.md, The Claude Code pin check). The push to main
 # keeps the paths: filter: required checks matter on pull requests only, and an npm outage then never
 # fails an unrelated merge on main, while a merge that changed the pin is re-checked.
 on:

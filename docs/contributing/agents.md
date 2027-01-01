@@ -22,7 +22,7 @@ The only human gate is the maintainer's approval and merge: `Protect main` requi
 approval, and `.github/CODEOWNERS` names only the maintainer, so no agent, App or bot can land a change alone
 (PRD #161). Nobody pushes to an agent's branch by hand: a push by the maintainer could not be approved (the
 last push needs someone else's approval). Ask the agents for the change instead
-([the gate](../dev-environment.md#the-gate)).
+([the gate](../dev-environment-reference.md#the-gate)).
 
 The AI reviewer's comments and change requests are advice the maintainer weighs, never a substitute for
 their review. A GitHub Actions workflow outside the VM, `.github/workflows/ai-review.yml`, calls agent-ci's

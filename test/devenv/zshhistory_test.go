@@ -13,8 +13,14 @@ import (
 	"github.com/google/go-cmp/cmp"
 )
 
-// devEnvironmentPage is the page whose fenced shell blocks the maintainer pastes into a terminal.
-const devEnvironmentPage = "docs/dev-environment.md"
+// devEnvironmentPages are the pages whose fenced shell blocks the maintainer pastes into a terminal: the how-to
+// and the three pages PRD #1106 milestone 4 split from it, which keep some of its blocks.
+var devEnvironmentPages = []string{
+	"docs/dev-environment.md",
+	"docs/dev-environment-explained.md",
+	"docs/dev-environment-reference.md",
+	"docs/agent-permissions.md",
+}
 
 // zshExpansion is a line of a fenced shell block that interactive zsh would expand history in, so that the
 // block breaks before it runs anything.
@@ -207,12 +213,14 @@ func TestTheDevEnvironmentBlocksHoldNoZshHistoryExpansion(t *testing.T) {
 		})
 	}
 
-	t.Run(devEnvironmentPage, func(t *testing.T) {
-		t.Parallel()
+	for _, page := range devEnvironmentPages {
+		t.Run(page, func(t *testing.T) {
+			t.Parallel()
 
-		for _, f := range zshHistoryExpansionsIn(readRepoFile(t, devEnvironmentPage)) {
-			t.Errorf("%s:%d: interactive zsh expands history at this `!` and stops the block with \"event not found\" before it runs anything: write the `!` so a blank, `=` or `(` follows it, or quote it in single quotes (issue #335): %s",
-				devEnvironmentPage, f.line, f.text)
-		}
-	})
+			for _, f := range zshHistoryExpansionsIn(readRepoFile(t, page)) {
+				t.Errorf("%s:%d: interactive zsh expands history at this `!` and stops the block with \"event not found\" before it runs anything: write the `!` so a blank, `=` or `(` follows it, or quote it in single quotes (issue #335): %s",
+					page, f.line, f.text)
+			}
+		})
+	}
 }
