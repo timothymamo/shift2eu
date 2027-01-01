@@ -143,7 +143,8 @@ The pipeline holds no TLS stage and no custom domain: the container holds `www` 
 `front_domains` off here and on in R8. Only R8's rollback (`pipeline_www = true`, then this apply)
 re-adds the TLS stage, and R8's recreate step is then expected. An apply that removes the TLS stage
 (`pipeline_www = false` on a pipeline that still has one) works only when the stage's state carries
-`create_before_destroy: true`, which the check after the plan below reads. Why both:
+`create_before_destroy: true`, which the check after the plan below reads: Scaleway refuses to delete a
+TLS stage a DNS stage references, so the DNS stage must be updated first. Why both:
 [ADR 0039](adr/0039-create-the-sites-scaleway-hosting-with-opentofu.md) (What OpenTofu creates; the
 container front amendment and its first apply).
 

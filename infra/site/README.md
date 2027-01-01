@@ -80,7 +80,7 @@ encrypted, ADR 0039). It runs `fmt`, `validate` and `test`, then the static rule
 new resource type extends in the same PR. `init`, `validate` and `test` run in every applied root (each
 directory directly under `infra/`).
 
-It runs tofu with none of the caller's `SCW_*`, `AWS_*` or `TF_*` variables and no Scaleway or AWS
+`dev/infra-check.sh` runs tofu with none of the caller's `SCW_*`, `AWS_*` or `TF_*` variables and no Scaleway or AWS
 configuration file, so it cannot reach Scaleway even where the maintainer's keys are exported. Only the
 maintainer runs `init` with the backend, `plan` and `apply`, on the admin machine, always through
 `dev/tofu.sh`, which re-checks the pinned release's SHA-256 and extracts it afresh on every run. Agents
