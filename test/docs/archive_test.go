@@ -289,6 +289,144 @@ func indexProblems(fsys fs.FS) ([]string, error) {
 	return unlisted, nil
 }
 
+// outsidePages are the in-scope documentation pages outside docs/, the ones
+// docs/contributing/documentation.md ("The four types") names as pages for
+// people: docs/README.md lists each exactly once (issue #1115). The list is
+// explicit, not a walk of the repository, so dated records, agent instructions,
+// the skills, the .github/ templates, CHANGELOG.md and the targets' SOURCES.md
+// stay out of scope (PRD #1106). Keep it and that page in step.
+var outsidePages = []string{
+	"SECURITY.md",
+	"examples/README.md",
+	"examples/aws/README.md",
+	"examples/azure/README.md",
+	"examples/gcp/README.md",
+	"infra/site/README.md",
+	"prds/README.md",
+	"testdata/README.md",
+}
+
+// outsideIndexProblems returns, for every page of pages that docs/README.md in
+// fsys does not link exactly once, how many times it does link it: 0 for an
+// unlisted page, 2 or more for a page listed twice. A link counts when its
+// target, without its #anchor and relative to docs/, names the page's file. It
+// returns an error when it cannot read docs/README.md.
+func outsideIndexProblems(fsys fs.FS, pages []string) (map[string]int, error) {
+	const index = "docs/README.md"
+	data, err := fs.ReadFile(fsys, index)
+	if err != nil {
+		return nil, err
+	}
+	counts := map[string]int{}
+	for _, l := range mdlink.Links(data) {
+		target, _, _ := strings.Cut(l.Dest, "#")
+		if target == "" || strings.Contains(target, ":") {
+			continue
+		}
+		counts[path.Join(path.Dir(index), target)]++
+	}
+	problems := map[string]int{}
+	for _, p := range pages {
+		if counts[p] != 1 {
+			problems[p] = counts[p]
+		}
+	}
+	return problems, nil
+}
+
+// TestIndexListsEveryOutsidePage fails on an in-scope page outside docs/
+// (outsidePages) that docs/README.md does not link exactly once, naming the page
+// and how often the index links it (issue #1115). TestIndexListsEveryPage walks
+// only docs/, so without this test one of those pages could drop out of the
+// index unnoticed. The first case is the repository's own tree and outsidePages;
+// the others are small trees written for the test.
+func TestIndexListsEveryOutsidePage(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// files is the tree to write to a temporary directory, from a
+		// slash-separated path to its contents. Empty reads the repository's
+		// own tree.
+		files map[string]string
+		// pages are the outside pages to check. Empty checks outsidePages.
+		pages []string
+		// want maps each page not linked exactly once to how often it is.
+		want map[string]int
+	}{
+		{
+			name: "the repository's own tree",
+		},
+		{
+			name: "an outside page the index links once is indexed",
+			files: map[string]string{
+				"docs/README.md": "# Documentation\n\n- [Security policy](../SECURITY.md)\n",
+				"SECURITY.md":    "# Security policy\n",
+			},
+			pages: []string{"SECURITY.md"},
+		},
+		{
+			name: "an anchor and a ./ prefix do not stop a link listing an outside page",
+			files: map[string]string{
+				"docs/README.md":       "# Documentation\n\n- [Hosting](./../infra/site/README.md#inputs)\n",
+				"infra/site/README.md": "# Hosting\n\n## Inputs\n",
+			},
+			pages: []string{"infra/site/README.md"},
+		},
+		{
+			name: "an outside page the index does not link is not indexed",
+			files: map[string]string{
+				"docs/README.md":     "# Documentation\n\n- [Security policy](../SECURITY.md)\n",
+				"SECURITY.md":        "# Security policy\n",
+				"testdata/README.md": "# Shared test data\n",
+			},
+			pages: []string{"SECURITY.md", "testdata/README.md"},
+			want:  map[string]int{"testdata/README.md": 0},
+		},
+		{
+			name: "an outside page only another page links is not indexed",
+			files: map[string]string{
+				"docs/README.md":        "# Documentation\n\n- [Install](guide/install.md)\n",
+				"docs/guide/install.md": "# Install\n\nSee [the samples](../../examples/README.md).\n",
+				"examples/README.md":    "# The sample inventories\n",
+			},
+			pages: []string{"examples/README.md"},
+			want:  map[string]int{"examples/README.md": 0},
+		},
+		{
+			name: "an outside page the index links twice is listed twice",
+			files: map[string]string{
+				"docs/README.md": "# Documentation\n\n- [PRDs](../prds/README.md)\n\n## Reference\n\n- [PRDs again](../prds/README.md#done)\n",
+				"prds/README.md": "# PRDs\n\n## Done\n",
+			},
+			pages: []string{"prds/README.md"},
+			want:  map[string]int{"prds/README.md": 2},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			fsys := os.DirFS(repoRoot)
+			if tc.files != nil {
+				fsys = writeDocsTree(t, tc.files)
+			}
+			pages := tc.pages
+			if pages == nil {
+				pages = outsidePages
+			}
+
+			got, err := outsideIndexProblems(fsys, pages)
+			if err != nil {
+				t.Fatalf("checking which outside pages docs/README.md lists: %v", err)
+			}
+			if diff := cmp.Diff(tc.want, got, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("in-scope pages outside docs/ that docs/README.md does not link exactly once, with how often it links them (-want +got); docs/contributing/documentation.md names them, and the index lists each once under its type (issue #1115):\n%s", diff)
+			}
+		})
+	}
+}
+
 // writeDocsTree writes files, a map from a slash-separated path to its
 // contents, under a temporary directory and returns that directory as an fs.FS,
 // so a test reads a docs tree of its own.
