@@ -6,7 +6,8 @@ plans and monthly estimates, from the assessment in `internal/domain/assessment`
 [`test/examples/testdata/`](../../test/examples/testdata/), rendered from the AWS sample
 (`examples/aws/inventory.json`) against Scaleway, or every target; a test holds them to the goldens. The
 command, its flags and formats: [Assess an inventory](assess.md); why estimates and comparisons read as
-they do: [How shift2eu works](how-it-works.md#estimates-and-comparisons).
+they do: [How shift2eu works](how-it-works.md#estimates-and-comparisons); a report made step by step:
+[Try it](try-it.md).
 
 ## Sections
 

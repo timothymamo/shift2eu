@@ -1,8 +1,9 @@
 # Documentation
 
-The index of `shift2eu`'s documentation: every page, in reading order, grouped into the user guide,
-security, the contributor guide, the architecture and the architecture decision records. The
-[README](../README.md) introduces the project; start there if you are new to it.
+The index of `shift2eu`'s documentation: every page for people, once, under its
+[Diátaxis type](contributing/documentation.md#the-four-types), for users and then for contributors, and
+the architecture decision records. The [README](../README.md), an explanation, introduces the project;
+start there if you are new to it.
 
 ## User guide
 
@@ -31,23 +32,19 @@ Reference:
    categories, capabilities, sizes and limits.
 9. [Inventory sources](guide/inventory-sources.md): what the AWS, GCP and Azure programs keep, size,
    classify and record as capabilities.
+10. [The sample inventories](../examples/README.md): the dummy AWS ([aws](../examples/aws/README.md)),
+    Azure ([azure](../examples/azure/README.md)) and GCP ([gcp](../examples/gcp/README.md)) web shops,
+    and the fit each newer category gets.
+11. [Security policy](../SECURITY.md): the supported versions and how to report a vulnerability.
 
 Explanation:
 
-10. [How shift2eu works](guide/how-it-works.md): the problem it solves, why the inventory programs
+12. [How shift2eu works](guide/how-it-works.md): the problem it solves, why the inventory programs
     work as they do, what an inventory reveals, how estimates and comparisons are made, the container's
     flags and what a release's checks guarantee.
-
-## Security
-
-[Security](security/README.md): the scheduled audit of the repository and the latest release, how its
-findings are disclosed, and its dated reports. That page is a sub-index: it lists the reports, so this
-index does not.
-
-## Research
-
-[Research](research/README.md): comparisons and recommendations written for a decision the maintainer
-takes, one note per issue. That page is a sub-index: it lists the notes, so this index does not.
+13. [Security](security/README.md): the scheduled audit of the repository and the latest release, how
+    its findings are disclosed, and its dated reports. A sub-index: it lists the reports, so this index
+    does not.
 
 ## Contributor guide
 
@@ -57,36 +54,40 @@ How-to guides:
    reaches `main`, and the pinned shellcheck.
 2. [Development environment](dev-environment.md): set up the Lima VM the agents run in, its credentials,
    the gate, the AI reviewer and the scheduled security audit's steps 1 to 11.
-3. [The site runbook](site-runbook.md): the maintainer's steps for the site's Scaleway hosting, the
-   deploy key, the Namecheap records, the GitHub `site` environment, the deploy switch, recovery and
+3. [The site runbook](site-runbook.md): the maintainer's steps R0 to R15 for the site's Scaleway hosting,
+   the deploy key, the Namecheap records, the GitHub `site` environment, the deploy switch, recovery and
    teardown.
 
 Reference:
 
 4. [Repository layout](contributing/repository-layout.md): where everything lives.
-5. [Pull request checks](contributing/checks.md): the Lint check's shell, workflow and secret scans, and
+5. [Architecture rules](architecture-rules.md): every depguard rule, forbidigo group and source check
+   that holds the layers apart, the CI tooling's rules, and how each rule is pinned.
+6. [Pull request checks](contributing/checks.md): the Lint check's shell, workflow and secret scans, and
    the co-author trailers check.
-6. [Writing documentation](contributing/documentation.md): page types, templates, stable step numbers, pinned text.
-7. [Development environment reference](dev-environment-reference.md): the VM's variables and secrets, the
+7. [Writing documentation](contributing/documentation.md): page types, templates, stable step numbers,
+   pinned text.
+8. [Development environment reference](dev-environment-reference.md): the VM's variables and secrets, the
    Apps' permissions, the gate's rules and rulesets, the event policy, the audit's environment, the
    container tools, and the error lines of audit steps 8, 10 and 11.
-8. [Agent permissions](agent-permissions.md): each role's mode, the Claude Code deny and allow rules,
+9. [Agent permissions](agent-permissions.md): each role's mode, the Claude Code deny and allow rules,
    and pi's refusal and launch wrapper.
+10. [The site's OpenTofu configuration](../infra/site/README.md): its inputs, outputs, the site
+    runbook's placeholders and the offline check.
+11. [Shared test data](../testdata/README.md): what belongs in `testdata/`.
+12. [PRDs](../prds/README.md): the open Product Requirements Documents; finished ones are in
+    `prds/done/`.
+13. [Research](research/README.md): notes written for a decision the maintainer takes, one per issue. A
+    sub-index: it lists the notes, so this index does not.
 
 Explanation:
 
-9. [Working with agents](contributing/agents.md): the agents' roles, the one human gate, the AI reviewer
-   and the VM.
-10. [Development environment explained](dev-environment-explained.md): why Lima, the host clone, the
+14. [Architecture](architecture.md): the hexagon's layers, the taxonomy that joins sources and targets,
+    the ports, the testing strategy, and the gaps the rules leave.
+15. [Working with agents](contributing/agents.md): the agents' roles, the one human gate, the AI reviewer
+    and the VM.
+16. [Development environment explained](dev-environment-explained.md): why Lima, the host clone, the
     token's wrapper, the pi sandbox, what leaves the VM and isolation, with the set-up's history.
-
-## Architecture
-
-Explanation: [Architecture](architecture.md): the hexagon's layers, the taxonomy that joins sources and
-targets, the ports, the testing strategy, and the gaps the rules leave.
-
-Reference: [Architecture rules](architecture-rules.md): every depguard rule, forbidigo group and source
-check that holds the layers apart, the CI tooling's rules, and how each rule is pinned.
 
 ## Architecture decision records
 
@@ -170,7 +171,7 @@ The pages are written so that a static site generator can publish them later wit
 - **Images and other assets under `docs/assets/`.**
 - **Stable headings.** Other pages link to their anchors; when a heading must change, update every
   link to it.
-- **Every page is listed here,** in its group and in reading order, or by a **sub-index**: a
+- **Every page is listed here,** under its type, or by a **sub-index**: a
   `README.md` in a directory directly below `docs/` that this index links (one level, no chains). Only a
   link to the `README.md` file itself makes a sub-index; a link to its directory does not. A link to a
   directory lists every page directly inside it, as `security/README.md` lists the dated audit reports

@@ -4,7 +4,8 @@ Reference: the `shift2eu assess` command (`internal/cli`), its flags, report for
 offerings and exit codes. It reads an inventory file and reports, per resource, what each EU target
 offers for it, for one target or as a comparison of several, offline and without credentials. What the
 report holds and how its estimates are worked out: [The report](report.md); the inventory file:
-[The inventory format](inventory-format.md).
+[The inventory format](inventory-format.md); a first run: [Try it](try-it.md); why an estimate is no
+quote: [How shift2eu works](how-it-works.md#estimates-and-comparisons).
 
 ## Usage
 

@@ -1,7 +1,8 @@
 # Security policy
 
 Reference: which versions get security fixes, how to report a vulnerability privately, and what happens
-next. `shift2eu` reads other people's cloud estates, so a flaw in it matters beyond this repository.
+next. `shift2eu` reads other people's cloud estates, so a flaw in it matters beyond this repository. How
+its security is checked, by a scheduled audit: [Security](docs/security/README.md).
 
 ## Supported versions
 

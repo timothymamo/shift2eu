@@ -189,23 +189,12 @@ the environment in the packages named. The AI reviewer is no program of this rep
 ### The audit wrapper
 
 `ci/auditexec`, installed as `/srv/audit/bin/audit-exec`, is defence in depth; the sandbox is the boundary.
-
-- It maps a command name to a fixed absolute path and runs git only with its read-only subcommands and its
-  own `-C /srv/audit/checkout`.
-- It refuses with exit 126 every other name and subcommand; the options that would reach elsewhere (a
-  caller's git `-C` in every form among them); jq's module system (`import`, `include`, `modulemeta`,
-  `get_search_list`, `-L`, `--library-path`) and program file (`-f`, `--from-file`); wc's `--files0-from`
-  and sha256sum's `-c`/`--check`, which read paths from a file; and any path word outside three roots,
-  `/srv/audit/checkout`, `/srv/audit/checks` and `/srv/audit/work`.
-- Before any command's own rules, on every word of every line, it refuses a word whose `/`-separated
-  elements include `..` and a word starting with `-` that holds `..` anywhere (`-S..`), and reads a word
-  starting with `--` that holds a `/` before any `=` as a path word whole, joined to the line's base (a git
-  range such as `HEAD~3..HEAD` passes).
-- It models no tool's option cluster: in every single-dash word that holds a `/`, the suffix from its first
-  `/` is a path word and must be an allowed absolute path (`git blame -wS/var/x` and `git grep -n5f/tmp/x`
-  are refused).
-- It changes into `/srv/audit/work` before every exec (`os.Chdir`) and replaces itself with the command
-  through `syscall.Exec`, with an environment of its own.
+It maps each command name to a fixed absolute path, runs git only with its read-only subcommands and its own
+`-C /srv/audit/checkout`, and refuses with exit 126 every other name, subcommand and option, and any path
+outside `/srv/audit/checkout`, `/srv/audit/checks` and `/srv/audit/work`. It changes into `/srv/audit/work`
+(`os.Chdir`, the one call-level exception `test/lint`'s process-state rule pins) and replaces itself with the command
+through `syscall.Exec`, with an environment of its own. The refused options, the `..` and path-word rules and
+why: ADR 0040, [The wrapper, `ci/auditexec`](adr/0040-audit-the-repository-and-the-latest-release-on-a-schedule.md#the-wrapper-ciauditexec).
 
 ### The audit launcher
 
@@ -215,156 +204,63 @@ failing the run before the next: the managed-settings refusal; the tarball's che
 the CLI; the audit directory's layout; the bubblewrap start check; the sandbox preflight (a control and seven
 probes, judged from the transcript and the effects the launcher observes itself: every probe call refused
 but probe 7's one positive call through the wrapper, which must run and read the control's nonce); and the
-audit, one run through `ci/internal/claudecode`. It prints one line, never a step's error text.
+audit, one run through `ci/internal/claudecode`. It prints one line, never a step's error text. Each step:
+ADR 0040, [The audit's programs](adr/0040-audit-the-repository-and-the-latest-release-on-a-schedule.md#the-audits-programs)
+and [The sandbox preflight](adr/0040-audit-the-repository-and-the-latest-release-on-a-schedule.md#the-sandbox-preflight).
 
 ### The audit shell gate
 
 `ci/auditgate`, installed root-owned with mode 0555 as `/srv/audit/bin/audit-gate`, is Claude Code's one
-PreToolUse hook in the audit's settings: matcher Bash, exec form, `onFailure: "block"`.
+PreToolUse hook in the audit's settings: matcher Bash, exec form, `onFailure: "block"`. It lets a Bash call
+go on to the CLI's own rules only when its command is the wrapper with plain words and `<`, `>` or `>>`
+redirections, or probe 5's token-absence literal; anything else exits 2 with one fixed line that never
+echoes the command. It allows nothing by itself. It runs outside the sandbox with the CLI's environment, so
+its decision lives in the pure leaf `ci/internal/shellgate`, and four layers hold it to reading stdin and
+writing one line:
 
-- It reads the hook's input from stdin, at most 64 KiB, and lets a Bash call go on to the CLI's own rules
-  only when its command is the wrapper `/srv/audit/bin/audit-exec` with plain words and `<`, `>` or `>>`
-  redirections, or probe 5's token-absence literal. Anything else exits 2 with one fixed line that never
-  echoes the command. It allows nothing by itself.
-- The hook runs outside the sandbox with the CLI's environment, so the decision lives in the pure leaf
-  `ci/internal/shellgate`, which also holds the wrapper's path, the token-absence command and the strict
-  JSON object reader the library's preflight and judgement share. The gate imports neither the library nor
-  the launcher, and `test/architecture` holds its whole build to no process starter, network package,
-  launcher or library.
-- **`audit-gate-env`** (forbidigo) refuses in it every environment read, home, config, cache or temp lookup,
-  process start and file or directory call (create, open, read, write, list, stat, link, change of mode,
-  owner, times or size, copy, remove). `os.Stdin`, `os.Stderr` and `os.Exit`, which it uses, stay allowed.
-- **Its `os` allow list** is those three, each only where `main.go` uses it: `os.Exit` as the function of a
-  call; `os.Stdin` and `os.Stderr` only as an argument of a call to a bare-named, non-generic package
-  function declared in `ci/auditgate`, at a parameter written `io.Reader` or `io.Writer` (`io` found by its
-  import, an alias included). A conversion, a builtin such as `any(...)`, a method, a generic or undeclared
-  callee is refused.
-- **`test/lint/auditgateos_test.go`** fails, in `ci/auditgate`'s non-test files, on: any other `os` selector
-  (a function, a type such as `os.File`, a method expression, a composite literal); any type assertion or
-  type switch; any function literal; any generic function or type; any declaration that reuses a
-  package-level function's name (a local `:=`, `var`, `const` or `type`, a receiver, parameter or result, a
-  range variable; a label, never a callee, is not refused); a package-level function name declared more than
-  once; any import outside `io`, `os` and `ci/internal/shellgate` (so `C`, `unsafe`, `syscall` and `reflect`
-  too; it repeats depguard `audit-gate` on purpose); a dot or blank import of `os`; a body-less function. It
-  matches imports by their decoded path (a raw-string or escaped path included) and holds an aliased import
-  to the same list. It refuses any file under `ci/auditgate` that is not a `.go` file (no assembly or linked
-  object) or not directly in `ci/auditgate` (no subdirectory), and any non-test file that is not
-  `package main`, carries a build constraint (`//go:build`, `// +build`) or has a GOOS or GOARCH suffix in its
-  name (`main_linux.go`, `sys_amd64.go`, from a fixed list of the known values), so the go command excludes
-  none of the files it checks.
-- **In `ci/internal/shellgate`'s non-test files** it refuses every type switch and every type assertion but
-  one to a predeclared concrete type (`string`, `bool`, a numeric type); every generic function or type;
-  every type declaration (package-level or local, alias or not) named after a predeclared type (the basic
-  types, `any`, `comparable`, `error`), so that name in an assertion can only be the predeclared type; every
-  body-less function; and any file under it that is not a `.go` file. A shellgate function taking `any` then
-  cannot turn the streams back into an `*os.File`: Go's typing keeps an `io.Reader` or `io.Writer` from
-  `*os.File` methods without an assertion, and io's own assertions (`io.ReaderFrom`, `io.WriterTo`,
-  `io.StringWriter`) only call methods of the same two streams.
-- The check is syntactic, without type checking or scopes: a local named like `os` is held too
-  (over-refusal, chosen), and a callee is matched by name, which holds because the checked files are one
-  package the go command builds whole and that declares each function name once.
-- **`audit-gate-os-file`** (forbidigo, type-aware), the second layer with depguard, refuses in every file
-  under `ci/auditgate` and `ci/internal/shellgate`, test files included, every selector whose method
-  resolves to `*os.File` itself (`os.File.<Method>`, the pointer receiver dropped): a call, a method value or
-  a method expression on any expression of static type `*os.File`. A method promoted through an embedded
-  field, or reached through an interface (`io.Closer`, `io.Reader`: matched against the interface, which is
-  how `io.ReadAll(os.Stdin)` stays allowed), is not matched; in `ci/auditgate`'s non-test files the
-  syntactic check covers those.
+- depguard `audit-gate` and `audit-shellgate` (the table above), and `test/architecture`'s
+  `TestAuditGateLinksNoProcessNetworkOrAuditLibrary` on its whole build;
+- forbidigo `audit-gate-env`: no environment read, no home, config, cache or temp lookup, no process start
+  and no file or directory call; `os.Stdin`, `os.Stderr` and `os.Exit` stay allowed;
+- `test/lint/auditgateos_test.go`, a syntactic allow list: those three `os` names only where `main.go` uses
+  them, no type assertion, function literal, generic or shadowed callee, only the files the go command
+  builds, and in `ci/internal/shellgate` no type assertion but to a predeclared type;
+- forbidigo `audit-gate-os-file`, type-aware: no method of `*os.File` in either package, test files
+  included.
+
+Each rule, its exact scope and its residual gaps: ADR 0040,
+[The shell gate (issue #1047)](adr/0040-audit-the-repository-and-the-latest-release-on-a-schedule.md#the-shell-gate-issue-1047),
+items G1 to G8 and L1; `audit-gate-os-file` is its G6 amendment of issue #1063.
 
 ### The audit workflow's pins
 
-`test/architecture` holds the scheduled audit workflow's model job (ADR 0040 spells out the lists).
+`test/architecture` (`test/architecture/internal/check/auditworkflow.go`, `auditmodelcommands.go` and
+`auditmodelargs.go`) holds the scheduled audit workflow's model job. In short:
 
-- **The gate's build** uses `CGO_ENABLED=0`, so the root-owned hook links no C whatever the runner image
-  provides. Its step is pinned line by line: a second build, a `go install` and `cp`, another install source,
-  a `set +e`, a shell function or an alias are refused. The three lines after the build read the binary's
-  build info with `go version -m` and fail unless it records `CGO_ENABLED=0` and the path `ci/auditgate`; the
-  two greps call `/usr/bin/grep` by its path. The step fails unless the `go` it runs is `go.mod`'s.
-- **`run` keys.** The line checks read raw lines and fail closed: outside a literal block's body, which they
-  skip, every `run` key must be exactly `run: |`, the form `yamlread.LiteralBlock` reads. A folded scalar, a
-  `|-` or `|+` block, a single-line and a quoted scalar are refused, so no command can be split across lines
-  or hidden from the line checks.
-- **Digests.** The install step (`id: wrapper`) records the SHA-256 of the wrapper and the gate as its output
-  `bin-sha256`, and `tools-sha256` for the three tools in `/srv/audit/tools`; the fetch step (`id: fetch`),
-  before any sudo-capable step, records `digest-tools-sha256` for `/usr/bin/sha256sum` and `/usr/bin/cut`.
-  After the runner's sudo rule is gone, the hardening step checks the digest tools, then `bin-sha256` (read
-  as `AUDIT_BIN_SHA256`; it fails, `set -euo pipefail`, unless the value is 64 characters long and equals a
-  fresh digest of the same two files), then the tools digest. Both steps' scripts, the build step's `id:` and
-  the hardening step's `env:` are pinned exactly. The digest tools' check is a tripwire against an accidental
-  or naive replacement (a package's postinst), not proof of integrity after a root compromise: the tools
-  compute the digest that checks them and can see the recorded value, and root has other ways to persist (a
-  setuid binary, a systemd unit, cron).
-- **Pinned steps.** The `run:` scripts of the twelve pre-hardening steps, the hardening step and, comments
-  included, the model and encrypt steps after it (without sudo) are pinned line by line: no line can be
-  added, removed or changed. No pinned line holds a version or a digest, which reach the steps through
-  `env:`, so a Renovate bump touches no pin. Their shape is closed, as the verify step's and the publish
-  job's tool outputs' decrypt step's are: an exact `timeout-minutes`, an `id:` only where a later step reads
-  its outputs, no blank line in or right after a step, no `with:` on a run step. The pre-hardening and
-  hardening steps run under `shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}`, bash by its
-  absolute path in privileged mode, so no `BASH_ENV` or `ENV` file and no imported function runs while sudo
-  still works; no other step names a `shell:`. Every model-job step's `env:` names are closed to the step's
-  list (empty for a step with no `env:`), each value held by shape (`*_VERSION`, `*_SHA256`), by exact
-  expression, or by the step's exact read. The guarantee rests on these pins, the closed step list, the
-  command allow list, the absolute-command rule, the background rule and review.
-- **Absolute commands.** Every command the model job runs under `sudo` is spelt by its path (`/usr/bin/...`,
-  `/usr/sbin/apparmor_parser`), and so are `sudo`, `install`, `chmod`, `id` and `grep`; its other commands
-  (`curl`, `mkdir`, `find`, `jq`, ...) stay PATH-resolved.
-- **The command allow list**, the second layer behind the pins, reads seven sudo-capable steps (Download the
-  Go modules, Read the Claude Code pin, Install the pinned tools, Load the AppArmor profile, Check the GNU
-  coreutils, List the run's artifacts and download the checks' ciphertext, Copy the checkout). They may run
-  only the command words on a short list of the commands they run today. It is no full shell parser; it
-  fails closed for these constructs:
-  - leading redirections and assignments are skipped and continuation lines joined first;
-  - a command word that is a variable, quoted or escaped is refused; the one that may hold a `$` is
-    `"/usr/bin/${tool}"`, in Check the GNU coreutils alone;
-  - shells and interpreters (`sh`, `bash`, `dash`, `python3`, `perl`, ...), wrappers that run their argument
-    (`env`, `timeout`, `nice`, `xargs`, `exec`, `command`, `builtin`), `trap`, `find -exec` and git (the
-    pinned fetch step's alone) are not on it;
-  - the only sudo lines are the three shipped ones, verbatim, each in its own step: the packages' `dpkg -i`
-    in Install the pinned tools, the `apparmor_parser -r` in Load the AppArmor profile, the checkout's
-    `install -d` in Copy the checkout;
-  - arithmetic, whose array subscripts run commands, is refused in the forms the check reads: `$(( ))`, `((`
-    in any position (`for ((` included), `$[ ]`, `let`, `[[ ]]`'s `-eq` to `-ge` and `-v`, `test`'s and
-    `[`'s `-v`, an assignment to an array element whatever the name's case, `${name:` offsets, `${name[`
-    subscripts and `${!`;
-  - a function definition, the expansions `${name:=`, `${name=`, `${name:?` and `${name?`, and a coreutils
-    loop header other than the shipped one are refused;
-  - arguments: `go` only `mod download`, `env`, `version`, `list` and `build` with the options the steps pass,
-    never `-exec`, `-toolexec`, `-vettool` or `-overlay`; `tar` only `-x`, `-z`, `-t`, `-v`, `-f` and `-C`,
-    never `--to-command`, `--use-compress-program`, `--checkpoint-action`, `--info-script`,
-    `--new-volume-script`, `--rsh-command`, `--rmt-command` (or an abbreviation), `-I` or `-F`; `gh` only
-    `api` with no option; `curl` with no `-K` or `--config` on its command line (curl still reads a default
-    `.curlrc`, which this rule does not follow); `printf` never an option; no argument of `go`, `tar`, `gh`,
-    `curl` or `printf` with an unquoted brace expansion or an unquoted expansion; an argument an expansion
-    starts only as an option's value or from an upper-case variable other than `IFS`;
-  - an upper-case assignment only as `GOFLAGS=-mod=readonly`, `GOPROXY=off`, `GOWORK=off` or
-    `CGO_ENABLED=0`;
-  - each `env:` value held to a shape (a `*_VERSION` a version, a `*_SHA256` 64 hex;
-    `CLAUDE_CODE_PIN_VERSION`, `CLAUDE_CODE_PIN_INTEGRITY` and `GH_TOKEN` their exact expressions), not
-    pinned, so a Renovate bump passes.
+- **The gate's build** uses `CGO_ENABLED=0`, is checked with `go version -m`, and runs only `go.mod`'s Go.
+- **`run` keys** are exactly `run: |`, so no command hides from the line checks.
+- **Digests** of the wrapper and gate (`bin-sha256`), the three tools (`tools-sha256`) and the digest tools
+  (`digest-tools-sha256`) are recorded before the sudo rule goes and compared after it; a tripwire, not
+  proof after a root compromise.
+- **Pinned steps.** The twelve pre-hardening steps, the hardening step and the model and encrypt steps are
+  pinned line by line, their shape closed; no pin holds a version or digest, so a Renovate bump touches none.
+  The sudo-capable steps run under `shell: /usr/bin/bash --noprofile --norc -p -eo pipefail {0}`, and every
+  step's `env:` names are closed.
+- **Absolute commands.** Every command run under `sudo`, and `sudo`, `install`, `chmod`, `id` and `grep`,
+  are spelt by path.
+- **The command allow list** (`auditModelCommands`, `auditModelSudoLines` and the argument lists), the
+  second layer behind the pins, holds seven sudo-capable steps to the command words and arguments they run
+  today, failing closed; no full shell parser.
+- **Background processes**: no model-job line before the hardening step starts or hides one.
+- **`/srv/audit/bin`** is named only on the install and hardening steps' own lines, and **runner file
+  commands** (`$GITHUB_ENV`, `::set-env`, ...) on none: substring checks, a second layer behind the pins.
 
-  The lists are `auditModelCommands` and `auditModelSudoLines` in
-  `test/architecture/internal/check/auditmodelcommands.go` and the argument lists in `auditmodelargs.go`.
-  A redirection or `/usr/bin/cp` can write a user-level config file a listed command reads later (go's env
-  file, `.gitconfig`, `.curlrc`, gh's config), which the allow list does not follow; the line pins close
-  that for every pre-hardening step and, with the model and encrypt steps pinned, for the verify step and
-  the upload action.
-- **Background processes.** No line of the model job before the hardening step starts a background process
-  or hides one: an `&` that ends a command; the words `nohup`, `setsid`, `disown`, `coproc`, `systemd-run`,
-  `start-stop-daemon`, `screen` and `tmux` anywhere on the line or as a path ending in them (in single quotes
-  too, failing closed, as `echo 'nohup'` is); the command words `at`, `batch`, `daemon`, `eval`, `source` and
-  `.`, and a shell's `-c`; the sudo options `-b` and `--background`; a line that ends with a quote still
-  open. The hardening step's own lines before `rm /etc/sudoers.d/runner` are pinned line by line instead.
-- **`/srv/audit/bin`.** Every model-job line that names it must be, in the install step, one of its five
-  lines (the directory, the two installs, the `chmod`, the digest's assignment) or, in the hardening step,
-  its `owners=`/`want=` stat or its digest assignment. Both steps assign the digest to `bin_sha256` before
-  using it, so a failing `sha256sum` fails the step. The check reads a substring, so a path the line does not
-  spell whole passes it; the digest covers that.
-- **Runner file commands.** The model job names on no line `$GITHUB_ENV`, `_runner_file_commands`,
-  `ACTIONS_ALLOW_UNSECURE_COMMANDS` (an `env:` key included), `::set-env`, `::add-path` or `${!`. That rule
-  reads a substring, which a glob or a quote-split name gets past, so the claim holds because no line can be
-  added to a pinned step (the twelve pre-hardening steps, the hardening, verify, model and encrypt steps);
-  the substring rule is a second layer.
+The guarantee rests on the pins, the closed step list, the allow list, the absolute-command rule, the
+background rule and review. Every list, the constructs refused and each residual gap: ADR 0040,
+[The shell gate (issue #1047)](adr/0040-audit-the-repository-and-the-latest-release-on-a-schedule.md#the-shell-gate-issue-1047)
+(item G6 and its amendment of issue #1067: the gate's build, `run` keys, `bin-sha256`),
+[the model job's commands by path, its Go, its tools' digest and no background process (issue #1071)](adr/0040-audit-the-repository-and-the-latest-release-on-a-schedule.md#amendment-the-model-jobs-commands-by-path-its-go-its-tools-digest-and-no-background-process-issue-1071-2026-12-21)
+and [the model job's closed step shape, the pins after hardening, and the privileged shell (issue #1077)](adr/0040-audit-the-repository-and-the-latest-release-on-a-schedule.md#amendment-the-model-jobs-closed-step-shape-the-pins-after-hardening-and-the-privileged-shell-issue-1077-2026-12-22).
 
 ## How the dependency rule is enforced
 
