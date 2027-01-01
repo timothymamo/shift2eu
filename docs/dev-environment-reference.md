@@ -213,7 +213,7 @@ with `gh auth login`'s token.
 
 | Ruleset | Target | Rules | Bypass actors |
 |---|---|---|---|
-| `Protect main` | `main` | [The gate](#the-gate); the required check **Co-author trailers (base)**, and **Claude Code pin** once you add it ([Required checks](dev-environment.md#required-checks)), each from **GitHub Actions** (`integration_id` 15368) | none |
+| `Protect main` | `main` | [The gate](#the-gate); the required checks **Lint**, **Test**, **govulncheck**, **CodeQL**, **Release please dry run**, **Claude Code pin**, **Co-author trailers (base)** and **Verify the cosign pin**, each from **GitHub Actions** (`integration_id` 15368; [Required checks](dev-environment.md#required-checks)) | none |
 | audit-paths | `main` | Requires the check `Audit report paths` (the job of the `Audit paths` workflow, `.github/workflows/audit-paths.yml`) from **GitHub Actions** (`integration_id` 15368), so a status of that name from any other integration does not count: it fails an audit PR touching anything outside `docs/security/` | none |
 | `Audit report branches` | `security-audit/**` | `creation`, `update`, `deletion` | the audit App alone (`Integration` 5875190, mode `always`); admins get no implicit bypass |
 | The branch ruleset for every other branch | `~ALL`, excluding `~DEFAULT_BRANCH` and `security-audit/**` | `creation`, `update`, `deletion`; active | exactly four, each `always`: the **Repository admin** role (`RepositoryRole` 5; on a user-owned repository a user cannot be a bypass actor), `shift2eu-agents` (`Integration` 5798878), `renovate` (2740) and `shift2eu-release` (5729776); **not** the audit App |
@@ -312,8 +312,8 @@ pin file.
 - It runs in CI only (the default tests fake the registry), on `pull_request` with a read-only token, reads
   no secret and no environment, and sends the registry one GET of a public document and no credential.
 - A Renovate bump of the CLI shows it red until the integrity is replaced; a red **Claude Code pin** check
-  means do not merge. Because it reports on every pull request, it can be required
-  ([Required checks](dev-environment.md#required-checks)), so a missed integrity cannot be merged at all.
+  means do not merge. Because it reports on every pull request, it is a required check of `Protect main`
+  ([Rulesets](#rulesets)), so a missed integrity cannot be merged at all.
 - Required from **GitHub Actions**, not any source, so no other App with checks or statuses write can post
   a green check of the same name.
 - A pull request with no **Claude Code pin** run (one opened before the check ran on every pull request,
@@ -862,8 +862,8 @@ release attestation (`gh release verify-asset`). A red run means the pin is not 
 `COSIGN_SHA256` with the `cosign-linux-amd64` line of the signed `cosign_checksums.txt` of
 `COSIGN_VERSION`, and move the version and its digest together through a Renovate PR, never one without the
 other and never by hand (CLAUDE.md rule 7). If the pin matches the signed file and the check still fails on
-the asset, the asset changed under the tag: report it as a supply-chain finding. Whether to make it a
-required status check is your decision (ADR 0040).
+the asset, the asset changed under the tag: report it as a supply-chain finding. It is a required check
+of `Protect main` ([Rulesets](#rulesets)).
 
 ### go.mod's Go
 

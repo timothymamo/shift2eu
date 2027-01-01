@@ -398,6 +398,8 @@ checks job ran only rows 1 to 5 until 5c merged, so step 8 waited for it. The fi
 against ADR 0040's two "To be checked on the first run" lists (PRs 5b and 5c), before milestone 3's
 schedule was merged; the Limits lines' rules come from review rounds I, K and L of PR 5c.
 
+Steps 5 and 7, done and kept as the record (the how-to keeps their numbered pointer headings):
+
 **5. Create the audit-paths ruleset on `main`, and the branch ruleset for every other branch.** The
 audit-paths ruleset, as [Rulesets](dev-environment-reference.md#rulesets) describes it, was created with
 enforcement **disabled**, and made active only after the trial PRs below. Before it went active, the

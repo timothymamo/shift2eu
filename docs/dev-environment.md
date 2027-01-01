@@ -247,9 +247,10 @@ make gate-check                     # PASS: exits 0, no gap: and no unverified: 
 
 #### Required checks
 
-**Claude Code pin.** Settings → Rules → Rulesets → Protect main → Require status checks to pass → add
-**Claude Code pin** (the job's name), choose **GitHub Actions** as its expected source (not any source)
-and save ([The Claude Code pin check](dev-environment-reference.md#the-claude-code-pin-check)).
+**Adding one.** `Protect main` requires the checks [Rulesets](dev-environment-reference.md#rulesets)
+lists. To add one (as **Claude Code pin** was): Settings → Rules → Rulesets → Protect main → Require
+status checks to pass → add the job's name, choose **GitHub Actions** as its expected source (not any
+source) and save.
 
 **Co-author trailers (base).** To confirm the ruleset still requires it from GitHub Actions
 (`integration_id` 15368), run this read-only query (the same as step 3 of ADR 0050's Maintainer steps):
