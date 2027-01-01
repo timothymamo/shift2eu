@@ -170,6 +170,6 @@ the per-type templates. Milestone 1 proposed them, and the maintainer approved t
   removes it. See
   [Audit and target structure](../docs/contributing/documentation.md#audit-and-target-structure-prd-1106-milestone-1).
 
-**Decided by the maintainer, 2027-01-01:**
-- **Word count:** 2027-01-01: PR #1110 merged at +837 words; each later milestone lowers its pages' total, and
+**Word count, decided by the maintainer:**
+- 2027-01-01: PR #1110 merged at +837 words; each later milestone lowers its pages' total, and
   milestone 6 brings the whole below 103,024 words.
